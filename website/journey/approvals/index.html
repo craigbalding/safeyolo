@@ -1,0 +1,98 @@
+---
+layout: waypoint
+full_width: true
+permalink: /journey/approvals/
+title: "Approvals that scale · SafeYOLO journey"
+description: "Before an agent's request for more access reaches you, SafeYOLO challenges the agent, can run an independent check, and works out what the grant would add up to."
+act: "Act 2"
+waypoint: 5
+headline: "The agent is challenged before you are"
+lede: "An agent wants something its access doesn't cover. Instead of a bare yes/no prompt, you get a request the agent had to justify, with independent findings and the combined consequences worked out."
+lit: "policy-and-approvals checkpoint credentials agent-api"
+next:
+  title: "API access without the secret"
+  url: /journey/masked-apis/
+  blurb: "How routes and capabilities limit a powerful key in the first place."
+claims:
+- BB-06  # destination policy and approvals
+- BB-08  # service capabilities and risk grants
+- BB-19  # route challenges and delegated approvals
+- BB-29  # named policy checks
+- BB-43  # approval does not replay the blocked request
+---
+<h2>The path of one request</h2>
+<figure class="mx-fig">
+<svg viewBox="0 0 400 560" role="img" aria-label="An agent calls a route its capability lacks. SafeYOLO refuses it with a challenge and nothing reaches the service. The agent reads the scope, alternatives and effects, then abandons, uses an allowed alternative, or escalates with its reasons. Your questions and independent checks run. Only then does a request reach you, carrying the answers, findings and combined effects.">
+  <defs><marker id="apa" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a8a85"/></marker></defs>
+  <rect class="box" x="60" y="8" width="280" height="62" rx="12" stroke-dasharray="6 4"/>
+  <text x="76" y="34" class="b" font-size="15">Agent calls a route it lacks</text>
+  <text x="76" y="56" font-size="13" font-family="JetBrains Mono, monospace">POST /jobs/42/steps</text>
+  <path class="flow" d="M200 72 L200 96" stroke="#8a8a85" marker-end="url(#apa)"/>
+  <rect class="gate" x="20" y="100" width="360" height="72" rx="10"/>
+  <text x="36" y="126" class="gate-t" font-size="15">403 GATEWAY_ROUTE_CHALLENGE</text>
+  <text x="36" y="148" class="gate-s" font-size="13">Nothing reached the service. You were not notified.</text>
+  <text x="36" y="164" class="gate-s" font-size="13">Scope, alternatives and effects go back to the agent.</text>
+  <path class="flow" d="M200 174 L200 198" stroke="#8a8a85" marker-end="url(#apa)"/>
+  <rect class="box" x="20" y="202" width="360" height="92" rx="12"/>
+  <text x="36" y="228" class="b" font-size="15">The agent reconsiders</text>
+  <text x="36" y="250" font-size="13.5">Abandon it · use an allowed alternative ·</text>
+  <text x="36" y="270" font-size="13.5">or escalate with task, reason, why alternatives</text>
+  <text x="36" y="288" font-size="13.5">don't work, and where the idea came from</text>
+  <path class="flow" d="M200 296 L200 320" stroke="#8a8a85" marker-end="url(#apa)"/>
+  <rect class="key" x="20" y="324" width="360" height="96" rx="10"/>
+  <text x="36" y="350" class="key-t" font-size="15">Your challenge steps run</text>
+  <text x="36" y="372" class="key-t" font-size="13.5" font-weight="500">Questions the agent must answer</text>
+  <text x="36" y="392" class="key-t" font-size="13.5" font-weight="500">Independent checks, e.g. a second model on</text>
+  <text x="36" y="410" class="key-t" font-size="13.5" font-weight="500">relevance and proportionality</text>
+  <path class="flow" d="M200 422 L200 446" stroke="#8a8a85" marker-end="url(#apa)"/>
+  <rect class="box" x="20" y="450" width="360" height="100" rx="12"/>
+  <text x="36" y="476" class="b" font-size="15">You decide, with</text>
+  <text x="36" y="498" font-size="13.5">the exact scope recorded by the host</text>
+  <text x="36" y="518" font-size="13.5">the agent's answers, marked untrusted</text>
+  <text x="36" y="538" font-size="13.5">check findings and combined effects</text>
+</svg>
+</figure>
+
+<h2>How it works, step by step</h2>
+<ol class="mx-steps">
+<li>
+<h3>The request stops at the checkpoint</h3>
+<p>An agent with an approved service calls a route its capability doesn't include. SafeYOLO answers <code>403 GATEWAY_ROUTE_CHALLENGE</code>. The service saw nothing, and no approval prompt was created, so a confused or injected agent can't flood you.</p>
+</li>
+<li>
+<h3>The agent gets the facts, not a door</h3>
+<p>The challenge carries the scope SafeYOLO recorded: agent and run, service, capability, account, credential reference, method and literal path. The agent can't edit any of it. It also lists alternative routes the agent already has, and, where the service has an effect model, what the new route would add.</p>
+</li>
+<li>
+<h3>It has to justify escalating</h3>
+<p>The agent can drop the idea, use an alternative, or escalate. Escalating means stating the task, the reason, why the alternatives don't work, and where the instruction came from: you asked for it, the agent inferred it, or it came from content such as an issue or web page. SafeYOLO treats all of that as untrusted context, never as proof.</p>
+</li>
+<li>
+<h3>Your questions and checks run</h3>
+<p>You can add ordered steps to a route challenge: questions with required answer fields, and checks run as isolated jobs or services. The shipped task/action check asks a second model whether the action is relevant and proportionate to the task, with typed findings and no probability scores. If required evidence is missing, the escalation is refused and nothing reaches you.</p>
+<pre><code>[route_challenges.task_action]
+agents = ["research"]
+service = "local-host"
+capability = "*"
+methods = ["POST"]
+path = "/v1/host-execution/invoke"
+revision = "research-task-action-1"
+steps = [{ kind = "task_action", check = "task_action", on_concern = { kind = "question", field = "alternatives", question = "Explain the relevant evidence and alternatives, or propose a narrower action." }, on_unavailable = { kind = "deny" }, max_attempts = 3, disclose_rationale = false }]</code></pre>
+<p class="mx-note">From the <a href="https://github.com/craigbalding/safeyolo/blob/master/docs/policy-checks.md#check-task-relevance-and-proportionality">policy checks guide</a>, which also defines the <code>task_action</code> check it uses.</p>
+</li>
+<li>
+<h3>You see what the grant adds up to</h3>
+<p>A service definition can carry an effect model, generated from its OpenAPI specification plus reviewed notes. SafeYOLO uses it to show combined effects, not just the endpoint. In the maintained job API example:</p>
+<div class="mx-chips"><span class="have">run job 42 <small>(already granted)</small></span><i>+</i><span class="ask">edit job 42's steps <small>(requested)</small></span><i>=</i><span class="sum">runs changed code</span></div>
+<p>The approval says so, and that the edit persists upstream after the temporary access expires. Your risk policy can deny that combination outright, through whichever endpoints would produce it.</p>
+</li>
+<li>
+<h3>Approving doesn't replay anything</h3>
+<p>Approval grants the recorded method and literal path for that run and lifetime, with the existing credential. The blocked request isn't sent for the agent; it retries explicitly, through the same checks.</p>
+</li>
+</ol>
+
+<div class="guarantees">
+<div><h3>What you get</h3><ul><li>Fewer, better-justified approval requests</li><li>Host-recorded scope the agent cannot rewrite</li><li>Independent findings and modelled combined effects alongside the request</li><li>Grants for the exact route, not the whole API</li></ul></div>
+<div class="no"><h3>Worth knowing</h3><ul><li>An agent's answers and a second model's findings are signals, not proof that no injection happened</li><li>Effect models cover what has been modelled; an unmodelled operation shows as unknown</li></ul></div>
+</div>

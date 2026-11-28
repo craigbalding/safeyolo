@@ -23,8 +23,42 @@ claims:
 - BB-25  # federation authority and TLS
 - BB-26  # Tailscale transport validation
 ---
+<figure class="mx-fig">
+<svg viewBox="0 0 400 520" role="img" aria-label="Two SafeYOLO instances on different machines connect over NATS, protected by Transport Layer Security or verified Tailscale, using a scoped peer credential. Authorised Coord messages, support requests and responses, delegated approval decisions and selected notices cross the connection. The connection does not export host vault state, broker or certificate authority private keys, or Admin tokens. Each agent keeps calling its own local Agent API; the owning instance checks each operation's distinct authority.">
+  <defs><marker id="mia" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#8a8a85"/></marker></defs>
+  <rect class="host" x="8" y="8" width="384" height="150" rx="14"/>
+  <text x="24" y="34" class="b" font-size="15">Laptop · SafeYOLO A</text>
+  <rect class="box" x="24" y="46" width="160" height="56" rx="10" stroke-dasharray="6 4"/>
+  <text x="36" y="70" class="b" font-size="13.5">support agent</text>
+  <text x="36" y="90" font-size="12.5">calls its local API</text>
+  <rect class="key" x="196" y="46" width="180" height="96" rx="10"/>
+  <text x="208" y="68" class="key-t" font-size="13">Stays on this host</text>
+  <text x="208" y="88" class="key-t" font-size="12.5" font-weight="500">host vault state</text>
+  <text x="208" y="106" class="key-t" font-size="12.5" font-weight="500">Admin token</text>
+  <text x="208" y="124" class="key-t" font-size="12.5" font-weight="500">broker / CA keys</text>
+  <path class="flow" d="M200 162 L200 196" stroke="#8a8a85" marker-start="url(#mia)" marker-end="url(#mia)"/>
+  <rect class="gate" x="8" y="200" width="384" height="120" rx="10"/>
+  <text x="24" y="226" class="gate-t" font-size="15">NATS, over TLS or verified Tailscale</text>
+  <text x="24" y="246" class="gate-s" font-size="12.5">one scoped peer credential, handed over privately</text>
+  <text x="24" y="272" class="gate-s" font-size="13">Crosses: Coord messages, support operations,</text>
+  <text x="24" y="292" class="gate-s" font-size="13">approval decisions, selected notices</text>
+  <text x="24" y="312" class="gate-s" font-size="12.5">distinct authority checked by the owning instance</text>
+  <path class="flow" d="M200 324 L200 358" stroke="#8a8a85" marker-start="url(#mia)" marker-end="url(#mia)"/>
+  <rect class="host" x="8" y="362" width="384" height="150" rx="14"/>
+  <text x="24" y="388" class="b" font-size="15">Build server · SafeYOLO B</text>
+  <rect class="box" x="24" y="400" width="160" height="56" rx="10" stroke-dasharray="6 4"/>
+  <text x="36" y="424" class="b" font-size="13.5">worker agent</text>
+  <text x="36" y="444" font-size="12.5">owned by B</text>
+  <rect class="key" x="196" y="400" width="180" height="96" rx="10"/>
+  <text x="208" y="422" class="key-t" font-size="13">Stays on this host</text>
+  <text x="208" y="442" class="key-t" font-size="12.5" font-weight="500">host vault state</text>
+  <text x="208" y="460" class="key-t" font-size="12.5" font-weight="500">Admin token</text>
+  <text x="208" y="478" class="key-t" font-size="12.5" font-weight="500">broker / CA keys</text>
+  <text x="24" y="482" font-size="12.5" class="muted">B grants, B decides</text>
+</svg>
+</figure>
 <h2>Connected, not merged</h2>
-<p>Instances connect over NATS, secured with TLS and a selected certificate authority or with verified Tailscale. Broker and certificate authority private keys and Admin tokens stay on their own hosts, and every guest keeps using its own local Agent API. <code>safeyolo configure</code> guides the setup and gives the other side one scoped peer credential, which you transfer privately.</p>
+<p>Instances on different machines connect over NATS, secured with Transport Layer Security (TLS) and a selected certificate authority (CA), or with verified Tailscale. A same-host connection can use explicit loopback protection. Broker and CA private keys and Admin tokens stay on their own hosts, and every guest keeps using its own local Agent application programming interface (API). <code>safeyolo configure</code> guides the setup and gives the other side one scoped peer credential, which you transfer privately. That credential establishes the connection; room permissions, support grants, approval delegation and notice delivery each retain their own authority.</p>
 <h2>Agents that support other agents</h2>
 <p>An owner can grant a support agent, local or on another instance, specific powers over named target agents:</p>
 <table>
