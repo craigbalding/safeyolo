@@ -27,6 +27,11 @@
 //! executable/ancestor replacement refusal during an actual running Job.
 //! --guards ROOT ATTEMPT resumes only that running-Job observation after a
 //! retained swap result, without repeating its completed invocation.
+//! --useful ROOT ATTEMPT runs writes/children/TCP and signed content inspection
+//! through completion, partial failure, cancellation, restart and grant expiry.
+//! Set SAFEYOLO_HOST_EXECUTOR_FULL_ROOT to an owned bounded test volume (at most
+//! 16 MiB) with workload write permission. Its disk-full probe stops at 32 MiB;
+//! never select the system volume. Prepare a fresh root and attempt for each run.
 //! --dummy-service [CONFIG OBSERVATION] optionally consumes the owned application
 //! configuration at startup and records its bytes/hash and actual service PID.
 #[cfg(windows)]

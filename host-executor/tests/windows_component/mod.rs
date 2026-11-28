@@ -21,6 +21,8 @@ use windows_sys::Win32::{
     },
 };
 
+mod useful;
+
 struct Handle(HANDLE);
 impl Drop for Handle {
     fn drop(&mut self) {
@@ -2103,7 +2105,9 @@ fn storage_exhaustion(fixture: &mut Fixture) {
 fn probe(args: &[String]) {
     let mode = &args[0];
     let root = Path::new(&args[1]);
-    if mode == "handles" || mode == "handles-control" {
+    if mode.starts_with("useful-") {
+        useful::probe(args);
+    } else if mode == "handles" || mode == "handles-control" {
         let prefix = if mode == "handles-control" {
             "handle-control"
         } else {
@@ -2322,6 +2326,9 @@ pub fn main() {
             PathBuf::from(&args[1]),
             args.get(2).is_some_and(|s| s == "--service"),
         ),
+        Some("--useful") if args.len() == 3 => {
+            useful::run(PathBuf::from(&args[1]), &args[2]);
+        }
         Some("--bounds") if args.len() == 3 || args.len() == 4 => {
             let mut fixture = Fixture::new(
                 PathBuf::from(&args[1]),
