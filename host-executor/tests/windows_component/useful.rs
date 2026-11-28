@@ -201,11 +201,15 @@ pub(super) fn run(root: PathBuf, attempt: &str, retained: Option<&str>) {
     } else {
         connected_work(root.clone(), attempt, &full_root)
     };
-    inspect(&mut fixture, "read-result", b"created\nmodified\n", true);
-    inspect(&mut fixture, "read-prefix", b"cre", false);
-    restart(&mut fixture);
-    assert_eq!(job_output(&mut fixture, &job.job_id), output);
-    inspect(&mut fixture, "read-result", b"created\nmodified\n", true);
+    // A resumed run may already have partial-file effects from the later cases.
+    // Keep the initial successful-file checks on the fresh useful-work path.
+    if retained.is_none() {
+        inspect(&mut fixture, "read-result", b"created\nmodified\n", true);
+        inspect(&mut fixture, "read-prefix", b"cre", false);
+        restart(&mut fixture);
+        assert_eq!(job_output(&mut fixture, &job.job_id), output);
+        inspect(&mut fixture, "read-result", b"created\nmodified\n", true);
+    }
 
     for mode in ["failure", "cancel"] {
         let marker = root.join("work/partial-ready");

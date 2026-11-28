@@ -2044,7 +2044,13 @@ fn observe_job_processes(fixture: &Fixture, receipt: &Receipt) -> Vec<Handle> {
     ids.pids[..ids.listed as usize]
         .iter()
         .map(|pid| {
-            let process = Handle(unsafe { OpenProcess(SYNCHRONIZE, 0, *pid as u32) });
+            let process = Handle(unsafe {
+                OpenProcess(
+                    SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION,
+                    0,
+                    *pid as u32,
+                )
+            });
             assert!(
                 !process.0.is_null(),
                 "open original Job process: {}",
