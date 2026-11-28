@@ -74,17 +74,12 @@ claims:
 <li>
 <h3>Choose a source and its freshness</h3>
 <p>Name a list, where it comes from, how often to refresh it, how old it may get, and what happens if it goes stale: deny, or keep the last good copy. SafeYOLO includes examples for HaGeZi and StevenBlack.</p>
-<pre><code>safeyolo policy feeds example hagezi &gt; sources.toml
-safeyolo policy feeds configure sources.toml</code></pre>
+<p>On the host, as the account that owns the selected initialized instance, follow the <a href="https://github.com/craigbalding/safeyolo/blob/master/docs/policy-feeds.md#configure-a-source">complete feed setup and activation procedure</a>. Configuring sources replaces all managed source definitions for that instance. Keep every other required source in the input file.</p>
 </li>
 <li>
 <h3>Give it an effect in policy</h3>
-<p>The list supplies membership; your policy says what membership means.</p>
-<pre><code>[lists]
-threats = { feed = "hagezi" }
-
-[hosts."$threats"]
-egress = "deny"</code></pre>
+<p>The list supplies membership; your policy says what membership means. The linked procedure merges a <code>$threats</code> list backed by <code>hagezi</code> and an <code>egress = "deny"</code> host rule into a copy of the current policy. With the proxy running, check and apply that candidate, then verify the active snapshot with <code>policy show</code>. Configuring the source alone does not activate its policy effect.</p>
+<p>If this HaGeZi source has no accepted snapshot or its data passes its age limit, the policy denies all governed network requests without creating approval requests. Existing host-rule precedence still applies.</p>
 </li>
 <li>
 <h3>The proxy keeps it current</h3>
@@ -118,7 +113,7 @@ egress = "deny"</code></pre>
 </div>
 <div class="mx-panels">
   <div data-caps="work">SafeYOLO assigns alice a Work item in the room you chose, linking the advisory findings. Alice holds guest root in its own sandbox, so it can stop using curl, put a wrapper in its place and carry on with wget. It uses only the access it already has.</div>
-  <div data-caps="notify">A message goes to the Coord room for the agents you named. The room keeps the notice and who has seen it.</div>
+  <div data-caps="notify">A message goes to the Coord room for the agents you named. The room retains the notice and targeted attention receipts. Those receipts do not establish that anyone read the notice.</div>
   <div data-caps="list">An affected destination is written into a blocklist for the agents you chose. Alice's new requests to it are refused by its existing policy; connections already open are not cut.</div>
 </div>
 <p class="mx-note">With <code>standing</code> authority the response runs without asking. With <code>approval</code>, it waits for you, and a decision about withdrawn or superseded findings does nothing.</p>
