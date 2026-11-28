@@ -2327,7 +2327,10 @@ pub fn main() {
             args.get(2).is_some_and(|s| s == "--service"),
         ),
         Some("--useful") if args.len() == 3 => {
-            useful::run(PathBuf::from(&args[1]), &args[2]);
+            useful::run(PathBuf::from(&args[1]), &args[2], None);
+        }
+        Some("--useful-resume") if args.len() == 4 => {
+            useful::run(PathBuf::from(&args[1]), &args[2], Some(&args[3]));
         }
         Some("--bounds") if args.len() == 3 || args.len() == 4 => {
             let mut fixture = Fixture::new(

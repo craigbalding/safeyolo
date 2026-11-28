@@ -32,6 +32,8 @@
 //! Set SAFEYOLO_HOST_EXECUTOR_FULL_ROOT to an owned bounded test volume (at most
 //! 16 MiB) with workload write permission. Its disk-full probe stops at 32 MiB;
 //! never select the system volume. Prepare a fresh root and attempt for each run.
+//! --useful-resume ROOT ATTEMPT JOB resumes inspection/lifecycle checks from an
+//! already completed useful-work job without repeating its file/network effects.
 //! --dummy-service [CONFIG OBSERVATION] optionally consumes the owned application
 //! configuration at startup and records its bytes/hash and actual service PID.
 #[cfg(windows)]

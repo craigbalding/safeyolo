@@ -19,10 +19,22 @@ fn inspection(root: &Path, identity: &ExecutionIdentity, path: &Path, limit: u32
     )
 }
 
+fn job_output(fixture: &mut Fixture, id: &str) -> Vec<u8> {
+    let response = fixture.call(Action::Output {
+        job_id: id.into(),
+        offset: 0,
+        max_bytes: 4096,
+    });
+    let Response::Output { data_base64, .. } = response else {
+        panic!("retained output refused: {response:?}");
+    };
+    STANDARD.decode(data_base64).unwrap()
+}
+
 fn inspect(fixture: &mut Fixture, name: &str, expected: &[u8], complete: bool) {
     let (job, _) = fixture.invoke(name);
     let result = fixture.terminal(&job.job_id);
-    let bytes = fixture.output(&job.job_id);
+    let bytes = job_output(fixture, &job.job_id);
     println!("inspection {name}: {}", String::from_utf8_lossy(&bytes));
     assert_eq!(result.state, JobState::Completed);
     let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
@@ -52,12 +64,7 @@ fn wait_file(path: &Path) -> Vec<u8> {
     }
 }
 
-pub(super) fn run(root: PathBuf, attempt: &str) {
-    let full_root = PathBuf::from(
-        std::env::var_os("SAFEYOLO_HOST_EXECUTOR_FULL_ROOT")
-            .expect("select an owned bounded test volume, not the shared system volume"),
-    );
-    assert!(full_root.is_absolute());
+fn connected_work(root: PathBuf, attempt: &str, full_root: &Path) -> (Fixture, Receipt, Vec<u8>) {
     let configuration = load(&root);
     let NativeRuntime::Windows(runtime) = configuration.native;
     let identity = configuration.target.package.operations["observe"]
@@ -150,7 +157,7 @@ pub(super) fn run(root: PathBuf, attempt: &str) {
     client.read_to_end(&mut reply).unwrap();
     assert_eq!(reply, b"served\n");
     let result = fixture.terminal(&job.job_id);
-    let output = fixture.output(&job.job_id);
+    let output = job_output(&mut fixture, &job.job_id);
     println!("useful output {}", String::from_utf8_lossy(&output));
     assert_eq!(result.state, JobState::Completed);
     assert_eq!(result.native.as_ref().unwrap().exit_code, Some(0));
@@ -162,10 +169,43 @@ pub(super) fn run(root: PathBuf, attempt: &str) {
             WAIT_OBJECT_0
         );
     }
+    (fixture, job, output)
+}
+
+pub(super) fn run(root: PathBuf, attempt: &str, retained: Option<&str>) {
+    let full_root = PathBuf::from(
+        std::env::var_os("SAFEYOLO_HOST_EXECUTOR_FULL_ROOT")
+            .expect("select an owned bounded test volume, not the shared system volume"),
+    );
+    assert!(full_root.is_absolute());
+    let (mut fixture, job, output) = if let Some(id) = retained {
+        let mut fixture = Fixture::new(root.clone(), false);
+        fixture.phase = format!("useful-resume-{attempt}");
+        let receipt = fixture.job(id);
+        assert_eq!(receipt.prepared.invocation.operation_id, "work");
+        assert_eq!(receipt.state, JobState::Completed);
+        assert_eq!(receipt.native.as_ref().unwrap().exit_code, Some(0));
+        let oversized = fixture.call(Action::Output {
+            job_id: id.into(),
+            offset: 0,
+            max_bytes: 65536,
+        });
+        println!("retained oversized output: {oversized:?}");
+        assert!(matches!(oversized, Response::Refused { .. }));
+        let output = job_output(&mut fixture, id);
+        println!(
+            "resuming original job {id}, retained output {}",
+            String::from_utf8_lossy(&output)
+        );
+        (fixture, receipt, output)
+    } else {
+        connected_work(root.clone(), attempt, &full_root)
+    };
+    let file = root.join("work/result.bin");
     inspect(&mut fixture, "read-result", b"created\nmodified\n", true);
     inspect(&mut fixture, "read-prefix", b"cre", false);
     restart(&mut fixture);
-    assert_eq!(fixture.output(&job.job_id), output);
+    assert_eq!(job_output(&mut fixture, &job.job_id), output);
     inspect(&mut fixture, "read-result", b"created\nmodified\n", true);
 
     for mode in ["failure", "cancel"] {
@@ -209,17 +249,17 @@ pub(super) fn run(root: PathBuf, attempt: &str) {
                 WAIT_OBJECT_0
             );
         }
-        let stream = fixture.output(&job.job_id);
+        let stream = job_output(&mut fixture, &job.job_id);
         assert!(String::from_utf8_lossy(&stream).contains("partial-written"));
         inspect(&mut fixture, "read-result", b"partial\n", true);
         restart(&mut fixture);
-        assert_eq!(fixture.output(&job.job_id), stream);
+        assert_eq!(job_output(&mut fixture, &job.job_id), stream);
         inspect(&mut fixture, "read-result", b"partial\n", true);
     }
 
     let (job, _) = fixture.invoke("full");
     let result = fixture.terminal(&job.job_id);
-    let stream = fixture.output(&job.job_id);
+    let stream = job_output(&mut fixture, &job.job_id);
     println!(
         "bounded-volume failure {}",
         String::from_utf8_lossy(&stream)
@@ -234,7 +274,7 @@ pub(super) fn run(root: PathBuf, attempt: &str) {
     inspect(&mut fixture, "read-full", b"xxx", false);
     let (missing, _) = fixture.invoke("read-missing");
     assert_eq!(fixture.terminal(&missing.job_id).state, JobState::Failed);
-    assert!(!fixture.output(&missing.job_id).is_empty());
+    assert!(!job_output(&mut fixture, &missing.job_id).is_empty());
 
     let original = fs::read(config_path(&root)).unwrap();
     let read = fixture.signed(Action::Output {
@@ -282,7 +322,7 @@ pub(super) fn run(root: PathBuf, attempt: &str) {
     assert_eq!(fs::read(&file).unwrap(), b"partial\n");
     assert!(fs::metadata(full_root.join("partial.bin")).unwrap().len() > 0);
     fs::write(config_path(&root), original).unwrap();
-    assert_eq!(fixture.output(&job.job_id), stream);
+    assert_eq!(job_output(&mut fixture, &job.job_id), stream);
     inspect(&mut fixture, "read-result", b"partial\n", true);
     println!(
         "Windows useful work, signed inspection, recovery, cancellation and bounded-volume disk-full checks passed"
