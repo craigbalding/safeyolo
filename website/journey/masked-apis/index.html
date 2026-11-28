@@ -111,14 +111,11 @@ claims:
 </figure>
 
 <h2>How it works, step by step</h2>
-<p class="mx-note">Commands are shortened. The <a href="https://github.com/craigbalding/safeyolo/blob/master/docs/credentials.md">credential guide</a> has the full form for your instance.</p>
+<p class="mx-note">To configure access, follow the <a href="https://github.com/craigbalding/safeyolo/blob/master/docs/credentials.md">complete host setup procedure</a>, including its 1Password setup if you use a reference.</p>
 <ol class="mx-steps">
 <li>
 <h3>Keep the key on your host</h3>
 <p>Store the token in SafeYOLO's encrypted vault, or leave it in 1Password and register a reference. With 1Password, SafeYOLO reads the secret only after a request passes the route and approval checks, and does not keep it.</p>
-<pre><code>safeyolo credentials add slack-account
-# or keep it in 1Password:
-safeyolo credentials reference slack-account --provider onepassword --reference op://VAULT/ITEM/FIELD</code></pre>
 </li>
 <li>
 <h3>Choose what the agent may call</h3>
@@ -138,7 +135,6 @@ safeyolo credentials reference slack-account --provider onepassword --reference 
   <div class="out" data-caps=""><b>POST</b><span>… every other Slack method</span></div>
 </div>
 <p class="mx-note">Highlighted routes are open. Everything else, including admin methods and anything that would create new tokens, has no route.</p>
-<pre><code>safeyolo services authorize alice slack --capability reader --credential slack-account --account operator</code></pre>
 </li>
 <li>
 <h3>The agent gets a stand-in token</h3>
@@ -148,12 +144,12 @@ safeyolo credentials reference slack-account --provider onepassword --reference 
 <h3>Every request is checked on the way out</h3>
 <p>What happens to Alice's requests with the <span id="mx-capname">reader</span> capability:</p>
 <table class="mx-req" id="mx-req">
-<tr data-ok="reader poster"><td>POST /api/conversations.history</td><td></td><td>Real key swapped in, sent to Slack</td></tr>
-<tr data-ok="poster"><td>POST /api/chat.postMessage</td><td></td><td data-why="Not in this capability">Real key swapped in, sent to Slack</td></tr>
-<tr data-ok=""><td>POST /api/admin.users.invite</td><td></td><td>No route in any capability</td></tr>
-<tr data-ok=""><td>GET /api/conversations.history</td><td></td><td>Right path, wrong method</td></tr>
-<tr data-ok=""><td>POST /api/%63onversations.history</td><td></td><td>Encoded path tricks are refused</td></tr>
-<tr data-ok=""><td>Alice's token, sent by Bob</td><td></td><td>Token belongs to another agent</td></tr>
+<tr data-ok="reader poster"><td>POST /api/conversations.history</td><td class="ok">Allowed</td><td>Real key swapped in, sent to Slack</td></tr>
+<tr data-ok="poster"><td>POST /api/chat.postMessage</td><td class="no">Refused</td><td data-why="Not in this capability" data-base="Real key swapped in, sent to Slack">Not in this capability</td></tr>
+<tr data-ok=""><td>POST /api/admin.users.invite</td><td class="no">Refused</td><td>No route in any capability</td></tr>
+<tr data-ok=""><td>GET /api/conversations.history</td><td class="no">Refused</td><td>Right path, wrong method</td></tr>
+<tr data-ok=""><td>POST /api/%63onversations.history</td><td class="no">Refused</td><td>Encoded path tricks are refused</td></tr>
+<tr data-ok=""><td>Alice's token, sent by Bob</td><td class="no">Refused</td><td>Token belongs to another agent</td></tr>
 </table>
 <p class="mx-note">Refused requests get a 403 with a reason code, such as <code>ROUTE_DENIED</code> or <code>AGENT_MISMATCH</code>. Slack receives nothing, and with 1Password the secret is never read.</p>
 </li>
