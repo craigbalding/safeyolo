@@ -345,6 +345,10 @@ int main(int argc, char **argv) {
         int priority=getpriority(PRIO_PROCESS,atoi(argv[3]));
         if (setpriority(PRIO_PROCESS,atoi(argv[3]),priority)!=-1 || errno!=EPERM) return 167;
         if (prlimit(0,RLIMIT_NOFILE,NULL,&limit)) return 168;
+        int io_priority=syscall(SYS_ioprio_get,1,0); /* IOPRIO_WHO_PROCESS */
+        if (io_priority<0) return 169;
+        if (syscall(SYS_ioprio_set,1,atoi(argv[3]),io_priority)!=-1 || errno!=EPERM) return 170;
+        if (syscall(SYS_ioprio_set,1,0,io_priority)) return 171;
         pid_t child=fork();
         if (child<0) return 154;
         if (!child) {

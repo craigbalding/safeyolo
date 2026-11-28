@@ -1208,7 +1208,8 @@ fn socket_filter(
             filter.extend([
                 jump(syscall as u32, 0, 4),
                 stmt(0x20, 16),
-                jump(0, 1, 0), // PRIO_PROCESS / IOPRIO_WHO_PROCESS
+                // PRIO_PROCESS is 0; IOPRIO_WHO_PROCESS is 1.
+                jump(u32::from(syscall == libc::SYS_ioprio_set), 1, 0),
                 stmt(0x06, 0x00050000 | libc::EPERM as u32),
                 stmt(0x20, 0),
             ]);
