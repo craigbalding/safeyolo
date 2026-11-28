@@ -324,3 +324,7 @@ h3 { font-size: 20px; font-weight: 700; }
 .mx-chips .ask { background: light-dark(#fff8d1, #2c2a14); border-color: #b39700; }
 .mx-chips .sum { background: #1c1c1e; color: #fce139; border-color: #1c1c1e; font-weight: 600; }
 .mx-chips i { font-style: normal; font-weight: 700; }
+.mx-pick-wrap { display: flex; flex-wrap: wrap; gap: 6px; border: 0; border-radius: 0; overflow: visible; }
+.mx-pick-wrap button { border: 1px solid var(--ink); border-radius: 999px; }
+.mx-panels p { margin: 0 0 8px; }
+.mx-panels p:last-child { margin-bottom: 0; }
