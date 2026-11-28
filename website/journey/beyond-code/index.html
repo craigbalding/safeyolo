@@ -1,0 +1,89 @@
+---
+layout: waypoint
+full_width: true
+permalink: /journey/beyond-code/
+title: "Beyond code · SafeYOLO journey"
+description: "Agents that run services for other agents and for you, manage remote systems through mediated API calls, and feed a media library only through checks they cannot skip."
+act: "Act 2"
+waypoint: 4
+headline: "Agents that run things, not just write code"
+lede: "Once an agent can work safely, you'll want it to host an app, operate a remote system or bring files into your library. Each needs reach without handing over the keys."
+lit: "checkpoint credentials sandbox"
+next:
+  title: "Approvals that scale"
+  url: /journey/approvals/
+  blurb: "What happens when an agent needs more than it has."
+claims:
+- BB-08  # service capabilities
+- BB-09  # host-secret custody
+- BB-16  # disposable-job isolation
+- BB-17  # disposable-job network authority
+- BB-20  # agent-provided services
+- BB-23  # desktop and service sharing
+---
+<h2>Three kinds of reach</h2>
+<div class="cards">
+  <div class="card"><h3>Host a service</h3><p>An agent runs an app in its sandbox. Other agents call it through the gateway with their own permissions; you reach it on your host's localhost or over your tailnet.</p></div>
+  <div class="card"><h3>Operate remote systems</h3><p>The agent calls Slack, GitHub, a Docker host or your own API with a scoped token. The real key stays on your host. See <a href="/journey/masked-apis/">masked APIs</a> and <a href="/journey/docker/">Docker</a>.</p></div>
+  <div class="card"><h3>Bring files in safely</h3><p>The agent asks for a media file; a trusted executor fetches, checks and imports it. The agent never writes to the library.</p></div>
+</div>
+
+<h2>Protected media ingestion</h2>
+<p>A worked composition that ships with SafeYOLO's commissioning skill: the agent picks what to fetch, but only a file that passes two isolated checks reaches your library.</p>
+<figure class="mx-fig">
+<svg viewBox="0 0 400 560" role="img" aria-label="The agent requests the adopted ingest operation for one exact HTTPS URL and digest. A trusted executor fetches it into private quarantine. Two disposable jobs with no network check the same bytes: one validates the media with ffprobe, the other scans it with ClamAV using pinned signature files. Only if both pass for those bytes does the executor import the file atomically into the library and write a receipt. The agent cannot write to quarantine, the checks or the library.">
+  <defs><marker id="bca" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a8a85"/></marker></defs>
+  <rect class="box" x="8" y="8" width="384" height="62" rx="12" stroke-dasharray="6 4"/>
+  <text x="24" y="34" class="b" font-size="15">Agent</text>
+  <text x="24" y="56" font-size="13">requests the adopted ingest operation</text>
+  <path class="flow" d="M200 72 L200 96" stroke="#8a8a85" marker-end="url(#bca)"/>
+  <rect class="host" x="8" y="100" width="384" height="450" rx="14"/>
+  <text x="24" y="126" class="b" font-size="15">Trusted executor</text>
+  <text x="24" y="146" font-size="12.5" class="muted">outside every folder the agent can write</text>
+  <rect class="box" x="24" y="158" width="352" height="58" rx="10"/>
+  <text x="40" y="182" class="b" font-size="14">Fetch into private quarantine</text>
+  <text x="40" y="202" font-size="12.5">one exact HTTPS URL, size-limited, digest pinned</text>
+  <path class="flow" d="M110 218 L110 246" stroke="#8a8a85" marker-end="url(#bca)"/>
+  <path class="flow" d="M290 218 L290 246" stroke="#8a8a85" marker-end="url(#bca)"/>
+  <rect class="gate" x="24" y="250" width="170" height="96" rx="10"/>
+  <text x="38" y="274" class="gate-t" font-size="14">validate job</text>
+  <text x="38" y="296" class="gate-s" font-size="12.5">ffprobe on the bytes</text>
+  <text x="38" y="314" class="gate-s" font-size="12.5">read-only input</text>
+  <text x="38" y="332" class="gate-s" font-size="12.5">no network</text>
+  <rect class="gate" x="206" y="250" width="170" height="96" rx="10"/>
+  <text x="220" y="274" class="gate-t" font-size="14">scan job</text>
+  <text x="220" y="296" class="gate-s" font-size="12.5">ClamAV, pinned</text>
+  <text x="220" y="314" class="gate-s" font-size="12.5">signature files</text>
+  <text x="220" y="332" class="gate-s" font-size="12.5">no network</text>
+  <path class="flow" d="M110 348 L110 380" stroke="#8a8a85" marker-end="url(#bca)"/>
+  <path class="flow" d="M290 348 L290 380" stroke="#8a8a85" marker-end="url(#bca)"/>
+  <rect class="key" x="24" y="384" width="352" height="60" rx="10"/>
+  <text x="40" y="408" class="key-t" font-size="14">Both pass for these exact bytes?</text>
+  <text x="40" y="428" class="key-t" font-size="12.5" font-weight="500">otherwise the file stays in quarantine</text>
+  <path class="flow" d="M200 446 L200 474" stroke="#8a8a85" marker-end="url(#bca)"/>
+  <rect class="box" x="24" y="478" width="352" height="58" rx="10"/>
+  <text x="40" y="502" class="b" font-size="14">Atomic import into the library</text>
+  <text x="40" y="522" font-size="12.5">plus a JSON receipt of the source and both results</text>
+</svg>
+</figure>
+
+<h2>Hosting a service, step by step</h2>
+<ol class="mx-steps">
+<li>
+<h3>The agent runs the app</h3>
+<p>Inside its sandbox, on a port of its choosing. It is the agent's own service; nothing is exposed yet.</p>
+</li>
+<li>
+<h3>Choose who may use it</h3>
+<p>Other agents: describe the app as a sandbox-hosted service and authorise the agents that may call it, by route. You: publish the port to a loopback listener on your host, or through your tailnet.</p>
+</li>
+<li>
+<h3>Callers never reach the sandbox directly</h3>
+<p>Agents call the service's gateway address with their own tokens, through the same checks as any other service. Only the routes you granted reach the app.</p>
+</li>
+</ol>
+
+<div class="guarantees">
+<div><h3>What you get</h3><ul><li>Apps that agents build, usable by other agents and by you</li><li>Remote systems operated without keys in the sandbox</li><li>Files in your library only after checks the agent can't skip</li></ul></div>
+<div class="no"><h3>Worth knowing</h3><ul><li>The media recipe is a worked composition you adopt, with your own source, library and signature files</li><li>Apps an agent hosts are only as safe as their own authentication</li></ul></div>
+</div>

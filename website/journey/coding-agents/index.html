@@ -1,0 +1,99 @@
+---
+layout: waypoint
+full_width: true
+permalink: /journey/coding-agents/
+title: "Coding agents in YOLO mode · SafeYOLO journey"
+description: "Run Claude Code, Codex or Pi with permission prompts off inside a SafeYOLO sandbox, and keep your Claude or ChatGPT subscription login on the host."
+act: "Act 1"
+waypoint: 1
+headline: "Run Claude Code or Codex with the prompts off"
+lede: "YOLO mode is where coding agents are most useful and most dangerous. SafeYOLO gives them a machine to do it in, and can keep your subscription login out of that machine altogether."
+lit: "sandbox checkpoint credentials"
+next:
+  title: "Contain it"
+  url: /journey/contain-it/
+  blurb: "How the sandbox's single route out works."
+claims:
+- BB-01  # direct network egress
+- BB-03  # guest root containment
+- BB-08  # service capabilities
+- BB-09  # host-secret custody
+- BB-10  # subscription credential adoption and renewal
+---
+<h2>Where your login lives</h2>
+<div data-walk>
+<p>When you launch an agent, you choose who holds its Claude or ChatGPT subscription login:</p>
+<div class="mx-pick" role="group" aria-label="Login custody">
+  <button type="button" data-cap="host" aria-pressed="true">host vault</button>
+  <button type="button" data-cap="client" aria-pressed="false">in the sandbox</button>
+</div>
+<figure class="mx-fig">
+<svg viewBox="0 0 400 400" role="img" aria-label="With host vault custody, the coding client in the sandbox holds only a scoped stand-in token. The checkpoint checks the route, swaps in your subscription token from the host vault and renews it on the host. With custody in the sandbox, the client holds and refreshes the login itself, and the checkpoint still decides every request.">
+  <defs><marker id="caa" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a8a85"/></marker></defs>
+  <rect class="box" x="8" y="8" width="384" height="92" rx="12" stroke-dasharray="6 4"/>
+  <text x="24" y="34" class="b" font-size="15">Sandbox: Claude Code, Codex or Pi</text>
+  <text x="24" y="56" font-size="13.5">prompts off, guest root, your repo</text>
+  <g data-caps="host"><text x="24" y="82" font-size="13.5">holds only a scoped</text><text x="152" y="82" font-size="13.5" font-family="JetBrains Mono, monospace" class="b">sgw_</text><text x="190" y="82" font-size="13.5">token</text></g>
+  <g data-caps="client"><text x="24" y="82" font-size="13.5">holds your login and refresh token</text></g>
+  <path class="flow" d="M200 102 L200 132" stroke="#8a8a85" marker-end="url(#caa)"/>
+  <rect class="host" x="8" y="136" width="384" height="190" rx="14"/>
+  <text x="24" y="162" class="b" font-size="15">Your host</text>
+  <rect class="gate" x="24" y="174" width="352" height="74" rx="10"/>
+  <text x="40" y="200" class="gate-t" font-size="14.5">Checkpoint</text>
+  <text x="40" y="222" class="gate-s" font-size="13">network, credential and route checks</text>
+  <g data-caps="host"><text x="40" y="240" class="gate-s" font-size="13">then swaps in the real subscription token</text></g>
+  <g data-caps="client"><text x="40" y="240" class="gate-s" font-size="13">the client's own token passes through</text></g>
+  <g data-caps="host">
+  <rect class="key" x="24" y="258" width="352" height="56" rx="10"/>
+  <text x="40" y="282" class="key-t" font-size="14">Subscription login in the host vault</text>
+  <text x="40" y="302" class="key-t" font-size="12.5" font-weight="500">browser login and renewal happen on the host</text>
+  </g>
+  <g data-caps="client">
+  <rect class="box" x="24" y="258" width="352" height="56" rx="10"/>
+  <text x="40" y="282" class="b" font-size="14">Nothing extra on the host</text>
+  <text x="40" y="302" font-size="12.5">the sandbox can read its copied login</text>
+  </g>
+  <path class="flow" d="M200 328 L200 356" stroke="#8a8a85" marker-end="url(#caa)"/>
+  <rect class="box" x="80" y="360" width="240" height="34" rx="10"/>
+  <text x="96" y="382" class="b" font-size="13.5">api.anthropic.com / chatgpt.com</text>
+</svg>
+</figure>
+<div class="mx-panels">
+  <div data-caps="host"><p><b>Host vault</b> (Claude Code and Codex): the provider login never enters the sandbox. The checkpoint renews it on the host; if renewal fails, the request gets a 503 rather than an old token.</p></div>
+  <div data-caps="client"><p><b>In the sandbox</b>: the familiar setup, where the client keeps its own login. Copying it in needs your consent, and the agent can read what was copied.</p></div>
+</div>
+</div>
+<script src="/assets/js/walkthrough.js" defer></script>
+<noscript><p class="mx-note">Host vault keeps the subscription login on your host and gives the client a scoped token. In the sandbox, the client holds and refreshes its own login.</p></noscript>
+
+<h2>How it works, step by step</h2>
+<ol class="mx-steps">
+<li>
+<h3>Launch with host-vault custody</h3>
+<p>The guide imports your existing host login, or runs the provider's login on the host, and configures the client inside the sandbox. You don't edit config files or handle tokens.</p>
+<pre><code>safeyolo agent launch ~/project --name alice --harness claude --authentication host-vault</code></pre>
+</li>
+<li>
+<h3>The client gets a scoped token each launch</h3>
+<p>Each time the client starts, it receives a current <code>sgw_</code> token for the inference capability. That capability covers the model requests, token counting and the client's startup calls. Account management, logins and plugin downloads are not on it.</p>
+</li>
+<li>
+<h3>The prompts are already off</h3>
+<p>SafeYOLO starts Claude Code with <code>--dangerously-skip-permissions</code> and Codex with <code>--dangerously-bypass-approvals-and-sandbox</code>. The agent installs, edits and runs whatever it needs inside its own machine, and SafeYOLO decides what leaves it.</p>
+</li>
+<li>
+<h3>Approve the first request once</h3>
+<p>The first model request can stop for a network, credential or risky-route approval under your policy. Approve it for the agent's run and retry.</p>
+<pre><code>safeyolo approvals list --agent alice
+safeyolo approvals approve APPROVAL_ID --option run</code></pre>
+</li>
+<li>
+<h3>Revoke when you're done</h3>
+<pre><code>safeyolo services revoke alice claude</code></pre>
+</li>
+</ol>
+
+<div class="guarantees">
+<div><h3>What you get</h3><ul><li>Claude Code, Codex and Pi with permission prompts off</li><li>Your subscription login out of reach of the agent, if you choose</li><li>Renewal on the host, never a stale token as fallback</li></ul></div>
+<div class="no"><h3>Worth knowing</h3><ul><li>Host-vault custody covers Claude and ChatGPT subscriptions, not separately billed API keys</li><li>Proven with Claude Code 2.1.306 and Codex 0.163.0 on Ubuntu</li></ul></div>
+</div>
