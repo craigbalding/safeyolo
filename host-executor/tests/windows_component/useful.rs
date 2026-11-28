@@ -59,9 +59,7 @@ pub(super) fn run(root: PathBuf, attempt: &str) {
     );
     assert!(full_root.is_absolute());
     let configuration = load(&root);
-    let NativeRuntime::Windows(runtime) = configuration.native else {
-        panic!("Windows required")
-    };
+    let NativeRuntime::Windows(runtime) = configuration.native;
     let identity = configuration.target.package.operations["observe"]
         .execution
         .identity
@@ -244,6 +242,25 @@ pub(super) fn run(root: PathBuf, attempt: &str) {
         offset: 0,
         max_bytes: 4096,
     });
+    let operation = &fixture.target.package.operations["read-result"];
+    let invocation = Invocation {
+        operation_id: "read-result".into(),
+        resource_id: "fixture".into(),
+        operation_sha256: fixture
+            .target
+            .package
+            .operation_sha256("read-result")
+            .unwrap(),
+        implementation_sha256: operation.implementation_sha256(),
+        arguments: BTreeMap::new(),
+        expected_assessment_sha256: None,
+    };
+    let Response::Proposal { prepared, .. } = fixture.call(Action::Propose { invocation }) else {
+        panic!("inspection preparation failed before expiry");
+    };
+    let invocation = fixture.signed(Action::Invoke {
+        invocation: prepared.invocation,
+    });
     let mut expired = load(&root);
     expired
         .target
@@ -258,6 +275,9 @@ pub(super) fn run(root: PathBuf, attempt: &str) {
     fs::write(config_path(&root), serde_json::to_vec(&expired).unwrap()).unwrap();
     assert!(
         matches!(fixture.bytes(Verb::Output, &read), Response::Refused { refusal } if refusal.code == RefusalCode::Expired)
+    );
+    assert!(
+        matches!(fixture.bytes(Verb::Invoke, &invocation), Response::Refused { refusal } if refusal.code == RefusalCode::Expired)
     );
     assert_eq!(fs::read(&file).unwrap(), b"partial\n");
     assert!(fs::metadata(full_root.join("partial.bin")).unwrap().len() > 0);

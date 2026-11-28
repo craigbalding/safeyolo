@@ -2425,7 +2425,7 @@ pub fn main() {
             assert_ne!(unsafe { StartServiceCtrlDispatcherW(table.as_ptr()) }, 0);
         }
         _ => println!(
-            "Windows native fixture skipped: explicitly select --prepare/--native with the owned prepared inputs"
+            "Windows native fixture skipped: select --prepare/--native or --useful ROOT ATTEMPT with owned prepared inputs; --useful needs SAFEYOLO_HOST_EXECUTOR_FULL_ROOT on an owned bounded test volume"
         ),
     }
 }
