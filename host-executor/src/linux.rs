@@ -67,6 +67,7 @@ pub(crate) fn process_enforcement(operation: &Operation) -> Vec<String> {
         .execution
         .broader
         .contains(&BroaderBound::ProcessVisibility)
+        || !operation.execution.delegated_services.is_empty()
     {
         return Vec::new();
     }
@@ -546,11 +547,12 @@ impl LinuxRuntime {
         )?;
         let service = crate::unix_services::validate(operation)?;
         let endpoint = crate::endpoints::validate(operation)?;
-        let host_processes = service
-            || operation
+        let background = !service
+            && operation
                 .execution
                 .broader
                 .contains(&BroaderBound::ProcessVisibility);
+        let host_processes = service || background;
         let tcp = TcpAccess::selected(operation);
         let seccomp = socket_filter(service, tcp, endpoint, listener.is_some(), host_processes)?;
         let command = operation.command(&receipt.prepared.invocation.arguments)?;
@@ -796,7 +798,7 @@ impl LinuxRuntime {
                     .try_wait()
                     .map_err(unavailable)?;
             }
-            if status.is_some() && (!host_processes || empty(&group.path)?) {
+            if status.is_some() && (!background || empty(&group.path)?) {
                 break;
             }
         }
