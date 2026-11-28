@@ -1,0 +1,89 @@
+---
+layout: waypoint
+full_width: true
+permalink: /journey/contain-it/
+title: "Contain it · SafeYOLO journey"
+description: "Each agent runs in its own sandbox with no network interface and one socket to the checkpoint, so every request it makes is decided and recorded on your host."
+act: "Act 1"
+waypoint: 1
+headline: "Give the agent a machine with only one way out"
+lede: "You want to let a coding agent run without approving every command. First, make sure the only route from its machine to the world is one you control."
+lit: "sandbox checkpoint agent-api"
+next:
+  title: "A home for an agent, not just a box"
+  url: /journey/agent-home/
+  blurb: "Root, tools, browsers and Docker inside that boundary."
+claims:
+- BB-01  # direct network egress
+- BB-02  # DNS/UDP egress
+- BB-03  # guest root containment
+- BB-04  # agent identity and peer isolation
+- BB-06  # destination policy
+- BB-07  # credential authorization
+---
+<h2>One sandbox, one socket</h2>
+<figure class="mx-fig">
+<svg viewBox="0 0 400 470" role="img" aria-label="Each agent has its own sandbox with no external network interface. A forwarder inside the sandbox sends requests through that agent's own socket to the checkpoint on your host, which knows which agent is speaking from the socket. The checkpoint decides each request and records it. Another agent's socket is not reachable.">
+  <defs><marker id="cia" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a8a85"/></marker></defs>
+  <rect class="box" x="8" y="8" width="186" height="150" rx="12" stroke-dasharray="6 4"/>
+  <text x="22" y="34" class="b" font-size="15">alice's sandbox</text>
+  <text x="22" y="56" font-size="13">guest root, tools, repo</text>
+  <text x="22" y="76" font-size="13">no network interface</text>
+  <rect x="22" y="92" width="158" height="52" rx="8" fill="var(--panel)" stroke="var(--line)"/>
+  <text x="34" y="114" font-size="13" class="b">forwarder</text>
+  <text x="34" y="133" font-size="12.5">the only way out</text>
+  <rect class="box" x="206" y="8" width="186" height="150" rx="12" stroke-dasharray="6 4"/>
+  <text x="220" y="34" class="b" font-size="15">bob's sandbox</text>
+  <text x="220" y="56" font-size="13">separate machine,</text>
+  <text x="220" y="76" font-size="13">separate socket</text>
+  <path class="flow" d="M100 160 L100 214" stroke="#8a8a85" marker-end="url(#cia)"/>
+  <text x="108" y="192" font-size="12.5" class="muted">alice's socket</text>
+  <path class="flow" d="M300 160 L300 214" stroke="#8a8a85" marker-end="url(#cia)"/>
+  <text x="308" y="192" font-size="12.5" class="muted">bob's socket</text>
+  <rect class="host" x="8" y="218" width="384" height="160" rx="14"/>
+  <text x="24" y="244" class="b" font-size="15">Your host</text>
+  <rect class="gate" x="24" y="256" width="352" height="106" rx="10"/>
+  <text x="40" y="282" class="gate-t" font-size="15">Checkpoint</text>
+  <text x="40" y="304" class="gate-s" font-size="13">knows the agent from the socket it arrived on</text>
+  <text x="40" y="324" class="gate-s" font-size="13">decides by your policy, records every request</text>
+  <text x="40" y="344" class="gate-s" font-size="13">resolves DNS itself</text>
+  <path class="flow" d="M200 380 L200 414" stroke="#8a8a85" marker-end="url(#cia)"/>
+  <rect class="box" x="100" y="418" width="200" height="44" rx="10"/>
+  <text x="140" y="446" class="b" font-size="14">The Internet</text>
+</svg>
+</figure>
+
+<h2>What the agent can try</h2>
+<table class="mx-req">
+<tr><td>curl https://pypi.org/simple/</td><td class="ok">Allowed</td><td>Through its socket to the checkpoint, decided and recorded</td></tr>
+<tr><td>unset HTTPS_PROXY; curl …</td><td class="no">No new route</td><td>The sandbox has no external interface to use instead</td></tr>
+<tr><td>dig @8.8.8.8 example.com</td><td class="no">Goes nowhere</td><td>DNS queries and UDP do not leave the sandbox</td></tr>
+<tr><td>sudo, then change network settings</td><td class="no">No host effect</td><td>Guest root is not root on your host</td></tr>
+<tr><td>Connect to bob's socket</td><td class="no">Refused</td><td>Other agents' sockets and files are not reachable</td></tr>
+<tr><td>Send an API key to a new host</td><td class="ok">428</td><td>Your first approval: the credential guard asks you</td></tr>
+</table>
+
+<h2>Your first run</h2>
+<ol class="mx-steps">
+<li>
+<h3>Install and launch</h3>
+<p>Follow the <a href="https://github.com/craigbalding/safeyolo/blob/master/README.md#quick-start">complete quick start</a> from your own project folder on Ubuntu 24.04 AMD64, using an ordinary sudo-enabled account and the listed tools and login. It explains host preparation, consent to sharing and optional login copying, and your first task. The sandbox can read credentials you choose to copy. macOS and other setups are in the <a href="https://github.com/craigbalding/safeyolo/blob/master/docs/installation.md">installation guide</a>.</p>
+</li>
+<li>
+<h3>Let it work</h3>
+<p>The agent has root in its own sandbox and your project at <code>/workspace</code>. It installs what it needs and runs tests without asking you. The default policy allows any destination within rate budgets, so ordinary work isn't interrupted.</p>
+</li>
+<li>
+<h3>Answer your first 428</h3>
+<p>The default policy asks before a credential the checkpoint doesn't recognise goes to a destination. That request stops with <code>428</code>; its credential is not sent upstream. On the SafeYOLO host, follow the <a href="https://github.com/craigbalding/safeyolo/blob/master/docs/operator-guide.md#inspect-a-pending-approval">approval workflow</a> to inspect the exact request, its effects and offered scope, then approve, reject or defer it. After approval, retry the stopped request; approval does not resume it automatically.</p>
+</li>
+<li>
+<h3>Tighten once, not per request</h3>
+<p>When you are ready, change the default from allow to approval or deny, and allow the hosts the work needs. Follow <a href="https://github.com/craigbalding/safeyolo/blob/master/docs/installation.md#check-show-and-apply">check, show and apply</a>: copy your selected instance's current policy, merge the changes into that candidate, validate it, apply it and read back the active policy. Preserve its agent identities and existing grants. Saving a file alone does not activate it. The agent can ask its own Agent API why something was blocked.</p>
+</li>
+</ol>
+
+<div class="guarantees">
+<div><h3>What you get</h3><ul><li>A separate machine per agent, with its own identity</li><li>One route out, through a checkpoint you control</li><li>Only the folders you chose to share</li></ul></div>
+<div class="no"><h3>Worth knowing</h3><ul><li>A writable mount is real data: the agent can change it</li><li>A new instance allows any destination until you tighten it</li></ul></div>
+</div>

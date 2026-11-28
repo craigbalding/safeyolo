@@ -328,3 +328,4 @@ h3 { font-size: 20px; font-weight: 700; }
 .mx-pick-wrap button { border: 1px solid var(--ink); border-radius: 999px; }
 .mx-panels p { margin: 0 0 8px; }
 .mx-panels p:last-child { margin-bottom: 0; }
+.mx-fig .out { display: none; }
