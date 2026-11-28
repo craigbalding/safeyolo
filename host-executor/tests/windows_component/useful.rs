@@ -214,13 +214,16 @@ pub(super) fn run(root: PathBuf, attempt: &str, retained: Option<&str>) {
             fs::remove_file(&marker).unwrap();
         }
         let (job, _) = fixture.invoke(mode);
-        wait_file(&marker);
+        let ready = wait_file(&marker);
         let processes = if mode == "cancel" {
             let running = started_job(&mut fixture, &job.job_id);
             let handles = observe_job_processes(&fixture, &job);
+            let child: u32 = std::str::from_utf8(&ready).unwrap().parse().unwrap();
             assert!(
-                handles.len() >= 2,
-                "observe the real parent and child before cancellation"
+                handles
+                    .iter()
+                    .any(|handle| unsafe { GetProcessId(handle.0) } == child),
+                "observe the actual waiting child in the Job before cancellation"
             );
             fixture.call(Action::Cancel {
                 job_id: job.job_id.clone(),
@@ -257,9 +260,25 @@ pub(super) fn run(root: PathBuf, attempt: &str, retained: Option<&str>) {
         inspect(&mut fixture, "read-result", b"partial\n", true);
     }
 
+    storage_checks(&mut fixture, &full_root);
+}
+
+pub(super) fn storage(root: PathBuf, attempt: &str) {
+    let full_root = PathBuf::from(
+        std::env::var_os("SAFEYOLO_HOST_EXECUTOR_FULL_ROOT")
+            .expect("select the existing owned bounded test volume"),
+    );
+    let mut fixture = Fixture::new(root, false);
+    fixture.phase = format!("useful-storage-{attempt}");
+    storage_checks(&mut fixture, &full_root);
+}
+
+fn storage_checks(fixture: &mut Fixture, full_root: &Path) {
+    let root = fixture.root.clone();
+    let file = root.join("work/result.bin");
     let (job, _) = fixture.invoke("full");
     let result = fixture.terminal(&job.job_id);
-    let stream = job_output(&mut fixture, &job.job_id);
+    let stream = job_output(fixture, &job.job_id);
     println!(
         "bounded-volume failure {}",
         String::from_utf8_lossy(&stream)
@@ -269,12 +288,12 @@ pub(super) fn run(root: PathBuf, attempt: &str, retained: Option<&str>) {
     let error: serde_json::Value = serde_json::from_slice(&stream).unwrap();
     assert_eq!(error["disk_full"], true);
     assert!(error["partial_bytes"].as_u64().unwrap() > 0);
-    inspect(&mut fixture, "read-full", b"xxx", false);
-    restart(&mut fixture);
-    inspect(&mut fixture, "read-full", b"xxx", false);
+    inspect(fixture, "read-full", b"xxx", false);
+    restart(fixture);
+    inspect(fixture, "read-full", b"xxx", false);
     let (missing, _) = fixture.invoke("read-missing");
     assert_eq!(fixture.terminal(&missing.job_id).state, JobState::Failed);
-    assert!(!job_output(&mut fixture, &missing.job_id).is_empty());
+    assert!(!job_output(fixture, &missing.job_id).is_empty());
 
     let original = fs::read(config_path(&root)).unwrap();
     let read = fixture.signed(Action::Output {
@@ -322,10 +341,10 @@ pub(super) fn run(root: PathBuf, attempt: &str, retained: Option<&str>) {
     assert_eq!(fs::read(&file).unwrap(), b"partial\n");
     assert!(fs::metadata(full_root.join("partial.bin")).unwrap().len() > 0);
     fs::write(config_path(&root), original).unwrap();
-    assert_eq!(job_output(&mut fixture, &job.job_id), stream);
-    inspect(&mut fixture, "read-result", b"partial\n", true);
+    assert_eq!(job_output(fixture, &job.job_id), stream);
+    inspect(fixture, "read-result", b"partial\n", true);
     println!(
-        "Windows useful work, signed inspection, recovery, cancellation and bounded-volume disk-full checks passed"
+        "Windows bounded-volume disk-full, retained inspection and expiry checks passed"
     );
 }
 

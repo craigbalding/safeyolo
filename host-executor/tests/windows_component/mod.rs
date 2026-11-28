@@ -2329,6 +2329,9 @@ pub fn main() {
         Some("--useful") if args.len() == 3 => {
             useful::run(PathBuf::from(&args[1]), &args[2], None);
         }
+        Some("--useful-storage") if args.len() == 3 => {
+            useful::storage(PathBuf::from(&args[1]), &args[2]);
+        }
         Some("--useful-resume") if args.len() == 4 => {
             useful::run(PathBuf::from(&args[1]), &args[2], Some(&args[3]));
         }

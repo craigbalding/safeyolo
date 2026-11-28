@@ -34,6 +34,8 @@
 //! never select the system volume. Prepare a fresh root and attempt for each run.
 //! --useful-resume ROOT ATTEMPT JOB resumes inspection/lifecycle checks from an
 //! already completed useful-work job without repeating its file/network effects.
+//! --useful-storage ROOT ATTEMPT resumes the bounded-volume/expiry tail after
+//! completed file and cancellation checks; it preserves their original jobs.
 //! --dummy-service [CONFIG OBSERVATION] optionally consumes the owned application
 //! configuration at startup and records its bytes/hash and actual service PID.
 #[cfg(windows)]
