@@ -710,6 +710,9 @@ pub(super) async fn invoke(
     let recovering_uncertainty = supervisor.state.phase == "uncertain";
     let mut command = tokio::process::Command::new(program);
     let args = arguments(supervisor);
+    if supervisor.config.harness == "codex" {
+        command.args(crate::coding_client::codex_api_key_arguments(&args)?);
+    }
     if claude {
         preflight::claude_arguments(&args)?;
         // Select the session before dispatch so even an interrupted first turn
