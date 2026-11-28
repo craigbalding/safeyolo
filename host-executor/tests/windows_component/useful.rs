@@ -201,7 +201,6 @@ pub(super) fn run(root: PathBuf, attempt: &str, retained: Option<&str>) {
     } else {
         connected_work(root.clone(), attempt, &full_root)
     };
-    let file = root.join("work/result.bin");
     inspect(&mut fixture, "read-result", b"created\nmodified\n", true);
     inspect(&mut fixture, "read-prefix", b"cre", false);
     restart(&mut fixture);
