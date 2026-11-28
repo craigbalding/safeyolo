@@ -21,26 +21,168 @@ claims:
 - BB-21  # Docker API scopes
 - BB-40  # injected header redacted in stored flows
 - BB-43  # approval does not replay the blocked request
+- BB-04  # agent identity from its own socket
 - decision:credentials
 ---
-<h2>The problem with handing over tokens</h2>
-<p>An agent with a token in its environment can send that token anywhere, use it for anything the token allows, and leak it in a log. Scoping the token at the vendor helps, but the secret is still in the sandbox.</p>
+<style>
+.mx-fig { margin: 18px 0 8px; }
+.mx-fig svg { width: 100%; max-width: 440px; height: auto; display: block; margin: 0 auto; }
+.mx-fig svg text { font-family: Inter, sans-serif; fill: var(--ink); }
+.mx-fig .box { fill: var(--bg); stroke: var(--ink); stroke-width: 1.5; }
+.mx-fig .host { fill: var(--panel); stroke: var(--ink); stroke-width: 2; }
+.mx-fig .gate { fill: #1c1c1e; }
+.mx-fig .gate-t { fill: #fce139 !important; font-weight: 700; }
+.mx-fig .gate-s { fill: #e8e8e3 !important; }
+.mx-fig .key { fill: #fce139; stroke: #1c1c1e; stroke-width: 1.5; }
+.mx-fig .key-t { fill: #1c1c1e !important; font-weight: 700; }
+.mx-fig .flow { stroke: var(--ink); stroke-width: 2.5; fill: none; }
+.mx-fig .flow-key { stroke: #b39700; stroke-width: 2.5; fill: none; stroke-dasharray: 6 4; }
+.mx-fig .muted { fill: var(--muted) !important; }
+.mx-fig .b { font-weight: 700; }
+.mx-steps { counter-reset: mx; list-style: none; padding: 0; margin: 20px 0; }
+.mx-steps > li { counter-increment: mx; border: 1px solid var(--line); border-radius: 14px; padding: 18px 20px 16px 64px; margin: 0 0 14px; position: relative; background: var(--bg); }
+.mx-steps > li::before { content: counter(mx); position: absolute; left: 18px; top: 16px; width: 32px; height: 32px; border-radius: 50%; background: #fce139; color: #1c1c1e; font: 800 17px/32px "Inter Tight", Inter, sans-serif; text-align: center; }
+.mx-steps h3 { margin: 2px 0 8px; font-size: 18px; }
+.mx-steps p { margin: 0 0 10px; }
+.mx-routes { display: grid; gap: 6px; margin: 12px 0 4px; font: 14px/1.4 "JetBrains Mono", monospace; }
+.mx-routes div { display: flex; gap: 10px; align-items: baseline; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--line); }
+.mx-routes .in { background: light-dark(#fff8d1, #2c2a14); border-color: #b39700; }
+.mx-routes .out { color: var(--muted); text-decoration: line-through; text-decoration-color: var(--muted); }
+.mx-routes b { min-width: 3.5em; }
+.mx-pick { display: inline-flex; border: 1px solid var(--ink); border-radius: 999px; overflow: hidden; margin: 6px 0 4px; }
+.mx-pick button { font: 600 14px Inter, sans-serif; padding: 6px 14px; border: 0; background: transparent; color: var(--ink); cursor: pointer; }
+.mx-pick button[aria-pressed="true"] { background: #fce139; color: #1c1c1e; }
+.mx-req { width: 100%; border-collapse: collapse; margin: 10px 0 4px; font-size: 14.5px; }
+.mx-req td { padding: 8px 8px; border-top: 1px solid var(--line); vertical-align: top; }
+.mx-req td:first-child { font-family: "JetBrains Mono", monospace; font-size: 13.5px; overflow-wrap: anywhere; }
+.mx-req .ok { color: light-dark(#0f7b55, #5fd3a3); font-weight: 700; white-space: nowrap; }
+.mx-req .no { color: light-dark(#b3261e, #ff8a7a); font-weight: 700; white-space: nowrap; }
+.mx-note { font-size: 14.5px; color: var(--muted); }
+.mx-routes span { overflow-wrap: anywhere; min-width: 0; }
+@media (max-width: 560px) {
+  .mx-steps > li { padding: 56px 16px 14px; }
+  .mx-steps > li::before { left: 16px; top: 14px; }
+  .mx-routes { font-size: 12.5px; }
+  .mx-req tr { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; border-top: 1px solid var(--line); padding: 8px 0; }
+  .mx-req td { border: 0; padding: 0; }
+  .mx-req td:first-child { grid-column: 1 / -1; }
+}
+</style>
 
-<h2>What you do</h2>
-<p>Use the host account owning a running instance with Alice's trusted listener already configured. This example selects the default installation and instance at <code>$HOME/.safeyolo</code>; for another instance, change both paths. Obtain a Slack token for the account you intend Alice to use. The <a href="https://github.com/craigbalding/safeyolo/blob/master/docs/credentials.md#store-a-local-credential">credential guide</a> covers listener setup, storage and verification.</p>
-<p>These commands store the token and activate Slack's read-only <code>reader</code> capability for Alice. <code>--allow-host-network</code> also permits host-wide network access to <code>slack.com</code>; the service authorization remains scoped to Alice. <code>credentials add</code> prompts without echo and replaces any existing <code>slack-account</code> credential. On the first write, choose encrypted local storage or passphrase protection; enter <code>q</code> to cancel before creation.</p>
-<pre><code>"$HOME/.safeyolo/bin/safeyolo" --instance-dir "$HOME/.safeyolo" credentials add slack-account
-"$HOME/.safeyolo/bin/safeyolo" --instance-dir "$HOME/.safeyolo" services authorize alice slack --capability reader --credential slack-account --account operator --allow-host-network
-"$HOME/.safeyolo/bin/safeyolo" --instance-dir "$HOME/.safeyolo" services authorized alice</code></pre>
-<p>The last command shows Alice's current service token, credential reference, account, capability and routes. An upstream request still needs sufficient Slack permissions.</p>
+<h2>The idea in one picture</h2>
+<p>Your agent wants to call a third-party API, here Slack, machine to machine. The token you hold may be far more powerful than the job needs. It stays on your host, in 1Password or SafeYOLO's own vault. The agent gets a stand-in token that only opens the routes you chose.</p>
 
-<h2>What the agent does</h2>
-<ol>
-<li>It fetches its own scoped <code>sgw_</code> token from the Agent API, using the identity of its socket.</li>
-<li>It sends that token in the service's usual header, like any API client.</li>
-<li>The <a href="/how-it-works/checkpoint/">checkpoint</a> checks the method and path against the capability, then replaces the token with your real credential on the way out.</li>
+<figure class="mx-fig">
+<svg viewBox="0 0 400 600" role="img" aria-label="The agent sandbox holds only an sgw_ stand-in token. Its request goes to the SafeYOLO checkpoint on your host, which checks the token, the route and any contract values. Allowed requests get the real key from 1Password or the SafeYOLO vault and go on to Slack. Other requests are refused with a 403 before Slack sees anything.">
+  <defs><marker id="mxa" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a8a85"/></marker></defs>
+  <rect class="box" x="70" y="8" width="260" height="78" rx="12" stroke-dasharray="6 4"/>
+  <text x="88" y="36" class="b" font-size="17">Agent sandbox</text>
+  <text x="88" y="64" font-size="15">holds only</text>
+  <text x="172" y="64" font-size="15" font-family="JetBrains Mono, monospace" class="b">sgw_8f2…</text>
+  <path class="flow" d="M200 88 L200 128" stroke="#8a8a85" marker-end="url(#mxa)"/>
+  <text x="210" y="114" font-size="13" class="muted">request + stand-in token</text>
+  <rect class="host" x="8" y="132" width="384" height="300" rx="14"/>
+  <text x="26" y="160" class="b" font-size="16">Your host</text>
+  <rect class="key" x="26" y="174" width="348" height="58" rx="10"/>
+  <text x="44" y="199" class="key-t" font-size="16">Powerful Slack token</text>
+  <text x="44" y="220" class="key-t" font-size="14" font-weight="500">in 1Password or the SafeYOLO vault</text>
+  <path class="flow-key" d="M200 234 L200 256" stroke="#b39700" marker-end="url(#mxa)"/>
+  <rect class="gate" x="26" y="260" width="348" height="154" rx="10"/>
+  <text x="44" y="288" class="gate-t" font-size="17">SafeYOLO checkpoint</text>
+  <text x="44" y="316" class="gate-s" font-size="15">1. Token belongs to this agent?</text>
+  <text x="44" y="342" class="gate-s" font-size="15">2. Method and path in its capability?</text>
+  <text x="44" y="368" class="gate-s" font-size="15">3. Values within the contract?</text>
+  <text x="44" y="394" class="gate-s" font-size="15">4. Swap in the real key</text>
+  <path class="flow" d="M110 434 L110 480" stroke="#8a8a85" marker-end="url(#mxa)"/>
+  <text x="120" y="462" font-size="13" class="muted">all checks pass</text>
+  <path class="flow" d="M290 434 L290 480" stroke="#8a8a85" marker-end="url(#mxa)"/>
+  <text x="300" y="462" font-size="13" class="muted">any fails</text>
+  <rect class="box" x="8" y="484" width="190" height="108" rx="12"/>
+  <text x="24" y="512" class="b" font-size="16">slack.com</text>
+  <text x="24" y="538" font-size="14">gets the real token,</text>
+  <text x="24" y="558" font-size="14">only on allowed</text>
+  <text x="24" y="578" font-size="14">routes</text>
+  <rect class="box" x="210" y="484" width="182" height="108" rx="12"/>
+  <text x="226" y="512" class="b" font-size="16">Refused: 403</text>
+  <text x="226" y="538" font-size="14">Slack never sees</text>
+  <text x="226" y="558" font-size="14">the request or</text>
+  <text x="226" y="578" font-size="14">the real token</text>
+</svg>
+</figure>
+
+<h2>How it works, step by step</h2>
+<p class="mx-note">To configure access, follow the <a href="https://github.com/craigbalding/safeyolo/blob/master/docs/credentials.md">complete host setup procedure</a>, including its 1Password setup if you use a reference.</p>
+<ol class="mx-steps">
+<li>
+<h3>Keep the key on your host</h3>
+<p>Store the token in SafeYOLO's encrypted vault, or leave it in 1Password and register a reference. With 1Password, SafeYOLO reads the secret only after a request passes the route and approval checks, and does not keep it.</p>
+</li>
+<li>
+<h3>Choose what the agent may call</h3>
+<p>A service definition lists the API's routes and groups them into capabilities. SafeYOLO ships definitions for Slack, GitHub, Git, Gmail, Claude and Codex. Your agent can prepare one for your own API with the bundled skill, or you can generate one from an OpenAPI specification.</p>
+<p>Pick a capability to see which Slack routes it opens:</p>
+<div class="mx-pick" role="group" aria-label="Slack capability">
+  <button type="button" data-cap="reader" aria-pressed="true">reader</button>
+  <button type="button" data-cap="poster" aria-pressed="false">poster</button>
+</div>
+<div class="mx-routes" id="mx-routes">
+  <div class="in" data-caps="reader poster"><b>POST</b><span>/api/conversations.list</span></div>
+  <div class="in" data-caps="reader poster"><b>POST</b><span>/api/conversations.history</span></div>
+  <div class="in" data-caps="reader poster"><b>POST</b><span>/api/users.list</span></div>
+  <div class="out" data-caps="poster"><b>POST</b><span>/api/chat.postMessage</span></div>
+  <div class="out" data-caps=""><b>POST</b><span>/api/admin.users.invite</span></div>
+  <div class="out" data-caps=""><b>POST</b><span>/api/files.upload</span></div>
+  <div class="out" data-caps=""><b>POST</b><span>… every other Slack method</span></div>
+</div>
+<p class="mx-note">Highlighted routes are open. Everything else, including admin methods and anything that would create new tokens, has no route.</p>
+</li>
+<li>
+<h3>The agent gets a stand-in token</h3>
+<p>The agent fetches its own <code>sgw_</code> token from the Agent API. SafeYOLO knows which agent is asking from the socket it connects on, so one agent cannot fetch another's token. The agent sends it in the usual <code>Authorization</code> header, like any API client.</p>
+</li>
+<li>
+<h3>Every request is checked on the way out</h3>
+<p>What happens to Alice's requests with the <span id="mx-capname">reader</span> capability:</p>
+<table class="mx-req" id="mx-req">
+<tr data-ok="reader poster"><td>POST /api/conversations.history</td><td class="ok">Allowed</td><td>Real key swapped in, sent to Slack</td></tr>
+<tr data-ok="poster"><td>POST /api/chat.postMessage</td><td class="no">Refused</td><td data-why="Not in this capability" data-base="Real key swapped in, sent to Slack">Not in this capability</td></tr>
+<tr data-ok=""><td>POST /api/admin.users.invite</td><td class="no">Refused</td><td>No route in any capability</td></tr>
+<tr data-ok=""><td>GET /api/conversations.history</td><td class="no">Refused</td><td>Right path, wrong method</td></tr>
+<tr data-ok=""><td>POST /api/%63onversations.history</td><td class="no">Refused</td><td>Encoded path tricks are refused</td></tr>
+<tr data-ok=""><td>Alice's token, sent by Bob</td><td class="no">Refused</td><td>Token belongs to another agent</td></tr>
+</table>
+<p class="mx-note">Refused requests get a 403 with a reason code, such as <code>ROUTE_DENIED</code> or <code>AGENT_MISMATCH</code>. Slack receives nothing, and with 1Password the secret is never read.</p>
+</li>
+<li>
+<h3>Narrow it further with a contract</h3>
+<p>Routes limit which calls are possible. A contract can also pin the values inside them, for example the one feed category an agent may manage in the shipped MiniFuse definition. A request for any other category is refused with <code>CONTRACT_VIOLATION</code> before it leaves your host.</p>
+</li>
 </ol>
-<p>Another agent, another destination, or a method or path outside the capability cannot use Alice's token. The service still applies its own permissions.</p>
+
+<script>
+(function () {
+  var pick = document.querySelectorAll('.mx-pick button');
+  function show(cap) {
+    pick.forEach(function (b) { b.setAttribute('aria-pressed', b.dataset.cap === cap ? 'true' : 'false'); });
+    document.querySelectorAll('#mx-routes div').forEach(function (r) {
+      var on = r.dataset.caps.split(' ').indexOf(cap) >= 0;
+      r.className = on ? 'in' : 'out';
+    });
+    document.getElementById('mx-capname').textContent = cap;
+    document.querySelectorAll('#mx-req tr').forEach(function (row) {
+      var ok = row.dataset.ok.split(' ').indexOf(cap) >= 0;
+      var cell = row.children[1], why = row.children[2];
+      if (!why.dataset.base) why.dataset.base = why.textContent;
+      cell.textContent = ok ? 'Allowed' : 'Refused';
+      cell.className = ok ? 'ok' : 'no';
+      why.textContent = (!ok && why.dataset.why) ? why.dataset.why : why.dataset.base;
+    });
+  }
+  pick.forEach(function (b) { b.addEventListener('click', function () { show(b.dataset.cap); }); });
+  show('reader');
+})();
+</script>
+<noscript><p class="mx-note">With the reader capability, only the first request is allowed; with poster, the second is allowed too. All the others are refused under either capability.</p></noscript>
 
 <h2>When it needs more</h2>
 <table>
