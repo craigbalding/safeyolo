@@ -42,6 +42,26 @@ claims:
 <p>Service risk approvals can apply <b>once</b>, for the <b>session</b>, or be <b>remembered</b>. A grant never widens what a capability allows; it only approves risk inside what you already authorised.</p>
 <h2>Separate questions, by design</h2>
 <p>Network permission, credential permission, service authorisation, contract binding and risky-route approval are decided independently. Saying yes to one never quietly says yes to another.</p>
+<figure class="mx-fig">
+<svg viewBox="0 0 400 400" role="img" aria-label="One request to Slack with a stored key can meet five separate decisions: network permission for slack.com, credential permission for that key at that destination, service authorisation for a capability, contract binding for the values it may use, and risky-route approval. Each has its own answer and its own record; a yes to one is never a yes to another.">
+  <rect class="box" x="8" y="8" width="384" height="52" rx="12" stroke-dasharray="6 4"/>
+  <text x="24" y="31" class="b" font-size="14">Alice calls Slack with your stored key</text>
+  <text x="24" y="50" font-size="12.5" font-family="JetBrains Mono, monospace">POST slack.com/api/…</text>
+  <g font-size="13.5">
+  <rect class="box" x="8" y="72" width="384" height="54" rx="10"/>
+  <text x="24" y="95" class="b">1 · Network</text><text x="24" y="115">May Alice reach slack.com at all?</text>
+  <rect class="box" x="8" y="134" width="384" height="54" rx="10"/>
+  <text x="24" y="157" class="b">2 · Credential</text><text x="24" y="177">May this key be sent to this destination?</text>
+  <rect class="box" x="8" y="196" width="384" height="54" rx="10"/>
+  <text x="24" y="219" class="b">3 · Service authorisation</text><text x="24" y="239">Does Alice hold a capability with this route?</text>
+  <rect class="box" x="8" y="258" width="384" height="54" rx="10"/>
+  <text x="24" y="281" class="b">4 · Contract binding</text><text x="24" y="301">If bound: are the values within the contract?</text>
+  <rect class="box" x="8" y="320" width="384" height="54" rx="10"/>
+  <text x="24" y="343" class="b">5 · Risky route</text><text x="24" y="363">If risky: approved once, for the session, or remembered?</text>
+  </g>
+  <text x="8" y="394" font-size="13" class="muted">Separate answers. A yes to one is never a yes to another.</text>
+</svg>
+</figure>
 <h2>Agents can propose, you adopt</h2>
 <p>An agent can submit a full proposed policy snapshot for your approval, and you review and adopt the exact change. Maintained host lists and signal feeds can update policy inputs, but receiving a signal never grants authority by itself.</p>
 <div class="guarantees">

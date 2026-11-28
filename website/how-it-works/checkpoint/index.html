@@ -45,6 +45,61 @@ claims:
 <li><b>Specialised paths</b>: Docker API mediation, coding-client routing and SSH</li>
 <li><b>Your own named checks</b>: rules you write over the request's facts</li>
 </ul>
+<h2>Follow a request</h2>
+<figure class="mx-fig">
+<svg viewBox="0 0 400 300" role="img" aria-label="An agent's request enters the checkpoint through the agent's own socket. It leaves with one of four answers: allowed and forwarded, 428 approval required, 403 denied, or 429 or 503 when a budget or circuit breaker stops it. Every answer is recorded.">
+  <defs><marker id="cpa" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a8a85"/></marker></defs>
+  <rect class="box" x="110" y="8" width="180" height="50" rx="12" stroke-dasharray="6 4"/>
+  <text x="128" y="38" class="b" font-size="15">Agent request</text>
+  <path class="flow" d="M200 60 L200 84" stroke="#8a8a85" marker-end="url(#cpa)"/>
+  <rect class="gate" x="20" y="88" width="360" height="74" rx="10"/>
+  <text x="36" y="114" class="gate-t" font-size="15">Checkpoint</text>
+  <text x="36" y="136" class="gate-s" font-size="13">policy · budgets · credential guard · gateway</text>
+  <text x="36" y="154" class="gate-s" font-size="13">named checks · every decision recorded</text>
+  <path class="flow" d="M58 164 L58 196" stroke="#8a8a85" marker-end="url(#cpa)"/>
+  <path class="flow" d="M152 164 L152 196" stroke="#8a8a85" marker-end="url(#cpa)"/>
+  <path class="flow" d="M248 164 L248 196" stroke="#8a8a85" marker-end="url(#cpa)"/>
+  <path class="flow" d="M342 164 L342 196" stroke="#8a8a85" marker-end="url(#cpa)"/>
+  <rect class="box" x="8" y="200" width="92" height="92" rx="10"/>
+  <text x="18" y="226" class="b" font-size="14">Allowed</text>
+  <text x="18" y="248" font-size="12.5">forwarded,</text>
+  <text x="18" y="266" font-size="12.5">key swapped</text>
+  <text x="18" y="284" font-size="12.5">in if needed</text>
+  <rect class="key" x="106" y="200" width="92" height="92" rx="10"/>
+  <text x="116" y="226" class="key-t" font-size="14">428</text>
+  <text x="116" y="248" class="key-t" font-size="12.5" font-weight="500">you approve</text>
+  <text x="116" y="266" class="key-t" font-size="12.5" font-weight="500">or deny</text>
+  <rect class="box" x="204" y="200" width="92" height="92" rx="10"/>
+  <text x="214" y="226" class="b" font-size="14">403</text>
+  <text x="214" y="248" font-size="12.5">denied by</text>
+  <text x="214" y="266" font-size="12.5">policy</text>
+  <rect class="box" x="302" y="200" width="90" height="92" rx="10"/>
+  <text x="312" y="226" class="b" font-size="14">429 / 503</text>
+  <text x="312" y="248" font-size="12.5">budget or</text>
+  <text x="312" y="266" font-size="12.5">circuit</text>
+  <text x="312" y="284" font-size="12.5">breaker</text>
+</svg>
+</figure>
+<div data-walk>
+<p>Pick a request to see which check decides it:</p>
+<div class="mx-pick mx-pick-wrap" role="group" aria-label="Example request">
+  <button type="button" data-cap="pkg" aria-pressed="true">package install</button>
+  <button type="button" data-cap="unlisted" aria-pressed="false">unlisted host</button>
+  <button type="button" data-cap="listed" aria-pressed="false">blocklisted host</button>
+  <button type="button" data-cap="cred" aria-pressed="false">unknown API key</button>
+  <button type="button" data-cap="loop" aria-pressed="false">runaway loop</button>
+  <button type="button" data-cap="gateway" aria-pressed="false">masked API call</button>
+</div>
+<div class="mx-panels">
+  <div data-caps="pkg"><p><code>GET https://pypi.org/simple/requests/</code></p><p><b>Network policy</b> allows it: the default policy allows any destination within rate budgets. <b>Allowed</b>, and recorded.</p></div>
+  <div data-caps="unlisted"><p><code>POST https://unknown.example/upload</code>, with <code>"*" = { egress = "prompt" }</code></p><p><b>Network policy</b> has no rule allowing this host, so it asks. <b>428</b>: you approve or deny, and the agent retries.</p></div>
+  <div data-caps="listed"><p><code>GET https://bad.example/payload</code>, where <code>bad.example</code> is on a threat list you deny</p><p><b>Network policy</b> matches the list rule. <b>403</b>, and nothing leaves your host.</p></div>
+  <div data-caps="cred"><p><code>POST https://api.example.com/v1/items</code> with <code>Authorization: Bearer sk-…</code></p><p>The <b>credential guard</b> recognises a credential this destination has not been approved to receive. Under the default <code>unknown_creds = "prompt"</code>: <b>428</b>, and the key is not sent.</p></div>
+  <div data-caps="loop"><p>A retry loop hammers one host faster than its rate allows: the default is <code>rate = 600</code> requests a minute.</p><p>The <b>rate budget</b> stops it: <b>429</b> with a Retry-After header. An upstream that keeps failing trips the <b>circuit breaker</b> instead: <b>503</b>.</p></div>
+  <div data-caps="gateway"><p><code>POST https://slack.com/api/conversations.history</code> with Alice's <code>sgw_</code> token</p><p>The <b>service gateway</b> checks the token's agent and the route against Alice's capability, then swaps in your real Slack key. <b>Allowed</b>. See <a href="/journey/masked-apis/">masked APIs</a>.</p></div>
+</div>
+</div>
+<script src="/assets/js/walkthrough.js" defer></script>
 <h2>Four answers</h2>
 <table>
 <tr><th>Response</th><th>Meaning</th></tr>

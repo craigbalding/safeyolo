@@ -32,6 +32,30 @@ claims:
 <tr><td><code>verify_output</code></td><td>Against the exact bytes an agent publishes</td><td>Acceptance is held</td></tr>
 <tr><td><code>after_complete</code></td><td>After completion, as a follow-up action</td><td>Reported; completion stands, and the action is not retried blindly</td></tr>
 </table>
+<figure class="mx-fig">
+<svg viewBox="0 0 400 470" role="img" aria-label="A piece of work moves from issue to claimed work, to published output, to acceptance and completion. The admit_issue gate runs before work is created, claimed or continued and holds the work if it fails. The verify_output gate checks the exact published bytes and holds acceptance if it fails. The after_complete gate runs a follow-up after completion; a failure is reported and completion stands.">
+  <defs><marker id="gta" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a8a85"/></marker></defs>
+  <g font-size="14">
+  <rect class="box" x="8" y="8" width="170" height="50" rx="10"/><text x="22" y="38" class="b">Issue or task</text>
+  <path class="flow" d="M93 60 L93 82" stroke="#8a8a85" marker-end="url(#gta)"/>
+  <rect class="gate" x="8" y="86" width="170" height="54" rx="10"/><text x="22" y="110" class="gate-t">admit_issue</text><text x="22" y="130" class="gate-s" font-size="12.5">before work starts</text>
+  <path class="flow" d="M180 113 L214 113" stroke="#8a8a85" marker-end="url(#gta)"/>
+  <rect class="box" x="218" y="86" width="174" height="54" rx="10"/><text x="232" y="110" class="b">fails: work held</text><text x="232" y="130" font-size="12.5">not created or claimed</text>
+  <path class="flow" d="M93 142 L93 164" stroke="#8a8a85" marker-end="url(#gta)"/>
+  <rect class="box" x="8" y="168" width="170" height="50" rx="10" stroke-dasharray="6 4"/><text x="22" y="198" class="b">Agent works</text>
+  <path class="flow" d="M93 220 L93 242" stroke="#8a8a85" marker-end="url(#gta)"/>
+  <rect class="gate" x="8" y="246" width="170" height="54" rx="10"/><text x="22" y="270" class="gate-t">verify_output</text><text x="22" y="290" class="gate-s" font-size="12.5">exact bytes published</text>
+  <path class="flow" d="M180 273 L214 273" stroke="#8a8a85" marker-end="url(#gta)"/>
+  <rect class="box" x="218" y="246" width="174" height="54" rx="10"/><text x="232" y="270" class="b">fails: acceptance held</text><text x="232" y="290" font-size="12.5">the output is not accepted</text>
+  <path class="flow" d="M93 302 L93 324" stroke="#8a8a85" marker-end="url(#gta)"/>
+  <rect class="box" x="8" y="328" width="170" height="50" rx="10"/><text x="22" y="358" class="b">Accepted, completed</text>
+  <path class="flow" d="M93 380 L93 402" stroke="#8a8a85" marker-end="url(#gta)"/>
+  <rect class="gate" x="8" y="406" width="170" height="54" rx="10"/><text x="22" y="430" class="gate-t">after_complete</text><text x="22" y="450" class="gate-s" font-size="12.5">follow-up action</text>
+  <path class="flow" d="M180 433 L214 433" stroke="#8a8a85" marker-end="url(#gta)"/>
+  <rect class="box" x="218" y="406" width="174" height="54" rx="10"/><text x="232" y="430" class="b">fails: reported</text><text x="232" y="450" font-size="12.5">completion stands</text>
+  </g>
+</svg>
+</figure>
 <h2>Evidence the agents cannot fake</h2>
 <p>A job has no network by default. A Hyperlight job that needs a service asks the host to make a mediated call: the job never holds a token, and the host keeps the exact response bytes and digests. A gVisor or VZ job with network enabled goes through the checkpoint under its own gate identity, with scoped service tokens. The real credentials stay on the host either way. A manual preview, a caller-supplied result or a guest-supplied timestamp cannot satisfy a gate.</p>
 <div class="guarantees">
