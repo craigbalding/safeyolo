@@ -65,7 +65,7 @@ claims:
 <p>In every case the agent uses the ordinary <code>docker</code> and <code>docker compose</code> commands. For options 2 and 3 it never holds a daemon socket or the endpoint's credential: SafeYOLO checks each Docker management request against the agent's capability before forwarding it.</p>
 
 <h2>How it works, step by step</h2>
-<p class="mx-note">Commands are shortened. The <a href="https://github.com/craigbalding/safeyolo/blob/master/docs/docker.md">Docker guide</a> has the full setup.</p>
+<p class="mx-note">For an existing Docker host, use the <a href="https://github.com/craigbalding/safeyolo/blob/master/docs/docker.md#operator-setup">complete operator setup procedure</a> to configure access.</p>
 <ol class="mx-steps" data-walk>
 <li>
 <h3>Pick where the containers run</h3>
@@ -75,14 +75,13 @@ claims:
 </li>
 <li>
 <h3>Store the endpoint key and adopt the service</h3>
-<p>SafeYOLO ships a Docker service definition. Point it at your endpoint, check it, and store the endpoint's bearer token on the host.</p>
-<pre><code>safeyolo services check docker-external.yaml
-safeyolo credentials add docker-endpoint</code></pre>
+<p>On the host, as the account that owns the running SafeYOLO instance, follow the complete operator setup procedure linked above. Select your instance and agent, activate the prepared Docker service definition, and store the endpoint's bearer token on the host. Checking a file alone does not activate it.</p>
+<p>The procedure explains the first secret-storage choice, how to avoid replacing an existing credential, and the endpoint's network permission. Review its explicit host-wide network allowance if the endpoint is not already permitted.</p>
 </li>
 <li>
 <h3>Choose the reach and authorize the agent</h3>
-<p><b>workloads</b> lets the agent manage supported operations across that daemon, including builds, while leaving other administrators' resources and names intact. <b>project</b> limits it to the containers, networks, volumes and images you selected by their exact IDs, plus anything Compose creates for the project. Host folders can be mounted only if you list their exact paths, and read-only if you say so.</p>
-<pre><code>safeyolo services authorize alice docker-external --capability workloads --credential docker-endpoint --account operator</code></pre>
+<p><b>workloads</b> lets the agent manage supported operations across that daemon, including builds, while leaving other administrators' resources and names intact. <b>project</b> limits it to the resources you selected, plus anything Compose creates for the project. Select containers and networks by full <code>Id</code>, images by full <code>sha256:</code> ID, and volumes by name and inspected <code>CreatedAt</code>. Host folders can be mounted only if you list their exact paths, and read-only if you say so.</p>
+<p>Review the selected environment's host-file consumers and network reach, then authorize the chosen capability through the operator setup procedure.</p>
 </li>
 <li>
 <h3>Every Docker request is checked</h3>
