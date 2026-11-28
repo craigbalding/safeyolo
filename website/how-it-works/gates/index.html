@@ -28,10 +28,37 @@ claims:
 <p>Running a job does not create a gate. You adopt a binding in policy, and the checkpoint enforces it whatever the agents' prompts say:</p>
 <table>
 <tr><th>Boundary</th><th>When it runs</th><th>If it fails</th></tr>
-<tr><td><code>admit_issue</code></td><td>Before work is created, claimed or continued</td><td>The work is held</td></tr>
-<tr><td><code>verify_output</code></td><td>Against the exact bytes an agent publishes</td><td>Acceptance is held</td></tr>
+<tr><td><code>admit_issue</code></td><td>Before matching issue work is created, claimed, reassigned or continued</td><td>The requested transition is held</td></tr>
+<tr><td><code>verify_output</code></td><td>Against the exact inline artifact bytes and published output generation</td><td>Acceptance is held</td></tr>
 <tr><td><code>after_complete</code></td><td>After completion, as a follow-up action</td><td>Reported; completion stands, and the action is not retried blindly</td></tr>
 </table>
+<figure class="mx-fig">
+<svg viewBox="0 0 400 500" role="img" aria-label="The admit_issue gate holds a matching issue's creation, claim, reassignment or continuation when required evidence fails. After the agent works, publication and execution completion are separate actions. Publication retains an exact output verification obligation, which holds acceptance until satisfied. Completion retains an after_complete follow-up; its failure is reported without undoing completion. Completing execution does not establish acceptance.">
+  <defs><marker id="gta" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a8a85"/></marker></defs>
+  <g font-size="14">
+  <rect class="box" x="8" y="8" width="170" height="50" rx="10"/><text x="22" y="38" class="b">Matching issue</text>
+  <path class="flow" d="M93 60 L93 82" stroke="#8a8a85" marker-end="url(#gta)"/>
+  <rect class="gate" x="8" y="86" width="170" height="54" rx="10"/><text x="22" y="110" class="gate-t">admit_issue</text><text x="22" y="130" class="gate-s" font-size="12.5">before work starts</text>
+  <path class="flow" d="M180 113 L214 113" stroke="#8a8a85" marker-end="url(#gta)"/>
+  <rect class="box" x="218" y="86" width="174" height="54" rx="10"/><text x="232" y="110" class="b">fails: transition held</text><text x="232" y="130" font-size="12.5">no work transition</text>
+  <path class="flow" d="M93 142 L93 164" stroke="#8a8a85" marker-end="url(#gta)"/>
+  <rect class="box" x="8" y="168" width="384" height="50" rx="10" stroke-dasharray="6 4"/><text x="22" y="198" class="b">Agent works</text>
+  <path class="flow" d="M100 220 L100 246" stroke="#8a8a85" marker-end="url(#gta)"/>
+  <path class="flow" d="M300 220 L300 246" stroke="#8a8a85" marker-end="url(#gta)"/>
+  <rect class="box" x="8" y="250" width="184" height="54" rx="10"/><text x="22" y="274" class="b">Output published</text><text x="22" y="294" font-size="12.5">retained verification</text>
+  <rect class="box" x="208" y="250" width="184" height="54" rx="10"/><text x="222" y="274" class="b">Execution completed</text><text x="222" y="294" font-size="12.5">retained follow-up</text>
+  <path class="flow" d="M100 306 L100 332" stroke="#8a8a85" marker-end="url(#gta)"/>
+  <path class="flow" d="M300 306 L300 332" stroke="#8a8a85" marker-end="url(#gta)"/>
+  <rect class="gate" x="8" y="336" width="184" height="70" rx="10"/><text x="22" y="360" class="gate-t">verify_output</text><text x="22" y="380" class="gate-s" font-size="12.5">exact inline bytes</text><text x="22" y="398" class="gate-s" font-size="12.5">and output generation</text>
+  <rect class="gate" x="208" y="336" width="184" height="70" rx="10"/><text x="222" y="360" class="gate-t">after_complete</text><text x="222" y="380" class="gate-s" font-size="12.5">follow-up action</text><text x="222" y="398" class="gate-s" font-size="12.5">separate authority</text>
+  <path class="flow" d="M100 408 L100 434" stroke="#8a8a85" marker-end="url(#gta)"/>
+  <path class="flow" d="M300 408 L300 434" stroke="#8a8a85" marker-end="url(#gta)"/>
+  <rect class="box" x="8" y="438" width="184" height="54" rx="10"/><text x="22" y="462" class="b">fails: acceptance held</text><text x="22" y="482" font-size="12.5">completion is separate</text>
+  <rect class="box" x="208" y="438" width="184" height="54" rx="10"/><text x="222" y="462" class="b">fails: reported</text><text x="222" y="482" font-size="12.5">completion stands</text>
+  </g>
+</svg>
+</figure>
+<p>Publication, execution completion and acceptance are separate facts. The current <code>verify_output</code> binding checks a small artifact retained inline with its digest; it does not fetch an arbitrary external reference. Missing or unusable required evidence holds approval. A passing finding still does not replace the selected independent review or acceptance decision.</p>
 <h2>Evidence the agents cannot fake</h2>
 <p>A job has no network by default. A Hyperlight job that needs a service asks the host to make a mediated call: the job never holds a token, and the host keeps the exact response bytes and digests. A gVisor or VZ job with network enabled goes through the checkpoint under its own gate identity, with scoped service tokens. The real credentials stay on the host either way. A manual preview, a caller-supplied result or a guest-supplied timestamp cannot satisfy a gate.</p>
 <div class="guarantees">
