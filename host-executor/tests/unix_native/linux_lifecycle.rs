@@ -84,14 +84,25 @@ fn installed_linux_persistent_descendants_keep_job_ownership_and_retained_files(
             assert!(Instant::now() < deadline, "background probe did not start");
             std::thread::sleep(Duration::from_millis(10));
         }
-        let pid: u32 = fs::read_to_string(pid_file)
+        let pids: Vec<u32> = fs::read_to_string(pid_file)
             .unwrap()
-            .trim()
-            .parse()
-            .unwrap();
+            .split_whitespace()
+            .map(|value| value.parse().unwrap())
+            .collect();
+        let [launcher, pid] = pids.as_slice() else {
+            panic!("launcher/child identities")
+        };
         // The launcher has returned, but its original cgroup still has a live,
         // session-escaped child. Inspect the actual host process, not kill(0).
-        std::thread::sleep(Duration::from_millis(100));
+        let group = f.cgroup.join(&job.job_id);
+        while fs::read_to_string(group.join("cgroup.procs"))
+            .unwrap()
+            .lines()
+            .any(|value| value == launcher.to_string())
+        {
+            assert!(Instant::now() < deadline, "launcher did not actually exit");
+            std::thread::sleep(Duration::from_millis(10));
+        }
         let stat = fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
         assert_ne!(
             stat.split_once(") ").unwrap().1.split_whitespace().next(),
@@ -101,6 +112,14 @@ fn installed_linux_persistent_descendants_keep_job_ownership_and_retained_files(
             fs::read_to_string(format!("/proc/{pid}/cgroup"))
                 .unwrap()
                 .contains(&job.job_id)
+        );
+        assert_eq!(
+            fs::read_to_string(group.join("memory.max")).unwrap().trim(),
+            "67108864"
+        );
+        assert_eq!(
+            fs::read_to_string(group.join("pids.max")).unwrap().trim(),
+            "12"
         );
         let running = f.job(&job.job_id);
         assert_eq!(running.state, JobState::Running, "{running:?}");
@@ -122,7 +141,21 @@ fn installed_linux_persistent_descendants_keep_job_ownership_and_retained_files(
                     Response::Job { .. }
                 ));
             }
-            "restart" => f.restart(),
+            "restart" => {
+                f.server.kill().unwrap();
+                f.server.wait().unwrap();
+                assert!(
+                    fs::read_to_string(group.join("cgroup.events"))
+                        .unwrap()
+                        .contains("populated 1")
+                );
+                let stat = fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
+                assert_ne!(
+                    stat.split_once(") ").unwrap().1.split_whitespace().next(),
+                    Some("Z")
+                );
+                f.server = start(&f.root);
+            }
             _ => (),
         }
         let result = f.terminal(&job.job_id);

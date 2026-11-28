@@ -349,6 +349,7 @@ int main(int argc, char **argv) {
         if (io_priority<0) return 169;
         if (syscall(SYS_ioprio_set,1,atoi(argv[3]),io_priority)!=-1 || errno!=EPERM) return 170;
         if (syscall(SYS_ioprio_set,1,0,io_priority)) return 171;
+        pid_t launcher=getpid();
         pid_t child=fork();
         if (child<0) return 154;
         if (!child) {
@@ -357,7 +358,7 @@ int main(int argc, char **argv) {
             FILE *file=fopen(result,"w");
             if (!file || fputs("retained child result\n",file)<0 || fclose(file)) _exit(156);
             file=fopen(marker,"w");
-            if (!file || fprintf(file,"%d\n",getpid())<0 || fclose(file)) _exit(157);
+            if (!file || fprintf(file,"%d %d\n",launcher,getpid())<0 || fclose(file)) _exit(157);
             if (strstr(argv[1],"closed")) { close(STDOUT_FILENO); close(STDERR_FILENO); }
             while (access(finish,F_OK)) usleep(10000);
             file=fopen(result,"a");
