@@ -518,10 +518,12 @@ cancellation and executor restart. Job cleanup does not remove them. The
 operator remains responsible for their storage and deletion. The job's
 `output_bytes` limit applies to its retained stdout/stderr stream; it is not a
 disk quota for those host paths. A tool's file-write failure or nonzero exit
-does not imply that its earlier writes were rolled back. The existing Output
-route retrieves stdout/stderr, not arbitrary selected files. File retrieval
-and automated file-retention selection remain separate work under the general
-host-execution correction.
+does not imply that its earlier writes were rolled back. The Output route
+retrieves stdout/stderr. The signed File route retrieves selected Unix files
+under the admitted/current writable-scope intersection described in the
+[file-result instructions](host-operations.md#run-and-inspect-the-synthetic-investigation).
+Retrieval adds no copy or disk quota. Automated file-retention selection remains
+unfinished.
 
 ### Linux broader TCP authority
 
@@ -950,6 +952,29 @@ system (OS) access. Declared paths, destinations and services are assessments in
 that profile. Delegated service, Windows Management Instrumentation and task
 scheduler effects can continue outside the Job Object. A receipt's
 `processes_stopped` observation covers associated Job processes only.
+
+Windows programs can write files, launch children, connect outbound and serve
+listeners under that broader account authority. A declared endpoint describes
+the selected action; the account's actual network access remains broader.
+Windows does not implement the Unix signed File route. For a retained file,
+adopt an inspection operation that runs the existing native
+`inspect --root PATH --kind content --limit BYTES` command on that selected path.
+Use the normal signed propose/invoke/result path and Output route to read its
+JSON result. The result includes observation time, base64 bytes and an explicit
+`complete` flag. A bounded prefix reports `partial`; a failed read exits with an
+error rather than returning successful empty content. The Windows starter's
+`file-inspect` operation also supports bounded text content when its `content`
+argument is true.
+
+The inspection operation needs its own current invocation authority. It runs
+with the workload account's access; it does not inherit a producing job's file
+scope or establish who wrote the file. Job completion, cancellation and executor
+restart retain host files and stored streams. Expiry removes access through
+that grant without deleting earlier file effects. Another applicable grant can
+still permit inspection. The operator owns file storage and deletion;
+`output_bytes` bounds the retained stream, not those files. A failed or disk-full
+write can leave partial files. Inspection observes current content, without a
+snapshot, rollback, retention scheduler or guarantee that the host has kept it.
 
 The Windows executor uses a separate, non-administrative workload account.
 The executor rejects workload privileges that can bypass protected ACLs or

@@ -21,6 +21,8 @@ use windows_sys::Win32::{
     },
 };
 
+mod useful;
+
 struct Handle(HANDLE);
 impl Drop for Handle {
     fn drop(&mut self) {
@@ -2042,7 +2044,13 @@ fn observe_job_processes(fixture: &Fixture, receipt: &Receipt) -> Vec<Handle> {
     ids.pids[..ids.listed as usize]
         .iter()
         .map(|pid| {
-            let process = Handle(unsafe { OpenProcess(SYNCHRONIZE, 0, *pid as u32) });
+            let process = Handle(unsafe {
+                OpenProcess(
+                    SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION,
+                    0,
+                    *pid as u32,
+                )
+            });
             assert!(
                 !process.0.is_null(),
                 "open original Job process: {}",
@@ -2103,7 +2111,9 @@ fn storage_exhaustion(fixture: &mut Fixture) {
 fn probe(args: &[String]) {
     let mode = &args[0];
     let root = Path::new(&args[1]);
-    if mode == "handles" || mode == "handles-control" {
+    if mode.starts_with("useful-") {
+        useful::probe(args);
+    } else if mode == "handles" || mode == "handles-control" {
         let prefix = if mode == "handles-control" {
             "handle-control"
         } else {
@@ -2322,6 +2332,15 @@ pub fn main() {
             PathBuf::from(&args[1]),
             args.get(2).is_some_and(|s| s == "--service"),
         ),
+        Some("--useful") if args.len() == 3 => {
+            useful::run(PathBuf::from(&args[1]), &args[2], None);
+        }
+        Some("--useful-storage") if args.len() == 3 => {
+            useful::storage(PathBuf::from(&args[1]), &args[2]);
+        }
+        Some("--useful-resume") if args.len() == 4 => {
+            useful::run(PathBuf::from(&args[1]), &args[2], Some(&args[3]));
+        }
         Some("--bounds") if args.len() == 3 || args.len() == 4 => {
             let mut fixture = Fixture::new(
                 PathBuf::from(&args[1]),
@@ -2418,7 +2437,7 @@ pub fn main() {
             assert_ne!(unsafe { StartServiceCtrlDispatcherW(table.as_ptr()) }, 0);
         }
         _ => println!(
-            "Windows native fixture skipped: explicitly select --prepare/--native with the owned prepared inputs"
+            "Windows native fixture skipped: select --prepare/--native or --useful ROOT ATTEMPT with owned prepared inputs; --useful needs SAFEYOLO_HOST_EXECUTOR_FULL_ROOT on an owned bounded test volume"
         ),
     }
 }
