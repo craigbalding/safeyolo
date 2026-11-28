@@ -16,7 +16,8 @@
       walk.querySelectorAll('tr[data-ok]').forEach(function (row) {
         var ok = has(row.dataset.ok, cap), verdict = row.children[1], why = row.children[2];
         if (why.dataset.base === undefined) why.dataset.base = why.textContent;
-        verdict.textContent = ok ? 'Allowed' : 'Refused';
+        var labels = row.closest('table').dataset;
+        verdict.textContent = ok ? (labels.yes || 'Allowed') : (labels.no || 'Refused');
         verdict.className = ok ? 'ok' : 'no';
         why.textContent = (!ok && why.dataset.why) ? why.dataset.why : why.dataset.base;
       });
