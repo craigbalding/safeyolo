@@ -1171,14 +1171,21 @@ fn socket_filter(
             libc::SYS_tkill,
             libc::SYS_tgkill,
             libc::SYS_pidfd_send_signal,
-            libc::SYS_rt_sigqueueinfo,
-            libc::SYS_rt_tgsigqueueinfo,
-            libc::SYS_process_madvise,
-            libc::SYS_process_mrelease,
-            libc::SYS_migrate_pages,
-            libc::SYS_move_pages,
-            libc::SYS_kcmp,
-        ] {
+        ]
+        .into_iter()
+        .chain(
+            [
+                libc::SYS_rt_sigqueueinfo,
+                libc::SYS_rt_tgsigqueueinfo,
+                libc::SYS_process_madvise,
+                libc::SYS_process_mrelease,
+                libc::SYS_migrate_pages,
+                libc::SYS_move_pages,
+                libc::SYS_kcmp,
+            ]
+            .into_iter()
+            .filter(|_| !service),
+        ) {
             filter.extend([
                 jump(syscall as u32, 0, 1),
                 stmt(0x06, 0x00050000 | libc::EPERM as u32),
@@ -1186,16 +1193,21 @@ fn socket_filter(
         }
         // Allow these operations only with the kernel's self selector. PID
         // visibility must not confer control of an unrelated host process.
-        for (syscall, argument) in [
-            (libc::SYS_prlimit64, 16),
-            (libc::SYS_sched_setparam, 16),
-            (libc::SYS_sched_setscheduler, 16),
-            (libc::SYS_sched_setattr, 16),
-            (libc::SYS_sched_setaffinity, 16),
-            (libc::SYS_get_robust_list, 16),
-            (libc::SYS_setpriority, 24),
-            (libc::SYS_ioprio_set, 24),
-        ] {
+        // The pinned service client keeps its existing qualified filter. The
+        // additional guards apply to arbitrary shared-PID background code.
+        for (syscall, argument) in [(libc::SYS_prlimit64, 16)].into_iter().chain(
+            [
+                (libc::SYS_sched_setparam, 16),
+                (libc::SYS_sched_setscheduler, 16),
+                (libc::SYS_sched_setattr, 16),
+                (libc::SYS_sched_setaffinity, 16),
+                (libc::SYS_get_robust_list, 16),
+                (libc::SYS_setpriority, 24),
+                (libc::SYS_ioprio_set, 24),
+            ]
+            .into_iter()
+            .filter(|_| !service),
+        ) {
             filter.extend([
                 jump(syscall as u32, 0, 4),
                 stmt(0x20, argument),
@@ -1204,7 +1216,10 @@ fn socket_filter(
                 stmt(0x20, 0),
             ]);
         }
-        for syscall in [libc::SYS_setpriority, libc::SYS_ioprio_set] {
+        for syscall in [libc::SYS_setpriority, libc::SYS_ioprio_set]
+            .into_iter()
+            .filter(|_| !service)
+        {
             filter.extend([
                 jump(syscall as u32, 0, 4),
                 stmt(0x20, 16),
