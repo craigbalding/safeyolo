@@ -571,9 +571,32 @@ containment and composed reach assessment remain unfinished under #1704. The
 fixed helper below supplies selected endpoint observations and permitted
 alternatives; it does not contain an arbitrary program's endpoints. A real
 competing bind fails in the program and its output/exit result; a declaration
-does not reserve the endpoint. Ordinary job completion, cancellation and
-restart use the same cgroup descendant cleanup. Intentional persistence is not
-implemented by this profile.
+does not reserve the endpoint. Ordinary jobs retain their separate PID namespace
+and terminate descendants when the launcher exits.
+
+### Linux background work
+
+For intentional background work, the adopted operation can include
+`process_visibility` in `execution.broader`. The existing implementation digest,
+issuer authority and target ceiling bind that choice. This profile shares the
+host PID namespace so descendants can outlive their launcher. It does not mount
+host `/proc` implicitly. Host signalling, cross-process memory/descriptor access
+and changes to another process's limits, scheduling or priority are denied.
+Limit and scheduling changes that use the kernel's self selector remain available.
+The fixed service-client profile retains its separately authorised manager channel;
+ordinary background work gains no Unix socket or delegated-service permission.
+
+The job stays running and holds its concurrency reservation while its private
+cgroup contains processes, including children that start a new session or close
+their output streams. The cgroup's memory and process limits and the admitted
+deadline still apply. Cancellation and deadline terminate the entire cgroup;
+release requires observed quiescence. The exit code describes the launcher,
+not every descendant. Executor interruption can lose stream bytes and exit
+status. Restart terminates the old cgroup and retains an uncertain outcome,
+then releases its reservation only after observing quiescence. It does not
+redispatch the workload. Selected host files survive all these transitions;
+their location and lifetime remain operator-owned and the signed file route
+still requires current retrieval authority.
 
 ### Retained listener handoff on Unix
 
@@ -851,7 +874,8 @@ its original group is quiescent. Recovery does not signal recorded PIDs or
 groups. The macOS backend requires both
 exceptions. An enforcement label cannot select either exception. Adapters
 refuse required guarantees they cannot apply. Linux supports the explicitly
-broader TCP profile above; macOS supports the broader transport/port profile above.
+broader TCP and background-work profiles above; macOS supports the broader
+transport/port profile above.
 For ordinary macOS operations with `resources.processes > 1`, the additional
 `processes` exception permits child launch with incomplete process-tree control.
 Only the original group's process count and resident memory are polled.

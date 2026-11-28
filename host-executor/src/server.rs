@@ -235,6 +235,10 @@ pub fn command(args: Vec<String>) -> Result<(), Refusal> {
                     .execution
                     .broader
                     .contains(&BroaderBound::Processes)
+                || operation
+                    .execution
+                    .broader
+                    .contains(&BroaderBound::ProcessVisibility)
             {
                 for fact in settings.native.network_enforcement(operation) {
                     println!("operation {id}: {fact}");
