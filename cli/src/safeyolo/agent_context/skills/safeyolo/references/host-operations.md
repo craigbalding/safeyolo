@@ -40,6 +40,12 @@ time. Normal approval review shows this recorded report, the concrete grant and
 its code class separately from the agent's intent. In particular, explicit
 broader TCP modes do not gain address/port isolation from a selected endpoint.
 Current discovery and job observations still establish the reached runtime state.
+Read `enforcement_and_effects` in the shared assessment before deciding on the
+proposal. Its `native_authority` view derives file, execution and network
+potential from concrete native definitions, including the standing code-class
+ceiling. It remains available without program effect annotations. Compare those
+derived facts and the recorded target enforcement with the separate intent;
+uncharacterised code, authentication and unobserved audience reach remain gaps.
 
 Inside the authorised issuing agent, with that complete plan, run:
 
@@ -51,6 +57,11 @@ The result retains one original operation, a public enrolment request and the
 small target bootstrap action. The signing key stays in the issuer vault.
 If credential storage is unavailable, resume through its existing owner; do not
 copy signing secrets into the sandbox or choose another store automatically.
+If storage has not yet been selected, the issuing host's owner runs
+`safeyolo credentials init` with the same instance or configuration selection.
+The terminal offers the existing local/passphrase choice; noninteractive use
+must select `--storage`. No placeholder credential is needed. Read the original
+preparation before resuming it after storage is ready.
 
 The selected target's existing trusted install/transfer owner acquires the
 matching prebuilt executor and carries the public request to its `enrol`
@@ -97,8 +108,21 @@ After adoption, use `resume BINDING` and authenticated discovery. Resume can
 activate only the exact task document selected in that binding; it accepts no
 caller replacement policy. A conflicting active task must be resolved explicitly.
 
-After a lost setup reply, use `setup-status --original-request-id ORIGINAL_ID`
-and the original policy-change request before another effect. On the target,
+If `resume` reports an expired task credential, inspect the binding and its current
+owner-adopted grant separately. On the issuing host, the trusted credential
+owner runs `safeyolo credentials refresh-host-task BINDING` for that same instance.
+This updates only the retained credential expiry, bounded by current grant and
+authority freshness. It preserves the original signing key, enrolment and task;
+it starts no target work. An expired or revoked grant still needs its existing
+policy owner. Do not re-enrol the target or copy signing secrets to recover this
+credential. After a lost refresh reply, read credential metadata and the current
+binding before resuming the original task.
+
+After a lost preparation reply, use `setup-status --original-request-id ORIGINAL_ID`.
+After a lost `submit-setup` reply, add `--submitted` to read the original
+policy-change request through the approval owner. Failure output carries the
+generated request ID and the matching recovery command. Neither read retries
+setup or grants permission. On the target,
 inspect the original private directory and `enrolment.json`. Reusing the same
 bootstrap request recovers its protected preparation; changed content conflicts.
 A prepared receipt does not establish that the listener is currently serving.

@@ -1,7 +1,7 @@
 # Deploy and use host operations
 
-Use a standalone `safeyolo-host-executor` on the target and an issuing SafeYolo
-instance on a supported Linux or macOS host. The target needs no full SafeYolo
+Use a standalone `safeyolo-host-executor` on the target and an issuing SafeYOLO
+instance on a supported Linux or macOS host. The target needs no full SafeYOLO
 installation, Python, Rust toolchain or WSL. Windows starter operations use the
 inbox Windows PowerShell 5.1 and its named Windows modules. The server itself
 does not require PowerShell.
@@ -128,7 +128,7 @@ are test observations, not real evidence of an earlier disappearance.
 ```sh
 ./safeyolo-host-executor --version
 ./safeyolo-host-executor demo --directory /home/hostop/case
-./safeyolo-host-executor starter --root /home/hostop/case --service demo.service --output starter.json
+./safeyolo-host-executor starter --instance-dir /home/hostop/case --service demo.service --output starter.json
 ```
 
 On macOS, the service selector is the actual loaded launchd service, for example
@@ -398,7 +398,7 @@ returns the observed workload SID and stable groups used by `starter`. The
 server and credential command also accept the noninteractive native path.
 
 The Windows starter declares `TEMP` and `TMP` as `Temp` beneath the selected
-`--root`. Before running its PowerShell operations, create that directory and
+`--instance-dir`. Before running its PowerShell operations, create that directory and
 give the workload account Modify access. PowerShell startup uses writable
 temporary storage for policy probes; an absent or unwritable location can
 leave the workload in ConstrainedLanguage even when the executor account's
@@ -768,6 +768,7 @@ still require assessment through the existing effect and policy owners.
 | Scope/effect/dependency expansion | Privately assess the complete candidate. Use the existing adoption/approval path only where required; an assessment grants no permission. |
 | Missing operation | If an explicit agent-code class covers it, use `adopt` and then propose/invoke. Otherwise privately assess the concrete expansion through existing policy-capability and approval owners. Discovery/proposal runs no proposed code. |
 | Revoked or expired grant | Refresh or revoke the issuer's actual grant through its owner and update the target snapshot. No automatic renewal. Revocation stops new admissions/reads; admitted effects/deadlines are retained. |
+| Expired retained task credential with current adopted authority | On the same issuing instance, the trusted credential owner runs `safeyolo credentials refresh-host-task BINDING`, then resumes the original task. The native owner preserves the key and original enrolment and caps expiry at the current grant, authority snapshot and maximum age. It cannot renew an expired/revoked grant, re-enrol a target or start target work. Inspect metadata/current binding after a lost reply. |
 | Required check unavailable | Follow the adopted fallback. The checker remains optional by policy, supplementary and fallible. Inspect the private finding/challenge; revise/abandon or explicitly escalate through the existing approval owner. No automatic allow or retry. |
 | Lost reply | Inspect the original request's possible job ID/receipt. Identical retained mutation IDs deduplicate; changed content conflicts. If read authority is revoked, the target operator inspects the ledger. |
 | Stale catalogue/revisions | Rediscover that target, compare active package/authority with desired inputs, and prepare a new proposal. Preserve the original operation result. |
@@ -782,6 +783,11 @@ replaced. After agent-code adoption, an interrupted issuer activation reports
 the retained target result. Read the original `adoption` result to reconcile
 the exact package before invoking. Another current base needs owner resolution.
 Explicit authority or endpoint changes still use the normal exact policy review.
+An unavailable adoption reply identifies `original_adoption_request_id` for
+that lookup; adoption does not create a task job. If `stage` adopts code and
+a later discovery, proposal or invocation fails, its failure retains the completed
+adoption alongside the failed step's original request ID. Inspect both results
+before another stage. An uncertain invocation can already have written the file.
 
 Return to the agent's existing `discover case` call. Compare its active package
 with the refreshed binding before preparing a new operation. This read adds no

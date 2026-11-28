@@ -1,7 +1,7 @@
 # Agent debugging facilities
 
 What an agent can observe about itself and the processes it owns inside a
-SafeYolo sandbox — and what it deliberately cannot.
+SafeYOLO sandbox — and what it deliberately cannot.
 
 For a stopped coding harness inside a ready sandbox, use `safeyolo agent
 diagnostics NAME` to inspect its recorded launch. `agent shell NAME` opens an independent
@@ -20,8 +20,8 @@ Use the installed CLI for that instance. Replace `ROOT` with the instance
 directory and `NAME` with the configured agent name:
 
 ```sh
-safeyolo --root ROOT status
-safeyolo --root ROOT agent diagnostics NAME
+safeyolo --instance-dir PATH status
+safeyolo --instance-dir PATH agent diagnostics NAME
 ```
 
 These commands inspect runtime, control, coding-agent, terminal and proxy
@@ -33,7 +33,7 @@ hop below. On Linux, shell execution needs the recorded runsc namespaces. On
 macOS, the shell probe checks the host Unix socket and guest SSH banner.
 
 Choose the diagnostic for the question, using the selected instance's executable
-and `--root ROOT` or `--config FILE` before the command:
+and `--instance-dir PATH` or `--config FILE` before the command:
 
 | Command | What it establishes | Probes and next action |
 | --- | --- | --- |
@@ -46,7 +46,7 @@ The normal `inspect` navigation also offers `diagnostics` and `doctor` for the
 selected context. Each command retains its existing structured result and effects.
 
 For a running guest with idle command supervision, use
-`safeyolo --root ROOT agent recover NAME` to check guest health without SSH.
+`safeyolo --instance-dir PATH agent recover NAME` to check guest health without SSH.
 The [shared-home recovery procedure](#probe-the-guest-through-pid-1-when-ssh-is-unavailable)
 explains its prerequisites and occupied-command refusal. When diagnostics prove
 the runtime stopped, `agent start NAME --sandbox-only` starts a sandbox for
@@ -75,7 +75,7 @@ So the default posture is:
    against a guest PID. The agent should not ask the operator to do any of
    those things on its behalf.
    That last one — "please attach a debugger from the host side" — is
-   boundary erosion masquerading as delegation, and SafeYolo exists to
+   boundary erosion masquerading as delegation, and SafeYOLO exists to
    prevent it.
 
    Peers remain isolated by default. An operator can explicitly grant
@@ -86,7 +86,7 @@ So the default posture is:
 
 3. **Kernel-observability tooling is not a promise the sandbox makes.**
    `perf record`, `bpftrace`, ftrace, kprobes and uprobes need real
-   kernel subsystems exposed to the container. Some SafeYolo runtimes
+   kernel subsystems exposed to the container. Some SafeYOLO runtimes
    expose none of that. If a triage genuinely needs kernel-side
    observability, the correct move is to reproduce the workload against
    a real-kernel microVM, not to widen the sandbox.
@@ -167,7 +167,7 @@ sudo-capable and must not claim the documented `sudo -n` facility; agents see
 account tools and `visudo`: construction provisions the `sudo` group, adds
 `agent`, writes the direct user-scoped rule needed by pre-existing shells,
 sets it `root:root`/0440, and fails closed if validation cannot pass. This
-keeps Alpine's conventional `wheel` naming from changing the SafeYolo
+keeps Alpine's conventional `wheel` naming from changing the SafeYOLO
 contract. Distinguish the unsupported branch from a runtime drift with
 `ls /usr/bin/sudo /usr/local/bin/sudo` and the rootfs build output.
 
@@ -200,7 +200,7 @@ strace -f -o /tmp/tr.log ./my_worker
 
 - **Kernel-side observability.** No agent-facing `perf record`, no
   `bpftrace`, no ftrace, no kprobe/uprobe. If the triage requires these,
-  reproduce the workload against a real-kernel microVM outside SafeYolo.
+  reproduce the workload against a real-kernel microVM outside SafeYOLO.
 - **Undelegated cross-agent debugging.** Peers are isolated by default.
   Only an explicit operator-owned [support grant](peer-support.md) permits
   selected inspection, guest administration or lifecycle actions. A shared
@@ -348,7 +348,7 @@ to run a fixed guest health probe. PID 1 must still be responsive, and the
 guest must still see its home and configuration shares. This path does not
 use the helper control socket, shell relay or proxy relay.
 
-Use the installed CLI from the matching SafeYolo version on the host.
+Use the installed CLI from the matching SafeYOLO version on the host.
 Replace `ROOT` with the instance directory and `NAME` with an existing, booted
 agent. Its current configuration share must contain the matching
 `safeyolo-guest` Linux executable and `host-launch-context.json` with a current-run
@@ -356,7 +356,7 @@ generation. The installer supplies guest assets; the host staging path
 must bind them before boot. This operation needs no Python or SSH connection.
 
 ```sh
-ROOT/bin/safeyolo --root ROOT agent recover NAME
+ROOT/bin/safeyolo --instance-dir PATH agent recover NAME
 ```
 
 The probe is intended for a sandbox started with `agent start NAME

@@ -5,17 +5,17 @@ The `@codex-coord`, `@pi-coord` and `@claude-coord` host setups run factory role
 interactive and have no supervisor. A role's factory TOML selects its harness;
 that choice does not create another queue or state machine.
 
-Use the installed SafeYolo and its matching Linux guest Coord executable.
+Use the installed SafeYOLO and its matching Linux guest Coord executable.
 Set up the worker's own login before enabling supervision, as described in
 [factory setup](factories.md#fresh-setup-check-approve-and-run).
 
 For a Factory, use the [Factory preparation](factories.md#fresh-setup-check-approve-and-run); it provisions these declared inputs. For a standalone supervised worker, configure its agent through the host commands, then create a room and grant access:
 
 ```bash
-safeyolo --root INSTANCE coord start
-safeyolo --root INSTANCE coord room create backlog
-safeyolo --root INSTANCE coord grant backlog relay
-safeyolo --root INSTANCE coord grant backlog worker
+safeyolo --instance-dir INSTANCE coord start
+safeyolo --instance-dir INSTANCE coord room create backlog
+safeyolo --instance-dir INSTANCE coord grant backlog relay
+safeyolo --instance-dir INSTANCE coord grant backlog worker
 ```
 
 Room grants use the configured agent identities. The guest client uses the
@@ -30,7 +30,7 @@ unsupported. Retained room messages and the identity-wide attention feed are
 separate. Clearing room messages does not reset attention.
 
 Configure the rooms that the worker must receive from and the agent names that
-the operator designated as coordinators. Run from a trusted SafeYolo checkout
+the operator designated as coordinators. Run from a trusted SafeYOLO checkout
 outside the worker's writable shares. Stop the worker before applying setup:
 
 The first start below confirms the fresh identity or membership and creates
@@ -58,7 +58,7 @@ its work and inspect retained attention and history. There is no cursor
 migration or automatic start-from-now operation.
 
 Each supervised setup uses its normal harness setup first and preserves that
-agent's own subscription login, SafeYolo instructions, proxy, and TLS
+agent's own subscription login, SafeYOLO instructions, proxy, and TLS
 environment. Codex and Claude use the bundled Coord MCP adapter. Pi uses a small `send` and `read_room` extension. Supervised setups import no host credentials.
 The only changed boundary is the foreground command: the guest runs the common supervisor,
 which runs bounded JSON-mode harness turns.
@@ -186,7 +186,7 @@ selected instance root and `AGENT` with the configured supervised agent name.
 Open its activity view in an ordinary terminal or tmux pane on Linux or macOS:
 
 ```bash
-safeyolo --root ROOT agent watch AGENT
+safeyolo --instance-dir PATH agent watch AGENT
 ```
 
 The command selects the activity room from the staged supervisor configuration.
@@ -218,7 +218,7 @@ the existing continuation gutter. Ctrl-C detaches the observer. Starting and
 stopping it does not start or stop the agent, send messages, consume attention,
 advance supervision cursors, or write a checkpoint or lock file.
 
-For direct room observation, use `safeyolo --root ROOT coord watch ROOM`.
+For direct room observation, use `safeyolo --instance-dir PATH coord watch ROOM`.
 That command renders a mixed operator and agent timeline. Use
 `--raw` to show each message body without event summarization, or `--json` to emit canonical
 Coord messages as JSONL. The rendered view uses colour on a terminal; use
@@ -404,7 +404,7 @@ turn. A restart after an interrupted turn cleans up the owned invocation and
 marks its work uncertain. The recovery prompt requires inspection of retained
 Coord history and the working tree before another write. A saved terminal
 checkpoint deduplicates the completed attention and does not dispatch it again.
-SafeYolo starts with fresh state. It does not convert Python-era
+SafeYOLO starts with fresh state. It does not convert Python-era
 checkpoints or import old credentials. This replacement does not upgrade or
 restart an already running factory.
 

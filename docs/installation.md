@@ -1,6 +1,6 @@
-# Install and configure SafeYolo
+# Install and configure SafeYOLO
 
-Install SafeYolo on your host, create an agent for an owned workspace, and
+Install SafeYOLO on your host, create an agent for an owned workspace, and
 choose its access policy. The installed `safeyolo` command starts and stops the
 proxy and agents, opens terminals, and reads traffic and access requests. For
 an inspect and approval walkthrough, use the [operator guide](operator-guide.md).
@@ -29,9 +29,8 @@ for the warning, limits and diagnostics.
 ## Install and start
 
 Use your ordinary host account on Ubuntu 24.04 or Apple Silicon macOS 26.0
-or later. Download the production archive for your host from the current
-[release](https://github.com/craigbalding/safeyolo/releases/latest):
-`linux-amd64`, `linux-arm64` or `darwin-arm64`.
+or later. Download the production archive that matches your host from the
+[latest release](https://github.com/craigbalding/safeyolo/releases/latest).
 Normal installation uses prebuilt host and guest artifacts and needs no Linux
 guest build. Source builds are an [optional alternative](#build-a-bundle).
 A bundle's `package-info` records its source, profile, platform and actual
@@ -74,7 +73,7 @@ An unrelated existing command is preserved and reported with its recovery.
 
 ```sh
 tar -xzf safeyolo-linux-arm64-production.tar.gz
-./safeyolo-linux-arm64-production/install.sh --root "$HOME/.safeyolo"
+./safeyolo-linux-arm64-production/install.sh --instance-dir "$HOME/.safeyolo"
 ```
 
 The installer prints the full source commit and build profile. Host executables
@@ -105,7 +104,9 @@ can supply the same pinned executable when acquisition is unavailable.
 
 The generated policy retains the existing wildcard network allowance,
 credential approval prompt, global budget of 12,000 requests per minute and
-host rate of 600. Edit `policy.toml` to select policy for your agent listeners.
+host rate of 600. Recognized OpenAI and Anthropic API keys may reach their own
+API hosts, at a rate of 3,000. Other credentials and destinations still follow
+policy and approvals. Existing operator policy is preserved. Edit `policy.toml` to select policy for your agent listeners.
 
 If you need different endpoints, edit `config.toml` before startup. Relative
 paths belong to this configuration directory. The administrative application programming interface
@@ -123,8 +124,9 @@ safeyolo doctor
 safeyolo --version
 ```
 
-Startup runs the proxy in the background. Status reports `proxy_state` as
-`running`; version prints the installed source and profile. Status and doctor
+Startup runs the proxy in the background. Human status reports the selected
+instance and observed proxy/agent state; `status --json` retains full records.
+Version prints the installed source and profile. Status and doctor
 report the proxy process separately from each agent's runtime, control, command
 and terminal state. These observations remain available when the Admin API is
 down. An occupied endpoint or unreadable input fails startup and points to
@@ -178,10 +180,13 @@ default harness remains Claude. For the two-command installer route, put
 `--launch --harness codex` on the second command; use the same public download
 command from the quick start.
 
-Current source offers a login choice before starting a stopped Codex agent.
-Select `a` to authorize a trusted login already in that agent's home, `h` to
-select the host's `CODEX_HOME/auth.json` (default `~/.codex/auth.json`), or enter
-another trusted file path. The choice uses `credentials import-codex` for the
+Launch inspects local Codex login files before offering a choice. A returning
+agent with a supported saved login resumes it without another import question.
+`agent auth NAME` returns to the explicit authentication choices. When offered,
+`a` authorizes the agent's selected subscription; `h` copies and authorizes a
+supported host subscription into an empty agent. `file PATH` selects another
+subscription file for an empty agent. A found file is not verified provider
+authentication. Unsupported or unreadable state is reported and retained. The choice uses `credentials import-codex` for the
 new agent's unique identity; it needs no separate import shell command.
 Installation asks no storage question and creates no vault. If this import is
 the first credential write, it asks for local random-key storage or passphrase
@@ -283,7 +288,7 @@ on fresh Ubuntu 24.04.4 AMD64, ordinary
 UID 1000, with an existing authorized Claude account in its normal host
 locations. Bash, curl, tar, Git, system Python, tmux and suitable subordinate ranges
 were present. Product/runtime/vendor caches, helpers and build tools were absent;
-SafeYolo prepared missing helpers and its runtime. No new-account sign-in is
+SafeYOLO prepared missing helpers and its runtime. No new-account sign-in is
 proved. Account transport and the observer were test preparation, not new user
 commands. Their preparation is not an exhaustive shell-command count.
 
@@ -306,7 +311,7 @@ or selected authentication/settings copying. Claude and guest tools can read
 copied authentication. Declining setup leaves saved agents/services unchanged.
 Declining authentication copy uses Claude's supported `/login` route, without
 proving a fresh sign-in here. Claude's own tool prompts are disabled;
-SafeYolo's policy still applies.
+SafeYOLO's policy still applies.
 
 The same-terminal host controls remain available after Ctrl-b then d in tmux.
 Use `a`, choose a displayed request number, read its effect and enter `approve`,
@@ -349,7 +354,7 @@ The earlier `host-7a38` manual alternative still requires a fresh root.
 A matching installation made with the current installer can be repeated.
 Repeat retains its host, policy, credentials, identity, agent state and selected
 guest without checking Latest or upgrading. An older or conflicting installation
-is preserved; use its installed command or choose a separate `--root` and
+is preserved; use its installed command or choose a separate `--instance-dir` and
 `--command-dir`. A download failure leaves verified cache inputs available for
 retry. Partial downloads are not activated. An interrupted final file move can
 leave incomplete files; the next invocation reports them and preserves them.
@@ -358,16 +363,16 @@ leave incomplete files; the next invocation reports them and preserves them.
 
 In your host terminal, run the guided upgrade for the installed instance.
 The default instance is `$HOME/.safeyolo`. For a custom instance, put
-`--root ROOT` before `upgrade`, with its absolute directory in place of `ROOT`.
+`--instance-dir PATH` before `upgrade`, with its absolute directory in place of `ROOT`.
 
 ```sh
 safeyolo upgrade
 ```
 
 Choose a published production host package from the displayed release list.
-SafeYolo acquires and verifies the target through the existing package checks.
+SafeYOLO acquires and verifies the target through the existing package checks.
 It keeps your selected guest when compatible. If the target requires another
-guest compatibility identifier, SafeYolo discovers that host's compatible
+guest compatibility identifier, SafeYOLO discovers that host's compatible
 published guest and pins its immutable Open Container Initiative (OCI) index.
 The preview shows the proposed pair before you choose activation.
 
@@ -392,15 +397,15 @@ reported current-run observations or use `safeyolo agent status NAME` for a
 selected agent. You can restart another agent later with its ordinary
 `agent stop NAME` and `agent start NAME` commands.
 
-For automation or a separate preview, these commands return JSON. With no
+For automation or a separate preview, select complete JSON explicitly. With no
 explicit target, `--preview` and `--activate` choose the newest supported host
 in the latest 100 GitHub release records. `releases` lists published production
 packages for the current host platform and C library. Release listing is
 advisory; acquisition still verifies the selected package and guest.
 
 ```sh
-safeyolo upgrade releases
-safeyolo upgrade --preview
+safeyolo upgrade releases --json
+safeyolo upgrade --preview --json
 ```
 
 The preview's `release` field names its exact target. To activate that target
@@ -409,7 +414,7 @@ that appeared after the preview. `--activate` runs without a confirmation
 prompt. Add `--restart-agent NAME` for each agent you choose to stop and start.
 
 ```sh
-safeyolo upgrade --release "$RELEASE" --activate
+safeyolo upgrade --release "$RELEASE" --activate --json
 ```
 
 If discovery is unavailable, or no compatible choice can be verified, the
@@ -457,7 +462,8 @@ existing verification owners. Repeating a target reuses verified host archives
 and guest inputs.
 
 Installed Linux packages can retain the bundled stock gVisor
-`release-20261005.0` pin or the patched `release-20261005.0-safeyolo.1` pin.
+`release-20261005.0` pin, the earlier patched `release-20261005.0-safeyolo.1`
+pin or the current patched `release-20261005.0-safeyolo.2` pin.
 Upgrade validates the installed package against its exact runtime pin and source.
 A newly selected bundle must use the patched pin. Rollback validates the
 retained previous package against its own pin before selecting the complete
@@ -476,7 +482,7 @@ does not establish that every agent or managed Coord is ready.
 The first component change retains `safeyolo-upgrade` in the instance directory.
 Use a current CLI for the retained-state check below. A retained upgrader keeps
 the behavior of the CLI that saved it. If it predates this check, use a current
-verified bundle's `bin/safeyolo --root ROOT upgrade rollback`, with the existing
+verified bundle's `bin/safeyolo --instance-dir PATH upgrade rollback`, with the existing
 instance directory in place of `ROOT`.
 
 Rollback checks whether the previous host can use retained Coord state before
@@ -497,7 +503,7 @@ safeyolo stop
 safeyolo start
 ```
 
-For a custom instance, run its `safeyolo-upgrade` with `--root ROOT` before
+For a custom instance, run its `safeyolo-upgrade` with `--instance-dir PATH` before
 `rollback`. Carry the same root into `stop` and `start`. Component rollback
 makes no network request and does not undo subsequent changes to policy,
 credentials, homes or other user state. Running agents retain their inputs
@@ -514,8 +520,8 @@ persistent guest store: current and rollback selections use their files.
 ## Other installation paths
 
 The ordinary commands use `$HOME/.safeyolo`. To install a separate instance,
-choose a fresh directory with `install.sh --root PATH` and select it with
-`safeyolo --root PATH COMMAND`. For example, `safeyolo --root /path/to/instance status`
+choose a fresh directory with `install.sh --instance-dir PATH` and select it with
+`safeyolo --instance-dir PATH COMMAND`. For example, `safeyolo --instance-dir /path/to/instance status`
 reads that instance; replace the path with the directory you installed. These
 options do not move or convert existing state. Commands that edit files also
 need the matching paths inside that instance.
@@ -530,7 +536,7 @@ safeyolo status
 
 `SAFEYOLO_CONFIG_DIR` takes precedence over `SAFEYOLO_HOME`.
 `SAFEYOLO_NATIVE_CONFIG_PATH` selects a TOML configuration file and takes
-precedence over either directory variable. Explicit `--root PATH` or
+precedence over either directory variable. Explicit `--instance-dir PATH` or
 `--config FILE` overrides environment selection. Relative paths in a selected
 configuration belong to its directory. The ordinary default installation
 requires none of these settings.
@@ -571,7 +577,7 @@ Ubuntu uses `rootfs-tree`; macOS uses `Image`, `initramfs.cpio.gz` and
 `rootfs-base.ext4`. The installer places them under the instance's `share/`.
 Ubuntu needs the runsc and user-namespace setup described above.
 macOS needs the installed `bin/safeyolo-vm` and `bin/vsock-term` helpers.
-Supply their directory with `install.sh --root ROOT --platform-assets DIRECTORY`
+Supply their directory with `install.sh --instance-dir PATH --platform-assets DIRECTORY`
 at the fresh installation step. macOS copies the three image files with
 Apple File System (APFS) clones. Ubuntu links the prepared `rootfs-tree`, preserving its sandbox ownership;
 keep that shared tree available and immutable for the instance's lifetime.
@@ -607,7 +613,7 @@ Alpine host qualification is separate from the accepted Alpine guest images.
 ## Linux host preparation in new source bundles
 
 The Linux host-package producer selects the required patched
-gVisor `release-20261005.0-safeyolo.1` payload for the bundle's architecture.
+gVisor `release-20261005.0-safeyolo.2` payload for the bundle's architecture.
 The installer checks the required files' checksums, architecture, executable
 permissions and runtime version. It uses that private runtime;
 it does not replace a system `runsc` or add a package repository.
@@ -616,7 +622,9 @@ The host-package producer builds the patched runtime from pinned upstream source
 The patches repair final-directory symlink refusal with `O_DIRECTORY | O_NOFOLLOW`
 while retaining trailing-slash traversal, and preserve reverse port-forward
 output after orderly input closure. Copy errors and shutdown still cancel both
-directions. The build uses Bazel 8.3.1, Go 1.26.3
+directions. A third patch adds `--host-uds-paths`, which limits host Unix-domain
+socket access to the listed guest paths; SafeYOLO selects the agent's proxy
+socket directory. The build uses Bazel 8.3.1, Go 1.26.3
 and the upstream opt profile. Source builders need the upstream C/C++ cross
 compilers, Clang with BPF target support, and `libbpf` development headers.
 The producer caches the complete four-file runtime. To reuse a prepared runtime,
@@ -729,6 +737,12 @@ identity appears in the existing agent run metadata. A missing or invalid
 selected payload stops startup with a repair action; it does not select
 another runtime silently.
 
+For bundled selection, every runtime launch checks all four executables against
+the package's `SHA256SUMS`, including launches through namespace helpers and
+extra-mount gofers. An unrelated `runsc` on `PATH` is never selected. If a
+required bundled file is missing or its checksum differs, reinstall the complete
+host package for the selected instance.
+
 An explicit `--system-runsc /absolute/path/to/runsc` installer or host-prepare
 option selects a system installation of the same tested release. It must have
 the complete payload beside that executable, including `gvisor-bin`. Its
@@ -737,11 +751,11 @@ Selecting a system runtime does not remove the bundled payload from the host
 archive or the installed package.
 A cold system comparison must count that common package cost and the separate
 runtime download, verification and administrator setup.
-Bundled runtime fixes arrive through normal SafeYolo host-package updates;
+Bundled runtime fixes arrive through normal SafeYOLO host-package updates;
 there is no separate runtime updater. Current source bundles ship `runsc`,
 `gvisor_sentry`, `gvisor-sentry-prewarmer` and `runsc-fd-parking`. They omit
 `checkpointgofer`, `runsc-metric-server` and the separate containerd shim.
-SafeYolo does not use Google Cloud Storage checkpoints, the metrics server or
+SafeYOLO does not use Google Cloud Storage checkpoints, the metrics server or
 the containerd integration. `package-info` records the bundled
 version, source and origin. `assets/licenses` contains the gVisor and dependency
 notices.
@@ -753,15 +767,15 @@ Production bundles keep runtime metadata and function symbols.
 The verified upstream tar is about 121 MB compressed for ARM64 and 130 MB for
 AMD64; the upstream ARM64 payload is about 268 MB unpacked. Those upstream
 sizes precede the removal of unused executables and production debug data.
-The host package's compressed size also includes the SafeYolo host
+The host package's compressed size also includes the SafeYOLO host
 executables and assets; the upstream tar size is not the increase in the host
 archive size. Bundling avoids an extra package source, changes to an unrelated
 system runtime and system-package version drift. A system installation can
-share its runtime across SafeYolo instances, but its package updates and
+share its runtime across SafeYOLO instances, but its package updates and
 installation remain host administration. See the upstream
 [distribution instructions](https://gvisor.dev/docs/user_guide/install/).
 
-SafeYolo keeps the private pinned payload as its default. It avoids separate
+SafeYOLO keeps the private pinned payload as its default. It avoids separate
 runtime acquisition and administrator installation. The cold observations below
 support that choice for the shipped package. The explicit system override remains
 useful when an administrator needs to own or share the runtime.
@@ -833,7 +847,7 @@ completed changes. Keep those results. Repair the named prerequisite and retry;
 valid prerequisites are reused. If no unused range exists, the administrator
 must supply one within the host's allocation limits. Do not overlap another
 account's range. If the host disables rootless namespaces, use a supported
-host configuration; SafeYolo does not disable AppArmor or start agents as host
+host configuration; SafeYOLO does not disable AppArmor or start agents as host
 root to compensate.
 
 Explicit `--platform-assets` inputs must already use a valid mapping for your
@@ -1244,5 +1258,5 @@ On Ubuntu with the inputs above and prepared guest assets at
 `$HOME/safeyolo-platform` (replace that path with your directory):
 
 ```sh
-./install.sh --root "$HOME/.safeyolo" --runtime-artifacts /usr/bin --platform-assets "$HOME/safeyolo-platform"
+./install.sh --instance-dir "$HOME/.safeyolo" --runtime-artifacts /usr/bin --platform-assets "$HOME/safeyolo-platform"
 ```

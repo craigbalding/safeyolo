@@ -17,7 +17,7 @@ consumers; the choices below can coexist.
 | Intended use | Path |
 |---|---|
 | Run a browser inside the guest, including webapp security testing | Use the guest browser. Follow the [desktop guide](desktop.md) when a graphical session or operator interaction with that browser is needed. |
-| Let other SafeYolo agents call a service hosted in a guest | Use the existing service gateway, a sandbox-hosted service definition and the consuming agents' service permissions. |
+| Let other SafeYOLO agents call a service hosted in a guest | Use the existing service gateway, a sandbox-hosted service definition and the consuming agents' service permissions. |
 | Let the operator reach a guest service through the host's localhost | Publish the selected guest port to a host loopback listener. A remote operator can use an existing SSH connection to forward that host listener. |
 | Let the operator use a guest service over the tailnet | Publish the selected guest port through the host's tailnet route. |
 
@@ -130,23 +130,50 @@ configured Tailscale route and return its actual URL. Preserve the requested
 audience and existing access, audit, expiry and cleanup behavior, including
 unrelated Tailscale mappings.
 
-### Current native gap in direct operator publication
+### Supported human and agent-assisted publication
 
-The native implementation accompanying this reference supports guest browsers
-and gateway service delivery, but its direct presentation command is fixed to
-desktop port 6080. It lacks the general arbitrary-port HTTP publication command
-for the operator's host-loopback or tailnet access. The earlier Python
-`agent preview` supported those paths. Check a newer installation's actual
-help and schemas before asserting that the limitation still applies there.
+On the selected SafeYOLO host, use the running agent's name and app port:
 
-When this specific gap blocks the selected path, retain the app and report the
-exact remaining publication: agent, guest port and requested loopback or
-tailnet audience. It is tracked in [the CLI migration release blocker](https://github.com/craigbalding/safeyolo/issues/1716).
-Do not claim that guest browsing or gateway sharing is unavailable. Do not
-substitute desktop setup for direct HTTP publication, prescribe a retired
-command, or infer a usable command from an internal stream function. An
-existing authorized host operation can be used if it supplies the requested
-publication; verify that capability rather than inventing it.
+```sh
+safeyolo agent publish builder --port 3000 --audience local
+safeyolo agent publications builder
+safeyolo agent unpublish builder --port 3000 --audience local
+```
+
+Select `--audience tailnet` for the host's existing Tailscale Serve route;
+`--tailnet-port PORT` selects a free tailnet listener explicitly. The command
+returns a clean browser URL and a separate one-time unlock code. Keep the code
+private. Enter it in the browser before using the app's own login. Publication
+retains the selected agent run, port and audience; it starts no desktop and
+grants no network or service access. Ports 8080 and 9090 are reserved SafeYOLO
+plumbing. The default lifetime is 900 seconds; use `--ttl SECONDS` to select
+another positive lifetime in seconds.
+Stop with the same agent, port, audience and optional tailnet port. Stop,
+expiry or a changed agent run disconnects only that publication. Unrelated
+publications and Tailscale mappings remain.
+
+From the agent, discover `GET /operator-actions` and request `web.publish`
+through `POST /operator-actions` with parameters such as
+`{"guest_port":3000,"audience":"local","ttl_seconds":900}`. This uses the
+existing operator-action approval owner and binds the requesting guest's
+current run; no peer-support setup is needed for its own app. Agent responses
+contain the canonical request/result status. The URL and unlock code belong
+to the operator. The operator reviews the request in `safeyolo watch` or with
+`safeyolo approvals show ID`, using the returned approval ID for `ID`.
+After approval, `approvals show ID` retrieves that publication's URL and unlock
+code without publishing again or extending its lifetime. From the guest,
+read `GET /operator-actions/ACTION_REQUEST_ID` using the returned action request
+ID. Check the execution result and current activation; an approved decision
+alone does not establish a running publication. The guest receives no unlock
+code or browser session material. After a lost reply, read this same canonical
+request before submitting another request.
+
+Host localhost can be carried over the operator's existing SSH forward as
+described above. Tailnet requires the selected host's actual Serve authority.
+Linux/gVisor and macOS VZ use their existing verified guest-port transports;
+another backend reports its capability gap rather than falling back to a
+different agent or audience. A published URL still needs an actual consumer
+check; a local health response does not establish remote reachability.
 
 ## Verify the intended use
 

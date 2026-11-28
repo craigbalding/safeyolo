@@ -57,12 +57,12 @@ def prepare_guest(selection_path: Path, archive: Path, bundle: Path, root: Path,
                             "--sparse", "--acls", "--xattrs", "--xattrs-include=*", "-xf", str(unpacked),
                             "-C", str(assets), "--", "rootfs-tree", "cache-paths.txt"], check=True)
             settings = directory / "linux-settings.toml"
-            subprocess.run([str(bundle / "bin/safeyolo"), "--root", str(root), "host", "prepare",
+            subprocess.run([str(bundle / "bin/safeyolo"), "--instance-dir", str(root), "host", "prepare",
                             "--package-root", str(bundle), "--installed-root", str(bundle),
                             "--write-settings", str(settings), *(["--yes"] if yes else [])], check=True, stdout=sys.stderr)
             import tomllib
             mapping = tomllib.loads(settings.read_text())["linux"]
-            subprocess.run(["sudo", "-n", str(bundle / "bin/safeyolo"), "--root", str(root), "host", "remap-rootfs",
+            subprocess.run(["sudo", "-n", str(bundle / "bin/safeyolo"), "--instance-dir", str(root), "host", "remap-rootfs",
                             str(assets / "rootfs-tree"), *(str(mapping[key]) for key in
                             ("uid_base", "gid_base", "host_uid", "host_gid"))], check=True, stdout=sys.stderr)
         else:
@@ -133,6 +133,9 @@ def run(selection_path: Path, lane: str, artifacts: Path, sections: list[str], y
         # branch nor a guest tag is consulted by any execution step.
         frozen = artifacts / "selection.json"
         frozen.write_text(json.dumps(selection, indent=2) + "\n")
+        # These children own disposable fixture state. Retained executables
+        # need the existing environment form rather than a newer CLI argument.
+        environment = dict(os.environ, SAFEYOLO_DANGEROUSLY_ALLOW_ROOT="1")
         section_options = [value for section in sections for value in ("--section", section)]
         if prepared_config is not None:
             if lane != "systrap":
@@ -143,7 +146,7 @@ def run(selection_path: Path, lane: str, artifacts: Path, sections: list[str], y
                        "--install-commit", selection["host"]["source_revision"],
                        "--artifacts", str(artifacts / "guest")]
             command += section_options
-            result = subprocess.run(command, cwd=ROOT, check=False)
+            result = subprocess.run(command, cwd=ROOT, env=environment, check=False)
             report["exit"] = result.returncode
             return report["exit"]
         package = selection_path.parent / selection["host"]["archive"]["name"]
@@ -159,7 +162,7 @@ def run(selection_path: Path, lane: str, artifacts: Path, sections: list[str], y
         options += section_options
         if yes:
             options += ["--yes"]
-        environment = dict(os.environ, SAFEYOLO_BLACKBOX_ARTIFACTS_DIR=str(artifacts),
+        environment.update(SAFEYOLO_BLACKBOX_ARTIFACTS_DIR=str(artifacts),
                            SAFEYOLO_BLACKBOX_INPUT_SELECTION=str(frozen), SAFEYOLO_BLACKBOX_FULL_SECTIONS="1")
         result = subprocess.run([str(ROOT / "tests/blackbox/run-installed-package.sh"), *options],
                                 cwd=ROOT, env=environment, check=False)
@@ -187,12 +190,12 @@ def main() -> int:
                          help="Reuse the exact selected installation for systrap sections; defaults to credential-free sections")
     verify = commands.add_parser("verify-installed")
     verify.add_argument("--selection", type=Path, required=True)
-    verify.add_argument("--root", type=Path, required=True)
+    verify.add_argument("--instance-dir", dest="root", type=Path, required=True)
     prepare = commands.add_parser("prepare-guest")
     prepare.add_argument("--selection", type=Path, required=True)
     prepare.add_argument("--archive", type=Path, required=True)
     prepare.add_argument("--bundle", type=Path, required=True)
-    prepare.add_argument("--root", type=Path, required=True)
+    prepare.add_argument("--instance-dir", dest="root", type=Path, required=True)
     prepare.add_argument("--directory", type=Path, required=True)
     prepare.add_argument("--yes", action="store_true")
     args = parser.parse_args()

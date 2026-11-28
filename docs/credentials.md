@@ -20,11 +20,11 @@ still applies to the injected value.
 In a host terminal, inspect the running service definition, then add the token:
 
 ```sh
-"$HOME/.safeyolo/bin/safeyolo" --root "$HOME/.safeyolo" services show slack
-"$HOME/.safeyolo/bin/safeyolo" --root "$HOME/.safeyolo" credentials add slack-account
-"$HOME/.safeyolo/bin/safeyolo" --root "$HOME/.safeyolo" credentials list
-"$HOME/.safeyolo/bin/safeyolo" --root "$HOME/.safeyolo" services authorize alice slack --capability reader --credential slack-account --account operator --allow-host-network
-"$HOME/.safeyolo/bin/safeyolo" --root "$HOME/.safeyolo" services authorized alice
+"$HOME/.safeyolo/bin/safeyolo" --instance-dir "$HOME/.safeyolo" services show slack
+"$HOME/.safeyolo/bin/safeyolo" --instance-dir "$HOME/.safeyolo" credentials add slack-account
+"$HOME/.safeyolo/bin/safeyolo" --instance-dir "$HOME/.safeyolo" credentials list
+"$HOME/.safeyolo/bin/safeyolo" --instance-dir "$HOME/.safeyolo" services authorize alice slack --capability reader --credential slack-account --account operator --allow-host-network
+"$HOME/.safeyolo/bin/safeyolo" --instance-dir "$HOME/.safeyolo" services authorized alice
 ```
 
 `credentials add` prompts without terminal echo. It also accepts `--value-file`,
@@ -36,6 +36,14 @@ valid add, reference write or client import asks you to choose `local` random-ke
 storage or `passphrase` protection. To cancel before creation, enter `q`.
 For a script or piped input, supply `--storage local` or `--storage passphrase`
 on the first write. No backend is selected automatically.
+
+When an operation creates its own secret, such as a host task's signing key,
+prepare storage on the issuing host with `safeyolo credentials init`. Keep the
+same instance or `--config` selection as that operation. The command offers the
+same storage choice without requiring a placeholder credential. For a script,
+use `credentials init --storage local` or `credentials init --storage passphrase
+--passphrase-file FILE`. Then resume the original operation. Repeating init
+preserves existing credentials and the selected storage type.
 
 Both choices create encrypted `data/credentials.enc` and `data/credentials.key`
 with mode 0600. Local storage keeps a marked random encryption key in the key
@@ -100,13 +108,13 @@ selection, exclusions, enablement and warn mode.
 
 With default credential policy, public pulls from GitHub Container Registry
 (GHCR) need no credential approval when the client obtains its anonymous bearer
-token through the same running SafeYolo proxy. This applies to images and
+token through the same running SafeYOLO proxy. This applies to images and
 Open Container Initiative (OCI) artifacts. Ordinary network permission must
 allow the download destinations.
 The client follows the registry's authentication challenge and requests its
-own token. SafeYolo does not obtain or refresh tokens for the client.
+own token. SafeYOLO does not obtain or refresh tokens for the client.
 
-SafeYolo recognises a token only after a verified HTTPS exchange at
+SafeYOLO recognises a token only after a verified HTTPS exchange at
 `https://ghcr.io/token`. The final GET request sent upstream must have no body
 or trailing headers. It must have no authentication headers, cookies or
 injected credential. Its service must be `ghcr.io`, and each repository scope
@@ -135,7 +143,7 @@ decoded. Token response capture is limited to 64 KiB and token values to
 16 KiB; larger or malformed responses retain ordinary handling. Recognition
 does not add token fingerprints to persistent policy or approvals.
 
-A token cached by a client before SafeYolo observed its issuance, after cache
+A token cached by a client before SafeYOLO observed its issuance, after cache
 eviction, or across a proxy restart retains ordinary credential-policy
 handling. Clear that client's cached registry token or start a fresh client
 session, then repeat its anonymous token exchange through the proxy to restore
@@ -155,7 +163,7 @@ existing scope.
 
 Codex supports [ChatGPT subscription authentication and OpenAI API key
 authentication](https://learn.chatgpt.com/docs/auth). These are different
-credentials. SafeYolo's `openai` detector recognises `sk-proj-` and
+credentials. SafeYOLO's `openai` detector recognises `sk-proj-` and
 `sk-svcacct-` API keys. A grant for `openai:*` does not identify or approve a
 ChatGPT subscription OAuth access token.
 
@@ -193,7 +201,7 @@ credential permissions, including deny and prompt, network policy, and inspectio
 of other secrets still apply.
 
 The supported native Codex transport uses a JSON refresh POST to
-`https://auth.openai.com/oauth/token` with the default Codex client ID. SafeYolo
+`https://auth.openai.com/oauth/token` with the default Codex client ID. SafeYOLO
 checks the exact imported or observed refresh credential and complete verified
 TLS exchange.
 It records keyed digests of present access/refresh replacements in the same
@@ -208,8 +216,10 @@ Access recognition is limited to HTTPS on `chatgpt.com:443`: account-check and
 usage GET requests, Codex models/rate-limit GET requests, and Codex response POST,
 compact POST and response WebSocket GET paths. It also covers the native Codex GET
 paths `/backend-api/plugins/featured`, `/backend-api/ps/plugins/installed`,
-`/backend-api/ps/plugins/suggested/codex`, `/backend-api/ps/plugins/list` and
-`/backend-api/wham/rate-limit-reset-credits`. It does not cover custom or
+`/backend-api/ps/plugins/suggested/codex`, `/backend-api/ps/plugins/list`,
+`/backend-api/ps/plugins/tooling-state/turtle`,
+`/backend-api/wham/rate-limit-reset-credits`, `/backend-api/wham/security-setup`
+and `/backend-api/wham/settings/user`. It does not cover custom or
 regional endpoints selected by client configuration, unrelated paths, arbitrary
 methods, or other OpenAI services. Only exact imported or observed credentials
 receive this recognition. The issuer still decides whether a token is valid.
@@ -217,7 +227,7 @@ receive this recognition. The issuer still decides whether a token is valid.
 The encrypted imported pair, replacement digests and authorization scope survive
 proxy restart. Recognition stops after revocation, expiry, an agent identity
 change, or the end of a run-scoped authorization. A replacement made without a
-qualifying observed exchange retains ordinary handling. SafeYolo never rescans
+qualifying observed exchange retains ordinary handling. SafeYOLO never rescans
 guest replacements to create or repair authorization.
 
 With the [default bearer controls](#unknown-bearer-credentials), an unrecognised
@@ -258,8 +268,8 @@ reported `hmac:` fingerprint and `HOST` with the intended destination. Approve
 only the token and destination you intend to permit:
 
 ```sh
-"$HOME/.safeyolo/bin/safeyolo" --root "$HOME/.safeyolo" credentials approve FINGERPRINT --destination HOST
-"$HOME/.safeyolo/bin/safeyolo" --root "$HOME/.safeyolo" policy show
+"$HOME/.safeyolo/bin/safeyolo" --instance-dir "$HOME/.safeyolo" credentials approve FINGERPRINT --destination HOST
+"$HOME/.safeyolo/bin/safeyolo" --instance-dir "$HOME/.safeyolo" policy show
 ```
 
 Wait for `saved_matches_active` to be true, then let the client retry.
@@ -289,21 +299,21 @@ executable, then restart the proxy using the installation instructions
 so the running process inherits the host's authentication environment:
 
 ```sh
-"$HOME/.safeyolo/bin/safeyolo" --root "$HOME/.safeyolo" credentials provider --executable /absolute/path/to/op
+"$HOME/.safeyolo/bin/safeyolo" --instance-dir "$HOME/.safeyolo" credentials provider --executable /absolute/path/to/op
 ```
 
 After restart, register the reference and authorize Alice:
 
 ```sh
-"$HOME/.safeyolo/bin/safeyolo" --root "$HOME/.safeyolo" credentials reference slack-external --provider onepassword --reference op://VAULT/ITEM/FIELD
-"$HOME/.safeyolo/bin/safeyolo" --root "$HOME/.safeyolo" credentials list
-"$HOME/.safeyolo/bin/safeyolo" --root "$HOME/.safeyolo" services authorize alice slack --capability reader --credential slack-external --account operator --allow-host-network
-"$HOME/.safeyolo/bin/safeyolo" --root "$HOME/.safeyolo" services authorized alice
+"$HOME/.safeyolo/bin/safeyolo" --instance-dir "$HOME/.safeyolo" credentials reference slack-external --provider onepassword --reference op://VAULT/ITEM/FIELD
+"$HOME/.safeyolo/bin/safeyolo" --instance-dir "$HOME/.safeyolo" credentials list
+"$HOME/.safeyolo/bin/safeyolo" --instance-dir "$HOME/.safeyolo" services authorize alice slack --capability reader --credential slack-external --account operator --allow-host-network
+"$HOME/.safeyolo/bin/safeyolo" --instance-dir "$HOME/.safeyolo" services authorized alice
 ```
 
-SafeYolo stores the reference in the same encrypted store. The proxy invokes the
+SafeYOLO stores the reference in the same encrypted store. The proxy invokes the
 configured host executable with [op read --no-newline](https://developer.1password.com/docs/cli/reference/commands/read/)
-only after route and approval checks. The resolved value is transient; SafeYolo does not store it
+only after route and approval checks. The resolved value is transient; SafeYOLO does not store it
 as a local credential. Keep 1Password authentication out of guest environment
 variables and mounts. Provider commands, item selection and executable selection
 are host choices; the guest supplies only a minted service token.
@@ -324,8 +334,8 @@ Replace `op://VAULT/ITEM/FIELD` below with that field's reference. Alice must
 already be a configured agent.
 
 ```sh
-"$HOME/.safeyolo/bin/safeyolo" --root "$HOME/.safeyolo" credentials reference github-pat --provider onepassword --reference op://VAULT/ITEM/FIELD
-"$HOME/.safeyolo/bin/safeyolo" --root "$HOME/.safeyolo" services authorize alice github-git --capability push --credential github-pat --allow-host-network
+"$HOME/.safeyolo/bin/safeyolo" --instance-dir "$HOME/.safeyolo" credentials reference github-pat --provider onepassword --reference op://VAULT/ITEM/FIELD
+"$HOME/.safeyolo/bin/safeyolo" --instance-dir "$HOME/.safeyolo" services authorize alice github-git --capability push --credential github-pat --allow-host-network
 ```
 
 The first credential write selects storage as described earlier. An existing
@@ -346,7 +356,7 @@ the push risk route. The normal catalogue watcher activates a valid override;
 `services show github-git` shows the accepted definition. A broader PAT does
 not bypass these routes.
 
-When the updated guest starts, SafeYolo configures a Git credential helper for
+When the updated guest starts, SafeYOLO configures a Git credential helper for
 `https://github.com`. Existing guests need a stop/start to stage the helper.
 The helper reads Alice's current minted gateway token from the Agent API. It
 returns that opaque token as the Basic-auth password and does not save Git's
@@ -386,7 +396,7 @@ select the other offered lifetimes. A blocked Git command
 must be retried after approval. For the equivalent explicit host command:
 
 ```sh
-"$HOME/.safeyolo/bin/safeyolo" --root "$HOME/.safeyolo" services approve alice github-git POST /craigbalding/safeyolo.git/git-receive-pack --lifetime once
+"$HOME/.safeyolo/bin/safeyolo" --instance-dir "$HOME/.safeyolo" services approve alice github-git POST /craigbalding/safeyolo.git/git-receive-pack --lifetime once
 ```
 
 Ref discovery retains a once grant. A successful HTTP pack response consumes
@@ -454,8 +464,8 @@ use, run the first command below. To remove the credential itself, run the
 second command. Both changes affect subsequent requests without a proxy restart:
 
 ```sh
-"$HOME/.safeyolo/bin/safeyolo" --root "$HOME/.safeyolo" services revoke alice slack
-"$HOME/.safeyolo/bin/safeyolo" --root "$HOME/.safeyolo" credentials remove slack-account
+"$HOME/.safeyolo/bin/safeyolo" --instance-dir "$HOME/.safeyolo" services revoke alice slack
+"$HOME/.safeyolo/bin/safeyolo" --instance-dir "$HOME/.safeyolo" credentials remove slack-account
 ```
 
 Revocation stops use of that service binding. Credential removal causes remaining

@@ -110,8 +110,8 @@ jobs:
           git rev-parse HEAD
           df -Pk "$RUNSC_WORK"
           test "$(df -Pk "$RUNSC_WORK" | awk 'NR == 2 {print $4}')" -ge 10485760
-          sha256sum scripts/build_runsc.sh scripts/native_package.sh scripts/gvisor/nofollow.patch scripts/gvisor/portforward.patch scripts/probe_runsc_nofollow.py scripts/qualify_runsc_nofollow.sh
-          cp scripts/build_runsc.sh scripts/native_package.sh scripts/gvisor/nofollow.patch scripts/gvisor/portforward.patch scripts/probe_runsc_nofollow.py scripts/qualify_runsc_nofollow.sh "$RUNSC_WORK/reports/"
+          sha256sum scripts/build_runsc.sh scripts/native_package.sh scripts/gvisor/nofollow.patch scripts/gvisor/portforward.patch scripts/gvisor/host-uds-paths.patch scripts/probe_runsc_nofollow.py scripts/qualify_runsc_nofollow.sh
+          cp scripts/build_runsc.sh scripts/native_package.sh scripts/gvisor/nofollow.patch scripts/gvisor/portforward.patch scripts/gvisor/host-uds-paths.patch scripts/probe_runsc_nofollow.py scripts/qualify_runsc_nofollow.sh "$RUNSC_WORK/reports/"
       - name: Acquire the pinned upstream source and compiler
         if: inputs.runsc_build_run == ''
         shell: bash
@@ -206,7 +206,7 @@ jobs:
           build_attempt=$(jq -r .run_attempt "$RUNSC_WORK/reports/reused-run.json")
           gh run download "$BUILD_RUN" --repo "$GITHUB_REPOSITORY" \
             --name "runsc-$RUNSC_ARCHITECTURE-$build_head-$BUILD_RUN-$build_attempt" --dir "$RUNSC_WORK/reused"
-          for source in build_runsc.sh native_package.sh nofollow.patch portforward.patch probe_runsc_nofollow.py qualify_runsc_nofollow.sh; do
+          for source in build_runsc.sh native_package.sh nofollow.patch portforward.patch host-uds-paths.patch probe_runsc_nofollow.py qualify_runsc_nofollow.sh; do
             cmp "$RUNSC_WORK/reports/$source" "$RUNSC_WORK/reused/reports/$source"
           done
           grep -F 'Build exit: 0;' "$RUNSC_WORK/reused/reports/build.log"
@@ -623,7 +623,7 @@ jobs:
           bundle="$host/unpacked/safeyolo-linux-arm64-production"
           # Use the released host's allocator and ownership helper. Do not
           # share another account's IDs or change an existing prepared tree.
-          "$bundle/bin/safeyolo" --root "$host/preparation" host prepare \
+          "$bundle/bin/safeyolo" --instance-dir "$host/preparation" host prepare \
             --package-root "$bundle" --installed-root "$bundle" \
             --write-settings "$host/linux-settings.toml" --yes \
             | tee "$SAFEYOLO_BLACKBOX_ARTIFACTS_DIR/host-preparation.txt"
@@ -638,7 +638,7 @@ jobs:
           stage=$(mktemp -d "$RUNNER_TEMP/extract-arm64.XXXXXX")
           assets="$RUNNER_TEMP/verified-extracted-assets"
           sudo -n mv "$assets/rootfs-tree" "$stage/rootfs-tree"
-          sudo -n "$bundle/bin/safeyolo" --root "$host/preparation" host remap-rootfs \
+          sudo -n "$bundle/bin/safeyolo" --instance-dir "$host/preparation" host remap-rootfs \
             "$stage/rootfs-tree" "$uid_base" "$gid_base" "$host_uid" "$host_gid"
           sudo -n mv "$stage/rootfs-tree" "$assets/rootfs-tree"
           rmdir "$stage"

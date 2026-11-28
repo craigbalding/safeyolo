@@ -74,7 +74,7 @@ pub(super) fn check_prerequisites(
     root: &Path,
     settings: Option<&Settings>,
     mapping: Mapping,
-) -> Result<(), Error> {
+) -> Result<&'static str, Error> {
     namespaces_enabled()?;
     let missing: Vec<_> = REQUIRED_PACKAGES
         .iter()
@@ -95,8 +95,7 @@ pub(super) fn check_prerequisites(
         );
     }
     probe_namespace(root)?;
-    runsc_platform(mapping)?;
-    Ok(())
+    runsc_platform(mapping)
 }
 
 pub(crate) fn runsc_platform(mapping: Mapping) -> Result<&'static str, Error> {
@@ -384,10 +383,7 @@ fn load_profile(runtime: &Path, prefix: &str) -> Result<(), Error> {
     Ok(())
 }
 
-fn runtime_access_changes(
-    runtime: &Path,
-    mapping: Mapping,
-) -> Result<Vec<(PathBuf, String, bool)>, Error> {
+fn runtime_access_paths(runtime: &Path) -> Result<Vec<(PathBuf, bool)>, Error> {
     let mut paths: Vec<_> = runtime
         .ancestors()
         .skip(1)
@@ -405,7 +401,14 @@ fn runtime_access_changes(
             true,
         )
     }));
-    paths
+    Ok(paths)
+}
+
+fn runtime_access_changes(
+    runtime: &Path,
+    mapping: Mapping,
+) -> Result<Vec<(PathBuf, String, bool)>, Error> {
+    runtime_access_paths(runtime)?
         .into_iter()
         .filter_map(|(path, file)| {
             access_change(
@@ -576,8 +579,13 @@ fn access_command(change: &(PathBuf, String, bool)) -> Command {
 }
 
 fn access_purpose(path: &Path, identity: &str) -> String {
+    let access = if path.is_dir() {
+        "traverse this directory (not list it or read its files); this applies to the whole named directory, not only SafeYolo"
+    } else {
+        "read and execute this runtime file"
+    };
     format!(
-        "allow {identity} required access to {} while preserving other ACL permissions",
+        "allow {identity} to {access}: {}. This ACL persists until removed; other principals keep their effective permissions",
         path.display()
     )
 }
@@ -1135,6 +1143,14 @@ fn prepare(root: &Path, args: &[String], applied: &mut Vec<String>) -> Result<Se
         .or(available_uid
             .zip(available_gid)
             .map(|(uid, gid)| Mapping::for_bases(uid, gid)));
+    let pending_runtime_paths = runtime_access_paths(&destination)?
+        .into_iter()
+        .filter_map(|(path, file)| match path.try_exists() {
+            Ok(true) => None,
+            Ok(false) => Some(Ok((path, file))),
+            Err(error) => Some(Err(error)),
+        })
+        .collect::<Result<Vec<_>, _>>()?;
     let access_needed = if let Some(mapping) = planned_mapping {
         if command_path("getfacl").is_some() {
             !runtime_access_changes(&destination, mapping)?.is_empty()
@@ -1144,7 +1160,7 @@ fn prepare(root: &Path, args: &[String], applied: &mut Vec<String>) -> Result<Se
     } else {
         true
     };
-    if access_needed {
+    if access_needed || !pending_runtime_paths.is_empty() {
         changes.push("allow the selected sandbox-root UID to traverse private runtime parent directories and read or execute the selected runtime payload".into());
     }
     if kvm
@@ -1199,8 +1215,30 @@ fn prepare(root: &Path, args: &[String], applied: &mut Vec<String>) -> Result<Se
                 "Final ACL commands and mapped IDs will be shown after the required host tools or ID ranges are available, before those commands run."
             );
         }
+        if !pending_runtime_paths.is_empty() {
+            let identity = planned_mapping
+                .map(|mapping| format!("mapped guest-root UID {}", mapping.uid_base))
+                .unwrap_or_else(|| "the selected mapped guest-root UID".into());
+            eprintln!(
+                "After creating the following runtime paths, installation checks access for {identity} and adds only missing access:"
+            );
+            for (path, file) in &pending_runtime_paths {
+                eprintln!(
+                    "  {}: {}",
+                    if *file {
+                        "read and execute runtime file"
+                    } else {
+                        "traverse directory (not list or read files)"
+                    },
+                    path.display()
+                );
+            }
+            eprintln!(
+                "A directory ACL covers the whole named directory. These ACLs persist until removed; other principals keep their effective permissions. Exact ACL commands are shown when the paths exist, before they run."
+            );
+        }
         eprintln!(
-            "The proxy and agent run as {owner}. Guest acquisition can also use sudo for extraction, ownership mapping and failed-stage cleanup; each command is shown before it runs."
+            "The host proxy and launcher run as {owner}. Guest extraction, ownership mapping and failed-stage cleanup use delegated user namespaces without host sudo. Only the host commands shown above need the displayed privileges."
         );
         if !yes {
             eprint!("Allow these host changes? [y/N] ");
@@ -1287,6 +1325,8 @@ fn prepare(root: &Path, args: &[String], applied: &mut Vec<String>) -> Result<Se
 }
 
 pub(super) fn run(root: &Path, args: &[String]) -> Result<(), Error> {
+    let selected_arguments = crate::operator_output::without_json(args);
+    let args = selected_arguments.as_slice();
     match args {
         [help] if help == "--help" => {
             println!("{}", linux_host::HELP);
@@ -1368,12 +1408,7 @@ pub(super) fn run(root: &Path, args: &[String]) -> Result<(), Error> {
                         .as_ref()
                         == Some(&settings)
                     {
-                        println!(
-                            "{}",
-                            serde_json::to_string_pretty(
-                                &json!({"state":"prepared","linux":settings,"applied":applied})
-                            )?
-                        );
+                        show_prepared(&settings, &applied)?;
                         return Ok(());
                     }
                     let mut existing: toml_edit::DocumentMut =
@@ -1385,18 +1420,35 @@ pub(super) fn run(root: &Path, args: &[String]) -> Result<(), Error> {
                         0o600,
                     )?;
                 }
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(
-                        &json!({"state":"prepared","linux":settings,"applied":applied})
-                    )?
-                );
+                show_prepared(&settings, &applied)?;
                 Ok(())
             })();
             result.map_err(|error|format!("{error}\nHost changes and attempted operations: {}. Completed changes remain; retry reuses valid prerequisites",if applied.is_empty(){"none".into()}else{applied.join("; ")}).into())
         }
         _ => Err(format!("use host prepare\n{}", linux_host::HELP).into()),
     }
+}
+
+fn show_prepared(settings: &Settings, applied: &[String]) -> Result<(), Error> {
+    if crate::operator_output::json_requested() {
+        return crate::operator_output::json(
+            &json!({"state":"prepared","linux":settings,"applied":applied}),
+        );
+    }
+    println!(
+        "Linux host prepared. Runtime: {} ({}). Mapped guest root UID/GID: {}/{}. Host proxy/launcher UID/GID: {}/{}.",
+        settings.runsc.display(),
+        settings.runsc_origin,
+        settings.uid_base,
+        settings.gid_base,
+        settings.host_uid,
+        settings.host_gid
+    );
+    println!(
+        "{} host changes completed; valid prerequisites were reused. Guest extraction and cleanup use delegated namespaces without host sudo.",
+        applied.len()
+    );
+    Ok(())
 }
 
 #[cfg(test)]

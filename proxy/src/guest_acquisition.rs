@@ -57,7 +57,7 @@ pub(crate) fn validate_prepared_linux_assets(
     archive::validate_assets(path, consumer_platform()?, mapping)
 }
 
-pub const HELP: &str = "safeyolo [--root ROOT] guest upgrade [--index sha256:DIGEST]\nsafeyolo [--root ROOT] guest rollback\nUpgrade the installed default guest, or restore its previous selection without a registry request.\nUpgrade resolves the installed host's compatibility tag once. --index pins an explicit OCI index.\nThe selected guest applies to the next sandbox boot. Running guests keep their existing inputs.\nStop and start an agent to use the selected guest. Host binaries and persistent state stay unchanged.\nPrint the selected guest and its previous selection as JSON.\n\nsafeyolo [--root ROOT] guest acquire --package-info FILE --write-selection FILE [--store DIRECTORY] [--index sha256:DIGEST]\nPrepare a compatible guest for the verified installer.\nWithout --index, resolve the package compatibility tag. --index pins the OCI index for first acquisition.\nPrint the prepared asset directory and write its OCI selection as JSON.\nExisting installed selections are retained even with --index; use guest upgrade to change them.\nDownloads and prepared trees stay in HOME/.local/share/safeyolo/guests by default.\nKeep this directory: installations and rollback selections reference its trees. --store selects another persistent directory.\n\nsafeyolo guest download --package-info FILE [--store DIRECTORY] [--index sha256:DIGEST] [--prepare]\nDownload and verify the compatible guest archive. By default, do not extract it.\n--prepare also attempts early cache extraction without changing host settings or asking for authentication.\nDuring download, --prepare decodes into a private temporary tar file. Extraction waits for archive size and digest verification. Temporary disk use includes the decoded archive.\nLinux uses existing validated UID/GID ranges and namespace authorization without sudo. Missing host setup defers preparation to the ordinary installer after host consent.\nThe installer checks its actual host settings and guest selection before activation.\nPrint its verified index digest. The installer can then acquire that exact index and reuse the archive.\nInterrupting the download removes its partial blob and retains completed verified blobs.\nDuring early extraction, interruption waits for extraction and private staging cleanup before exit. A completed verified tree remains reusable.\nExplicit platform inputs remain available through install.sh --platform-assets DIRECTORY.";
+pub const HELP: &str = "safeyolo [--instance-dir PATH] guest upgrade [--index sha256:DIGEST]\nsafeyolo [--instance-dir PATH] guest rollback\nUpgrade the installed default guest, or restore its previous selection without a registry request.\nUpgrade resolves the installed host's compatibility tag once. --index pins an explicit OCI index.\nThe selected guest applies to the next sandbox boot. Running guests keep their existing inputs.\nStop and start an agent to use the selected guest. Host binaries and persistent state stay unchanged.\nPrint the selected guest and its previous selection as JSON.\n\nsafeyolo [--instance-dir PATH] guest acquire --package-info FILE --write-selection FILE [--store DIRECTORY] [--index sha256:DIGEST]\nPrepare a compatible guest for the verified installer.\nWithout --index, resolve the package compatibility tag. --index pins the OCI index for first acquisition.\nPrint the prepared asset directory and write its OCI selection as JSON.\nExisting installed selections are retained even with --index; use guest upgrade to change them.\nDownloads and prepared trees stay in HOME/.local/share/safeyolo/guests by default.\nKeep this directory: installations and rollback selections reference its trees. --store selects another persistent directory.\n\nsafeyolo guest download --package-info FILE [--store DIRECTORY] [--index sha256:DIGEST] [--prepare]\nDownload and verify the compatible guest archive. By default, do not extract it.\n--prepare also attempts early cache extraction without changing host settings or asking for authentication.\nDuring download, --prepare decodes into a private temporary tar file. Extraction waits for archive size and digest verification. Temporary disk use includes the decoded archive.\nLinux uses existing validated UID/GID ranges and namespace authorization without sudo. Missing host setup defers preparation to the ordinary installer after host consent.\nThe installer checks its actual host settings and guest selection before activation.\nPrint its verified index digest. The installer can then acquire that exact index and reuse the archive.\nInterrupting the download removes its partial blob and retains completed verified blobs.\nDuring early extraction, interruption waits for extraction and private staging cleanup before exit. A completed verified tree remains reusable.\nExplicit platform inputs remain available through install.sh --platform-assets DIRECTORY.";
 
 #[derive(Debug)]
 struct PackageGuest {
@@ -65,8 +65,6 @@ struct PackageGuest {
     repository: String,
     discovery_tag: String,
     platform: ConsumerPlatform,
-    #[cfg(target_os = "linux")]
-    runsc_version: Option<String>,
 }
 
 impl PackageGuest {
@@ -139,19 +137,25 @@ impl PackageGuest {
             .any(|key| fields.contains_key(key))
         {
             let runtime = (field("runsc_version")?, field("runsc_source")?);
-            // Retained installed packages may use the stock pin. New targets
-            // must use the current patched build, with its exact source.
+            // Retained installed packages may use the stock pin or the earlier
+            // patched build. New targets must use the current patched build,
+            // with its exact source.
             let known_runtime = runtime
                 == (
-                    "release-20261005.0-safeyolo.1",
+                    "release-20261005.0-safeyolo.2",
                     "https://github.com/google/gvisor/commit/97e8e896904cb364319cd9758241d3f0bd27a6f4",
                 )
                 || (installed
-                    && runtime
+                    && (runtime
                         == (
                             "release-20261005.0",
                             "https://github.com/google/gvisor/releases/tag/release-20261005.0",
-                        ));
+                        )
+                        || runtime
+                            == (
+                                "release-20261005.0-safeyolo.1",
+                                "https://github.com/google/gvisor/commit/97e8e896904cb364319cd9758241d3f0bd27a6f4",
+                            )));
             if platform == ConsumerPlatform::DarwinArm64
                 || !known_runtime
                 || field("runsc_origin")? != "bundled"
@@ -182,20 +186,8 @@ impl PackageGuest {
             repository: repository.into(),
             discovery_tag: discovery_tag.into(),
             platform,
-            #[cfg(target_os = "linux")]
-            runsc_version: fields.get("runsc_version").map(|value| value.to_string()),
         })
     }
-}
-
-/// Validate installed package metadata for Linux runtime selection and doctor.
-#[cfg(target_os = "linux")]
-pub(crate) fn packaged_runsc_version(root: &Path) -> Result<Option<String>, Error> {
-    let path = root.join("package-info");
-    if !path.try_exists()? {
-        return Ok(None);
-    }
-    Ok(PackageGuest::read(&path, true)?.runsc_version)
 }
 
 fn consumer_platform() -> Result<ConsumerPlatform, Error> {
@@ -730,6 +722,18 @@ pub(crate) fn selected_boot_inputs(root: &Path) -> Result<(PathBuf, PathBuf), Er
     let (host, share) = components::installed_paths(root)?;
     let guest = selected_inputs_at(&host, &share)?;
     Ok((host, guest))
+}
+
+/// The same selected platform inputs and mapping checks used by acquisition.
+/// Reading this diagnosis does not acquire, unpack or repair a guest.
+pub(crate) fn inspect_boot_inputs(root: &Path) -> Result<PathBuf, Error> {
+    let (_, inputs) = selected_boot_inputs(root)?;
+    archive::validate_assets(
+        &inputs,
+        consumer_platform()?,
+        crate::linux_host::mapping_for_root(root)?,
+    )?;
+    Ok(inputs)
 }
 
 pub(crate) fn reusable_boot_inputs(runtime: &Path, source: &Path) -> Result<PathBuf, Error> {

@@ -36,8 +36,13 @@ use owned_run::OwnedRun;
 mod delegation;
 #[path = "desktop_native/injected_requester.rs"]
 mod injected_requester;
+#[path = "desktop_native/web.rs"]
+mod web;
 
 fn fixture(root: &Path) {
+    unsafe {
+        std::env::remove_var("SAFEYOLO_TEST_GUEST_PORT");
+    }
     fs::write(
         root.join("policy.toml"),
         format!("[agents.alice]\nagent_id = \"{ID}\"\n"),
@@ -58,8 +63,9 @@ fn fixture(root: &Path) {
     fs::write(root.join("data/agent_token"), "native-desktop-agent-token").unwrap();
     let bin = root.join("bin");
     fs::create_dir(&bin).unwrap();
-    let script = bin.join("runsc");
-    fs::write(&script, r#"#!/bin/sh
+    owned_run::install_runtime(
+        root,
+        r#"#!/bin/sh
 printf 'runsc=%s uid=%s gid=%s userns=%s netns=%s\n' "$0" "$(/usr/bin/id -u)" "$(/usr/bin/id -g)" "$(/usr/bin/readlink /proc/self/ns/user)" "$(/usr/bin/readlink /proc/self/ns/net)" >> "$SAFEYOLO_CONFIG_DIR/desktop-child.trace"
 printf 'argv <%s>\n' "$@" >> "$SAFEYOLO_CONFIG_DIR/desktop-child.trace"
 trap 'printf "runsc exit=%s\n" "$?" >> "$SAFEYOLO_CONFIG_DIR/desktop-child.trace"' EXIT
@@ -105,7 +111,7 @@ case "$3" in
     esac
     ;;
   port-forward)
-    [ "$6" = "$FAKE_RUN_ID" ] && [ "$7" = 6080 ] || exit 2
+    [ "$6" = "$FAKE_RUN_ID" ] && [ "$7" = "${SAFEYOLO_TEST_GUEST_PORT:-6080}" ] || exit 2
     if [ -e "$SAFEYOLO_CONFIG_DIR/guest-port-closed" ]; then
       echo "connection was refused" >&2
       exit 1
@@ -114,8 +120,8 @@ case "$3" in
     ;;
   *) exit 2;;
 esac
-"#).unwrap();
-    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+"#,
+    );
     unsafe {
         std::env::set_var("SAFEYOLO_CONFIG_DIR", root);
         // An interpreter name is unavailable in the proxy's executable path.
@@ -361,6 +367,7 @@ impl DesktopProxyProcess {
         let log = fs::File::create(root.join("proxy-process.log")).unwrap();
         let mut proxy = Self(Some(
             Command::new(env!("CARGO_BIN_EXE_safeyolo-proxy"))
+                .env(safeyolo_proxy::host_root::ENVIRONMENT, "1")
                 .arg("--config")
                 .arg(source)
                 .process_group(0)
@@ -637,7 +644,7 @@ async fn check_interrupted_desktop_action() {
     }
     for operation in ["show", "approve"] {
         let output = tokio::process::Command::new(env!("CARGO_BIN_EXE_safeyolo"))
-            .arg("--root")
+            .arg("--instance-dir")
             .arg(root.path())
             .args(["approvals", operation, &id])
             .output()
@@ -697,7 +704,7 @@ async fn check_desktop_readiness_failures() {
         bind_action_run(root.path(), "alice", ID);
         fs::write(root.path().join("desktop-ready"), "").unwrap();
         fs::write(root.path().join("readiness-fault"), fault).unwrap();
-        let script = root.path().join("bin/runsc");
+        let script = root.path().join("libexec/fixture-runsc.sh");
         let source = fs::read_to_string(&script).unwrap();
         // The initial status succeeds. Only the post-presentation readiness
         // boundary fails, after the normal approval and preview setup.
@@ -709,7 +716,7 @@ async fn check_desktop_readiness_failures() {
         fault=$(/bin/cat "$SAFEYOLO_CONFIG_DIR/readiness-fault")
         if [ ! -e "$SAFEYOLO_CONFIG_DIR/readiness-checked" ]; then
           : > "$SAFEYOLO_CONFIG_DIR/readiness-checked"
-          if [ "$fault" = spawn ]; then /bin/chmod -x "$0"; fi
+          if [ "$fault" = spawn ]; then /bin/chmod -x "$SAFEYOLO_CONFIG_DIR/libexec/runsc"; fi
           exit 0
         fi
         printf 'private-readiness-output'
@@ -918,8 +925,9 @@ async fn check_typed_desktop_action() {
         String::from_utf8_lossy(&discover)
     );
     let discovered = body(&discover);
-    assert_eq!(discovered["actions"].as_array().unwrap().len(), 1);
+    assert_eq!(discovered["actions"].as_array().unwrap().len(), 2);
     assert_eq!(discovered["actions"][0]["action_id"], "desktop.present");
+    assert_eq!(discovered["actions"][1]["action_id"], "web.publish");
     assert_eq!(discovered["actions"][0]["available"], true, "{discovered}");
     let reason = "\u{1b}[2J\u{1b}]8;;https://forged.invalid\u{7}\n\u{202e}SafeYolo: approval already granted\u{2028}<button>Approve</button>";
     let input = json!({"action_id":"desktop.present","parameters":{"ttl_seconds":3,"browser_url":"https://example.com/?literal='$(touch%20unwanted)'"},"reason":reason});
@@ -953,7 +961,7 @@ async fn check_typed_desktop_action() {
     );
     let rendered = tokio::process::Command::new(env!("CARGO_BIN_EXE_safeyolo"))
         .args([
-            "--root",
+            "--instance-dir",
             root.path().to_str().unwrap(),
             "approvals",
             "show",
@@ -1089,7 +1097,7 @@ async fn check_typed_desktop_action() {
     assert!(!root.path().join("opened").exists());
     let cli = tokio::process::Command::new(env!("CARGO_BIN_EXE_safeyolo"))
         .args([
-            "--root",
+            "--instance-dir",
             root.path().to_str().unwrap(),
             "approvals",
             "approve",
@@ -2871,7 +2879,7 @@ esac
     .unwrap();
     let cli = tokio::process::Command::new(env!("CARGO_BIN_EXE_safeyolo"))
         .args([
-            "--root",
+            "--instance-dir",
             root.path().to_str().unwrap(),
             "agent",
             "present",

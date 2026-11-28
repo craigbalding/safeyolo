@@ -125,7 +125,7 @@ impl Binding {
             .as_deref()
             == Some(self.issuer_id.as_str())
     }
-    fn grant(&self) -> Result<&Grant, Refusal> {
+    pub(super) fn grant(&self) -> Result<&Grant, Refusal> {
         self.target
             .issuers
             .get(&self.issuer_id)
@@ -345,14 +345,17 @@ pub(crate) async fn resume(
         .credential()
         .is_expired(time::OffsetDateTime::now_utc())?
     {
-        return Err("host task credential expired".into());
+        return Err(format!("host task credential expired; on the issuing host use credentials refresh-host-task {name} within its current adopted grant, then resume this binding").into());
     }
     let saved = super::setup::read_key(snapshot.credential())?;
     crate::resume_host_task(state, |runtime| {
         let policy = runtime.policy.as_ref().ok_or("host policy unavailable")?;
         let binding = binding(policy, name)?;
         let principal = binding.eligible_run(runtime, run)?;
-        super::setup::owner(&saved.request, runtime, run)?;
+        // The original enrolment remains a dated receipt. An explicit owner
+        // refresh may replace credential expiry under a later adopted grant.
+        // Current grant and credential expiry were both checked above.
+        super::setup::owner_identity(&saved.request, runtime, run)?;
         if !loaded.vault.is_current(&snapshot)? {
             return Err("host task credential changed; inspect the selected setup".into());
         }
@@ -816,7 +819,9 @@ async fn unavailable_result(
     } else {
         "unavailable"
     };
-    let next_action = if uncertain {
+    let next_action = if matches!(input.action, Action::Adopt { .. } | Action::Adoption { .. }) {
+        "Read the original adoption through this binding using original_adoption_request_id. The target may have committed code; no task program was invoked. Reconcile the target and issuer before preparing another revision."
+    } else if uncertain {
         "Inspect the original job through this binding before retrying. Do not change the operation ID or replay a mutation whose effect is unknown."
     } else if code == "HOST_RESPONSE_MISMATCH" && matches!(input.action, Action::Discover) {
         "Compare expected_package_sha256 and observed_package_sha256 with the target and gateway owners; adopt a compatible package snapshot, then rediscover. No invocation was retried."
@@ -825,7 +830,11 @@ async fn unavailable_result(
     };
     let mut value = json!({"error":code,"execution_outcome":outcome,"request_id":input.request_id,
         "host_binding":name,"target_id":binding.target.target_id,"next_action":next_action});
-    if uncertain {
+    if let Action::Adopt { .. } = &input.action {
+        value["original_adoption_request_id"] = json!(input.request_id);
+    } else if let Action::Adoption { request_id } = &input.action {
+        value["original_adoption_request_id"] = json!(request_id);
+    } else if uncertain {
         value["possible_job_id"] = json!(job_id);
     } else if let Some(job_id) = input.action.job_id() {
         value["job_id"] = json!(job_id);
@@ -847,7 +856,8 @@ async fn unavailable_result(
     );
     event.request_id = Some(input.request_id.clone());
     event.details = json!({"host_binding":name,"target_id":binding.target.target_id,
-        "possible_job_id":uncertain.then_some(job_id),"reason":code,"execution_outcome":outcome})
+        "possible_job_id":matches!(input.action, Action::Invoke { .. } | Action::Cancel { .. }).then_some(job_id),
+        "original_adoption_request_id":value.get("original_adoption_request_id"),"reason":code,"execution_outcome":outcome})
     .into();
     let _ = runtime.audit.emit_confirmed(event).await;
     Reply { status: 503, value }
@@ -868,10 +878,8 @@ pub(crate) fn assess(policy: &Policy) -> Result<Value, Error> {
                     "model_inputs":definition.inputs,"max_attempts":max_attempts,"disclose_rationale":disclose_rationale}))
             })
         }).collect::<Vec<_>>();
-        let model=if binding.target.package.semantics.is_some() {
-            semantics::assess_target(&binding.target,&binding.issuer_id,&grant.principal,None,&[],now())
-                .unwrap_or_else(|error|json!({"status":"unavailable","reason":error.to_string()}))
-        } else {json!({"status":"uncharacterised","reason":"No reviewed host effect model. Enforceable grant bounds are shown separately."})};
+        let model=semantics::assess_target(&binding.target,&binding.issuer_id,&grant.principal,None,&[],now())
+            .unwrap_or_else(|error|json!({"status":"unavailable","reason":error.to_string()}));
         Ok(json!({"binding":name,"target_id":binding.target.target_id,"issuer_id":binding.issuer_id,
             "grant_id":binding.grant_id,"principal":grant.principal,"full_grant":grant,"target_ceiling":binding.target.ceiling,
             "target_families":binding.target.families,"binding_revision":revision(&binding),"task_revision":binding.task_revision,

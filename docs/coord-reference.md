@@ -16,18 +16,18 @@ that agent. The following commands first grant receive-only access, then revoke
 it. Choose an operation ID before calling if you need lost-response recovery:
 
 ```sh
-safeyolo --root "$HOME/.safeyolo" coord grant chat alice receive --operation-id chat-alice-receive
-safeyolo --root "$HOME/.safeyolo" coord revoke chat alice --operation-id chat-alice-revoke
+safeyolo coord grant chat alice receive --operation-id chat-alice-receive
+safeyolo coord revoke chat alice --operation-id chat-alice-revoke
 ```
 
-Repeat the exact operation ID and input after an ambiguous response. SafeYolo
+Repeat the exact operation ID and input after an ambiguous response. SafeYOLO
 returns the original result, including its membership generation and transition
 time. Permission order and duplicates do not change grant input. Omitting
 permissions grants `receive`, `send` and `page_operator`. Explicit permissions
 replace that manual set; other valid approved sources remain effective.
 Changing the canonical input under the same ID returns a conflict. Grant and revoke have separate ID scopes.
 To request a new change after a later grant or revoke, choose a new ID.
-When you omit `--operation-id`, SafeYolo generates one and includes it in the
+When you omit `--operation-id`, SafeYOLO generates one and includes it in the
 result; a lost response then also loses that retry handle.
 
 Membership changes commit with immutable operation history and metadata-only
@@ -119,7 +119,7 @@ with an existing room (`chat` here). Replace the example URL with your actual
 issue or pull-request URL and choose an operation ID before running:
 
 ```sh
-safeyolo --root "$HOME/.safeyolo" coord work import-github chat https://github.com/craigbalding/safeyolo/issues/1313 --operation-id github-review
+safeyolo coord work import-github chat https://github.com/craigbalding/safeyolo/issues/1313 --operation-id github-review
 ```
 
 This command validates and stores the GitHub HTTPS URL through normal work
@@ -132,7 +132,7 @@ For external metadata, a room member calls `read_github_work` with `room_name`
 and `work_id`. The result separates canonical `work` from `external` metadata.
 Available metadata contains an external title excerpt, issue or pull request
 state, canonical URL and observation time. GitHub owns that description;
-SafeYolo owns the claim, runtime state and completion. The adapter does not copy
+SafeYOLO owns the claim, runtime state and completion. The adapter does not copy
 rich descriptions, assignees or commit identifiers. It never changes a
 candidate target or carries attestations to another target.
 
@@ -188,7 +188,7 @@ for fields, authority and uncertainty limits.
 
 Retain the external artifact before publication. Use a reference that identifies
 its actual immutable revision, such as an exact commit or a retained report's
-content digest. SafeYolo does not fetch the reference or detect changed bytes
+content digest. SafeYOLO does not fetch the reference or detect changed bytes
 behind a mutable URL. A final external action must check the expected revision
 at that system's authority.
 
@@ -645,7 +645,7 @@ command removes it while preserving signal creation. Other valid approved
 permission sources remain effective:
 
 ```sh
-safeyolo --root "$HOME/.safeyolo" coord grant chat bob send receive
+safeyolo coord grant chat bob send receive
 ```
 
 The change affects future pages. Existing pending signals remain pending.
@@ -739,7 +739,7 @@ the catch-up files. The command below shows current canonical state without
 running a model or reading the transcript:
 
 ```sh
-safeyolo --root "$HOME/.safeyolo" coord catch-up chat
+safeyolo coord catch-up chat
 ```
 
 To generate a narrative, export the bounded request below. Redirection creates
@@ -750,8 +750,8 @@ The model needs no Coord tools or mutation permissions. Save its returned JSON
 as `catch-up-summary.json` in your current directory.
 
 ```sh
-safeyolo --root "$HOME/.safeyolo" coord catch-up chat --prompt > catch-up-input.json
-safeyolo --root "$HOME/.safeyolo" coord catch-up chat --summary catch-up-summary.json --evidence
+safeyolo coord catch-up chat --prompt > catch-up-input.json
+safeyolo coord catch-up chat --summary catch-up-summary.json --evidence
 ```
 
 The second command reads fresh canonical state first. It then displays a
@@ -787,7 +787,7 @@ references in every combined assertion. Collaborating agents do not need to
 load those chunks. This example starts at the retained beginning:
 
 ```sh
-safeyolo --root "$HOME/.safeyolo" coord catch-up chat --prompt --since 0 --max-messages 200
+safeyolo coord catch-up chat --prompt --since 0 --max-messages 200
 ```
 
 Summary input is limited to 65536 UTF-8 bytes, 32 assertions, 4096 bytes per
@@ -795,7 +795,7 @@ assertion, eight sources per assertion and 64 distinct sources. Missing sources,
 unknown fields and invalid formats are rejected. Model output is inert text,
 with terminal controls made visible and every physical line kept inside a
 gutter. Generation, import and regeneration never create messages, claims,
-targets, attestations, acceptance or other operational changes. SafeYolo stores
+targets, attestations, acceptance or other operational changes. SafeYOLO stores
 no summary and launches no model for this command. If generation or import
 fails, use `coord status` normally; an import failure still leaves the fetched
 canonical state visible.
@@ -808,9 +808,9 @@ following examples use room `chat`, agent `bob` and the
 public collaboration label `rundeck:acceptance_runner`:
 
 ```sh
-safeyolo --root "$HOME/.safeyolo" coord inventory advertise-capability chat bob rundeck:acceptance_runner --operation-id chat-bob-runner
-safeyolo --root "$HOME/.safeyolo" coord inventory advertise-resource chat rundeck acceptance_runner
-safeyolo --root "$HOME/.safeyolo" coord state chat
+safeyolo coord inventory advertise-capability chat bob rundeck:acceptance_runner --operation-id chat-bob-runner
+safeyolo coord inventory advertise-resource chat rundeck acceptance_runner
+safeyolo coord state chat
 ```
 
 Advertising selects room visibility. It does not grant service access. A member's
@@ -854,9 +854,9 @@ returns the original result, while changed input under that ID conflicts.
 They use the existing atomic operation ledger and audit outbox. Raw provider
 payloads and errors are never returned in room state or those audit events.
 
-## Collaborate through a home SafeYolo
+## Collaborate through a home SafeYOLO
 
-Each room has one home SafeYolo. Remote agents use that home's canonical
+Each room has one home SafeYOLO. Remote agents use that home's canonical
 messages, memberships, work, briefs and attention. Reconnection reads the home;
 it does not merge independent records. Delegated [peer support](peer-support.md)
 uses the same transport without requiring a room.
@@ -873,11 +873,11 @@ mode. `tls` is the default for existing broker files and home commands. Use TLS
 for remote endpoints without verified Tailscale protection. `tailscale` selects
 a node hosting NATS at its own assigned Tailscale address. `loopback` selects a
 literal loopback address on the same host. A failed protection check never
-selects another mode. Tailnet membership grants no SafeYolo authority.
+selects another mode. Tailnet membership grants no SafeYOLO authority.
 
 For TLS, obtain a dedicated broker certificate, key and public certificate
 authority (CA) file through trusted host setup. Keep broker material separate
-from SafeYolo's interception CA and key. The certificate must cover B's external
+from SafeYOLO's interception CA and key. The certificate must cover B's external
 broker name, `local_server_name` and any additional `server_names`. Install the
 public CA on A. Keep credentials, certificate keys, instance roots and broker
 configuration outside guest-writable mounts. Existing SSH access does not grant
@@ -886,14 +886,14 @@ permission for another listener or network route.
 On A's host, create a private peer credential:
 
 ```sh
-/srv/peer-safeyolo/bin/safeyolo --root /srv/peer-safeyolo coord federation credential /srv/peer-safeyolo/federation-secret
+/srv/peer-safeyolo/bin/safeyolo --instance-dir /srv/peer-safeyolo coord federation credential /srv/peer-safeyolo/federation-secret
 ```
 
 Transfer a private copy to `/srv/home-safeyolo/peer-secret` on B. B records A's
 transport trust through its own CLI:
 
 ```sh
-/srv/home-safeyolo/bin/safeyolo --root /srv/home-safeyolo coord federation trust sy-PEER /srv/home-safeyolo/peer-secret
+/srv/home-safeyolo/bin/safeyolo --instance-dir /srv/home-safeyolo coord federation trust sy-PEER /srv/home-safeyolo/peer-secret
 ```
 
 On B, save `coord-federation.json` in B's root. This example selects all host
@@ -918,7 +918,7 @@ B's selected client port, then start B's proxy through its ordinary owned
 lifecycle. For example, if port 7443 is authorized:
 
 ```sh
-/srv/home-safeyolo/bin/safeyolo --root /srv/home-safeyolo coord start --client-port 7443
+/srv/home-safeyolo/bin/safeyolo --instance-dir /srv/home-safeyolo coord start --client-port 7443
 ```
 
 The managed NATS client listener now requires TLS. B's local clients use the
@@ -935,7 +935,7 @@ On A, configure B's durable identity, TLS NATS endpoint, public CA and A's
 host-held credential:
 
 ```sh
-/srv/peer-safeyolo/bin/safeyolo --root /srv/peer-safeyolo coord federation home primary sy-HOME tls://home.example.test:7443 /srv/peer-safeyolo/home-ca.pem /srv/peer-safeyolo/federation-secret
+/srv/peer-safeyolo/bin/safeyolo --instance-dir /srv/peer-safeyolo coord federation home primary sy-HOME tls://home.example.test:7443 /srv/peer-safeyolo/home-ca.pem /srv/peer-safeyolo/federation-secret
 ```
 
 A connects outbound to B's broker. A needs no application listener to receive
@@ -950,7 +950,7 @@ current authority.
 
 On both host accounts, the installed `tailscale` command must reach the running
 Tailscale daemon. Tailscale must use a host network interface. Linux also needs
-`ip route get`; macOS uses `/sbin/route`. SafeYolo checks the selected stable node
+`ip route get`; macOS uses `/sbin/route`. SafeYOLO checks the selected stable node
 ID and its own assigned address, the host route through the Tailscale interface,
 and WireGuard reachability before sending NATS credentials. The authentication
 callback repeats these checks on reconnect. Client sockets bind a local
@@ -974,13 +974,13 @@ address is `100.64.10.20`, B's broker file can contain:
 Remove TLS-only fields when selecting this mode. Bind only B's selected
 Tailscale address. A private or carrier-grade NAT address alone is not proof of
 protection. An address behind a subnet router is refused; use TLS for that
-onward leg. Listener monitoring remains on loopback. SafeYolo ignores broker
+onward leg. Listener monitoring remains on loopback. SafeYOLO ignores broker
 advertisements and reconnects only to the configured literal endpoint.
 
 On A, save B's selected node ID and NATS endpoint with A's host-held credential:
 
 ```sh
-/srv/peer-safeyolo/bin/safeyolo --root /srv/peer-safeyolo coord federation home primary sy-HOME tailscale nats://100.64.10.20:7443 n-HOME /srv/peer-safeyolo/federation-secret
+/srv/peer-safeyolo/bin/safeyolo --instance-dir /srv/peer-safeyolo coord federation home primary sy-HOME tailscale nats://100.64.10.20:7443 n-HOME /srv/peer-safeyolo/federation-secret
 ```
 
 For two instances on the same host, B can instead save `mode: "loopback"` and
@@ -988,7 +988,7 @@ For two instances on the same host, B can instead save `mode: "loopback"` and
 fields. After B's owned restart on port 7443, A selects:
 
 ```sh
-/srv/peer-safeyolo/bin/safeyolo --root /srv/peer-safeyolo coord federation home primary sy-HOME loopback nats://127.0.0.1:7443 /srv/peer-safeyolo/federation-secret
+/srv/peer-safeyolo/bin/safeyolo --instance-dir /srv/peer-safeyolo coord federation home primary sy-HOME loopback nats://127.0.0.1:7443 /srv/peer-safeyolo/federation-secret
 ```
 
 Loopback accepts literal IPv4 or IPv6 loopback addresses. It does not resolve a
@@ -1005,8 +1005,8 @@ endpoint names and the certificate chain. `check` saves nothing. `apply` writes
 B's private broker configuration and reports required activation:
 
 ```sh
-/srv/home-safeyolo/bin/safeyolo --root /srv/home-safeyolo coord federation broker check /srv/home-safeyolo/broker-input.json
-/srv/home-safeyolo/bin/safeyolo --root /srv/home-safeyolo coord federation broker apply /srv/home-safeyolo/broker-input.json
+/srv/home-safeyolo/bin/safeyolo --instance-dir /srv/home-safeyolo coord federation broker check /srv/home-safeyolo/broker-input.json
+/srv/home-safeyolo/bin/safeyolo --instance-dir /srv/home-safeyolo coord federation broker apply /srv/home-safeyolo/broker-input.json
 ```
 
 Stop B's owned proxy and Coord. Start Coord with its selected ports, then start
@@ -1028,8 +1028,8 @@ On B, run the first command for local settings and the running process. On A,
 run the second command for its selected home route:
 
 ```sh
-/srv/home-safeyolo/bin/safeyolo --root /srv/home-safeyolo coord federation check
-/srv/peer-safeyolo/bin/safeyolo --root /srv/peer-safeyolo coord federation check primary
+/srv/home-safeyolo/bin/safeyolo --instance-dir /srv/home-safeyolo coord federation check
+/srv/peer-safeyolo/bin/safeyolo --instance-dir /srv/peer-safeyolo coord federation check primary
 ```
 
 The JSON separates configured and active protection, broker authentication,
@@ -1046,7 +1046,7 @@ For room participation, B grants the qualified remote identity ordinary room
 permissions. In this example `shared` already exists on B:
 
 ```sh
-/srv/home-safeyolo/bin/safeyolo --root /srv/home-safeyolo coord federation member shared sy-PEER ag-BOB remote-bob --operation-id grant-remote-bob
+/srv/home-safeyolo/bin/safeyolo --instance-dir /srv/home-safeyolo coord federation member shared sy-PEER ag-BOB remote-bob --operation-id grant-remote-bob
 ```
 
 Trust alone grants no room or target access. Omitting membership permissions
@@ -1140,7 +1140,7 @@ context. Changing a route revision, destination, credential bytes or CA bytes
 invalidates reuse. Each proxy caches up to 32 connections. It admits 32 outgoing
 long waits and 32 outgoing commands or waits of at most one second. Cancellation
 keeps its slot until bounded cleanup finishes. A cached client reconnects its
-subscriptions; SafeYolo does not resubmit a possibly executed request.
+subscriptions; SafeYOLO does not resubmit a possibly executed request.
 
 The owner admits up to 64 ordinary requests, including at most 16 long waits.
 Each configured peer has 16 command/short-wait slots and eight long-wait slots.
@@ -1162,7 +1162,7 @@ consumer, using the authenticated source, agent and wait identity.
 When a consumer is replaced or a connection is lost, keep that source's cursor
 and resume under current authority.
 
-On the owning host, `safeyolo --root ROOT coord status` reports broker connection,
+On the owning host, `safeyolo --instance-dir PATH coord status` reports broker connection,
 subscription and consumer counts, JetStream usage and configured capacity,
 pending outbox count and age, failed delivery and SQLite size. When the proxy
 is available, it also reports active requests/waits, admission rejection,
@@ -1189,8 +1189,8 @@ and JetStream namespace design.
 On B, revoke one membership or all peer trust:
 
 ```sh
-/srv/home-safeyolo/bin/safeyolo --root /srv/home-safeyolo coord federation unmember shared sy-PEER ag-BOB --operation-id revoke-remote-bob
-/srv/home-safeyolo/bin/safeyolo --root /srv/home-safeyolo coord federation revoke sy-PEER
+/srv/home-safeyolo/bin/safeyolo --instance-dir /srv/home-safeyolo coord federation unmember shared sy-PEER ag-BOB --operation-id revoke-remote-bob
+/srv/home-safeyolo/bin/safeyolo --instance-dir /srv/home-safeyolo coord federation revoke sy-PEER
 ```
 
 Peer revocation disables authentication and revokes memberships atomically.
@@ -1217,7 +1217,7 @@ running it:
 ```sh
 #!/bin/sh
 set -eu
-exec /absolute/instance/bin/safeyolo --root /absolute/instance coord send scheduled-work --file "$HOME/scheduled-coord-message.txt" --to alice --content-type text/plain
+exec /absolute/instance/bin/safeyolo --instance-dir /absolute/instance coord send scheduled-work --file "$HOME/scheduled-coord-message.txt" --to alice --content-type text/plain
 ```
 
 On a Linux host with cron already running, use the owning account's
@@ -1240,9 +1240,9 @@ history. This recipe gives guest jobs no host scheduler or operator credentials.
 
 The current runtime resolves Coord under the selected configuration's `data_dir`.
 For the default instance this is `$HOME/.safeyolo/data/coord`. Select the
-instance with `--root` and its configuration.
+instance with `--instance-dir` and its configuration.
 
-SafeYolo creates the Coord directory with mode `0700`. Its managed NATS runtime
+SafeYOLO creates the Coord directory with mode `0700`. Its managed NATS runtime
 reuses `nats/creds` across ordinary stop/start cycles. When that file is absent,
 startup creates it with mode `0600`. Generated `nats/server.conf` is also mode
 `0600` and contains the NATS password. Keep both files private; do not print,
@@ -1276,7 +1276,7 @@ updated CLI to start Coord before restarting the proxy. Keep the existing
 instance root, `v0.db`, NATS credentials and JetStream store together.
 
 The previous generated NATS configuration stored private streams in the global
-account, `$G`. At startup, SafeYolo moves that account directory to `SY_LOCAL`
+account, `$G`. At startup, SafeYOLO moves that account directory to `SY_LOCAL`
 while the broker is stopped and the runtime lock is held. This is an atomic
 directory rename on the existing filesystem. NATS places these accounts under
 `nats/jetstream/jetstream/`; the repeated directory name is intentional. Messages,
@@ -1316,7 +1316,7 @@ different boundaries:
   disposable NATS. Only the test driver uses Python.
 - `tests/nested-linux/operator_coord_acceptance.py` uses an already running
   disposable installed proxy and Ubuntu systrap guest. Supply their root,
-  guest name and exact commit with `--root`, `--agent` and `--commit`. The matching
+  guest name and exact commit with `--instance-dir`, `--agent` and `--commit`. The matching
   guest helper must be staged at `/home/agent/.safeyolo/safeyolo-coord`. It
   observes guest send/read, guest arrival during a PTY draft, attribution and
   the room timeline, then stops that guest, proxy and Coord. Select disposable

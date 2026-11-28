@@ -1,0 +1,118 @@
+---
+layout: waypoint
+full_width: true
+permalink: /journey/agents-managing-agents/
+title: "Agents that look after agents · SafeYOLO journey"
+description: "Grant a support agent exactly the power it needs to watch, diagnose, restart or repair other agents, and let reviewer agents decide routine approval requests within scopes you choose."
+act: "Act 4"
+waypoint: 11
+headline: "Agents that watch, fix and approve for other agents"
+lede: "An agent stalls at 3am, or keeps asking for the same kind of access. You want another agent to handle it, with only the power that job needs."
+lit: "coord agent-api policy-and-approvals multi-instance"
+next:
+  title: "The live software factory"
+  url: /journey/software-factory/
+  blurb: "Three agents ship fixes; none approves its own work."
+claims:
+- BB-18  # scoped peer support
+- BB-19  # delegated approvals
+---
+<h2>Two kinds of grant</h2>
+<figure class="mx-fig">
+<svg viewBox="0 0 400 480" role="img" aria-label="A support grant lets a support agent inspect, read logs from, restart or administer a target agent, through SafeYOLO, which checks the grant on every operation. An approval delegation lets a reviewer agent decide a worker's pending requests within selected scopes; SafeYOLO issues the permission.">
+  <defs><marker id="aga" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a8a85"/></marker></defs>
+  <text x="8" y="22" class="b" font-size="16">Support grant: act on another agent</text>
+  <rect class="box" x="8" y="36" width="120" height="70" rx="12" stroke-dasharray="6 4"/>
+  <text x="22" y="62" class="b" font-size="15">support</text>
+  <text x="22" y="84" font-size="13">agent</text>
+  <path class="flow" d="M130 71 L156 71" stroke="#8a8a85" marker-end="url(#aga)"/>
+  <rect class="gate" x="160" y="36" width="96" height="70" rx="10"/>
+  <text x="172" y="64" class="gate-t" font-size="13.5">grant</text>
+  <text x="172" y="84" class="gate-s" font-size="12">checked on</text>
+  <text x="172" y="99" class="gate-s" font-size="12">every call</text>
+  <path class="flow" d="M258 71 L284 71" stroke="#8a8a85" marker-end="url(#aga)"/>
+  <rect class="box" x="288" y="36" width="104" height="70" rx="12" stroke-dasharray="6 4"/>
+  <text x="300" y="62" class="b" font-size="15">worker</text>
+  <text x="300" y="84" font-size="13">the target</text>
+  <rect class="key" x="8" y="120" width="384" height="96" rx="10"/>
+  <text x="24" y="144" class="key-t" font-size="14">You pick the powers, narrowest first:</text>
+  <text x="24" y="168" class="key-t" font-size="13.5" font-weight="500">inspect → notices → read logs → restart</text>
+  <text x="24" y="190" class="key-t" font-size="13.5" font-weight="500">→ administer (any command in its sandbox)</text>
+  <text x="24" y="208" class="key-t" font-size="12.5" font-weight="500">for 8 hours, or standing until you revoke</text>
+  <text x="8" y="262" class="b" font-size="16">Approval delegation: decide for another</text>
+  <rect class="box" x="8" y="276" width="120" height="78" rx="12" stroke-dasharray="6 4"/>
+  <text x="22" y="302" class="b" font-size="15">worker</text>
+  <text x="22" y="324" font-size="13">asks for</text>
+  <text x="22" y="342" font-size="13">access</text>
+  <path class="flow" d="M130 315 L156 315" stroke="#8a8a85" marker-end="url(#aga)"/>
+  <rect class="gate" x="160" y="276" width="96" height="78" rx="10"/>
+  <text x="172" y="302" class="gate-t" font-size="13.5">pending</text>
+  <text x="172" y="322" class="gate-s" font-size="12">in a scope</text>
+  <text x="172" y="338" class="gate-s" font-size="12">you chose?</text>
+  <path class="flow" d="M258 315 L284 315" stroke="#8a8a85" marker-end="url(#aga)"/>
+  <rect class="box" x="288" y="276" width="104" height="78" rx="12" stroke-dasharray="6 4"/>
+  <text x="300" y="302" class="b" font-size="15">reviewer</text>
+  <text x="300" y="324" font-size="13">decides</text>
+  <text x="300" y="342" font-size="13">in your place</text>
+  <rect class="box" x="8" y="372" width="384" height="100" rx="10"/>
+  <text x="24" y="398" class="b" font-size="14">SafeYOLO issues the permission, not the reviewer</text>
+  <text x="24" y="420" font-size="13">The reviewer gets no policy administration,</text>
+  <text x="24" y="438" font-size="13">no worker credentials, and none of the</text>
+  <text x="24" y="456" font-size="13">permissions it can approve.</text>
+</svg>
+</figure>
+<p>Both work between agents on the same machine or on another SafeYOLO you have connected. Support doesn't need the target's model, terminal or Coord loop to respond, so an agent that has hung can still be inspected and restarted.</p>
+
+<h2>Which grant do you need?</h2>
+<div data-walk>
+<p>Pick a grant to see the problem it solves and what it lets the agent do:</p>
+<div class="mx-pick mx-pick-wrap" role="group" aria-label="Grant">
+  <button type="button" data-cap="inspect" aria-pressed="true">inspect</button>
+  <button type="button" data-cap="notices" aria-pressed="false">notices</button>
+  <button type="button" data-cap="logs" aria-pressed="false">logs</button>
+  <button type="button" data-cap="lifecycle" aria-pressed="false">lifecycle</button>
+  <button type="button" data-cap="admin" aria-pressed="false">guest admin</button>
+  <button type="button" data-cap="factory" aria-pressed="false">factory</button>
+  <button type="button" data-cap="reviewer" aria-pressed="false">reviewer</button>
+</div>
+<div class="mx-panels">
+  <div data-caps="inspect"><p><b>Problem:</b> an agent has gone quiet and you want to know why without touching it.</p><p><b>Lets the support agent:</b> read the target's runtime, control, harness, terminal and proxy state, its launch and run identities and exit status. Always part of a support grant.</p><p><b>Does not:</b> run commands, or return host secrets or other agents' records.</p></div>
+  <div data-caps="notices"><p><b>Problem:</b> you are the one who finds out, hours later, that a worker failed to launch or keeps restarting.</p><p><b>Lets the support agent:</b> receive the notices you select, such as launch failure, sandbox or control unavailable, recovery, command exit or failure, and supervisor restarts. Optionally, a worker's "needs operator" signals from rooms you name.</p><p><b>Does not:</b> give room history or resolve anything by itself.</p></div>
+  <div data-caps="logs"><p><b>Problem:</b> the diagnosis is in a log file inside the worker's sandbox.</p><p><b>Lets the support agent:</b> read the exact paths you list, such as the build or app log.</p><p><b>Worth knowing:</b> a link inside the guest can point a listed path at other data the worker can read. The content is treated as untrusted.</p></div>
+  <div data-caps="lifecycle"><p><b>Problem:</b> the fix is to restart it, and you don't want to be woken for that.</p><p><b>Lets the support agent:</b> the actions you tick: start, stop or restart the sandbox, and start or restart the coding harness, using the worker's saved configuration.</p><p><b>Does not:</b> change its host script, mounts, credentials or host commands.</p></div>
+  <div data-caps="admin"><p><b>Problem:</b> the worker needs actual repair: a broken config, a missing package, a wedged process.</p><p><b>Lets the support agent:</b> run any command inside the worker's sandbox, including <code>sudo</code>, so it can edit files and fix what's wrong.</p><p><b>Choose it deliberately:</b> it reaches everything the worker can, including its writable mounts, the credentials inside its sandbox, its service access and any agents or approvals it controls. The preview shows that chain before you apply. It never reaches the Admin API or the vault on your host.</p></div>
+  <div data-caps="factory"><p><b>Problem:</b> you want an agent to steer a software factory for you while you are away.</p><p><b>Lets the support agent:</b> read the factory's role state and send only the direction types you select.</p><p><b>Does not:</b> decide approvals, read room history or change the factory.</p></div>
+  <div data-caps="reviewer"><p><b>Problem:</b> workers keep asking for routine access in an area you understand, and you are the bottleneck.</p><p><b>Lets a reviewer agent:</b> decide named workers' requests within the scopes you select: network destinations and ports, credential use, service authorization, contract values, gateway routes, existing room access and desktop presentation. Any one eligible reviewer can decide.</p><p><b>Does not:</b> administer policy, hold the worker's credentials or use the permissions it approves.</p></div>
+</div>
+</div>
+<script src="/assets/js/walkthrough.js" defer></script>
+<noscript><p class="mx-note">Support grants: inspect (always included), notices, logs, lifecycle, guest admin and factory directions. Approval delegation is separate: a reviewer decides requests within scopes you choose.</p></noscript>
+
+<h2>Set it up</h2>
+<ol class="mx-steps">
+<li>
+<h3>Start with inspection</h3>
+<p>A guided command picks the support agent, the target and a lifetime, then shows a preview to review before it applies. Begin with inspection only.</p>
+<pre><code>safeyolo configure support incident</code></pre>
+</li>
+<li>
+<h3>The support agent uses it</h3>
+<p>Inside the support agent, <code>support_grants()</code> lists what it may do, and <code>support_operation</code> runs one operation against a target. Every call is checked against the current grant; a denied action never widens it.</p>
+</li>
+<li>
+<h3>Add powers only when needed</h3>
+<p>Run the same command again to add notices, log paths, individual lifecycle actions or guest administration. Choose 8 hours for an incident, or standing for an agent whose job is support.</p>
+</li>
+<li>
+<h3>Delegate routine approvals separately</h3>
+<p>Choose reviewers, the workers they decide for and the exact scopes. Each issued permission can have its own lifetime.</p>
+<pre><code>safeyolo configure approvals builds</code></pre>
+</li>
+<li>
+<h3>Narrow or revoke at any time</h3>
+<p>Revoking stops new operations and decisions straight away. Work already started can finish, and earlier repairs stay in place.</p>
+<pre><code>safeyolo configure revoke-support incident
+safeyolo configure revoke-approvals builds</code></pre>
+</li>
+</ol>
+<p class="mx-note">Commands are shortened. See <a href="https://github.com/craigbalding/safeyolo/blob/master/docs/federation-setup.md">connect instances and delegate support</a>, <a href="https://github.com/craigbalding/safeyolo/blob/master/docs/peer-support.md">peer support</a> and <a href="https://github.com/craigbalding/safeyolo/blob/master/docs/delegated-approvals.md">delegated approvals</a>.</p>

@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Error, host_platform};
 
-pub const HELP: &str = "safeyolo [--root SOURCE] instance run --ephemeral [--runtime DIRECTORY] [--reuse-guest-assets-from ROOT|default] [--directory PARENT] -- COMMAND [ARGUMENTS...]\nRun COMMAND in a fresh private instance, then stop its agents, proxy and Coord and remove its root. COMMAND receives the selected CLI on PATH and instance-scoped environment. The runtime directory contains bin/safeyolo and bin/safeyolo-proxy (or the binaries directly). It defaults to the selected installation. Guest reuse is explicit: default means HOME/.safeyolo; ROOT selects another installation. Guest bytes are pinned by SHA-256 before the command runs and checked before each guest boot. Base images use the existing read-only guest mounts and private overlays. Configuration, credentials and federation are fresh; host prerequisites and source assets are preserved. --directory selects a short, disk-backed parent (default /var/tmp). Long socket paths fail with a targeted repair. Exit status follows COMMAND. SIGINT/SIGTERM stop its process group and clean up. SIGKILL cannot run cleanup. An unverified cleanup retains the root and reports the recovery command.\nsafeyolo [--root ROOT] instance cleanup\nRetry cleanup of a retained ephemeral root after inspecting its reported ownership failure.\nsafeyolo instance asset-digest PATH\nRead a file or tree and print its SHA-256, including names, file modes and symbolic-link targets.";
+pub const HELP: &str = "safeyolo [--instance-dir SOURCE] instance run --ephemeral [--runtime DIRECTORY] [--reuse-guest-assets-from ROOT|default] [--directory PARENT] -- COMMAND [ARGUMENTS...]\nRun COMMAND in a fresh private instance, then stop its agents, proxy and Coord and remove its root. COMMAND receives the selected CLI on PATH and instance-scoped environment. The runtime directory contains bin/safeyolo and bin/safeyolo-proxy (or the binaries directly). It defaults to the selected installation. Guest reuse is explicit: default means HOME/.safeyolo; ROOT selects another installation. Guest bytes are pinned by SHA-256 before the command runs and checked before each guest boot. Base images use the existing read-only guest mounts and private overlays. Configuration, credentials and federation are fresh; host prerequisites and source assets are preserved. --directory selects a short, disk-backed parent (default /var/tmp). Long socket paths fail with a targeted repair. Exit status follows COMMAND. SIGINT/SIGTERM stop its process group and clean up. SIGKILL cannot run cleanup. An unverified cleanup retains the root and reports the recovery command.\nsafeyolo [--instance-dir PATH] instance cleanup\nRetry cleanup of a retained ephemeral root after inspecting its reported ownership failure.\nsafeyolo instance asset-digest PATH\nRead a file or tree and print its SHA-256, including names, file modes and symbolic-link targets.";
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -243,12 +243,15 @@ pub(crate) fn check_agent_socket_paths(root: &Path, name: &str) -> Result<(), Er
 
 fn check_socket_path(path: &Path, capacity: usize) -> Result<(), Error> {
     if path.as_os_str().as_bytes().len() >= capacity {
-        return Err(format!("Unix socket path is too long ({} bytes; maximum {}): {}. Use a shorter instance --directory or agent name", path.as_os_str().as_bytes().len(), capacity - 1, path.display()).into());
+        return Err(format!("Unix socket path is too long ({} bytes; maximum {}): {}. Use a shorter --instance-dir path or agent name", path.as_os_str().as_bytes().len(), capacity - 1, path.display()).into());
     }
     Ok(())
 }
 
 fn scoped(command: &mut Command, root: &Path) -> Result<(), Error> {
+    if crate::host_root::allowed() {
+        command.env(crate::host_root::ENVIRONMENT, "1");
+    }
     // Preserve unrelated client, proxy and CA settings. Replace the independent
     // historical path overrides so a caller's live selection cannot leak in.
     for name in [
@@ -299,7 +302,7 @@ fn stage(root: &Path, runtime: &Path, reuse: Option<&Path>) -> Result<(), Error>
         }
     }
     std::os::unix::fs::symlink(&bin, root.join("bin"))?;
-    for name in ["lib", "libexec", "assets", "package-info"] {
+    for name in ["lib", "libexec", "assets", "package-info", "SHA256SUMS"] {
         let source = runtime.join(name);
         if source.try_exists()? {
             std::os::unix::fs::symlink(source.canonicalize()?, root.join(name))?;
@@ -307,7 +310,7 @@ fn stage(root: &Path, runtime: &Path, reuse: Option<&Path>) -> Result<(), Error>
     }
     let mut init = Command::new(bin.join("safeyolo"));
     scoped(&mut init, root)?;
-    let result = init.arg("--root").arg(root).arg("init").output()?;
+    let result = init.arg("--instance-dir").arg(root).arg("init").output()?;
     if !result.status.success() {
         return Err(format!(
             "temporary instance init failed: {}",
@@ -639,6 +642,7 @@ pub async fn run(source: &Path, args: &[OsString]) -> Result<i32, Error> {
     if !ephemeral {
         return Err("instance run requires --ephemeral".into());
     }
+    crate::host_root::refuse_root("create an ephemeral instance")?;
     let runtime = runtime.canonicalize()?;
     let directory = tempfile::Builder::new().prefix("sy-").tempdir_in(&parent)?;
     let root = directory.path().canonicalize()?;
@@ -658,10 +662,10 @@ pub async fn run(source: &Path, args: &[OsString]) -> Result<i32, Error> {
     scoped(&mut selected, &root)?;
     let outcome = command(selected, &mut interrupt, &mut terminate).await;
     if let Err(error) = cleanup(&root, outcome.is_ok()).await {
-        return Err(format!("ephemeral cleanup failed: {error}; root retained at {}. Inspect its status, then retry: {} --root {} instance cleanup", root.display(), root.join("bin/safeyolo").display(), root.display()).into());
+        return Err(format!("ephemeral cleanup failed: {error}; root retained at {}. Inspect its status, then retry: {} --instance-dir {} instance cleanup", root.display(), root.join("bin/safeyolo").display(), root.display()).into());
     }
     if let Err(error) = outcome {
-        return Err(format!("command failed: {error}; root retained at {}. Inspect this instance, then run: {} --root {} instance cleanup", root.display(), root.join("bin/safeyolo").display(), root.display()).into());
+        return Err(format!("command failed: {error}; root retained at {}. Inspect this instance, then run: {} --instance-dir {} instance cleanup", root.display(), root.join("bin/safeyolo").display(), root.display()).into());
     }
     outcome
 }
@@ -677,7 +681,7 @@ mod tests {
             check_socket_path(Path::new(&"x".repeat(104)), 104)
                 .unwrap_err()
                 .to_string()
-                .contains("shorter instance --directory")
+                .contains("shorter --instance-dir path")
         );
         assert!(check_socket_path(Path::new(&"é".repeat(52)), 104).is_err());
     }

@@ -1,0 +1,141 @@
+---
+layout: waypoint
+full_width: true
+permalink: /journey/masked-apis/
+title: "API access without the secret · SafeYOLO journey"
+description: "Give agents real access to Slack, GitHub, Docker and other services through scoped tokens, while the real credentials stay on your host."
+act: "Act 2"
+waypoint: 3
+headline: "Give an agent real API access, without giving it the key"
+lede: "You want an agent to read Slack, push to GitHub or drive Docker, but you do not want a live token sitting in its sandbox for a prompt injection to find."
+lit: "credentials checkpoint policy-and-approvals agent-api"
+next:
+  title: "See the whole journey"
+  url: /journey/
+  blurb: "Next: agents beyond code, approvals that scale, and work on your host."
+claims:
+- BB-07  # credential reaches only approved destinations
+- BB-08  # token scoped to agent, capability and destination
+- BB-09  # credential stays on the host
+- BB-10  # subscription logins renewed on the host
+- BB-21  # Docker API scopes
+- BB-40  # injected header redacted in stored flows
+- BB-43  # approval does not replay the blocked request
+- BB-04  # agent identity from its own socket
+- decision:credentials
+---
+<h2>The idea in one picture</h2>
+<p>Your agent wants to call a third-party API, here Slack, machine to machine. The token you hold may be far more powerful than the job needs. It stays on your host, in 1Password or SafeYOLO's own vault. The agent gets a stand-in token that only opens the routes you chose.</p>
+
+<figure class="mx-fig">
+<svg viewBox="0 0 400 600" role="img" aria-label="The agent sandbox holds only an sgw_ stand-in token. Its request goes to the SafeYOLO checkpoint on your host, which checks the token, the route and any contract values. Allowed requests get the real key from 1Password or the SafeYOLO vault and go on to Slack. Other requests are refused with a 403 before Slack sees anything.">
+  <defs><marker id="mxa" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a8a85"/></marker></defs>
+  <rect class="box" x="70" y="8" width="260" height="78" rx="12" stroke-dasharray="6 4"/>
+  <text x="88" y="36" class="b" font-size="17">Agent sandbox</text>
+  <text x="88" y="64" font-size="15">holds only</text>
+  <text x="172" y="64" font-size="15" font-family="JetBrains Mono, monospace" class="b">sgw_8f2…</text>
+  <path class="flow" d="M200 88 L200 128" stroke="#8a8a85" marker-end="url(#mxa)"/>
+  <text x="210" y="114" font-size="13" class="muted">request + stand-in token</text>
+  <rect class="host" x="8" y="132" width="384" height="300" rx="14"/>
+  <text x="26" y="160" class="b" font-size="16">Your host</text>
+  <rect class="key" x="26" y="174" width="348" height="58" rx="10"/>
+  <text x="44" y="199" class="key-t" font-size="16">Powerful Slack token</text>
+  <text x="44" y="220" class="key-t" font-size="14" font-weight="500">in 1Password or the SafeYOLO vault</text>
+  <path class="flow-key" d="M200 234 L200 256" stroke="#b39700" marker-end="url(#mxa)"/>
+  <rect class="gate" x="26" y="260" width="348" height="154" rx="10"/>
+  <text x="44" y="288" class="gate-t" font-size="17">SafeYOLO checkpoint</text>
+  <text x="44" y="316" class="gate-s" font-size="15">1. Token belongs to this agent?</text>
+  <text x="44" y="342" class="gate-s" font-size="15">2. Method and path in its capability?</text>
+  <text x="44" y="368" class="gate-s" font-size="15">3. Values within the contract?</text>
+  <text x="44" y="394" class="gate-s" font-size="15">4. Swap in the real key</text>
+  <path class="flow" d="M110 434 L110 480" stroke="#8a8a85" marker-end="url(#mxa)"/>
+  <text x="120" y="462" font-size="13" class="muted">all checks pass</text>
+  <path class="flow" d="M290 434 L290 480" stroke="#8a8a85" marker-end="url(#mxa)"/>
+  <text x="300" y="462" font-size="13" class="muted">any fails</text>
+  <rect class="box" x="8" y="484" width="190" height="108" rx="12"/>
+  <text x="24" y="512" class="b" font-size="16">slack.com</text>
+  <text x="24" y="538" font-size="14">gets the real token,</text>
+  <text x="24" y="558" font-size="14">only on allowed</text>
+  <text x="24" y="578" font-size="14">routes</text>
+  <rect class="box" x="210" y="484" width="182" height="108" rx="12"/>
+  <text x="226" y="512" class="b" font-size="16">Refused: 403</text>
+  <text x="226" y="538" font-size="14">Slack never sees</text>
+  <text x="226" y="558" font-size="14">the request or</text>
+  <text x="226" y="578" font-size="14">the real token</text>
+</svg>
+</figure>
+
+<h2>How it works, step by step</h2>
+<p class="mx-note">To configure access, follow the <a href="https://github.com/craigbalding/safeyolo/blob/master/docs/credentials.md">complete host setup procedure</a>, including its 1Password setup if you use a reference.</p>
+<ol class="mx-steps" data-walk>
+<li>
+<h3>Keep the key on your host</h3>
+<p>Store the token in SafeYOLO's encrypted vault, or leave it in 1Password and register a reference. With 1Password, SafeYOLO reads the secret only after a request passes the route and approval checks, and does not keep it.</p>
+</li>
+<li>
+<h3>Choose what the agent may call</h3>
+<p>A service definition lists the API's routes and groups them into capabilities. SafeYOLO ships definitions for Slack, GitHub, Git, Gmail, Claude and Codex. Your agent can prepare one for your own API with the bundled skill, or you can generate one from an OpenAPI specification.</p>
+<p>Pick a capability to see which Slack routes it opens:</p>
+<div class="mx-pick" role="group" aria-label="Slack capability">
+  <button type="button" data-cap="reader" aria-pressed="true">reader</button>
+  <button type="button" data-cap="poster" aria-pressed="false">poster</button>
+</div>
+<div class="mx-routes">
+  <div class="in" data-caps="reader poster"><b>POST</b><span>/api/conversations.list</span></div>
+  <div class="in" data-caps="reader poster"><b>POST</b><span>/api/conversations.history</span></div>
+  <div class="in" data-caps="reader poster"><b>POST</b><span>/api/users.list</span></div>
+  <div class="out" data-caps="poster"><b>POST</b><span>/api/chat.postMessage</span></div>
+  <div class="out" data-caps=""><b>POST</b><span>/api/admin.users.invite</span></div>
+  <div class="out" data-caps=""><b>POST</b><span>/api/files.upload</span></div>
+  <div class="out" data-caps=""><b>POST</b><span>… every other Slack method</span></div>
+</div>
+<p class="mx-note">Highlighted routes are open. Everything else, including admin methods and anything that would create new tokens, has no route.</p>
+</li>
+<li>
+<h3>The agent gets a stand-in token</h3>
+<p>The agent fetches its own <code>sgw_</code> token from the Agent API. SafeYOLO knows which agent is asking from the socket it connects on, so one agent cannot fetch another's token. The agent sends it in the usual <code>Authorization</code> header, like any API client.</p>
+</li>
+<li>
+<h3>Every request is checked on the way out</h3>
+<p>What happens to Alice's requests with the <span data-capname>reader</span> capability:</p>
+<table class="mx-req">
+<tr data-ok="reader poster"><td>POST /api/conversations.history</td><td class="ok">Allowed</td><td>Real key swapped in, sent to Slack</td></tr>
+<tr data-ok="poster"><td>POST /api/chat.postMessage</td><td class="no">Refused</td><td data-why="Not in this capability" data-base="Real key swapped in, sent to Slack">Not in this capability</td></tr>
+<tr data-ok=""><td>POST /api/admin.users.invite</td><td class="no">Refused</td><td>No route in any capability</td></tr>
+<tr data-ok=""><td>GET /api/conversations.history</td><td class="no">Refused</td><td>Right path, wrong method</td></tr>
+<tr data-ok=""><td>POST /api/%63onversations.history</td><td class="no">Refused</td><td>Encoded path tricks are refused</td></tr>
+<tr data-ok=""><td>Alice's token, sent by Bob</td><td class="no">Refused</td><td>Token belongs to another agent</td></tr>
+</table>
+<p class="mx-note">Refused requests get a 403 with a reason code, such as <code>ROUTE_DENIED</code> or <code>AGENT_MISMATCH</code>. Slack receives nothing, and with 1Password the secret is never read.</p>
+</li>
+<li>
+<h3>Narrow it further with a contract</h3>
+<p>Routes limit which calls are possible. A contract can also pin the values inside them, for example the one feed category an agent may manage in the shipped MiniFuse definition. A request for any other category is refused with <code>CONTRACT_VIOLATION</code> before it leaves your host.</p>
+</li>
+</ol>
+
+<script src="/assets/js/walkthrough.js" defer></script>
+<noscript><p class="mx-note">With the reader capability, only the first request is allowed; with poster, the second is allowed too. All the others are refused under either capability.</p></noscript>
+
+<h2>When it needs more</h2>
+<table>
+<tr><th>The agent needs</th><th>What happens</th></tr>
+<tr><td>A capability it does not have</td><td>It requests that capability with a reason. Approval authorizes the newly selected access for the named agent, account and credential.</td></tr>
+<tr><td>One route the capability does not cover</td><td>An eligible missing-route challenge can be escalated for temporary access. Approval adds the recorded method and literal path with the existing credential, for the reported run and lifetime.</td></tr>
+<tr><td>A risky route already admitted by the capability</td><td>Authored risk policy may allow, deny or require approval. A risk grant can last once, for the session, or remembered; it stays within the admitted capability.</td></tr>
+</table>
+<p>A <a href="https://github.com/craigbalding/safeyolo/blob/master/docs/service-route-approval.md">temporary route grant</a> leaves query and body values unrestricted unless an enforced contract bounds them. It does not imply access limited to a sample repository or payload. Other network, credential, contract and risk controls still apply. Approval does not replay the blocked request; the agent must retry explicitly.</p>
+
+<h2>The same pattern, many services</h2>
+<ul>
+<li><b>GitHub</b> over HTTPS, including Git pushes governed by authored risk policy</li>
+<li><b>Docker and Compose</b>, with each management request checked against the gateway capability</li>
+<li><b>Coding-client subscriptions</b>: Claude Code and Codex logins stay in the host vault and are renewed on the host</li>
+<li><b>Services hosted by other agents</b>, shared through the same gateway</li>
+<li><b>Your own APIs</b>, described in YAML, with optional effect models that assess what a permission could do</li>
+</ul>
+
+<div class="guarantees">
+<div><h3>What the gateway gives you</h3><ul><li>The configured service credential stays on the host</li><li>A token works only for its agent, capability and destination</li><li>Unknown credentials in selected request headers require approval under the default controls</li></ul></div>
+<div class="no"><h3>What it does not do</h3><ul><li>Scan general bodies, query parameters or URL paths for secrets; the supported Codex refresh endpoint has a specific body check</li><li>Remove ordinary raw credentials from optional stored flows; the injected credential header is redacted</li><li>Override the service's permissions or make command-execution authority harmless</li><li>Protect logins a host script copies into a guest, which is a separate, weaker option</li></ul></div>
+</div>

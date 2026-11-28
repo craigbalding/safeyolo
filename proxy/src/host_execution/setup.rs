@@ -97,6 +97,16 @@ pub(super) fn owner(
     runtime: &crate::Runtime,
     run: &AgentRun,
 ) -> Result<(), Error> {
+    owner_identity(request, runtime, run)?;
+    request.validate()?;
+    Ok(())
+}
+
+pub(super) fn owner_identity(
+    request: &EnrolmentRequest,
+    runtime: &crate::Runtime,
+    run: &AgentRun,
+) -> Result<(), Error> {
     let policy = runtime.policy.as_ref().ok_or("host policy unavailable")?;
     let same = request.principal.run == *run
         || request.plan.allow_run_refresh
@@ -105,8 +115,90 @@ pub(super) fn owner(
     if !run.current(policy) || !same || request.issuer_id != issuer(runtime)? {
         return Err("host setup belongs to another current agent, task or issuing instance".into());
     }
-    request.validate()?;
     Ok(())
+}
+
+/// The trusted issuing host may refresh an existing task credential only to
+/// current adopted authority. This never refreshes grants or enrols a target.
+pub(crate) async fn refresh_task_credential(
+    state: &RuntimeState,
+    name: &str,
+) -> Result<Value, Error> {
+    let runtime = state
+        .read()
+        .map_err(|_| "host runtime unavailable")?
+        .clone();
+    let before = super::gateway::binding(
+        runtime.policy.as_ref().ok_or("host policy unavailable")?,
+        name,
+    )?;
+    let loaded = runtime
+        .gateway_vault
+        .load_async()
+        .await?
+        .ok_or("host task credential store unavailable; unlock its existing store")?;
+    loaded.vault.reload_if_changed()?;
+    let snapshot = loaded
+        .vault
+        .snapshot(&before.credential)?
+        .ok_or("retained host task unavailable")?;
+    let saved = read_key(snapshot.credential())?;
+    let current = state.read().map_err(|_| "host runtime unavailable")?;
+    let policy = current.policy.as_ref().ok_or("host policy unavailable")?;
+    let binding = super::gateway::binding(policy, name)?;
+    if revision(&binding) != revision(&before) || !binding.resume_task {
+        return Err("host binding changed or has no adopted task continuation; inspect it before refreshing".into());
+    }
+    let grant = binding.grant()?;
+    let run = policy
+        .agent_run(&grant.principal.run.agent)
+        .ok_or("current host-observed agent run unavailable")?;
+    let principal = binding.eligible_run(&current, &run)?;
+    owner_identity(&saved.request, &current, &run)?;
+    let trust = &binding.target.issuers[&binding.issuer_id];
+    if saved.request.target_id != binding.target.target_id
+        || saved.request.issuer_id != binding.issuer_id
+        || saved.request.task_revision != binding.task_revision
+        || revision(&saved.task_document) != binding.task_revision
+        || saved.request.principal.task_id != principal.task_id
+        || saved.request.key_id != binding.key_id
+        || trust.public_keys.get(&binding.key_id) != Some(&saved.request.public_key)
+    {
+        return Err(
+            "retained host task, signing key or binding changed; inspect the selected setup".into(),
+        );
+    }
+    let expiry = grant.expires_at.min(trust.authority.valid_until).min(
+        trust
+            .authority
+            .observed_at
+            .saturating_add(binding.target.max_authority_age_seconds),
+    );
+    let expiry = time::OffsetDateTime::from_unix_timestamp(i64::try_from(expiry)?)?
+        .format(&time::format_description::well_known::Rfc3339)?;
+    let previous = snapshot.credential().expires_at.clone();
+    let changed = previous.as_deref() != Some(expiry.as_str());
+    if !changed && !loaded.vault.is_current(&snapshot)? {
+        return Err("host task credential changed; inspect it before refreshing".into());
+    }
+    if changed {
+        let mut replacement = snapshot.credential().clone();
+        replacement.expires_at = Some(expiry.clone());
+        // The current policy read guard prevents a concurrent grant change
+        // while the vault conditionally publishes this metadata-only update.
+        if !loaded
+            .vault
+            .replace_if_current(&snapshot, replacement, |_| Ok(()))?
+        {
+            return Err("host task credential changed; inspect it before refreshing".into());
+        }
+    }
+    Ok(
+        json!({"binding":name,"credential":binding.credential,"target_id":binding.target.target_id,
+        "previous_expires_at":previous,"expires_at":expiry,"changed":changed,
+        "authority_revision":trust.authority.revision,"original_enrolment":"preserved",
+        "target_execution":"not_started"}),
+    )
 }
 
 pub(crate) async fn prepare(
@@ -125,7 +217,7 @@ pub(crate) async fn prepare(
     }
     let issuer_id = issuer(&runtime)?;
     let name = key_name(&issuer_id, run, operation);
-    let loaded = runtime.gateway_vault.load_async().await?.ok_or("host credential storage is not selected; select storage through the existing credentials owner, then resume this original preparation")?;
+    let loaded = runtime.gateway_vault.load_async().await?.ok_or("host credential storage is not selected; on the issuing host run safeyolo credentials init for this instance, then resume this original preparation")?;
     let vault = &loaded.vault;
     vault.reload_if_changed()?;
     if vault.snapshot(&name)?.is_none() {
@@ -270,37 +362,13 @@ pub(crate) async fn submit(
             &work_operation,
             &setup_revision,
             |source| {
-                let (mut document, context) = crate::policy::parse_toml_for_edit(source)?;
-                if document["host_bindings"].get(&binding_name).is_some() {
-                    return Err(
-                        "selected host binding already exists; inspect it before another setup"
-                            .into(),
-                    );
-                }
-                document["host_bindings"][&binding_name] =
-                    toml_edit::value(serde_json::to_string(&binding)?);
-                document["host_catalogues"][&enrolment.catalogue.policy.package_name] =
-                    toml_edit::value(serde_json::to_string(&enrolment.catalogue)?);
-                let mut permission = toml_edit::Table::new();
-                permission["action"] = toml_edit::value("gateway:request");
-                permission["resource"] =
-                    toml_edit::value(format!("{}:/v1/host-execution/*", binding.service));
-                permission["effect"] = toml_edit::value("allow");
-                let mut condition = toml_edit::InlineTable::new();
-                condition.insert("agent", agent_name.clone().into());
-                permission["condition"] = toml_edit::value(condition);
-                if document.get("permissions").is_none() {
-                    document["permissions"] =
-                        toml_edit::Item::ArrayOfTables(toml_edit::ArrayOfTables::new());
-                }
-                document["permissions"]
-                    .as_array_of_tables_mut()
-                    .ok_or("policy permissions are not a table array")?
-                    .push(permission);
-                Ok(crate::policy::restore_large_toml_integers(
-                    &document.to_string(),
-                    &context,
-                ))
+                host_setup_policy(
+                    source,
+                    &binding_name,
+                    &binding,
+                    &enrolment.catalogue,
+                    &agent_name,
+                )
             },
         )
     })
@@ -320,4 +388,64 @@ pub(crate) async fn submit(
         "Review this exact request in safeyolo watch or the explicit approvals interface. After it is active, resume the returned binding and use authenticated discovery. A saved target receipt is not current application readiness or reach."
     );
     Ok(view)
+}
+
+pub(super) fn host_setup_policy(
+    source: &str,
+    binding_name: &str,
+    binding: &gateway::Binding,
+    catalogue: &CatalogueAdoption,
+    agent_name: &str,
+) -> Result<String, Error> {
+    let (mut document, context) = crate::policy::parse_toml_for_edit(source)?;
+    if document
+        .get("host_bindings")
+        .and_then(|bindings| bindings.get(binding_name))
+        .is_some()
+    {
+        return Err("selected host binding already exists; inspect it before another setup".into());
+    }
+    document["host_bindings"][binding_name] = toml_edit::value(serde_json::to_string(binding)?);
+    document["host_catalogues"][&catalogue.policy.package_name] =
+        toml_edit::value(serde_json::to_string(catalogue)?);
+    let mut permission = toml_edit::Table::new();
+    permission["action"] = toml_edit::value("gateway:request");
+    permission["resource"] = toml_edit::value(format!("{}:/v1/host-execution/*", binding.service));
+    permission["effect"] = toml_edit::value("allow");
+    let mut condition = toml_edit::InlineTable::new();
+    condition.insert("agent", agent_name.into());
+    permission["condition"] = toml_edit::value(condition);
+    let permissions = if document.get("hosts").is_some() {
+        // Host-form policies compile IAM rules here, rather than from the
+        // top-level permissions field. Keep the permission scoped to this agent.
+        let hosts = document["hosts"]
+            .as_table_like_mut()
+            .ok_or("policy hosts are not a table")?;
+        let host = hosts
+            .entry("*")
+            .or_insert(toml_edit::value(toml_edit::InlineTable::new()))
+            .as_table_like_mut()
+            .ok_or("wildcard host policy is not a table")?;
+        host.entry("rules")
+            .or_insert(toml_edit::value(toml_edit::Array::new()))
+    } else {
+        if document.get("permissions").is_none() {
+            document["permissions"] =
+                toml_edit::Item::ArrayOfTables(toml_edit::ArrayOfTables::new());
+        }
+        &mut document["permissions"]
+    };
+    if let Some(tables) = permissions.as_array_of_tables_mut() {
+        tables.push(permission);
+    } else if let Some(values) = permissions.as_array_mut() {
+        values.push(toml_edit::Value::InlineTable(
+            permission.into_inline_table(),
+        ));
+    } else {
+        return Err("host gateway permissions are not an array".into());
+    }
+    Ok(crate::policy::restore_large_toml_integers(
+        &document.to_string(),
+        &context,
+    ))
 }

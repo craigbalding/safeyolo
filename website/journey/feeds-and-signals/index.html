@@ -1,0 +1,132 @@
+---
+layout: waypoint
+full_width: true
+permalink: /journey/feeds-and-signals/
+title: "Threat feeds and signals · SafeYOLO journey"
+description: "Maintained host lists refresh on your host, and advisories arriving over NATS can update a blocklist, notify a room or hand work to the affected agent."
+act: "Act 3"
+waypoint: 9
+headline: "Threat intelligence your agents can act on"
+lede: "A blocklist goes stale the day you write it, and a new advisory lands while you're asleep. You want both to reach the right agents without you in the loop for every change."
+lit: "policy-and-approvals checkpoint coord evidence"
+next:
+  title: "See the whole journey"
+  url: /journey/
+  blurb: "Next: agents working with agents."
+claims:
+- BB-24  # Coord Work ownership
+- BB-29  # named policy checks
+- BB-30  # managed feeds
+- BB-42  # signals adopt only operator-selected responses
+---
+<h2>Two inputs, one boundary</h2>
+<figure class="mx-fig">
+<svg viewBox="0 0 400 520" role="img" aria-label="Maintained host lists are downloaded and validated on your host and feed policy rules. Advisories arrive over NATS, are checked for freshness and matched against running agents. Your adopted rule then updates an agent's blocklist, notifies a Coord room, or assigns Work to the affected agent.">
+  <defs><marker id="fsa" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a8a85"/></marker></defs>
+  <rect class="box" x="8" y="8" width="186" height="76" rx="12"/>
+  <text x="22" y="34" class="b" font-size="15">Host lists</text>
+  <text x="22" y="56" font-size="13">HaGeZi, StevenBlack</text>
+  <text x="22" y="74" font-size="13">or your own, over HTTPS</text>
+  <rect class="box" x="206" y="8" width="186" height="76" rx="12"/>
+  <text x="220" y="34" class="b" font-size="15">Advisory signals</text>
+  <text x="220" y="56" font-size="13">published to NATS</text>
+  <text x="220" y="74" font-size="13">by your adapter</text>
+  <path class="flow" d="M100 86 L100 116" stroke="#8a8a85" marker-end="url(#fsa)"/>
+  <path class="flow" d="M300 86 L300 116" stroke="#8a8a85" marker-end="url(#fsa)"/>
+  <rect class="host" x="8" y="120" width="384" height="230" rx="14"/>
+  <text x="24" y="146" class="b" font-size="15">Your host</text>
+  <rect class="key" x="24" y="158" width="168" height="84" rx="10"/>
+  <text x="36" y="182" class="key-t" font-size="14">Refresh on cadence</text>
+  <text x="36" y="202" class="key-t" font-size="12.5" font-weight="500">validate each update,</text>
+  <text x="36" y="220" class="key-t" font-size="12.5" font-weight="500">keep the last good one</text>
+  <rect class="key" x="208" y="158" width="168" height="84" rx="10"/>
+  <text x="220" y="182" class="key-t" font-size="14">Match your rule</text>
+  <text x="220" y="202" class="key-t" font-size="12.5" font-weight="500">severity, distribution,</text>
+  <text x="220" y="220" class="key-t" font-size="12.5" font-weight="500">which agents it affects</text>
+  <path class="flow" d="M108 244 L108 268" stroke="#8a8a85" marker-end="url(#fsa)"/>
+  <path class="flow" d="M292 244 L292 268" stroke="#8a8a85" marker-end="url(#fsa)"/>
+  <rect class="gate" x="24" y="272" width="352" height="62" rx="10"/>
+  <text x="40" y="298" class="gate-t" font-size="15">Policy and adopted responses</text>
+  <text x="40" y="320" class="gate-s" font-size="13">standing, or waiting for your approval</text>
+  <path class="flow" d="M70 352 L70 392" stroke="#8a8a85" marker-end="url(#fsa)"/>
+  <path class="flow" d="M200 352 L200 392" stroke="#8a8a85" marker-end="url(#fsa)"/>
+  <path class="flow" d="M330 352 L330 392" stroke="#8a8a85" marker-end="url(#fsa)"/>
+  <rect class="box" x="8" y="396" width="124" height="116" rx="12"/>
+  <text x="20" y="422" class="b" font-size="14">Blocklist</text>
+  <text x="20" y="444" font-size="13">new requests</text>
+  <text x="20" y="462" font-size="13">to listed hosts</text>
+  <text x="20" y="480" font-size="13">denied</text>
+  <rect class="box" x="138" y="396" width="124" height="116" rx="12"/>
+  <text x="150" y="422" class="b" font-size="14">Notify</text>
+  <text x="150" y="444" font-size="13">a message in a</text>
+  <text x="150" y="462" font-size="13">Coord room for</text>
+  <text x="150" y="480" font-size="13">named agents</text>
+  <rect class="box" x="268" y="396" width="124" height="116" rx="12"/>
+  <text x="280" y="422" class="b" font-size="14">Work</text>
+  <text x="280" y="444" font-size="13">a task assigned</text>
+  <text x="280" y="462" font-size="13">to the agent</text>
+  <text x="280" y="480" font-size="13">that must act</text>
+</svg>
+</figure>
+
+<h2>Maintained host lists</h2>
+<ol class="mx-steps">
+<li>
+<h3>Choose a source and its freshness</h3>
+<p>Name a list, where it comes from, how often to refresh it, how old it may get, and what happens if it goes stale: deny, or keep the last good copy. SafeYOLO includes examples for HaGeZi and StevenBlack.</p>
+<p>On the host, as the account that owns the selected initialized instance, follow the <a href="https://github.com/craigbalding/safeyolo/blob/master/docs/policy-feeds.md#configure-a-source">complete feed setup and activation procedure</a>. Configuring sources replaces all managed source definitions for that instance. Keep every other required source in the input file.</p>
+</li>
+<li>
+<h3>Give it an effect in policy</h3>
+<p>The list supplies membership; your policy says what membership means. The linked procedure merges a <code>$threats</code> list backed by <code>hagezi</code> and an <code>egress = "deny"</code> host rule into a copy of the current policy. With the proxy running, check and apply that candidate, then verify the active snapshot with <code>policy show</code>. Configuring the source alone does not activate its policy effect.</p>
+<p>If this HaGeZi source has no accepted snapshot or its data passes its age limit, the policy denies all governed network requests without creating approval requests. Existing host-rule precedence still applies.</p>
+</li>
+<li>
+<h3>The proxy keeps it current</h3>
+<p>The running proxy refreshes each list on its cadence, validates every update and keeps the last accepted copy if a refresh is rejected. Retry deadlines survive restarts. <code>policy feeds status</code> shows each list's version, age and last failure.</p>
+</li>
+</ol>
+
+<h2>Advisories that reach the right agent</h2>
+<p>For example: an advisory reports a curl vulnerability in Debian trixie, fixed in a newer package version.</p>
+<ol class="mx-steps" data-walk>
+<li>
+<h3>The advisory arrives as a signal</h3>
+<p>Your adapter publishes it to a NATS key-value bucket SafeYOLO follows. Envelopes carry their source, revision, observation and expiry times, so older, conflicting or expired evidence can't replace what was accepted.</p>
+</li>
+<li>
+<h3>SafeYOLO works out who is affected</h3>
+<p>A rule selects the source, the agents it covers, the distribution and a minimum severity. For package advisories, SafeYOLO compares each running agent's current package inventory with the fixed version, using Debian version ordering.</p>
+<table class="mx-req">
+<tr><td>alice · curl 8.14.1-2+deb13u1</td><td class="no">Affected</td><td>Older than the fixed version</td></tr>
+<tr><td>bob · curl not installed</td><td class="ok">Unaffected</td><td>Absent from a complete, fresh inventory</td></tr>
+<tr><td>carol · inventory 2 hours old</td><td class="no">Unknown</td><td>Too old to decide; your stale setting applies</td></tr>
+</table>
+</li>
+<li>
+<h3>Your adopted response runs</h3>
+<p>Each rule names one response. Pick one to see what it does for alice:</p>
+<div class="mx-pick" role="group" aria-label="Response">
+  <button type="button" data-cap="work" aria-pressed="true">work</button>
+  <button type="button" data-cap="notify" aria-pressed="false">notify</button>
+  <button type="button" data-cap="list" aria-pressed="false">list</button>
+</div>
+<div class="mx-panels">
+  <div data-caps="work">SafeYOLO assigns alice a Work item in the room you chose, linking the advisory findings. Alice holds guest root in its own sandbox, so it can stop using curl, put a wrapper in its place and carry on with wget. It uses only the access it already has.</div>
+  <div data-caps="notify">A message goes to the Coord room for the agents you named. The room retains the notice and targeted attention receipts. Those receipts do not establish that anyone read the notice.</div>
+  <div data-caps="list">An affected destination is written into a blocklist for the agents you chose. Alice's new requests to it are refused by its existing policy; connections already open are not cut.</div>
+</div>
+<p class="mx-note">With <code>standing</code> authority the response runs without asking. With <code>approval</code>, it waits for you, and a decision about withdrawn or superseded findings does nothing.</p>
+</li>
+<li>
+<h3>Status tells you how far it got</h3>
+<p><code>signals status</code> separates pending approval, attempted, applied, verified, notified, dispatched and failed. Dispatched Work means alice has the task, not that curl is gone.</p>
+</li>
+</ol>
+<noscript><p class="mx-note">Responses: work assigns a task to the affected agent; notify posts to a Coord room; list updates a blocklist.</p></noscript>
+<script src="/assets/js/walkthrough.js" defer></script>
+
+<div class="guarantees">
+<div><h3>What you get</h3><ul><li>Lists that stay current without you, and fail the way you chose</li><li>Advisories matched to the agents they affect</li><li>Responses you adopted in advance, with or without a prompt</li></ul></div>
+<div class="no"><h3>Worth knowing</h3><ul><li>A signal never changes policy by itself; only a response you adopted does</li><li>Sources other than NATS need a small adapter</li><li>Lists and responses update while the proxy is running</li></ul></div>
+</div>

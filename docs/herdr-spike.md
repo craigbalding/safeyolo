@@ -1,7 +1,7 @@
 # Herdr terminals and claimed work
 
 Use Herdr **terminal user interface (TUI) 0.9.5** on the trusted Linux operator
-host to group separately sandboxed SafeYolo conversations. Each pane runs the
+host to group separately sandboxed SafeYOLO conversations. Each pane runs the
 existing native terminal command. Names select panes, and native identities
 identify the corresponding agents and launches. Herdr client reattachment
 retains those foreground conversations.
@@ -18,7 +18,7 @@ the coding command with the pane's terminal input and output:
 ```sh
 python3 /trusted/checkout/scripts/safeyolo_herdr.py demo \
   --safeyolo /installed/safeyolo/bin/safeyolo \
-  --root /installed/safeyolo
+  --instance-dir /installed/safeyolo
 ```
 
 The wrapper delegates `agent start NAME --foreground`, reads `agent status NAME`
@@ -45,7 +45,7 @@ the wrapper command. In this example, `delivery` is that room:
 ```sh
 python3 /trusted/checkout/scripts/safeyolo_herdr.py demo \
   --safeyolo /installed/safeyolo/bin/safeyolo \
-  --root /installed/safeyolo --coord-room delivery
+  --instance-dir /installed/safeyolo --coord-room delivery
 ```
 
 The wrapper reads native `coord status delivery --json` during refresh. It
@@ -139,7 +139,7 @@ name focus and pane reader. It checks the claim tokens at the display limits,
 clears them, and renders titles and references with the documented layout.
 The rendered control also checks the count and warning at the default 26-column
 sidebar width for incomplete room pages,
-omitted display rows and unavailable reads. It starts no SafeYolo sandbox or model.
+omitted display rows and unavailable reads. It starts no SafeYOLO sandbox or model.
 Without the variable, only the live protocol control is skipped. The remaining
 controls exercise wrapper terminal behavior, ownership selection, claim
 release/completion, unavailable and malformed reads, and projection limits.

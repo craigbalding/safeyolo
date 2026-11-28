@@ -1,6 +1,6 @@
-# Manage SafeYolo access and traffic
+# Manage SafeYOLO access and traffic
 
-Use SafeYolo on the host to inspect an agent's activity and decide its access
+Use SafeYOLO on the host to inspect an agent's activity and decide its access
 requests. You are the operator: the person managing the installation. An
 instance is one installation's configuration and runtime state. An agent is
 a named sandbox with its own persistent home and the workspace you selected.
@@ -27,10 +27,24 @@ safeyolo status
 ```
 
 `--version` identifies the executable's source and build profile. `status`
-reports the selected `root`, `proxy_state` and configured `agents`. Use the
-agent's `name` from that inventory. The examples below use the `work` agent
-created during setup. Check that the root and agent match the guest terminal
+leads with the selected instance, proxy observation and a readable agent table.
+Use `safeyolo agent list` to find saved agent names. The examples below use the `work` agent
+created during setup. Check that the instance and agent match the guest terminal
 you opened. A running proxy alone does not mean that the agent is running.
+
+Human output is the default, including when redirected. Select `--json` for
+complete structured records. `safeyolo` and bare command groups show navigable
+help before any instance lookup. `doctor` orders prerequisites before dependent
+probes and reports pass, warning, failure, skip and unknown counts. Its exit
+status is 1 for a failed or unknown required check, and 0 otherwise. It does not
+start or repair services. A skipped check is not a pass.
+
+Doctor reads the configured audit path and retained flow database, including
+when the proxy is stopped. It reports log size, available audit disk space,
+retained flow count and unreadable storage. These checks do not create a missing
+database or repair damaged evidence. A successful current approvals read reports
+the number of pending decisions; review them with `safeyolo watch` before deciding.
+The live traffic view and retained database are separate observations.
 
 Keep the operator credential in the instance's `data/admin_token` on the host.
 
@@ -94,9 +108,9 @@ Select the candidate directory on the host, then run:
 safeyolo job run check.json --input /absolute/path/to/candidate
 ```
 
-The command prints JSON with observed exit, signal, timeout or interruption,
-input and rootfs digests, and full byte counts and hashes for both output
-streams. Retained output is bounded by `retain_bytes`. Exit zero with complete
+The command summarizes the observed exit, signal, timeout or interruption.
+Select `--json` for input and rootfs digests, retained streams, byte counts and
+hashes. Retained output is bounded by `retain_bytes`. Exit zero with complete
 evidence returns CLI status zero; timeout returns 124. Observation, startup or
 cleanup failures cannot report success. A printed `PASS` is ordinary job output.
 The trusted caller decides how the observed result satisfies its gate.
@@ -108,7 +122,13 @@ Agent API token or Coord authority is supplied. Jobs run as UID/GID 1000 with
 cleared capabilities and `no_new_privs`. Set `"privilege": "guest-root"` only
 when the trusted definition needs guest root inside the sandbox.
 
-Network is disabled by default. For a credentialed gate, the operator first
+Network is disabled by default. A public endpoint needs the gate's network
+permission and `"network": true`; it needs no Service Gateway definition or
+service grant. The gate's authority is independent of the invoking agent.
+See the [Hyperlight client modes](hyperlight-jobs.md#network-access-through-the-delegated-proxy)
+when using Core or Unikraft.
+
+For a credentialed gate, the operator first
 approves the stable principal through the existing Service Gateway commands.
 For example, with the `github` service loaded and a stored credential named
 `github-reader`:
@@ -131,6 +151,67 @@ when the host caller disappears. Normal job teardown waits for this revocation
 before reporting success. A job never creates a saved gate grant. Existing
 operator grants remain available for the next run until revoked or expired.
 
+## Inspect TLS trust and passthrough
+
+Use `safeyolo tls --help` to inspect the selected instance's public CA, select an
+additional upstream CA bundle, or add/remove an exact TLS passthrough
+destination. `tls ca --pem` exports only the public certificate, never its
+signing key. Upstream trust and passthrough changes are saved for the next
+proxy start; restart explicitly to activate them. Passthrough leaves TLS
+encrypted end to end, so HTTP inspection and credential/route rules cannot
+apply inside that connection. Network controls remain in force.
+
+## Share a guest web app
+
+Use the account and instance that own the running agent. Start the app inside
+that guest and keep its HTTP port, for example 3000, distinct from a port on
+your computer or on the SafeYOLO host. Discover the commands with
+`safeyolo agent --help` and `safeyolo agent publish --help`.
+
+Choose the access path for the consumer. Direct publication lets you use your
+own browser. For a browser inside the guest, including webapp security testing,
+use the guest browser and [desktop presentation](#open-an-agent-desktop) when
+you need to interact with it. For another agent calling the app, use the
+[service gateway and that consumer's permissions](../cli/src/safeyolo/agent_context/skills/safeyolo/references/web-services.md#share-with-other-agents-through-the-gateway).
+These paths can coexist; direct publication grants no service access.
+
+```sh
+safeyolo agent publish work --port 3000 --audience tailnet
+safeyolo agent publications work
+safeyolo agent unpublish work --port 3000 --audience tailnet
+```
+
+The publication reports the selected agent, guest port, audience, URL and a
+separate unlock code. Open the URL on the intended device and enter that code.
+`local` is reachable from the SafeYOLO host's browser; `tailnet` uses that host's
+existing Tailscale Serve authority and the tailnet's access rules. It creates no
+public or Funnel exposure. The app retains its own login, cookies and redirects;
+the publication gate does not authenticate you to the app. HTTP streaming and
+WebSocket connections use the same bound guest-port transport.
+
+No desktop or graphical packages are needed. The default lifetime is 900
+seconds; `--ttl SECONDS` selects another positive lifetime. `--tailnet-port PORT`
+selects a different unused HTTPS port when the agent's reserved port is already
+occupied. Use the same optional tailnet port when stopping that publication.
+Stop, expiry or a changed guest run disconnects its viewers and removes only
+its foreground Serve mapping. Other publications and unrelated mappings remain.
+Publication grants no outbound network, credential, service or peer-support
+access. Keep unlock codes private.
+
+For host-local access, select `--audience local`. If you connect from another
+computer, forward the returned host listener through your existing Secure Shell (SSH)
+connection as described in the [publication guide](../cli/src/safeyolo/agent_context/skills/safeyolo/references/web-services.md#publish-for-the-operator).
+An agent can request its own app's publication with `web.publish`. Review that
+request in `safeyolo watch` or `safeyolo approvals show ID`. After approval,
+`approvals show ID` recovers the URL and unlock code for that same publication.
+Replace `ID` with the request's approval ID. Reading it does not publish again
+or extend its lifetime.
+
+An unavailable transport or Serve permission reports the selected target's
+missing capability. A generated URL alone does not prove app readiness or
+reachability from your device. Check the URL from that device and follow the
+reported failure for the same instance and agent.
+
 ## Open an agent desktop
 
 Use the host account and instance selected above. The proxy must be running.
@@ -152,7 +233,7 @@ single-use unlock rules still apply.
 
 The desktop appears inside this page. Use the page's full-screen, keyboard,
 clipboard and view controls. The page stays open if the desktop disconnects.
-Its status explains what SafeYolo observed. **Show diagnostics** opens a live,
+Its status explains what SafeYOLO observed. **Show diagnostics** opens a live,
 timestamped history; checks also run while that panel is closed. **Copy
 diagnostics** copies up to 120 observations. That copy excludes credentials,
 unlock codes, cookies, URLs, clipboard text and screen content.
@@ -169,7 +250,7 @@ local preview.
 If an approved `desktop.present` action fails its final readiness check, inspect
 the saved approval result. `desktop_not_ready` means the status command exited
 unsuccessfully. `desktop_readiness_timeout` means the check exceeded eight
-seconds. `desktop_readiness_command_failed` means SafeYolo could not complete
+seconds. `desktop_readiness_command_failed` means SafeYOLO could not complete
 the command. The operator result's diagnostic includes `operator_details` with
 the failed phase, command state and available exit or transport status. It
 retains at most 4096 bytes from each output stream and reports truncation.
@@ -178,7 +259,7 @@ responses omit these details. Inspect current state before requesting again.
 
 The page checks both legs of its existing viewer connection with WebSocket
 Ping/Pong messages. The replies verify the existing browser-to-SafeYolo and
-SafeYolo-to-guest WebSocket paths. They do not check the relay's existing TCP
+SafeYOLO-to-guest WebSocket paths. They do not check the relay's existing TCP
 connection to VNC or the browser's rendering loop. The checks send no keyboard
 or mouse input. They can detect a stalled WebSocket transport
 while a separate diagnostic request and a fresh VNC greeting still work. An
@@ -325,7 +406,7 @@ SafeYolo effect: Allow reusable network access for work (ag-…) to example.com 
 Read the effect before deciding. Approval permits future requests by this
 agent to that host and port until you remove the permission. It is not limited
 to one HTTP request and does not grant credential permission. If the scope is
-unclear, type `explain REQUEST_ID` with the same full ID. SafeYolo shows the
+unclear, type `explain REQUEST_ID` with the same full ID. SafeYOLO shows the
 recorded facts, why the request stopped, the offered grant, important non-grants
 and unknown scope. Explanation records an audit event and leaves the approval
 unchanged. Raw paths, queries and contract values are omitted because they can
@@ -387,7 +468,7 @@ without adding a deny rule. Exit the viewer with `quit`.
 
 After approval, return to **`work`'s guest shell** and repeat the curl command.
 The network approval should no longer block that destination. The site's
-response is separate from SafeYolo's decision; an upstream error is not an
+response is separate from SafeYOLO's decision; an upstream error is not an
 approval failure. After rejection, the permission remains unchanged.
 
 To remove the example's grant later, edit a copy of the current policy and set
@@ -447,7 +528,7 @@ All seven export formats are supported:
 | Format | Use |
 | --- | --- |
 | `raw`, `raw_request`, `raw_response` | Reconstructed HTTP observations and retained bytes. Combined raw can include WebSocket payloads. |
-| `curl`, `httpie` | Saved request commands for inspection. SafeYolo never executes them. |
+| `curl`, `httpie` | Saved request commands for inspection. SafeYOLO never executes them. |
 | `har`, `zhar` | HTTP archives for other tools; zhar uses zlib compression. |
 
 A flow pruned before the byte read returns unavailable. Retention and exporter
@@ -463,16 +544,19 @@ not enable payload capture, content storage, files or capture listeners:
 
 ```sh
 safeyolo observations
+safeyolo observations --details
 safeyolo observations --json
 ```
 
-For another installed instance, put `--root /path/to/instance` or
+For another installed instance, put `--instance-dir /path/to/instance` or
 `--config /path/to/selected.toml` before `observations`. The report identifies
 the selected config, durable `instance_id` and process `runtime_id`. The CLI
 checks the returned instance against the selected installation's identity.
 JSON preserves the existing stats owner's values under `observations`;
 `source` identifies their owner and effective queue, payload and capture state.
 
+The ordinary report summarizes capture state, attempted observations and losses,
+and output delivery. `--details` shows all counters and transport histograms.
 The measurements aggregate all agents, requests and connections in that runtime.
 They are not evidence about an individual retained connection or request.
 Reload preserves counters, namespace and effective observation settings.
@@ -593,7 +677,15 @@ safeyolo logs connection CONNECTION_ID --instance INSTANCE_ID --runtime RUNTIME_
 safeyolo logs request REQUEST_ID --instance INSTANCE_ID --runtime RUNTIME_ID --agent work --file instance-a.jsonl --capture capture.pcap --lines 1000
 ```
 
-The `capture` result shows matching observation metadata, its supporting audit
+Ordinary log listings and pivots summarize retained events, run context and
+available or unavailable links. They preserve source locations, investigation
+warnings and the searched window's limits. A guard evaluation describes one
+stage; it does not establish final authorization or a granted permission.
+Select `--json` on ordinary logs or pivots for complete original records,
+attribution, correlations and capture metadata. `logs list --json` provides
+complete listing metadata and references for navigation.
+
+The structured `capture` result shows matching observation metadata, its supporting audit
 lines, and the capture packet number and byte offset. Packet numbers start at
 one; offsets point to the PCAP packet header. The connection view requires the
 recorded connection and agent attribution in the selected instance/runtime.
@@ -826,7 +918,7 @@ for source permissions, filters and completeness limits.
 
 ## Inspect a pending approval
 
-When a request needs approval, SafeYolo gives it an `approval_id` that starts
+When a request needs approval, SafeYOLO gives it an `approval_id` that starts
 with `apr-`. Each traffic attempt also has its own `request_id`. Equivalent
 retries share the pending approval. A changed method, destination, resource,
 credential binding or offered scope gets a new approval.
@@ -871,7 +963,7 @@ safeyolo approvals show APPROVAL_ID --agent work
 safeyolo approvals explain APPROVAL_ID --agent work
 ```
 
-The normal views retain the applicable SafeYolo assessment, reviewed guidance,
+The normal views retain the applicable SafeYOLO assessment, reviewed guidance,
 option IDs, effects, lifetime, uncertainty and recorded outcome. Command Centre
 shows the same canonical decision facts. Agent-provided reasons remain separate,
 untrusted context. Use `--json` for the structured record. Explanation grants
@@ -899,12 +991,12 @@ host commands. They do not grant network, credential or service access.
 
 In `inspect`, use `ask APPROVAL_ID` and `context APPROVAL_ID`. In the numbered
 `review` interface, use `a` to ask and `c` to read the reply. You can still use
-`e` for the separate SafeYolo explanation, then approve or reject the same
+`e` for the separate SafeYOLO explanation, then approve or reject the same
 request. Context does not select or change an approval option.
 
 Every reply appears under **Agent-provided context — UNTRUSTED**, with the
 requesting agent's name and durable ID. Its task, reason, next step and fallback
-are agent claims. SafeYolo does not verify those claims or use them to change
+are agent claims. SafeYOLO does not verify those claims or use them to change
 the fixed authority. Each field is limited to 2048 UTF-8 bytes. Plain terminal
 output quotes and escapes the text and shows at most 512 characters per field.
 Use `--json` to read the complete bounded response; Unicode and terminal controls
@@ -916,12 +1008,12 @@ approval. Approve/reject remains available. Repeating `ask` while a question is
 open reads that exchange without resending it. After a timeout, an explicit
 `ask` sends a new question for the same approval. An old or duplicate response
 cannot replace a recorded reply. An uncertain delivery is shown as `unknown`;
-SafeYolo does not automatically resend it. The agent can also read its question
+SafeYOLO does not automatically resend it. The agent can also read its question
 through the [approval-context Agent API](../cli/src/safeyolo/agent_context/skills/safeyolo/references/agent-api.md#approval-context).
 
 Context has its own stored record and audit events,
 `admin.approval_context_requested` and `agent.approval_context_responded`.
-SafeYolo explanation and operator-decision events remain separate. If context
+SafeYOLO explanation and operator-decision events remain separate. If context
 storage or audit fails, the command reports the failure. Read `context` before
 retrying an uncertain write. Ordinary approval controls remain available.
 
@@ -959,7 +1051,7 @@ successful response still consumes a `once` grant under the existing gateway
 rules. The approval record does not restore that consumed grant. If a new request
 still needs approval after a terminal decision, it gets a new approval ID.
 
-SafeYolo keeps pending authority in the instance's host-owned data directory.
+SafeYOLO keeps pending authority in the instance's host-owned data directory.
 Audit events correlate traffic IDs, approval IDs, inspection and decisions.
 Audit display text does not supply permission. Historical audit-only requests
 remain inspectable; assisted approval needs a new durable request. Missing
@@ -1031,7 +1123,7 @@ or shell failures, follow [agent diagnosis and recovery](installation.md#configu
 Keep the selected root and executable when retrying. Direct human decisions
 remain usable when an optional assistant's model is unavailable.
 
-If a Linux agent start fails before backend creation, SafeYolo removes that
+If a Linux agent start fails before backend creation, SafeYOLO removes that
 attempt's run and listener state after checking its identity and the absence of
 sandbox controls. Repair the reported cause, then retry the same start command.
 Saved agent configuration, home and guest selection remain available. If the

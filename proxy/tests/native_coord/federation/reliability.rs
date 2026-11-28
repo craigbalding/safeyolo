@@ -15,7 +15,8 @@ fn binary(name: &str) -> PathBuf {
 
 async fn host(root: &Path, args: &[&str]) -> Value {
     let output = tokio::process::Command::new(binary("safeyolo"))
-        .arg("--root")
+        .env(safeyolo_proxy::host_root::ENVIRONMENT, "1")
+        .arg("--instance-dir")
         .arg(root)
         .args(args)
         .env("SAFEYOLO_NATS_TEST_INSTANCE", root)

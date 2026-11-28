@@ -1,6 +1,5 @@
-//! Development proxy: trusted UDS ingress, HTTP/TLS and admitted CONNECT streams.
-//! Network policy runs natively or through an explicitly configured temporary
-//! Python bridge. The development pipeline does not yet have production parity.
+//! SafeYolo proxy: trusted per-agent UDS ingress, HTTP/TLS and admitted CONNECT
+//! streams. Policy, credential and content controls run natively in this process.
 
 pub mod admin_api;
 mod admin_listener;
@@ -65,6 +64,7 @@ pub mod host_execution;
 mod host_launch;
 mod host_lifecycle;
 mod host_mounts;
+pub mod host_root;
 mod host_runs;
 mod host_sudo;
 pub mod instance;
@@ -76,7 +76,9 @@ mod macos_mounts;
 mod macos_share_warning;
 pub mod mattermost;
 pub mod observations;
+pub mod operator_output;
 mod packet_capture;
+pub mod tls_commands;
 
 /// Run the bounded PID-1/shared-home diagnostic without guest SSH.
 pub fn recover_guest_probe(
@@ -1880,6 +1882,7 @@ async fn accept_agents(
     job: Option<jobs::network::Authority>,
 ) {
     let mut connections = JoinSet::new();
+    let job_connection = job.is_some();
     loop {
         tokio::select! {
             biased;
@@ -1952,7 +1955,7 @@ async fn accept_agents(
                                     connection.http_error(error.as_ref());
                                 }
                                 result
-                            })
+                            }, job_connection)
                             .await;
                         if let Some(disconnect_monitor) = disconnect_monitor {
                             disconnect_monitor.abort();
@@ -1976,8 +1979,8 @@ async fn accept_agents(
         }
     }
     drop(listener);
-    // Cleanup supervisors are never aborted: they cancel transport tasks after
-    // the existing grace and join tracked transport tasks before dropping the client.
+    // Cleanup supervisors are never aborted. Job transports cancel immediately;
+    // ordinary agent transports retain their grace. Both join before client drop.
     if let Some(stop_signal) = stop_signal.upgrade() {
         stop_signal.send_replace(true);
     }

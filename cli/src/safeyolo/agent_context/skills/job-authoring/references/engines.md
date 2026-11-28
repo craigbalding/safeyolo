@@ -6,7 +6,7 @@ Hyperlight-Unikraft fits the pinned Python checker and compatible libraries.
 Use a Linux job when the program needs ordinary processes, a full packaged
 Linux userspace, guest-root administration or a larger toolchain.
 
-These are SafeYolo's current integration choices, not every capability offered
+These are SafeYOLO's current integration choices, not every capability offered
 by the upstream projects.
 
 | Property | Core Hyperlight | Hyperlight-Unikraft | Linux gVisor job | Linux VZ job on macOS |
@@ -17,12 +17,12 @@ by the upstream projects.
 | Ordinary Linux compatibility | No Linux system-call or process environment | Linux subset; Python/native extensions must fit the pinned runtime | gVisor implements Linux system calls in a userspace kernel; not every syscall/device is supported | Real Linux kernel in a VM; devices and mounts remain explicitly selected |
 | Filesystem | Bounded `ReadInput` host function under selected read-only inputs; no arbitrary host path | Read-only `/input`; transient RAM root and `/work` | Selected read-only `/input`; disposable `/work` and `/home/agent` | Same job contract using guest mounts and disposable storage |
 | Processes and privilege | No Unix PID, fork or guest-root semantics | One vCPU, cooperative threads; supported `vfork`/PIE exec subset, no `fork`; no full Linux privilege model | Linux process model within gVisor; explicit unprivileged or guest-root job selection | Linux process model within the VM; explicit unprivileged or guest-root job selection |
-| Network/capabilities | No guest sockets; optional bounded mediated service host call | Same; upstream host-socket passthrough is disabled by this integration | Optional existing delegated proxy path with adopted service/network/credential rules | Same through the VZ guest's delegated proxy path |
+| Network/capabilities | Bounded delegated proxy bytes with an in-guest client; separate optional mediated service capture | Same; upstream host-socket passthrough stays disabled | Optional existing delegated proxy path with adopted service/network/credential rules | Same through the VZ guest's delegated proxy path |
 | Persistent state | Clean initialization template; fresh helper and restored sandbox per invocation | Clean initialized Python template; fresh helper, mounts and restored sandbox per invocation | Disposable writable job state; prepared image/runtime reuse is separate | Disposable overlay/job state; prepared VM assets are separate |
 | Memory setting | `memory_mb` selects scratch, not total host resident memory | Same | Existing sandbox resource controls; check actual enforcement for the selected platform | VM memory and existing job controls; host helper overhead remains separate |
 | Deadline/cancellation | Owning helper process group is stopped and reaped; VM errors remain separate from OS helper status | Same | Existing job process/runtime cleanup | Existing VM/job cleanup |
 
-Production SafeYolo host packages include `assets/hyperlight` with `runtime.json`,
+Production SafeYOLO host packages include `assets/hyperlight` with `runtime.json`,
 helper, core guest, pinned Python runtime archive, checkers, JSON definitions and
 license notices. Runtime/guest/helper digests and architecture must match.
 Use the normal published installer or host
@@ -132,5 +132,5 @@ Pinned upstream references explain the
 [core guest ABI](https://github.com/hyperlight-dev/hyperlight/blob/a03088470d822b538d2525ef9a5ae9e29daea1e8/docs/how-to-build-a-hyperlight-guest-binary.md),
 [Unikraft execution model](https://github.com/hyperlight-dev/hyperlight-unikraft/blob/34c0d647a9f8679c0ce53b76e174894b2c5bfa7a/docs/execution.md)
 and [cooperative scheduling/process subset](https://github.com/hyperlight-dev/hyperlight-unikraft/blob/34c0d647a9f8679c0ce53b76e174894b2c5bfa7a/docs/concurrency.md).
-SafeYolo uses the initialized snapshot paths described here. Upstream socket
+SafeYOLO uses the initialized snapshot paths described here. Upstream socket
 passthrough remains disabled; use the adopted mediated-service contract.

@@ -1,0 +1,118 @@
+---
+layout: explainer
+full_width: true
+permalink: /how-it-works/checkpoint/
+title: Checkpoint · How SafeYOLO works
+description: The checkpoint is SafeYOLO's Rust proxy. It knows which agent sent each request, applies your policy, and refuses anything it cannot decide safely.
+part_name: Checkpoint
+headline: Every request passes one checkpoint, and it decides
+lede: The checkpoint is SafeYOLO's Rust proxy. It knows which agent sent each request, applies your policy, and refuses anything it cannot decide safely.
+lit: checkpoint
+docs:
+- title: 'Architecture: request path'
+  url: https://github.com/craigbalding/safeyolo/blob/master/docs/ARCHITECTURE.md#request-path
+- title: Protocol and inspection coverage
+  url: https://github.com/craigbalding/safeyolo/blob/master/docs/proxy-parity.md
+- title: Security model
+  url: https://github.com/craigbalding/safeyolo/blob/master/SECURITY.md
+- title: Audit contract and retention limits
+  url: https://github.com/craigbalding/safeyolo/blob/master/docs/nsm-events.md#current-audit-contract
+journey:
+- title: A home for an agent
+  url: /journey/agent-home/
+- title: API access without the secret
+  url: /journey/masked-apis/
+claims:
+- BB-04  # identity fixed at accept
+- BB-06  # destination policy, policy validated first
+- BB-07  # credential guard destinations
+- BB-12  # TLS, HTTP framing, CONNECT, no silent passthrough
+- BB-13  # no direct fallback from a required parent
+- BB-14  # rate budgets and circuit breakers
+- BB-29  # named checks
+- BB-39  # mixed-script domain checks
+- decision:interception_tls
+- decision:external_effects
+---
+<h2>One process, operator-owned</h2>
+<p>Each SafeYOLO instance runs one checkpoint process under your own user account, not root. Every agent connects through its own socket, and the checkpoint fixes the agent's identity when the connection is accepted.</p>
+<h2>What it checks</h2>
+<p>The checkpoint terminates TLS with the instance's own certificate authority and understands HTTP/1.1, HTTP/2, CONNECT tunnels and WebSockets. Depending on the request, it applies:</p>
+<ul>
+<li><b>Network policy</b>: allowed destinations, lists and mixed-script (homoglyph) domain checks</li>
+<li><b>Rate budgets and circuit breakers</b>: limits on runaway loops and failing upstreams</li>
+<li><b>Credential guard</b>: recognises credentials in selected request headers and checks whether the destination may receive them</li>
+<li><b>Service gateway</b>: swaps the agent's scoped token for your real credential</li>
+<li><b>Content inspection</b>: patterns you configure, and prompt-injection indicators in text content that are recorded as evidence, not used to decide</li>
+<li><b>Specialised paths</b>: Docker API mediation, coding-client routing and SSH</li>
+<li><b>Your own named checks</b>: rules you write over the request's facts</li>
+</ul>
+<h2>Follow a request</h2>
+<figure class="mx-fig">
+<svg viewBox="0 0 400 300" role="img" aria-label="An agent's request enters the checkpoint through the agent's own socket. Common policy outcomes are: allowed to forward, 428 approval required, 403 denied, or 429 or 503 when a rate budget or circuit breaker stops it. An allow decision does not prove delivery.">
+  <defs><marker id="cpa" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a8a85"/></marker></defs>
+  <rect class="box" x="110" y="8" width="180" height="50" rx="12" stroke-dasharray="6 4"/>
+  <text x="128" y="38" class="b" font-size="15">Agent request</text>
+  <path class="flow" d="M200 60 L200 84" stroke="#8a8a85" marker-end="url(#cpa)"/>
+  <rect class="gate" x="20" y="88" width="360" height="74" rx="10"/>
+  <text x="36" y="114" class="gate-t" font-size="15">Checkpoint</text>
+  <text x="36" y="136" class="gate-s" font-size="13">policy · budgets · credential guard · gateway</text>
+  <text x="36" y="154" class="gate-s" font-size="13">named checks · decision evidence</text>
+  <path class="flow" d="M58 164 L58 196" stroke="#8a8a85" marker-end="url(#cpa)"/>
+  <path class="flow" d="M152 164 L152 196" stroke="#8a8a85" marker-end="url(#cpa)"/>
+  <path class="flow" d="M248 164 L248 196" stroke="#8a8a85" marker-end="url(#cpa)"/>
+  <path class="flow" d="M342 164 L342 196" stroke="#8a8a85" marker-end="url(#cpa)"/>
+  <rect class="box" x="8" y="200" width="92" height="92" rx="10"/>
+  <text x="18" y="226" class="b" font-size="14">Allowed</text>
+  <text x="18" y="248" font-size="12.5">may forward;</text>
+  <text x="18" y="266" font-size="12.5">service key</text>
+  <text x="18" y="284" font-size="12.5">if authorised</text>
+  <rect class="key" x="106" y="200" width="92" height="92" rx="10"/>
+  <text x="116" y="226" class="key-t" font-size="14">428</text>
+  <text x="116" y="248" class="key-t" font-size="12.5" font-weight="500">you approve</text>
+  <text x="116" y="266" class="key-t" font-size="12.5" font-weight="500">or deny</text>
+  <rect class="box" x="204" y="200" width="92" height="92" rx="10"/>
+  <text x="214" y="226" class="b" font-size="14">403</text>
+  <text x="214" y="248" font-size="12.5">denied by</text>
+  <text x="214" y="266" font-size="12.5">policy</text>
+  <rect class="box" x="302" y="200" width="90" height="92" rx="10"/>
+  <text x="312" y="226" class="b" font-size="14">429 / 503</text>
+  <text x="312" y="248" font-size="12.5">budget or</text>
+  <text x="312" y="266" font-size="12.5">circuit</text>
+  <text x="312" y="284" font-size="12.5">breaker</text>
+</svg>
+</figure>
+<div data-walk>
+<p>Pick an example request to see its deciding check. Each example assumes the other applicable checks permit the request.</p>
+<div class="mx-pick mx-pick-wrap" role="group" aria-label="Example request">
+  <button type="button" data-cap="pkg" aria-pressed="true">package install</button>
+  <button type="button" data-cap="unlisted" aria-pressed="false">unlisted host</button>
+  <button type="button" data-cap="listed" aria-pressed="false">blocklisted host</button>
+  <button type="button" data-cap="cred" aria-pressed="false">unknown API key</button>
+  <button type="button" data-cap="loop" aria-pressed="false">runaway loop</button>
+  <button type="button" data-cap="gateway" aria-pressed="false">masked API call</button>
+</div>
+<div class="mx-panels">
+  <div data-caps="pkg"><h3>Package install</h3><p><code>GET https://pypi.org/simple/requests/</code>, without a credential</p><p><b>Network policy</b> allows it: a new instance's wildcard rule allows destinations within rate budgets. <b>Allowed to forward</b>; an upstream failure can still prevent delivery.</p></div>
+  <div data-caps="unlisted"><h3>Unlisted host</h3><p><code>POST https://unknown.example/upload</code>, when your matching <code>[hosts]</code> rule is <code>"*" = { egress = "prompt" }</code></p><p><b>Network policy</b> requires approval. <b>428</b>: you approve or deny. Approval does not replay the request; if approved, the agent explicitly retries under current authority.</p></div>
+  <div data-caps="listed"><h3>Blocklisted host</h3><p><code>GET https://bad.example/payload</code>, where an accepted threat list contains <code>bad.example</code> and its deny rule wins under host-rule precedence</p><p><b>Network policy</b> denies the request. <b>403</b>: this request is not forwarded. Merely naming a list does not enable a deny rule.</p></div>
+  <div data-caps="cred"><h3>Unknown API key</h3><p><code>POST https://api.example.com/v1/items</code> with <code>Authorization: Bearer &lt;unapproved-key&gt;</code></p><p>The <b>credential guard</b> treats a nonempty bearer value as a credential. If no credential permission matches, the default <code>unknown_creds = "prompt"</code> requires approval: <b>428</b>, and the key is not sent.</p></div>
+  <div data-caps="loop"><h3>Runaway loop</h3><p>A retry loop exceeds one host's effective rate. A new instance's wildcard rule sets <code>rate = 600</code> requests a minute; a more specific rule can change that limit.</p><p>The <b>rate budget</b> stops it: <b>429</b> with a <code>Retry-After</code> header. Repeated upstream failures can open the <b>circuit breaker</b>, which refuses further attempts with <b>503</b>.</p></div>
+  <div data-caps="gateway"><h3>Masked API call</h3><p><code>POST https://slack.com/api/conversations.history</code> with Alice's <code>sgw_</code> token for a configured Slack service</p><p>The <b>service gateway</b> checks Alice's current service authorisation and the route against her capability and any bound contract. If the remaining network, credential and risky-route checks allow it, the proxy sends your real Slack key in place of the token. <b>Allowed to forward</b>. See <a href="/journey/masked-apis/">masked APIs</a>.</p></div>
+</div>
+<noscript><p class="mx-note">The picker requires JavaScript. All six named examples are shown above when scripting is disabled.</p></noscript>
+</div>
+<script src="/assets/js/walkthrough.js" defer></script>
+<h2>Common policy outcomes</h2>
+<table>
+<tr><th>Response</th><th>Meaning</th></tr>
+<tr><td>Allowed</td><td>The checkpoint permits forwarding; this does not prove upstream delivery or success</td></tr>
+<tr><td>428</td><td>Approval required for the reported scope; approval does not replay the request</td></tr>
+<tr><td>403</td><td>Denied by policy or an authorisation check</td></tr>
+<tr><td>429 or 503</td><td>A rate budget or circuit breaker stopped it</td></tr>
+</table>
+<p>Other errors can report unavailable controls, transport failures or upstream failures. Read the response body and, when present, <code>X-Blocked-By</code> to identify the cause. The proxy emits decision evidence, but queue loss, write failures and retention can leave audit history incomplete.</p>
+<div class="guarantees">
+<div><h3>What this gives you</h3><ul><li>A single place where every outbound request is decided</li><li>Policy validated before any agent can connect</li><li>No silent passthrough after a timeout or parse failure</li></ul></div>
+<div class="no"><h3>What it does not do</h3><ul><li>Inspect streamed bodies or TLS passthrough as deeply as ordinary requests</li><li>Inspect non-HTTP protocols, such as SSH, inside an admitted tunnel: those are decided by destination only</li><li>Replace a destination's own authentication</li><li>Detect or prevent prompt injection, or judge whether data is sensitive</li></ul></div>
+</div>

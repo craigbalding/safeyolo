@@ -652,7 +652,14 @@ impl Record {
             Some("gateway_route") => ("gateway.risky_route", "gateway_risky_route"),
             Some("host_operation") => ("gateway.host_escalated", "gateway_route"),
             Some("service_authorize") => ("gateway.request_access", "service"),
-            Some("operator_action") => ("agent.operator_action_requested", "desktop_present"),
+            Some("operator_action") => (
+                "agent.operator_action_requested",
+                if self.authority.action["action_id"] == crate::operator_actions::WEB_PRESENT {
+                    "web_publish"
+                } else {
+                    "desktop_present"
+                },
+            ),
             Some("signal_response") => ("ops.signal_response_requested", "signal_response"),
             Some("diagnostic_disclosure") => ("agent.diagnostic_access_requested", "diagnostic"),
             Some("policy_snapshot") => ("agent.policy_snapshot_requested", "policy_snapshot"),
@@ -762,11 +769,9 @@ pub(crate) fn revision(policy: &Policy, action: &Value) -> Option<String> {
         .then(|| action["basis_revision"].as_str().map(str::to_owned))
         .flatten()
     } else if action["kind"] == "operator_action" {
-        Some(digest(
-            &json!({"action_id":crate::operator_actions::DESKTOP_PRESENT,
+        Some(digest(&json!({"action_id":action["action_id"],
             "configuration_revision":action["configuration_revision"],
-            "agent_id":policy.evidence_agent_id(action["agent"].as_str()?)?}),
-        ))
+            "agent_id":policy.evidence_agent_id(action["agent"].as_str()?)?})))
     } else if action["kind"] == "coord_collaboration" {
         crate::coord_rooms::collaboration::revision(policy, action)
     } else if action["kind"] == "coord_access" {
@@ -1156,11 +1161,22 @@ pub(crate) fn current_view(
         && let Some(runtime) = runtime.as_deref()
     {
         let selected = state.map(|state| saved_policy(state, policy)).transpose()?;
-        let current = route_challenge::assessment(
+        let current = match route_challenge::assessment(
             runtime,
             selected.as_ref().unwrap_or(policy),
             &record.authority.action,
-        )?;
+        ) {
+            Ok(current) => current,
+            Err(_) if view["status"] == "superseded" => {
+                // Removed service inputs must not make an obsolete request
+                // hide other pending decisions. Its fixed action retains the
+                // recorded assessment; this is no current assessment or grant.
+                view["assessment"] = json!({"availability":"unavailable",
+                    "message":"Current assessment is unavailable for this superseded request. Its request details retain the recorded assessment."});
+                return Ok(view);
+            }
+            Err(error) => return Err(error),
+        };
         view["assessment_changed"] = json!(
             current["input_revision"]
                 != record.authority.action["prepared_assessment"]["input_revision"]
@@ -1232,7 +1248,7 @@ pub(crate) fn current_view(
                 .and_then(|path| {
                     crate::host_platform::with_config(path, || {
                         crate::desktop_present::source_active(
-                            &issued.beneficiary.agent_id,
+                            &crate::operator_actions::publication_key(&issued.action)?,
                             &issued.approval_id,
                         )
                     })

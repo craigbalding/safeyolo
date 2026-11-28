@@ -196,9 +196,11 @@ impl Fixture {
             extra
         );
         std::fs::write(root.path().join("policy.toml"), &source).unwrap();
+        std::fs::write(data.join("admin-fixture-token"), "host-admin-fixture").unwrap();
         let mut config:Config=serde_json::from_value(json!({"native_product":true,"policy_file":root.path().join("policy.toml"),"data_dir":data,
             "listeners":[{"agent_id":"alice","socket_path":root.path().join("alice.sock")},{"agent_id":"bob","socket_path":root.path().join("bob.sock")}],"admin_port":0,"readiness_file":root.path().join("ready"),
-            "audit_log_path":root.path().join("audit.jsonl"),"flow_store_enabled":false,"circuit_breaker_enabled":false})).unwrap();
+            "audit_log_path":root.path().join("audit.jsonl"),"flow_store_enabled":false,"circuit_breaker_enabled":false,
+            "admin_api_token_file":data.join("admin-fixture-token")})).unwrap();
         config.native_config_dir = Some(root.path().into());
         let proxy = Proxy::start(config).await.unwrap();
         proxy
@@ -406,6 +408,15 @@ impl Fixture {
         crate::apply_native_policy(&self.proxy.runtime, &source).unwrap();
         self.source = source;
     }
+
+    fn install_binding(&mut self, binding: Binding) {
+        let (mut document, context) = crate::policy::parse_toml_for_edit(&self.source).unwrap();
+        document["host_bindings"]["local"] =
+            toml_edit::value(serde_json::to_string(&binding).unwrap());
+        let source = crate::policy::restore_large_toml_integers(&document.to_string(), &context);
+        self.binding = binding;
+        self.install(source);
+    }
 }
 
 fn task_plan(f: &Fixture) -> Value {
@@ -419,6 +430,201 @@ fn task_plan(f: &Fixture) -> Value {
         "duration_seconds":300,"allow_agent_code":true,"allow_run_refresh":true,
         "executable_bytes":16777216,"dependency_bytes":16777216
     })
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn first_host_binding_builds_a_policy_without_precreated_tables() {
+    let f = Fixture::new("").await;
+    let active = SignedCatalogue::sign(
+        CatalogueRevision {
+            publisher: "publisher".into(),
+            announcement_revision: 1,
+            package: f.binding.target.package.clone(),
+            observed_at: now(),
+            expires_at: now() + 300,
+            withdrawn: false,
+            previous: None,
+        },
+        &f.key,
+    );
+    let catalogue = CatalogueAdoption {
+        policy: CataloguePolicy {
+            publisher: "publisher".into(),
+            public_key: STANDARD.encode(f.key.public_key().as_ref()),
+            agent_code_keys: BTreeMap::new(),
+            package_name: f.binding.target.package.name.clone(),
+            operations: BTreeMap::new(),
+            families: Vec::new(),
+            on_withdraw: Withdrawal::Retain,
+        },
+        active: active.clone(),
+        previous: None,
+        observed: active,
+        pin: None,
+        observed_file: None,
+    };
+    let denied_hosts = "[hosts.'*']\negress='allow'\n[[hosts.'*'.rules]]\naction='gateway:request'\nresource='local-host:/v1/host-execution/invoke'\neffect='deny'\ncondition={agent='alice'}\n";
+    let denied_inline = "[hosts]\n'*'={egress='allow',rules=[{action='gateway:request',resource='local-host:/v1/host-execution/invoke',effect='deny',condition={agent='alice'}}]}\n";
+    // Compile the same generated policy that first setup submits, including
+    // both host-rule representations and existing IAM permissions.
+    for source in [
+        include_str!("../../../config/native/policy.toml"),
+        "permissions = []\n",
+        f.source.as_str(),
+        denied_hosts,
+        denied_inline,
+        "hosts = {}\n",
+        "[hosts.'example.invalid']\negress='deny'\n[agents.alice]\negress='deny'\nagent_id='retained-agent'\n",
+    ] {
+        let before = crate::policy::parse_toml_document(source).unwrap();
+        let path = f.root.path().join("first-binding.toml");
+        std::fs::write(&path, source).unwrap();
+        let previous_policy = Policy::from_native_path(&path).unwrap();
+        let candidate = crate::host_execution::setup::host_setup_policy(
+            source, "new", &f.binding, &catalogue, "alice",
+        )
+        .unwrap();
+        std::fs::write(&path, &candidate).unwrap();
+        let policy = Policy::from_native_path(&path).unwrap();
+        let effect = |policy: &Policy, agent: &str, service: &str, path: &str| {
+            policy
+                .evaluate_gateway_request(crate::policy::GatewayRequest {
+                    agent,
+                    service,
+                    capability: "host_execution",
+                    method: "POST",
+                    path,
+                })
+                .effect
+        };
+        for verb in [
+            Verb::Discover,
+            Verb::Propose,
+            Verb::Invoke,
+            Verb::Job,
+            Verb::Output,
+            Verb::File,
+            Verb::Cancel,
+            Verb::Adopt,
+            Verb::Adoption,
+        ] {
+            let path = verb.path();
+            let expected =
+                if verb == Verb::Invoke && [denied_hosts, denied_inline].contains(&source) {
+                    crate::policy::Effect::Deny
+                } else {
+                    crate::policy::Effect::Allow
+                };
+            assert_eq!(
+                effect(&policy, "alice", "local-host", path),
+                expected,
+                "{source}"
+            );
+            assert_eq!(
+                effect(&policy, "bob", "local-host", path),
+                effect(&previous_policy, "bob", "local-host", path),
+                "{source}"
+            );
+            assert_eq!(
+                effect(&policy, "alice", "other-host", path),
+                crate::policy::Effect::Deny,
+                "{source}"
+            );
+        }
+        assert_eq!(
+            effect(&policy, "alice", "local-host", "/unrelated"),
+            crate::policy::Effect::Deny
+        );
+        assert!(
+            f.binding
+                .permission(&policy, &f.run, &Action::Discover)
+                .is_ok()
+        );
+        let denied_task = policy
+            .with_task_document(&json!({"permissions":[{
+                "action":"gateway:request", "resource":"local-host:/v1/host-execution/discover",
+                "effect":"deny", "condition":{"agent":"alice"}
+            }]}))
+            .unwrap();
+        assert!(
+            f.binding
+                .permission(&denied_task, &f.run, &Action::Discover)
+                .is_err()
+        );
+        for agent in ["alice", "bob"] {
+            let request = crate::policy::NetworkRequest {
+                agent: Some(agent),
+                host: "example.invalid",
+                port: Some(443),
+                method: "GET",
+                path: "/",
+            };
+            assert_eq!(
+                policy
+                    .evaluate(request, now() as f64 * 1000.0, false)
+                    .unwrap()
+                    .effect,
+                previous_policy
+                    .evaluate(request, now() as f64 * 1000.0, false)
+                    .unwrap()
+                    .effect,
+                "{source}"
+            );
+        }
+        let after = crate::policy::parse_toml_document(&candidate).unwrap();
+        assert_eq!(
+            after["host_bindings"]["new"],
+            json!(serde_json::to_string(&f.binding).unwrap())
+        );
+        assert_eq!(
+            after["host_catalogues"][&catalogue.policy.package_name],
+            json!(serde_json::to_string(&catalogue).unwrap())
+        );
+        let (previous_rules, rules) = if before.get("hosts").is_some() {
+            (
+                &before["hosts"]["*"]["rules"],
+                &after["hosts"]["*"]["rules"],
+            )
+        } else {
+            (&before["permissions"], &after["permissions"])
+        };
+        let expected = previous_rules.as_array().cloned().unwrap_or_default();
+        assert_eq!(
+            &rules.as_array().unwrap()[..expected.len()],
+            expected.as_slice()
+        );
+        assert_eq!(rules.as_array().unwrap().len(), expected.len() + 1);
+        assert_eq!(
+            rules.as_array().unwrap().last().unwrap(),
+            &json!({"action":"gateway:request","resource":"local-host:/v1/host-execution/*",
+                "effect":"allow","condition":{"agent":"alice"}})
+        );
+        assert_eq!(after["agents"], before["agents"]);
+        assert_eq!(
+            after["hosts"]["*"]["egress"],
+            before["hosts"]["*"]["egress"]
+        );
+        assert_eq!(
+            after["hosts"]["example.invalid"],
+            before["hosts"]["example.invalid"]
+        );
+        if before["host_bindings"].get("local").is_some() {
+            assert_eq!(
+                after["host_bindings"]["local"],
+                before["host_bindings"]["local"]
+            );
+        }
+        assert!(
+            crate::host_execution::setup::host_setup_policy(
+                &candidate, "new", &f.binding, &catalogue, "alice",
+            )
+            .unwrap_err()
+            .to_string()
+            .contains("selected host binding already exists")
+        );
+    }
+    assert_eq!(f.mutations.load(Ordering::SeqCst), 0);
+    f.stop().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -588,6 +794,432 @@ async fn resumed_task_uses_only_the_exact_adopted_document() {
             .document(),
         &document
     );
+    assert_eq!(f.mutations.load(Ordering::SeqCst), 0);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn covered_resume_survives_issuer_restart_and_observed_run_change_with_current_gates() {
+    let mut f = Fixture::new("").await;
+    let operation = format!("req-{}", "6".repeat(32));
+    let prepared = f
+        .api(
+            "/gateway/host-setup",
+            "POST",
+            json!({
+                "kind":"prepare", "operation_id":operation, "plan":task_plan(&f)
+            }),
+        )
+        .await;
+    assert_eq!(prepared.status, 200, "{}", prepared.value);
+    let mut binding = f.binding.clone();
+    binding.resume_task = true;
+    binding.target.target_id = prepared.value["enrolment_request"]["target_id"]
+        .as_str()
+        .unwrap()
+        .into();
+    binding.credential = format!(
+        "host-task-{}",
+        revision(&("issuer", &f.run.agent_id, &operation))
+    );
+    binding
+        .target
+        .issuers
+        .get_mut("issuer")
+        .unwrap()
+        .authority
+        .grants
+        .get_mut("approved")
+        .unwrap()
+        .allow_run_refresh = true;
+    f.install_binding(binding);
+    // Restart the actual issuer with its saved policy, vault and task registry.
+    let config = f.proxy.runtime.read().unwrap().config.clone();
+    f.proxy.shutdown().await;
+    f.proxy = Proxy::start(config).await.unwrap();
+    assert_eq!(
+        f.api("/gateway/host", "GET", Value::Null).await.value["host_bindings"][0]["task_active"],
+        true
+    );
+    f.backend.kill().await.unwrap();
+    f.run.run_id = "22222222222222222222222222222222".into();
+    let mut command = tokio::process::Command::new("/bin/bash");
+    command.as_std_mut().arg0("runsc");
+    f.backend = command
+        .args(["-c", "read -r marker", "boot", "--root"])
+        .arg(f.root.path().join("run"))
+        .arg(format!("safeyolo-{}", f.run.run_id))
+        .stdin(std::process::Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let pid = f.backend.id().unwrap();
+    let agent = f.root.path().join("agents/alice");
+    std::fs::write(
+        agent.join("config-share/host-launch-context.json"),
+        json!({"agent_id":f.run.agent_id,"generation":f.run.run_id}).to_string(),
+    )
+    .unwrap();
+    std::fs::write(agent.join("runtime.json"), json!({"name":"alice","agent_id":f.run.agent_id,"run_id":f.run.run_id,"state":"running","backend_pid":pid,
+        "backend_token":crate::host_lifecycle::process_token(i64::from(pid)).unwrap()}).to_string()).unwrap();
+    assert!(crate::clear_registered_task(&f.proxy.runtime, "approved-task").is_ok());
+    let resume_input = json!({"request_id":format!("req-{}", "7".repeat(32))});
+    let resumed = f
+        .api("/gateway/host/local/resume", "POST", resume_input.clone())
+        .await;
+    assert_eq!(resumed.status, 200, "{}", resumed.value);
+    assert_eq!(resumed.value["run"]["run_id"], f.run.run_id);
+    assert_eq!(
+        f.api("/gateway/host/local/resume", "POST", resume_input.clone())
+            .await
+            .status,
+        200
+    );
+    let eligible = f.binding.clone();
+    let eligible_source = f.source.clone();
+    for gate in [
+        "run_refresh",
+        "expiry",
+        "revocation",
+        "task_revision",
+        "agent_identity",
+    ] {
+        let mut changed = eligible.clone();
+        let grant = changed
+            .target
+            .issuers
+            .get_mut("issuer")
+            .unwrap()
+            .authority
+            .grants
+            .get_mut("approved")
+            .unwrap();
+        match gate {
+            "run_refresh" => grant.allow_run_refresh = false,
+            "expiry" => grant.expires_at = now(),
+            "revocation" => (),
+            "task_revision" => changed.task_revision = "f".repeat(64),
+            "agent_identity" => grant.principal.run.agent_id = format!("ag-{}", "c".repeat(32)),
+            _ => unreachable!(),
+        }
+        // Revocation is represented by removing the binding, as invalid
+        // bindings cannot be adopted into the current policy.
+        if gate == "revocation" {
+            let mut document = crate::policy::parse_toml_document(&f.source).unwrap();
+            document["host_bindings"]
+                .as_object_mut()
+                .unwrap()
+                .remove("local");
+            let source = toml::to_string(&document).unwrap();
+            f.install(source);
+        } else {
+            f.install_binding(changed);
+        }
+        assert_ne!(
+            f.api("/gateway/host/local/resume", "POST", resume_input.clone())
+                .await
+                .status,
+            200,
+            "{gate}"
+        );
+        // Restore only the local fixture's trusted saved policy, never target effects.
+        f.install(eligible_source.clone());
+        f.binding = eligible.clone();
+    }
+    assert_eq!(f.mutations.load(Ordering::SeqCst), 0);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn host_task_credential_owner_refresh_preserves_receipts_and_current_gates() {
+    let mut f = Fixture::new("").await;
+    let operation = format!("req-{}", "a".repeat(32));
+    let prepared = f
+        .api(
+            "/gateway/host-setup",
+            "POST",
+            json!({"kind":"prepare","operation_id":operation,"plan":task_plan(&f)}),
+        )
+        .await;
+    assert_eq!(prepared.status, 200, "{}", prepared.value);
+    let public = &prepared.value["enrolment_request"];
+    let mut binding = f.binding.clone();
+    binding.resume_task = true;
+    binding.target.target_id = public["target_id"].as_str().unwrap().into();
+    binding.credential = format!(
+        "host-task-{}",
+        revision(&("issuer", &f.run.agent_id, &operation))
+    );
+    binding.key_id = public["key_id"].as_str().unwrap().into();
+    binding
+        .target
+        .issuers
+        .get_mut("issuer")
+        .unwrap()
+        .public_keys = BTreeMap::from([(
+        binding.key_id.clone(),
+        public["public_key"].as_str().unwrap().into(),
+    )]);
+    binding.target.max_authority_age_seconds = 90;
+    f.install_binding(binding);
+    let eligible = f.binding.clone();
+    let vault = crate::credentials::open(&f.root.path().join("data")).unwrap();
+    let mut credential = vault
+        .snapshot(&f.binding.credential)
+        .unwrap()
+        .unwrap()
+        .credential()
+        .clone();
+    let mut saved: Value = serde_json::from_str(credential.value.expose_secret()).unwrap();
+    saved["request"]["not_before"] = json!(now() - 600);
+    saved["request"]["expires_at"] = json!(now() - 300);
+    let original = serde_json::to_string(&saved).unwrap();
+    credential.value = crate::credentials::Secret::new(original.clone());
+    credential.expires_at = Some("2000-01-01T00:00:00Z".into());
+    vault.store(credential).unwrap();
+    assert!(crate::clear_registered_task(&f.proxy.runtime, "approved-task").is_ok());
+    let resume = json!({"request_id":format!("req-{}", "b".repeat(32))});
+    let expired = f
+        .api("/gateway/host/local/resume", "POST", resume.clone())
+        .await;
+    assert_ne!(expired.status, 200);
+    assert!(
+        expired
+            .value
+            .to_string()
+            .contains("host task credential expired")
+    );
+    assert_ne!(
+        f.api(
+            "/admin/credentials/refresh-host-task",
+            "POST",
+            json!({"binding":"local"})
+        )
+        .await
+        .status,
+        200
+    );
+    let config_path = f.root.path().join("config.toml");
+    std::fs::write(
+        &config_path,
+        format!(
+            "data_dir={:?}\nadmin_port=0\nreadiness_file={:?}\nadmin_api_token_file={:?}\n",
+            f.root.path().join("data"),
+            f.root.path().join("ready"),
+            f.root.path().join("data/admin-fixture-token")
+        ),
+    )
+    .unwrap();
+    let owner = |body| {
+        crate::native_client::admin(
+            &config_path,
+            "/admin/credentials/refresh-host-task",
+            hyper::Method::POST,
+            body,
+            std::time::Duration::from_secs(5),
+        )
+    };
+    for (gate, expected) in [
+        ("expired_grant", "host grant or authority freshness expired"),
+        (
+            "stale_authority",
+            "host grant or authority freshness expired",
+        ),
+        ("agent_identity", "trusted current run"),
+        (
+            "task_revision",
+            "retained host task, signing key or binding changed",
+        ),
+        (
+            "key_identity",
+            "retained host task, signing key or binding changed",
+        ),
+        ("revoked", "host binding unavailable for this caller"),
+    ] {
+        let mut changed = eligible.clone();
+        if gate == "expired_grant" {
+            changed
+                .target
+                .issuers
+                .get_mut("issuer")
+                .unwrap()
+                .authority
+                .grants
+                .get_mut("approved")
+                .unwrap()
+                .expires_at = now();
+            f.install_binding(changed);
+        } else if gate == "stale_authority" {
+            changed
+                .target
+                .issuers
+                .get_mut("issuer")
+                .unwrap()
+                .authority
+                .observed_at = now() - 90;
+            f.install_binding(changed);
+        } else if gate == "agent_identity" {
+            changed
+                .target
+                .issuers
+                .get_mut("issuer")
+                .unwrap()
+                .authority
+                .grants
+                .get_mut("approved")
+                .unwrap()
+                .principal
+                .run
+                .agent_id = format!("ag-{}", "c".repeat(32));
+            f.install_binding(changed);
+        } else if gate == "task_revision" {
+            changed.task_revision = "f".repeat(64);
+            f.install_binding(changed);
+        } else if gate == "key_identity" {
+            changed.key_id = "another-key".into();
+            changed
+                .target
+                .issuers
+                .get_mut("issuer")
+                .unwrap()
+                .public_keys
+                .insert(
+                    changed.key_id.clone(),
+                    public["public_key"].as_str().unwrap().into(),
+                );
+            f.install_binding(changed);
+        } else {
+            let (mut document, context) = crate::policy::parse_toml_for_edit(&f.source).unwrap();
+            document["host_bindings"]
+                .as_table_mut()
+                .unwrap()
+                .remove("local");
+            f.install(crate::policy::restore_large_toml_integers(
+                &document.to_string(),
+                &context,
+            ));
+        }
+        let error = owner(json!({"binding":"local"}))
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains(expected), "{gate}: {error}");
+        vault.reload_if_changed().unwrap();
+        assert_eq!(
+            vault
+                .snapshot(&eligible.credential)
+                .unwrap()
+                .unwrap()
+                .credential()
+                .expires_at
+                .as_deref(),
+            Some("2000-01-01T00:00:00Z")
+        );
+        f.install_binding(eligible.clone());
+    }
+    let refreshed = owner(json!({"binding":"local"})).await.unwrap();
+    assert_eq!(refreshed["changed"], true);
+    let expiry = time::OffsetDateTime::parse(
+        refreshed["expires_at"].as_str().unwrap(),
+        &time::format_description::well_known::Rfc3339,
+    )
+    .unwrap()
+    .unix_timestamp();
+    assert_eq!(
+        expiry as u64,
+        eligible.target.issuers["issuer"].authority.observed_at + 90
+    );
+    vault.reload_if_changed().unwrap();
+    let after = vault.snapshot(&eligible.credential).unwrap().unwrap();
+    assert_eq!(after.credential().value.expose_secret(), original);
+    assert_eq!(
+        owner(json!({"binding":"local"})).await.unwrap()["changed"],
+        false
+    );
+    let historical = f
+        .api(
+            &format!("/gateway/host-setup/{operation}"),
+            "GET",
+            Value::Null,
+        )
+        .await;
+    assert_eq!(historical.value["status"], "expired");
+    assert_eq!(
+        f.api("/gateway/host/local/resume", "POST", resume)
+            .await
+            .status,
+        200
+    );
+    assert_eq!(f.mutations.load(Ordering::SeqCst), 0);
+    if let Some(cli) = std::env::var_os("SAFEYOLO_TEST_CLI") {
+        for json_output in [false, true] {
+            let mut command = tokio::process::Command::new(&cli);
+            command
+                .env(crate::host_root::ENVIRONMENT, "1")
+                .arg("--config")
+                .arg(&config_path);
+            if json_output {
+                command.arg("--json");
+            }
+            let output = command
+                .args(["credentials", "refresh-host-task", "local"])
+                .output()
+                .await
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            if json_output {
+                let value: Value = serde_json::from_slice(&output.stdout).unwrap();
+                assert_eq!(value["changed"], false);
+            } else {
+                assert!(
+                    String::from_utf8_lossy(&output.stdout)
+                        .contains("Host task credential ready for local")
+                );
+            }
+        }
+    }
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn unavailable_adoption_points_to_its_original_result_instead_of_a_job() {
+    let f = Fixture::new("").await;
+    let runtime = f.proxy.runtime.read().unwrap().clone();
+    for action in [
+        Action::Adopt {
+            operation_id: "restart".into(),
+            operation: Box::new(f.binding.target.package.operations["restart"].clone()),
+            base_package_sha256: revision(&f.binding.target.package),
+            package_sha256: String::new(),
+            observed_at: now(),
+        },
+        Action::Adoption {
+            request_id: "original-code".into(),
+        },
+    ] {
+        let input = f.input("original-code", action);
+        let reply = unavailable_result(
+            &runtime,
+            "local",
+            &f.binding,
+            &input,
+            "not-a-job",
+            "HOST_RESULT_UNAVAILABLE",
+        )
+        .await;
+        assert_eq!(reply.value["original_adoption_request_id"], "original-code");
+        assert!(reply.value.get("possible_job_id").is_none());
+        assert!(
+            reply.value["next_action"]
+                .as_str()
+                .unwrap()
+                .contains("original adoption")
+        );
+    }
     assert_eq!(f.mutations.load(Ordering::SeqCst), 0);
     f.stop().await;
 }
@@ -1466,5 +2098,29 @@ async fn https_target_identity_precedes_signed_dispatch_and_keeps_native_receipt
     );
     assert_eq!(f.mutations.load(Ordering::SeqCst), 1);
     relay.abort();
+    f.stop().await;
+}
+
+#[tokio::test]
+async fn shared_review_assesses_unannotated_native_authority_without_dispatch() {
+    let f = Fixture::new("").await;
+    assert!(f.binding.target.package.semantics.is_none());
+    {
+        let runtime = f.proxy.runtime.read().unwrap();
+        let rows = assess(runtime.policy.as_ref().unwrap()).unwrap();
+        let row = &rows[0];
+        let effects =
+            &row["enforcement_and_effects"]["effective_authority"]["native_authority"]["model"];
+        assert!(!effects["direct"].as_array().unwrap().is_empty(), "{row}");
+        assert_eq!(
+            row["service_readiness_and_reach"]["audience_reach"],
+            "unverified"
+        );
+        assert_eq!(
+            row["enforcement_and_effects"]["effective_authority"]["model"]["status"],
+            "uncharacterised"
+        );
+    }
+    assert_eq!(f.mutations.load(Ordering::SeqCst), 0);
     f.stop().await;
 }

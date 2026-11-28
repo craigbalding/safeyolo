@@ -1,6 +1,6 @@
 # Coding clients through WSL2
 
-Run SafeYolo's Linux host commands inside Windows Subsystem for Linux 2
+Run SafeYOLO's Linux host commands inside Windows Subsystem for Linux 2
 (WSL2). Windows and the WSL distribution are trusted host infrastructure;
 gVisor confines the agent. A shared writable workspace remains real host data.
 
@@ -28,7 +28,7 @@ The command selects the distribution and Linux user, then opens WSL Bash.
 Run the remaining commands in that Bash session. Keep Linux arguments there
 instead of embedding shell expressions or credentials in a Windows command.
 Select gVisor's systrap platform explicitly for this session before starting
-SafeYolo or preparing another installation:
+SafeYOLO or preparing another installation:
 
 ```sh
 export SAFEYOLO_RUNSC_PLATFORM=systrap
@@ -63,7 +63,7 @@ host-preparation consent. The qualification used an already prepared host and
 declined any proposed change. It did not use `--yes`.
 
 ```sh
-bash "$HOME/wsl-inputs/product-source/install.sh" --bundle "$HOME/wsl-inputs/bundle" --platform-assets "$HOME/wsl-inputs/prepared/share" --root "$HOME/.safeyolo" --command-dir "$HOME/wsl-commands"
+bash "$HOME/wsl-inputs/product-source/install.sh" --bundle "$HOME/wsl-inputs/bundle" --platform-assets "$HOME/wsl-inputs/prepared/share" --instance-dir "$HOME/.safeyolo" --command-dir "$HOME/wsl-commands"
 ```
 
 Expected result: the installer prints the selected source commit, build profile,
@@ -87,16 +87,16 @@ The selected instance must have its runtime and network prerequisites ready.
 The [installation reference](installation.md#guest-prerequisites) describes them.
 
 Read the selected host script first. It runs with your Linux host account's
-permissions and stages the client command and SafeYolo context in the agent's
+permissions and stages the client command and SafeYOLO context in the agent's
 persistent home. The workspace becomes writable by the agent at startup.
 Keep host scripts outside every agent-writable share. Existing script trust
 checks still refuse an unsafe location.
 
 ```sh
-"$HOME/.safeyolo/bin/safeyolo" --root "$HOME/.safeyolo" agent create work --workspace "$HOME/code/my-project" --host-script "$HOME/.safeyolo/assets/contrib/codex-host-setup.sh"
+"$HOME/.safeyolo/bin/safeyolo" --instance-dir "$HOME/.safeyolo" agent create work --workspace "$HOME/code/my-project" --host-script "$HOME/.safeyolo/assets/contrib/codex-host-setup.sh"
 ```
 
-Creation runs host setup without starting a guest or Codex. SafeYolo supplies
+Creation runs host setup without starting a guest or Codex. SafeYOLO supplies
 `SAFEYOLO_AGENT_NAME`, `SAFEYOLO_AGENT_HOME` and `SAFEYOLO_AGENT_FOLDER` as Linux
 names and paths. Inside the guest, the shared project is `/workspace`.
 Do not invoke the setup script directly with Windows paths or substitute
@@ -105,8 +105,8 @@ Windows profile paths for the staged agent home.
 Before authenticating a client, establish shell readiness in the same instance:
 
 ```sh
-"$HOME/.safeyolo/bin/safeyolo" --root "$HOME/.safeyolo" agent start work --sandbox-only
-"$HOME/.safeyolo/bin/safeyolo" --root "$HOME/.safeyolo" agent shell work -c 'id; pwd'
+"$HOME/.safeyolo/bin/safeyolo" --instance-dir "$HOME/.safeyolo" agent start work --sandbox-only
+"$HOME/.safeyolo/bin/safeyolo" --instance-dir "$HOME/.safeyolo" agent shell work -c 'id; pwd'
 ```
 
 Expected result: the command runs inside the guest as user ID (UID) 1000 and
@@ -124,13 +124,13 @@ approval and network rules remain applicable.
 
 For reproduction with the recorded prepared client, supply a disposable copy
 of the complete verified Codex package at `$HOME/wsl-inputs/codex-import`.
-Its source metadata must match the installed SafeYolo build and its target must
+Its source metadata must match the installed SafeYOLO build and its target must
 match the Linux guest. The following import moves that copy's payload into the
 new agent home. Keep the donor unchanged and separate from login material.
 The destination must not already contain a `codex-package` directory.
 
 ```sh
-"$HOME/.safeyolo/bin/safeyolo" --root "$HOME/.safeyolo" codex import "$HOME/wsl-inputs/codex-import" "$HOME/.safeyolo/agents/work/home"
+"$HOME/.safeyolo/bin/safeyolo" --instance-dir "$HOME/.safeyolo" codex import "$HOME/wsl-inputs/codex-import" "$HOME/.safeyolo/agents/work/home"
 ```
 
 Expected result: exit 0 and a complete package under the agent home's
@@ -156,7 +156,7 @@ space-containing and empty arguments. To supply an initial task, pass the task
 as one quoted argument after `--no-alt-screen`.
 
 ```sh
-"$HOME/.safeyolo/bin/safeyolo" --root "$HOME/.safeyolo" agent start work --foreground -- --no-alt-screen
+"$HOME/.safeyolo/bin/safeyolo" --instance-dir "$HOME/.safeyolo" agent start work --foreground -- --no-alt-screen
 ```
 
 The foreground client uses the Windows SSH terminal through WSL. Exit through
@@ -168,7 +168,7 @@ state before restarting or resubmitting a task.
 From the same WSL account, use the selected instance to read the result:
 
 ```sh
-"$HOME/.safeyolo/bin/safeyolo" --root "$HOME/.safeyolo" agent status work
+"$HOME/.safeyolo/bin/safeyolo" --instance-dir "$HOME/.safeyolo" agent status work
 ```
 
 Read the recorded command exit separately from the Windows SSH connection's
@@ -177,7 +177,7 @@ If the terminal or runtime fails, use `agent diagnostics work` with the same
 instance. Stop this agent explicitly when the sandbox is no longer needed:
 
 ```sh
-"$HOME/.safeyolo/bin/safeyolo" --root "$HOME/.safeyolo" agent stop work
+"$HOME/.safeyolo/bin/safeyolo" --instance-dir "$HOME/.safeyolo" agent stop work
 ```
 
 Stopping retains the agent home and workspace. See

@@ -225,9 +225,68 @@ pub async fn exec(client: &str, command: &[OsString]) -> Result<(), Error> {
         .first()
         .ok_or("client-exec needs a command after --")?;
     let mut process = std::process::Command::new(executable);
+    // client-exec also accepts arbitrary credential-consuming commands. Only
+    // the native Codex command understands this CLI configuration default.
+    if client == "codex"
+        && Path::new(executable)
+            .file_name()
+            .is_some_and(|name| name == "codex")
+    {
+        process.args(codex_api_key_arguments(&command[1..])?);
+    }
     process.args(&command[1..]);
     authenticate(&mut process, client).await?;
     Err(process.exec().into())
+}
+
+fn has_codex_profile_argument(args: &[OsString]) -> bool {
+    let mut configuration_value = false;
+    for arg in args.iter().take_while(|arg| arg.as_os_str() != "--") {
+        let arg = arg.to_string_lossy();
+        if arg.starts_with("-p") || arg == "--profile" || arg.starts_with("--profile=") {
+            return true;
+        }
+        let setting = if configuration_value {
+            Some(arg.as_ref())
+        } else {
+            arg.strip_prefix("--config=")
+                .or_else(|| arg.strip_prefix("-c"))
+        };
+        if setting.is_some_and(|setting| {
+            setting
+                .split_once('=')
+                .is_some_and(|(name, _)| name.trim() == "profile")
+        }) {
+            return true;
+        }
+        configuration_value = arg == "-c" || arg == "--config";
+    }
+    false
+}
+
+pub(crate) fn codex_api_key_arguments(args: &[OsString]) -> Result<&'static [&'static str], Error> {
+    let home = std::path::PathBuf::from(std::env::var_os("HOME").ok_or("HOME is missing")?);
+    let config = codex_config(&home)?;
+    if config.get("openai_base_url").is_none()
+        && config.get("profile").is_none()
+        && !has_codex_profile_argument(args)
+        && std::env::var_os("OPENAI_BASE_URL").is_none()
+        && config
+            .get("model_provider")
+            .and_then(Item::as_str)
+            .is_none_or(|provider| provider == "openai")
+        && crate::subscription_login::inspect(
+            &home.join(".codex/auth.json"),
+            crate::subscription_login::Client::Codex,
+        )["kind"]
+            == "API key"
+    {
+        // Codex 0.172's implicit provider sends API-key model discovery to
+        // ChatGPT. An explicit API endpoint uses its bundled models instead.
+        // Prepend this default so later explicit CLI overrides still win.
+        return Ok(&["-c", "openai_base_url=\"https://api.openai.com/v1\""]);
+    }
+    Ok(&[])
 }
 
 /// Both an interactive client launch and a bounded native Codex invocation

@@ -4,7 +4,7 @@ For GitHub release planning, use the [issue-planning guide](issue-planning.md).
 Native Work records identify native assignments; supervisor checkpoints retain
 delivery and session recovery state.
 
-SafeYolo factory files are small, explicit bindings for existing supervised
+SafeYOLO factory files are small, explicit bindings for existing supervised
 agents. Markdown remains the role contract; TOML says which approved agent has
 each role, which one Coord room the factory uses, and which message handoffs
 or native work policy apply. Factory v1 does not interpret role prose at runtime and has
@@ -172,7 +172,7 @@ decision about the current output.
 For the existing backlog instance, the
 [native adoption proposal](factories/backlog-native-adoption.md) supplies a
 complete TOML/role set and stopped-boundary application and rollback steps.
-It is a review candidate, not a claim that the live factory uses that selection.
+SafeYOLO's own autonomous software factory runs this selection.
 
 For a new or stopped Factory, add `[work]` to its operator-authored TOML before
 approval. The following complete example supervises only Bob as reviewer.
@@ -276,7 +276,7 @@ The declared operator types admit messages to the coordinator. The types do
 not define a workflow. Read the exact bound coordinator contract to determine
 what `ACTIVATE`, `RESUME`, `NEXT`, and `PRIORITY` mean. `factory check` prints
 the source path and hash for every role contract. Read each file directly;
-SafeYolo does not generate an interpretation of contract text.
+SafeYOLO does not generate an interpretation of contract text.
 
 For the shipped backlog factory, `ACTIVATE` and `RESUME` start continuous
 intake. Relay proactively discovers and prioritizes work in the
@@ -287,19 +287,19 @@ constraints, but the backlog factory does not require one.
 ## Guided setup
 
 Use `factory setup` on the owning host account with a prepared, installed
-SafeYolo instance. Supply your operator-authored Factory TOML. The entry uses
+SafeYOLO instance. Supply your operator-authored Factory TOML. The entry uses
 the declared agents, harnesses, contracts and room permissions. It does not
 write Factory policy or change the supervision protocol.
 
-The following example runs from the SafeYolo repository root. It selects the
+The following example runs from the SafeYOLO repository root. It selects the
 installation at `$HOME/.safeyolo`, the shipped backlog contract and three owned
 repository directories. Replace `/work/relay`, `/work/forge` and `/work/lens`
 with your selected workspaces. Keep the installation outside those workspaces.
-If you use another instance, change both the executable and `--root` path.
+If you use another instance, change both the executable and `--instance-dir` path.
 
 ```sh
-"$HOME/.safeyolo/bin/safeyolo" --root "$HOME/.safeyolo" start
-"$HOME/.safeyolo/bin/safeyolo" --root "$HOME/.safeyolo" factory setup docs/factories/backlog.toml --workspace coordinator=/work/relay --workspace owner=/work/forge --workspace reviewer=/work/lens
+"$HOME/.safeyolo/bin/safeyolo" --instance-dir "$HOME/.safeyolo" start
+"$HOME/.safeyolo/bin/safeyolo" --instance-dir "$HOME/.safeyolo" factory setup docs/factories/backlog.toml --workspace coordinator=/work/relay --workspace owner=/work/forge --workspace reviewer=/work/lens
 ```
 
 Setup shows the selected root, exact snapshot, role identities and workspaces.
@@ -370,7 +370,7 @@ owning host account. Its guest runtime must be prepared for that host.
 Preparation requires a running proxy; the `start` command below starts it.
 Select an operator-authored Factory TOML and the workspaces for its roles.
 Each role keeps its own home and authentication;
-SafeYolo does not copy the host's login or credentials.
+SafeYOLO does not copy the host's login or credentials.
 
 For a first supervised start, each role with a missing checkpoint must use a
 fresh agent identity or fresh room memberships that have never received
@@ -381,9 +381,9 @@ the identity-wide attention feed.
 
 The commands in this guide use the installation at `$HOME/.safeyolo`. If your
 installed instance uses another root, replace that path in both the executable
-and `--root` argument. Keep using the same host account and instance.
+and `--instance-dir` argument. Keep using the same host account and instance.
 
-Run the example from the SafeYolo repository root containing
+Run the example from the SafeYOLO repository root containing
 `docs/factories/backlog.toml`. The example uses that contract and three existing
 owned repository workspaces at `/work/relay`, `/work/forge` and `/work/lens`. Replace
 those paths with your selected directories. Keep the installation outside the
@@ -391,10 +391,10 @@ agents' writable workspaces. The contract selects the role agents, harnesses,
 models, instructions and allowed handoffs.
 
 ```sh
-"$HOME/.safeyolo/bin/safeyolo" --root "$HOME/.safeyolo" factory check docs/factories/backlog.toml
-"$HOME/.safeyolo/bin/safeyolo" --root "$HOME/.safeyolo" factory approve docs/factories/backlog.toml
-"$HOME/.safeyolo/bin/safeyolo" --root "$HOME/.safeyolo" start
-"$HOME/.safeyolo/bin/safeyolo" --root "$HOME/.safeyolo" factory prepare backlog --workspace coordinator=/work/relay --workspace owner=/work/forge --workspace reviewer=/work/lens
+"$HOME/.safeyolo/bin/safeyolo" --instance-dir "$HOME/.safeyolo" factory check docs/factories/backlog.toml
+"$HOME/.safeyolo/bin/safeyolo" --instance-dir "$HOME/.safeyolo" factory approve docs/factories/backlog.toml
+"$HOME/.safeyolo/bin/safeyolo" --instance-dir "$HOME/.safeyolo" start
+"$HOME/.safeyolo/bin/safeyolo" --instance-dir "$HOME/.safeyolo" factory prepare backlog --workspace coordinator=/work/relay --workspace owner=/work/forge --workspace reviewer=/work/lens
 ```
 
 `check` validates the contract and displays each role's exact content identity.
@@ -408,9 +408,9 @@ Establish each role's own login through the entry. For the shipped
 contract, authenticate the coordinator, owner and reviewer:
 
 ```sh
-"$HOME/.safeyolo/bin/safeyolo" --root "$HOME/.safeyolo" factory login backlog coordinator
-"$HOME/.safeyolo/bin/safeyolo" --root "$HOME/.safeyolo" factory login backlog owner
-"$HOME/.safeyolo/bin/safeyolo" --root "$HOME/.safeyolo" factory login backlog reviewer
+"$HOME/.safeyolo/bin/safeyolo" --instance-dir "$HOME/.safeyolo" factory login backlog coordinator
+"$HOME/.safeyolo/bin/safeyolo" --instance-dir "$HOME/.safeyolo" factory login backlog owner
+"$HOME/.safeyolo/bin/safeyolo" --instance-dir "$HOME/.safeyolo" factory login backlog reviewer
 ```
 
 Codex uses its device login and explicit agent-local adoption. Pi opens its
@@ -424,7 +424,7 @@ For the first run, explicitly confirm that the roles with missing checkpoints
 are fresh as described above. On the same host account and instance, run:
 
 ```sh
-"$HOME/.safeyolo/bin/safeyolo" --root "$HOME/.safeyolo" factory run backlog --confirm-fresh-identity
+"$HOME/.safeyolo/bin/safeyolo" --instance-dir "$HOME/.safeyolo" factory run backlog --confirm-fresh-identity
 ```
 
 The confirmation applies only to this launch; it is not stored in the
@@ -455,15 +455,15 @@ approved `operator_input` binding. The message is canonically attributed to the
 local operator and wakes that role only:
 
 ```sh
-"$HOME/.safeyolo/bin/safeyolo" --root "$HOME/.safeyolo" factory send backlog 'Inspect the disposable repository and repair its failing fixture test.'
-"$HOME/.safeyolo/bin/safeyolo" --root "$HOME/.safeyolo" factory history backlog
+"$HOME/.safeyolo/bin/safeyolo" --instance-dir "$HOME/.safeyolo" factory send backlog 'Inspect the disposable repository and repair its failing fixture test.'
+"$HOME/.safeyolo/bin/safeyolo" --instance-dir "$HOME/.safeyolo" factory history backlog
 ```
 
 For an interactive terminal conversation in the same instance, use chat.
 The approved snapshot selects the coordinator without pane discovery:
 
 ```sh
-"$HOME/.safeyolo/bin/safeyolo" --root "$HOME/.safeyolo" coord chat backlog
+"$HOME/.safeyolo/bin/safeyolo" --instance-dir "$HOME/.safeyolo" coord chat backlog
 ```
 
 History returns canonical message IDs, senders and sequences. Use
@@ -474,8 +474,8 @@ independent result, together with the changed artifact and test.
 Stop and restart the same newly created Factory:
 
 ```sh
-"$HOME/.safeyolo/bin/safeyolo" --root "$HOME/.safeyolo" factory stop backlog
-"$HOME/.safeyolo/bin/safeyolo" --root "$HOME/.safeyolo" factory run backlog
+"$HOME/.safeyolo/bin/safeyolo" --instance-dir "$HOME/.safeyolo" factory stop backlog
+"$HOME/.safeyolo/bin/safeyolo" --instance-dir "$HOME/.safeyolo" factory run backlog
 ```
 
 Stop affects the selected role runtimes. It retains the approved contract,
@@ -654,8 +654,8 @@ and retained proof were preserved.
 Use the read-only diagnosis when readiness fails:
 
 ```sh
-"$HOME/.safeyolo/bin/safeyolo" --root "$HOME/.safeyolo" factory doctor backlog
-"$HOME/.safeyolo/bin/safeyolo" --root "$HOME/.safeyolo" agent diagnostics forge
+"$HOME/.safeyolo/bin/safeyolo" --instance-dir "$HOME/.safeyolo" factory doctor backlog
+"$HOME/.safeyolo/bin/safeyolo" --instance-dir "$HOME/.safeyolo" agent diagnostics forge
 ```
 
 Doctor names the failed role or room and reports its actual runtime and
@@ -682,12 +682,12 @@ the operator wants to abandon. Stop each affected agent with `safeyolo agent
 stop NAME` first. Select the exact target URL from the retained assignment:
 
 ```sh
-"$HOME/.safeyolo/bin/safeyolo" --root "$HOME/.safeyolo" factory release backlog --target https://github.com/craigbalding/safeyolo/issues/123
+"$HOME/.safeyolo/bin/safeyolo" --instance-dir "$HOME/.safeyolo" factory release backlog --target https://github.com/craigbalding/safeyolo/issues/123
 ```
 
 The command shows the selected targets and matching record counts for each
 agent, then asks for confirmation. `--yes` confirms that same selection without
-prompting. Repeat `--target` to include related review targets. SafeYolo does
+prompting. Repeat `--target` to include related review targets. SafeYOLO does
 not infer relationships between an issue URL and a pull-request commit URL.
 If the records belong to a previous room, use `--room ORIGINAL_ROOM`; the
 approved factory still selects which agents to inspect.
@@ -726,7 +726,7 @@ new role contracts or establish runtime readiness.
 
 The following short template records the operator's standing selection rules.
 Replace every placeholder with an exact value. The template is Markdown for
-the operator and coordinator; SafeYolo does not parse it as workflow
+the operator and coordinator; SafeYOLO does not parse it as workflow
 configuration.
 
 ```markdown
