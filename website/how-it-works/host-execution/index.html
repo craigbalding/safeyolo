@@ -16,6 +16,49 @@ docs:
 claims:
 - BB-38  # host-operation authority and native execution
 ---
+<h2>Follow one operation</h2>
+<figure class="mx-fig">
+<svg viewBox="0 0 400 560" role="img" aria-label="An agent asks to run an adopted operation on a named target. Your SafeYOLO checks the agent's run, the task you activated and your policy, then signs the request with a key that never enters the sandbox. The target's executor checks that it trusts your instance's key, that the operation is adopted and within its own ceilings and budgets, runs it confined, and records it in its ledger.">
+  <defs><marker id="hea" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a8a85"/></marker></defs>
+  <rect class="box" x="8" y="8" width="384" height="66" rx="12" stroke-dasharray="6 4"/>
+  <text x="24" y="34" class="b" font-size="15">Agent sandbox</text>
+  <text x="24" y="58" font-size="13.5">"run disk-report on build-01", typed arguments</text>
+  <path class="flow" d="M200 76 L200 100" stroke="#8a8a85" marker-end="url(#hea)"/>
+  <rect class="host" x="8" y="104" width="384" height="170" rx="14"/>
+  <text x="24" y="130" class="b" font-size="15">Your SafeYOLO</text>
+  <rect class="gate" x="24" y="142" width="352" height="74" rx="10"/>
+  <text x="40" y="166" class="gate-t" font-size="14">Checks the agent's current run,</text>
+  <text x="40" y="186" class="gate-s" font-size="13">the task you activated, policy, challenges</text>
+  <text x="40" y="204" class="gate-s" font-size="13">and any independent check</text>
+  <rect class="key" x="24" y="224" width="352" height="40" rx="10"/>
+  <text x="40" y="249" class="key-t" font-size="13.5">Signs it. The signing key never enters a sandbox.</text>
+  <path class="flow" d="M200 276 L200 306" stroke="#8a8a85" marker-end="url(#hea)"/>
+  <text x="210" y="296" font-size="12.5" class="muted">signed request over HTTPS</text>
+  <rect class="host" x="8" y="310" width="384" height="242" rx="14"/>
+  <text x="24" y="336" class="b" font-size="15">Target: build-01</text>
+  <text x="180" y="336" font-size="12.5" class="muted">Linux, macOS or Windows</text>
+  <rect class="gate" x="24" y="348" width="352" height="94" rx="10"/>
+  <text x="40" y="372" class="gate-t" font-size="14">safeyolo-host-executor checks</text>
+  <text x="40" y="394" class="gate-s" font-size="13">your instance's key is enrolled here</text>
+  <text x="40" y="412" class="gate-s" font-size="13">the operation is adopted, not made up</text>
+  <text x="40" y="430" class="gate-s" font-size="13">within this target's ceilings and budgets</text>
+  <rect class="box" x="24" y="452" width="170" height="88" rx="10"/>
+  <text x="38" y="476" class="b" font-size="14">Runs confined</text>
+  <text x="38" y="496" font-size="12.5">bubblewrap, Seatbelt</text>
+  <text x="38" y="514" font-size="12.5">or Job Objects</text>
+  <rect class="box" x="206" y="452" width="170" height="88" rx="10"/>
+  <text x="220" y="476" class="b" font-size="14">Records it</text>
+  <text x="220" y="496" font-size="12.5">ledger of what ran,</text>
+  <text x="220" y="514" font-size="12.5">for whom, and the</text>
+  <text x="220" y="532" font-size="12.5">output's digest</text>
+</svg>
+</figure>
+<ol class="mx-steps">
+<li><h3>Discover</h3><p>The agent lists the target's adopted operations and their current revisions. Seeing an operation is not permission to run it.</p></li>
+<li><h3>Propose</h3><p>It picks one operation and typed arguments. The target returns the normalised call, effective budgets, expiry and network disclosure, without reserving anything.</p></li>
+<li><h3>Invoke</h3><p>It invokes that exact proposal. The target rechecks authority and budgets at admission; if anything changed, the agent must propose again.</p></li>
+<li><h3>Read, or cancel</h3><p>The agent reads the job and a bounded slice of its output, or asks to cancel and reads the receipt to see whether it actually stopped.</p></li>
+</ol>
 <h2>A target that knows its limits</h2>
 <p><code>safeyolo-host-executor</code> runs on the target: Linux, macOS or Windows. It needs no full SafeYOLO installation. The target enrols the issuing instance's keys, sets scope ceilings and budgets, and keeps a ledger of what ran.</p>
 <h2>Signed, bound and versioned</h2>
