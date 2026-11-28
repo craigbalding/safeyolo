@@ -34,7 +34,7 @@ claims:
   <text x="24" y="34" class="b" font-size="15">Sandbox: Claude Code, Codex or Pi</text>
   <text x="24" y="56" font-size="13.5">prompts off, guest root, your repo</text>
   <g data-caps="host"><text x="24" y="82" font-size="13.5">holds only a scoped</text><text x="152" y="82" font-size="13.5" font-family="JetBrains Mono, monospace" class="b">sgw_</text><text x="190" y="82" font-size="13.5">token</text></g>
-  <g data-caps="client"><text x="24" y="82" font-size="13.5">holds your login and refresh token</text></g>
+  <g data-caps="client" class="out"><text x="24" y="82" font-size="13.5">holds your login and refresh token</text></g>
   <path class="flow" d="M200 102 L200 132" stroke="#8a8a85" marker-end="url(#caa)"/>
   <rect class="host" x="8" y="136" width="384" height="190" rx="14"/>
   <text x="24" y="162" class="b" font-size="15">Your host</text>
@@ -42,13 +42,13 @@ claims:
   <text x="40" y="200" class="gate-t" font-size="14.5">Checkpoint</text>
   <text x="40" y="222" class="gate-s" font-size="13">network, credential and route checks</text>
   <g data-caps="host"><text x="40" y="240" class="gate-s" font-size="13">then swaps in the real subscription token</text></g>
-  <g data-caps="client"><text x="40" y="240" class="gate-s" font-size="13">the client's own token passes through</text></g>
+  <g data-caps="client" class="out"><text x="40" y="240" class="gate-s" font-size="13">the client's own token passes through</text></g>
   <g data-caps="host">
   <rect class="key" x="24" y="258" width="352" height="56" rx="10"/>
   <text x="40" y="282" class="key-t" font-size="14">Subscription login in the host vault</text>
   <text x="40" y="302" class="key-t" font-size="12.5" font-weight="500">browser login and renewal happen on the host</text>
   </g>
-  <g data-caps="client">
+  <g data-caps="client" class="out">
   <rect class="box" x="24" y="258" width="352" height="56" rx="10"/>
   <text x="40" y="282" class="b" font-size="14">Nothing extra on the host</text>
   <text x="40" y="302" font-size="12.5">the sandbox can read its copied login</text>
@@ -60,7 +60,7 @@ claims:
 </figure>
 <div class="mx-panels">
   <div data-caps="host"><p><b>Host vault</b> (Claude Code and Codex): the provider login never enters the sandbox. The checkpoint renews it on the host; if renewal fails, the request gets a 503 rather than an old token.</p></div>
-  <div data-caps="client"><p><b>In the sandbox</b>: the familiar setup, where the client keeps its own login. Copying it in needs your consent, and the agent can read what was copied.</p></div>
+  <div data-caps="client" class="out"><p><b>In the sandbox</b>: the familiar setup, where the client keeps its own login. Copying it in needs your consent, and the agent can read what was copied.</p></div>
 </div>
 </div>
 <script src="/assets/js/walkthrough.js" defer></script>

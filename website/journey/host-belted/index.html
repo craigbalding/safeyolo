@@ -51,10 +51,8 @@ claims:
 </li>
 <li>
 <h3>Create the confined account</h3>
-<p>On the Mac, as an administrator, create a standard account and enable Remote Login for it. Approve the SSH route on the SafeYOLO host. Then <code>configure-ssh</code> checks the account has no sudo, sets the confined shell launcher as its login shell, requires key login, disables forwarding and prints instructions for the agent.</p>
-<pre><code>sudo sysadminctl -addUser sy-agent -fullName "SafeYolo Agent" -password -
-cd contrib/macos-seatbelt-agent
-sudo ./configure-ssh --host mac.example.net --port 22 --reviewed-consumers</code></pre>
+<p>On the Mac, use your administrator account and follow the complete <a href="https://github.com/craigbalding/safeyolo/blob/master/contrib/macos-seatbelt-agent/README.md#2-set-up-the-mac">Mac setup</a>. It covers the checkout and Command Line Tools, the standard account and Remote Login, compilation and signing, protected installation of the launcher and profile, and the agent's public key. Keep the account password outside the agent.</p>
+<p>Review external consumers before enabling access: a scheduler or IDE can execute files the agent writes. The setup's <code>--reviewed-consumers</code> flag confirms your completed review; it does not perform one. Approve the SSH route on the SafeYOLO host. The final helper checks the account has no sudo, changes its login shell, requires key login, disables forwarding and prints the agent's connection instructions.</p>
 </li>
 <li>
 <h3>Give the agent the connection instructions</h3>
@@ -65,8 +63,8 @@ sudo ./configure-ssh --host mac.example.net --port 22 --reviewed-consumers</code
 <p>The account has no IP network. Either fetch dependencies in the sandbox and copy them across, or bridge one loopback port to the agent's own proxy socket, so the Mac shell's traffic goes through the same checkpoint.</p>
 </li>
 <li>
-<h3>Check what else runs there</h3>
-<p>A scheduler or IDE that already runs as you could execute files the agent writes. <code>configure-ssh --check</code> reports the account's scheduled jobs; review your own tools too.</p>
+<h3>Understand what the check covers</h3>
+<p><code>configure-ssh --check</code> reports the account's scheduled jobs. It cannot review your other host tools for you; those belong in the external-consumer review before access is enabled.</p>
 </li>
 </ol>
 

@@ -67,9 +67,7 @@ claims:
 <ol class="mx-steps">
 <li>
 <h3>Install and launch</h3>
-<p>On Ubuntu 24.04, from your project folder, the installer prepares the host and starts Claude Code in a sandbox for that folder. macOS and other setups are in the <a href="https://github.com/craigbalding/safeyolo/blob/master/docs/installation.md">installation guide</a>.</p>
-<pre><code>curl -fLO https://github.com/craigbalding/safeyolo/releases/latest/download/install-safeyolo.sh
-bash install-safeyolo.sh --launch</code></pre>
+<p>Follow the <a href="https://github.com/craigbalding/safeyolo/blob/master/README.md#quick-start">complete quick start</a> from your own project folder on Ubuntu 24.04 AMD64, using an ordinary sudo-enabled account and the listed tools and login. It explains host preparation, consent to sharing and optional login copying, and your first task. The sandbox can read credentials you choose to copy. macOS and other setups are in the <a href="https://github.com/craigbalding/safeyolo/blob/master/docs/installation.md">installation guide</a>.</p>
 </li>
 <li>
 <h3>Let it work</h3>
@@ -77,16 +75,11 @@ bash install-safeyolo.sh --launch</code></pre>
 </li>
 <li>
 <h3>Answer your first 428</h3>
-<p>The default policy asks before a credential the checkpoint doesn't recognise goes to a destination. The request stops with <code>428</code> and waits for you; nothing is sent.</p>
-<pre><code>safeyolo approvals list
-safeyolo approvals show APPROVAL_ID</code></pre>
+<p>The default policy asks before a credential the checkpoint doesn't recognise goes to a destination. That request stops with <code>428</code>; its credential is not sent upstream. On the SafeYOLO host, follow the <a href="https://github.com/craigbalding/safeyolo/blob/master/docs/operator-guide.md#inspect-a-pending-approval">approval workflow</a> to inspect the exact request, its effects and offered scope, then approve, reject or defer it. After approval, retry the stopped request; approval does not resume it automatically.</p>
 </li>
 <li>
 <h3>Tighten once, not per request</h3>
-<p>When you are ready, change the default from allow to approval or deny, and allow the hosts the work needs. The agent can ask its own Agent API why something was blocked.</p>
-<pre><code>[hosts]
-"*" = { egress = "prompt", unknown_creds = "prompt", rate = 600 }
-"*.github.com" = { egress = "allow" }</code></pre>
+<p>When you are ready, change the default from allow to approval or deny, and allow the hosts the work needs. Follow <a href="https://github.com/craigbalding/safeyolo/blob/master/docs/installation.md#check-show-and-apply">check, show and apply</a>: copy your selected instance's current policy, merge the changes into that candidate, validate it, apply it and read back the active policy. Preserve its agent identities and existing grants. Saving a file alone does not activate it. The agent can ask its own Agent API why something was blocked.</p>
 </li>
 </ol>
 

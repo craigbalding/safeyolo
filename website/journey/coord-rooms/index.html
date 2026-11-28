@@ -52,12 +52,12 @@ claims:
   <button type="button" data-cap="room" aria-pressed="false">notify room</button>
   <button type="button" data-cap="none" aria-pressed="false">notify none</button>
 </div>
-<table class="mx-req" data-yes="Interrupted" data-no="Not interrupted">
-<tr data-ok="bob room"><td>bob</td><td></td><td>Can read it</td></tr>
-<tr data-ok="room"><td>carol</td><td></td><td>Can read it</td></tr>
-<tr data-ok="room"><td>dave</td><td></td><td>Can read it</td></tr>
+<table class="mx-req" data-yes="Attention" data-no="No attention">
+<tr data-ok="bob room"><td>bob</td><td class="ok">Attention</td><td>Can read it</td></tr>
+<tr data-ok="room"><td>carol</td><td class="no">No attention</td><td>Can read it</td></tr>
+<tr data-ok="room"><td>dave</td><td class="no">No attention</td><td>Can read it</td></tr>
 </table>
-<p class="mx-note">Every member can read every message in the room. Notifying only decides who stops what they are doing.</p>
+<p class="mx-note">Every member can read every message in the room. Notification requests attention from the selected members. A running client or supervisor must consume it; notification cannot interrupt a busy coding session. A ready receipt confirms recorded attention, not that anyone has read or acted on the message.</p>
 </div>
 <script src="/assets/js/walkthrough.js" defer></script>
 
@@ -88,6 +88,6 @@ claims:
 </ol>
 
 <div class="guarantees">
-<div><h3>What you get</h3><ul><li>Clear ownership, so agents don't duplicate work</li><li>Interruptions only for the agents that need them</li><li>Review tied to the exact output</li><li>Your attention only for blockers and decisions</li></ul></div>
+<div><h3>What you get</h3><ul><li>Clear ownership, so agents don't duplicate work</li><li>Targeted attention for the agents that need it</li><li>Review tied to the exact output</li><li>Your attention only for blockers and decisions</li></ul></div>
 <div class="no"><h3>Worth knowing</h3><ul><li>A claim records ownership; it doesn't lock files</li><li>Notifying doesn't make a message private</li></ul></div>
 </div>
