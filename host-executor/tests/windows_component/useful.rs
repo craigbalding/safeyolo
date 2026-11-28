@@ -342,9 +342,7 @@ fn storage_checks(fixture: &mut Fixture, full_root: &Path) {
     fs::write(config_path(&root), original).unwrap();
     assert_eq!(job_output(fixture, &job.job_id), stream);
     inspect(fixture, "read-result", b"partial\n", true);
-    println!(
-        "Windows bounded-volume disk-full, retained inspection and expiry checks passed"
-    );
+    println!("Windows bounded-volume disk-full, retained inspection and expiry checks passed");
 }
 
 pub(super) fn probe(args: &[String]) {
