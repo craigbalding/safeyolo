@@ -10,7 +10,12 @@
 #include <sys/mman.h>
 #include <sys/wait.h>
 #include <sys/stat.h>
+#include <sys/resource.h>
 #include <unistd.h>
+#ifdef __linux__
+#include <sched.h>
+#include <sys/syscall.h>
+#endif
 #ifdef __APPLE__
 #include <spawn.h>
 extern char **environ;
@@ -322,6 +327,65 @@ int main(int argc, char **argv) {
     setbuf(stdout, NULL);
     if (!strncmp(argv[1],"handoff",7)) return handoff_probe(argv[1],argv[2],atoi(argv[4]));
 #ifdef __linux__
+    if (!strncmp(argv[1], "linux-tree-", 11)) {
+        char marker[PATH_MAX], result[PATH_MAX], finish[PATH_MAX];
+        if (snprintf(marker,sizeof(marker),"%s/%s-pid",argv[2],argv[1]) >= (int)sizeof(marker)
+            || snprintf(result,sizeof(result),"%s/%s-result",argv[2],argv[1]) >= (int)sizeof(result)
+            || snprintf(finish,sizeof(finish),"%s/finish",argv[2]) >= (int)sizeof(finish)) return 150;
+        /* The broader PID view must not grant host-process control or IPC. */
+        if (kill(atoi(argv[3]),0)!=-1 || errno!=EPERM) return 151;
+        struct rlimit limit;
+        if (prlimit(atoi(argv[3]),RLIMIT_NOFILE,NULL,&limit)!=-1 || errno!=EPERM) return 152;
+        if (socket(AF_UNIX,SOCK_STREAM,0)!=-1 || errno!=EPERM) return 153;
+        union sigval value = { .sival_int=0 };
+        if (sigqueue(atoi(argv[3]),0,value)!=-1 || errno!=EPERM) return 164;
+        cpu_set_t affinity;
+        if (sched_getaffinity(atoi(argv[3]),sizeof(affinity),&affinity)) return 165;
+        if (sched_setaffinity(atoi(argv[3]),sizeof(affinity),&affinity)!=-1 || errno!=EPERM) return 166;
+        int priority=getpriority(PRIO_PROCESS,atoi(argv[3]));
+        if (setpriority(PRIO_PROCESS,atoi(argv[3]),priority)!=-1 || errno!=EPERM) return 167;
+        if (prlimit(0,RLIMIT_NOFILE,NULL,&limit)) return 168;
+        pid_t child=fork();
+        if (child<0) return 154;
+        if (!child) {
+            if (setsid()<0) _exit(155);
+            alarm(12); /* Bound this owned probe even if an assertion fails. */
+            FILE *file=fopen(result,"w");
+            if (!file || fputs("retained child result\n",file)<0 || fclose(file)) _exit(156);
+            file=fopen(marker,"w");
+            if (!file || fprintf(file,"%d\n",getpid())<0 || fclose(file)) _exit(157);
+            if (strstr(argv[1],"closed")) { close(STDOUT_FILENO); close(STDERR_FILENO); }
+            while (access(finish,F_OK)) usleep(10000);
+            file=fopen(result,"a");
+            if (!file || fputs("finished after launcher\n",file)<0 || fclose(file)) _exit(158);
+            _exit(0);
+        }
+        for (int i=0; i<200; ++i) {
+            if (!access(marker,F_OK)) { puts("launcher exited; background child retains selected result"); return 0; }
+            usleep(10000);
+        }
+        return 159;
+    }
+    if (!strcmp(argv[1], "linux-file-full")) {
+        char path[PATH_MAX], data[4096];
+        if (snprintf(path,sizeof(path),"%s/partial",argv[2]) >= (int)sizeof(path)) return 160;
+        memset(data,'Z',sizeof(data));
+        FILE *file=fopen(path,"w");
+        if (!file || setvbuf(file,NULL,_IONBF,0)) return 161;
+        size_t total=0;
+        while (total<64*1024*1024) {
+            size_t written=fwrite(data,1,sizeof(data),file);
+            total+=written;
+            if (written<sizeof(data)) {
+                int failure=errno;
+                fclose(file);
+                printf("host_file_failure_errno=%d partial_bytes=%zu\n",failure,total);
+                return failure==ENOSPC && total>0 ? 28 : 162;
+            }
+        }
+        fclose(file);
+        return 163; /* Refuse an accidentally unbounded fixture. */
+    }
     if (!strncmp(argv[1],"tcp-",4)) return tcp_probe(argv[1],argv[2],atoi(argv[3]),atoi(argv[4]));
 #endif
 #ifdef __APPLE__

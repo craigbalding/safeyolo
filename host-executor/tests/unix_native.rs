@@ -4,6 +4,9 @@
 //! itself needs neither a compiler nor Python.
 use base64::{Engine, engine::general_purpose::STANDARD};
 mod common;
+#[cfg(target_os = "linux")]
+#[path = "unix_native/linux_lifecycle.rs"]
+mod linux_lifecycle;
 use ring::{
     rand::{SecureRandom, SystemRandom},
     signature::{Ed25519KeyPair, KeyPair},

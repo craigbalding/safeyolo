@@ -62,6 +62,20 @@ pub(crate) fn network_enforcement(operation: &Operation) -> Vec<String> {
     ]
 }
 
+pub(crate) fn process_enforcement(operation: &Operation) -> Vec<String> {
+    if !operation
+        .execution
+        .broader
+        .contains(&BroaderBound::ProcessVisibility)
+    {
+        return Vec::new();
+    }
+    vec![
+        "EXPLICIT BROADER PROCESS VISIBILITY: the workload shares the host PID namespace; host /proc is not mounted implicitly. Signalling processes and inspecting/changing another process's limits, memory or descriptors are denied. Descendants remain in the private memory/pids cgroup after their launcher exits.".into(),
+        "The job remains running and holds its concurrency reservation until the cgroup is empty, cancellation or its admitted deadline. The exit code describes the launcher, not every descendant. Executor interruption can lose stream bytes and exit status; restart terminates the old cgroup and reports an uncertain outcome after observing quiescence. Selected host files are not deleted.".into(),
+    ]
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct LinuxRuntime {
@@ -291,12 +305,14 @@ impl LinuxRuntime {
         let tcp = TcpAccess::selected(operation);
         require(
             service
-                || execution
-                    .broader
-                    .iter()
-                    .all(|b| *b == BroaderBound::NetworkIpc),
+                || execution.broader.iter().all(|b| {
+                    matches!(
+                        b,
+                        BroaderBound::NetworkIpc | BroaderBound::ProcessVisibility
+                    )
+                }),
             RefusalCode::Unavailable,
-            "this Linux profile supports selected filesystem/process bounds and explicit broader TCP network authority; other broader profiles are unavailable",
+            "this Linux profile supports selected filesystem/process bounds, broader process_visibility for descendants that outlive their launcher, and explicit broader TCP network authority; other broader profiles are unavailable",
         )?;
         require(
             !tcp.enabled() || execution.broader.contains(&BroaderBound::NetworkIpc),
@@ -530,8 +546,13 @@ impl LinuxRuntime {
         )?;
         let service = crate::unix_services::validate(operation)?;
         let endpoint = crate::endpoints::validate(operation)?;
+        let host_processes = service
+            || operation
+                .execution
+                .broader
+                .contains(&BroaderBound::ProcessVisibility);
         let tcp = TcpAccess::selected(operation);
-        let seccomp = socket_filter(service, tcp, endpoint, listener.is_some())?;
+        let seccomp = socket_filter(service, tcp, endpoint, listener.is_some(), host_processes)?;
         let command = operation.command(&receipt.prepared.invocation.arguments)?;
         let mut native = ProcessCommand::new(format!("/proc/self/fd/{}", helper.as_raw_fd()));
         native
@@ -554,7 +575,7 @@ impl LinuxRuntime {
         if !tcp.enabled() && !endpoint {
             native.arg("--unshare-net");
         }
-        if !service {
+        if !host_processes {
             native.arg("--unshare-pid");
         }
         native.args([
@@ -732,6 +753,11 @@ impl LinuxRuntime {
         let mut reason = "exited";
         let mut output_open = true;
         loop {
+            // Once both streams close, continue observing a live background
+            // tree without spinning on the disconnected channel.
+            if !output_open {
+                std::thread::sleep(Duration::from_millis(10));
+            }
             match rx.recv_timeout(Duration::from_millis(10)) {
                 Ok(Ok(bytes)) => {
                     let take = ledger.lock().map_err(unavailable)?.append_output(
@@ -770,12 +796,12 @@ impl LinuxRuntime {
                     .try_wait()
                     .map_err(unavailable)?;
             }
-            if status.is_some() {
+            if status.is_some() && (!host_processes || empty(&group.path)?) {
                 break;
             }
         }
-        // Always kill the entire cgroup, including children that outlive the
-        // foreground command. Quiescence is checked independently of exit status.
+        // A shared-PID job can outlive its launcher, but never its admitted
+        // deadline/cancellation. Quiescence, not launcher exit, releases it.
         fs::write(group.path.join("cgroup.kill"), b"1").map_err(unavailable)?;
         let stop = Instant::now() + Duration::from_secs(5);
         while !empty(&group.path)? && Instant::now() < stop {
@@ -851,6 +877,14 @@ impl LinuxRuntime {
                 .dependencies
                 .extend(crate::endpoints::handoff_disclosure(operation));
         }
+        if host_processes && !service {
+            result.enforcement[1] = if tcp.enabled() {
+                "separate user/IPC/UTS namespaces; shared host PID and network namespaces; TCP directions are enforced; other sockets, host process control and nested namespaces are denied".into()
+            } else {
+                "separate user/network/IPC/UTS namespaces; shared host PID namespace; socket creation, host process control and nested namespaces are denied".into()
+            };
+        }
+        result.dependencies.extend(process_enforcement(operation));
         if quiescent {
             fs::remove_dir(&group.path).map_err(unavailable)?;
         }
@@ -1009,6 +1043,7 @@ fn socket_filter(
     tcp: TcpAccess,
     endpoint: bool,
     handoff: bool,
+    host_processes: bool,
 ) -> Result<File, Refusal> {
     #[cfg(target_arch = "x86_64")]
     const ARCH: u32 = 0xc000003e;
@@ -1130,27 +1165,54 @@ fn socket_filter(
             }
         }
     }
-    if service {
+    if host_processes {
         for syscall in [
             libc::SYS_kill,
             libc::SYS_tkill,
             libc::SYS_tgkill,
             libc::SYS_pidfd_send_signal,
+            libc::SYS_rt_sigqueueinfo,
+            libc::SYS_rt_tgsigqueueinfo,
+            libc::SYS_process_madvise,
+            libc::SYS_process_mrelease,
+            libc::SYS_migrate_pages,
+            libc::SYS_move_pages,
+            libc::SYS_kcmp,
         ] {
             filter.extend([
                 jump(syscall as u32, 0, 1),
                 stmt(0x06, 0x00050000 | libc::EPERM as u32),
             ]);
         }
-        // libc can query/change its own limits using pid=0. Other process
-        // limits cannot be inspected or modified through the shared PID view.
-        filter.extend([
-            jump(libc::SYS_prlimit64 as u32, 0, 4),
-            stmt(0x20, 16),
-            jump(0, 1, 0),
-            stmt(0x06, 0x00050000 | libc::EPERM as u32),
-            stmt(0x20, 0),
-        ]);
+        // Allow these operations only with the kernel's self selector. PID
+        // visibility must not confer control of an unrelated host process.
+        for (syscall, argument) in [
+            (libc::SYS_prlimit64, 16),
+            (libc::SYS_sched_setparam, 16),
+            (libc::SYS_sched_setscheduler, 16),
+            (libc::SYS_sched_setattr, 16),
+            (libc::SYS_sched_setaffinity, 16),
+            (libc::SYS_get_robust_list, 16),
+            (libc::SYS_setpriority, 24),
+            (libc::SYS_ioprio_set, 24),
+        ] {
+            filter.extend([
+                jump(syscall as u32, 0, 4),
+                stmt(0x20, argument),
+                jump(0, 1, 0),
+                stmt(0x06, 0x00050000 | libc::EPERM as u32),
+                stmt(0x20, 0),
+            ]);
+        }
+        for syscall in [libc::SYS_setpriority, libc::SYS_ioprio_set] {
+            filter.extend([
+                jump(syscall as u32, 0, 4),
+                stmt(0x20, 16),
+                jump(0, 1, 0), // PRIO_PROCESS / IOPRIO_WHO_PROCESS
+                stmt(0x06, 0x00050000 | libc::EPERM as u32),
+                stmt(0x20, 0),
+            ]);
+        }
     }
     // Block socket creation (including io_uring), privilege/namespace changes,
     // cross-process inspection and huge-page allocations outside memory.max.
@@ -1218,7 +1280,7 @@ mod tests {
     #[test]
     #[ignore = "requires native Linux kernel seccomp; run with the installed contract fixtures"]
     fn service_filter_allows_unix_ipc_and_denies_host_process_control() {
-        let mut file = socket_filter(true, TcpAccess::default(), false, false).unwrap();
+        let mut file = socket_filter(true, TcpAccess::default(), false, false, true).unwrap();
         let mut bytes = Vec::new();
         file.read_to_end(&mut bytes).unwrap();
         let parent = unsafe { libc::getpid() };

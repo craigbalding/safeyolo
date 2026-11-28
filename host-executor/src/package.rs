@@ -130,6 +130,8 @@ pub enum BroaderBound {
     Registry,
     NetworkIpc,
     DelegatedServices,
+    /// Linux: shared host PID namespace, including background descendants
+    /// tracked by the private cgroup after their launcher exits.
     ProcessVisibility,
 }
 

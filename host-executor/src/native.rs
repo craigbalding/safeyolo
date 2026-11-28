@@ -41,6 +41,8 @@ impl NativeRuntime {
                 Vec::new()
             }
         };
+        #[cfg(target_os = "linux")]
+        facts.extend(crate::linux::process_enforcement(operation));
         facts.extend(crate::endpoints::handoff_disclosure(operation));
         facts
     }
