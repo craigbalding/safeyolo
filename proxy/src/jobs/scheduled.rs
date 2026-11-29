@@ -485,7 +485,7 @@ async fn deliver(
             delivery["state"] = json!("attempting");
             delivery["attempted_at"] = json!(now());
             run["deliveries"].as_array_mut().unwrap().push(delivery);
-            finish(root, &run)?;
+            finish(root, run)?;
             let effect: Result<Value, Error> = if let Some(file) = &destination.file {
                 let file = directory.join(file);
                 write_output(&file, output).map(|()| json!({"path":file,"bytes":output.len()}))
@@ -529,7 +529,7 @@ async fn deliver(
             }
         }
         run["deliveries"].as_array_mut().unwrap().push(delivery);
-        finish(root, &run)?;
+        finish(root, run)?;
     }
     Ok(())
 }
