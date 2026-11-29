@@ -989,14 +989,14 @@ helper cleanup does not establish a service's final state.
 Cancellation or a deadline can terminate a pending service client after its
 manager has already started downstream work. Executor recovery reconciles the
 helper job; it does not replay the service action or undo that downstream work.
-Grant expiry removes further start authority without stopping an existing
-service. Inspect the selected service through its authorised status operation,
-then use a separately authorised stop when required. Manager status and a live
-PID do not establish socket binding, application readiness or audience reach.
-The native forwarding fixture independently checks the selected socket and
-request/response, including after helper cancellation, Linux's pending-start
-deadline, executor restart and start-grant expiry. macOS kickstart completes
-before those observations; it makes no pending-client deadline claim.
+Expiry removes the expired grant's start authority without stopping an existing
+service. Other applicable grants retain their own authority. Inspect the selected
+service through its authorised status operation, then use a separately authorised
+stop when required. Manager status and a live PID do not establish socket binding,
+application readiness or audience reach.
+A completed macOS kickstart has no pending client deadline. A later cancellation
+request is refused; the downstream service still needs its own inspection and
+cleanup.
 
 The Windows adapter requires explicit `filesystem`, `registry`, `network_ipc`
 and `delegated_services` exceptions. Job Objects bound aggregate process memory,

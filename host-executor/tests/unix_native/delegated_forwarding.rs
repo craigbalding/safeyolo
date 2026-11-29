@@ -46,15 +46,16 @@ fn prepare(f: &mut Fixture, work: &Path, port: u16) {
         port,
     }];
     backend.execution.resources.timeout_seconds = 30;
+    backend.execution.broader.insert(BroaderBound::NetworkIpc);
     if cfg!(target_os = "macos") {
         backend.execution.resources.processes = 2;
-        backend
-            .execution
-            .broader
-            .remove(&BroaderBound::ExecutorRestart);
+        backend.execution.broader.insert(BroaderBound::Processes);
     }
     let mut operations = f.target.package.operations.clone();
     operations.insert("backend".into(), backend);
+    operations.retain(|id, _| {
+        ["backend", "service-start", "service-stop", "service-status"].contains(&id.as_str())
+    });
     for (id, effect, persistent) in [
         ("service-start", "forwarding", true),
         ("backend", "listen_backend", false),
@@ -73,8 +74,15 @@ fn prepare(f: &mut Fixture, work: &Path, port: u16) {
             "prerequisites":[],"limitations":["This finite fixture has no application authentication or TLS. Only local loopback reach is observed; external audience reach remains unknown."],"evidence":["fixture"]
         })).unwrap());
     }
-    for id in ["service-status", "service-stop", "service-restart"] {
-        operations.get_mut(id).unwrap().resources = ["backend:a".into()].into();
+    for id in ["service-status", "service-stop"] {
+        let op = operations.get_mut(id).unwrap();
+        op.resources = ["backend:a".into()].into();
+        op.semantics = Some(serde_json::from_value(json!({
+            "resources":{"backend":{"target":{"kind":"target"},"id":{"kind":"resource","aliases":{}}}},
+            "effects":[],"prerequisites":[],
+            "limitations":["The literal status or stop client does not start forwarding. Manager acknowledgement does not establish application readiness or external reach."],
+            "evidence":["fixture"]
+        })).unwrap());
     }
     // Linux's prepared Type=notify unit deliberately withholds READY. The
     // downstream socket can be observed while systemctl is still waiting.
@@ -258,13 +266,29 @@ fn installed_delegated_lifecycle_and_retained_forwarding() {
         }
         match event {
             "cancel" => {
+                let Response::Job { receipt } = f.call_with_grant(
+                    "forwarder",
+                    Action::Job {
+                        job_id: started.job_id.clone(),
+                    },
+                ) else {
+                    panic!("service helper read");
+                };
                 let response = f.call_with_grant(
                     "forwarder",
                     Action::Cancel {
                         job_id: started.job_id.clone(),
+                        expected_revision: receipt.revision,
                     },
                 );
-                assert!(matches!(response, Response::Job { .. }), "{response:?}");
+                if cfg!(target_os = "macos") {
+                    assert!(
+                        matches!(&response, Response::Refused { refusal } if refusal.code == RefusalCode::Conflict),
+                        "a completed helper cannot be cancelled: {response:?}"
+                    );
+                } else {
+                    assert!(matches!(response, Response::Job { .. }), "{response:?}");
+                }
             }
             "restart" => f.restart(),
             _ => {}
@@ -272,11 +296,16 @@ fn installed_delegated_lifecycle_and_retained_forwarding() {
         let result = f.terminal_with_grant("forwarder", &started.job_id, Duration::from_secs(10));
         if event == "restart" {
             let prior = f.terminal(&backend.job_id);
-            assert!(
-                prior.native.as_ref().unwrap().processes_stopped,
-                "{prior:?}"
-            );
+            assert_eq!(prior.state, JobState::Uncertain);
+            if let Some(native) = &prior.native {
+                assert!(native.processes_stopped, "{prior:?}");
+            }
             assert!(TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port)).is_err());
+            eprintln!(
+                "backend recovery: state={:?}, native_observation={}, old socket absent",
+                prior.state,
+                prior.native.is_some()
+            );
             // Recovery stopped the owned backend. Start a new explicit backend
             // under standing authority; never redispatch the service helper.
             fs::remove_file(work.join("backend-address")).unwrap();
@@ -399,8 +428,10 @@ fn installed_delegated_lifecycle_and_retained_forwarding() {
         assert_eq!(f.terminal(&stopped.job_id).state, JobState::Completed);
         assert_eq!(observe_service(false), None);
         assert!(TcpStream::connect_timeout(&frontend, Duration::from_millis(200)).is_err());
+        let current = f.job(&backend.job_id);
         let response = f.call(Action::Cancel {
             job_id: backend.job_id.clone(),
+            expected_revision: current.revision,
         });
         assert!(matches!(response, Response::Job { .. }), "{response:?}");
         f.terminal(&backend.job_id);

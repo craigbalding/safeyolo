@@ -258,6 +258,8 @@ static int relay_fixture(const char *mode, const char *directory, int port) {
     }
     if (port<=0 || port>65535) return 192;
     int listener=socket(AF_INET,SOCK_STREAM,0);
+    int reuse=1;
+    if (listener<0 || setsockopt(listener,SOL_SOCKET,SO_REUSEADDR,&reuse,sizeof(reuse))) return 193;
     struct sockaddr_in address={.sin_family=AF_INET,.sin_addr.s_addr=htonl(INADDR_LOOPBACK),
         .sin_port=htons((unsigned short)(forwarding ? 0 : port))};
     if (listener<0 || bind(listener,(struct sockaddr *)&address,sizeof(address)) || listen(listener,8)) return 193;
