@@ -4168,6 +4168,11 @@ fn installed_unix_listener_handoff_revalidates_and_retains_socket() {
         if ["fallback", "missing-fallback"].contains(&mode) {
             candidates.push(candidate(v4, 0));
         }
+        #[cfg(target_os = "macos")]
+        if mode == "descendant" {
+            e.resources.processes = 8;
+            e.broader.insert(BroaderBound::Processes);
+        }
         e.network.listener_handoff = Some(EndpointSelection { candidates });
         if mode == "timeout" {
             // Leave launch/rounding margin, but expire before the probe's

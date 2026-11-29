@@ -71,6 +71,7 @@ fn installed_macos_descendants_keep_ownership_through_session_changes_and_restar
         }
         ops.insert(name, op);
     }
+    ops.insert("limit".into(), writer(&f, "mac-tree-limit", &work));
     let mut escape = writer(&f, "mac-group-escapes", &work);
     escape.execution.argv = [
         "mac-group-escapes".into(),
@@ -82,6 +83,34 @@ fn installed_macos_descendants_keep_ownership_through_session_changes_and_restar
     .collect();
     ops.insert("escape".into(), escape);
     install(&mut f, ops);
+    let config_path = f.root.join("target.json");
+    let saved = fs::read(&config_path).unwrap();
+    let mut missing: Configuration = serde_json::from_slice(&saved).unwrap();
+    missing
+        .target
+        .package
+        .operations
+        .get_mut("mac-tree-exit")
+        .unwrap()
+        .execution
+        .broader
+        .remove(&BroaderBound::Processes);
+    missing.target = common::target(
+        missing.target.target_id.clone(),
+        missing.target.package.operations.clone(),
+        &f.key,
+    );
+    fs::write(&config_path, serde_json::to_vec(&missing).unwrap()).unwrap();
+    let refused = Command::new(executor())
+        .args(["check", "--config"])
+        .arg(&config_path)
+        .arg("--state")
+        .arg(f.root.join("state"))
+        .output()
+        .unwrap();
+    assert!(!refused.status.success());
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("broader processes authority"));
+    fs::write(config_path, saved).unwrap();
     f.check_file_results();
     let check = Command::new(executor())
         .args(["check", "--config"])
@@ -189,6 +218,19 @@ fn installed_macos_descendants_keep_ownership_through_session_changes_and_restar
         ));
         assert_eq!(f.job(&job.job_id).revision, before.revision);
     }
+    let (limited, _) = f.invoke("limit");
+    let stopped = f.terminal(&limited.job_id);
+    assert_eq!(stopped.state, JobState::Failed, "{stopped:?}");
+    assert_eq!(
+        stopped.native.as_ref().unwrap().termination_reason,
+        "observed_process_limit"
+    );
+    assert!(stopped.native.as_ref().unwrap().processes_stopped);
+    f.assert_file_result(
+        &limited.job_id,
+        &work.join("mac-tree-limit-result"),
+        b"retained child result\n",
+    );
     let (job, _) = f.invoke("escape");
     let result = f.terminal(&job.job_id);
     assert_eq!(result.state, JobState::Completed, "{result:?}");

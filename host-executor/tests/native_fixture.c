@@ -200,14 +200,12 @@ static int mac_network_probe(const char *mode, const char *directory, int local_
 
 /* Prepared by the developer test, never by target discovery/qualification. */
 static int handoff_probe(const char *mode, const char *directory, int forbidden_port) {
-#ifdef __linux__
     if (strstr(mode,"child")) {
         pid_t child=fork();
         if (child<0) return 119;
         if (child) { alarm(4); for (;;) pause(); }
         if (setsid()<0) return 120;
     }
-#endif
     struct sockaddr_storage address;
     socklen_t size=sizeof(address);
     if (getsockname(3,(struct sockaddr *)&address,&size)) { perror("inherited listener"); return 110; }
@@ -347,6 +345,13 @@ int main(int argc, char **argv) {
             file=fopen(marker,"w");
             if (!file || fprintf(file,"%d %d\n",launcher,getpid())<0 || fclose(file)) _exit(176);
             if (strstr(argv[1],"closed")) { close(STDOUT_FILENO); close(STDERR_FILENO); }
+            if (strstr(argv[1],"limit")) {
+                for(int i=0;i<16;i++) {
+                    pid_t extra=fork();
+                    if(extra<0) _exit(179);
+                    if(!extra) { alarm(6); for(;;) pause(); }
+                }
+            }
             while (access(finish,F_OK)) usleep(10000);
             file=fopen(result,"a");
             if (!file || fputs("finished after launcher\n",file)<0 || fclose(file)) _exit(177);
