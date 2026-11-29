@@ -541,6 +541,17 @@ scope = "Real Linux executor with owned bubblewrap, delegated cgroup and bounded
 adapter = "Signed job/file routes and host observations cover background descendants, cancellation, deadline, restart and host-filesystem exhaustion; ignored unless explicitly selected; no macOS or Windows acceptance"
 
 [[witnesses]]
+paths = ["host-executor/tests/unix_native/macos_lifecycle.rs"]
+controls = ["BB-38"]
+kind = "cargo"
+manifest = "host-executor/Cargo.toml"
+target = "unix_native"
+module = "macos_lifecycle"
+owner = "host-executor/tests/unix_native.rs"
+scope = "Real macOS executor with owned launchd, Seatbelt and bounded HFS filesystem fixtures"
+adapter = "Signed job/file routes and host observations cover daemonised descendants, cancellation, deadline, restart and host-filesystem exhaustion; ignored unless explicitly selected; no Linux, Windows or whole-issue acceptance"
+
+[[witnesses]]
 paths = ["proxy/tests/host_execution.rs"]
 controls = ["BB-38"]
 kind = "cargo"

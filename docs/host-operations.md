@@ -33,19 +33,22 @@ all-address class at each permitted port. The existing issuer and target scopes
 bind that operation; covered invocations need no recurring human decision.
 For a macOS operation with more than one process, select explicit broader
 `processes` authority as well as `memory` and `executor_restart`. The adapter
-polls memory and process count in the original group. Fork/exec and ordinary
-`posix_spawn` children can execute in selected read/write paths and inherit
-Seatbelt. Single-process grants retain fork denial. Children can change groups
-or sessions and outlive cancellation or the deadline. Only background children
-in the original group keep the job running until group quiescence. Cancellation
-and timeout stop that group. Every multi-process result remains `Uncertain`
-with `processes_stopped=false`; its concurrency reservation and executable
-snapshot remain retained, even after restart. Group quiescence and output
-end-of-file cannot prove tree cleanup. Output capture ends with the original
-group; an open writer is reported as truncated. Complete tree cancellation and
-automatic reservation release are unsupported in this backend. Choose an
-enforced-tree backend when required. Restart never signals recovered PIDs or
-groups. Resolving an adopted
+uses launchd and macOS 14.4 or later to retain descendants in a per-job kernel
+coalition. Fork/exec and ordinary `posix_spawn` children can execute in selected
+read/write paths and inherit Seatbelt. Group/session changes and intermediate
+parent exit do not escape that ownership. Single-process grants retain fork
+denial. Process count and memory are polled rather than hard-capped.
+
+Authorised background work keeps the job running after launcher exit or output
+end-of-file. Inspect and cancel it through the existing job routes. Cancellation,
+deadline and observed resource excess stop the coalition with generation-bound
+signals. Concurrency and the executable snapshot are released after native
+coalition accounting confirms quiescence. Selected result files and retained
+output survive those stops. Restart cleans up the recorded coalition without
+redispatching the command; its prior exit and effects remain `Uncertain`.
+A controller crash can still leave work running beyond its deadline until
+recovery. A failed cleanup observation retains the reservation and snapshot.
+Single-process recovery does not signal recorded PIDs or groups. Resolving an adopted
 read/write path permits metadata reads of its ancestors, with no sibling file
 contents or ancestor directory listing. File results remain at the selected
 host paths; the Output route returns stdout/stderr.
