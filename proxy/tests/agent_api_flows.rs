@@ -597,7 +597,8 @@ fn add_query_record(
                 request_body: Some(BodyInput::complete(b"syntheticneedle request")),
                 response_body: Some(BodyInput::complete(b"syntheticneedle response")),
             },
-            ts,
+            // Gzip's capture clock is independent of the flow timestamp under test.
+            1000,
         )
         .unwrap();
     assert!(!result.request_fts_failed && !result.response_fts_failed);
@@ -694,6 +695,20 @@ async fn query_validation_is_structured_without_echoing_sensitive_values() {
         ),
         (json!({"offset":1.5}), "invalid_integer", "offset", "number"),
         (json!({"limit":true}), "invalid_integer", "limit", "boolean"),
+        (json!({"limit":0}), "out_of_range", "limit", "integer"),
+        (json!({"offset":-1}), "out_of_range", "offset", "integer"),
+        (
+            json!({"from_ts":"-9223372036854775809"}),
+            "out_of_range",
+            "from_ts",
+            "string",
+        ),
+        (
+            json!({"to_ts":"9223372036854775808"}),
+            "out_of_range",
+            "to_ts",
+            "string",
+        ),
         (
             json!({"status_class":"9xx"}),
             "invalid_enum",
@@ -810,6 +825,51 @@ async fn effective_query_matches_normalization_and_inclusive_millisecond_boundar
     );
     assert_eq!(defaults["pagination"]["limit"], 50);
     assert_eq!(defaults["pagination"]["offset"], 0);
+}
+
+#[tokio::test]
+async fn signed_timestamp_windows_include_both_boundaries() {
+    let fixture = Fixture::new();
+    for ts in [i64::MIN, -2, -1, 0, 1, i64::MAX] {
+        add_query_record(&fixture, "alice", &format!("signed-{ts}"), ts, "GET", 200);
+    }
+    for (from_ts, to_ts, expected) in [
+        (-1, 0, vec!["signed-0".to_string(), "signed--1".to_string()]),
+        (i64::MIN, i64::MIN, vec![format!("signed-{}", i64::MIN)]),
+        (i64::MAX, i64::MAX, vec![format!("signed-{}", i64::MAX)]),
+    ] {
+        let input = json!({"from_ts":from_ts.to_string(),"to_ts":to_ts});
+        let post = fixture
+            .call_json(
+                Identity::Resolved("alice"),
+                "POST",
+                "/api/flows/search",
+                &input.to_string(),
+            )
+            .await;
+        assert_eq!(post.response.status, 200);
+        let value = body(&post);
+        let ids: Vec<_> = value["flows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|flow| flow["request_id"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids, expected);
+        assert_eq!(value["count"], expected.len());
+        assert_eq!(value["effective_query"]["filters"]["from_ts"], from_ts);
+        assert_eq!(value["effective_query"]["filters"]["to_ts"], to_ts);
+        let get = fixture
+            .call_json(
+                Identity::Resolved("alice"),
+                "GET",
+                &format!("/api/flows/search?from_ts={from_ts}&to_ts={to_ts}"),
+                "",
+            )
+            .await;
+        assert_eq!(get.response.status, 200);
+        assert_eq!(body(&get), value);
+    }
 }
 
 #[tokio::test]

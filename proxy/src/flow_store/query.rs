@@ -21,7 +21,7 @@ use crate::{
 /// Validation text is available only for the caller's source-compatible 400.
 /// Diagnostics never display filters, SQL parameters, or stored flow content.
 pub enum QueryError {
-    Validation(ValidationError),
+    Validation(Box<ValidationError>),
     Store(Error),
 }
 impl QueryError {
@@ -157,14 +157,14 @@ fn invalid(
     expected: impl Into<String>,
     alternatives: Vec<String>,
 ) -> QueryError {
-    QueryError::Validation(ValidationError {
+    QueryError::Validation(Box::new(ValidationError {
         message: message.into(),
         code,
         field: field.into(),
         value_type: value_type(value),
         expected: expected.into(),
         alternatives,
-    })
+    }))
 }
 
 /// Collection operations advertised by the Agent API. Validation and discovery
@@ -472,16 +472,18 @@ fn normalize(filters: &CircuitValue, operation: QueryOperation) -> Result<Normal
                     vec![],
                 )
             })?;
-            if number < BigInt::from(if key == "limit" { 1 } else { 0 }) {
+            let minimum = match key.as_str() {
+                "limit" => 1,
+                "offset" => 0,
+                _ => i64::MIN,
+            };
+            if number < BigInt::from(minimum) {
                 return Err(invalid(
-                    format!(
-                        "{key} must be at least {}",
-                        if key == "limit" { 1 } else { 0 }
-                    ),
+                    format!("{key} must be at least {minimum}"),
                     "out_of_range",
                     key,
                     Some(value),
-                    "nonnegative integer; limit must be at least 1",
+                    format!("integer at least {minimum}"),
                     vec![],
                 ));
             }
