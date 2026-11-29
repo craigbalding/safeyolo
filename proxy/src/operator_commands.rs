@@ -18,6 +18,7 @@ mod observations;
 mod support;
 mod watch;
 pub(crate) use watch::run as watch_approvals;
+mod host_approval;
 
 /// Each command family owns its syntax and relevant evidence limits.
 pub fn help(group: &str) -> &'static str {
@@ -1458,6 +1459,31 @@ fn show_explanation(view: &Value) -> Result<(), Error> {
 }
 
 pub(crate) fn show_approval(view: &Value) -> Result<(), Error> {
+    if let Some(summary) = host_approval::summary(view) {
+        print!("{summary}");
+        println!(
+            "Instance: {}",
+            safe(&host_platform::config_path().display().to_string())
+        );
+        println!("Approval: {}", safe(text(&view["approval_id"])));
+        for option in view["options"].as_array().into_iter().flatten() {
+            println!(
+                "{} ({}): {}",
+                safe(text(&option["id"])),
+                safe(text(&option["status"])),
+                host_approval::option_effect(option, true)
+            );
+        }
+        let config = safe(&crate::host_lifecycle::shell_quote(
+            &host_platform::config_path().display().to_string(),
+        ));
+        println!("Decide: safeyolo --config {config} watch");
+        println!(
+            "Details: safeyolo --config {config} approvals explain {}",
+            safe(text(&view["approval_id"]))
+        );
+        return Ok(());
+    }
     println!(
         "Instance configuration: {}",
         safe(&host_platform::config_path().display().to_string())

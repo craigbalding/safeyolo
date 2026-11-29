@@ -19,10 +19,14 @@ pub(crate) struct Terminal {
 
 impl Terminal {
     pub(crate) fn start(root: &Path, args: &[&str]) -> Self {
+        Self::sized(root, args, 160, 40)
+    }
+
+    pub(crate) fn sized(root: &Path, args: &[&str], columns: u16, rows: u16) -> Self {
         let (mut master, mut slave) = (-1, -1);
         let mut size = libc::winsize {
-            ws_row: 40,
-            ws_col: 160,
+            ws_row: rows,
+            ws_col: columns,
             ws_xpixel: 0,
             ws_ypixel: 0,
         };
