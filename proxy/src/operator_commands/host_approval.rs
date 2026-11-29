@@ -157,62 +157,36 @@ pub(super) fn summary(view: &Value) -> Option<String> {
         return None;
     }
     let account = &execution["identity"];
-    let limits = &execution["resources"];
-    let mut lines = vec![
-        format!(
-            "Host work for {} | approval record: {}",
-            quoted(agent)?,
-            quoted(text(&view["status"]))?
-        ),
-        format!(
-            "Target: {} | UID {}; groups {}",
-            quoted(binding["target_id"].as_str()?)?,
-            account["principal"].as_str()?.parse::<u32>().ok()?,
-            joined(&account["groups"])?
-        ),
-        "Computer/account display names: unavailable in this assessment.".into(),
-        format!(
-            "Control connection: certificate-pinned HTTPS {}:{} (not application authentication)",
-            quoted(transport["host"].as_str()?)?,
-            transport["port"]
-        ),
-        format!(
-            "Task access: {} to {}{}",
-            review_time(&grant["not_before"]),
-            review_time(&grant["expires_at"]),
-            if grant["expires_at"].as_i64()? <= time::OffsetDateTime::now_utc().unix_timestamp() {
-                " (EXPIRED; this proposal cannot provide current task access)"
-            } else {
-                ""
-            }
-        ),
-        "Additional access: run task code, probe selected endpoints, read results and cancel jobs."
-            .into(),
-    ];
-    let model =
-        &binding["enforcement_and_effects"]["effective_authority"]["native_authority"]["model"];
-    if let Some(rules) = model["rules"].as_object() {
-        lines.push("What task code could do with these permissions:".into());
-        if rules.is_empty() {
-            lines.push(
-                "  UNKNOWN: no combined effect findings. Missing findings do not establish safety."
-                    .into(),
-            );
-        }
-        for rule in rules.values() {
-            lines.push(format!(
-                "  {}: {}",
-                if rule["status"] == "match" {
-                    "Could"
-                } else {
-                    text(&rule["status"])
-                },
-                quoted(rule["consequence"].as_str()?)?
-            ));
-        }
-    } else {
-        lines.push("Combined consequences: UNKNOWN; shared authority assessment unavailable. Missing findings do not establish safety.".into());
+    // Numeric UID excludes Windows account/SID authority. Linux and macOS
+    // derive their separate TCP direction gates from these structured fields.
+    // This describes the profile, never infers current enforcement from prose.
+    let uid = account["principal"].as_str()?.parse::<u32>().ok()?;
+    let network: safeyolo_host_executor::Network =
+        serde_json::from_value(execution["network"].clone()).ok()?;
+    if network.listener_handoff.is_some()
+        || network
+            .destinations
+            .iter()
+            .any(|d| !matches!(d.transport, safeyolo_host_executor::NetworkTransport::Tcp))
+        || network
+            .listeners
+            .iter()
+            .any(|l| !matches!(l.transport, safeyolo_host_executor::NetworkTransport::Tcp))
+    {
+        return None;
     }
+    let limits = &execution["resources"];
+    let mut lines = vec![format!(
+        "Host work for {} on target {}: UID {}; groups {} (display names unrecorded).",
+        quoted(agent)?,
+        quoted(binding["target_id"].as_str()?)?,
+        uid,
+        joined(&account["groups"])?
+    )];
+    if grant["expires_at"].as_i64()? <= time::OffsetDateTime::now_utc().unix_timestamp() {
+        lines.push("EXPIRED historical proposal: the authority below does not provide current task access.".into());
+    }
+    lines.push("Additional authority: run task code, probe selected endpoints, read results and cancel jobs.".into());
     let mut code = format!(
         "Future operations under {}: {}; downloaded dependencies up to {}",
         prefixes
@@ -241,12 +215,11 @@ pub(super) fn summary(view: &Value) -> Option<String> {
         "Write: {}",
         joined(&execution["filesystem"]["write"])?
     ));
-    let destinations = execution["network"]["destinations"].as_array()?;
-    lines.push(if destinations.is_empty() {
-        "Requested outgoing TCP connections: none.".into()
+    lines.push(if network.destinations.is_empty() {
+        "TCP profile: outgoing connections denied.".into()
     } else {
         format!(
-            "Requested outgoing TCP destinations: {}",
+            "TCP profile: outgoing connections permitted; declared destinations: {}",
             compact_json(&execution["network"]["destinations"])?
         )
     });
@@ -265,39 +238,80 @@ pub(super) fn summary(view: &Value) -> Option<String> {
         })
         .collect::<Option<Vec<_>>>()?;
     lines.push(format!(
-        "Requested TCP listeners (accept and respond): {}",
+        "TCP profile: {}. Declared listener plan: {}",
+        if listeners.is_empty() {
+            "listen/accept denied"
+        } else {
+            "listen/accept and responses permitted"
+        },
         if listeners.is_empty() {
             "none".into()
         } else {
             listeners.join(", ")
         }
     ));
-    lines.push("Listener addresses/ports describe the plan; broader network mode does not enforce those restrictions. See the recorded native directions below.".into());
-    let enforcement = &binding["recorded_target_network_enforcement"];
-    lines.push(format!(
-        "Recorded native network restrictions ({}; not a live observation):",
-        review_time(&enforcement["enrolled_at"])
-    ));
-    let mut seen = Vec::new();
-    if let Some(reports) = enforcement["operations"].as_object() {
-        for (operation, report) in reports {
-            if operation == "endpoint-inspect" {
-                continue;
-            }
-            if !seen.contains(&report) {
-                lines.push(format!("  {}:", quoted(operation)?));
-                for sentence in strings(report)? {
-                    lines.push(format!("  {}", quoted(sentence)?));
-                }
-                seen.push(report);
-            }
+    lines.push("Broader network mode: do not treat the declared listener addresses/ports as enforced restrictions. Workload TCP uses the target's network controls, outside the issuing proxy.".into());
+    let model =
+        &binding["enforcement_and_effects"]["effective_authority"]["native_authority"]["model"];
+    if let Some(rules) = model["rules"].as_object() {
+        if rules.is_empty() {
+            lines.push(
+                "UNKNOWN: no combined effect findings. Missing findings do not establish safety."
+                    .into(),
+            );
         }
+        for (name, rule) in rules {
+            // Reword findings already matched by the shared evaluator. Do not
+            // recompute their prerequisites or let intent change their status.
+            let consequence = if rule["status"] == "match" {
+                match name.as_str() {
+                    "changed_task_execution" => {
+                        "Changing task files can change current or later code, configuration and results under this account."
+                    }
+                    "file_disclosure_listener" => {
+                        "Task code can expose readable files or functions in responses to listener clients."
+                    }
+                    "file_disclosure_outbound" => {
+                        "Task code can send readable files through permitted outgoing connections."
+                    }
+                    "file_disclosure_broader_network_ipc" => {
+                        "Broader mode can disclose readable data through channels the native backend permits; it does not override the TCP direction gates above."
+                    }
+                    _ => rule["consequence"].as_str()?,
+                }
+            } else {
+                rule["consequence"].as_str()?
+            };
+            lines.push(format!(
+                "{}: {}",
+                if rule["status"] == "match" {
+                    "Could"
+                } else {
+                    text(&rule["status"])
+                },
+                quoted(consequence)?
+            ));
+        }
+    } else {
+        lines.push("Combined consequences: UNKNOWN; shared authority assessment unavailable. Missing findings do not establish safety.".into());
     }
-    if seen.is_empty() {
-        lines.push("  UNKNOWN: no recorded native network restrictions. Selectors alone prove no enforcement.".into());
+    let enforcement = &binding["recorded_target_network_enforcement"];
+    if enforcement["operations"]
+        .as_object()
+        .is_some_and(|reports| {
+            reports.iter().any(|(name, report)| {
+                name != "endpoint-inspect"
+                    && report.as_array().is_some_and(|facts| !facts.is_empty())
+            })
+        })
+    {
+        lines.push(format!("Native enforcement evidence: recorded {} (not a live observation); full report in details/JSON.", review_time(&enforcement["enrolled_at"])));
+    } else {
+        lines.push("UNKNOWN: no recorded native network restrictions. Selectors alone prove no enforcement.".into());
     }
     lines.extend([
-        "These are potential effects if code uses the permissions together. Future code gets these permissions, not just the agent's example behavior.".into(),
+        "These are potential effects if code uses the permissions together. Future code gets this authority, beyond the agent's example behavior.".into(),
+        "Current enforcement, binding/application readiness, forwarding, persistence mechanisms and audience reach are unobserved; application authentication is not established.".into(),
         format!(
             "Per operation: {} calls, {} concurrent; job: {}s, {} processes, {} RAM, {} output.",
             budgets["calls"],
@@ -308,7 +322,15 @@ pub(super) fn summary(view: &Value) -> Option<String> {
             amount(budgets["output_bytes"].as_u64()?)
         ),
         format!("Credentials: {}", quoted(binding["credential_custody"].as_str()?)?),
-        "Current observations: binding/application readiness, forwarding, persistence mechanisms and audience reach are unobserved; application authentication is not established.".into(),
+        "Control connection uses certificate-pinned HTTPS; this does not authenticate the application.".into(),
+        format!(
+            "Task access: {} to {}{}",
+            review_time(&grant["not_before"]),
+            review_time(&grant["expires_at"]),
+            if grant["expires_at"].as_i64()? <= time::OffsetDateTime::now_utc().unix_timestamp() {
+                " (EXPIRED; this proposal cannot provide current task access)"
+            } else { "" }
+        ),
         "File changes/disclosures can persist. Task expiry does not undo changes or necessarily cancel an admitted job; its own deadline and explicit cancellation govern it.".into(),
         format!(
             "Eligible run refresh: {} (not expiry renewal). Approval deadline: {} (does not extend task access)",
@@ -342,24 +364,20 @@ pub(super) fn summary(view: &Value) -> Option<String> {
     }
     // Reuse context quoting and its plain-view bound. Intent is not an input to
     // any trusted statement above, and cannot inject a heading or action.
-    if let Some(intent) = binding["agent_interpretation_of_intent"].as_object() {
+    if let Some(value) = binding["agent_interpretation_of_intent"]["outcome"].as_str() {
         lines.push(
             "Agent interpretation — UNTRUSTED (not a restriction on the authority above):".into(),
         );
-        for (key, value) in intent {
-            let value = value.as_str()?;
-            let visible: String = value.chars().take(512).collect();
-            lines.push(format!(
-                "  {}: {}{}",
-                quoted(key)?,
-                quoted(&visible)?,
-                if visible.len() < value.len() {
-                    " [truncated; full context in --json]"
-                } else {
-                    ""
-                }
-            ));
-        }
+        let visible: String = value.chars().take(512).collect();
+        lines.push(format!(
+            "  Outcome: {}{}; full agent context in details/JSON.",
+            quoted(&visible)?,
+            if visible.len() < value.len() {
+                " [truncated; full context in --json]"
+            } else {
+                ""
+            }
+        ));
     }
     Some(
         lines
@@ -371,7 +389,7 @@ pub(super) fn summary(view: &Value) -> Option<String> {
     )
 }
 
-pub(super) fn option_effect<'a>(option: &'a Value, compact: bool) -> &'a str {
+pub(super) fn option_effect(option: &Value, compact: bool) -> &str {
     if compact && option["id"] == "apply" {
         "Save and activate this exact policy; task expiry and current validation still apply"
     } else {

@@ -144,43 +144,46 @@ fn review(
         return Ok(true);
     }
     let compact = host_approval::summary(&view);
-    println!(
-        "{} #{number} | Agent: {} | Destination: {}",
-        cue("REVIEW", "36", color),
-        safe(text(&view["agent"])),
-        safe(text(&view["approval"]["target"]))
-    );
     if let Some(summary) = &compact {
-        println!("Instance: {}", safe(&config.display().to_string()));
+        println!("{} #{number}", cue("REVIEW", "36", color));
         print!("{summary}");
-    } else if view["action"]["kind"] == "credential_allow" {
-        println!(
-            "Credential access requested. Observed request: {} on port {}.",
-            safe(text(&view["authority"]["method"])),
-            view["authority"]["port"]
-        );
-        if let Some(credentials) = view["action"]["credentials"].as_array() {
-            for credential in credentials {
-                println!(
-                    "Credential identity: {} (fingerprint, not a provider/account claim)",
-                    safe(text(credential))
-                );
-            }
-        }
-        println!(
-            "Permission covers all ports, methods and paths at this host. Network and service controls remain."
-        );
+        println!("Instance: {}", safe(&config.display().to_string()));
     } else {
-        let effect_is_choice = view["options"].as_array().is_some_and(|options| {
-            options
-                .iter()
-                .any(|option| option["status"] == "available" && option["effect"] == view["effect"])
-        });
-        if !effect_is_choice {
-            println!("{}", safe(text(&view["effect"])));
-        }
-        if !view["assessment"].is_null() {
-            show_decision_summary(&view);
+        println!(
+            "{} #{number} | Agent: {} | Destination: {}",
+            cue("REVIEW", "36", color),
+            safe(text(&view["agent"])),
+            safe(text(&view["approval"]["target"]))
+        );
+        if view["action"]["kind"] == "credential_allow" {
+            println!(
+                "Credential access requested. Observed request: {} on port {}.",
+                safe(text(&view["authority"]["method"])),
+                view["authority"]["port"]
+            );
+            if let Some(credentials) = view["action"]["credentials"].as_array() {
+                for credential in credentials {
+                    println!(
+                        "Credential identity: {} (fingerprint, not a provider/account claim)",
+                        safe(text(credential))
+                    );
+                }
+            }
+            println!(
+                "Permission covers all ports, methods and paths at this host. Network and service controls remain."
+            );
+        } else {
+            let effect_is_choice = view["options"].as_array().is_some_and(|options| {
+                options.iter().any(|option| {
+                    option["status"] == "available" && option["effect"] == view["effect"]
+                })
+            });
+            if !effect_is_choice {
+                println!("{}", safe(text(&view["effect"])));
+            }
+            if !view["assessment"].is_null() {
+                show_decision_summary(&view);
+            }
         }
     }
     if let Some(count) = view["request_history"]["equivalent_request_count"].as_u64()

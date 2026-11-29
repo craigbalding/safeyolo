@@ -1460,12 +1460,12 @@ fn show_explanation(view: &Value) -> Result<(), Error> {
 
 pub(crate) fn show_approval(view: &Value) -> Result<(), Error> {
     if let Some(summary) = host_approval::summary(view) {
+        print!("{summary}");
         println!(
             "Instance: {}",
             safe(&host_platform::config_path().display().to_string())
         );
         println!("Approval: {}", safe(text(&view["approval_id"])));
-        print!("{summary}");
         for option in view["options"].as_array().into_iter().flatten() {
             println!(
                 "{} ({}): {}",

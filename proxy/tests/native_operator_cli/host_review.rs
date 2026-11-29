@@ -151,11 +151,12 @@ fn decision_facts(output: &str) {
         "16 MiB",
         "target-work-g26",
         "/etc/ld.so.cache",
-        "TCP connect=false, listen/accept=true",
+        "TCP profile: outgoing connections denied",
+        "listen/accept and responses permitted",
         "EXPIRED",
-        "does not enforce those address or port restrictions",
-        "does not mediate workload TCP",
-        "expose readable task data or functions",
+        "do not treat the declared listener addresses/ports as enforced restrictions",
+        "outside the issuing proxy",
+        "expose readable files or functions in responses to listener clients",
         "encrypted vault",
         "not a live observation",
         "audience reach are unobserved",
@@ -180,6 +181,10 @@ async fn host_review_keeps_recorded_authority_details_and_json_without_deciding(
     );
     let output = String::from_utf8(output.stdout).unwrap();
     decision_facts(&output);
+    assert!(output.starts_with("Host work for \"worker\" on target "));
+    assert!(output.find("TCP profile:").unwrap() < output.find("Instance:").unwrap());
+    assert!(!output.contains("Empty selectors do not establish disconnected Windows execution"));
+    assert!(!output.contains("\"service_function\":"));
     save_preview("default.txt", output.as_bytes());
     let full = review.show(true).await;
     assert!(full.status.success());
@@ -203,6 +208,10 @@ async fn host_review_keeps_recorded_authority_details_and_json_without_deciding(
     let output = &output[output.find("REVIEW #1").unwrap()..];
     save_preview("terminal-default.txt", output.as_bytes());
     decision_facts(output);
+    assert!(output.starts_with("REVIEW #1\nHost work for \"worker\" on target "));
+    assert!(
+        output.find("responses to listener clients").unwrap() < output.find("Instance:").unwrap()
+    );
     assert!(
         output.contains("1  apply")
             && output.contains("r Reject")
@@ -217,6 +226,9 @@ async fn host_review_keeps_recorded_authority_details_and_json_without_deciding(
     save_preview("terminal-details.txt", details.as_bytes());
     assert!(details.contains("EXPLICIT BROADER NETWORK/IPC:"));
     assert!(details.contains("implementation sha256") || details.contains("implementation_sha256"));
+    assert!(details.contains("TCP connect=false, listen/accept=true"));
+    assert!(details.contains("Empty selectors do not establish disconnected Windows execution"));
+    assert!(details.contains("service function:"));
     terminal.send("l\n");
     terminal
         .until(mark, "No decision sent for request #1")
@@ -283,11 +295,7 @@ async fn host_review_quotes_hostile_literals_and_keeps_agent_intent_separate() {
     let review = Review::new(hostile).await;
     let output = String::from_utf8(review.show(false).await.stdout).unwrap();
     let trusted = |s: &str| s.split("Agent interpretation").next().unwrap().to_owned();
-    // Instance path is fixture-specific; compare the trusted decision facts.
-    assert_eq!(
-        trusted(&baseline).lines().skip(1).collect::<Vec<_>>(),
-        trusted(&output).lines().skip(1).collect::<Vec<_>>()
-    );
+    assert_eq!(trusted(&baseline), trusted(&output));
     assert!(output.contains("[truncated; full context in --json]"));
     assert!(!output.contains("\nAPPROVE NOW"));
     assert!(!output.contains('\u{1b}'));

@@ -695,7 +695,7 @@ nodes:
         - path: proxy/tests/support/operator_pty.rs
           sha256: 278655574668fbb12fffa5eb6fc70504e8ae357a79dfe7bf95a800ed493c6292
         - path: proxy/tests/native_operator_cli/host_review.rs
-          sha256: 4f5064640da525fae4232bc530f7911144527fe4f770db6470636cdfa5a36fcd
+          sha256: a003e779bce6314a189c0567175b3793d5f154bc919ebfc1881c4892012e98f1
         - path: proxy/tests/fixtures/host-approval.json
           sha256: edf95bb4400286091e94f31c66bb79defed18791fc3cc3ba56e0c6eea133f2db
         - path: proxy/tests/native_operator_cli.rs
