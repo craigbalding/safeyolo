@@ -91,14 +91,14 @@ nodes:
 
   - id: ev.flow_check_x_test_context
     kind: evidence
-    label: "Did the request carry `X-SafeYolo-Test-Context` with a value that `test_context_contract.parse_test_context` accepts?"
-    detail: "Presence of a syntactically valid header is what causes flow_recorder to write the flow at all."
+    label: "Which accepted test context was applied to this request: explicit header or source-bound declaration?"
+    detail: "Use authorized request-specific evidence. The native parser is proxy/src/test_context.rs; absent header alone does not exclude declared context or establish recording failure."
     source: authored
 
   - id: ev.flow_check_target_hosts
     kind: evidence
-    label: "GET /policy -- is `test_context.target_hosts` non-empty AND does it include the target host?"
-    detail: "The addon activates only when target_hosts is non-empty in policy."
+    label: "GET /policy -- inspect target hosts and declared-context injection for the known request"
+    detail: "Targets control context enforcement and declared fallback. An explicit valid header can opt other hosts into recording; an empty target list alone does not prove capture was disabled."
     source: authored
 
   - id: ev.flow_check_attribution
@@ -130,7 +130,7 @@ nodes:
   # ---- Classifications -------------------------------------------------
   - id: cls.flow_recording_precondition_missing
     kind: classification
-    label: "Recording precondition not met (missing X-SafeYolo-Test-Context OR empty target_hosts)"
+    label: "Authorized request-specific evidence establishes that no accepted test context was applied"
     source: authored
 
   - id: cls.flow_attribution_scoped_out
@@ -156,8 +156,8 @@ nodes:
   # ---- Conclusions -----------------------------------------------------
   - id: con.flow_add_x_test_context
     kind: conclusion
-    label: "Self-correct: add a valid `X-SafeYolo-Test-Context` header to future outbound requests I want recorded"
-    detail: "See `safeyolo.test_context_contract` for the required keys (`run`, `agent`) and canonical order."
+    label: "For a separately authorized future request, use accepted test context through the existing header or declaration interface"
+    detail: "This diagnosis does not replay traffic or change settings. See proxy/src/test_context.rs for required keys (run, agent) and canonical order."
     source: authored
 
   - id: con.flow_use_valid_filter
@@ -181,11 +181,6 @@ nodes:
     source: authored
 
   # ---- Operator asks ---------------------------------------------------
-  - id: ask.flow_add_target_host
-    kind: operator_ask
-    label: "Ask operator to add the host to `test_context.target_hosts` in policy (recording will start for future traffic)"
-    source: authored
-
   - id: ask.flow_raise_body_size
     kind: operator_ask
     label: "Ask operator to raise `max_request_body_bytes` / `max_response_body_bytes` in the flow_store config for a specific triage"
@@ -204,10 +199,9 @@ edges:
   - {from: sym.flow_backend_unavailable, to: con.flow_query_failed, kind: implies}
 
   # Recording preconditions -> observability-plane gap
-  - {from: ev.flow_check_x_test_context, to: cls.flow_recording_precondition_missing, kind: implies, when: "header absent or malformed"}
-  - {from: ev.flow_check_target_hosts,   to: cls.flow_recording_precondition_missing, kind: implies, when: "target_hosts empty OR does not include the host"}
+  - {from: ev.flow_check_x_test_context, to: cls.flow_recording_precondition_missing, kind: implies, when: "authorized request-specific evidence establishes that neither header nor declared context was applied"}
+  - {from: ev.flow_check_target_hosts, to: ev.flow_check_x_test_context, kind: next_check, when: "declared fallback was expected; verify the actual applied context"}
   - {from: cls.flow_recording_precondition_missing, to: con.flow_add_x_test_context, kind: implies}
-  - {from: cls.flow_recording_precondition_missing, to: ask.flow_add_target_host,    kind: escalates_to, when: "the host should be a permanent recording target"}
 
   # Attribution surprise
   - {from: ev.flow_check_attribution,   to: cls.flow_attribution_scoped_out, kind: implies, when: "authorized request-specific evidence establishes a different owner; otherwise ownership is unknown"}

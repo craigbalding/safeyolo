@@ -32,7 +32,7 @@ flowchart TD
     ev.check_circuits["GET /circuits — state for the target host"]
     ev.check_timeout_route["Check Agent API health, proxy environment, host lookup, budgets, and circuits for the timed-out host"]
     ev.retry_timeout_with_bounded_curl["Send one bounded curl request through the configured proxy to the exact timed-out URL; record status, headers, body, and duration"]
-    ev.check_context_header_and_targets["Confirm request carried X-SafeYolo-Test-Context AND policy test_context.target_hosts non-empty"]
+    ev.read_flow_query_result["Read effective_query, pagination and hints; discover accepted inputs through GET /api/flows/contract"]
     ev.check_goaway_debug_string["Read the GOAWAY debug field for the specific reason (header name, value pattern, forbidden chars)"]
     ev.check_client_version_string["Verify the client sends a valid version string (e.g. 'gh --version', 'curl --version') — an empty version can produce a trailing space in a User-Agent template like 'GitHub CLI '"]
     ev.reproduce_with_curl_same_ua["Reproduce with curl from the same sandbox, sending the same User-Agent value verbatim: 'curl -v -H 'User-Agent: <exact value>' https://HOST/PATH'"]
@@ -42,7 +42,6 @@ flowchart TD
     cls.approval_gate{{"Policy-plane approval-required (safeyolo watch)"}}
     cls.budget_exhausted{{"Policy-plane budget exhausted"}}
     cls.circuit_open{{"Circuit-breaker tripped for this host"}}
-    cls.observability_gate{{"Observability-plane gap (recording preconditions not met)"}}
     cls.header_wire_format_violation{{"Header field reached the upstream in a form the HTTP/2 wire spec forbids (RFC 9113 sec 8.2.1)"}}
     cls.client_sent_bad_header{{"Client itself sent a malformed header value; not a SafeYolo action"}}
     cls.proxy_reencode_bug{{"SafeYolo/mitmproxy re-encoded a header in a way the upstream rejects"}}
@@ -106,9 +105,7 @@ flowchart TD
     cls.circuit_open -->|"next_check"| ev.check_circuits
     ev.check_circuits -->|"implies"| con.honor_retry_after
     cls.approval_gate -->|"escalates_to"| ask.watch_for_approval
-    sym.flow_search_empty -->|"next_check"| ev.check_context_header_and_targets
-    ev.check_context_header_and_targets -->|"implies: either precondition is missing"| cls.observability_gate
-    cls.observability_gate -->|"implies: recording is what I wanted; either send the header or add host to test_context.target_hosts"| con.self_correct_request
+    sym.flow_search_empty -->|"next_check"| ev.read_flow_query_result
     ev.check_response_body_json -->|"next_check: picture is unclear and a validated response request_id is available"| ev.check_explain_request_id
     ev.check_response_body_json -->|"next_check: needed correlation is unavailable through the current authorized path"| ask.logs_request_id
     ask.logs_request_id -->|"next_check"| ev.check_explain_request_id
@@ -172,7 +169,7 @@ flowchart TD
     class ev.check_circuits evidence
     class ev.check_timeout_route evidence
     class ev.retry_timeout_with_bounded_curl evidence
-    class ev.check_context_header_and_targets evidence
+    class ev.read_flow_query_result evidence
     class ev.check_goaway_debug_string evidence
     class ev.check_client_version_string evidence
     class ev.reproduce_with_curl_same_ua evidence
@@ -182,7 +179,6 @@ flowchart TD
     class cls.approval_gate classification
     class cls.budget_exhausted classification
     class cls.circuit_open classification
-    class cls.observability_gate classification
     class cls.header_wire_format_violation classification
     class cls.client_sent_bad_header classification
     class cls.proxy_reencode_bug classification

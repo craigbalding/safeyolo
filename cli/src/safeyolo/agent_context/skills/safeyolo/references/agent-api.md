@@ -618,17 +618,16 @@ Status precedence, highest first:
 
 ## Flow inspection
 
-Flow recording is **opt-in per request**, not automatic. A request is
-written to the FlowStore only when both hold:
-
-1. It carries the canonical `X-SafeYolo-Test-Context` header, parsed and accepted
-   by the test-context detector. The contract is implemented in
-   `proxy/src/test_context.rs`; presence alone is not enough.
-2. The active policy has a non-empty `controls.test_context.target_hosts` list,
-   which activates context enforcement. On those target hosts, a missing
-   or malformed header is soft-rejected with `428`. On non-target hosts,
-   a valid header opts the request into recording; a missing header
-   passes through and is not recorded.
+Flow recording uses accepted test context, an enabled FlowStore and a trusted
+evidence owner. Context can come from a canonical `X-SafeYolo-Test-Context`
+header or the caller's source-bound `/api/test-context/current` declaration.
+Declared context is applied on configured target hosts when injection is
+enabled. An explicit valid header can opt other hosts into recording too;
+an empty `controls.test_context.target_hosts` list does not disable that path.
+On target hosts, missing or malformed context follows the active block/warn
+policy. The native context contract is in `proxy/src/test_context.rs`.
+Context presence alone does not prove that a record was written; recording
+also depends on the request reaching the recorder and its storage limits.
 
 The FlowStore is a persistent record kept on the operator's host, subject to
 the configured retention and capture bounds. The agent has no
@@ -670,13 +669,11 @@ a linked `security.agent_identity_late_change` event records the bounded
 before/after facts for operators, and FlowStore quarantines the flow rather
 than reassigning or storing it under a new owner.
 
-Existing audit events retain `schema_version=1`. The five attribution fields
-remain under `details.attribution` on the wire. The native
-`audit::parse_record` reader preserves that representation. Network Security
-Monitoring (NSM) connection, flow, and indicator events use `schema_version=2`
-with the same attribution location. See the
-[NSM event contracts](https://github.com/craigbalding/safeyolo/blob/master/docs/nsm-events.md) for compatibility,
-correlation, and retention semantics.
+Current native audit writers and readers use `schema_version=2`. Trusted
+attribution remains under `details.attribution`, with provenance in
+`attribution_provenance`. See the
+[NSM event contracts](https://github.com/craigbalding/safeyolo/blob/master/docs/nsm-events.md)
+for connection, flow and indicator correlation and retention semantics.
 
 | Method | Path | Purpose |
 |---|---|---|
