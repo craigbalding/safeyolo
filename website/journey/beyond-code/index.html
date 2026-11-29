@@ -25,7 +25,7 @@ claims:
 <div class="cards">
   <div class="card"><h3>Host a service</h3><p>An agent runs an app in its sandbox. Other agents call it through the gateway with their own permissions; you reach it on your host's localhost or over your tailnet.</p></div>
   <div class="card"><h3>Operate remote systems</h3><p>The agent calls Slack, GitHub, a Docker host or your own API with a scoped token. The real key stays on your host. See <a href="/journey/masked-apis/">masked APIs</a> and <a href="/journey/docker/">Docker</a>.</p></div>
-  <div class="card"><h3>Bring files in safely</h3><p>The agent asks for a media file; a trusted executor fetches, checks and imports it. The agent never writes to the library.</p></div>
+  <div class="card"><h3>Bring files in safely</h3><p>The agent asks for a media file; a trusted executor fetches, checks and imports it. In this setup, the agent never writes to the library.</p></div>
 </div>
 
 <h2>Protected media ingestion</h2>
@@ -39,7 +39,7 @@ claims:
   <path class="flow" d="M200 72 L200 96" stroke="#8a8a85" marker-end="url(#bca)"/>
   <rect class="host" x="8" y="100" width="384" height="450" rx="14"/>
   <text x="24" y="126" class="b" font-size="15">Trusted executor</text>
-  <text x="24" y="146" font-size="12.5" class="muted">outside every folder the agent can write</text>
+  <text x="24" y="146" font-size="12.5" class="muted">you keep it outside every folder the agent can write</text>
   <rect class="box" x="24" y="158" width="352" height="58" rx="10"/>
   <text x="40" y="182" class="b" font-size="14">Fetch into private quarantine</text>
   <text x="40" y="202" font-size="12.5">one exact HTTPS URL, size-limited, digest pinned</text>
@@ -84,6 +84,6 @@ claims:
 </ol>
 
 <div class="guarantees">
-<div><h3>What you get</h3><ul><li>Apps that agents build, usable by other agents and by you</li><li>Remote systems operated without keys in the sandbox</li><li>Files in your library only after checks the agent can't skip</li></ul></div>
+<div><h3>What you get</h3><ul><li>Apps that agents build, usable by other agents and by you</li><li>Remote systems operated without keys in the sandbox</li><li>In this setup, files reach your library only after checks the agent can't skip</li></ul></div>
 <div class="no"><h3>Worth knowing</h3><ul><li>The media recipe is a worked composition you adopt, with your own source, library and signature files</li><li>Apps an agent hosts are only as safe as their own authentication</li></ul></div>
 </div>

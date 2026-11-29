@@ -57,7 +57,7 @@ claims:
 <ol class="mx-steps">
 <li>
 <h3>The request stops at the checkpoint</h3>
-<p>An agent with an approved service calls a route its capability doesn't include. SafeYOLO answers <code>403 GATEWAY_ROUTE_CHALLENGE</code>. The service saw nothing, and no approval prompt was created, so a confused or injected agent can't flood you.</p>
+<p>An agent with an approved service calls a route its capability doesn't include. SafeYOLO answers <code>403 GATEWAY_ROUTE_CHALLENGE</code>. The service saw nothing, and the refusal itself creates no approval prompt. An escalation reaches you only after your questions and checks.</p>
 </li>
 <li>
 <h3>The agent gets the facts, not a door</h3>
