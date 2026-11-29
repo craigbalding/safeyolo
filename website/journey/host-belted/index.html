@@ -71,6 +71,6 @@ claims:
 <p>For Linux, macOS and Windows targets that need specific operations rather than a shell, use <a href="/how-it-works/host-execution/">remote machines</a>: signed, adopted operations with their own writable paths and ports.</p>
 
 <div class="guarantees">
-<div><h3>What you get</h3><ul><li>Native macOS tools for the agent, without a VM</li><li>A shell that can't reach the network or your files</li><li>No SSH key of yours inside the sandbox</li></ul></div>
+<div><h3>What you get</h3><ul><li>Native macOS tools for the agent, without a VM</li><li>A shell that can't reach the network or other users' home folders</li><li>No SSH key of yours inside the sandbox</li></ul></div>
 <div class="no"><h3>Worth knowing</h3><ul><li>Apple marks <code>sandbox-exec</code> deprecated; the profile's tested limits are documented</li><li>Other processes on the Mac may be visible to the account; use a dedicated account</li></ul></div>
 </div>

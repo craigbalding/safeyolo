@@ -61,6 +61,6 @@ claims:
 </ol>
 
 <div class="guarantees">
-<div><h3>What SafeYOLO guarantees</h3><ul><li>Guest root never becomes host root</li><li>The only route out is the agent's own socket</li><li>An agent's requests carry its identity, which it cannot change</li></ul></div>
-<div class="no"><h3>What it does not do</h3><ul><li>Protect files in a writable mount from the agent working in them</li><li>Keep OS package changes under Linux gVisor after a stop; persistent home and caches remain</li><li>Run nested Docker on macOS: the qualified configuration is Linux with gVisor</li></ul></div>
+<div><h3>What this gives you</h3><ul><li>Guest root is not root on your host</li><li>The only route out is the agent's own socket</li><li>An agent's requests carry its identity, which it cannot change</li></ul></div>
+<div class="no"><h3>What it does not do</h3><ul><li>Protect files in a writable mount from the agent working in them</li><li>Protect against a vulnerability in the isolation layer it relies on: gVisor on Linux, Apple's Virtualization.framework on macOS</li><li>Keep OS package changes under Linux gVisor after a stop; persistent home and caches remain</li><li>Run nested Docker on macOS: the qualified configuration is Linux with gVisor</li></ul></div>
 </div>

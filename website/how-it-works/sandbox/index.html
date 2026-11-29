@@ -42,5 +42,5 @@ claims:
 </table>
 <div class="guarantees">
 <div><h3>What this gives you</h3><ul><li>A separate machine per agent, with its own identity</li><li>No direct route from the agent to the Internet</li><li>Only the host folders you explicitly mount</li></ul></div>
-<div class="no"><h3>What it does not do</h3><ul><li>Protect data in a writable mount from the agent working in it</li><li>Make a destructive change harmless because it happened in a sandbox</li></ul></div>
+<div class="no"><h3>What it does not do</h3><ul><li>Protect data in a writable mount from the agent working in it</li><li>Make a destructive change harmless because it happened in a sandbox</li><li>Protect against a vulnerability in the isolation layer it relies on: gVisor on Linux, Apple's Virtualization.framework on macOS</li></ul></div>
 </div>

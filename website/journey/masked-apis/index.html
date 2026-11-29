@@ -3,11 +3,11 @@ layout: waypoint
 full_width: true
 permalink: /journey/masked-apis/
 title: "API access without the secret · SafeYOLO journey"
-description: "Give agents real access to Slack, GitHub, Docker and other services through scoped tokens, while the real credentials stay on your host."
+description: "Keep API keys on your host and let each agent use only the routes and resources you choose, whether the key is an all-powerful admin key or an already scoped one."
 act: "Act 2"
 waypoint: 3
 headline: "Give an agent real API access, without giving it the key"
-lede: "You want an agent to read Slack, push to GitHub or drive Docker, but you do not want a live token sitting in its sandbox for a prompt injection to find."
+lede: "You want an agent to use an API, but the key you have can do far more than the task needs, or the API only offers an all-powerful admin key. And you don't want any live key in the sandbox for a prompt injection to find."
 lit: "credentials checkpoint policy-and-approvals agent-api"
 next:
   title: "See the whole journey"
@@ -24,8 +24,40 @@ claims:
 - BB-04  # agent identity from its own socket
 - decision:credentials
 ---
-<h2>The idea in one picture</h2>
-<p>Your agent wants to call a third-party API, here Slack, machine to machine. The token you hold may be far more powerful than the job needs. It stays on your host, in 1Password or SafeYOLO's own vault. The agent gets a stand-in token that only opens the routes you chose.</p>
+<h2>Two problems, one gateway</h2>
+<p><b>Older APIs often offer only one kind of key: admin.</b> Whoever holds it can do everything the account can, from reading data to creating users or new keys. SafeYOLO keeps that key on your host and lets each agent use only the routes you chose, so the agent's reach is a small part of the key's.</p>
+<p><b>Newer APIs offer scoped keys, but scopes are coarse.</b> A key that can write to repositories can usually write to all of them. SafeYOLO narrows it further by route and, for most APIs, by resource: a contract can pin the repository, channel, label or category a request may name.</p>
+<figure class="mx-fig">
+<svg viewBox="0 0 400 330" role="img" aria-label="Two nested diagrams. On the left, an older API's admin key can do everything; SafeYOLO's capability admits only chosen routes, and a contract narrows those to chosen resources. On the right, a modern scoped key already covers less, and SafeYOLO narrows it the same way. In both, the agent acts only in the innermost area, and the key itself stays on your host.">
+  <text x="8" y="20" class="b" font-size="14">Older API: admin key</text>
+  <rect class="box" x="8" y="30" width="188" height="250" rx="12" stroke-dasharray="6 4"/>
+  <text x="20" y="52" font-size="12.5">everything it can do:</text>
+  <text x="20" y="70" font-size="12.5">users, new keys, all data</text>
+  <rect class="box" x="20" y="84" width="164" height="182" rx="10"/>
+  <text x="32" y="106" class="b" font-size="12.5">routes you chose</text>
+  <text x="32" y="124" font-size="12">e.g. read and post</text>
+  <rect class="key" x="32" y="140" width="140" height="112" rx="10"/>
+  <text x="44" y="162" class="key-t" font-size="12.5">bound resources</text>
+  <text x="44" y="182" class="key-t" font-size="12" font-weight="500">e.g. one category</text>
+  <text x="44" y="226" class="key-t" font-size="12.5">agent acts here</text>
+  <text x="204" y="20" class="b" font-size="14">Newer API: scoped key</text>
+  <rect class="box" x="204" y="30" width="188" height="250" rx="12" stroke-dasharray="6 4"/>
+  <text x="216" y="52" font-size="12.5">the key's scopes:</text>
+  <text x="216" y="70" font-size="12.5">e.g. write, every repo</text>
+  <rect class="box" x="216" y="84" width="164" height="182" rx="10"/>
+  <text x="228" y="106" class="b" font-size="12.5">routes you chose</text>
+  <text x="228" y="124" font-size="12">e.g. issues and pulls</text>
+  <rect class="key" x="228" y="140" width="140" height="112" rx="10"/>
+  <text x="240" y="162" class="key-t" font-size="12.5">bound resources</text>
+  <text x="240" y="182" class="key-t" font-size="12" font-weight="500">e.g. one repo</text>
+  <text x="240" y="226" class="key-t" font-size="12.5">agent acts here</text>
+  <text x="8" y="306" font-size="13" class="muted">Either way, the key itself stays on your host.</text>
+</svg>
+</figure>
+<p class="mx-note">Contracts check what a request names, in its path, query or JSON body. They don't filter what the API returns.</p>
+
+<h2>How one call works</h2>
+<p>Here the agent calls Slack, machine to machine. Your token stays on your host, in 1Password or SafeYOLO's own vault. The agent gets a stand-in token that only opens the routes you chose.</p>
 
 <figure class="mx-fig">
 <svg viewBox="0 0 400 600" role="img" aria-label="The agent sandbox holds only an sgw_ stand-in token. Its request goes to the SafeYOLO checkpoint on your host, which checks the token, the route and any contract values. Allowed requests get the real key from 1Password or the SafeYOLO vault and go on to Slack. Other requests are refused with a 403 before Slack sees anything.">
@@ -39,7 +71,7 @@ claims:
   <rect class="host" x="8" y="132" width="384" height="300" rx="14"/>
   <text x="26" y="160" class="b" font-size="16">Your host</text>
   <rect class="key" x="26" y="174" width="348" height="58" rx="10"/>
-  <text x="44" y="199" class="key-t" font-size="16">Powerful Slack token</text>
+  <text x="44" y="199" class="key-t" font-size="16">Your Slack token</text>
   <text x="44" y="220" class="key-t" font-size="14" font-weight="500">in 1Password or the SafeYOLO vault</text>
   <path class="flow-key" d="M200 234 L200 256" stroke="#b39700" marker-end="url(#mxa)"/>
   <rect class="gate" x="26" y="260" width="348" height="154" rx="10"/>
@@ -109,8 +141,9 @@ claims:
 <p class="mx-note">Refused requests get a 403 with a reason code, such as <code>ROUTE_DENIED</code> or <code>AGENT_MISMATCH</code>. Slack receives nothing, and with 1Password the secret is never read.</p>
 </li>
 <li>
-<h3>Narrow it further with a contract</h3>
-<p>Routes limit which calls are possible. A contract can also pin the values inside them, for example the one feed category an agent may manage in the shipped MiniFuse definition. A request for any other category is refused with <code>CONTRACT_VIOLATION</code> before it leaves your host.</p>
+<h3>Narrow it to resources with a contract</h3>
+<p>Routes limit which calls are possible. An adopted contract can also check the resources a request names, such as a repository, label or category, through path, query and JSON body values. A value that fails an enforced check is refused with <code>CONTRACT_VIOLATION</code> before it leaves your host.</p>
+<p>The shipped MiniFuse example supports category-path listing and checks a supplied <code>category_id</code> on feed creation. Its state-dependent get, update and delete operations cannot be granted. The shipped Gmail example checks a supplied <code>labelIds</code> value on message listings against the approved category. It does not require that filter, and its state-dependent message-content read cannot be granted. See the <a href="https://github.com/craigbalding/safeyolo/blob/master/docs/service-gateway-v2-yaml-spec.md#grantable-operations-and-binding">current contract limits</a>.</p>
 </li>
 </ol>
 

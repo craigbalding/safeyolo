@@ -7,7 +7,7 @@ description: "Agents run Docker and Compose in their own sandbox, use another ag
 act: "Act 1"
 waypoint: 2
 headline: "Let agents run Docker, without handing over the daemon"
-lede: "Your agent needs containers: to build, test, or run a Compose stack. You don't want to give it a Docker socket that controls everything on the machine."
+lede: "If you or your agents work with containers, an agent can build images, run tests in them or bring up a Compose stack, without a Docker socket that controls everything on the machine."
 lit: "sandbox checkpoint credentials agent-api"
 next:
   title: "API access without the secret"
@@ -69,7 +69,7 @@ claims:
 <ol class="mx-steps" data-walk>
 <li>
 <h3>Pick where the containers run</h3>
-<p><b>Inside the agent's sandbox</b> (Linux hosts): the agent runs its own Docker as guest root. Containers, builds and image pulls use that sandbox's network policy, and privileged inner containers still run inside gVisor, not as root on your machine. The <a href="https://github.com/craigbalding/safeyolo/blob/master/docs/nested-docker.md">nested Docker recipe</a> sets it up.</p>
+<p><b>Inside the agent's sandbox</b> (Linux hosts): the agent runs its own Docker as guest root. Containers, builds and image pulls use that sandbox's network policy, and privileged inner containers still run inside gVisor, relying on its isolation rather than running as root on your machine. The <a href="https://github.com/craigbalding/safeyolo/blob/master/docs/nested-docker.md">nested Docker recipe</a> sets it up.</p>
 <p><b>Another agent's Docker</b>: one agent hosts the daemon and SafeYOLO shares it with others through the gateway, like any service.</p>
 <p><b>A Docker host you already run</b>: put an authenticated HTTPS endpoint in front of the daemon and store its key with SafeYOLO.</p>
 </li>
@@ -98,7 +98,7 @@ claims:
 <tr data-ok=""><td>docker run -v /etc:/host …</td><td></td><td>Not a host path you listed</td></tr>
 <tr data-ok=""><td>docker system prune</td><td></td><td>Daemon-wide prune is not supported</td></tr>
 </table>
-<p class="mx-note">Refused requests never reach the daemon. In project mode, lists and events show only the project's own resources.</p>
+<p class="mx-note">Refused requests never reach the daemon. In project mode, lists and events show the project's resources, not the rest of the daemon.</p>
 </li>
 <li>
 <h3>Share an app, not the daemon</h3>
