@@ -7,7 +7,6 @@ mod common;
 #[cfg(target_os = "linux")]
 #[path = "unix_native/linux_lifecycle.rs"]
 mod linux_lifecycle;
-#[cfg(target_os = "macos")]
 #[path = "unix_native/macos_lifecycle.rs"]
 mod macos_lifecycle;
 use ring::{

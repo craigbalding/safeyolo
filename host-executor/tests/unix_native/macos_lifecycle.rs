@@ -1,3 +1,4 @@
+#![cfg(target_os = "macos")]
 //! Native macOS descendants and retained host-file failure through signed routes.
 use super::*;
 
