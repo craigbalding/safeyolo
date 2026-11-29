@@ -919,38 +919,54 @@ else:
 
 
 @pytest.mark.parametrize("failure,exit_code", [(None, 0), *[
-    (suite, code) for suite in ("identity", "guest", "guest-root", "lifecycle") for code in (1, 2)
+    (suite, code) for suite in ("identity", "guest-agent", "guest-root", "host-lifecycle") for code in (1, 2)
 ]])
 def test_maintained_isolation_caller_requests_individual_guest_root_and_home_outcomes(tmp_path, failure, exit_code):
     runner = (ROOT / "tests/blackbox/run-tests.sh").read_text()
+    helper_start = runner.index("run_pytest_phase() {")
+    helper = runner[helper_start:runner.index("\n}\n", helper_start) + 3]
     phase = runner[runner.index("# --- Phase 2: Run tests ---"):]
     (tmp_path / "host").mkdir()
     capture = tmp_path / "pytest-calls.jsonl"
     record = (
         "import json,os,sys; from pathlib import Path; args=sys.argv[2:]; "
         "Path(sys.argv[1]).open('a').write(json.dumps(args)+'\\n'); "
-        "suite=('guest-root' if '--user' in args else 'guest') if args[0].endswith('guest_exec.py') "
-        "else 'identity' if 'identity/' in args else 'lifecycle'; "
+        "suite=args[args.index('--phase')+1]; "
         "sys.exit(int(os.environ['SUITE_EXIT']) if suite==os.environ['FAIL_SUITE'] else 0)"
     )
     command = " ".join(map(shlex.quote, [sys.executable, "-c", record, str(capture)]))
     probe = tmp_path / "isolation-caller.sh"
     probe.write_text(
         "set -euo pipefail\nRUN_PROXY=false\nRUN_ISOLATION=true\nLISTENER_RESTART=false\nVERBOSE=\n"
-        "PYTEST_FORWARD_ARGS=()\nPYTEST_FORWARD_SHELL=\nINSTALLED_CLI=installed-cli\nAGENT_NAME=bbtest\n"
+        "PYTEST_FORWARD_ARGS=('--maxfail=1' '-k' 'name with spaces')\n"
+        "INSTALLED_CLI=installed-cli\nAGENT_NAME=bbtest\nEXPECTED_PLATFORM=linux\n"
+        "SAFEYOLO_BLACKBOX_RUN_ID=caller-fixture\n"
         + f"SCRIPT_DIR={shlex.quote(str(tmp_path))}\n"
+        + f"CONFIG_SHARE={shlex.quote(str(tmp_path / 'config-share'))}\n"
+        + f"SAFEYOLO_CONFIG_DIR={shlex.quote(str(tmp_path / 'instance'))}\n"
+        + f"ARTIFACTS_DIR={shlex.quote(str(tmp_path / 'artifacts'))}\n"
         + f'python3() {{ {command} "$@"; }}\n'
-        + f'pytest() {{ {command} pytest "$@"; }}\n'
+        + helper
         + phase
     )
     result = subprocess.run(["bash", str(probe)], capture_output=True, text=True, timeout=10,
                             env={**os.environ, "FAIL_SUITE": failure or "", "SUITE_EXIT": str(exit_code)})
     assert result.returncode == exit_code, result.stdout + result.stderr
     calls = [json.loads(line) for line in capture.read_text().splitlines()]
-    guest = [call for call in calls if call[0].endswith("guest_exec.py")]
-    assert len(guest) == 2 and "--user" in guest[1]
-    for call in guest:
-        args = shlex.split(call[-1])
-        assert "-v" in args and "-rs" in args
-    home = next(call for call in calls if "lifecycle/" in call)
+    phases = [call[call.index("--phase") + 1] for call in calls]
+    assert phases == ["identity", "guest-agent", "guest-root", "host-lifecycle"]
+    for call in calls:
+        assert call[call.index("--lane") + 1] == "linux"
+        pytest_start = max(index for index, arg in enumerate(call) if arg == "--") + 1
+        assert call[pytest_start:pytest_start + 3] == ["--maxfail=1", "-k", "name with spaces"]
+    for call, guest_phase in zip(calls[1:3], ("guest-agent", "guest-root"), strict=True):
+        assert call[0] == str(tmp_path / "harness/containment.py")
+        assert call[call.index("--share") + 1] == str(tmp_path / "config-share")
+        guest = call[call.index("--") + 1:]
+        assert guest[:2] == ["python3", str(tmp_path / "guest_exec.py")]
+        assert guest[guest.index("--pytest-phase") + 1] == guest_phase
+        assert guest[guest.index("--output") + 1] == str(tmp_path / f"artifacts/pytest-{guest_phase}.json")
+        assert "-v" in guest and "-rs" in guest
+    assert all(call[0] == str(tmp_path / "execution_receipt.py") for call in (calls[0], calls[3]))
+    home = calls[3]
     assert "-v" in home and "-rs" in home
