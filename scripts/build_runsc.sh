@@ -34,8 +34,8 @@ bazel test --config="$configuration" --compilation_mode=opt \
 bazel test --config="$configuration" --compilation_mode=opt \
   //runsc/gofer/fs:host_uds_paths_test --test_arg=-test.v
 targets=(//runsc:runsc //runsc/cmd/sentry:gvisor_sentry \
-  //runsc/prewarmer:prewarmer_binary //runsc/fdparking:fdparking_binary)
-names=(runsc gvisor-bin/gvisor_sentry gvisor-bin/gvisor-sentry-prewarmer gvisor-bin/runsc-fd-parking)
+  //runsc/prewarmer:prewarmer_binary //runsc/fdparking:fdparking_binary //runsc/procumounter:procumounter_binary)
+names=(runsc gvisor-bin/gvisor_sentry gvisor-bin/gvisor-sentry-prewarmer gvisor-bin/runsc-fd-parking gvisor-bin/gvisor-proc-umounter)
 bazel build --config="$configuration" --compilation_mode=opt "${targets[@]}"
 
 mkdir -p "$(dirname -- "$output")"

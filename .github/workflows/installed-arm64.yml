@@ -149,7 +149,7 @@ jobs:
           /usr/bin/clang -print-targets | grep -w bpf
           test -r /usr/include/bpf/bpf_helpers.h
           dpkg-query -W "${compiler_packages[@]}" clang libbpf-dev
-      - name: Run the focused upstream tests and build all four runtime files
+      - name: Run the focused upstream tests and build all five runtime files
         if: inputs.runsc_build_run == ''
         shell: bash
         run: |

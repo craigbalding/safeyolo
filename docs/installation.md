@@ -626,10 +626,10 @@ socket access to the listed guest paths; SafeYOLO selects the agent's proxy
 socket directory. The build uses Bazel 8.3.1, Go 1.26.3
 and the upstream opt profile. Source builders need the upstream C/C++ cross
 compilers, Clang with BPF target support, and `libbpf` development headers.
-The producer caches the complete four-file runtime. To reuse a prepared runtime,
+The producer caches the complete five-file runtime. To reuse a prepared runtime,
 set `SAFEYOLO_RUNSC_ARTIFACTS` to its directory before building the host package.
-That directory must contain `runsc` and its three `gvisor-bin` companions from
-the same patched build. The producer checks all four executable headers and
+That directory must contain `runsc` and its four `gvisor-bin` companions from
+the same patched build. The producer checks all five executable headers and
 `runsc`'s version. Sandbox creation preserves upstream's companion version checks.
 Use this prepared-input path if the pinned Bazel cannot run on your build host.
 The public installer downloads the host archive with that runtime already
@@ -736,7 +736,7 @@ identity appears in the existing agent run metadata. A missing or invalid
 selected payload stops startup with a repair action; it does not select
 another runtime silently.
 
-For bundled selection, every runtime launch checks all four executables against
+For bundled selection, every runtime launch checks all five executables against
 the package's `SHA256SUMS`, including launches through namespace helpers and
 extra-mount gofers. An unrelated `runsc` on `PATH` is never selected. If a
 required bundled file is missing or its checksum differs, reinstall the complete
@@ -752,7 +752,7 @@ A cold system comparison must count that common package cost and the separate
 runtime download, verification and administrator setup.
 Bundled runtime fixes arrive through normal SafeYOLO host-package updates;
 there is no separate runtime updater. Current source bundles ship `runsc`,
-`gvisor_sentry`, `gvisor-sentry-prewarmer` and `runsc-fd-parking`. They omit
+`gvisor_sentry`, `gvisor-sentry-prewarmer`, `runsc-fd-parking` and `gvisor-proc-umounter`. They omit
 `checkpointgofer`, `runsc-metric-server` and the separate containerd shim.
 SafeYOLO does not use Google Cloud Storage checkpoints, the metrics server or
 the containerd integration. `package-info` records the bundled

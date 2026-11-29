@@ -211,7 +211,7 @@ def test_runsc_reuse_requires_architecture_complete_inputs_and_output_hashes(tmp
     shutil.copytree(work / "reports", artifact / "reports")
     runtime = artifact / "runtime"
     (runtime / "gvisor-bin").mkdir(parents=True)
-    names = ["runsc", "gvisor-bin/gvisor_sentry", "gvisor-bin/gvisor-sentry-prewarmer", "gvisor-bin/runsc-fd-parking"]
+    names = ["runsc", "gvisor-bin/gvisor_sentry", "gvisor-bin/gvisor-sentry-prewarmer", "gvisor-bin/runsc-fd-parking", "gvisor-bin/gvisor-proc-umounter"]
     for name in names:
         (runtime / name).write_text(f"controlled {architecture} runtime {name}\n")
     (artifact / "reports/SHA256SUMS").write_text("".join(

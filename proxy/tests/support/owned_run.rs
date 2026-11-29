@@ -55,6 +55,7 @@ int main(int argc, char **argv) {{
         "gvisor-bin/gvisor_sentry",
         "gvisor-bin/gvisor-sentry-prewarmer",
         "gvisor-bin/runsc-fd-parking",
+        "gvisor-bin/gvisor-proc-umounter",
     ];
     let mut sums = String::new();
     for name in files {

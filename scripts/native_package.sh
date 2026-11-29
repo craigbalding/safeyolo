@@ -62,11 +62,15 @@ native_executable() {
 runsc_files() {
   printf '%s\n' runsc gvisor-bin/gvisor-sentry-prewarmer \
     gvisor-bin/gvisor_sentry gvisor-bin/runsc-fd-parking
+  # The preceding installed release predates this required sidecar.
+  if [[ ${1:-} != release-20261005.0-safeyolo.2 ]]; then
+    printf '%s\n' gvisor-bin/gvisor-proc-umounter
+  fi
 }
 
 verify_runsc_payload() {
   local directory=$1 platform=$2 expected_version=${3:-release-20261109.0-safeyolo.1} name version
-  while IFS= read -r name; do native_executable "$directory/$name" "$platform" || return; done < <(runsc_files)
+  while IFS= read -r name; do native_executable "$directory/$name" "$platform" || return; done < <(runsc_files "$expected_version")
   version=$("$directory/runsc" --version) || { package_error 'gVisor runtime cannot execute'; return 1; }
   [[ ${version%%$'\n'*} == "runsc version $expected_version" ]] || { package_error "incompatible gVisor runtime: $version; requires $expected_version"; return 1; }
 }

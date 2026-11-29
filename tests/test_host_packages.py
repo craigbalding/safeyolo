@@ -37,18 +37,20 @@ def prepared_runsc(tmp_path):
     directory = tmp_path / "prepared-runsc"
     (directory / "gvisor-bin").mkdir(parents=True)
     executable(directory / "runsc", "runsc version release-20261109.0-safeyolo.1")
-    for name in ("gvisor_sentry", "gvisor-sentry-prewarmer", "runsc-fd-parking"):
+    for name in ("gvisor_sentry", "gvisor-sentry-prewarmer", "runsc-fd-parking", "gvisor-proc-umounter"):
         shutil.copy2(directory / "runsc", directory / "gvisor-bin" / name)
     return directory
 
 
-@pytest.mark.parametrize("defect", [None, "missing", "version", "architecture"])
+@pytest.mark.parametrize("defect", [None, "missing", "missing-proc-umounter", "version", "architecture"])
 def test_runsc_acquisition_checks_the_complete_prepared_input(
     tmp_path, monkeypatch, prepared_runsc, defect,
 ):
     monkeypatch.setenv("SAFEYOLO_RUNSC_ARTIFACTS", str(prepared_runsc))
     if defect == "missing":
         (prepared_runsc / "gvisor-bin/runsc-fd-parking").unlink()
+    elif defect == "missing-proc-umounter":
+        (prepared_runsc / "gvisor-bin/gvisor-proc-umounter").unlink()
     elif defect == "version":
         executable(prepared_runsc / "runsc", "runsc version release-20261005.0")
     elif defect == "architecture":
@@ -64,7 +66,7 @@ def test_runsc_acquisition_checks_the_complete_prepared_input(
     else:
         assert sorted(str(path.relative_to(destination)) for path in destination.rglob("*")
                       if path.is_file()) == [
-            "gvisor-bin/gvisor-sentry-prewarmer", "gvisor-bin/gvisor_sentry",
+            "gvisor-bin/gvisor-proc-umounter", "gvisor-bin/gvisor-sentry-prewarmer", "gvisor-bin/gvisor_sentry",
             "gvisor-bin/runsc-fd-parking", "runsc",
         ]
         for path in destination.rglob("*"):
@@ -124,6 +126,7 @@ def test_runsc_builder_ignores_android_sdk_hints_for_linux_targets(
         '    //runsc/cmd/sentry:gvisor_sentry) name=gvisor-bin/gvisor_sentry;;\n'
         '    //runsc/prewarmer:prewarmer_binary) name=gvisor-bin/gvisor-sentry-prewarmer;;\n'
         '    //runsc/fdparking:fdparking_binary) name=gvisor-bin/runsc-fd-parking;;\n'
+        '    //runsc/procumounter:procumounter_binary) name=gvisor-bin/gvisor-proc-umounter;;\n'
         '    *) exit 92;;\n'
         '  esac\n'
         '  printf "%s/%s\\n" "$RUNSC_TEST_FIXTURE" "$name"\n'
@@ -803,7 +806,7 @@ def package_inputs(tmp_path, request, monkeypatch):
     (runsc / "gvisor-bin").mkdir(parents=True)
     executable(runsc / "runsc", "runsc version release-20261109.0-safeyolo.1")
     for name in ("gvisor-bin/checkpointgofer", "gvisor-bin/gvisor-sentry-prewarmer",
-                 "gvisor-bin/gvisor_sentry", "gvisor-bin/runsc-fd-parking", "gvisor-bin/runsc-metric-server"):
+                 "gvisor-bin/gvisor_sentry", "gvisor-bin/runsc-fd-parking", "gvisor-bin/gvisor-proc-umounter", "gvisor-bin/runsc-metric-server"):
         shutil.copy2(runsc / "runsc", runsc / name)
     monkeypatch.setenv("PACKAGE_RUNSC_FIXTURE", str(runsc))
     (runtime / "licenses").mkdir()
@@ -1681,7 +1684,7 @@ def test_installer_grants_final_runtime_access_before_publishing_config(package_
         "assert not (root / 'config.toml').exists()\n"
         "assert all((runtime.parent / name).is_file() for name in "
         "('runsc', 'gvisor-bin/gvisor-sentry-prewarmer', 'gvisor-bin/gvisor_sentry', "
-        "'gvisor-bin/runsc-fd-parking'))\n"
+        "'gvisor-bin/runsc-fd-parking', 'gvisor-bin/gvisor-proc-umounter'))\n"
         f"pathlib.Path({str(marker)!r}).write_text(str(runtime))\n"
         f"raise SystemExit({grant_status})\n",
     )

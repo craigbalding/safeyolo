@@ -92,6 +92,7 @@ def previous_runsc(bundle):
     executable(bundle / "libexec/runsc", "runsc version release-20261005.0-safeyolo.2")
     for name in ("gvisor_sentry", "gvisor-sentry-prewarmer", "runsc-fd-parking"):
         shutil.copy2(bundle / "libexec/runsc", bundle / "libexec/gvisor-bin" / name)
+    (bundle / "libexec/gvisor-bin/gvisor-proc-umounter").unlink()
     checksums(bundle)
 
 
@@ -109,6 +110,7 @@ def previous_installation(native_cli, host_pair, registry, guest_store, tmp_path
                  "libexec/gvisor-bin/gvisor_sentry", "libexec/gvisor-bin/gvisor-sentry-prewarmer",
                  "libexec/gvisor-bin/runsc-fd-parking"):
         shutil.copy2(first / name, root / name)
+    (root / "libexec/gvisor-bin/gvisor-proc-umounter").unlink()
     return root, second
 
 

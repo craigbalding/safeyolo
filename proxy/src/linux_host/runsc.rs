@@ -16,6 +16,7 @@ pub(super) const FILES: &[&str] = &[
     "gvisor-bin/gvisor-sentry-prewarmer",
     "gvisor-bin/gvisor_sentry",
     "gvisor-bin/runsc-fd-parking",
+    "gvisor-bin/gvisor-proc-umounter",
 ];
 
 pub(crate) fn check_runtime(path: &Path) -> Result<String, Error> {

@@ -194,7 +194,7 @@ records for recovery; it must not be reported as successfully stopped.
 #### Bundled, patched gVisor
 
 Linux bundles carry a private gVisor runtime. Every bundled runtime launch checks
-all four executables against the package checksums. SafeYOLO defaults to this
+all five executables against the package checksums. SafeYOLO defaults to this
 runtime and never silently selects a system or `PATH` copy. Operators can select
 a complete tested runtime explicitly with `--system-runsc`. Missing or invalid
 required bundled bytes stop the launch with a host-package repair action.
@@ -218,7 +218,9 @@ Agents and jobs permit host sockets only at `/safeyolo/proxy`. Separate gofers
 for extra mounts use `--host-uds=none`: their filesystem root is the extra
 share, which contains no proxy mount. Runtime startup requires the sentry
 sidecar from the selected complete payload, including for the patched release
-suffix.
+suffix. The release also requires `gvisor-proc-umounter` to remove the temporary
+`/proc` mount during sandbox startup; SafeYOLO packages and validates it with
+the other four executables.
 
 See the [macOS microVM architecture](microvm-architecture.md) and
 [historical Linux port design](linux-port-design.md) for platform design context.

@@ -25,7 +25,7 @@ native_cli = acquisition.native_cli
 package_info = acquisition.package_info
 
 FILES = ("runsc", "gvisor-bin/gvisor-sentry-prewarmer", "gvisor-bin/gvisor_sentry",
-         "gvisor-bin/runsc-fd-parking")
+         "gvisor-bin/runsc-fd-parking", "gvisor-bin/gvisor-proc-umounter")
 
 
 def command(binary, *arguments, **kwargs):

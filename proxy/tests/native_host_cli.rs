@@ -132,6 +132,7 @@ fn runtime_selection_checks_bundled_bytes_with_an_unrelated_runsc_on_path() {
         "gvisor-bin/gvisor_sentry",
         "gvisor-bin/gvisor-sentry-prewarmer",
         "gvisor-bin/runsc-fd-parking",
+        "gvisor-bin/gvisor-proc-umounter",
     ] {
         owned_run::install_runtime(&root, "#!/bin/sh\nexit 0\n");
         let valid = inspect();
