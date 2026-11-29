@@ -381,15 +381,6 @@ do {
     // lands on the host-side UDS and is forwarded to mitmproxy with
     // the agent-attributed upstream source IP.
     let relayLedger = RelayLedger()
-    incidentCapture?.started {
-        let encoder = JSONEncoder(); encoder.keyEncodingStrategy = .convertToSnakeCase
-        let loops = (try? JSONSerialization.jsonObject(with:encoder.encode(relayLedger.loopStatuses()))) ?? []
-        let active = Array(relayLedger.snapshot().active.sorted { $0.acceptedAt < $1.acceptedAt }.prefix(256))
-        let relays = (try? JSONSerialization.jsonObject(with:encoder.encode(active))) ?? []
-        return ["helper":BuildIdentity.current,"pid":getpid(),"runtime":runner.runtimeStatus.snapshot(),
-                "loops":loops,"oldest_relays":relays,"active_relays":relayLedger.snapshot().active.count,
-                "captured_at":VMIncidentCapture.timestamp()]
-    }
     var proxyRelay: VSockProxyRelay? = nil
     if !config.proxySocketPath.isEmpty {
         proxyRelay = try VSockProxyRelay(
@@ -428,6 +419,17 @@ do {
             changeShare: { request, completion in extraDirectories.request(request, completion: completion) },
             captureStatus: { incidentCapture?.snapshot() ?? ["available":false] })
         control?.start()
+    }
+
+    incidentCapture?.started {
+        let encoder = JSONEncoder(); encoder.keyEncodingStrategy = .convertToSnakeCase
+        let loops = (try? JSONSerialization.jsonObject(with:encoder.encode(relayLedger.loopStatuses()))) ?? []
+        let active = Array(relayLedger.snapshot().active.sorted { $0.acceptedAt < $1.acceptedAt }.prefix(256))
+        let relays = (try? JSONSerialization.jsonObject(with:encoder.encode(active))) ?? []
+        return ["helper":BuildIdentity.current,"pid":getpid(),"runtime":runner.runtimeStatus.snapshot(),
+                "loops":loops,"oldest_relays":relays,"active_relays":relayLedger.snapshot().active.count,
+                "shell_listener_path_present":config.shellSocketPath.isEmpty ? NSNull() : FileManager.default.fileExists(atPath:config.shellSocketPath) as Any,
+                "captured_at":VMIncidentCapture.timestamp()]
     }
 
     // In detach mode (--no-terminal), the VM stays alive until SIGTERM and

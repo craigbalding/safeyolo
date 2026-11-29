@@ -193,11 +193,12 @@ final class VMIncidentCapture {
         collectGuest()
         stateLock.lock(); let dump = helperDump; stateLock.unlock()
         helperObservation = dump?()
-        if let loops = helperObservation?["loops"] as? [[String:Any]], loops.contains(where: {
+        let relayUnavailable = (helperObservation?["loops"] as? [[String:Any]] ?? []).contains(where: {
             $0["state"] as? String == "stopped" || ($0["last_turn"] as? Double).map { now - $0 > 2 } == true
-        }) {
+        })
+        if relayUnavailable || helperObservation?["shell_listener_path_present"] as? Bool == false {
             detect(lastProgress.map {now-$0<Double(limits.progress_timeout_seconds)} == true ? "transport_only_failure" : "transport_failure",
-                finding:"Host relay execution is unavailable; guest progress is a separate observation and a kernel crash is unproved")
+                finding:"Host relay execution or its shell listener path is unavailable; guest progress is a separate observation and a kernel crash is unproved")
         }
         stateLock.lock(); let probeAt = nextProbe; stateLock.unlock()
         if let pending = outstanding {
@@ -259,6 +260,7 @@ final class VMIncidentCapture {
                 "helper_execution": "incident recorder thread made this observation",
                 "helper_runtime":helperObservation?["runtime"] ?? [:],
                 "transport_loops":helperObservation?["loops"] ?? [],
+                "shell_listener_path_present":helperObservation?["shell_listener_path_present"] ?? NSNull(),
                 "guest_progress": lastProgress.map { ["last_response_host_monotonic":$0,"age_seconds":now-$0] as [String:Any] } ?? ["state":"not_observed"],
                 "outstanding_probe": outstanding.map { ["id":$0.id,"age_seconds":now-$0.started,"termination":"unverified"] as [String:Any] } ?? [:],
                 "transport": "shell and relay observations are separately labelled in helper_dump; no shell command is used by this collector",

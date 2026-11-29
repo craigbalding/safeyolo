@@ -73,6 +73,18 @@ struct VMIncidentCaptureTests {
         let remaining = try manifests(root)
         precondition(remaining.count <= 1)
         precondition(FileManager.default.fileExists(atPath:root.appendingPathComponent("incidents/last-expiry.json").path))
-        print("PASS first fault/flood, immutable escalation, single unresolved progress probe, subsequent run and bounded retention")
+        let transport = try capture(root,run:String(repeating:"4",count:32))
+        let listener = root.appendingPathComponent("listener")
+        try Data().write(to:listener)
+        try? FileManager.default.removeItem(at:request)
+        transport.start(); transport.started { ["loops":[],"shell_listener_path_present":FileManager.default.fileExists(atPath:listener.path)] }
+        try wait("transport run submits its progress probe") { FileManager.default.fileExists(atPath:request.path) }
+        let response = try json(request).merging(["lookup_completed":true]) { _,new in new }
+        try JSONSerialization.data(withJSONObject:response).write(to:root.appendingPathComponent("status/incident-progress.json"),options:.atomic)
+        try wait("a correlated response establishes guest progress") { transport.snapshot()["guest_progress"] as? [String:Any] != nil && (transport.snapshot()["guest_progress"] as? [String:Any])?["age_seconds"] != nil }
+        try FileManager.default.removeItem(at:listener)
+        try wait("a missing listener with fresh progress is transport-only") { try manifests(root).contains { $0["run_id"] as? String == String(repeating:"4",count:32) && $0["classification"] as? String == "transport_only_failure" } }
+        transport.finish()
+        print("PASS first fault/flood, immutable escalation, single unresolved progress probe, subsequent run, bounded retention and transport-only listener failure")
     }
 }

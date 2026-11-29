@@ -327,6 +327,13 @@ guest emitted. This path does not establish all-CPU capture, symbolisation or a
 Linux memory dump. It does not change recovery policy. Linux/gVisor, job runtimes
 and host-kernel failures keep their existing diagnostic paths.
 
+The maintained physical-VZ driver is
+`python -m tests.blackbox.host.vz_incidents --help`. It uses an isolated installed
+instance and two disposable workers, including a guest-only panic. Its report
+separates a controlled progress-observer stall from proof of a kernel hang.
+`make -C vm test-incidents` checks first-fault/flood preservation, immutable
+escalation, one unresolved probe, retention and transport-only classification.
+
 ### Inspect a macOS VM helper from the host
 
 Run these commands from the host operator account after installing the current
