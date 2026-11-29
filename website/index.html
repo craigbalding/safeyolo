@@ -28,7 +28,7 @@ claims:
       <p class="kicker">SafeYOLO</p>
       <h1>Stop approving. Start delegating.</h1>
       <p class="tagline">Let agents work. Control where they can reach.</p>
-      <p class="lede">Set the boundary once. Your agents work unattended and only ask when something is genuinely outside it. Get your day back.</p>
+      <p class="lede">Set the boundary once. Your agents work unattended and rarely need to ask. Get your day back.</p>
       <p>SafeYOLO runs Claude Code, OpenAI Codex, Pi and other agents in isolated Linux sandboxes with controlled network and service access. Give agents guest-local root to install tools, run browsers, start services and debug code - without giving them unrestricted access to your host or the Internet.</p>
       <p>Not only for code: agents can also run services and manage remote systems through API calls that SafeYOLO mediates.</p>
       <div class="actions">
@@ -61,7 +61,7 @@ claims:
     <p class="kicker">What's different</p>
     <h2>Techniques you won't find in a plain sandbox.</h2>
     <div class="cards">
-      <div class="card"><h3>One key, many narrow scopes</h3><p>Keep a single powerful API key on your host. Each agent gets its own token that works only for the methods and paths of its capability, so a reader cannot create new keys, change settings or leak the real one.</p><p>SafeYOLO ships ready-to-use definitions for GitHub, Git, Slack, Gmail, Claude and Codex. For your own APIs, your agent prepares a definition with the bundled SafeYOLO skill, or you generate one from an OpenAPI specification; you adopt it.</p><p><a href="/journey/masked-apis/">Masked API walkthrough</a></p></div>
+      <div class="card"><h3>One key, many narrow scopes</h3><p>Keep a single powerful API key on your host. Each agent gets its own token that works only for the methods and paths of its capability, so a reader capability with no key-creation route cannot create keys, and no agent ever holds the real one.</p><p>SafeYOLO ships ready-to-use definitions for GitHub, Git, Slack, Gmail, Claude and Codex. For your own APIs, your agent prepares a definition with the bundled SafeYOLO skill, or you generate one from an OpenAPI specification; you adopt it.</p><p><a href="/journey/masked-apis/">Masked API walkthrough</a></p></div>
       <div class="card"><h3>Agents are challenged before you are</h3><p>When an agent asks for access its capability lacks, SafeYOLO first puts your questions to it, such as where the instruction came from, and can run an independent check, including a second model. You see the request with those answers and findings attached.</p><p><a href="/journey/approvals/">Challenges and approvals</a></p></div>
       <div class="card"><h3>Approvals that show consequences</h3><p>Service definitions can carry an effect model prepared before any request. An approval then shows what the grant adds up to, not just the endpoint.</p><p>For example: an agent that can already run a job asks to edit that job's steps. The approval shows that the two together let it run changed code, and that the change persists after access expires.</p><p><a href="/journey/approvals/">Effect models</a></p></div>
       <div class="card"><h3>Docker without the daemon keys</h3><p>Run Docker inside the agent's own sandbox, share another agent's Docker as a service, or delegate a Docker host you already run. On that host, choose all workloads or one project's containers, networks and volumes. Each management request through SafeYOLO is checked against the agent's capability.</p><p><a href="/journey/docker/">Docker walkthrough</a></p></div>
@@ -154,7 +154,7 @@ claims:
     <div>
       <p>What happens next depends on your policy. Here, unlisted destinations need approval:</p>
       <div class="term"><div class="dim">policy.toml: "*" = { egress = "prompt" }</div><div><span class="prompt">agent$</span> curl https://unknown.example/upload ...</div><div class="bad">HTTP 428 — Network access requires approval</div><div class="dim">Access to unknown.example is not in the allowed hosts list.</div></div>
-      <p>The agent cannot route around that decision: its sandbox has no direct external network interface. The attempt, the decision and its reason are recorded, and you approve or deny it.</p>
+      <p>The agent cannot route around that decision: its sandbox has no direct external network interface. That isolation relies on gVisor on Linux and Apple's Virtualization.framework on macOS, so a vulnerability in either could break it. The attempt, the decision and its reason are recorded, and you approve or deny it.</p>
       <p>The default policy allows any destination, so there the same upload succeeds and is recorded. SafeYOLO does not judge whether data is sensitive or an instruction is malicious, and it does not detect or prevent prompt injection. It limits what an agent can reach to what your policy allows.</p>
       <p>If the request uses a service configured through SafeYOLO's gateway, the real service credential can remain on the host and is injected only after the request is authorised.</p>
       <div class="actions"><a class="btn dark" href="https://github.com/craigbalding/safeyolo">See demos in README</a></div>
