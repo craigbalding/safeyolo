@@ -198,7 +198,7 @@ verify_native_package() {
       awk -v file="./libexec/$runtime_file" '$2 == file && length($1) == 64 { found = 1 } END { exit !found }' "$package/SHA256SUMS" || {
         package_error "gVisor payload is absent from bundle checksums: $runtime_file"; return 1;
       }
-    done < <(runsc_files)
+    done < <(runsc_files "$runsc_version")
     verify_runsc_payload "$package/libexec" "$platform" "$runsc_version" || return
   fi
   verify_native_artifacts "$package/bin" "$package/assets/guest" "$profile" "$platform" || return
