@@ -344,8 +344,18 @@ async fn adopt_counted_jobs(root: &Path, proxy: &mut crate::Proxy, provider: &Pr
     use std::os::unix::fs::PermissionsExt;
     let helper = root.join("counted-helper");
     let marker = root.join("job-starts");
+    // Helpers run with a cleared environment. Resolve the selected interpreter
+    // before spawning, including when python3 is a toolchain shim.
+    let selected = std::process::Command::new("python3")
+        .args(["-c", "import sys; print(sys.executable)"])
+        .output()
+        .unwrap();
+    assert!(selected.status.success());
+    let python = std::str::from_utf8(&selected.stdout).unwrap().trim();
+    let python = python.replace('\'', "'\\''");
     let script = format!(
-        r#"#!/usr/bin/env python3
+        r#"#!/bin/sh
+exec '{python}' - "$@" <<'PYTHON'
 import json, socket, struct, sys
 from pathlib import Path
 with Path({marker:?}).open("a") as marker:
@@ -372,6 +382,7 @@ with socket.socket(socket.AF_UNIX) as stream:
     assert reply["ok"] and reply["value"]["status"] == 200, reply
 print(json.dumps({{"finding":{{"kind":"finding","positive":True}},"source_revision":"counted-helper"}}))
 Path(sys.argv[2]).write_text(json.dumps({{"completion":{{"kind":"guest_call_completed","reported_status":0}},"error":None}}))
+PYTHON
 "#,
         marker = marker.to_string_lossy()
     );
