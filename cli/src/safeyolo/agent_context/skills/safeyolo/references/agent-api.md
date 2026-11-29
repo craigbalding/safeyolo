@@ -180,9 +180,11 @@ plane; a 428 with `X-Blocked-By` is a policy-plane action; a `/api/flows/search`
 
 The proxy intercepts the virtual host `_safeyolo.proxy.internal`;
 the request never goes upstream. Always use plain HTTP and read the
-agent token at request time:
+agent token at request time. In Bash:
 
-```sh
+```bash
+set -o pipefail
+
 sy_api() (
   sy_path="$1"
   shift
@@ -700,17 +702,17 @@ These calls only read retained evidence. The reserved domain and request ID
 below are synthetic examples; replace them with known values when needed.
 
 ```sh
-sy_api /api/flows/contract | jq
-sy_api '/api/flows/search?host=example.invalid&status_class=4xx&limit=20' | jq
+sy_api /api/flows/contract | jq -e .
+sy_api '/api/flows/search?host=example.invalid&status_class=4xx&limit=20' | jq -e .
 sy_api /api/flows/search \
   -X POST -H 'Content-Type: application/json' \
-  -d '{"request_id":"req-synthetic-1693","method":"GET","limit":20}' | jq
+  -d '{"request_id":"req-synthetic-1693","method":"GET","limit":20}' | jq -e .
 ```
 
 The contract has `schema_version: 1`. Its operation definitions come from the
 same filter sets as validation. Each operation lists accepted names, types,
 matching rules, required fields, returned fields and a valid example.
-There are no filter aliases. Unknown or unused filters return HTTP 400.
+Only listed filter names are accepted. Unknown or unused filters return HTTP 400.
 For example, metadata search accepts `status_code`; body search does not.
 Endpoint queries accept attribution, time and pagination filters, rather than
 silently ignoring unsupported host or method filters.
@@ -731,7 +733,9 @@ An endpoint or facet row's own `count` is the number of matching flows in that
 group. Facets have no top-level count and return all groups without pagination.
 
 `effective_query.filters` shows normalized integers and pagination defaults.
-`supplied_fields` distinguishes supplied filters from `defaulted_fields`.
+`supplied_fields` distinguishes executed caller filters from `defaulted_fields`.
+The trusted `evidence_owner` constraint is described separately under visibility;
+a caller-supplied owner value is ignored.
 `limit_clamped` reports a requested limit above 500. Search and body search
 default to 50 rows; endpoints default to 100. All paged operations cap the
 limit at 500. Text search and attribution values are redacted in metadata;
@@ -761,9 +765,11 @@ safe `alternatives`. Codes include `unknown_filter`, `invalid_type`,
 `required_filter`, `invalid_value` and `invalid_json`. Suggestions never rewrite
 input. Store or handler failures remain HTTP 5xx, with no successful empty
 `flows` or hint envelope. The `sy_api` helper keeps the full response body and
-returns a nonzero curl status for HTTP failures or transport timeouts. A caller
-that pipes to `jq` must also preserve the command's exit status (for Bash,
-use `set -o pipefail`). Malformed JSON remains a parse failure.
+returns a nonzero curl status for HTTP failures or transport timeouts. In Bash,
+use `set -o pipefail` so a failed API call still makes a formatting pipeline
+fail. Curl keeps its transport diagnostic on stderr; inspect `PIPESTATUS[0]`
+immediately after a pipeline if you need its exact exit code. Use `jq -e .` to
+reject both malformed JSON and an empty response body.
 
 To search captured indexed bodies, provide both `engagement_id` and `query`.
 Body searches use exact `host`/`path` matches and ANDed FTS5 terms. They return
@@ -773,7 +779,7 @@ only reads retained response-body evidence:
 ```sh
 sy_api /api/flows/body-search \
   -X POST -H 'Content-Type: application/json' \
-  -d '{"engagement_id":"synthetic","query":"needle","limit":20}' | jq
+  -d '{"engagement_id":"synthetic","query":"needle","limit":20}' | jq -e .
 ```
 
 Request and response body detail endpoints return `body_base64`;

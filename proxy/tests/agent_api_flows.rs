@@ -681,6 +681,12 @@ async fn query_validation_is_structured_without_echoing_sensitive_values() {
     for (input, code, field, value_type) in [
         (json!({"methd":"GET"}), "unknown_filter", "methd", "string"),
         (
+            json!({"secret-search-marker.invalid":false}),
+            "unknown_filter",
+            "<unrecognized>",
+            "boolean",
+        ),
+        (
             json!({"from_ts":"2026-11-29"}),
             "invalid_integer",
             "from_ts",

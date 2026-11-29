@@ -194,6 +194,33 @@ impl QueryOperation {
             Self::RequestBodies => "/api/flows/request-body-search",
         }
     }
+    pub fn required_filters(self) -> &'static [&'static str] {
+        if self.body_search() {
+            &["engagement_id", "query"]
+        } else {
+            &[]
+        }
+    }
+    /// Preserve required-field errors before an unresolved caller's 403.
+    /// This validates presence only and performs no store read.
+    pub fn validate_required(self, input: &CircuitValue) -> Result<()> {
+        let Some(filters) = input.as_object() else {
+            return Ok(());
+        };
+        for &field in self.required_filters() {
+            if !filters.get(field).is_some_and(CircuitValue::truthy) {
+                return Err(invalid(
+                    format!("{field} required"),
+                    "required_filter",
+                    field,
+                    filters.get(field),
+                    "non-empty string",
+                    vec![],
+                ));
+            }
+        }
+        Ok(())
+    }
     fn body_search(self) -> bool {
         matches!(self, Self::ResponseBodies | Self::RequestBodies)
     }
@@ -260,7 +287,7 @@ fn filter_contract(operation: QueryOperation, name: &str) -> Value {
         _ => "exact match (SQLite BINARY string comparison)",
     };
     json!({"name":name,"value_type":if INTEGER.contains(&name) {"integer or integer string"} else {"non-empty string"},
-    "matching":matching,"required":operation.body_search() && matches!(name,"query"|"engagement_id"),
+    "matching":matching,"required":operation.required_filters().contains(&name),
     "example":match name {
         "limit" => json!(20), "offset" | "from_ts" => json!(0), "to_ts" => json!(2000),
         "status_code" | "status_min" | "status_max" => json!(200), "status_class" => json!("2xx"),
@@ -273,7 +300,7 @@ pub fn query_contract() -> Value {
     json!({"schema_version":1,"operations":QueryOperation::ALL.map(|op| json!({
         "path":op.path(),"methods":if op==QueryOperation::Search {vec!["GET","POST","DELETE"]} else {vec!["POST"]},
         "filters":op.filters().into_iter().map(|name|filter_contract(op,name)).collect::<Vec<_>>(),
-        "combination":"All filters are ANDed. from_ts <= to_ts and status_min <= status_max. No filter aliases. Unknown filters are errors.",
+        "combination":"All filters are ANDed. from_ts <= to_ts and status_min <= status_max. No implicit filter aliases. Unknown filters are errors.",
         "integers":"JSON integers or signed decimal strings (Unicode decimal digits and single digit-separating underscores); booleans/fractions are invalid. Non-limit values must fit signed 64-bit SQLite integers.",
         "query_parameters":"GET search decodes percent escapes; first value wins for repeated keys. POST and DELETE search read JSON filters without mutations.",
         "order":op.order(),"time":{"unit":"Unix milliseconds","timezone":"UTC","field":"ts_start","from_boundary":"inclusive","to_boundary":"inclusive"},"pagination":if op==QueryOperation::Facets {json!({"kind":"none","limit":null})} else {json!({"kind":"offset","default_limit":op.default_limit(),"max_limit":500,"lookahead_rows":1,"stability":"Traverse an unchanged store; concurrent insertion/deletion can shift offsets."})},
@@ -414,7 +441,7 @@ fn normalize(filters: &CircuitValue, operation: QueryOperation) -> Result<Normal
             .map(|name| if safe(name) { *name } else { "<unrecognized>" })
             .collect::<Vec<_>>()
             .join(", ");
-        let field = if safe(field) { field } else { "<unrecognized>" };
+        let safe_field = if safe(field) { field } else { "<unrecognized>" };
         let message = if operation == QueryOperation::Facets {
             format!("unknown facet filter(s): {names}")
         } else {
@@ -426,7 +453,7 @@ fn normalize(filters: &CircuitValue, operation: QueryOperation) -> Result<Normal
         return Err(invalid(
             message,
             "unknown_filter",
-            field,
+            safe_field,
             filters.get(field),
             "Use a filter from alternatives; requests are never silently corrected",
             valid.iter().map(|s| (*s).into()).collect(),
@@ -517,7 +544,7 @@ fn normalize(filters: &CircuitValue, operation: QueryOperation) -> Result<Normal
         }
     }
     if operation.body_search() {
-        for field in ["engagement_id", "query"] {
+        for &field in operation.required_filters() {
             if !output.0.contains_key(field) {
                 return Err(invalid(
                     format!("{field} required"),

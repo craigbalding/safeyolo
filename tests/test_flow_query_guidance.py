@@ -41,7 +41,10 @@ def test_sy_api_preserves_query_payloads_http_errors_timeouts_and_invalid_json(t
             self.send_response({"/invalid": 400, "/unavailable": 503}.get(self.path, 200))
             self.send_header("Content-Type", "application/json")
             self.end_headers()
-            self.wfile.write(b"{broken" if self.path == "/malformed" else json.dumps(payloads[self.path]).encode())
+            self.wfile.write(
+                b"{broken" if self.path == "/malformed" else
+                b"" if self.path == "/no-json" else json.dumps(payloads[self.path]).encode()
+            )
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Api)
     worker = threading.Thread(target=server.serve_forever, daemon=True)
@@ -51,8 +54,8 @@ def test_sy_api_preserves_query_payloads_http_errors_timeouts_and_invalid_json(t
     )
     try:
         for path, expected_status in [("/empty", 0), ("/invalid", 22), ("/unavailable", 22),
-                                      ("/slow", 28), ("/malformed", None)]:
-            command = recipe + '\nset -o pipefail\nsy_api "$1" --max-time "$2" | jq .'
+                                      ("/slow", None), ("/malformed", None), ("/no-json", None)]:
+            command = recipe + '\nset -o pipefail\nsy_api "$1" --max-time "$2" | jq -e .'
             reply = subprocess.run(
                 ["bash", "-c", command, "flow-query-example", path, "0.1" if path == "/slow" else "2"],
                 capture_output=True, text=True, timeout=5, check=False,
@@ -67,10 +70,11 @@ def test_sy_api_preserves_query_payloads_http_errors_timeouts_and_invalid_json(t
                 assert not reply.stdout
             assert "synthetic-query-token" not in reply.stdout + reply.stderr
             if path == "/slow":
+                assert "curl: (28)" in reply.stderr
                 release_slow.set()
     finally:
         release_slow.set()
         server.shutdown()
         server.server_close()
         worker.join(timeout=2)
-    assert requests == ["/empty", "/invalid", "/unavailable", "/slow", "/malformed"]
+    assert requests == ["/empty", "/invalid", "/unavailable", "/slow", "/malformed", "/no-json"]

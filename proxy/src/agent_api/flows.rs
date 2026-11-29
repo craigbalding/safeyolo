@@ -487,7 +487,7 @@ fn execute(
         }
         _ => {
             let filters = &mut filters.as_mut().expect("collection input parsed").0;
-            let CircuitValue::Object(object) = filters else {
+            if !matches!(filters, CircuitValue::Object(_)) {
                 let error = store
                     .query_page(flow_store::QueryOperation::Search, filters)
                     .expect_err("non-object filters");
@@ -498,15 +498,6 @@ fn execute(
                     value["error"] = json!("Invalid JSON body");
                 }
                 return Ok(reply);
-            };
-            let Some(owner) = owner else {
-                return Ok(Reply::error(403, "Could not identify agent"));
-            };
-            if let Some(previous) = object.insert(
-                "evidence_owner".into(),
-                CircuitValue::Other(Value::String(owner.into())),
-            ) {
-                drop(Filters(previous));
             }
             let operation = match route {
                 Route::Search => flow_store::QueryOperation::Search,
@@ -516,6 +507,23 @@ fn execute(
                 Route::ResponseSearch => flow_store::QueryOperation::ResponseBodies,
                 _ => unreachable!(),
             };
+            if owner.is_none()
+                && let Err(error) = operation.validate_required(filters)
+            {
+                return Ok(query_error(&error));
+            }
+            let Some(owner) = owner else {
+                return Ok(Reply::error(403, "Could not identify agent"));
+            };
+            let CircuitValue::Object(object) = filters else {
+                unreachable!("collection filters checked above")
+            };
+            if let Some(previous) = object.insert(
+                "evidence_owner".into(),
+                CircuitValue::Other(Value::String(owner.into())),
+            ) {
+                drop(Filters(previous));
+            }
             match store.query_page(operation, filters) {
                 Ok(body) => Ok(Reply::new(200, body)),
                 Err(error) if error.validation_message().is_some() => Ok(query_error(&error)),
