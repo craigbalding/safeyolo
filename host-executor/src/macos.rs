@@ -531,14 +531,14 @@ impl MacRuntime {
                 std::thread::sleep(Duration::from_millis(10));
             }
         }
-        // Keep the leader unreaped until the group is quiescent. Its PID anchors
-        // the group against reuse while group-directed signals are possible.
+        // The narrow path retains its leader until group quiescence. The
+        // descendant path separates launcher status from coalition lifetime.
         let status = child.wait(true)?;
         if let Some(job) = &child.launch {
             coalition::stop(job.scope.id)?;
         }
-        // Escaped descendants can retain writers after group quiescence. Bound
-        // this drain too; an escaped producer must not stall result recording.
+        // No workload member remains. Drain only after the trusted helper
+        // closes its copies; output EOF never establishes ownership.
         let (overflow, eof) = child.output(ledger, &receipt.job_id, true)?;
         truncated |= overflow || !eof;
         require(

@@ -148,7 +148,12 @@ fn installed_macos_descendants_keep_ownership_through_session_changes_and_restar
             _ => (),
         }
         let result = f.terminal(&job.job_id);
-        eprintln!("{mode}: {result:?}");
+        eprintln!(
+            "{mode}: state={:?}, stopped={:?}, reason={:?}",
+            result.state,
+            result.native.as_ref().map(|n| n.processes_stopped),
+            result.native.as_ref().map(|n| &n.termination_reason)
+        );
         assert_eq!(
             result.state,
             match mode {
@@ -191,4 +196,132 @@ fn installed_macos_descendants_keep_ownership_through_session_changes_and_restar
     assert!(!result.native.as_ref().unwrap().output_truncated);
     assert!(work.join("escaped-done").exists());
     f.assert_no_side_effects();
+}
+
+#[test]
+#[ignore = "requires an empty owned HFS disk image <=32MiB at SAFEYOLO_HOST_EXECUTOR_FULL_FILESYSTEM"]
+fn installed_macos_host_filesystem_full_preserves_partial_results_and_authorised_recovery() {
+    use std::os::unix::ffi::OsStrExt;
+    let filesystem = PathBuf::from(
+        std::env::var_os("SAFEYOLO_HOST_EXECUTOR_FULL_FILESYSTEM")
+            .expect("provide bounded owned HFS disk image"),
+    );
+    let name = std::ffi::CString::new(filesystem.as_os_str().as_bytes()).unwrap();
+    let mut stat = std::mem::MaybeUninit::<libc::statfs>::zeroed();
+    assert_eq!(unsafe { libc::statfs(name.as_ptr(), stat.as_mut_ptr()) }, 0);
+    let stat = unsafe { stat.assume_init() };
+    assert_eq!(
+        unsafe { std::ffi::CStr::from_ptr(stat.f_fstypename.as_ptr()) }.to_bytes(),
+        b"hfs",
+        "never fill the shared host filesystem"
+    );
+    assert_eq!(
+        unsafe { std::ffi::CStr::from_ptr(stat.f_mntonname.as_ptr()) }.to_bytes(),
+        filesystem.as_os_str().as_bytes()
+    );
+    assert!(stat.f_blocks * u64::from(stat.f_bsize) <= 32 * 1024 * 1024);
+    assert!(stat.f_bavail * u64::from(stat.f_bsize) >= 1024 * 1024);
+    let mut f = fixture(8, 32 * 1024);
+    let work = filesystem.join(f.root.file_name().unwrap());
+    fs::create_dir(&work).unwrap();
+    let mut ops = f.target.package.operations.clone();
+    ops.insert("full".into(), writer(&f, "mac-file-full", &work));
+    install(&mut f, ops);
+    let (job, replay) = f.invoke("full");
+    let result = f.terminal(&job.job_id);
+    eprintln!(
+        "host filesystem full: state={:?}, exit={:?}, stopped={:?}, truncated={:?}",
+        result.state,
+        result.native.as_ref().and_then(|n| n.exit_code),
+        result.native.as_ref().map(|n| n.processes_stopped),
+        result.native.as_ref().map(|n| n.output_truncated)
+    );
+    assert_eq!(result.state, JobState::Failed);
+    let native = result.native.as_ref().unwrap();
+    assert_eq!(native.exit_code, Some(28));
+    assert!(native.processes_stopped && !native.output_truncated);
+    let path = work.join("partial");
+    let total = fs::metadata(&path).unwrap().len();
+    assert!(total > 4096 && total < 32 * 1024 * 1024);
+    let Response::Output { data_base64, .. } = f.call(Action::Output {
+        job_id: job.job_id.clone(),
+        offset: 0,
+        max_bytes: 4096,
+    }) else {
+        panic!("original failure stream")
+    };
+    let original = STANDARD.decode(data_base64).unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&original),
+        format!("host_file_failure_errno=28 partial_bytes={total}\n")
+    );
+    let chunk = |f: &mut Fixture, offset| {
+        let response = f.call(Action::File {
+            job_id: job.job_id.clone(),
+            path: path.to_str().unwrap().into(),
+            offset,
+            max_bytes: 4096,
+            expected_file_revision: None,
+        });
+        let Response::File {
+            data_base64,
+            total_bytes,
+            ..
+        } = response
+        else {
+            panic!("partial file: {response:?}")
+        };
+        assert_eq!(total_bytes, total);
+        assert_eq!(STANDARD.decode(data_base64).unwrap(), vec![b'Z'; 4096]);
+    };
+    chunk(&mut f, 0);
+    f.restart();
+    chunk(&mut f, total - 4096);
+    let Response::Output { data_base64, .. } = f.call(Action::Output {
+        job_id: job.job_id.clone(),
+        offset: 0,
+        max_bytes: 4096,
+    }) else {
+        panic!("retained failure stream")
+    };
+    assert_eq!(STANDARD.decode(data_base64).unwrap(), original);
+    assert!(matches!(
+        f.call_bytes(Verb::Invoke, &replay),
+        Response::Job { .. }
+    ));
+    assert_eq!(f.job(&job.job_id).state, JobState::Failed);
+    let config = f.root.join("target.json");
+    let saved = fs::read(&config).unwrap();
+    let mut settings: Configuration = serde_json::from_slice(&saved).unwrap();
+    settings
+        .target
+        .issuers
+        .get_mut("issuer")
+        .unwrap()
+        .authority
+        .grants
+        .get_mut("grant")
+        .unwrap()
+        .expires_at = now() - 1;
+    f.target = settings.target.clone();
+    fs::write(&config, serde_json::to_vec(&settings).unwrap()).unwrap();
+    assert!(matches!(
+        f.call(Action::File {
+            job_id: job.job_id.clone(),
+            path: path.to_str().unwrap().into(),
+            offset: 0,
+            max_bytes: 4096,
+            expected_file_revision: None
+        }),
+        Response::Refused { .. }
+    ));
+    assert_eq!(fs::metadata(&path).unwrap().len(), total);
+    f.target = serde_json::from_slice::<Configuration>(&saved)
+        .unwrap()
+        .target;
+    fs::write(config, saved).unwrap();
+    chunk(&mut f, 0);
+    f.assert_no_side_effects();
+    fs::remove_file(path).unwrap();
+    fs::remove_dir(work).unwrap();
 }
