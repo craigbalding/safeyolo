@@ -303,6 +303,14 @@ evaluator. Target-owned grants and ceiling values supply target/resource
 identity, typed argument choices, execution principal and validity. The
 assessment composes current/proposed authority with supplied retained-effect
 observations. Expiry does not remove earlier writes, disclosures or persistence.
+For known forwarding, record the concrete target and backend resource identity,
+the observed frontend and backend bindings, observation time and supporting
+evidence through the existing `services assess-host --known-effects` input.
+The evaluator combines that retained effect with matching current or standing
+authority. Another target or backend does not match. Expired or removed access
+does not become usable again because a forwarding observation is retained.
+Keep intended audience, local wire observations and unobserved external reach
+distinct; a loopback backend can have a separately published frontend.
 Unobserved historical state and ambient dependency/alias relationships remain
 explicit limitations. This read-only assessment does not replace issuer policy,
 target admission or the agent/task gateway adapter.
@@ -977,6 +985,18 @@ task, deadline and cleanup controls. A receipt's `processes_stopped` describes
 the helper, not the selected service. Restart can intentionally leave a service
 running. The native receipt discloses these limits; transport completion or
 helper cleanup does not establish a service's final state.
+
+Cancellation or a deadline can terminate a pending service client after its
+manager has already started downstream work. Executor recovery reconciles the
+helper job; it does not replay the service action or undo that downstream work.
+Grant expiry removes further start authority without stopping an existing
+service. Inspect the selected service through its authorised status operation,
+then use a separately authorised stop when required. Manager status and a live
+PID do not establish socket binding, application readiness or audience reach.
+The native forwarding fixture independently checks the selected socket and
+request/response, including after helper cancellation, Linux's pending-start
+deadline, executor restart and start-grant expiry. macOS kickstart completes
+before those observations; it makes no pending-client deadline claim.
 
 The Windows adapter requires explicit `filesystem`, `registry`, `network_ipc`
 and `delegated_services` exceptions. Job Objects bound aggregate process memory,
