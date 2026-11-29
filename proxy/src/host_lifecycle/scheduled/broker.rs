@@ -11,7 +11,7 @@ fn activation_subject(id: &str) -> String {
     format!("{PREFIX}.schedule.{id}.activation")
 }
 
-async fn stream(root: &Path) -> Result<stream::Stream, Error> {
+pub(crate) async fn stream(root: &Path) -> Result<stream::Stream, Error> {
     let js = coord_rooms::jetstream(root).await?;
     Ok(js
         .get_or_create_stream(stream::Config {
@@ -24,7 +24,7 @@ async fn stream(root: &Path) -> Result<stream::Stream, Error> {
         .await?)
 }
 
-async fn publish(
+pub(crate) async fn publish(
     root: &Path,
     subject: String,
     target: String,
