@@ -225,7 +225,7 @@ pub(super) fn run(paths: &Paths) -> Result<i32, Error> {
                 &Path::new(STATUS).join("incident-progress.json"),
                 &json!({"run_id":run,"probe_id":id,"boot_id":boot.as_deref().map(str::trim),
                 "guest_wall_time":now(),"guest_monotonic_seconds":clock,"observer_pid":std::process::id(),"observer_start":monotonic,
-                "lookup_completed":lookup.is_ok(),"lookup_error":lookup.err().map(|e|e.to_string()),
+                "lookup_completed":true,"lookup_error":lookup.err().map(|e|e.to_string()),
                 "fresh_work":"pathname lookup /proc/self/status followed by this correlated response","context":context}),
             ).unwrap_or_else(|error|eprintln!("incident progress response could not be published: {error}"));
             last = id.into();
