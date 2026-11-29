@@ -83,6 +83,20 @@ fn policy_apply_preserves_spec_and_output_path_context() {
 }
 
 #[tokio::test]
+async fn status_reports_saved_configuration_before_coord_has_started() {
+    let root = setup();
+    std::fs::remove_dir_all(root.path().join("data/coord")).unwrap();
+    host_platform::in_instance(root.path().to_owned(), async {
+        let observed = status(root.path(), "report", &config()).unwrap();
+        assert_eq!(observed["saved_configuration"]["spec"], "job.json");
+        assert_eq!(observed["schedule_status"]["state"], "pending");
+        assert_eq!(observed["next_occurrence"]["state"], "unknown");
+        assert!(observed["last_run"].is_null());
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn durable_claim_excludes_duplicates_stale_paused_and_expired_occurrences() {
     let root = setup();
     host_platform::in_instance(root.path().to_owned(), async {

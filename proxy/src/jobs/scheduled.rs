@@ -535,6 +535,7 @@ async fn deliver(
 }
 
 fn status(root: &Path, name: &str, config: &Configuration) -> Result<Value, Error> {
+    coord_rooms::bootstrap(root)?;
     let conn = coord_rooms::open(root)?;
     let receipt = load(&conn, name)?;
     let run: Option<String> = conn
