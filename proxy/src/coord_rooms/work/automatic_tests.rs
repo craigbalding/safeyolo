@@ -431,6 +431,10 @@ PYTHON
     );
     assert_ne!(changed, source);
     fs::write(root.join("github-ca.pem"), &provider.github_ca).unwrap();
+    // HTTPS service requests require the same configured interception CA as
+    // an initialized instance, even when the parent origin is a fixture.
+    let (ca, _) = crate::tls::CertificateAuthority::create().unwrap();
+    fs::write(root.join("fixture-ca.pem"), ca.as_bytes()).unwrap();
     fs::write(root.join("services/github.yaml"), "schema_version: 1\nname: github\ndefault_host: api.github.com\ncapabilities:\n  read:\n    routes:\n      - methods: [GET]\n        path: /repos/owner/repo/issues/*\n").unwrap();
     let changed = format!(
         "{changed}\n[hosts.'api.github.com']\negress='allow'\nservice='github'\n[agents.'gate:bound'.services.github]\ncapability='read'\n"
@@ -440,9 +444,10 @@ PYTHON
     fs::write(
         &path,
         format!(
-            "parent_proxy={:?}\nparent_proxy_hosts=['api.github.com']\nupstream_ca_file={:?}\n{}",
+            "parent_proxy={:?}\nparent_proxy_hosts=['api.github.com']\nupstream_ca_file={:?}\ntls_ca_file={:?}\n{}",
             format!("http://127.0.0.1:{}", provider.port),
             root.join("github-ca.pem"),
+            root.join("fixture-ca.pem"),
             fs::read_to_string(&path).unwrap()
         ),
     )
