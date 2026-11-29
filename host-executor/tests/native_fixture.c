@@ -246,7 +246,48 @@ static int handoff_probe(const char *mode, const char *directory, int forbidden_
     return 0;
 }
 
+/* Finite native fixture: an owned service relays one fixed request/response.
+ * The service manager owns it independently of the confined control client. */
+static int relay_fixture(const char *mode, const char *directory, int port) {
+    char path[PATH_MAX];
+    int forwarding = !strcmp(mode,"forward-service");
+    if (forwarding) {
+        if (snprintf(path,sizeof(path),"%s/backend",directory)>=(int)sizeof(path)) return 190;
+        FILE *config=fopen(path,"r");
+        if (!config || fscanf(config,"%d",&port)!=1 || fclose(config)) return 191;
+    }
+    if (port<=0 || port>65535) return 192;
+    int listener=socket(AF_INET,SOCK_STREAM,0);
+    int reuse=1;
+    if (listener<0 || setsockopt(listener,SOL_SOCKET,SO_REUSEADDR,&reuse,sizeof(reuse))) return 193;
+    struct sockaddr_in address={.sin_family=AF_INET,.sin_addr.s_addr=htonl(INADDR_LOOPBACK),
+        .sin_port=htons((unsigned short)(forwarding ? 0 : port))};
+    if (listener<0 || bind(listener,(struct sockaddr *)&address,sizeof(address)) || listen(listener,8)) return 193;
+    socklen_t size=sizeof(address);
+    if (getsockname(listener,(struct sockaddr *)&address,&size)) return 194;
+    if (snprintf(path,sizeof(path),"%s/%s-address",directory,forwarding ? "frontend" : "backend")>=(int)sizeof(path)) return 195;
+    FILE *bound=fopen(path,"w");
+    if (!bound || fprintf(bound,"127.0.0.1:%u\n",ntohs(address.sin_port))<0 || fclose(bound)) return 196;
+    alarm(120);
+    for (;;) {
+        int peer=accept(listener,NULL,NULL);
+        char request[7],response[7];
+        if (peer<0 || recv(peer,request,7,MSG_WAITALL)!=7 || memcmp(request,"request",7)) return 197;
+        if (forwarding) {
+            int backend=socket(AF_INET,SOCK_STREAM,0);
+            address.sin_port=htons((unsigned short)port);
+            if (backend<0 || connect(backend,(struct sockaddr *)&address,sizeof(address)) || write(backend,request,7)!=7
+                || recv(backend,response,7,MSG_WAITALL)!=7) return 198;
+            close(backend);
+        } else memcpy(response,"backend",7);
+        if (write(peer,response,7)!=7) return 199;
+        close(peer);
+    }
+}
+
 int main(int argc, char **argv) {
+    if (argc>=3 && (!strcmp(argv[1],"forward-service") || !strcmp(argv[1],"echo-backend")))
+        return relay_fixture(argv[1],argv[2],argc>3 ? atoi(argv[3]) : 0);
 #ifdef __APPLE__
     if (argc > 2 && !strcmp(argv[1], "mac-escaped-child")) {
         char path[PATH_MAX];

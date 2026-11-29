@@ -4,6 +4,8 @@
 //! itself needs neither a compiler nor Python.
 use base64::{Engine, engine::general_purpose::STANDARD};
 mod common;
+#[path = "unix_native/delegated_forwarding.rs"]
+mod delegated_forwarding;
 #[cfg(target_os = "linux")]
 #[path = "unix_native/linux_lifecycle.rs"]
 mod linux_lifecycle;

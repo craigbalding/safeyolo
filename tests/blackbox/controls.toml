@@ -552,6 +552,17 @@ scope = "Real macOS executor with owned launchd, Seatbelt and bounded HFS filesy
 adapter = "Signed job/file routes and host observations cover daemonised descendants, cancellation, deadline, restart and host-filesystem exhaustion; ignored unless explicitly selected; no Linux, Windows or whole-issue acceptance"
 
 [[witnesses]]
+paths = ["host-executor/tests/unix_native/delegated_forwarding.rs"]
+controls = ["BB-38"]
+kind = "cargo"
+manifest = "host-executor/Cargo.toml"
+target = "unix_native"
+module = "delegated_forwarding"
+owner = "host-executor/tests/unix_native.rs"
+scope = "Real Linux or macOS executor with an owned forwarding user service and installed assessor"
+adapter = "Independent service/socket observations distinguish helper lifetime from downstream persistence and retained forwarding from current authority; Linux covers pending-start cancellation/deadline/restart, macOS completed kickstart; ignored unless explicitly selected; no Windows or external-audience claim"
+
+[[witnesses]]
 paths = ["proxy/tests/host_execution.rs"]
 controls = ["BB-38"]
 kind = "cargo"
