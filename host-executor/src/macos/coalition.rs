@@ -297,6 +297,47 @@ pub(super) struct Launch {
 mod tests {
     use super::*;
     #[test]
+    fn a_retired_launchd_handle_does_not_reap_a_reused_direct_child_pid() {
+        let mut unrelated = Command::new("/bin/sh")
+            .args(["-c", "exit 7"])
+            .spawn()
+            .unwrap();
+        let mut info = std::mem::MaybeUninit::<libc::siginfo_t>::zeroed();
+        assert_eq!(
+            unsafe {
+                libc::waitid(
+                    libc::P_PID,
+                    unrelated.id(),
+                    info.as_mut_ptr(),
+                    libc::WEXITED | libc::WNOWAIT,
+                )
+            },
+            0
+        );
+        let (socket, _peer) = UnixStream::pair().unwrap();
+        let (pipes, _writes) = output_pipes().unwrap();
+        // A never-issued coalition ID models the old helper's retired scope.
+        // The PID now belongs to a different direct child of this executor.
+        let handle = MacChild {
+            pid: unrelated.id(),
+            pipes,
+            reaped: false,
+            birth: None,
+            launch: Some(
+                LaunchdJob::new(
+                    MacCoalition {
+                        id: u64::MAX,
+                        service: "test-retired-scope".into(),
+                    },
+                    socket,
+                )
+                .unwrap(),
+            ),
+        };
+        drop(handle);
+        assert_eq!(unrelated.wait().unwrap().code(), Some(7));
+    }
+    #[test]
     fn helper_coalition_capture_uses_the_socket_peer_execution_generation() {
         let (socket, _peer) = UnixStream::pair().unwrap();
         let token = peer_token(&socket).unwrap();

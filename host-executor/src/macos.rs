@@ -760,8 +760,12 @@ impl Drop for MacChild {
     fn drop(&mut self) {
         if !self.reaped {
             let _ = self.kill_group();
-            unsafe {
-                libc::waitpid(self.pid as i32, std::ptr::null_mut(), libc::WNOHANG);
+            // A launchd helper is not our child. Its PID can be reused after
+            // launchd reaps it; never consume another job's wait status.
+            if self.launch.is_none() {
+                unsafe {
+                    libc::waitpid(self.pid as i32, std::ptr::null_mut(), libc::WNOHANG);
+                }
             }
         }
     }
