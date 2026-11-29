@@ -13,36 +13,44 @@ flowchart TD
     sym.body_search_needs_engagement(["'/api/flows/body-search' or '/request-body-search' returns 400 / missing 'engagement_id'"])
     sym.flow_wrong_agent(["Flows exist somewhere but not for the agent I expected -- attribution surprise"])
     sym.flow_body_too_large(["Body was captured but truncated / marked as size-limit exceeded"])
-    ev.flow_check_x_test_context["Did the request carry 'X-SafeYolo-Test-Context' with a value that 'test_context_contract.parse_test_context' accepts?"]
-    ev.flow_check_target_hosts["GET /policy -- is 'test_context.target_hosts' non-empty AND does it include the target host?"]
-    ev.flow_check_attribution["GET /agents -- which agent name is the traffic attributed to? Is that the agent I'm querying as?"]
+    sym.flow_partial_page(["Flow query succeeded with pagination.has_more=true"])
+    sym.flow_backend_unavailable(["Flow query failed with HTTP 5xx or a transport/JSON error"])
+    ev.flow_read_metadata["Read effective_query, pagination and hints in the successful response"]
+    ev.flow_read_contract["GET /api/flows/contract -- read accepted filters, returned fields and examples for this operation"]
+    con.flow_next_page(["Reuse the original filters with offset=next_offset; keep the same trusted caller scope"])
+    con.flow_query_failed(["Preserve the failed response or transport diagnostic; it is not an empty successful query"])
+    ev.flow_check_x_test_context["Which accepted test context was applied to this request: explicit header or source-bound declaration?"]
+    ev.flow_check_target_hosts["GET /policy -- inspect target hosts and declared-context injection for the known request"]
+    ev.flow_check_attribution["Read authorized retained flow attribution and the declared engagement context for this request"]
     ev.flow_check_flowstore_config["GET /config -- inspect 'flow_store' settings for 'max_request_body_bytes' and 'max_response_body_bytes'"]
     ev.flow_check_endpoints_list["POST /api/flows/endpoints -- shows distinct endpoints and counts; useful for orienting on what IS stored"]
     ev.flow_read_search_error_body["Read the 400 response body -- it names the unknown filter or invalid parameter"]
     ev.flow_check_engagement_id["Body-search endpoints require both 'engagement_id' and 'query'; both must be POSTed as JSON"]
-    cls.flow_recording_precondition_missing{{"Recording precondition not met (missing X-SafeYolo-Test-Context OR empty target_hosts)"}}
+    cls.flow_recording_precondition_missing{{"Authorized request-specific evidence establishes that no accepted test context was applied"}}
     cls.flow_attribution_scoped_out{{"Traffic was recorded but attributed to a different agent; my query is scoped to me"}}
     cls.flow_bad_filter{{"Search filter uses an unknown or invalid parameter"}}
     cls.flow_body_over_size_limit{{"Body exceeded configured max size and was truncated / not captured"}}
     cls.flow_engagement_required{{"Body-search requires 'engagement_id' -- missing from the request"}}
-    con.flow_add_x_test_context(["Self-correct: add a valid 'X-SafeYolo-Test-Context' header to future outbound requests I want recorded"])
-    con.flow_use_valid_filter(["Rewrite the search using documented filters (see agent-api.md flow-inspection table)"])
-    con.flow_pass_engagement_id(["Include 'engagement_id' (usually the agent name) in body-search JSON payload"])
+    con.flow_add_x_test_context(["For a separately authorized future request, use accepted test context through the existing header or declaration interface"])
+    con.flow_use_valid_filter(["Rewrite the query using the operation definitions from GET /api/flows/contract"])
+    con.flow_pass_engagement_id(["Include the known declared 'engagement_id' and non-empty 'query' in body-search JSON"])
     con.flow_accept_truncation(["The body was too big to store; either accept metadata-only or ask operator to raise the size limit for a specific triage"])
-    con.flow_query_without_agent_scope(["Re-query with a different 'engagement_id' matching the actual attributed agent"])
-    ask.flow_add_target_host[["Ask operator to add the host to 'test_context.target_hosts' in policy (recording will start for future traffic)"]]
+    con.flow_check_engagement_filter(["Check the declared 'engagement_id' filter within the same trusted evidence_owner scope"])
     ask.flow_raise_body_size[["Ask operator to raise 'max_request_body_bytes' / 'max_response_body_bytes' in the flow_store config for a specific triage"]]
 
-    sym.flow_count_zero -->|"next_check"| ev.flow_check_x_test_context
-    sym.flow_count_zero -->|"next_check"| ev.flow_check_target_hosts
-    sym.flow_count_zero -->|"next_check"| ev.flow_check_attribution
-    sym.flow_count_zero -->|"next_check: want to see what IS stored to orient"| ev.flow_check_endpoints_list
-    ev.flow_check_x_test_context -->|"implies: header absent or malformed"| cls.flow_recording_precondition_missing
-    ev.flow_check_target_hosts -->|"implies: target_hosts empty OR does not include the host"| cls.flow_recording_precondition_missing
+    sym.flow_count_zero -->|"next_check"| ev.flow_read_metadata
+    ev.flow_read_metadata -->|"next_check: filter or returned-field meaning is uncertain"| ev.flow_read_contract
+    ev.flow_read_metadata -->|"next_check: known request context is available; an empty page alone does not prove missing context"| ev.flow_check_x_test_context
+    ev.flow_read_metadata -->|"next_check: current authorized recording-policy evidence is needed"| ev.flow_check_target_hosts
+    ev.flow_read_metadata -->|"next_check: authorized attribution evidence for the specific request is available"| ev.flow_check_attribution
+    ev.flow_read_metadata -->|"next_check: explicitly choose a less restrictive query in the same caller scope"| ev.flow_check_endpoints_list
+    sym.flow_partial_page -->|"implies"| con.flow_next_page
+    sym.flow_backend_unavailable -->|"implies"| con.flow_query_failed
+    ev.flow_check_x_test_context -->|"implies: authorized request-specific evidence establishes that neither header nor declared context was applied"| cls.flow_recording_precondition_missing
+    ev.flow_check_target_hosts -->|"next_check: declared fallback was expected; verify the actual applied context"| ev.flow_check_x_test_context
     cls.flow_recording_precondition_missing -->|"implies"| con.flow_add_x_test_context
-    cls.flow_recording_precondition_missing -->|"escalates_to: the host should be a permanent recording target"| ask.flow_add_target_host
-    ev.flow_check_attribution -->|"implies: traffic came from a different agent name"| cls.flow_attribution_scoped_out
-    cls.flow_attribution_scoped_out -->|"implies"| con.flow_query_without_agent_scope
+    ev.flow_check_attribution -->|"implies: authorized request-specific evidence establishes a different owner; otherwise ownership is unknown"| cls.flow_attribution_scoped_out
+    cls.flow_attribution_scoped_out -->|"implies"| con.flow_check_engagement_filter
     sym.flow_no_bodies -->|"next_check"| ev.flow_check_flowstore_config
     sym.flow_body_too_large -->|"next_check"| ev.flow_check_flowstore_config
     ev.flow_check_flowstore_config -->|"implies: body size > configured max_*_body_bytes"| cls.flow_body_over_size_limit
@@ -50,7 +58,8 @@ flowchart TD
     cls.flow_body_over_size_limit -->|"escalates_to: the specific triage needs the full body"| ask.flow_raise_body_size
     sym.flow_400_filter -->|"next_check"| ev.flow_read_search_error_body
     ev.flow_read_search_error_body -->|"implies"| cls.flow_bad_filter
-    cls.flow_bad_filter -->|"implies"| con.flow_use_valid_filter
+    cls.flow_bad_filter -->|"next_check"| ev.flow_read_contract
+    ev.flow_read_contract -->|"implies"| con.flow_use_valid_filter
     sym.body_search_needs_engagement -->|"next_check"| ev.flow_check_engagement_id
     ev.flow_check_engagement_id -->|"implies"| cls.flow_engagement_required
     cls.flow_engagement_required -->|"implies"| con.flow_pass_engagement_id
@@ -62,6 +71,12 @@ flowchart TD
     class sym.body_search_needs_engagement symptom
     class sym.flow_wrong_agent symptom
     class sym.flow_body_too_large symptom
+    class sym.flow_partial_page symptom
+    class sym.flow_backend_unavailable symptom
+    class ev.flow_read_metadata evidence
+    class ev.flow_read_contract evidence
+    class con.flow_next_page conclusion
+    class con.flow_query_failed conclusion
     class ev.flow_check_x_test_context evidence
     class ev.flow_check_target_hosts evidence
     class ev.flow_check_attribution evidence
@@ -78,8 +93,7 @@ flowchart TD
     class con.flow_use_valid_filter conclusion
     class con.flow_pass_engagement_id conclusion
     class con.flow_accept_truncation conclusion
-    class con.flow_query_without_agent_scope conclusion
-    class ask.flow_add_target_host operator_ask
+    class con.flow_check_engagement_filter conclusion
     class ask.flow_raise_body_size operator_ask
 
     %% Entry symptoms (bind an observed symptom here)
@@ -89,3 +103,5 @@ flowchart TD
     style sym.body_search_needs_engagement stroke-width:3px
     style sym.flow_wrong_agent stroke-width:3px
     style sym.flow_body_too_large stroke-width:3px
+    style sym.flow_partial_page stroke-width:3px
+    style sym.flow_backend_unavailable stroke-width:3px

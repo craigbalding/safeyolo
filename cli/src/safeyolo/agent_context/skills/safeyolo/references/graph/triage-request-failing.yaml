@@ -214,9 +214,10 @@ nodes:
     label: "Send one bounded curl request through the configured proxy to the exact timed-out URL; record status, headers, body, and duration"
     source: authored
 
-  - id: ev.check_context_header_and_targets
+  - id: ev.read_flow_query_result
     kind: evidence
-    label: "Confirm request carried X-SafeYolo-Test-Context AND policy test_context.target_hosts non-empty"
+    label: "Read effective_query, pagination and hints; discover accepted inputs through GET /api/flows/contract"
+    detail: "Zero rows describe only this authorized query page. Follow triage-flow-inspection for optional evidence checks; do not infer capture failure, replay traffic or change settings from an empty page. Preserve invalid-query and backend errors as errors."
     source: authored
 
   - id: ev.check_goaway_debug_string
@@ -280,11 +281,6 @@ nodes:
   - id: cls.circuit_open
     kind: classification
     label: "Circuit-breaker tripped for this host"
-    source: authored
-
-  - id: cls.observability_gate
-    kind: classification
-    label: "Observability-plane gap (recording preconditions not met)"
     source: authored
 
   - id: cls.header_wire_format_violation
@@ -517,10 +513,8 @@ edges:
   # Approval gate → operator ask
   - {from: cls.approval_gate, to: ask.watch_for_approval, kind: escalates_to}
 
-  # Flow-search-empty branch — the mistake I made today
-  - {from: sym.flow_search_empty, to: ev.check_context_header_and_targets, kind: next_check}
-  - {from: ev.check_context_header_and_targets, to: cls.observability_gate, kind: implies, when: "either precondition is missing"}
-  - {from: cls.observability_gate, to: con.self_correct_request, kind: implies, when: "recording is what I wanted; either send the header or add host to test_context.target_hosts"}
+  # An empty authorized query page does not establish a capture failure.
+  - {from: sym.flow_search_empty, to: ev.read_flow_query_result, kind: next_check}
 
   # Correlation escape hatch — from any evidence branch, if the picture is unclear, get the request_id and use /explain
   - {from: ev.check_response_body_json, to: ev.check_explain_request_id, kind: next_check, when: "picture is unclear and a validated response request_id is available"}

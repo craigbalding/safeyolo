@@ -7,8 +7,8 @@
 
 mod details;
 mod query;
-pub use query::QueryError;
 pub(crate) use query::integer;
+pub use query::{QueryError, QueryOperation, query_contract};
 mod gzip;
 mod sql;
 
