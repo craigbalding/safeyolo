@@ -360,6 +360,12 @@ fn installed_enrolment_runs_inspection_and_staging_and_recovers_preparation() {
             vec!["network_ipc"],
         )
     };
+    // The endpoint helper is this test's selected executor. Debug builds can
+    // exceed the shipping fixture's 16 MiB snapshot ceiling.
+    let executable_bytes = fs::metadata(executor())
+        .unwrap()
+        .len()
+        .max(16 * 1024 * 1024);
     let request = serde_json::json!({
         "operation_id":format!("req-{:032x}", u128::from_le_bytes(random)),
         "target_id":target,"issuer_id":"bootstrap-fixture","key_id":"task",
@@ -374,7 +380,7 @@ fn installed_enrolment_runs_inspection_and_staging_and_recovers_preparation() {
             "execution_limits":{"timeout_seconds":10,"output_bytes":1024,"memory_bytes":67108864,"processes":8},
             "budgets":{"calls":10,"concurrent":1,"timeout_seconds":10,"output_bytes":1024},
             "duration_seconds":301,"allow_agent_code":true,"allow_run_refresh":true,
-            "executable_bytes":16777216,"dependency_bytes":16777216}
+            "executable_bytes":executable_bytes,"dependency_bytes":16777216}
     });
     let prepare = |request: &serde_json::Value, directory: &Path| {
         Command::new(executor())
