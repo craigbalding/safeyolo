@@ -29,7 +29,7 @@ pub fn install_runtime(root: &Path, script: &str) {
 #include <unistd.h>
 int main(int argc, char **argv) {{
   if (argc == 2 && strcmp(argv[1], "--version") == 0) {{
-    puts("runsc version release-20261005.0-safeyolo.2");
+    puts("runsc version release-20261109.0-safeyolo.1");
     return 0;
   }}
   execv({}, argv);

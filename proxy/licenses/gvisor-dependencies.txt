@@ -1,5 +1,5 @@
-Notices for gVisor release-20261005.0, used by SafeYolo's patched Linux runtime.
-SafeYolo's source changes are recorded in scripts/gvisor/nofollow.patch.
+Notices for gVisor release-20261109.0, used by SafeYolo's patched Linux runtime.
+SafeYolo's source changes are recorded in scripts/gvisor/{portforward,host-uds-paths}.patch.
 Module names and versions below come from the Go build information in the shipped Go executables.
 License and notice texts come from the corresponding versioned Go module archives.
 
@@ -1990,22 +1990,22 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ========================================================================
-golang.org/x/crypto v0.51.0: golang.org/x/crypto@v0.51.0/LICENSE
-Source: https://proxy.golang.org/golang.org/x/crypto/@v/v0.51.0.zip
+golang.org/x/crypto v0.57.0: golang.org/x/crypto@v0.57.0/LICENSE
+Source: https://proxy.golang.org/golang.org/x/crypto/@v/v0.57.0.zip
 golang.org/x/exp v0.0.0-20250711185948-6ae5c78190dc: golang.org/x/exp@v0.0.0-20250711185948-6ae5c78190dc/LICENSE
 Source: https://proxy.golang.org/golang.org/x/exp/@v/v0.0.0-20250711185948-6ae5c78190dc.zip
-golang.org/x/mod v0.36.0: golang.org/x/mod@v0.36.0/LICENSE
-Source: https://proxy.golang.org/golang.org/x/mod/@v/v0.36.0.zip
-golang.org/x/net v0.54.0: golang.org/x/net@v0.54.0/LICENSE
-Source: https://proxy.golang.org/golang.org/x/net/@v/v0.54.0.zip
+golang.org/x/mod v0.41.0: golang.org/x/mod@v0.41.0/LICENSE
+Source: https://proxy.golang.org/golang.org/x/mod/@v/v0.41.0.zip
+golang.org/x/net v0.60.0: golang.org/x/net@v0.60.0/LICENSE
+Source: https://proxy.golang.org/golang.org/x/net/@v/v0.60.0.zip
 golang.org/x/oauth2 v0.36.0: golang.org/x/oauth2@v0.36.0/LICENSE
 Source: https://proxy.golang.org/golang.org/x/oauth2/@v/v0.36.0.zip
-golang.org/x/sync v0.20.0: golang.org/x/sync@v0.20.0/LICENSE
-Source: https://proxy.golang.org/golang.org/x/sync/@v/v0.20.0.zip
-golang.org/x/sys v0.44.0: golang.org/x/sys@v0.44.0/LICENSE
-Source: https://proxy.golang.org/golang.org/x/sys/@v/v0.44.0.zip
-golang.org/x/text v0.37.0: golang.org/x/text@v0.37.0/LICENSE
-Source: https://proxy.golang.org/golang.org/x/text/@v/v0.37.0.zip
+golang.org/x/sync v0.23.0: golang.org/x/sync@v0.23.0/LICENSE
+Source: https://proxy.golang.org/golang.org/x/sync/@v/v0.23.0.zip
+golang.org/x/sys v0.48.0: golang.org/x/sys@v0.48.0/LICENSE
+Source: https://proxy.golang.org/golang.org/x/sys/@v/v0.48.0.zip
+golang.org/x/text v0.42.0: golang.org/x/text@v0.42.0/LICENSE
+Source: https://proxy.golang.org/golang.org/x/text/@v/v0.42.0.zip
 golang.org/x/time v0.15.0: golang.org/x/time@v0.15.0/LICENSE
 Source: https://proxy.golang.org/golang.org/x/time/@v/v0.15.0.zip
 
@@ -2247,7 +2247,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ========================================================================
 gVisor pkg/safecopy/LICENSE
-Source: https://raw.githubusercontent.com/google/gvisor/release-20261005.0/pkg/safecopy/LICENSE
+Source: https://raw.githubusercontent.com/google/gvisor/release-20261109.0/pkg/safecopy/LICENSE
 
 Copyright (c) 2009 The Go Authors. All rights reserved.
 
@@ -2280,7 +2280,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ========================================================================
 gVisor pkg/sentry/time/LICENSE
-Source: https://raw.githubusercontent.com/google/gvisor/release-20261005.0/pkg/sentry/time/LICENSE
+Source: https://raw.githubusercontent.com/google/gvisor/release-20261109.0/pkg/sentry/time/LICENSE
 
 Copyright (c) 2009 The Go Authors. All rights reserved.
 
@@ -2313,7 +2313,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ========================================================================
 gVisor pkg/sync/LICENSE
-Source: https://raw.githubusercontent.com/google/gvisor/release-20261005.0/pkg/sync/LICENSE
+Source: https://raw.githubusercontent.com/google/gvisor/release-20261109.0/pkg/sync/LICENSE
 
 Copyright (c) 2009 The Go Authors. All rights reserved.
 

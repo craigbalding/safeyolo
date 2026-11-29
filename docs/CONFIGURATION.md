@@ -210,8 +210,8 @@ script. [Agent launchers](agent-launchers.md) describe selection and attach.
 
 On Linux, new sandbox starts attach extra directories before guest setup and
 workloads start. If an attachment fails, startup fails and cleans up that attempt.
-This route requires runsc filesystem mount control;
-`release-20261005.0` is the tested runtime input.
+This route requires runsc filesystem mount control, supplied by the bundled
+runtime.
 If the sandbox uses a systemd user scope, each share helper joins that same
 scope before namespace entry. This path requires host `busctl` and the running
 user manager. A failed scope join fails the attachment.
@@ -661,7 +661,7 @@ instead of creating a duplicate or killing a possibly mounted file server.
 An explicit stop/start safely releases that run. No failed command performs
 that restart automatically.
 
-Linux requires runsc dynamic mount control, proved with `release-20261005.0`,
+Linux requires runsc dynamic mount control, supplied by the bundled runtime,
 and startup extras prepared through isolated per-share Gofers. Older running
 sandboxes with baked-in startup binds do not support safe live removal.
 macOS requires a runtime VirtioFS device prepared by the current helper on

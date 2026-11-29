@@ -143,7 +143,7 @@ def test_manual_route_separates_acquisition_and_pins_read_only_qualification():
 def runsc_inputs(tmp_path):
     scripts = tmp_path / "scripts"
     scripts.mkdir()
-    for source in ("build_runsc.sh", "native_package.sh", "gvisor/nofollow.patch", "gvisor/portforward.patch",
+    for source in ("build_runsc.sh", "native_package.sh", "gvisor/portforward.patch",
                    "gvisor/host-uds-paths.patch",
                    "probe_runsc_nofollow.py", "qualify_runsc_nofollow.sh"):
         target = scripts / source
@@ -167,8 +167,8 @@ def runsc_inputs(tmp_path):
 
 
 @pytest.mark.parametrize("architecture,machine,bazel_architecture,bazel_sha256", [
-    ("arm64", "aarch64", "arm64", "52bb74f0880ee87b17e3a1aa41257d0dba9e9cb92df4e83f8f6c656a46df152d"),
-    ("amd64", "x86_64", "x86_64", "17247e8a84245f59d3bc633d0cfe0a840992a7760a11af1a30012d03da31604c"),
+    ("arm64", "aarch64", "arm64", "10ba9cb76d4ee748d274dcc2981992bb12b74a203dc41a9c2eceeb8f29359366"),
+    ("amd64", "x86_64", "x86_64", "7f775b54bbec487efaf0f49ccda1d2ed02cd34f582edfdd6aeeec76e39ef585c"),
     ("arm64", "x86_64", None, None), ("amd64", "aarch64", None, None),
     ("unknown", "x86_64", None, None),
 ])
@@ -198,7 +198,7 @@ def test_runsc_selection_binds_native_runner_and_compiler(
 
 @pytest.mark.parametrize("architecture", ["arm64", "amd64"])
 @pytest.mark.parametrize("damage", [
-    None, "build_runsc.sh", "native_package.sh", "nofollow.patch", "portforward.patch", "host-uds-paths.patch",
+    None, "build_runsc.sh", "native_package.sh", "portforward.patch", "host-uds-paths.patch",
     "probe_runsc_nofollow.py", "qualify_runsc_nofollow.sh", "architecture", "checksum",
 ])
 def test_runsc_reuse_requires_architecture_complete_inputs_and_output_hashes(tmp_path, runsc_inputs, architecture, damage):
@@ -312,16 +312,16 @@ def test_runsc_acquisition_failure_retains_download_diagnostic_and_acquired_inpu
     work = Path(env["RUNSC_WORK"])
     source = work / "source"
     source.mkdir()
-    for name, content in {".bazelversion": "8.3.1\n", "go.mod": "go 1.26.3\n",
+    for name, content in {".bazelversion": "9.3.1\n", "go.mod": "go 1.27.3\n",
                           ".bazelrc": "controlled config\n", "MODULE.bazel": "controlled module\n", "go.sum": "controlled sum\n"}.items():
         (source / name).write_text(content)
-    (tmp_path / "tools/git").write_text('#!/bin/sh\n[ "$3" != rev-parse ] || echo 97e8e896904cb364319cd9758241d3f0bd27a6f4\nexit 0\n')
+    (tmp_path / "tools/git").write_text('#!/bin/sh\n[ "$3" != rev-parse ] || echo a0e6be6fb5e03d8ebea13592f36a097c7e9a41b9\nexit 0\n')
     curl = tmp_path / "tools/curl"
     curl.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > download-args\nprintf partial > "$RUNSC_WORK/tools/bazel"\necho "controlled acquisition failure" >&2\nexit 22\n')
     curl.chmod(0o755)
     result = execute("Acquire the pinned upstream source and compiler", tmp_path, env, RUNSC_JOB)
     assert result.returncode == 22, result.stdout + result.stderr
-    assert "bazel-8.3.1-linux-x86_64" in (tmp_path / "download-args").read_text()
+    assert "bazel-9.3.1-linux-x86_64" in (tmp_path / "download-args").read_text()
     assert "controlled acquisition failure" in (work / "reports/inputs.log").read_text()
     for name in (".bazelversion", ".bazelrc", "MODULE.bazel", "go.mod", "go.sum"):
         assert (work / "reports" / name).read_bytes() == (source / name).read_bytes()

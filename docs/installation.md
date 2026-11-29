@@ -461,13 +461,12 @@ requirements, guest compatibility and configuration checks remain with the
 existing verification owners. Repeating a target reuses verified host archives
 and guest inputs.
 
-Installed Linux packages can retain the bundled stock gVisor
-`release-20261005.0` pin, the earlier patched `release-20261005.0-safeyolo.1`
-pin or the current patched `release-20261005.0-safeyolo.2` pin.
-Upgrade validates the installed package against its exact runtime pin and source.
-A newly selected bundle must use the patched pin. Rollback validates the
+An installed Linux package can use the preceding bundled gVisor
+`release-20261005.0-safeyolo.2` pin. A newly selected bundle must use
+`release-20261109.0-safeyolo.1`. Upgrade validates each package against its exact
+runtime pin and source. Rollback validates the
 retained previous package against its own pin before selecting the complete
-prior pair. Both pins require the complete checksummed runtime payload.
+prior pair. Both packages require the complete checksummed runtime payload.
 
 ### Recover after an interrupted or failed upgrade
 
@@ -613,7 +612,7 @@ Alpine host qualification is separate from the accepted Alpine guest images.
 ## Linux host preparation in new source bundles
 
 The Linux host-package producer selects the required patched
-gVisor `release-20261005.0-safeyolo.2` payload for the bundle's architecture.
+gVisor `release-20261109.0-safeyolo.1` payload for the bundle's architecture.
 The installer checks the required files' checksums, architecture, executable
 permissions and runtime version. It uses that private runtime;
 it does not replace a system `runsc` or add a package repository.
@@ -811,7 +810,7 @@ Both controls acquired the full host archive: 190,882,862 bytes on AMD64 and
 runtime bytes on AMD64 and 120,770,227 on ARM64. Archive byte counts exclude the
 bootstrap, checksum text and protocol overhead. All 18 observed commands on each
 host exited successfully. All four doctor results reported Linux ready,
-`release-20261005.0`, and the expected selected path and bundled or system origin.
+`release-20261109.0-safeyolo.1`, and the expected selected path and bundled or system origin.
 Ubuntu installed a profile for each selected executable path. The bundled
 controls also needed private runtime access grants; the administrator-owned
 system payload needed no such grant. Debian needed no AppArmor profile.

@@ -95,12 +95,12 @@ jobs:
             arm64)
               test "$(uname -m)" = aarch64
               bazel_architecture=arm64
-              bazel_sha256=52bb74f0880ee87b17e3a1aa41257d0dba9e9cb92df4e83f8f6c656a46df152d
+              bazel_sha256=10ba9cb76d4ee748d274dcc2981992bb12b74a203dc41a9c2eceeb8f29359366
               ;;
             amd64)
               test "$(uname -m)" = x86_64
               bazel_architecture=x86_64
-              bazel_sha256=17247e8a84245f59d3bc633d0cfe0a840992a7760a11af1a30012d03da31604c
+              bazel_sha256=7f775b54bbec487efaf0f49ccda1d2ed02cd34f582edfdd6aeeec76e39ef585c
               ;;
             *) echo "Unsupported runsc architecture: $RUNSC_ARCHITECTURE" >&2; exit 2;;
           esac
@@ -110,8 +110,8 @@ jobs:
           git rev-parse HEAD
           df -Pk "$RUNSC_WORK"
           test "$(df -Pk "$RUNSC_WORK" | awk 'NR == 2 {print $4}')" -ge 10485760
-          sha256sum scripts/build_runsc.sh scripts/native_package.sh scripts/gvisor/nofollow.patch scripts/gvisor/portforward.patch scripts/gvisor/host-uds-paths.patch scripts/probe_runsc_nofollow.py scripts/qualify_runsc_nofollow.sh
-          cp scripts/build_runsc.sh scripts/native_package.sh scripts/gvisor/nofollow.patch scripts/gvisor/portforward.patch scripts/gvisor/host-uds-paths.patch scripts/probe_runsc_nofollow.py scripts/qualify_runsc_nofollow.sh "$RUNSC_WORK/reports/"
+          sha256sum scripts/build_runsc.sh scripts/native_package.sh scripts/gvisor/portforward.patch scripts/gvisor/host-uds-paths.patch scripts/probe_runsc_nofollow.py scripts/qualify_runsc_nofollow.sh
+          cp scripts/build_runsc.sh scripts/native_package.sh scripts/gvisor/portforward.patch scripts/gvisor/host-uds-paths.patch scripts/probe_runsc_nofollow.py scripts/qualify_runsc_nofollow.sh "$RUNSC_WORK/reports/"
       - name: Acquire the pinned upstream source and compiler
         if: inputs.runsc_build_run == ''
         shell: bash
@@ -120,14 +120,14 @@ jobs:
           exec > >(tee -a "$RUNSC_WORK/reports/inputs.log") 2>&1
           git init "$RUNSC_WORK/source"
           git -C "$RUNSC_WORK/source" remote add origin https://github.com/google/gvisor.git
-          git -C "$RUNSC_WORK/source" fetch --depth=1 origin 97e8e896904cb364319cd9758241d3f0bd27a6f4
+          git -C "$RUNSC_WORK/source" fetch --depth=1 origin a0e6be6fb5e03d8ebea13592f36a097c7e9a41b9
           git -C "$RUNSC_WORK/source" checkout --detach FETCH_HEAD
-          test "$(git -C "$RUNSC_WORK/source" rev-parse HEAD)" = 97e8e896904cb364319cd9758241d3f0bd27a6f4
-          test "$(cat "$RUNSC_WORK/source/.bazelversion")" = 8.3.1
-          grep -Fx 'go 1.26.3' "$RUNSC_WORK/source/go.mod"
+          test "$(git -C "$RUNSC_WORK/source" rev-parse HEAD)" = a0e6be6fb5e03d8ebea13592f36a097c7e9a41b9
+          test "$(cat "$RUNSC_WORK/source/.bazelversion")" = 9.3.1
+          grep -Fx 'go 1.27.3' "$RUNSC_WORK/source/go.mod"
           cp "$RUNSC_WORK/source/"{.bazelversion,.bazelrc,MODULE.bazel,go.mod,go.sum} "$RUNSC_WORK/reports/"
           curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
-            "https://github.com/bazelbuild/bazel/releases/download/8.3.1/bazel-8.3.1-linux-$BAZEL_ARCHITECTURE" \
+            "https://github.com/bazelbuild/bazel/releases/download/9.3.1/bazel-9.3.1-linux-$BAZEL_ARCHITECTURE" \
             --output "$RUNSC_WORK/tools/bazel"
           printf '%s  %s/tools/bazel\n' "$BAZEL_SHA256" "$RUNSC_WORK" | sha256sum --check --strict -
           chmod +x "$RUNSC_WORK/tools/bazel"
@@ -206,7 +206,7 @@ jobs:
           build_attempt=$(jq -r .run_attempt "$RUNSC_WORK/reports/reused-run.json")
           gh run download "$BUILD_RUN" --repo "$GITHUB_REPOSITORY" \
             --name "runsc-$RUNSC_ARCHITECTURE-$build_head-$BUILD_RUN-$build_attempt" --dir "$RUNSC_WORK/reused"
-          for source in build_runsc.sh native_package.sh nofollow.patch portforward.patch host-uds-paths.patch probe_runsc_nofollow.py qualify_runsc_nofollow.sh; do
+          for source in build_runsc.sh native_package.sh portforward.patch host-uds-paths.patch probe_runsc_nofollow.py qualify_runsc_nofollow.sh; do
             cmp "$RUNSC_WORK/reports/$source" "$RUNSC_WORK/reused/reports/$source"
           done
           grep -F 'Build exit: 0;' "$RUNSC_WORK/reused/reports/build.log"
