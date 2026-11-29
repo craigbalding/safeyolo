@@ -459,8 +459,17 @@ pub(crate) async fn observe(
     observations.push(Observation::new("operational_records", false));
     match crate::vm_incidents::list(root, instance, &agent.id) {
         Ok(result) => {
+            let mut unavailable =
+                result["unavailable"].as_u64().unwrap_or(0) > 0 || result["truncated"] == true;
             for incident in result["incidents"].as_array().into_iter().flatten() {
-                let event = json!({"kind":"guest_incident","sequence":0,"at":incident["detected_at"],
+                let Some(at) = incident["detected_at"]
+                    .as_str()
+                    .and_then(crate::policy::support::diagnostics::timestamp)
+                else {
+                    unavailable = true;
+                    continue;
+                };
+                let event = json!({"kind":"guest_incident","sequence":0,"at":at.unix_timestamp(),
                     "state":{"incident_id":incident["incident_id"],"classification":incident["classification"],
                     "finding":incident["finding"]},"expected_stop":false});
                 refs.push(reference(
@@ -475,10 +484,7 @@ pub(crate) async fn observe(
                     &event,
                 )?);
             }
-            observations.push(Observation::new(
-                "vm_incidents",
-                result["unavailable"].as_u64().unwrap_or(0) > 0,
-            ));
+            observations.push(Observation::new("vm_incidents", unavailable));
         }
         Err(_) => observations.push(Observation::new("vm_incidents", true)),
     }
@@ -545,4 +551,86 @@ fn guest_event(event: &Value) -> Value {
         "at":event["at"].as_f64(),"state":state,"reason":reason,"exit_code":event["exit_code"].as_i64(),
         "exit_signal":event["exit_signal"].as_i64(),"wait_status":event["wait_status"].as_i64(),
         "restart_count":event["restart_count"].as_u64(),"expected_stop":event["expected_stop"] == true})
+}
+
+#[cfg(test)]
+mod incident_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn retained_incident_uses_numeric_event_time_without_a_live_guest_and_coalesces() {
+        let root = tempfile::tempdir().unwrap();
+        let config = root.path().join("config.toml");
+        std::fs::write(&config, "admin_port=0\nlisteners=[]\n").unwrap();
+        std::fs::write(
+            root.path().join("policy.toml"),
+            format!(
+                "{}\n[agents.worker]\nagent_id='ag-11111111111111111111111111111111'\nfolder={}\n",
+                include_str!("../../config/native/policy.toml"),
+                serde_json::to_string(root.path().to_str().unwrap()).unwrap()
+            ),
+        )
+        .unwrap();
+        let instance = "sy-11111111111111111111111111111111";
+        let id = "22222222222222222222222222222222";
+        let agent_id = "ag-11111111111111111111111111111111";
+        let path = root
+            .path()
+            .join("data/vm-incidents")
+            .join(agent_id)
+            .join("incidents")
+            .join(id);
+        std::fs::create_dir_all(&path).unwrap();
+        let manifest = json!({"instance_id":instance,"agent_id":agent_id,"incident_id":id,
+            "run_id":"33333333333333333333333333333333","detected_at":"2026-11-29T12:00:00Z",
+            "classification":"kernel_warning","finding":"controlled retained warning","phase":"retained","artifacts":{}});
+        std::fs::write(path.join("incident.json"), manifest.to_string()).unwrap();
+        crate::host_platform::in_config(config, async {
+            let agent = crate::host_agents::list().unwrap().remove(0);
+            let first = observe(root.path(), instance, &agent).await.unwrap();
+            let refs = first
+                .0
+                .iter()
+                .filter(|r| r.kind == Notification::GuestIncident)
+                .collect::<Vec<_>>();
+            assert_eq!(refs.len(), 1);
+            let reference = refs[0];
+            assert_eq!(reference.source_time, json!(1795953600));
+            assert_eq!(reference.run_id, manifest["run_id"]);
+            assert_eq!(
+                evidence(root.path(), reference).unwrap()["event"]["incident_id"],
+                id
+            );
+            let again = observe(root.path(), instance, &agent).await.unwrap();
+            assert_eq!(
+                again
+                    .0
+                    .iter()
+                    .find(|r| r.kind == Notification::GuestIncident)
+                    .unwrap()
+                    .event_id,
+                reference.event_id
+            );
+            // One damaged retained record must not hide the other incident.
+            let other = path.with_file_name("44444444444444444444444444444444");
+            std::fs::create_dir(&other).unwrap();
+            let mut bad = manifest.clone();
+            bad["incident_id"] = json!(other.file_name().unwrap());
+            bad["detected_at"] = json!("invalid");
+            std::fs::write(other.join("incident.json"), bad.to_string()).unwrap();
+            let (refs, health) = observe(root.path(), instance, &agent).await.unwrap();
+            assert_eq!(
+                refs.iter()
+                    .filter(|r| r.kind == Notification::GuestIncident)
+                    .count(),
+                1
+            );
+            assert!(
+                health
+                    .iter()
+                    .any(|h| h.source == "vm_incidents" && h.unavailable.is_some())
+            );
+        })
+        .await;
+    }
 }

@@ -341,7 +341,7 @@ nodes:
       obtain_from: "safeyolo-vm built from the exact trusted-base Swift sources with the operator-approved Apple toolchain"
       sources:
         - path: vm/Makefile
-          sha256: abe456971ca36877b33542753d546539fa36944132f430054e624b1ab43b883c
+          sha256: 04201f7c0c5fb3b56c6dbb0302759db449b767ed5ba09221f999a77f8dbeb78c
         - path: vm/Package.swift
           sha256: cacd73db22ee6e881da5cbbcdd9de7f8d56a920951b6feca6ac65d637bcbc47b
         - path: vm/test/snapshot-smoke.sh

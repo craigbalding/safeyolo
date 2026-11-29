@@ -424,10 +424,11 @@ do {
     incidentCapture?.started {
         let encoder = JSONEncoder(); encoder.keyEncodingStrategy = .convertToSnakeCase
         let loops = (try? JSONSerialization.jsonObject(with:encoder.encode(relayLedger.loopStatuses()))) ?? []
-        let active = Array(relayLedger.snapshot().active.sorted { $0.acceptedAt < $1.acceptedAt }.prefix(256))
+        let snapshot = relayLedger.snapshot()
+        let active = Array(snapshot.active.sorted { $0.acceptedAt < $1.acceptedAt }.prefix(256))
         let relays = (try? JSONSerialization.jsonObject(with:encoder.encode(active))) ?? []
         return ["helper":BuildIdentity.current,"pid":getpid(),"runtime":runner.runtimeStatus.snapshot(),
-                "loops":loops,"oldest_relays":relays,"active_relays":relayLedger.snapshot().active.count,
+                "loops":loops,"oldest_relays":relays,"active_relays":snapshot.active.count,
                 "shell_listener_path_present":config.shellSocketPath.isEmpty ? NSNull() : FileManager.default.fileExists(atPath:config.shellSocketPath) as Any,
                 "captured_at":VMIncidentCapture.timestamp()]
     }

@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
 """Exercise retained incidents on two owned disposable physical-Mac VZ workers.
 
-Install the candidate bundle in an isolated instance, start its proxy, and
-create stopped supervisor workers running ``exec sleep 900``. Supply their
-names and an empty disk-backed scratch directory. The driver grants only these
+Install the candidate bundle in an isolated instance. Create stopped supervisor workers running ``exec sleep 900``. Supply their
+names, a stopped proxy and an empty disk-backed scratch directory. The driver
+starts the proxy in its own foreground session and grants only these
 fixture identities, stops/restarts them, writes synthetic kernel reports,
 stalls a controlled guest-progress stall, removes its own shell listener and
 finally panics its own guest. It never changes host privilege or recovery policy.
 The kernel replacement affects only this instance's cloned share/Image and is
-restored before another start. Both workers are stopped on exit. Host resource
-measurements can wrap the existing owned VZ runner; observations below also
+restored before another start. The exit path stops the workers and proxy and
+records cleanup failures. Host resource measurements can wrap the existing
+owned VZ runner; observations below also
 retain probe cadence and bounded storage at idle/load/flood boundaries.
 """
 from __future__ import annotations
@@ -20,6 +21,7 @@ import hashlib
 import json
 import os
 import shlex
+import signal
 import subprocess
 import time
 import uuid
@@ -31,9 +33,12 @@ from tests.blackbox.guest_exec import guest_command_args, guest_http_request
 def run(args):
     cli = str(args.cli.resolve())
     root = args.instance_dir.resolve()
-    env = {**os.environ, "SAFEYOLO_CONFIG_DIR": str(root)}
+    env = {**os.environ, "SAFEYOLO_CONFIG_DIR": str(root),
+           "SAFEYOLO_NATIVE_CONFIG_PATH": str(root / "config.toml")}
     args.scratch.mkdir(mode=0o700)
-    report = {"checks": [], "samples": [], "cleanup": {"complete": False}}
+    report = {"checks": [], "samples": [], "runs": [], "cleanup": {"complete": False},
+              "installed_version": subprocess.check_output([cli, "--version"], text=True).strip(),
+              "package_info": (root / "package-info").read_text()}
     selected = [cli, "--instance-dir", str(root)]
     kernel = root / "share/Image"
     backup = args.scratch / "original-Image"
@@ -76,6 +81,8 @@ def run(args):
     def start(name):
         booted = host("agent", "start", name, "--sandbox-only")
         wait("fresh guest shell", lambda: shell(name, "true", check=False).returncode == 0)
+        report["runs"].append({"agent": name, "run_id": booted["run_id"],
+            "runtime": json.loads((root / "agents" / name / "runtime.json").read_text())})
         return booted
 
     def observation(agent_id, run_id):
@@ -91,6 +98,7 @@ def run(args):
     identities = {name: host("agent", "status", name) for name in (args.support, args.target)}
     assert all(row["runtime_state"] == "stopped" for row in identities.values())
     report["identities"] = identities
+    assert host("status")["proxy_state"] != "running", "stop the isolated proxy before this single-session driver; do not signal a foreign SSH sandbox"
     instance = host("support", "grants")["instance_id"]
 
     def grant(name, requester, subject, *, admin=False):
@@ -98,11 +106,17 @@ def run(args):
             "support": {"name": requester, "agent_id": identities[requester]["agent_id"]},
             "targets": [{"name": subject, "agent_id": identities[subject]["agent_id"]}],
             "guest_admin": admin, "guest_logs": [], "lifecycle": [],
-            "expires_at": None, "acknowledgment": None}
+            "notifications": [], "signal_rooms": [], "expires_at": None, "acknowledgment": None}
         if not admin:
             value["diagnostics"] = {"audit": False, "runtime": False, "incidents": True,
                 "rooms": [], "system_categories": [], "history": {"since": None, "until": None,
                 "future": True}, "snapshot": False, "runs": {}}
+        stored = next((item for item in host("support", "grants")["grants"] if item["name"] == name), None)
+        if stored:
+            expected = {**value, "acknowledgment": stored["grant"]["acknowledgment"]}
+            assert stored["grant"] == expected, "existing fixture grant differs; inspect before resumption"
+            assert stored["active"], "existing fixture grant is inactive; inspect its canonical authority"
+            return stored
         proposal = {"expected_revision": None, "grant": value}
         path = args.scratch / (name + ".json")
         path.write_text(json.dumps(proposal))
@@ -120,6 +134,7 @@ def run(args):
         return body, who
 
     try:
+        host("start")
         grant("incident-delegated", args.support, args.target)
         grant("incident-own", args.target, args.target)
         grant("incident-inner", args.support, args.support)
@@ -131,9 +146,18 @@ def run(args):
         wait("correlated guest progress", lambda: observation(agent_id, run_id)
              .get("guest_progress", {}).get("age_seconds") is not None)
         sample("idle", agent_id, run_id)
+        assert not incidents(), "healthy idle produced an incident"
+        host("agent", "stop", args.target)
+        booted = start(args.target)
+        run_id = booted["run_id"]
+        wait("load-run progress", lambda: observation(agent_id, run_id).get("guest_progress", {}).get("age_seconds") is not None)
         shell(args.target, "end=$((SECONDS+5)); while [ $SECONDS -lt $end ]; do sha256sum /bin/bash >/dev/null; done")
         sample("load", agent_id, run_id)
-        assert not incidents(), "healthy idle/load produced an incident"
+        assert not incidents(), "healthy load produced an incident"
+        host("agent", "stop", args.target)
+        booted = start(args.target)
+        run_id = booted["run_id"]
+        wait("flood-run progress", lambda: observation(agent_id, run_id).get("guest_progress", {}).get("age_seconds") is not None)
         marker = "incident-" + uuid.uuid4().hex
         shell(args.target, "sudo -n sh -c " + shlex.quote(
             "printf '<4>" + marker + " precontext\\n<4>WARNING: " + marker +
@@ -184,7 +208,10 @@ def run(args):
         restarted = start(args.target)
         run_id = restarted["run_id"]
         wait("restart progress", lambda: observation(agent_id, run_id).get("guest_progress", {}).get("age_seconds") is not None)
-        pid = int(shell(args.target, "ps -eo pid,args | awk '$2 == \"/safeyolo/safeyolo-guest\" && $3 == \"incident-observe\" {print $1}'").stdout.strip())
+        response = json.loads(shell(args.target, "sudo -n cat /safeyolo-status/incident-progress.json").stdout)
+        assert response["run_id"] == run_id
+        pid = response["observer_pid"]
+        assert type(pid) is int and pid > 1
         shell(args.target, f"sudo -n kill -STOP {pid}")
         stalled = wait("controlled observer stall", lambda: incident("inferred_loss_of_progress", run_id), 60)
         pending = stalled["observations"]["outstanding_probe"]["id"]
@@ -213,6 +240,7 @@ def run(args):
             "operation": {"action": "guest_command", "command":
                 "sudo -n sh -c 'echo c > /proc/sysrq-trigger'", "timeout_seconds": 5}}
         report["fault_operation"] = operation
+        args.output.write_text(json.dumps(report, indent=2) + "\n")
         request(args.support, "/support/operations", operation)
         fault = wait("explicit controlled kernel panic retained", lambda: incident("kernel_fault", run_id))
         assert fault["boot_artifacts_sha256"]["kernel"] == original_hash
@@ -235,7 +263,19 @@ def run(args):
                 assert host("agent", "status", name)["runtime_state"] == "stopped"
             except (OSError, subprocess.SubprocessError, AssertionError) as error:
                 failures.append({"agent": name, "error": str(error)[:1800]})
+        try:
+            host("stop")
+            assert host("status")["proxy_state"] != "running"
+        except (OSError, subprocess.SubprocessError, AssertionError) as error:
+            failures.append({"proxy": str(root), "error": str(error)[:1800]})
         report["cleanup"] = {"complete": not failures, "failures": failures}
+        report["resource_measurements"] = []
+        for item in report["runs"]:
+            pid = item["runtime"]["backend_pid"]
+            resource = args.scratch.parent / f"helper-resources-{pid}.txt"
+            report["resource_measurements"].append({"agent": item["agent"], "run_id": item["run_id"],
+                "backend_pid": pid, "scope": "owned runner/helper subtree from boot through stop; includes guest workload",
+                "time_l": resource.read_text()[:8000] if resource.exists() else None})
         args.output.write_text(json.dumps(report, indent=2) + "\n")
         assert not failures, failures
 
@@ -248,6 +288,12 @@ def main():
     parser.add_argument("--target", default="fault")
     parser.add_argument("--scratch", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    def interrupted(signum, _frame):
+        raise InterruptedError(f"physical driver interrupted by signal {signum}")
+
+    # A lost foreground SSH caller must still reach the owned-worker cleanup.
+    for signum in (signal.SIGHUP, signal.SIGTERM):
+        signal.signal(signum, interrupted)
     run(parser.parse_args())
 
 

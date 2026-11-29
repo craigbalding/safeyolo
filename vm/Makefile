@@ -1,4 +1,4 @@
-.PHONY: build debug install install-helper debug-install verify clean guest-tools test-relays test-control test-admission test-incidents
+.PHONY: build debug install install-helper debug-install verify clean guest-tools test-relays test-control test-admission test-incidents test-incident-costs
 
 PROFILE ?= production
 BUILD_ROOT = $(if $(filter production,$(PROFILE)),.build,.build/$(PROFILE))
@@ -51,6 +51,11 @@ test-incidents:
 	mkdir -p .build
 	swiftc -O -g Sources/SafeYoloVM/VMIncidentCapture.swift test/VMIncidentCaptureTests.swift -o .build/incident-tests
 	$(PYTHON) -c 'import subprocess; subprocess.run([".build/incident-tests"], check=True, timeout=40)'
+
+test-incident-costs:
+	mkdir -p .build
+	swiftc -O -g Sources/SafeYoloVM/VMIncidentCapture.swift test/VMIncidentCaptureCosts.swift -o .build/incident-costs
+	$(PYTHON) -c 'import subprocess; subprocess.run([".build/incident-costs"], check=True, timeout=40)'
 
 LIMA_VM = safeyolo-builder
 UNAME := $(shell uname)

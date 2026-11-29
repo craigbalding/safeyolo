@@ -13,6 +13,17 @@ use std::{
 
 const STATUS: &str = "/safeyolo-status";
 const RING_BYTES: usize = 128 * 1024;
+const PROCESS_BYTES: usize = 64 * 1024;
+
+fn keep_process(processes: &mut Vec<Value>, bytes: &mut usize, record: Value) -> bool {
+    let size = record.to_string().len();
+    if bytes.saturating_add(size) > PROCESS_BYTES {
+        return false;
+    }
+    *bytes += size;
+    processes.push(record);
+    true
+}
 
 fn text(path: &str, limit: u64) -> Result<Value, Error> {
     let file = fs::OpenOptions::new()
@@ -28,6 +39,8 @@ fn text(path: &str, limit: u64) -> Result<Value, Error> {
 fn process_context() -> Value {
     let mut processes = Vec::new();
     let mut scanned = 0;
+    let mut bytes = 0;
+    let mut truncated = false;
     let result = (|| -> Result<(), Error> {
         for entry in fs::read_dir("/proc")? {
             let entry = entry?;
@@ -40,20 +53,28 @@ fn process_context() -> Value {
             };
             scanned += 1;
             if scanned > 256 {
+                truncated = true;
                 break;
             }
             let path = format!("/proc/{pid}/stat");
-            match text(&path, 4096) {
-                Ok(stat) => processes.push(json!({"pid":pid,"stat":stat})),
+            let record = match text(&path, 4096) {
+                Ok(stat) => json!({"pid":pid,"stat":stat}),
                 Err(e)
                     if e.downcast_ref::<std::io::Error>()
-                        .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound) => {}
-                Err(e) => processes.push(json!({"pid":pid,"unavailable":e.to_string()})),
+                        .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound) =>
+                {
+                    continue;
+                }
+                Err(e) => json!({"pid":pid,"unavailable":e.to_string()}),
+            };
+            if !keep_process(&mut processes, &mut bytes, record) {
+                truncated = true;
+                break;
             }
         }
         Ok(())
     })();
-    json!({"collected_at":now(),"processes":processes,"process_scan_truncated":scanned>256,"process_error":result.err().map(|e|e.to_string()),
+    json!({"collected_at":now(),"processes":processes,"process_scan_truncated":truncated,"process_bytes":bytes,"process_byte_limit":PROCESS_BYTES,"process_error":result.err().map(|e|e.to_string()),
         "mountinfo":text("/proc/self/mountinfo",16*1024).unwrap_or_else(|e|json!({"error":e.to_string()})),
         "kernel_release":text("/proc/sys/kernel/osrelease",1024).unwrap_or(Value::Null),
         "cmdline":text("/proc/cmdline",4096).unwrap_or(Value::Null),
@@ -216,6 +237,26 @@ pub(super) fn run(paths: &Paths) -> Result<i32, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn process_context_fits_the_host_progress_response_budget() {
+        let mut processes = Vec::new();
+        let mut bytes = 0;
+        for pid in 1..=256 {
+            let record = json!({"pid":pid,"stat":{"text":"x".repeat(4096),"truncated":true}});
+            if !keep_process(&mut processes, &mut bytes, record) {
+                break;
+            }
+        }
+        assert!(
+            processes.len() < 256,
+            "per-process limits alone overflow the host response budget"
+        );
+        let response = json!({"run_id":"1".repeat(32),"probe_id":"2".repeat(36),
+            "lookup_completed":true,"context":{"processes":processes,
+            "mountinfo":{"text":"m".repeat(16*1024)},"cmdline":{"text":"c".repeat(4096)}}});
+        assert!(response.to_string().len() < 128 * 1024);
+        assert!(bytes <= PROCESS_BYTES);
+    }
     #[test]
     fn raw_ring_keeps_priority_sequence_time_and_reports_bounded_history() {
         let mut ring = Ring::default();
