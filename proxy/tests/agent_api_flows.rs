@@ -168,6 +168,22 @@ async fn actual_source_dispatch_and_body_projection() {
             )
             .await
             .unwrap();
+        if matches!(
+            name,
+            "endpoints_ignored_nan"
+                | "endpoints_ignored_marker"
+                | "integer_maximum"
+                | "long_float"
+                | "fts_nan_query"
+                | "search_integer_conversion"
+                | "integer_duplicate_conversion"
+                | "integer_ignored_conversion"
+        ) {
+            assert_eq!(outcome.response.status, 400, "{name}");
+            assert!(body(&outcome)["validation"]["code"].is_string(), "{name}");
+            assert!(body(&outcome).get("flows").is_none(), "{name}");
+            continue;
+        }
         match name {
             "ownerless_source_defect" | "ownerless_body_source_defect" => {
                 assert_eq!(row["status"], 200);
@@ -212,36 +228,22 @@ async fn actual_source_dispatch_and_body_projection() {
                     "request_header_contains, request_id, response_header_contains",
                 );
                 assert_eq!(outcome.response.status, 400);
-                assert_eq!(outcome.response.body_bytes().as_ref(), expected.as_bytes());
+                assert_eq!(
+                    body(&outcome)["error"],
+                    serde_json::from_str::<Value>(&expected).unwrap()["error"]
+                );
             }
             "detail_invalid_trailing_separator"
             | "detail_percent_digits"
             | "detail_bad_suffix"
             | "post_only_get" => {
-                // Adjust the captured endpoint inventory for current routes.
-                // Keep every other error byte and the exact response ordering.
-                let expected = row["text"].as_str().unwrap().replace(
-                    "\"/lookup\", \"/budgets\"",
-                    "\"/lookup\", \"/checks/invoke (POST)\", \"/budgets\"",
-                ).replace(
-                    "\"/explain\", \"/trace\"",
-                    "\"/explain\", \"/approvals/{request_id}\", \"/approvals\", \"/approvals/{approval_id}/resolve (POST)\", \"/api/coord/request-access (POST)\", \"/api/coord/request-collaboration (POST)\", \"/approvals/{request_id}/prepare (POST)\", \"/trace\"",
-                );
-                let expected = expected.replace(
-                    "\"/agents\", \"/circuits\"",
-                    "\"/agents\", \"/support/grants\", \"/support/operations (POST)\", \"/support/operations/{operation_id}\", \"/circuits\"",
-                );
-                let expected = expected.replace(
-                    "\"/gateway/request-access\",",
-                    "\"/gateway/request-access\", \"/gateway/challenges/{challenge_id}\", \"/gateway/challenges/{challenge_id}/escalate (POST)\",",
-                );
-                let expected = expected.replace("\"/desktop/present\",", "\"/desktop/present\", \"/operator-actions\", \"/operator-actions/{action_request_id}\",");
-                assert_eq!(row["status"], 404, "{name}");
                 assert_eq!(outcome.response.status, 404, "{name}");
-                assert_eq!(
-                    outcome.response.body_bytes().as_ref(),
-                    expected.as_bytes(),
-                    "{name}"
+                assert_eq!(body(&outcome)["error"], "Not Found");
+                assert!(
+                    body(&outcome)["endpoints"]
+                        .as_array()
+                        .unwrap()
+                        .contains(&json!("/api/flows/contract"))
                 );
             }
             _ => {
@@ -263,11 +265,11 @@ async fn actual_source_dispatch_and_body_projection() {
                     row["status"].as_u64().unwrap(),
                     "{name}"
                 );
-                assert_eq!(
-                    outcome.response.body_bytes().as_ref(),
-                    expected.as_bytes(),
-                    "{name}"
-                );
+                let expected: Value = serde_json::from_str(&expected).unwrap();
+                let actual = body(&outcome);
+                for (key, value) in expected.as_object().unwrap() {
+                    assert_eq!(&actual[key], value, "{name}: {key}");
+                }
             }
         }
         assert_eq!(outcome.policy_evaluations, 0, "{name}");
@@ -572,4 +574,437 @@ fn live_source_flow_facade_oracle() {
         .status()
         .unwrap();
     assert!(status.success());
+}
+
+fn add_query_record(
+    fixture: &Fixture,
+    owner: &str,
+    request_id: &str,
+    ts: i64,
+    method: &str,
+    status: i64,
+) {
+    let metadata = json!({"request_id":request_id,"ts_start":ts,"engagement_id":"query-1693",
+        "agent_id":owner,"evidence_owner":owner,"trusted_transport_identity":owner,
+        "initiator":"unknown","attribution_status":"resolved","test":"query-contract",
+        "host":"example.invalid","path":format!("/{request_id}"),"method":method,"status_code":status,
+        "flow_state":"complete","request_content_type":"text/plain","response_content_type":"text/plain"});
+    let result = fixture
+        .store
+        .record(
+            FlowRecord {
+                metadata: metadata.as_object().unwrap(),
+                request_body: Some(BodyInput::complete(b"syntheticneedle request")),
+                response_body: Some(BodyInput::complete(b"syntheticneedle response")),
+            },
+            ts,
+        )
+        .unwrap();
+    assert!(!result.request_fts_failed && !result.response_fts_failed);
+}
+
+#[tokio::test]
+async fn advertised_contract_filters_and_examples_use_the_actual_validator() {
+    let fixture = Fixture::new();
+    // Discovery needs neither a live store nor a request body, and adds no policy evaluation.
+    let mut frames = Frames {
+        frames: VecDeque::new(),
+        polls: 0,
+        forbidden: true,
+    };
+    let discovery = fixture
+        .call(
+            Request {
+                method: "GET",
+                ..request("/api/flows/contract")
+            },
+            false,
+            &mut frames,
+            b"broken",
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(discovery.response.status, 200);
+    assert_eq!(discovery.policy_evaluations, 0);
+    assert_eq!(frames.polls, 0);
+    let contract = body(&discovery);
+    assert_eq!(contract["schema_version"], 1);
+    assert_eq!(contract["operations"].as_array().unwrap().len(), 5);
+    for op in contract["operations"].as_array().unwrap() {
+        let path = op["path"].as_str().unwrap();
+        let example = op["example"].clone();
+        for filter in op["filters"].as_array().unwrap() {
+            let mut input = example.clone();
+            input[filter["name"].as_str().unwrap()] = filter["example"].clone();
+            let reply = fixture
+                .call_json(
+                    Identity::Resolved("alice"),
+                    "POST",
+                    path,
+                    &input.to_string(),
+                )
+                .await;
+            assert_eq!(
+                reply.response.status,
+                200,
+                "{path} {}: {}",
+                filter["name"],
+                body(&reply)
+            );
+        }
+        let reply = fixture
+            .call_json(
+                Identity::Resolved("alice"),
+                "POST",
+                path,
+                r#"{"not_a_filter":true}"#,
+            )
+            .await;
+        assert_eq!(reply.response.status, 400);
+        let error = body(&reply);
+        assert_eq!(error["validation"]["code"], "unknown_filter");
+        assert_eq!(error["validation"]["field"], "not_a_filter");
+        let names: Vec<_> = op["filters"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| f["name"].clone())
+            .collect();
+        assert_eq!(error["validation"]["alternatives"], json!(names));
+    }
+}
+
+#[tokio::test]
+async fn query_validation_is_structured_without_echoing_sensitive_values() {
+    let fixture = Fixture::new();
+    for (input, code, field, value_type) in [
+        (json!({"methd":"GET"}), "unknown_filter", "methd", "string"),
+        (
+            json!({"from_ts":"2026-11-29"}),
+            "invalid_integer",
+            "from_ts",
+            "string",
+        ),
+        (json!({"offset":1.5}), "invalid_integer", "offset", "number"),
+        (json!({"limit":true}), "invalid_integer", "limit", "boolean"),
+        (
+            json!({"status_class":"9xx"}),
+            "invalid_enum",
+            "status_class",
+            "string",
+        ),
+        (
+            json!({"from_ts":1001,"to_ts":1000}),
+            "invalid_combination",
+            "from_ts",
+            "integer",
+        ),
+        (
+            json!({"status_min":500,"status_max":200}),
+            "invalid_combination",
+            "status_min",
+            "integer",
+        ),
+        (
+            json!({"offset":"9223372036854775808"}),
+            "out_of_range",
+            "offset",
+            "string",
+        ),
+        (
+            json!({"q":["secret-search-marker"]}),
+            "invalid_type",
+            "q",
+            "array",
+        ),
+    ] {
+        let reply = fixture
+            .call_json(
+                Identity::Resolved("alice"),
+                "POST",
+                "/api/flows/search",
+                &input.to_string(),
+            )
+            .await;
+        assert_eq!(reply.response.status, 400);
+        let error = body(&reply);
+        assert_eq!(error["validation"]["code"], code);
+        assert_eq!(error["validation"]["field"], field);
+        assert_eq!(error["validation"]["value_type"], value_type);
+        assert!(
+            error["validation"]["expected"]
+                .as_str()
+                .is_some_and(|v| !v.is_empty())
+        );
+        assert!(error.get("flows").is_none());
+        assert!(!error.to_string().contains("secret-search-marker"));
+    }
+    for path in ["/api/flows/body-search", "/api/flows/request-body-search"] {
+        for (input, code, field) in [
+            (json!({}), "required_filter", "engagement_id"),
+            (
+                json!({"engagement_id":"query-1693"}),
+                "required_filter",
+                "query",
+            ),
+            (
+                json!({"engagement_id":"query-1693","query":"   "}),
+                "invalid_value",
+                "query",
+            ),
+        ] {
+            let reply = fixture
+                .call_json(
+                    Identity::Resolved("alice"),
+                    "POST",
+                    path,
+                    &input.to_string(),
+                )
+                .await;
+            assert_eq!(reply.response.status, 400);
+            assert_eq!(body(&reply)["validation"]["code"], code);
+            assert_eq!(body(&reply)["validation"]["field"], field);
+        }
+    }
+}
+
+#[tokio::test]
+async fn effective_query_matches_normalization_and_inclusive_millisecond_boundaries() {
+    let fixture = Fixture::new();
+    add_query_record(&fixture, "alice", "boundary-1000", 1000, "GET", 201);
+    add_query_record(&fixture, "alice", "boundary-1001", 1001, "GET", 404);
+    add_query_record(&fixture, "alice", "boundary-1002", 1002, "POST", 404);
+    let post=fixture.call_json(Identity::Resolved("alice"),"POST","/api/flows/search",r#"{"engagement_id":"query-1693","method":"get","status_class":"4XX","from_ts":"1001","to_ts":1001,"limit":999}"#).await;
+    assert_eq!(post.response.status, 200);
+    let value = body(&post);
+    assert_eq!(value["count"], 1); // returned rows; legacy readers need only these two fields
+    assert_eq!(value["flows"][0]["request_id"], "boundary-1001");
+    assert_eq!(value["flows"][0]["method"], "GET");
+    assert_eq!(value["flows"][0]["status_code"], 404);
+    assert_eq!(value["flows"][0]["path"], "/boundary-1001");
+    assert!(value["flows"][0]["id"].is_i64());
+    let effective = &value["effective_query"];
+    assert_eq!(effective["filters"]["method"], "GET");
+    assert_eq!(effective["filters"]["status_class"], "4xx");
+    assert_eq!(effective["filters"]["from_ts"], 1001);
+    assert_eq!(effective["filters"]["limit"], 500);
+    assert_eq!(effective["limit_clamped"], true);
+    assert_eq!(effective["defaulted_fields"], json!(["offset"]));
+    let get=fixture.call_json(Identity::Resolved("alice"),"GET","/api/flows/search?engagement_id=query-1693&method=get&status_class=4XX&from_ts=1001&to_ts=1001&limit=999","").await;
+    assert_eq!(body(&get), value);
+    let defaults = fixture
+        .call_json(Identity::Resolved("alice"), "GET", "/api/flows/search", "")
+        .await;
+    let defaults = body(&defaults);
+    assert_eq!(defaults["effective_query"]["supplied_fields"], json!([]));
+    assert_eq!(
+        defaults["effective_query"]["defaulted_fields"],
+        json!(["limit", "offset"])
+    );
+    assert_eq!(defaults["pagination"]["limit"], 50);
+    assert_eq!(defaults["pagination"]["offset"], 0);
+}
+
+#[tokio::test]
+async fn every_paged_query_traverses_ties_without_omissions_or_duplicates() {
+    let fixture = Fixture::new();
+    for i in 0..6 {
+        add_query_record(
+            &fixture,
+            "alice",
+            &format!("page-{i}"),
+            1000,
+            "GET",
+            200 + i,
+        );
+    }
+    for path in [
+        "/api/flows/search",
+        "/api/flows/endpoints",
+        "/api/flows/body-search",
+        "/api/flows/request-body-search",
+    ] {
+        let mut filters = json!({"engagement_id":"query-1693","limit":2});
+        if path.contains("body-search") {
+            filters["query"] = json!("syntheticneedle");
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        for page in 0..3 {
+            filters["offset"] = json!(page * 2);
+            let reply = fixture
+                .call_json(
+                    Identity::Resolved("alice"),
+                    "POST",
+                    path,
+                    &filters.to_string(),
+                )
+                .await;
+            assert_eq!(reply.response.status, 200, "{path}: {}", body(&reply));
+            let value = body(&reply);
+            assert_eq!(value["count"], 2);
+            assert_eq!(value["pagination"]["has_more"], page < 2);
+            assert_eq!(
+                value["pagination"]["next_offset"],
+                if page < 2 {
+                    json!((page + 1) * 2)
+                } else {
+                    Value::Null
+                }
+            );
+            let rows = if path.ends_with("endpoints") {
+                &value["endpoints"]
+            } else {
+                &value["flows"]
+            };
+            for row in rows.as_array().unwrap() {
+                assert!(
+                    seen.insert(row["path"].as_str().unwrap().to_owned()),
+                    "{path}: duplicate"
+                );
+            }
+        }
+        assert_eq!(seen.len(), 6);
+        let exhausted = fixture
+            .call_json(Identity::Resolved("alice"), "POST", path, &{
+                filters["offset"] = json!(6);
+                filters.to_string()
+            })
+            .await;
+        assert_eq!(body(&exhausted)["count"], 0);
+        assert_eq!(body(&exhausted)["pagination"]["has_more"], false);
+    }
+}
+
+#[tokio::test]
+async fn empty_hints_are_passive_private_and_independent_of_other_principals() {
+    let fixture = Fixture::new();
+    add_query_record(&fixture, "alice", "own-record", 1000, "GET", 200);
+    let queries = [
+        (
+            "/api/flows/search",
+            json!({"q":"secret-search-marker","limit":1}),
+        ),
+        (
+            "/api/flows/search",
+            json!({"engagement_id":"query-1693","limit":1}),
+        ),
+        ("/api/flows/endpoints", json!({"engagement_id":"absent"})),
+        ("/api/flows/facets", json!({"engagement_id":"absent"})),
+        (
+            "/api/flows/body-search",
+            json!({"engagement_id":"query-1693","query":"secret-search-marker"}),
+        ),
+        (
+            "/api/flows/request-body-search",
+            json!({"engagement_id":"query-1693","query":"secret-search-marker"}),
+        ),
+    ];
+    let mut before = Vec::new();
+    for (path, filters) in &queries {
+        let reply = fixture
+            .call_json(
+                Identity::Resolved("alice"),
+                "POST",
+                path,
+                &filters.to_string(),
+            )
+            .await;
+        assert_eq!(reply.response.status, 200);
+        assert_eq!(reply.policy_evaluations, 0);
+        assert!(reply.audit.is_none());
+        before.push(body(&reply));
+    }
+    for i in 0..4 {
+        add_query_record(
+            &fixture,
+            "bob",
+            &format!("private-secret-{i}"),
+            2000,
+            "POST",
+            403,
+        );
+    }
+    let connection =
+        rusqlite::Connection::open(fixture.directory.path().join("flows.sqlite")).unwrap();
+    // Hold a writer exclusion lock. Any diagnostic write would now fail.
+    connection.execute_batch("BEGIN IMMEDIATE").unwrap();
+    for ((path, filters), expected) in queries.iter().zip(&before) {
+        let reply = fixture
+            .call_json(
+                Identity::Resolved("alice"),
+                "POST",
+                path,
+                &filters.to_string(),
+            )
+            .await;
+        let value = body(&reply);
+        assert_eq!(&value, expected, "{path}");
+        assert_eq!(reply.policy_evaluations, 0);
+        assert!(reply.audit.is_none());
+        let mut forged = filters.clone();
+        forged["evidence_owner"] = json!("bob");
+        let forged = fixture
+            .call_json(
+                Identity::Resolved("alice"),
+                "POST",
+                path,
+                &forged.to_string(),
+            )
+            .await;
+        assert_eq!(
+            body(&forged),
+            value,
+            "{path}: supplied scope expanded access"
+        );
+        let mut diagnostics = value.clone();
+        diagnostics.as_object_mut().unwrap().remove("flows");
+        assert!(!diagnostics.to_string().contains("secret-search-marker"));
+        assert!(!diagnostics.to_string().contains("private-secret"));
+        let hints = value["hints"].as_array().unwrap();
+        assert!(hints.len() <= 3);
+        if !hints.is_empty() {
+            assert_eq!(hints[0]["kind"], "observed");
+            assert_eq!(hints[1]["kind"], "possible");
+            assert_eq!(hints[2]["kind"], "unavailable");
+            let example = &hints[1]["example"];
+            let suggested = fixture
+                .call_json(
+                    Identity::Resolved("alice"),
+                    example["method"].as_str().unwrap(),
+                    example["path"].as_str().unwrap(),
+                    &example["filters"].to_string(),
+                )
+                .await;
+            assert_eq!(suggested.response.status, 200);
+        }
+    }
+    connection.execute_batch("ROLLBACK").unwrap();
+    assert!(
+        fixture
+            .store
+            .get_flow_tags(1)
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    // Dropping the query table makes any hidden broader read observable. Discovery
+    // remains available, while a real query stays a failure, never empty success.
+    connection.execute_batch("DROP TABLE flows").unwrap();
+    let error = fixture
+        .call_json(Identity::Resolved("alice"), "GET", "/api/flows/search", "")
+        .await;
+    assert_eq!(error.response.status, 500);
+    assert!(body(&error).get("flows").is_none());
+    assert!(body(&error).get("hints").is_none());
+    let discovery = fixture
+        .call_json(
+            Identity::Resolved("alice"),
+            "GET",
+            "/api/flows/contract",
+            "",
+        )
+        .await;
+    assert_eq!(discovery.response.status, 200);
 }

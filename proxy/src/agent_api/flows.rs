@@ -35,6 +35,7 @@ pub enum FlowFailure {
 #[derive(Clone, Copy)]
 pub(super) enum Route {
     NotFound,
+    Contract,
     ByRequestId,
     Search,
     Endpoints,
@@ -57,6 +58,13 @@ pub(super) enum Id {
 pub(super) fn recognize(request: Request<'_>) -> Option<Route> {
     let path = super::route(request);
     match path {
+        "/api/flows/contract" => {
+            return Some(if request.method == "GET" {
+                Route::Contract
+            } else {
+                Route::NotFound
+            });
+        }
         "/api/flows/search" => return Some(Route::Search),
         "/api/flows/diff" if request.method == "POST" => return Some(Route::Diff),
         "/api/flows/endpoints" if request.method == "POST" => return Some(Route::Endpoints),
@@ -158,6 +166,9 @@ where
             json!({"error":"Not Found", "endpoints":super::ENDPOINTS}),
         ));
     }
+    if matches!(route, Route::Contract) {
+        return Ok(response(200, flow_store::query_contract()));
+    }
     if matches!(
         route,
         Route::Detail(Id::ConversionError) | Route::Body(Id::ConversionError, _)
@@ -201,7 +212,10 @@ where
         None
     };
     let Some(store) = store else {
-        let mut outcome = response(503, json!({"error":"Flow store not available"}));
+        let mut outcome = response(
+            503,
+            json!({"error":"Flow store not available","code":"flow_store_unavailable"}),
+        );
         outcome.audit = audit;
         return Ok(outcome);
     };
@@ -236,7 +250,10 @@ where
                 match CircuitValue::parse_api_json(&text) {
                     Ok(value) => Some(value),
                     Err(error) if error.kind() == crate::circuits::ErrorKind::Value => {
-                        return Ok(failed(request, FlowFailure::Value));
+                        return Ok(response(
+                            400,
+                            json!({"error":"Invalid JSON body", "validation":{"code":"invalid_json","field":"$","value_type":"invalid_json","expected":"JSON object with representable values","alternatives":[]}}),
+                        ));
                     }
                     Err(error) if error.kind() == crate::circuits::ErrorKind::Compatibility => {
                         return Ok(failed(request, FlowFailure::JsonCompatibility));
@@ -249,7 +266,10 @@ where
             let Some(value) =
                 parsed.filter(|value| !matches!(value, CircuitValue::Other(Value::Null)))
             else {
-                return Ok(response(400, json!({"error":"Invalid JSON body"})));
+                return Ok(response(
+                    400,
+                    json!({"error":"Invalid JSON body", "validation":{"code":"invalid_json","field":"$","value_type":"invalid_json","expected":"JSON object","alternatives":[]}}),
+                ));
             };
             Some(Filters(value))
         }
@@ -467,32 +487,20 @@ fn execute(
         }
         _ => {
             let filters = &mut filters.as_mut().expect("collection input parsed").0;
-            let object = filters.as_object();
-            if matches!(route, Route::Search) && object.is_none() {
-                return Ok(Reply::error(400, "Search filters must be a JSON object"));
-            }
-            if matches!(route, Route::Endpoints | Route::Facets) && object.is_none() {
-                return Ok(Reply::error(400, "Invalid JSON body"));
-            }
-            if matches!(route, Route::RequestSearch | Route::ResponseSearch) {
-                let Some(object) = object else {
-                    return Ok(Reply::error(400, "Invalid JSON body"));
-                };
-                if !object
-                    .get("engagement_id")
-                    .is_some_and(CircuitValue::truthy)
+            let CircuitValue::Object(object) = filters else {
+                let error = store
+                    .query_page(flow_store::QueryOperation::Search, filters)
+                    .expect_err("non-object filters");
+                let mut reply = query_error(&error);
+                if !matches!(route, Route::Search)
+                    && let super::ResponseBody::Json(ref mut value) = reply.body
                 {
-                    return Ok(Reply::error(400, "engagement_id required"));
+                    value["error"] = json!("Invalid JSON body");
                 }
-                if !object.get("query").is_some_and(CircuitValue::truthy) {
-                    return Ok(Reply::error(400, "query required"));
-                }
-            }
+                return Ok(reply);
+            };
             let Some(owner) = owner else {
                 return Ok(Reply::error(403, "Could not identify agent"));
-            };
-            let CircuitValue::Object(object) = filters else {
-                return Err(FlowFailure::Type);
             };
             if let Some(previous) = object.insert(
                 "evidence_owner".into(),
@@ -500,39 +508,28 @@ fn execute(
             ) {
                 drop(Filters(previous));
             }
-            let result = match route {
-                Route::Search => store.search_flows(filters),
-                Route::Endpoints => store.get_endpoints(filters),
-                Route::Facets => store.get_facets(filters),
-                Route::RequestSearch => store.search_request_bodies(filters),
-                Route::ResponseSearch => store.search_bodies(filters),
+            let operation = match route {
+                Route::Search => flow_store::QueryOperation::Search,
+                Route::Endpoints => flow_store::QueryOperation::Endpoints,
+                Route::Facets => flow_store::QueryOperation::Facets,
+                Route::RequestSearch => flow_store::QueryOperation::RequestBodies,
+                Route::ResponseSearch => flow_store::QueryOperation::ResponseBodies,
                 _ => unreachable!(),
             };
-            let results = match result {
-                Ok(value) => value,
-                Err(error) => {
-                    if matches!(route, Route::Search | Route::Facets)
-                        && let Some(message) = error.validation_message()
-                    {
-                        return Ok(Reply::error(400, message));
-                    }
-                    return Err(FlowFailure::Store(error.kind()));
-                }
-            };
-            let body = match route {
-                Route::Facets => json!({"facets":results}),
-                Route::Endpoints => {
-                    let count = results.as_array().expect("endpoint list").len();
-                    json!({"endpoints":results,"count":count})
-                }
-                _ => {
-                    let count = results.as_array().expect("flow list").len();
-                    json!({"flows":results,"count":count})
-                }
-            };
-            Ok(Reply::new(200, body))
+            match store.query_page(operation, filters) {
+                Ok(body) => Ok(Reply::new(200, body)),
+                Err(error) if error.validation_message().is_some() => Ok(query_error(&error)),
+                Err(error) => Err(FlowFailure::Store(error.kind())),
+            }
         }
     }
+}
+
+fn query_error(error: &flow_store::QueryError) -> Reply {
+    Reply::new(
+        400,
+        json!({"error":error.validation_message(),"validation":error.validation_details()}),
+    )
 }
 
 fn body_value(store: &FlowStore, id: i64, side: Side) -> Result<Option<Json>, FlowFailure> {

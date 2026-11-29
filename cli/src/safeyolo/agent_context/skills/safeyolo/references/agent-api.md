@@ -188,7 +188,7 @@ sy_api() (
   shift
   agent_token=$(cat /app/agent_token) || exit
   printf 'Authorization: Bearer %s\n' "$agent_token" |
-    curl -sS --header @- \
+    curl -sS --fail-with-body --header @- \
       "http://_safeyolo.proxy.internal$sy_path" "$@"
 )
 
@@ -631,11 +631,12 @@ written to the FlowStore only when both hold:
 The FlowStore is a persistent record kept on the operator's host, subject to
 the configured retention and capture bounds. The agent has no
 filesystem access to it; the only reachable interface is `/api/flows/*`
-on the Agent API. `/api/flows/search` returning `count: 0` means the
-recording preconditions were not met, the evidence is outside this agent's
-`evidence_owner` query scope, or an operator has removed the records; it does
-not indicate who initiated the traffic. Delegated operator traffic can remain
-agent-queryable while recording `initiator=operator`.
+on the Agent API. A successful `/api/flows/search` response with `count: 0`
+means that this query page has no matching records in the caller's scope.
+Zero matches do not establish that no traffic occurred or was captured.
+The response does not determine whether capture, attribution, retention,
+filters or pagination explain the result. Delegated operator traffic can
+remain agent-queryable while recording `initiator=operator`.
 
 In the normal per-agent configuration, flow results and bodies are scoped to
 the calling agent from its accepted host-owned Unix domain socket listener.
@@ -677,35 +678,106 @@ correlation, and retention semantics.
 
 | Method | Path | Purpose |
 |---|---|---|
+| `GET` | `/api/flows/contract` | Discover the versioned query contract without reading the store |
 | `GET` or `POST` | `/api/flows/search` | Search flow metadata with simple query parameters or JSON filters |
 | `GET` | `/api/flows/by-request-id/{request_id}` | Fetch one retained flow, including both captured bodies, by its proxy response header ID |
 | `GET` | `/api/flows/{id}` | Fetch flow metadata |
 | `GET` | `/api/flows/{id}/request-body` | Fetch decompressed request body |
 | `GET` | `/api/flows/{id}/response-body` | Fetch decompressed response body |
 | `POST` | `/api/flows/endpoints` | List distinct endpoints and counts |
+| `POST` | `/api/flows/facets` | Group matching flows by attribution dimensions |
 | `POST` | `/api/flows/body-search` | Search response bodies; requires `engagement_id` and `query` |
 | `POST` | `/api/flows/request-body-search` | Search request bodies; requires `engagement_id` and `query` |
 | `POST` | `/api/flows/diff` | Compare two response bodies using `flow_id_a` and `flow_id_b` |
 | `POST` | `/api/flows/{id}/tag` | Add/update `{ "tag": NAME, "value": VALUE }` |
 | `DELETE` | `/api/flows/{id}/tag/{name}` | Remove a tag |
 
-Examples:
+### Discover and run a query
+
+Run these commands inside an agent with its proxy and token configured.
+Define `sy_api` as shown in [Calling the API](#calling-the-api).
+These calls only read retained evidence. The reserved domain and request ID
+below are synthetic examples; replace them with known values when needed.
 
 ```sh
-sy_api '/api/flows/search?host=api.example.com&status_class=4xx&limit=20' | jq
-
+sy_api /api/flows/contract | jq
+sy_api '/api/flows/search?host=example.invalid&status_class=4xx&limit=20' | jq
 sy_api /api/flows/search \
   -X POST -H 'Content-Type: application/json' \
-  -d '{"q":"CreateSecret","limit":20}' | jq
-
-sy_api /api/flows/body-search \
-  -X POST -H 'Content-Type: application/json' \
-  -d '{"engagement_id":"target","query":"access denied"}' | jq
+  -d '{"request_id":"req-synthetic-1693","method":"GET","limit":20}' | jq
 ```
 
-Search rejects unknown filters and invalid limits rather than silently
-returning unrelated recent flows. Request and response body endpoints return
-`body_base64`; text-like content also includes `body_text`.
+The contract has `schema_version: 1`. Its operation definitions come from the
+same filter sets as validation. Each operation lists accepted names, types,
+matching rules, required fields, returned fields and a valid example.
+There are no filter aliases. Unknown or unused filters return HTTP 400.
+For example, metadata search accepts `status_code`; body search does not.
+Endpoint queries accept attribution, time and pagination filters, rather than
+silently ignoring unsupported host or method filters.
+
+Input filters and returned fields differ. Use `from_ts` and `to_ts` to bound
+returned `ts_start` values. Both bounds are inclusive Unix milliseconds in
+UTC. `id` is the local SQLite flow ID. `request_id` is the canonical capture ID
+from `X-SafeYolo-Request-Id`. `method` and `path` describe the HTTP request;
+`status_code` describes its response. `flow_state` is not an HTTP status.
+Metadata search normalizes method to uppercase and status class to lowercase.
+Other exact text comparisons are case-sensitive. LIKE searches retain SQLite's
+wildcards (`%` and `_`) and its normal case behavior.
+
+Each successful collection response adds `effective_query`, `pagination` and
+`hints`. Existing readers can continue to read `flows` and `count`.
+Top-level `count` means returned rows on this page, not total matches.
+An endpoint or facet row's own `count` is the number of matching flows in that
+group. Facets have no top-level count and return all groups without pagination.
+
+`effective_query.filters` shows normalized integers and pagination defaults.
+`supplied_fields` distinguishes supplied filters from `defaulted_fields`.
+`limit_clamped` reports a requested limit above 500. Search and body search
+default to 50 rows; endpoints default to 100. All paged operations cap the
+limit at 500. Text search and attribution values are redacted in metadata;
+recognized HTTP methods and status classes remain visible. Keep the original
+filters when continuing a query. The visibility description identifies the
+trusted caller scope without exposing another principal or store statistics.
+A supplied `evidence_owner` cannot change that scope.
+
+Paged queries use `offset`, with a stable tie order described in the contract.
+The store reads at most one extra matching row to determine `has_more`.
+If `has_more` is true, reuse the original filters with `offset` set to
+`next_offset`. A page with `count: 0` is exhausted at that offset; it says
+nothing about earlier pages. Offset traversal assumes unchanged matching
+records. Concurrent recording or deletion can shift page boundaries.
+
+A successful empty page has at most three hints. Their `kind` separates the
+observed empty result, possible filter/window/page explanations and unavailable
+capture or attribution evidence. A hint includes an executable metadata query
+within the same trusted scope. Hints run no additional search, replay or target
+request, and change no settings. They do not determine whether another
+principal has records or capture/retention caused the empty page.
+
+HTTP 400 identifies an invalid query. The `error` remains human-readable;
+`validation` adds a stable `code`, `field`, `value_type`, `expected` form and
+safe `alternatives`. Codes include `unknown_filter`, `invalid_type`,
+`invalid_integer`, `out_of_range`, `invalid_enum`, `invalid_combination`,
+`required_filter`, `invalid_value` and `invalid_json`. Suggestions never rewrite
+input. Store or handler failures remain HTTP 5xx, with no successful empty
+`flows` or hint envelope. The `sy_api` helper keeps the full response body and
+returns a nonzero curl status for HTTP failures or transport timeouts. A caller
+that pipes to `jq` must also preserve the command's exit status (for Bash,
+use `set -o pipefail`). Malformed JSON remains a parse failure.
+
+To search captured indexed bodies, provide both `engagement_id` and `query`.
+Body searches use exact `host`/`path` matches and ANDed FTS5 terms. They return
+`snippet` rather than raw search text in effective-query metadata. This example
+only reads retained response-body evidence:
+
+```sh
+sy_api /api/flows/body-search \
+  -X POST -H 'Content-Type: application/json' \
+  -d '{"engagement_id":"synthetic","query":"needle","limit":20}' | jq
+```
+
+Request and response body detail endpoints return `body_base64`;
+text-like content also includes `body_text`.
 
 ### Look up a response request ID
 

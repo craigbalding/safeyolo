@@ -53,7 +53,42 @@ nodes:
     keywords: ["truncated", "size limit", "max_request_body_bytes", "max_response_body_bytes", "body too large"]
     source: authored
 
+  - id: sym.flow_partial_page
+    kind: symptom
+    label: "Flow query succeeded with pagination.has_more=true"
+    keywords: ["partial page", "has_more", "next_offset", "pagination"]
+    source: authored
+
+  - id: sym.flow_backend_unavailable
+    kind: symptom
+    label: "Flow query failed with HTTP 5xx or a transport/JSON error"
+    keywords: ["503", "500", "timeout", "malformed response", "backend unavailable"]
+    source: authored
+
   # ---- Evidence --------------------------------------------------------
+  - id: ev.flow_read_metadata
+    kind: evidence
+    label: "Read effective_query, pagination and hints in the successful response"
+    detail: "Check supplied/defaulted fields, redacted filters, inclusive UTC millisecond bounds and the current offset. Zero matches do not establish no traffic or capture. Hints add no broader search and change no settings."
+    source: authored
+
+  - id: ev.flow_read_contract
+    kind: evidence
+    label: "GET /api/flows/contract -- read accepted filters, returned fields and examples for this operation"
+    source: authored
+
+  - id: con.flow_next_page
+    kind: conclusion
+    label: "Reuse the original filters with offset=next_offset; keep the same trusted caller scope"
+    detail: "Offset traversal assumes unchanged matching records. Concurrent insertion/deletion can shift boundaries. Top-level count is returned rows, not total matches."
+    source: authored
+
+  - id: con.flow_query_failed
+    kind: conclusion
+    label: "Preserve the failed response or transport diagnostic; it is not an empty successful query"
+    detail: "Inspect the current store/handler failure through the existing diagnostic owner. Do not replay target traffic or change capture/policy to diagnose an empty page."
+    source: authored
+
   - id: ev.flow_check_x_test_context
     kind: evidence
     label: "Did the request carry `X-SafeYolo-Test-Context` with a value that `test_context_contract.parse_test_context` accepts?"
@@ -68,7 +103,8 @@ nodes:
 
   - id: ev.flow_check_attribution
     kind: evidence
-    label: "GET /agents -- which agent name is the traffic attributed to? Is that the agent I'm querying as?"
+    label: "Read authorized retained flow attribution and the declared engagement context for this request"
+    detail: "GET /agents is an inventory, not proof of a particular request's initiator or evidence owner. Unavailable evidence remains unknown."
     source: authored
 
   - id: ev.flow_check_flowstore_config
@@ -126,12 +162,12 @@ nodes:
 
   - id: con.flow_use_valid_filter
     kind: conclusion
-    label: "Rewrite the search using documented filters (see agent-api.md flow-inspection table)"
+    label: "Rewrite the query using the operation definitions from GET /api/flows/contract"
     source: authored
 
   - id: con.flow_pass_engagement_id
     kind: conclusion
-    label: "Include `engagement_id` (usually the agent name) in body-search JSON payload"
+    label: "Include the known declared `engagement_id` and non-empty `query` in body-search JSON"
     source: authored
 
   - id: con.flow_accept_truncation
@@ -139,9 +175,9 @@ nodes:
     label: "The body was too big to store; either accept metadata-only or ask operator to raise the size limit for a specific triage"
     source: authored
 
-  - id: con.flow_query_without_agent_scope
+  - id: con.flow_check_engagement_filter
     kind: conclusion
-    label: "Re-query with a different `engagement_id` matching the actual attributed agent"
+    label: "Check the declared `engagement_id` filter within the same trusted evidence_owner scope"
     source: authored
 
   # ---- Operator asks ---------------------------------------------------
@@ -157,11 +193,15 @@ nodes:
 
 
 edges:
-  # Zero-count entry point -- always start with the recording preconditions
-  - {from: sym.flow_count_zero, to: ev.flow_check_x_test_context, kind: next_check}
-  - {from: sym.flow_count_zero, to: ev.flow_check_target_hosts,   kind: next_check}
-  - {from: sym.flow_count_zero, to: ev.flow_check_attribution,    kind: next_check}
-  - {from: sym.flow_count_zero, to: ev.flow_check_endpoints_list, kind: next_check, when: "want to see what IS stored to orient"}
+  # Read only the current result first. Optional checks need their own evidence.
+  - {from: sym.flow_count_zero, to: ev.flow_read_metadata, kind: next_check}
+  - {from: ev.flow_read_metadata, to: ev.flow_read_contract, kind: next_check, when: "filter or returned-field meaning is uncertain"}
+  - {from: ev.flow_read_metadata, to: ev.flow_check_x_test_context, kind: next_check, when: "known request context is available; an empty page alone does not prove missing context"}
+  - {from: ev.flow_read_metadata, to: ev.flow_check_target_hosts, kind: next_check, when: "current authorized recording-policy evidence is needed"}
+  - {from: ev.flow_read_metadata, to: ev.flow_check_attribution, kind: next_check, when: "authorized attribution evidence for the specific request is available"}
+  - {from: ev.flow_read_metadata, to: ev.flow_check_endpoints_list, kind: next_check, when: "explicitly choose a less restrictive query in the same caller scope"}
+  - {from: sym.flow_partial_page, to: con.flow_next_page, kind: implies}
+  - {from: sym.flow_backend_unavailable, to: con.flow_query_failed, kind: implies}
 
   # Recording preconditions -> observability-plane gap
   - {from: ev.flow_check_x_test_context, to: cls.flow_recording_precondition_missing, kind: implies, when: "header absent or malformed"}
@@ -170,8 +210,8 @@ edges:
   - {from: cls.flow_recording_precondition_missing, to: ask.flow_add_target_host,    kind: escalates_to, when: "the host should be a permanent recording target"}
 
   # Attribution surprise
-  - {from: ev.flow_check_attribution,   to: cls.flow_attribution_scoped_out, kind: implies, when: "traffic came from a different agent name"}
-  - {from: cls.flow_attribution_scoped_out, to: con.flow_query_without_agent_scope, kind: implies}
+  - {from: ev.flow_check_attribution,   to: cls.flow_attribution_scoped_out, kind: implies, when: "authorized request-specific evidence establishes a different owner; otherwise ownership is unknown"}
+  - {from: cls.flow_attribution_scoped_out, to: con.flow_check_engagement_filter, kind: implies}
 
   # Bodies missing -> size limit
   - {from: sym.flow_no_bodies,             to: ev.flow_check_flowstore_config, kind: next_check}
@@ -183,7 +223,8 @@ edges:
   # 400 on search
   - {from: sym.flow_400_filter,           to: ev.flow_read_search_error_body, kind: next_check}
   - {from: ev.flow_read_search_error_body, to: cls.flow_bad_filter,           kind: implies}
-  - {from: cls.flow_bad_filter,           to: con.flow_use_valid_filter,      kind: implies}
+  - {from: cls.flow_bad_filter, to: ev.flow_read_contract, kind: next_check}
+  - {from: ev.flow_read_contract, to: con.flow_use_valid_filter, kind: implies}
 
   # engagement_id missing
   - {from: sym.body_search_needs_engagement, to: ev.flow_check_engagement_id, kind: next_check}
@@ -201,3 +242,5 @@ entries:
   - symptom: sym.body_search_needs_engagement
   - symptom: sym.flow_wrong_agent
   - symptom: sym.flow_body_too_large
+  - symptom: sym.flow_partial_page
+  - symptom: sym.flow_backend_unavailable

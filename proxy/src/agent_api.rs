@@ -102,7 +102,7 @@ const ENDPOINTS: &[&str] = &[
     "/gateway/host-setup (GET, POST)",
     "/gateway/host-setup/{operation_id} (GET)",
     "/gateway/host/{binding}/resume (POST)",
-    "/api/flows/search",
+    "/api/flows/contract",
     "/api/test-context/current",
     "/api/flows/search",
     "/api/flows/endpoints",

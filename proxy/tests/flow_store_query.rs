@@ -85,11 +85,15 @@ fn five_query_methods_preserve_native_rows_filters_order_and_errors() {
                     other => panic!("unmapped contract error kind {other}"),
                 };
                 assert_eq!(error.kind(), expected, "{name}");
-                assert_eq!(
-                    error.validation_message(),
-                    case["validation"].as_str(),
-                    "{name}"
-                );
+                if let Some(code) = case["validation_code"].as_str() {
+                    assert_eq!(error.validation_details().unwrap()["code"], code, "{name}");
+                } else {
+                    assert_eq!(
+                        error.validation_message(),
+                        case["validation"].as_str(),
+                        "{name}"
+                    );
+                }
                 assert_eq!(error.to_string(), "flow query failed");
             }
         }
@@ -134,25 +138,27 @@ fn strict_normalization_does_not_become_lax_query_policy() {
             Some(message)
         );
     }
-    // Lax min() runs before SQLite parameter binding. This is an
-    // error-order control: eagerly binding agent_id would report Programming.
+    // Endpoint and body queries reject invalid inputs before SQLite binding.
     assert_eq!(
         store
             .get_endpoints(&CircuitValue::from(json!({"agent_id":[], "limit":"2"})))
             .unwrap_err()
-            .kind(),
-        ErrorKind::Type
+            .validation_details()
+            .unwrap()["code"],
+        "invalid_type"
     );
     assert_eq!(
         store
             .search_bodies(&CircuitValue::from(json!({"query":["truthy"]})))
-            .unwrap(),
-        json!([])
+            .unwrap_err()
+            .validation_details()
+            .unwrap()["code"],
+        "invalid_type"
     );
 }
 
 #[test]
-fn context_queries_keep_expect_and_ignore_search_only_request_id() {
+fn context_queries_keep_expect_and_reject_unused_request_id() {
     let directory = tempfile::tempdir().unwrap();
     let store = FlowStore::open(&directory.path().join("flows.db"), Settings::default()).unwrap();
     for (request_id, owner, expect) in [
@@ -187,34 +193,43 @@ fn context_queries_keep_expect_and_ignore_search_only_request_id() {
             .unwrap();
     }
 
-    let filters = CircuitValue::from(json!({
-        "engagement_id": "owned-run",
-        "evidence_owner": "alice",
-        "expect": "deny",
-        "query": "needle"
-    }));
-    let with_request_id = CircuitValue::from(json!({
-        "engagement_id": "owned-run",
-        "evidence_owner": "alice",
-        "expect": "deny",
-        "request_id": "req-11111111111111111111111111111111",
-        "query": "needle"
-    }));
-    for filters in [&filters, &with_request_id] {
-        let endpoints = store.get_endpoints(filters).unwrap();
-        assert_eq!(endpoints.as_array().unwrap().len(), 1);
-        assert_eq!(endpoints[0]["count"], 1);
-        for result in [
-            store.search_bodies(filters).unwrap(),
-            store.search_request_bodies(filters).unwrap(),
-        ] {
-            let rows = result.as_array().unwrap();
-            assert_eq!(rows.len(), 1);
-            assert_eq!(
-                rows[0]["request_id"],
-                "req-22222222222222222222222222222222"
-            );
-        }
+    let context = json!({"engagement_id":"owned-run","evidence_owner":"alice","expect":"deny"});
+    let endpoints = store.get_endpoints(&context.clone().into()).unwrap();
+    assert_eq!(endpoints.as_array().unwrap().len(), 1);
+    assert_eq!(endpoints[0]["count"], 1);
+    let mut body_filters = context.clone();
+    body_filters["query"] = json!("needle");
+    for result in [
+        store.search_bodies(&body_filters.clone().into()).unwrap(),
+        store
+            .search_request_bodies(&body_filters.clone().into())
+            .unwrap(),
+    ] {
+        assert_eq!(result.as_array().unwrap().len(), 1);
+        assert_eq!(
+            result[0]["request_id"],
+            "req-22222222222222222222222222222222"
+        );
+    }
+    let mut unused = context;
+    unused["request_id"] = json!("req-synthetic");
+    assert_eq!(
+        store
+            .get_endpoints(&unused.clone().into())
+            .unwrap_err()
+            .validation_details()
+            .unwrap()["code"],
+        "unknown_filter"
+    );
+    unused["query"] = json!("needle");
+    for result in [
+        store.search_bodies(&unused.clone().into()),
+        store.search_request_bodies(&unused.into()),
+    ] {
+        assert_eq!(
+            result.unwrap_err().validation_details().unwrap()["code"],
+            "unknown_filter"
+        );
     }
     assert_eq!(
         store
