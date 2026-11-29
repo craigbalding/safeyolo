@@ -17,6 +17,7 @@ const BOB: &str = "ag-bob";
 
 struct Provider {
     port: u16,
+    github_ca: String,
     calls: Arc<AtomicUsize>,
     effects: Arc<AtomicUsize>,
     mode: Arc<AtomicUsize>,
@@ -34,6 +35,22 @@ impl Provider {
     async fn start() -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
+        let certificate =
+            rcgen::generate_simple_self_signed(vec!["api.github.com".into()]).unwrap();
+        let github_ca = certificate.cert.pem();
+        let tls = rustls::ServerConfig::builder_with_provider(Arc::new(
+            rustls::crypto::ring::default_provider(),
+        ))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(
+            vec![certificate.cert.der().clone()],
+            rustls::pki_types::PrivatePkcs8KeyDer::from(certificate.signing_key.serialize_der())
+                .into(),
+        )
+        .unwrap();
+        let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(tls));
         let calls = Arc::new(AtomicUsize::new(0));
         let effects = Arc::new(AtomicUsize::new(0));
         let mode = Arc::new(AtomicUsize::new(0));
@@ -53,12 +70,39 @@ impl Provider {
                 let (mut socket, _) = listener.accept().await.unwrap();
                 let (c, e, m, n, r) = (c.clone(), e.clone(), m.clone(), n.clone(), r.clone());
                 let observed = observed.clone();
+                let acceptor = acceptor.clone();
                 tokio::spawn(async move {
                     let mut head = vec![];
                     while !head.ends_with(b"\r\n\r\n") {
                         head.push(socket.read_u8().await.unwrap());
                     }
                     let head = String::from_utf8(head).unwrap();
+                    // The counted admission job makes a real delegated GET.
+                    // This owned parent supplies its TLS origin, with no DNS
+                    // or external GitHub request and no provider-effect count.
+                    if head.starts_with("CONNECT ") {
+                        assert!(head.starts_with("CONNECT api.github.com:443 "));
+                        socket
+                            .write_all(b"HTTP/1.1 200 Connection established\r\n\r\n")
+                            .await
+                            .unwrap();
+                        let mut socket = acceptor.accept(socket).await.unwrap();
+                        let mut head = Vec::new();
+                        while !head.ends_with(b"\r\n\r\n") {
+                            head.push(socket.read_u8().await.unwrap());
+                        }
+                        let head = String::from_utf8(head).unwrap();
+                        let path = head.split_whitespace().nth(1).unwrap();
+                        assert!(head.starts_with("GET /repos/owner/repo/issues/"));
+                        let number: u64 = path.rsplit('/').next().unwrap().parse().unwrap();
+                        let body = json!({"url":format!("https://api.github.com{path}"),
+                            "number":number,"title":"controlled issue","body":"fixture",
+                            "updated_at":"2026-11-29T00:00:00Z"})
+                        .to_string();
+                        socket.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).as_bytes()).await.unwrap();
+                        socket.shutdown().await.unwrap();
+                        return;
+                    }
                     let path = head.split_whitespace().nth(1).unwrap();
                     let length: usize = head
                         .lines()
@@ -129,6 +173,7 @@ impl Provider {
         });
         Self {
             port,
+            github_ca,
             calls,
             effects,
             mode,
@@ -293,19 +338,53 @@ async fn post(root: &Path, uri: &str, token: &str, bytes: &str) -> (u16, Value) 
     )
 }
 
-/// Use the real job supervisor with a pinned shell helper. No VM is involved.
+/// Use the real job supervisor with a pinned helper. No VM is involved.
 /// Its append-only launch count is independent of the HTTP provider's counter.
-fn adopt_counted_jobs(root: &Path, proxy: &crate::Proxy, provider: &Provider) {
+async fn adopt_counted_jobs(root: &Path, proxy: &mut crate::Proxy, provider: &Provider) {
     use std::os::unix::fs::PermissionsExt;
     let helper = root.join("counted-helper");
     let marker = root.join("job-starts");
+    // Helpers run with a cleared environment. Resolve the selected interpreter
+    // before spawning, including when python3 is a toolchain shim.
+    let selected = std::process::Command::new("python3")
+        .args(["-c", "import sys; print(sys.executable)"])
+        .output()
+        .unwrap();
+    assert!(selected.status.success());
+    let python = std::str::from_utf8(&selected.stdout).unwrap().trim();
+    let python = python.replace('\'', "'\\''");
     let script = format!(
         r#"#!/bin/sh
-printf 'job\n' >> '{}'
-printf '%s' '{{"finding":{{"kind":"finding","positive":true}},"source_revision":"counted-helper"}}'
-printf '%s' '{{"completion":{{"kind":"guest_call_completed","reported_status":0}},"error":null}}' > "$2"
+exec '{python}' - "$@" <<'PYTHON'
+import json, socket, struct, sys
+from pathlib import Path
+with Path({marker:?}).open("a") as marker:
+    marker.write("job\n")
+invocation = json.loads(Path(sys.argv[1]).read_text())
+request = json.loads((Path(invocation["input"]) / "request.json").read_text())
+number = request["subject"]["value"]
+if not number.isdecimal():
+    number = "1"
+call = json.dumps({{"kind":"service","service":"github","method":"GET",
+    "url":"https://api.github.com/repos/owner/repo/issues/" + number}}).encode()
+with socket.socket(socket.AF_UNIX) as stream:
+    stream.connect(invocation["service_bridge"])
+    stream.sendall(struct.pack("!I", len(call)) + call)
+    def read_exact(size):
+        data = b""
+        while len(data) < size:
+            chunk = stream.recv(size - len(data))
+            if not chunk:
+                raise RuntimeError("host capture reply closed")
+            data += chunk
+        return data
+    reply = json.loads(read_exact(struct.unpack("!I", read_exact(4))[0]))
+    assert reply["ok"] and reply["value"]["status"] == 200, reply
+print(json.dumps({{"finding":{{"kind":"finding","positive":True}},"source_revision":"counted-helper"}}))
+Path(sys.argv[2]).write_text(json.dumps({{"completion":{{"kind":"guest_call_completed","reported_status":0}},"error":None}}))
+PYTHON
 "#,
-        marker.display()
+        marker = marker.to_string_lossy()
     );
     fs::write(&helper, &script).unwrap();
     fs::set_permissions(&helper, fs::Permissions::from_mode(0o700)).unwrap();
@@ -319,6 +398,7 @@ printf '%s' '{{"completion":{{"kind":"guest_call_completed","reported_status":0}
     let manifest = serde_json::to_vec(&manifest).unwrap();
     fs::write(root.join("runtime.json"), &manifest).unwrap();
     let spec = json!({"gate_id":"bound","argv":["/bin/true"],"timeout_seconds":5,
+        "mediated_services":{"services":["github"],"max_calls":1,"max_request_bytes":4096,"max_response_bytes":4096},
         "max_input_bytes":32768,"max_input_entries":10,"retain_bytes":4096,
         "engine":{"kind":"hyperlight-unikraft",
             "runtime":{"path":"runtime.json","sha256":checks::content_digest(&manifest)},
@@ -350,8 +430,32 @@ printf '%s' '{{"completion":{{"kind":"guest_call_completed","reported_status":0}
         &toml::to_string(&new).unwrap(),
     );
     assert_ne!(changed, source);
-    fs::write(root.join("policy.toml"), &changed).unwrap();
-    crate::apply_native_policy(&proxy.runtime, &changed).unwrap();
+    fs::write(root.join("github-ca.pem"), &provider.github_ca).unwrap();
+    // HTTPS service requests require the same configured interception CA as
+    // an initialized instance, even when the parent origin is a fixture.
+    let (ca, _) = crate::tls::CertificateAuthority::create().unwrap();
+    fs::write(root.join("fixture-ca.pem"), ca.as_bytes()).unwrap();
+    fs::write(root.join("services/github.yaml"), "schema_version: 1\nname: github\ndefault_host: api.github.com\ncapabilities:\n  read:\n    routes:\n      - methods: [GET]\n        path: /repos/owner/repo/issues/*\n").unwrap();
+    let changed = format!(
+        "{changed}\n[hosts.'api.github.com']\negress='allow'\nservice='github'\n[agents.'gate:bound'.services.github]\ncapability='read'\n"
+    );
+    fs::write(root.join("policy.toml"), changed).unwrap();
+    let path = root.join("config.toml");
+    fs::write(
+        &path,
+        format!(
+            "parent_proxy={:?}\nparent_proxy_hosts=['api.github.com']\nupstream_ca_file={:?}\ntls_ca_file={:?}\n{}",
+            format!("http://127.0.0.1:{}", provider.port),
+            root.join("github-ca.pem"),
+            root.join("fixture-ca.pem"),
+            fs::read_to_string(&path).unwrap()
+        ),
+    )
+    .unwrap();
+    proxy
+        .reload(crate::native_config::read(&path).unwrap())
+        .await
+        .unwrap();
 }
 fn counts(root: &Path, provider: &Provider) -> (usize, usize) {
     (
@@ -985,8 +1089,8 @@ async fn prerequisite_crash_after_dispatch_recovers_without_blind_repetition() {
 #[tokio::test]
 async fn automatic_preflight_refuses_invalid_requests_before_jobs_or_provider_contacts() {
     let provider = Provider::start().await;
-    let (root, proxy, _) = fixture_proxy(&provider).await;
-    adopt_counted_jobs(root.path(), &proxy, &provider);
+    let (root, mut proxy, _) = fixture_proxy(&provider).await;
+    adopt_counted_jobs(root.path(), &mut proxy, &provider).await;
     let create = json!({"action":"create","title":"assigned issue","external_ref":"https://github.com/owner/repo/issues/1","assignee":{"kind":"agent","id":BOB},"operation_id":"create-assigned"});
     let (status, receipt) = api(root.path(), &create).await;
     assert_eq!(status, 200, "{receipt}");
@@ -1119,8 +1223,8 @@ async fn automatic_preflight_refuses_invalid_requests_before_jobs_or_provider_co
 #[tokio::test]
 async fn automatic_preflight_preserves_positive_negative_and_failed_findings() {
     let provider = Provider::start().await;
-    let (root, proxy, _) = fixture_proxy(&provider).await;
-    adopt_counted_jobs(root.path(), &proxy, &provider);
+    let (root, mut proxy, _) = fixture_proxy(&provider).await;
+    adopt_counted_jobs(root.path(), &mut proxy, &provider).await;
     let create = json!({"action":"create","title":"finding outcomes","external_ref":"https://github.com/owner/repo/issues/1"});
     for (index, mode) in [1, 2, 6, 0].into_iter().enumerate() {
         provider.mode.store(mode, Ordering::SeqCst);
@@ -1149,8 +1253,8 @@ async fn automatic_preflight_preserves_positive_negative_and_failed_findings() {
 async fn automatic_preflight_does_not_replace_transactional_state_or_requirement_validation() {
     for change in ["assignment", "requirements"] {
         let provider = Provider::start().await;
-        let (root, proxy, _) = fixture_proxy(&provider).await;
-        adopt_counted_jobs(root.path(), &proxy, &provider);
+        let (root, mut proxy, _) = fixture_proxy(&provider).await;
+        adopt_counted_jobs(root.path(), &mut proxy, &provider).await;
         let work = submit(&proxy,root.path(),Actor::Agent(ALICE),json!({"action":"create","title":"race","external_ref":"https://github.com/owner/repo/issues/1","assignee":{"kind":"agent","id":BOB}}),"create").await.unwrap()["work"].clone();
         provider.mode.store(4, Ordering::SeqCst);
         let state = proxy.runtime.clone();
@@ -1222,8 +1326,8 @@ async fn automatic_preflight_does_not_replace_transactional_state_or_requirement
 #[tokio::test]
 async fn automatic_concurrent_exact_requests_share_the_committed_receipt_and_replay() {
     let provider = Provider::start().await;
-    let (root, proxy, _) = fixture_proxy(&provider).await;
-    adopt_counted_jobs(root.path(), &proxy, &provider);
+    let (root, mut proxy, _) = fixture_proxy(&provider).await;
+    adopt_counted_jobs(root.path(), &mut proxy, &provider).await;
     provider.mode.store(4, Ordering::SeqCst);
     let request = json!({"action":"create","title":"concurrent","external_ref":"https://github.com/owner/repo/issues/1","operation_id":"same-operation"});
     let mut pending = Vec::new();

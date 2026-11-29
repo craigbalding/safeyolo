@@ -1017,7 +1017,8 @@ mod tests {
                 .unwrap();
             assert!(
                 observed.status.success(),
-                "{}{}",
+                "child status: {}\n{}{}",
+                observed.status,
                 String::from_utf8_lossy(&observed.stdout),
                 String::from_utf8_lossy(&observed.stderr)
             );

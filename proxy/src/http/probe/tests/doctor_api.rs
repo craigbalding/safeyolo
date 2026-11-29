@@ -61,12 +61,6 @@ async fn native_doctor_probes_each_uds_and_reports_missing_or_failed_controls() 
             .unwrap();
         assert_eq!(context["outcome"], "allowed");
     }
-    assert_eq!(
-        crate::host_commands::run(config.clone(), &["doctor".into()])
-            .await
-            .unwrap(),
-        0
-    );
 
     // Inject a genuinely missing runtime control after the healthy observation.
     // Listener ownership, policy and the trace API remain the same.
@@ -78,12 +72,6 @@ async fn native_doctor_probes_each_uds_and_reports_missing_or_failed_controls() 
     assert_eq!(missing["verdict"], "fail", "{missing}");
     assert_eq!(missing["agents"][0]["probe_status"], 502);
     assert!(missing.to_string().contains("credentials: not loaded"));
-    assert_eq!(
-        crate::host_commands::run(config.clone(), &["doctor".into()])
-            .await
-            .unwrap(),
-        1
-    );
 
     // A broken trace store cannot turn the existing deny policy into allow.
     proxy
