@@ -137,25 +137,19 @@ impl PackageGuest {
             .any(|key| fields.contains_key(key))
         {
             let runtime = (field("runsc_version")?, field("runsc_source")?);
-            // Retained installed packages may use the stock pin or the earlier
-            // patched build. New targets must use the current patched build,
-            // with its exact source.
+            // Upgrade and rollback can read the preceding bundled runtime.
+            // New targets must use the current build with its exact source.
             let known_runtime = runtime
                 == (
-                    "release-20261005.0-safeyolo.2",
-                    "https://github.com/google/gvisor/commit/97e8e896904cb364319cd9758241d3f0bd27a6f4",
+                    "release-20261109.0-safeyolo.1",
+                    "https://github.com/google/gvisor/commit/a0e6be6fb5e03d8ebea13592f36a097c7e9a41b9",
                 )
                 || (installed
-                    && (runtime
+                    && runtime
                         == (
-                            "release-20261005.0",
-                            "https://github.com/google/gvisor/releases/tag/release-20261005.0",
-                        )
-                        || runtime
-                            == (
-                                "release-20261005.0-safeyolo.1",
-                                "https://github.com/google/gvisor/commit/97e8e896904cb364319cd9758241d3f0bd27a6f4",
-                            )));
+                            "release-20261005.0-safeyolo.2",
+                            "https://github.com/google/gvisor/commit/97e8e896904cb364319cd9758241d3f0bd27a6f4",
+                        ));
             if platform == ConsumerPlatform::DarwinArm64
                 || !known_runtime
                 || field("runsc_origin")? != "bundled"
