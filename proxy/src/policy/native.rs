@@ -399,6 +399,25 @@ impl Policy {
                 }
                 if let Some(results) = job
                     .get_mut("results")
+                    .and_then(toml_edit::Item::as_array_mut)
+                {
+                    for result in results
+                        .iter_mut()
+                        .filter_map(toml_edit::Value::as_inline_table_mut)
+                    {
+                        if let Some(file) = result.get("file").and_then(toml_edit::Value::as_str) {
+                            let file = Path::new(file);
+                            if file.is_relative() {
+                                result["file"] =
+                                    toml_edit::Value::from(parent.join(file).to_str().ok_or_else(
+                                        || invalid("job result path must be Unicode"),
+                                    )?);
+                            }
+                        }
+                    }
+                }
+                if let Some(results) = job
+                    .get_mut("results")
                     .and_then(toml_edit::Item::as_array_of_tables_mut)
                 {
                     for result in results.iter_mut() {

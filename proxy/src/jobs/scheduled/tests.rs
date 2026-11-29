@@ -55,6 +55,32 @@ fn validates_schedule_and_destination_contract_without_new_job_authority() {
     );
 }
 
+#[test]
+fn policy_apply_preserves_spec_and_output_path_context() {
+    let root = setup();
+    let source = root.path().join("candidate.toml");
+    for results in [
+        "results=[{file='output.txt'}]",
+        "[[jobs.report.results]]\nfile='output.txt'",
+    ] {
+        std::fs::write(
+            &source,
+            format!("[jobs.report]\nspec='job.json'\nschedule='@every 1s'\n{results}\n"),
+        )
+        .unwrap();
+        let saved = crate::policy::Policy::read_native_candidate(&source).unwrap();
+        let value = crate::policy::parse_toml_with_timestamps(&saved).unwrap().0;
+        assert_eq!(
+            value["jobs"]["report"]["spec"],
+            root.path().join("job.json").to_str().unwrap()
+        );
+        assert_eq!(
+            value["jobs"]["report"]["results"][0]["file"],
+            root.path().join("output.txt").to_str().unwrap()
+        );
+    }
+}
+
 #[tokio::test]
 async fn durable_claim_excludes_duplicates_stale_paused_and_expired_occurrences() {
     let root = setup();
@@ -218,6 +244,26 @@ async fn native_broker_adopts_occurrences_timezone_pause_resume_and_exhaustion()
                     .as_str(),
                 "Europe/Budapest"
             );
+        let at = (time::OffsetDateTime::now_utc() + time::Duration::seconds(1))
+            .format(&time::format_description::well_known::Rfc3339).unwrap();
+        std::fs::write(root.path().join("policy.toml"), source(&format!("@at {at}"), false, None)).unwrap();
+        reconcile(root.path()).await.unwrap();
+        let config = configurations().unwrap().remove("report").unwrap();
+        let (_, revision) = adopted(&config).unwrap();
+        loop {
+            let message = tokio::time::timeout(std::time::Duration::from_secs(5), messages.next()).await.unwrap().unwrap().unwrap();
+            let event: Value = serde_json::from_slice(&message.payload).unwrap();
+            message.ack().await.unwrap();
+            if event["configuration_revision"] == revision {
+                let info = message.info().unwrap();
+                let occurrence = json!({"sequence":info.stream_sequence,"at":now(),"configuration_revision":revision,"next":"purge"});
+                assert!(claim(root.path(), "report", &config, &revision, &occurrence).unwrap());
+                break;
+            }
+        }
+        reconcile(root.path()).await.unwrap();
+        assert!(stream.get_last_raw_message_by_subject(&subject("report")).await.is_err());
+        assert_eq!(status(root.path(), "report", &config).unwrap()["next_occurrence"]["state"], "no_further_occurrence");
             std::fs::write(
                 root.path().join("policy.toml"),
                 source("* * * * * *", false, Some("Missing/Zone")),
