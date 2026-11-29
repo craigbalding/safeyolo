@@ -150,6 +150,30 @@ async fn native_broker_adopts_occurrences_timezone_pause_resume_and_exhaustion()
     let Some(binary) = std::env::var_os("SAFEYOLO_COORD_NATS_BINARY") else {
         return;
     };
+    const CHILD: &str = "SAFEYOLO_SCHEDULE_TEST_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        // The Cargo runner keeps the shared workflow fixture out of library
+        // tests. Give only this owned broker its own dynamic-port identity.
+        let observed = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "jobs::scheduled::tests::native_broker_adopts_occurrences_timezone_pause_resume_and_exhaustion",
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .env("SAFEYOLO_NATS_TEST_INSTANCE", "sy-job-schedule-test")
+            .env_remove("SAFEYOLO_COORD_DATA_DIR")
+            .output()
+            .unwrap();
+        assert!(
+            observed.status.success(),
+            "child status: {}\n{}{}",
+            observed.status,
+            String::from_utf8_lossy(&observed.stdout),
+            String::from_utf8_lossy(&observed.stderr)
+        );
+        return;
+    }
     assert!(std::env::var_os("SAFEYOLO_NATS_TEST_INSTANCE").is_some());
     let root = setup();
     let source = |schedule: &str, paused: bool, zone: Option<&str>| {

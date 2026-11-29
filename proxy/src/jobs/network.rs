@@ -701,13 +701,14 @@ action = "warn"
         assert!(!response.contains("late"), "{response}");
         assert!(client.confirm_current().await.is_err());
         let mut byte = [0];
-        assert_eq!(
-            tokio::time::timeout(TIMEOUT * 2, upstream.read(&mut byte))
-                .await
-                .unwrap()
-                .unwrap(),
-            0
-        );
+        match tokio::time::timeout(TIMEOUT * 2, upstream.read(&mut byte))
+            .await
+            .unwrap()
+        {
+            Ok(0) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::ConnectionReset => {}
+            result => panic!("revoked upstream did not close: {result:?}"),
+        }
         client.close().await.unwrap();
         assert!(!endpoint.exists());
         proxy.shutdown().await;

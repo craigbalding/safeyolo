@@ -3087,6 +3087,7 @@ mod tests {
             return;
         };
         let root = PathBuf::from(root);
+        crate::host_platform::guest_command_test_run::install_runtime(&root, "#!/bin/sh\nexit 2\n");
         crate::host_platform::in_instance(root.clone(), async {
             let agent = crate::host_agents::configure(
                 "retry",

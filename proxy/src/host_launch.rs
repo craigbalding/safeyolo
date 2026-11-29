@@ -835,7 +835,7 @@ case "$1" in
 esac
 "#)).unwrap();
             fs::set_permissions(&launcher, fs::Permissions::from_mode(0o700)).unwrap();
-            fs::write(root.join("bin/runsc"), format!(r#"#!/bin/bash
+            host_platform::guest_command_test_run::install_runtime(&root, &format!(r#"#!/bin/bash
 printf '%s\n' "$3" >> '{root}/calls'
 case "$3" in
   state) printf '{{"id":"%s","status":"running"}}\n' "$4";;
@@ -852,9 +852,7 @@ case "$3" in
     esac;;
   *) exit 2;;
 esac
-"#, root = root.display())).unwrap();
-            let runsc = root.join("bin/runsc");
-            fs::set_permissions(runsc, fs::Permissions::from_mode(0o700)).unwrap();
+"#, root = root.display()));
             let agent = host_agents::configure("alice", &[
                 ("folder".into(), workspace.to_string_lossy().into()),
                 ("user_default_args".into(), r#"["saved-task-argument"]"#.into()),
