@@ -104,6 +104,45 @@ def runsc_build_inputs(
     return scripts, tools, build_calls, cache
 
 
+def test_runsc_builder_ignores_android_sdk_hints_for_linux_targets(
+    tmp_path, monkeypatch, prepared_runsc,
+):
+    tools, upstream = tmp_path / "tools", tmp_path / "upstream"
+    tools.mkdir()
+    upstream.mkdir()
+    builder = REPO / "scripts/build_runsc.sh"
+    revision = re.search(r"^revision=(\w+)$", builder.read_text(), re.MULTILINE)[1]
+    (tools / "git").write_text(
+        f'#!/bin/sh\nif [ "$3" = rev-parse ]; then echo {revision}; fi\n',
+    )
+    (tools / "bazel").write_text(
+        '#!/bin/bash\nset -eu\n'
+        '[[ ! ${ANDROID_HOME+x} && ! ${ANDROID_SDK_ROOT+x} ]] || exit 91\n'
+        'if [[ $1 == cquery ]]; then\n'
+        '  case "${@: -1}" in\n'
+        '    //runsc:runsc) name=runsc;;\n'
+        '    //runsc/cmd/sentry:gvisor_sentry) name=gvisor-bin/gvisor_sentry;;\n'
+        '    //runsc/prewarmer:prewarmer_binary) name=gvisor-bin/gvisor-sentry-prewarmer;;\n'
+        '    //runsc/fdparking:fdparking_binary) name=gvisor-bin/runsc-fd-parking;;\n'
+        '    *) exit 92;;\n'
+        '  esac\n'
+        '  printf "%s/%s\\n" "$RUNSC_TEST_FIXTURE" "$name"\n'
+        'fi\n',
+    )
+    for tool in tools.iterdir():
+        tool.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tools}:{os.environ['PATH']}")
+    monkeypatch.setenv("RUNSC_TEST_FIXTURE", str(prepared_runsc))
+    monkeypatch.setenv("ANDROID_HOME", str(tmp_path / "removed-sdk"))
+    monkeypatch.setenv("ANDROID_SDK_ROOT", str(tmp_path / "removed-sdk"))
+    output = tmp_path / "runtime"
+    result = run("bash", str(builder), str(upstream), str(output))
+    assert result.returncode == 0, result.stdout + result.stderr
+    for path in prepared_runsc.rglob("*"):
+        if path.is_file():
+            assert (output / path.relative_to(prepared_runsc)).read_bytes() == path.read_bytes()
+
+
 def test_runsc_acquisition_reuses_its_build_and_refuses_corrupt_cached_companions(
     tmp_path, runsc_build_inputs,
 ):

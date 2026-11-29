@@ -25,6 +25,9 @@ git -C "$upstream" apply "${patches[@]}"
 
 # The caller selects the build filesystem and preserves its required reserve.
 # Bazelisk honors the upstream .bazelversion; the source pins the Go toolchain.
+# These targets are Linux-only. Hosted runners can retain an SDK environment
+# after reclaiming their Android SDK, which makes Bazel fail during analysis.
+unset ANDROID_HOME ANDROID_SDK_ROOT
 cd -- "$upstream"
 bazel test --config="$configuration" --compilation_mode=opt \
   //runsc/boot/portforward:portforward_test --test_arg=-test.v
