@@ -462,7 +462,7 @@ fn installed_enrolment_runs_inspection_and_staging_and_recovers_preparation() {
     assert!(
         enrolled.network_enforcement["task:*"]
             .iter()
-            .any(|fact| fact.contains("escaped descendants may outlive"))
+            .any(|fact| fact.contains("per-job launchd resource coalition"))
     );
     assert!(
         helper.execution.filesystem.read.is_empty() && helper.execution.filesystem.write.is_empty()
@@ -577,26 +577,13 @@ fn installed_enrolment_runs_inspection_and_staging_and_recovers_preparation() {
                 panic!("task receipt");
             };
             if receipt.state.terminal() {
-                let uncertain_tree =
-                    cfg!(target_os = "macos") && operation.execution.resources.processes > 1;
-                assert_eq!(
-                    receipt.state,
-                    if uncertain_tree {
-                        JobState::Uncertain
-                    } else {
-                        JobState::Completed
-                    },
-                    "{receipt:?}"
-                );
+                assert_eq!(receipt.state, JobState::Completed, "{receipt:?}");
                 assert_eq!(
                     receipt.native.as_ref().unwrap().exit_code,
                     Some(0),
                     "{receipt:?}"
                 );
-                assert_eq!(
-                    receipt.native.as_ref().unwrap().processes_stopped,
-                    !uncertain_tree
-                );
+                assert!(receipt.native.as_ref().unwrap().processes_stopped);
                 break;
             }
             assert!(
@@ -4237,9 +4224,6 @@ fn installed_unix_listener_handoff_revalidates_and_retains_socket() {
         "timeout",
         "restart",
     ] {
-        if mode == "descendant" && cfg!(target_os = "macos") {
-            continue;
-        }
         let receipt = first.take().unwrap_or_else(|| f.invoke(mode).0);
         let deadline = Instant::now() + Duration::from_secs(3);
         let observed = if mode == "timeout" {

@@ -303,10 +303,10 @@ pub(super) fn helper(path: &str) -> Result<(), Refusal> {
             if libc::setsid() < 0 {
                 return Err(std::io::Error::last_os_error());
             }
-            if let Some(fd) = listener_fd {
-                if libc::dup2(fd, 3) < 0 || libc::fcntl(3, libc::F_SETFD, 0) < 0 {
-                    return Err(std::io::Error::last_os_error());
-                }
+            if let Some(fd) = listener_fd
+                && (libc::dup2(fd, 3) < 0 || libc::fcntl(3, libc::F_SETFD, 0) < 0)
+            {
+                return Err(std::io::Error::last_os_error());
             }
             Ok(())
         });
