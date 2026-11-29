@@ -890,8 +890,9 @@ Ordinary fork/exec, `posix_spawn`, `setsid`, `setpgid` and spawn attributes that
 change groups or sessions remain permitted.
 
 The executor uses a one-shot launchd helper in the existing account. The helper
-waits on a private local socket until the existing ledger durably records its
-resource coalition. The executor then passes the admitted command, output pipes
+waits on a private local socket. The executor binds the connection's kernel
+audit token to the helper's execution generation before the existing ledger
+durably records its resource coalition. The executor then passes the admitted command, output pipes
 and any selected listening socket. The helper starts `sandbox-exec` with the
 selected environment and descriptors. No workload may start before ownership
 capture. This path requires launchd and `proc_signal_with_audittoken`, available

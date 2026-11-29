@@ -188,23 +188,8 @@ pub(super) fn spawn(
                 Err(e) => return Err(unavailable(e)),
             }
         };
-        let mut pid = 0i32;
-        let mut size = std::mem::size_of_val(&pid) as libc::socklen_t;
-        require(
-            unsafe {
-                libc::getsockopt(
-                    stream.as_raw_fd(),
-                    0,
-                    2,
-                    (&mut pid as *mut i32).cast(),
-                    &mut size,
-                )
-            } == 0
-                && pid > 0
-                && size as usize == std::mem::size_of_val(&pid),
-            RefusalCode::Unavailable,
-            "launchd helper peer identity unavailable",
-        )?;
+        let token = coalition::peer_token(&stream)?;
+        let pid = token[5];
         let printed = Command::new("/bin/launchctl")
             .args(["print", &service])
             .output()
@@ -217,16 +202,13 @@ pub(super) fn spawn(
             RefusalCode::Unavailable,
             "connected helper does not match the selected launchd job",
         )?;
-        let id = coalition::process_coalition(pid as u32)?
-            .ok_or_else(|| unavailable("launchd helper coalition missing"))?;
+        let (mut process, id) = coalition::captured_coalition(&token)?;
         require(
             coalition::process_coalition(std::process::id())? != Some(id),
             RefusalCode::Unavailable,
             "launchd did not isolate the job from the executor coalition",
         )?;
         let scope = MacCoalition { id, service };
-        let mut process =
-            birth(pid as u32)?.ok_or_else(|| unavailable("launchd helper identity missing"))?;
         process.macos_coalition = Some(scope.clone());
         // The helper cannot spawn until after this durable ownership capture.
         ledger

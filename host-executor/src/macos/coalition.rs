@@ -47,6 +47,49 @@ pub(super) fn process_coalition(pid: u32) -> Result<Option<u64>, Refusal> {
     }
 }
 
+pub(super) fn peer_token(stream: &UnixStream) -> Result<[u32; 8], Refusal> {
+    let mut token = [0u32; 8];
+    let mut size = std::mem::size_of_val(&token) as libc::socklen_t;
+    // LOCAL_PEERTOKEN binds the identity at connect time. A bare peer PID can
+    // be reused if the helper exits before the subsequent libproc reads.
+    require(
+        unsafe {
+            libc::getsockopt(
+                stream.as_raw_fd(),
+                0,
+                6,
+                token.as_mut_ptr().cast(),
+                &mut size,
+            )
+        } == 0
+            && size as usize == std::mem::size_of_val(&token)
+            && token[5] != 0,
+        RefusalCode::Unavailable,
+        "launchd helper peer audit token unavailable",
+    )?;
+    Ok(token)
+}
+
+pub(super) fn captured_coalition(token: &[u32; 8]) -> Result<(NativeProcess, u64), Refusal> {
+    let pid = token[5];
+    let before = unique(pid)?.ok_or_else(|| unavailable("launchd peer has exited"))?;
+    require(
+        before.unique.version as u32 == token[7]
+            && before.bsd.pbi_uid == unsafe { libc::geteuid() },
+        RefusalCode::Unavailable,
+        "launchd peer execution identity changed",
+    )?;
+    let id =
+        process_coalition(pid)?.ok_or_else(|| unavailable("launchd helper coalition missing"))?;
+    let after = unique(pid)?.ok_or_else(|| unavailable("launchd peer has exited"))?;
+    require(
+        after.unique.unique == before.unique.unique && after.unique.version as u32 == token[7],
+        RefusalCode::Unavailable,
+        "launchd peer changed during coalition capture",
+    )?;
+    Ok((process_birth(&after.bsd), id))
+}
+
 type Signal = unsafe extern "C" fn(*const u32, i32) -> i32;
 type Usage = unsafe extern "C" fn(u64, *mut u64, usize) -> i32;
 fn symbols() -> Result<(Signal, Usage), Refusal> {
@@ -253,6 +296,18 @@ pub(super) struct Launch {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn helper_coalition_capture_uses_the_socket_peer_execution_generation() {
+        let (socket, _peer) = UnixStream::pair().unwrap();
+        let token = peer_token(&socket).unwrap();
+        assert_eq!(token[5], std::process::id());
+        let (process, id) = captured_coalition(&token).unwrap();
+        assert_eq!(process.pid, std::process::id());
+        assert_eq!(Some(id), process_coalition(std::process::id()).unwrap());
+        let mut replaced = token;
+        replaced[7] = replaced[7].wrapping_add(1);
+        assert!(captured_coalition(&replaced).is_err());
+    }
     #[test]
     fn stale_audit_token_cannot_signal_the_current_process_generation() {
         let mut child = Command::new("/bin/sleep").arg("10").spawn().unwrap();
