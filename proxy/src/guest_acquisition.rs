@@ -65,10 +65,18 @@ struct PackageGuest {
     repository: String,
     discovery_tag: String,
     platform: ConsumerPlatform,
+    current_only_runtime: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PackageUse {
+    NewTarget,
+    Installed,
+    CurrentHost,
 }
 
 impl PackageGuest {
-    fn read(path: &Path, installed: bool) -> Result<Self, Error> {
+    fn read(path: &Path, usage: PackageUse) -> Result<Self, Error> {
         let text = fs::read_to_string(path)?;
         let mut fields = BTreeMap::new();
         for line in text.split_terminator('\n') {
@@ -132,11 +140,20 @@ impl PackageGuest {
         if fields.get("libc") == Some(&"musl") && platform == ConsumerPlatform::DarwinArm64 {
             return Err("musl requires a Linux package platform".into());
         }
+        let mut current_only_runtime = false;
         if ["runsc_version", "runsc_source", "runsc_origin"]
             .iter()
             .any(|key| fields.contains_key(key))
         {
             let runtime = (field("runsc_version")?, field("runsc_source")?);
+            // This pin can be verified only as the selected host for forward
+            // replacement. It remains inadmissible as a new or rollback target.
+            current_only_runtime = usage == PackageUse::CurrentHost
+                && runtime
+                    == (
+                        "release-20261005.0-safeyolo.1",
+                        "https://github.com/google/gvisor/commit/97e8e896904cb364319cd9758241d3f0bd27a6f4",
+                    );
             // Upgrade and rollback can read the preceding bundled runtime.
             // New targets must use the current build with its exact source.
             let known_runtime = runtime
@@ -144,12 +161,13 @@ impl PackageGuest {
                     "release-20261109.0-safeyolo.1",
                     "https://github.com/google/gvisor/commit/a0e6be6fb5e03d8ebea13592f36a097c7e9a41b9",
                 )
-                || (installed
+                || (usage != PackageUse::NewTarget
                     && runtime
                         == (
                             "release-20261005.0-safeyolo.2",
                             "https://github.com/google/gvisor/commit/97e8e896904cb364319cd9758241d3f0bd27a6f4",
-                        ));
+                        ))
+                || current_only_runtime;
             if platform == ConsumerPlatform::DarwinArm64
                 || !known_runtime
                 || field("runsc_origin")? != "bundled"
@@ -180,6 +198,7 @@ impl PackageGuest {
             repository: repository.into(),
             discovery_tag: discovery_tag.into(),
             platform,
+            current_only_runtime,
         })
     }
 }
@@ -736,7 +755,7 @@ pub(crate) fn reusable_boot_inputs(runtime: &Path, source: &Path) -> Result<Path
     if runtime.join("package-info").try_exists()?
         && share.join("guest-selection.json").try_exists()?
     {
-        let package = PackageGuest::read(&runtime.join("package-info"), false)?;
+        let package = PackageGuest::read(&runtime.join("package-info"), PackageUse::NewTarget)?;
         let selection: GuestSelection =
             serde_json::from_slice(&fs::read(share.join("guest-selection.json"))?)?;
         selection.validate(&package)?;
@@ -773,7 +792,7 @@ fn selected_inputs_at(host: &Path, share: &Path) -> Result<PathBuf, Error> {
     if !share.join("guest-selection.json").try_exists()? {
         return Ok(share.to_path_buf());
     }
-    let package = PackageGuest::read(&host.join("package-info"), true)?;
+    let package = PackageGuest::read(&host.join("package-info"), PackageUse::Installed)?;
     let selection: GuestSelection =
         serde_json::from_slice(&fs::read(share.join("guest-selection.json"))?)?;
     selection.validate(&package)?;
@@ -857,7 +876,10 @@ pub async fn run(root: &Path, arguments: &[OsString]) -> Result<(), Error> {
         }
     }
     let namespace_root = namespace_root.as_deref().unwrap_or(root);
-    let package = PackageGuest::read(&package_info.ok_or("--package-info is required")?, false)?;
+    let package = PackageGuest::read(
+        &package_info.ok_or("--package-info is required")?,
+        PackageUse::NewTarget,
+    )?;
     if download_only && (selection_file.is_some() || host_settings.is_some()) {
         return Err("guest download does not extract or write an installed selection".into());
     }

@@ -37,6 +37,8 @@ const HOST_PATHS: &[&str] = &[
 
 const INSTALLER_FILES: &[&str] = &["install.sh", "install_native.sh", "native_package.sh"];
 
+const CURRENT_ONLY_ROLLBACK_NOTICE: &str = "The selected host/guest pair with runsc release-20261005.0-safeyolo.1 will be retained as recovery material. Component rollback to that runtime is unavailable. If activation is incomplete, inspect selection and restart the selected compatible host; do not restore stale Coord state.";
+
 fn legacy_installer_omissions(package: &Path) -> bool {
     INSTALLER_FILES.iter().all(|name| {
         fs::symlink_metadata(package.join(name))
@@ -115,9 +117,9 @@ fn payload_files(
     Ok(())
 }
 
-fn verify_package(package: &Path, installed: bool) -> Result<PackageGuest, Error> {
-    let metadata = PackageGuest::read(&package.join("package-info"), installed)?;
-    let legacy_installed = installed && legacy_installer_omissions(package);
+fn verify_package(package: &Path, usage: PackageUse) -> Result<PackageGuest, Error> {
+    let metadata = PackageGuest::read(&package.join("package-info"), usage)?;
+    let legacy_installed = usage != PackageUse::NewTarget && legacy_installer_omissions(package);
     let mut checked = BTreeSet::new();
     for line in fs::read_to_string(package.join("SHA256SUMS"))?.lines() {
         let (hash, name) = line
@@ -173,7 +175,11 @@ fn verify_package(package: &Path, installed: bool) -> Result<PackageGuest, Error
         ))
         .arg("verify-host-package")
         .arg(package)
-        .arg(if installed { "--installed" } else { "" });
+        .arg(match usage {
+            PackageUse::NewTarget => "",
+            PackageUse::Installed => "--installed",
+            PackageUse::CurrentHost => "--current-host",
+        });
     checked_command(command, "host package verification")?;
     Ok(metadata)
 }
@@ -362,7 +368,7 @@ fn stage_host(root: &Path, package: &Path) -> Result<PathBuf, Error> {
     fs::set_permissions(&parent, fs::Permissions::from_mode(0o755))?;
     let destination = parent.join(hash_file(&package.join("SHA256SUMS"))?);
     if destination.try_exists()? {
-        verify_package(&destination, false)?;
+        verify_package(&destination, PackageUse::NewTarget)?;
         return Ok(destination);
     }
     let stage = tempfile::Builder::new()
@@ -380,7 +386,7 @@ fn stage_host(root: &Path, package: &Path) -> Result<PathBuf, Error> {
             .arg(stage.path().join(name));
         checked_command(command, "host package staging")?;
     }
-    verify_package(stage.path(), false)?;
+    verify_package(stage.path(), PackageUse::NewTarget)?;
     fs::set_permissions(stage.path(), fs::Permissions::from_mode(0o755))?;
     sync_payload(stage.path())?;
     fs::rename(stage.path(), &destination)?;
@@ -421,8 +427,8 @@ fn stage_share(
     sync_directory(destination)
 }
 
-fn describe_host(host: &Path) -> Result<Value, Error> {
-    PackageGuest::read(&host.join("package-info"), true)?;
+fn describe_host(host: &Path, usage: PackageUse) -> Result<Value, Error> {
+    PackageGuest::read(&host.join("package-info"), usage)?;
     let fields = fs::read_to_string(host.join("package-info"))?;
     let fields = fields
         .lines()
@@ -431,8 +437,8 @@ fn describe_host(host: &Path) -> Result<Value, Error> {
     Ok(json!({"host":fields, "host_checksums_sha256":hash_file(&host.join("SHA256SUMS"))?}))
 }
 
-fn describe(host: &Path, share: &Path) -> Result<Value, Error> {
-    let mut pair = describe_host(host)?;
+fn describe(host: &Path, share: &Path, usage: PackageUse) -> Result<Value, Error> {
+    let mut pair = describe_host(host, usage)?;
     pair["guest"] = if share.join("guest-selection.json").try_exists()? {
         serde_json::from_slice::<Value>(&fs::read(share.join("guest-selection.json"))?)?
     } else {
@@ -447,14 +453,18 @@ fn status(root: &Path) -> Result<Value, Error> {
     let previous = if let Some(set) = &set {
         if set.join("previous").try_exists()? {
             let previous = set.join("previous").canonicalize()?;
-            Some(describe(&previous.join("host"), &previous.join("share"))?)
+            Some(describe(
+                &previous.join("host"),
+                &previous.join("share"),
+                PackageUse::Installed,
+            )?)
         } else {
             None
         }
     } else {
         None
     };
-    Ok(json!({"current":describe(&host, &share)?, "previous":previous}))
+    Ok(json!({"current":describe(&host, &share, PackageUse::CurrentHost)?, "previous":previous}))
 }
 
 async fn prepare_guest(
@@ -599,7 +609,7 @@ pub(super) async fn run(root: &Path, arguments: &[OsString]) -> Result<(), Error
         let current = current_set(&root)?.ok_or("no previous host/guest pair is installed")?;
         if current.join("previous").try_exists()? {
             let previous = current.join("previous").canonicalize()?;
-            let package = verify_package(&previous.join("host"), true)?;
+            let package = verify_package(&previous.join("host"), PackageUse::Installed)?;
             verify_configuration(&root, &previous.join("host"))?;
             if previous.join("share/guest-selection.json").try_exists()? {
                 let guest: GuestSelection = serde_json::from_slice(&fs::read(
@@ -618,6 +628,9 @@ pub(super) async fn run(root: &Path, arguments: &[OsString]) -> Result<(), Error
         return Ok(());
     }
     let prepared = prepare(&root, bundle.as_deref(), release, index, None).await?;
+    if !prepared.retain_previous {
+        eprintln!("{CURRENT_ONLY_ROLLBACK_NOTICE}");
+    }
     select(&root, &prepared)?;
     show_status(&status(&root)?)?;
     Ok(())
@@ -628,7 +641,8 @@ struct Prepared {
     host: PathBuf,
     guest: Option<GuestSelection>,
     same: bool,
-    host_installed: bool,
+    host_use: PackageUse,
+    retain_previous: bool,
 }
 
 /// Acquire and verify through the existing owners without changing selection.
@@ -642,7 +656,7 @@ async fn prepare(
     let before = status(root)?;
     let current = current_set(root)?;
     let current_host = host_path(root, current.as_deref());
-    let old_package = verify_package(&current_host, true)?;
+    let old_package = verify_package(&current_host, PackageUse::CurrentHost)?;
     let old_guest = installed(root, &old_package)?;
     let downloads = tempfile::Builder::new()
         .prefix("upgrade-")
@@ -661,7 +675,12 @@ async fn prepare(
         bundle = Some(target);
     }
     let target = bundle.as_deref().unwrap_or(&current_host);
-    let package = verify_package(target, bundle.is_none())?;
+    let target_use = if bundle.is_none() {
+        PackageUse::CurrentHost
+    } else {
+        PackageUse::NewTarget
+    };
+    let package = verify_package(target, target_use)?;
     let discovered;
     let index = if discovered_index.is_some()
         && index.is_none()
@@ -702,7 +721,12 @@ async fn prepare(
         host,
         guest: selected,
         same: same_host && same_guest,
-        host_installed: same_host,
+        host_use: if same_host {
+            PackageUse::CurrentHost
+        } else {
+            PackageUse::NewTarget
+        },
+        retain_previous: !old_package.current_only_runtime,
     })
 }
 
@@ -710,7 +734,7 @@ fn check_prepared(root: &Path, prepared: &Prepared) -> Result<(), Error> {
     if status(root)? != prepared.before {
         return Err("selected components changed during the preview; run upgrade again to inspect the current pair".into());
     }
-    let package = verify_package(&prepared.host, prepared.host_installed)?;
+    let package = verify_package(&prepared.host, prepared.host_use)?;
     if !prepared.same {
         verify_configuration(root, &prepared.host)?;
     }
@@ -727,7 +751,7 @@ fn select(root: &Path, prepared: &Prepared) -> Result<(), Error> {
     }
     if prepared.same {
         if current_set(root)?.as_deref() == Some(root.join("versions/initial").as_path()) {
-            verify_package(root, true)?;
+            verify_package(root, PackageUse::CurrentHost)?;
             import_installation(root)?;
         }
         return Ok(());
@@ -735,7 +759,7 @@ fn select(root: &Path, prepared: &Prepared) -> Result<(), Error> {
     retain_upgrader(root)?;
     if current_set(root)?.as_deref() == Some(root.join("versions/initial").as_path()) {
         // Resume the existing adoption owner after an interrupted exchange.
-        verify_package(root, true)?;
+        verify_package(root, PackageUse::CurrentHost)?;
         import_installation(root)?;
     }
     let current = current_set(root)?;
@@ -755,7 +779,11 @@ fn select(root: &Path, prepared: &Prepared) -> Result<(), Error> {
         .prefix("stage-")
         .tempdir_in(&parent)?;
     symlink(host, stage.path().join("host"))?;
-    symlink(&current, stage.path().join("previous"))?;
+    // Keep the original pair and host files, but do not expose a rollback
+    // target that the unchanged published CLI cannot describe or admit.
+    if prepared.retain_previous {
+        symlink(&current, stage.path().join("previous"))?;
+    }
     stage_share(root, &stage.path().join("share"), prepared.guest.as_ref())?;
     fs::set_permissions(stage.path(), fs::Permissions::from_mode(0o755))?;
     sync_directory(stage.path())?;
@@ -776,6 +804,15 @@ pub(super) fn show_status(value: &Value) -> Result<(), Error> {
     field("Outcome", &value["outcome"]);
     field("Error", &value["error"]);
     field("Explicit selection", &value["explicit_selection"]);
+    field("Rollback", &value["effect"]["rollback"]);
+    if value
+        .get("selected")
+        .unwrap_or(value)
+        .get("previous")
+        .is_some_and(Value::is_null)
+    {
+        println!("Component rollback: unavailable (no previous pair).");
+    }
     for (label, pair) in [
         (
             "Selected",
