@@ -426,11 +426,16 @@ Path(sys.argv[2]).write_text(json.dumps({{"completion":{{"kind":"guest_call_comp
     );
     fs::write(root.join("policy.toml"), changed).unwrap();
     let path = root.join("config.toml");
-    let mut config: Value = toml::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
-    config["parent_proxy"] = json!(format!("http://127.0.0.1:{}", provider.port));
-    config["parent_proxy_hosts"] = json!(["api.github.com"]);
-    config["upstream_ca_file"] = json!(root.join("github-ca.pem"));
-    fs::write(&path, toml::to_string(&config).unwrap()).unwrap();
+    fs::write(
+        &path,
+        format!(
+            "parent_proxy={:?}\nparent_proxy_hosts=['api.github.com']\nupstream_ca_file={:?}\n{}",
+            format!("http://127.0.0.1:{}", provider.port),
+            root.join("github-ca.pem"),
+            fs::read_to_string(&path).unwrap()
+        ),
+    )
+    .unwrap();
     proxy
         .reload(crate::native_config::read(&path).unwrap())
         .await
