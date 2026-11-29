@@ -2,7 +2,10 @@ use safeyolo_proxy::coding_client::{configure, conflicts, selected};
 use std::{
     fs,
     io::{Read, Write},
-    os::unix::{fs::symlink, net::UnixListener},
+    os::unix::{
+        fs::{PermissionsExt, symlink},
+        net::UnixListener,
+    },
     path::Path,
     process::{Command, Output},
 };
@@ -145,6 +148,113 @@ fn ordinary_client_authentication_launches_without_gateway_lookup() {
     assert!(output.status.success());
     assert_eq!(output.stdout, b"ORDINARY_CLIENT");
     assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn codex_api_key_launch_uses_api_endpoint_without_changing_saved_choices() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    fs::create_dir(home.join(".codex")).unwrap();
+    let auth = home.join(".codex/auth.json");
+    let config = home.join(".codex/config.toml");
+    let client = home.join("codex");
+    fs::write(&client, "#!/bin/sh\nprintf '%s\\n' \"$@\"\n").unwrap();
+    fs::set_permissions(&client, fs::Permissions::from_mode(0o700)).unwrap();
+    let api_key = r#"{"OPENAI_API_KEY":"synthetic-client-api-key"}"#;
+    let subscription = r#"{"tokens":{"access_token":"synthetic-subscription"}}"#;
+    let explicit = [
+        "-c",
+        "openai_base_url=\"https://explicit.test/v1\"",
+        "exec",
+        "--",
+        "task",
+    ];
+    for (login, settings, endpoint, args, use_default) in [
+        (api_key, "", None, &[][..], true),
+        // A later login choice must not inherit an API endpoint saved by us.
+        (subscription, "", None, &[][..], false),
+        (api_key, "model='chosen-model'\n", None, &[][..], true),
+        (api_key, "model_provider='openai'\n", None, &[][..], true),
+        (api_key, "model_provider='custom'\n", None, &[][..], false),
+        (
+            api_key,
+            "openai_base_url='https://custom.test/v1'\n",
+            None,
+            &[][..],
+            false,
+        ),
+        (api_key, "profile='custom'\n", None, &[][..], false),
+        (api_key, "", None, &["--profile", "custom"][..], false),
+        (api_key, "", None, &["-pcustom"][..], false),
+        (api_key, "", None, &["-c", "profile='custom'"][..], false),
+        (api_key, "", None, &["-cprofile='custom'"][..], false),
+        (api_key, "", None, &["--config=profile='custom'"][..], false),
+        (
+            api_key,
+            "",
+            None,
+            &["exec", "--", "-p is prompt text"][..],
+            true,
+        ),
+        (
+            api_key,
+            "",
+            Some("https://selected.test/v1"),
+            &[][..],
+            false,
+        ),
+        (api_key, "", None, &explicit[..], true),
+        ("{}", "", None, &[][..], false),
+    ] {
+        fs::write(&auth, login).unwrap();
+        fs::write(&config, settings).unwrap();
+        let mut command = Command::new(env!("CARGO_BIN_EXE_safeyolo-coord"));
+        command
+            .args(["client-exec", "codex", "--"])
+            .arg(&client)
+            .args(args)
+            .env("HOME", home)
+            .env("SAFEYOLO_COORD_SOCKET", home.join("absent.sock"))
+            .env_remove("OPENAI_BASE_URL");
+        if let Some(endpoint) = endpoint {
+            command.env("OPENAI_BASE_URL", endpoint);
+        }
+        let output = command.output().unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let mut expected = Vec::new();
+        if use_default {
+            expected.extend(["-c", "openai_base_url=\"https://api.openai.com/v1\""]);
+        }
+        expected.extend(args);
+        assert_eq!(
+            String::from_utf8(output.stdout).unwrap().trim_end(),
+            expected.join("\n")
+        );
+        assert!(output.stderr.is_empty());
+        assert_eq!(fs::read_to_string(&auth).unwrap(), login);
+        assert_eq!(fs::read_to_string(&config).unwrap(), settings);
+    }
+    fs::write(&auth, api_key).unwrap();
+    let generic = Command::new(env!("CARGO_BIN_EXE_safeyolo-coord"))
+        .args([
+            "client-exec",
+            "codex",
+            "--",
+            "/bin/sh",
+            "-c",
+            "printf GENERIC_CLIENT",
+        ])
+        .env("HOME", home)
+        .env("SAFEYOLO_COORD_SOCKET", home.join("absent.sock"))
+        .env_remove("OPENAI_BASE_URL")
+        .output()
+        .unwrap();
+    assert!(generic.status.success());
+    assert_eq!(generic.stdout, b"GENERIC_CLIENT");
 }
 
 fn client_run(home: &Path, socket: &Path, token_file: &Path) -> Output {

@@ -1,0 +1,76 @@
+---
+layout: waypoint
+full_width: true
+permalink: /journey/host-belted/
+title: "Work on your host, belted · SafeYOLO journey"
+description: "When a VM won't do, give your agent a shell on a real Mac in a dedicated account confined by a Seatbelt profile, reached only through SafeYOLO."
+act: "Act 2"
+waypoint: 6
+headline: "A real Mac shell, with a belt on"
+lede: "Some work needs the actual machine: Xcode, signing, macOS-only toolchains. You can give the agent a shell there without giving it your account."
+lit: "checkpoint sandbox"
+next:
+  title: "Commands on remote machines without SSH"
+  url: /how-it-works/host-execution/
+  blurb: "Signed, bounded operations on Linux, macOS and Windows."
+claims:
+- BB-01  # the agent's own route stays through the proxy
+- BB-03  # guest root is not host root
+---
+<h2>The shape of it</h2>
+<figure class="mx-fig">
+<svg viewBox="0 0 400 448" role="img" aria-label="The agent in its sandbox opens SSH through its own SafeYOLO proxy route to a physical Mac. It logs in to a dedicated standard account with no sudo, where a Seatbelt profile confines the shell and everything it starts: writes only in that account's home, no IP networking, no other users' homes, and no LaunchAgents.">
+  <defs><marker id="hba" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a8a85"/></marker></defs>
+  <rect class="box" x="8" y="8" width="384" height="62" rx="12" stroke-dasharray="6 4"/>
+  <text x="24" y="34" class="b" font-size="15">Agent sandbox</text>
+  <text x="24" y="56" font-size="13">its own SSH key, pinned host key for your Mac</text>
+  <path class="flow" d="M200 72 L200 96" stroke="#8a8a85" marker-end="url(#hba)"/>
+  <rect class="gate" x="8" y="100" width="384" height="54" rx="10"/>
+  <text x="24" y="124" class="gate-t" font-size="14.5">SafeYOLO checkpoint</text>
+  <text x="24" y="144" class="gate-s" font-size="13">SSH goes through the agent's own route, by destination</text>
+  <path class="flow" d="M200 156 L200 180" stroke="#8a8a85" marker-end="url(#hba)"/>
+  <rect class="host" x="8" y="184" width="384" height="256" rx="14"/>
+  <text x="24" y="210" class="b" font-size="15">Your Mac · account sy-agent</text>
+  <text x="24" y="230" font-size="12.5" class="muted">standard account, no sudo, password kept from agent</text>
+  <rect class="key" x="24" y="242" width="352" height="182" rx="10"/>
+  <text x="40" y="266" class="key-t" font-size="14.5">Seatbelt profile on the shell and its children</text>
+  <text x="40" y="292" class="key-t" font-size="13" font-weight="500">✓ build and write in /Users/sy-agent</text>
+  <text x="40" y="314" class="key-t" font-size="13" font-weight="500">✓ your installed toolchain, e.g. Xcode, Homebrew</text>
+  <text x="40" y="340" class="key-t" font-size="13" font-weight="500">✗ IP networking (optional: one loopback port</text>
+  <text x="56" y="358" class="key-t" font-size="13" font-weight="500">bridged to the agent's own proxy socket)</text>
+  <text x="40" y="384" class="key-t" font-size="13" font-weight="500">✗ other users' homes</text>
+  <text x="40" y="408" class="key-t" font-size="13" font-weight="500">✗ new LaunchAgents or service registration</text>
+</svg>
+</figure>
+
+<h2>Set it up</h2>
+<ol class="mx-steps">
+<li>
+<h3>The agent makes its own key</h3>
+<p>Ask the agent to create an SSH key inside its sandbox and give you the public half. The private key stays with the agent.</p>
+</li>
+<li>
+<h3>Create the confined account</h3>
+<p>On the Mac, use your administrator account and follow the complete <a href="https://github.com/craigbalding/safeyolo/blob/master/contrib/macos-seatbelt-agent/README.md#2-set-up-the-mac">Mac setup</a>. It covers the checkout and Command Line Tools, the standard account and Remote Login, compilation and signing, protected installation of the launcher and profile, and the agent's public key. Keep the account password outside the agent.</p>
+<p>Review external consumers before enabling access: a scheduler or IDE can execute files the agent writes. The setup's <code>--reviewed-consumers</code> flag confirms your completed review; it does not perform one. Approve the SSH route on the SafeYOLO host. The final helper checks the account has no sudo, changes its login shell, requires key login, disables forwarding and prints the agent's connection instructions.</p>
+</li>
+<li>
+<h3>Give the agent the connection instructions</h3>
+<p>Paste the printed instructions into the agent. It configures SSH through its proxy, pins your Mac's host key and reports whether it logged in as the expected account.</p>
+</li>
+<li>
+<h3>Fetch dependencies the safe way</h3>
+<p>The account has no IP network. Either fetch dependencies in the sandbox and copy them across, or bridge one loopback port to the agent's own proxy socket, so the Mac shell's traffic goes through the same checkpoint.</p>
+</li>
+<li>
+<h3>Understand what the check covers</h3>
+<p><code>configure-ssh --check</code> reports the account's scheduled jobs. It cannot review your other host tools for you; those belong in the external-consumer review before access is enabled.</p>
+</li>
+</ol>
+
+<p>For Linux, macOS and Windows targets that need specific operations rather than a shell, use <a href="/how-it-works/host-execution/">remote machines</a>: signed, adopted operations with their own writable paths and ports.</p>
+
+<div class="guarantees">
+<div><h3>What you get</h3><ul><li>Native macOS tools for the agent, without a VM</li><li>A shell that can't reach the network or your files</li><li>No SSH key of yours inside the sandbox</li></ul></div>
+<div class="no"><h3>Worth knowing</h3><ul><li>Apple marks <code>sandbox-exec</code> deprecated; the profile's tested limits are documented</li><li>Other processes on the Mac may be visible to the account; use a dedicated account</li></ul></div>
+</div>

@@ -122,14 +122,16 @@ pub struct Dependency {
 #[serde(rename_all = "snake_case")]
 pub enum BroaderBound {
     Memory,
-    /// macOS: original-group polling and stopping, without a hard process cap
-    /// or proof of escaped descendant cleanup.
+    /// macOS: coalition process and memory observations are polled rather than
+    /// hard kernel caps. Descendant ownership and cancellation remain enforced.
     Processes,
     ExecutorRestart,
     Filesystem,
     Registry,
     NetworkIpc,
     DelegatedServices,
+    /// Linux: shared host PID namespace, including background descendants
+    /// tracked by the private cgroup after their launcher exits.
     ProcessVisibility,
 }
 

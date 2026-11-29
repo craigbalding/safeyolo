@@ -194,7 +194,7 @@ pub fn command(args: Vec<String>) -> Result<(), Refusal> {
         );
         #[cfg(unix)]
         println!(
-            "serve uses STATE/control.sock for the shared signed HTTP routes.\nLinux requires pinned bubblewrap and delegated cgroup v2 memory/pids controls, with permission to place jobs from the executor's current cgroup.\nmacOS requires Seatbelt and explicit broader memory and executor_restart authority; a controller crash can leave processes with unknown cleanup. Multi-process operations also require broader processes authority: fork/exec and posix_spawn work, but escaped descendants can outlive cancellation or deadline. Complete tree cleanup and concurrency release remain unconfirmed, including after restart."
+            "serve uses STATE/control.sock for the shared signed HTTP routes.\nLinux requires pinned bubblewrap and delegated cgroup v2 memory/pids controls, with permission to place jobs from the executor's current cgroup.\nmacOS requires Seatbelt and explicit broader memory and executor_restart authority; a controller crash can leave work running until recovery. Multi-process operations also require broader processes authority, launchd and macOS 14.4 or later. Their kernel coalition retains descendants across fork/exec, posix_spawn and group/session changes. Process count and memory are polled. Cancellation and restart use generation-bound signals and release concurrency after coalition quiescence; prior effects remain uncertain."
         );
         #[cfg(windows)]
         println!(
@@ -235,6 +235,10 @@ pub fn command(args: Vec<String>) -> Result<(), Refusal> {
                     .execution
                     .broader
                     .contains(&BroaderBound::Processes)
+                || operation
+                    .execution
+                    .broader
+                    .contains(&BroaderBound::ProcessVisibility)
             {
                 for fact in settings.native.network_enforcement(operation) {
                     println!("operation {id}: {fact}");

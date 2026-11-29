@@ -303,6 +303,14 @@ evaluator. Target-owned grants and ceiling values supply target/resource
 identity, typed argument choices, execution principal and validity. The
 assessment composes current/proposed authority with supplied retained-effect
 observations. Expiry does not remove earlier writes, disclosures or persistence.
+For known forwarding, record the concrete target and backend resource identity,
+the observed frontend and backend bindings, observation time and supporting
+evidence through the existing `services assess-host --known-effects` input.
+The evaluator combines that retained effect with matching current or standing
+authority. Another target or backend does not match. Expired or removed access
+does not become usable again because a forwarding observation is retained.
+Keep intended audience, local wire observations and unobserved external reach
+distinct; a loopback backend can have a separately published frontend.
 Unobserved historical state and ambient dependency/alias relationships remain
 explicit limitations. This read-only assessment does not replace issuer policy,
 target admission or the agent/task gateway adapter.
@@ -474,7 +482,7 @@ reports `commit=unknown`; this is not a release identity.
 | Target | Required runtime components and current native profile |
 |---|---|
 | Linux x86-64 / ARM64 | Compatible C runtime; a pinned bubblewrap with the options used by the backend, including `--bind-fd`; kernel user namespaces, seccomp and delegated cgroup v2 memory/pids controls. The executor must run where it can migrate its own jobs into that delegation. Ordinary programs receive selected read/write paths and may execute descendants inside those namespaces and the same cgroup. The explicit broader TCP profile below shares the target network namespace and separates connect from listen/accept permission. Direct IPC remains unavailable. The fixed service profile separately admits its trusted OS client. |
-| macOS ARM64 | Native Seatbelt through the OS `sandbox-exec`, system libraries and process-observation APIs. Ordinary programs receive selected read/write paths and the explicitly broader IP socket profile below. Multi-process operations require explicit `processes` authority: fork/exec and `posix_spawn` work, but count and cancellation cover only the original group. Escaped descendants can outlive cancellation or deadline. Tree cleanup and concurrency release remain unconfirmed, including after restart. Children inherit Seatbelt. Single-process grants deny fork. Unix-socket bind/connect and Mach access remain denied. The profile requires explicit `memory` and `executor_restart` exceptions. The fixed endpoint helper receives sockets for scoped observations. The fixed service profile adds disclosed Mach lookup authority and, for restart, signal permission for its trusted OS client. |
+| macOS ARM64 | Native Seatbelt through the OS `sandbox-exec`, system libraries and process-observation APIs. Ordinary programs receive selected read/write paths and the explicitly broader IP socket profile below. Multi-process operations require explicit `processes` authority, launchd and macOS 14.4 or later. A per-job kernel coalition retains fork/exec and `posix_spawn` descendants across group/session changes. Count and memory are polled; cancellation and restart stop the coalition with generation-bound signals before releasing concurrency. A controller crash can leave work running until recovery. Children inherit Seatbelt. Single-process grants deny fork. Unix-socket bind/connect and Mach access remain denied. The profile requires explicit `memory` and `executor_restart` exceptions. The fixed endpoint helper receives sockets for scoped observations. The fixed service profile adds disclosed Mach lookup authority and, for restart, signal permission for its trusted OS client. |
 | Windows x86-64 | Native Windows security, Credential Manager, local named pipes, Job Objects, the Service Control Manager and the Universal C Runtime supplied by current Windows. The GNU package statically links its compiler runtime. Its remaining imports are Windows system DLLs. No MinGW installation is required on the target. |
 
 SQLite is bundled into the executable. Operation definitions separately declare
@@ -518,10 +526,12 @@ cancellation and executor restart. Job cleanup does not remove them. The
 operator remains responsible for their storage and deletion. The job's
 `output_bytes` limit applies to its retained stdout/stderr stream; it is not a
 disk quota for those host paths. A tool's file-write failure or nonzero exit
-does not imply that its earlier writes were rolled back. The existing Output
-route retrieves stdout/stderr, not arbitrary selected files. File retrieval
-and automated file-retention selection remain separate work under the general
-host-execution correction.
+does not imply that its earlier writes were rolled back. The Output route
+retrieves stdout/stderr. The signed File route retrieves selected Unix files
+under the admitted/current writable-scope intersection described in the
+[file-result instructions](host-operations.md#run-and-inspect-the-synthetic-investigation).
+Retrieval adds no copy or disk quota. Automated file-retention selection remains
+unfinished.
 
 ### Linux broader TCP authority
 
@@ -569,9 +579,32 @@ containment and composed reach assessment remain unfinished under #1704. The
 fixed helper below supplies selected endpoint observations and permitted
 alternatives; it does not contain an arbitrary program's endpoints. A real
 competing bind fails in the program and its output/exit result; a declaration
-does not reserve the endpoint. Ordinary job completion, cancellation and
-restart use the same cgroup descendant cleanup. Intentional persistence is not
-implemented by this profile.
+does not reserve the endpoint. Ordinary jobs retain their separate PID namespace
+and terminate descendants when the launcher exits.
+
+### Linux background work
+
+For intentional background work, the adopted operation can include
+`process_visibility` in `execution.broader`. The existing implementation digest,
+issuer authority and target ceiling bind that choice. This profile shares the
+host PID namespace so descendants can outlive their launcher. It does not mount
+host `/proc` implicitly. Host signalling, cross-process memory/descriptor access
+and changes to another process's limits, scheduling or priority are denied.
+Limit and scheduling changes that use the kernel's self selector remain available.
+The fixed service-client profile retains its separately authorised manager channel;
+ordinary background work gains no Unix socket or delegated-service permission.
+
+The job stays running and holds its concurrency reservation while its private
+cgroup contains processes, including children that start a new session or close
+their output streams. The cgroup's memory and process limits and the admitted
+deadline still apply. Cancellation and deadline terminate the entire cgroup;
+release requires observed quiescence. The exit code describes the launcher,
+not every descendant. Executor interruption can lose stream bytes and exit
+status. Restart terminates the old cgroup and retains an uncertain outcome,
+then releases its reservation only after observing quiescence. It does not
+redispatch the workload. Selected host files survive all these transitions;
+their location and lifetime remain operator-owned and the signed file route
+still requires current retrieval authority.
 
 ### Retained listener handoff on Unix
 
@@ -843,48 +876,60 @@ target ceiling binding. An empty set requires every declared bound. The current
 `memory` exception permits the macOS backend to poll resident memory without
 claiming a hard kernel memory cap. The `executor_restart` exception permits a
 process to remain running beyond its deadline if the controller crashes. Restart
-retains uncertain cleanup and concurrency. For a single-process operation,
-recovery can release that reservation after the recorded birth is absent and
-its original group is quiescent. Recovery does not signal recorded PIDs or
-groups. The macOS backend requires both
-exceptions. An enforcement label cannot select either exception. Adapters
+retains uncertain prior results. For a single-process operation, recovery can
+release the reservation after the recorded birth is absent and its original
+group is quiescent. Recovery does not signal those recorded PIDs or groups.
+For descendant jobs, recovery stops the recorded kernel coalition and releases
+the reservation only after observing coalition quiescence. Recovery does not
+redispatch the command or infer the prior exit status. The macOS backend requires
+both exceptions. An enforcement label cannot select either exception. Adapters
 refuse required guarantees they cannot apply. Linux supports the explicitly
-broader TCP profile above; macOS supports the broader transport/port profile above.
-For ordinary macOS operations with `resources.processes > 1`, the additional
-`processes` exception permits child launch with incomplete process-tree control.
-Only the original group's process count and resident memory are polled.
-Short-lived excess processes can exist between observations, and escaped
-descendants are outside those observations. Neither is a hard kernel cap.
-The primary executable remains a pinned private snapshot. Children can execute
-programs in the selected read/write paths, including revised task code; their
-mutable binaries are not content-pinned. All descendants inherit the same
-Seatbelt file, network and IPC restrictions. Ordinary same-group `posix_spawn`,
-fork/exec, `setsid`, `setpgid` and spawn attributes that change groups or sessions
-are permitted under that exception. The executor creates the launcher in a new
-session and retains its wait status while signalling its original group.
-Group or session membership alone does not establish the complete descendant
-tree. In particular, `posix_spawn` can create another group/session before its
-child executes. Polling parent IDs can miss an intermediate process that exits
-between observations. Apple's [event header](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/sys/event.h)
-also marks automatic `NOTE_TRACK` fork tracking unsupported. This adapter has
-no complete descendant-ownership observation or escaped-tree stop operation.
+broader TCP and background-work profiles above; macOS supports the broader
+transport/port profile above.
 
-The executor retains the launcher's wait status until the group is quiescent.
-Quiescence requires no executable members. A stable group of observed zombies
-is quiescent even when host reaping has not removed its process records.
-An authorised background child in the original group keeps the job running
-after its launcher exits. Cancellation, observed memory or process excess,
-output truncation and timeout stop that group while the live executor owns its
-unreaped leader. Escaped children can remain alive after any of those events,
-even without a controller crash. Retained files survive those stops.
-Output capture ends after original-group quiescence; an open writer is reported
-as truncated. Multi-process jobs retain their observed launcher exit and stop
-reason, but finish `Uncertain` with `processes_stopped=false`. Neither group
-quiescence nor output end-of-file establishes tree cleanup. Their concurrency
-reservation and executable snapshot remain retained after completion and
-restart, even when the observed group disappears. Automatic reservation
-release and complete descendant cancellation remain unsupported. Choose a
-backend with enforced tree ownership when those guarantees are required.
+For ordinary macOS operations with `resources.processes > 1`, the additional
+`processes` exception permits polled process and memory limits. Short-lived
+excess processes and transient allocations can exist between observations.
+Neither limit is a hard kernel cap. The primary executable remains a pinned
+private snapshot. Children can execute programs in the selected read/write
+paths, including revised task code; their mutable binaries are not content-pinned.
+All descendants inherit the same Seatbelt file, network and IPC restrictions.
+Ordinary fork/exec, `posix_spawn`, `setsid`, `setpgid` and spawn attributes that
+change groups or sessions remain permitted.
+
+The executor uses a one-shot launchd helper in the existing account. The helper
+waits on a private local socket. The executor binds the connection's kernel
+audit token to the helper's execution generation before the existing ledger
+durably records its resource coalition. The executor then passes the admitted command, output pipes
+and any selected listening socket. The helper starts `sandbox-exec` with the
+selected environment and descriptors. No workload may start before ownership
+capture. This path requires launchd and `proc_signal_with_audittoken`, available
+on macOS 14.4 or later. The executor reports unavailable facilities explicitly.
+It uses the current account's GUI launchd domain when available, otherwise its
+user domain. It creates no account, standing service or new admission owner.
+
+A [kernel resource coalition](https://github.com/apple-oss-distributions/xnu/blob/main/doc/observability/coalitions.md)
+preserves descendant membership across fork, exec and `posix_spawn`.
+Coalition IDs are never reused. Group/session changes and intermediate-parent
+exit do not remove a process from that boundary. The executor reports the
+launcher's exit status separately from descendant lifetime. Authorised
+background work remains running until it finishes, is cancelled or reaches its
+selected deadline, including after the launcher exits or output pipes close.
+The trusted helper does not consume the workload's polled process/memory budget.
+
+Cancellation, deadline, observed resource excess and output truncation stop
+coalition members. Signals bind to the PID and execution generation inside the
+kernel; a stale token cannot signal a replacement process. The executor repeats
+observation and signalling until the coalition task counters establish that no
+member remains. Only then does it release concurrency and the executable
+snapshot. Selected files and the bounded retained output remain available through
+the existing signed job/file routes under current authority. Restart uses the
+same recorded coalition, keeps the prior result uncertain and never restarts
+a settled workload. A failure to observe or establish quiescence retains the
+reservation and snapshot. A controller crash can still leave work running past
+its deadline until recovery; the explicit `executor_restart` exception remains.
+Single-process operations retain the existing unreaped-child/group mechanism.
+
 On macOS, built-in task inspection and byte-staging select one interpreter
 process without the `processes` exception. Their standing task-code class keeps
 the full selected ceiling for subsequently adopted programs. Human check output
@@ -941,6 +986,18 @@ the helper, not the selected service. Restart can intentionally leave a service
 running. The native receipt discloses these limits; transport completion or
 helper cleanup does not establish a service's final state.
 
+Cancellation or a deadline can terminate a pending service client after its
+manager has already started downstream work. Executor recovery reconciles the
+helper job; it does not replay the service action or undo that downstream work.
+Expiry removes the expired grant's start authority without stopping an existing
+service. Other applicable grants retain their own authority. Inspect the selected
+service through its authorised status operation, then use a separately authorised
+stop when required. Manager status and a live PID do not establish socket binding,
+application readiness or audience reach.
+A completed macOS kickstart has no pending client deadline. A later cancellation
+request is refused; the downstream service still needs its own inspection and
+cleanup.
+
 The Windows adapter requires explicit `filesystem`, `registry`, `network_ipc`
 and `delegated_services` exceptions. Job Objects bound aggregate process memory,
 active processes and direct descendant lifetime. Job Objects do not confine
@@ -950,6 +1007,29 @@ system (OS) access. Declared paths, destinations and services are assessments in
 that profile. Delegated service, Windows Management Instrumentation and task
 scheduler effects can continue outside the Job Object. A receipt's
 `processes_stopped` observation covers associated Job processes only.
+
+Windows programs can write files, launch children, connect outbound and serve
+listeners under that broader account authority. A declared endpoint describes
+the selected action; the account's actual network access remains broader.
+Windows does not implement the Unix signed File route. For a retained file,
+adopt an inspection operation that runs the existing native
+`inspect --root PATH --kind content --limit BYTES` command on that selected path.
+Use the normal signed propose/invoke/result path and Output route to read its
+JSON result. The result includes observation time, base64 bytes and an explicit
+`complete` flag. A bounded prefix reports `partial`; a failed read exits with an
+error rather than returning successful empty content. The Windows starter's
+`file-inspect` operation also supports bounded text content when its `content`
+argument is true.
+
+The inspection operation needs its own current invocation authority. It runs
+with the workload account's access; it does not inherit a producing job's file
+scope or establish who wrote the file. Job completion, cancellation and executor
+restart retain host files and stored streams. Expiry removes access through
+that grant without deleting earlier file effects. Another applicable grant can
+still permit inspection. The operator owns file storage and deletion;
+`output_bytes` bounds the retained stream, not those files. A failed or disk-full
+write can leave partial files. Inspection observes current content, without a
+snapshot, rollback, retention scheduler or guarantee that the host has kept it.
 
 The Windows executor uses a separate, non-administrative workload account.
 The executor rejects workload privileges that can bypass protected ACLs or

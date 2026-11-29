@@ -1,0 +1,114 @@
+---
+layout: waypoint
+full_width: true
+permalink: /journey/docker/
+title: "Docker without the daemon keys · SafeYOLO journey"
+description: "Agents run Docker and Compose in their own sandbox, use another agent's Docker as a service, or manage a Docker host you already run, limited to the workloads or one project you choose."
+act: "Act 1"
+waypoint: 2
+headline: "Let agents run Docker, without handing over the daemon"
+lede: "Your agent needs containers: to build, test, or run a Compose stack. You don't want to give it a Docker socket that controls everything on the machine."
+lit: "sandbox checkpoint credentials agent-api"
+next:
+  title: "API access without the secret"
+  url: /journey/masked-apis/
+  blurb: "The same gateway carries Slack, GitHub and your own APIs."
+claims:
+- BB-03  # guest root is not host root
+- BB-08  # service capabilities limit effects
+- BB-09  # host keeps the credential
+- BB-21  # nested Docker and gateway scopes
+---
+<h2>Three ways to give an agent Docker</h2>
+<figure class="mx-fig">
+<svg viewBox="0 0 400 520" role="img" aria-label="Three options. One: Docker runs inside the agent's own sandbox and uses that sandbox's network policy. Two: another agent hosts Docker and shares it through the SafeYOLO gateway. Three: SafeYOLO forwards the agent's Docker requests to a Docker host you already run, checking each one against the workloads or the single project you delegated.">
+  <defs><marker id="dka" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a8a85"/></marker></defs>
+  <text x="8" y="22" class="b" font-size="16">1 · In its own sandbox</text>
+  <rect class="box" x="8" y="34" width="384" height="104" rx="12" stroke-dasharray="6 4"/>
+  <text x="24" y="60" class="b" font-size="15">Agent sandbox</text>
+  <rect x="24" y="72" width="352" height="52" rx="8" fill="var(--panel)" stroke="var(--line)"/>
+  <text x="38" y="94" font-size="14">dockerd, builds, Compose stacks</text>
+  <text x="38" y="113" font-size="13" class="muted">run as guest root, under the sandbox's own policy</text>
+  <text x="8" y="176" class="b" font-size="16">2 · Another agent's Docker, as a service</text>
+  <rect class="box" x="8" y="188" width="150" height="76" rx="12" stroke-dasharray="6 4"/>
+  <text x="22" y="214" class="b" font-size="15">Your agent</text>
+  <text x="22" y="236" font-size="13">docker CLI +</text>
+  <text x="22" y="254" font-size="13" font-family="JetBrains Mono, monospace">sgw_ token</text>
+  <path class="flow" d="M160 226 L196 226" stroke="#8a8a85" marker-end="url(#dka)"/>
+  <rect class="gate" x="200" y="196" width="56" height="60" rx="8"/>
+  <text x="208" y="231" class="gate-t" font-size="13">check</text>
+  <path class="flow" d="M258 226 L282 226" stroke="#8a8a85" marker-end="url(#dka)"/>
+  <rect class="box" x="286" y="188" width="106" height="76" rx="12" stroke-dasharray="6 4"/>
+  <text x="298" y="214" class="b" font-size="14">Host agent</text>
+  <text x="298" y="236" font-size="13">its dockerd,</text>
+  <text x="298" y="254" font-size="13">its policy</text>
+  <text x="8" y="302" class="b" font-size="16">3 · A Docker host you already run</text>
+  <rect class="box" x="8" y="314" width="150" height="76" rx="12" stroke-dasharray="6 4"/>
+  <text x="22" y="340" class="b" font-size="15">Your agent</text>
+  <text x="22" y="362" font-size="13">docker / compose</text>
+  <text x="22" y="380" font-size="13" font-family="JetBrains Mono, monospace">sgw_ token</text>
+  <path class="flow" d="M160 352 L196 352" stroke="#8a8a85" marker-end="url(#dka)"/>
+  <rect class="gate" x="200" y="322" width="56" height="60" rx="8"/>
+  <text x="208" y="357" class="gate-t" font-size="13">check</text>
+  <path class="flow" d="M258 352 L282 352" stroke="#8a8a85" marker-end="url(#dka)"/>
+  <rect class="box" x="286" y="314" width="106" height="76" rx="12"/>
+  <text x="298" y="340" class="b" font-size="14">Docker host</text>
+  <text x="298" y="362" font-size="13">endpoint key</text>
+  <text x="298" y="380" font-size="13">stays on host</text>
+  <rect class="key" x="8" y="414" width="384" height="96" rx="10"/>
+  <text x="24" y="440" class="key-t" font-size="15">On option 3 you choose the reach</text>
+  <text x="24" y="464" class="key-t" font-size="14" font-weight="500">workloads: supported operations, whole daemon</text>
+  <text x="24" y="486" class="key-t" font-size="14" font-weight="500">project: only the containers, networks, volumes</text>
+  <text x="24" y="504" class="key-t" font-size="14" font-weight="500">and images you selected, plus what it creates</text>
+</svg>
+</figure>
+<p>In every case the agent uses the ordinary <code>docker</code> and <code>docker compose</code> commands. For options 2 and 3 it never holds a daemon socket or the endpoint's credential: SafeYOLO checks each Docker management request against the agent's capability before forwarding it.</p>
+
+<h2>How it works, step by step</h2>
+<p class="mx-note">For an existing Docker host, use the <a href="https://github.com/craigbalding/safeyolo/blob/master/docs/docker.md#operator-setup">complete operator setup procedure</a> to configure access.</p>
+<ol class="mx-steps" data-walk>
+<li>
+<h3>Pick where the containers run</h3>
+<p><b>Inside the agent's sandbox</b> (Linux hosts): the agent runs its own Docker as guest root. Containers, builds and image pulls use that sandbox's network policy, and privileged inner containers still run inside gVisor, not as root on your machine. The <a href="https://github.com/craigbalding/safeyolo/blob/master/docs/nested-docker.md">nested Docker recipe</a> sets it up.</p>
+<p><b>Another agent's Docker</b>: one agent hosts the daemon and SafeYOLO shares it with others through the gateway, like any service.</p>
+<p><b>A Docker host you already run</b>: put an authenticated HTTPS endpoint in front of the daemon and store its key with SafeYOLO.</p>
+</li>
+<li>
+<h3>Store the endpoint key and adopt the service</h3>
+<p>On the host, as the account that owns the running SafeYOLO instance, follow the complete operator setup procedure linked above. Select your instance and agent, activate the prepared Docker service definition, and store the endpoint's bearer token on the host. Checking a file alone does not activate it.</p>
+<p>The procedure explains the first secret-storage choice, how to avoid replacing an existing credential, and the endpoint's network permission. Review its explicit host-wide network allowance if the endpoint is not already permitted.</p>
+</li>
+<li>
+<h3>Choose the reach and authorize the agent</h3>
+<p><b>workloads</b> lets the agent manage supported operations across that daemon, including builds, while leaving other administrators' resources and names intact. <b>project</b> limits it to the resources you selected, plus anything Compose creates for the project. Select containers and networks by full <code>Id</code>, images by full <code>sha256:</code> ID, and volumes by name and inspected <code>CreatedAt</code>. Host folders can be mounted only if you list their exact paths, and read-only if you say so.</p>
+<p>Review the selected environment's host-file consumers and network reach, then authorize the chosen capability through the operator setup procedure.</p>
+</li>
+<li>
+<h3>Every Docker request is checked</h3>
+<p>Pick the reach to see what happens to Alice's commands:</p>
+<div class="mx-pick" role="group" aria-label="Docker reach">
+  <button type="button" data-cap="workloads" aria-pressed="true">workloads</button>
+  <button type="button" data-cap="project" aria-pressed="false">project</button>
+</div>
+<table class="mx-req">
+<tr data-ok="workloads project"><td>docker compose up -d</td><td></td><td>Containers, networks and volumes created and recorded</td></tr>
+<tr data-ok="workloads project"><td>docker exec -it app sh</td><td></td><td>Into a container it may manage</td></tr>
+<tr data-ok="workloads"><td>docker inspect someone-elses-db</td><td></td><td data-why="Same refusal as an unknown container">Any container on the daemon</td></tr>
+<tr data-ok="workloads"><td>docker build .</td><td></td><td data-why="A build can refer to any image on the daemon">Classic builds are kept</td></tr>
+<tr data-ok=""><td>docker run -v /etc:/host …</td><td></td><td>Not a host path you listed</td></tr>
+<tr data-ok=""><td>docker system prune</td><td></td><td>Daemon-wide prune is not supported</td></tr>
+</table>
+<p class="mx-note">Refused requests never reach the daemon. In project mode, lists and events show only the project's own resources.</p>
+</li>
+<li>
+<h3>Share an app, not the daemon</h3>
+<p>If other agents only need the application running in those containers, publish it as a service with its own routes. Callers get the app's API and no Docker access at all.</p>
+</li>
+</ol>
+<noscript><p class="mx-note">With workloads, the first four commands are allowed; with project, only the first two. The last two are refused in both.</p></noscript>
+<script src="/assets/js/walkthrough.js" defer></script>
+
+<div class="guarantees">
+<div><h3>What you get</h3><ul><li>Ordinary Docker and Compose commands in the agent</li><li>No daemon socket or endpoint key in the agent's sandbox (options 2 and 3)</li><li>Each management request checked against the agent's capability</li><li>Project reach that survives gateway restarts by checking resource identity</li></ul></div>
+<div class="no"><h3>Worth knowing</h3><ul><li>Containers use the network of wherever they run, not the requesting agent's policy</li><li>Project mode limits which resources, not CPU, memory or disk use</li><li>Nested Docker inside a sandbox has been demonstrated on Linux, not macOS</li></ul></div>
+</div>

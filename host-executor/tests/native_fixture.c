@@ -10,7 +10,12 @@
 #include <sys/mman.h>
 #include <sys/wait.h>
 #include <sys/stat.h>
+#include <sys/resource.h>
 #include <unistd.h>
+#ifdef __linux__
+#include <sched.h>
+#include <sys/syscall.h>
+#endif
 #ifdef __APPLE__
 #include <spawn.h>
 extern char **environ;
@@ -195,14 +200,12 @@ static int mac_network_probe(const char *mode, const char *directory, int local_
 
 /* Prepared by the developer test, never by target discovery/qualification. */
 static int handoff_probe(const char *mode, const char *directory, int forbidden_port) {
-#ifdef __linux__
     if (strstr(mode,"child")) {
         pid_t child=fork();
         if (child<0) return 119;
         if (child) { alarm(4); for (;;) pause(); }
         if (setsid()<0) return 120;
     }
-#endif
     struct sockaddr_storage address;
     socklen_t size=sizeof(address);
     if (getsockname(3,(struct sockaddr *)&address,&size)) { perror("inherited listener"); return 110; }
@@ -243,7 +246,48 @@ static int handoff_probe(const char *mode, const char *directory, int forbidden_
     return 0;
 }
 
+/* Finite native fixture: an owned service relays one fixed request/response.
+ * The service manager owns it independently of the confined control client. */
+static int relay_fixture(const char *mode, const char *directory, int port) {
+    char path[PATH_MAX];
+    int forwarding = !strcmp(mode,"forward-service");
+    if (forwarding) {
+        if (snprintf(path,sizeof(path),"%s/backend",directory)>=(int)sizeof(path)) return 190;
+        FILE *config=fopen(path,"r");
+        if (!config || fscanf(config,"%d",&port)!=1 || fclose(config)) return 191;
+    }
+    if (port<=0 || port>65535) return 192;
+    int listener=socket(AF_INET,SOCK_STREAM,0);
+    int reuse=1;
+    if (listener<0 || setsockopt(listener,SOL_SOCKET,SO_REUSEADDR,&reuse,sizeof(reuse))) return 193;
+    struct sockaddr_in address={.sin_family=AF_INET,.sin_addr.s_addr=htonl(INADDR_LOOPBACK),
+        .sin_port=htons((unsigned short)(forwarding ? 0 : port))};
+    if (listener<0 || bind(listener,(struct sockaddr *)&address,sizeof(address)) || listen(listener,8)) return 193;
+    socklen_t size=sizeof(address);
+    if (getsockname(listener,(struct sockaddr *)&address,&size)) return 194;
+    if (snprintf(path,sizeof(path),"%s/%s-address",directory,forwarding ? "frontend" : "backend")>=(int)sizeof(path)) return 195;
+    FILE *bound=fopen(path,"w");
+    if (!bound || fprintf(bound,"127.0.0.1:%u\n",ntohs(address.sin_port))<0 || fclose(bound)) return 196;
+    alarm(120);
+    for (;;) {
+        int peer=accept(listener,NULL,NULL);
+        char request[7],response[7];
+        if (peer<0 || recv(peer,request,7,MSG_WAITALL)!=7 || memcmp(request,"request",7)) return 197;
+        if (forwarding) {
+            int backend=socket(AF_INET,SOCK_STREAM,0);
+            address.sin_port=htons((unsigned short)port);
+            if (backend<0 || connect(backend,(struct sockaddr *)&address,sizeof(address)) || write(backend,request,7)!=7
+                || recv(backend,response,7,MSG_WAITALL)!=7) return 198;
+            close(backend);
+        } else memcpy(response,"backend",7);
+        if (write(peer,response,7)!=7) return 199;
+        close(peer);
+    }
+}
+
 int main(int argc, char **argv) {
+    if (argc>=3 && (!strcmp(argv[1],"forward-service") || !strcmp(argv[1],"echo-backend")))
+        return relay_fixture(argv[1],argv[2],argc>3 ? atoi(argv[3]) : 0);
 #ifdef __APPLE__
     if (argc > 2 && !strcmp(argv[1], "mac-escaped-child")) {
         char path[PATH_MAX];
@@ -321,12 +365,114 @@ int main(int argc, char **argv) {
     if (argc != 5) return 2;
     setbuf(stdout, NULL);
     if (!strncmp(argv[1],"handoff",7)) return handoff_probe(argv[1],argv[2],atoi(argv[4]));
+#ifdef __APPLE__
+    if (!strncmp(argv[1], "mac-tree-", 9)) {
+        char marker[PATH_MAX], result[PATH_MAX], finish[PATH_MAX];
+        if (snprintf(marker,sizeof(marker),"%s/%s-pid",argv[2],argv[1]) >= (int)sizeof(marker)
+            || snprintf(result,sizeof(result),"%s/%s-result",argv[2],argv[1]) >= (int)sizeof(result)
+            || snprintf(finish,sizeof(finish),"%s/finish",argv[2]) >= (int)sizeof(finish)) return 170;
+        pid_t launcher=getpid();
+        pid_t intermediate=fork();
+        if (intermediate<0) return 171;
+        if (!intermediate) {
+            if (setsid()<0) _exit(172);
+            pid_t child=fork();
+            if(child<0) _exit(173);
+            if(child) _exit(0);
+            if(setpgid(0,0)) _exit(174);
+            alarm(12); /* Bound only this owned development probe. */
+            FILE *file=fopen(result,"w");
+            if (!file || fputs("retained child result\n",file)<0 || fclose(file)) _exit(175);
+            file=fopen(marker,"w");
+            if (!file || fprintf(file,"%d %d\n",launcher,getpid())<0 || fclose(file)) _exit(176);
+            if (strstr(argv[1],"closed")) { close(STDOUT_FILENO); close(STDERR_FILENO); }
+            if (strstr(argv[1],"limit")) {
+                for(int i=0;i<16;i++) {
+                    pid_t extra=fork();
+                    if(extra<0) _exit(179);
+                    if(!extra) { alarm(6); for(;;) pause(); }
+                }
+            }
+            while (access(finish,F_OK)) usleep(10000);
+            file=fopen(result,"a");
+            if (!file || fputs("finished after launcher\n",file)<0 || fclose(file)) _exit(177);
+            _exit(0);
+        }
+        if(waitpid(intermediate,NULL,0)!=intermediate) return 178;
+        puts("launcher returned with daemonised descendant");
+        return 0;
+    }
+#endif
 #ifdef __linux__
+    if (!strncmp(argv[1], "linux-tree-", 11)) {
+        char marker[PATH_MAX], result[PATH_MAX], finish[PATH_MAX];
+        if (snprintf(marker,sizeof(marker),"%s/%s-pid",argv[2],argv[1]) >= (int)sizeof(marker)
+            || snprintf(result,sizeof(result),"%s/%s-result",argv[2],argv[1]) >= (int)sizeof(result)
+            || snprintf(finish,sizeof(finish),"%s/finish",argv[2]) >= (int)sizeof(finish)) return 150;
+        /* The broader PID view must not grant host-process control or IPC. */
+        if (kill(atoi(argv[3]),0)!=-1 || errno!=EPERM) return 151;
+        struct rlimit limit;
+        if (prlimit(atoi(argv[3]),RLIMIT_NOFILE,NULL,&limit)!=-1 || errno!=EPERM) return 152;
+        if (socket(AF_UNIX,SOCK_STREAM,0)!=-1 || errno!=EPERM) return 153;
+        union sigval value = { .sival_int=0 };
+        if (sigqueue(atoi(argv[3]),0,value)!=-1 || errno!=EPERM) return 164;
+        cpu_set_t affinity;
+        if (sched_getaffinity(atoi(argv[3]),sizeof(affinity),&affinity)) return 165;
+        if (sched_setaffinity(atoi(argv[3]),sizeof(affinity),&affinity)!=-1 || errno!=EPERM) return 166;
+        int priority=getpriority(PRIO_PROCESS,atoi(argv[3]));
+        if (setpriority(PRIO_PROCESS,atoi(argv[3]),priority)!=-1 || errno!=EPERM) return 167;
+        if (prlimit(0,RLIMIT_NOFILE,NULL,&limit)) return 168;
+        int io_priority=syscall(SYS_ioprio_get,1,0); /* IOPRIO_WHO_PROCESS */
+        if (io_priority<0) return 169;
+        if (syscall(SYS_ioprio_set,1,atoi(argv[3]),io_priority)!=-1 || errno!=EPERM) return 170;
+        if (syscall(SYS_ioprio_set,1,0,io_priority)) return 171;
+        pid_t launcher=getpid();
+        pid_t child=fork();
+        if (child<0) return 154;
+        if (!child) {
+            if (setsid()<0) _exit(155);
+            alarm(12); /* Bound this owned probe even if an assertion fails. */
+            FILE *file=fopen(result,"w");
+            if (!file || fputs("retained child result\n",file)<0 || fclose(file)) _exit(156);
+            file=fopen(marker,"w");
+            if (!file || fprintf(file,"%d %d\n",launcher,getpid())<0 || fclose(file)) _exit(157);
+            if (strstr(argv[1],"closed")) { close(STDOUT_FILENO); close(STDERR_FILENO); }
+            while (access(finish,F_OK)) usleep(10000);
+            file=fopen(result,"a");
+            if (!file || fputs("finished after launcher\n",file)<0 || fclose(file)) _exit(158);
+            _exit(0);
+        }
+        for (int i=0; i<200; ++i) {
+            if (!access(marker,F_OK)) { puts("launcher exited; background child retains selected result"); return 0; }
+            usleep(10000);
+        }
+        return 159;
+    }
     if (!strncmp(argv[1],"tcp-",4)) return tcp_probe(argv[1],argv[2],atoi(argv[3]),atoi(argv[4]));
 #endif
 #ifdef __APPLE__
     if (!strncmp(argv[1],"mac-net-",8)) return mac_network_probe(argv[1],argv[2],atoi(argv[3]),atoi(argv[4]));
 #endif
+    if ((!strcmp(argv[1], "linux-file-full") || !strcmp(argv[1], "mac-file-full"))) {
+        char path[PATH_MAX], data[4096];
+        if (snprintf(path,sizeof(path),"%s/partial",argv[2]) >= (int)sizeof(path)) return 160;
+        memset(data,'Z',sizeof(data));
+        FILE *file=fopen(path,"w");
+        if (!file || setvbuf(file,NULL,_IONBF,0)) return 161;
+        size_t total=0;
+        while (total<64*1024*1024) {
+            size_t written=fwrite(data,1,sizeof(data),file);
+            total+=written;
+            if (written<sizeof(data)) {
+                int failure=errno;
+                fclose(file);
+                printf("host_file_failure_errno=%d partial_bytes=%zu\n",failure,total);
+                return failure==ENOSPC && total>0 ? 28 : 162;
+            }
+        }
+        fclose(file);
+        return 163; /* Refuse an accidentally unbounded fixture. */
+    }
     if (!strcmp(argv[1], "write-config")) {
         FILE *output = fopen(argv[2], "w");
         if (!output) return 25;

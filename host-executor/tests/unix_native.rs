@@ -4,6 +4,13 @@
 //! itself needs neither a compiler nor Python.
 use base64::{Engine, engine::general_purpose::STANDARD};
 mod common;
+#[path = "unix_native/delegated_forwarding.rs"]
+mod delegated_forwarding;
+#[cfg(target_os = "linux")]
+#[path = "unix_native/linux_lifecycle.rs"]
+mod linux_lifecycle;
+#[path = "unix_native/macos_lifecycle.rs"]
+mod macos_lifecycle;
 use ring::{
     rand::{SecureRandom, SystemRandom},
     signature::{Ed25519KeyPair, KeyPair},
@@ -354,6 +361,12 @@ fn installed_enrolment_runs_inspection_and_staging_and_recovers_preparation() {
             vec!["network_ipc"],
         )
     };
+    // The endpoint helper is this test's selected executor. Debug builds can
+    // exceed the shipping fixture's 16 MiB snapshot ceiling.
+    let executable_bytes = fs::metadata(executor())
+        .unwrap()
+        .len()
+        .max(16 * 1024 * 1024);
     let request = serde_json::json!({
         "operation_id":format!("req-{:032x}", u128::from_le_bytes(random)),
         "target_id":target,"issuer_id":"bootstrap-fixture","key_id":"task",
@@ -368,7 +381,7 @@ fn installed_enrolment_runs_inspection_and_staging_and_recovers_preparation() {
             "execution_limits":{"timeout_seconds":10,"output_bytes":1024,"memory_bytes":67108864,"processes":8},
             "budgets":{"calls":10,"concurrent":1,"timeout_seconds":10,"output_bytes":1024},
             "duration_seconds":301,"allow_agent_code":true,"allow_run_refresh":true,
-            "executable_bytes":16777216,"dependency_bytes":16777216}
+            "executable_bytes":executable_bytes,"dependency_bytes":16777216}
     });
     let prepare = |request: &serde_json::Value, directory: &Path| {
         Command::new(executor())
@@ -456,7 +469,7 @@ fn installed_enrolment_runs_inspection_and_staging_and_recovers_preparation() {
     assert!(
         enrolled.network_enforcement["task:*"]
             .iter()
-            .any(|fact| fact.contains("escaped descendants may outlive"))
+            .any(|fact| fact.contains("per-job launchd resource coalition"))
     );
     assert!(
         helper.execution.filesystem.read.is_empty() && helper.execution.filesystem.write.is_empty()
@@ -571,26 +584,13 @@ fn installed_enrolment_runs_inspection_and_staging_and_recovers_preparation() {
                 panic!("task receipt");
             };
             if receipt.state.terminal() {
-                let uncertain_tree =
-                    cfg!(target_os = "macos") && operation.execution.resources.processes > 1;
-                assert_eq!(
-                    receipt.state,
-                    if uncertain_tree {
-                        JobState::Uncertain
-                    } else {
-                        JobState::Completed
-                    },
-                    "{receipt:?}"
-                );
+                assert_eq!(receipt.state, JobState::Completed, "{receipt:?}");
                 assert_eq!(
                     receipt.native.as_ref().unwrap().exit_code,
                     Some(0),
                     "{receipt:?}"
                 );
-                assert_eq!(
-                    receipt.native.as_ref().unwrap().processes_stopped,
-                    !uncertain_tree
-                );
+                assert!(receipt.native.as_ref().unwrap().processes_stopped);
                 break;
             }
             assert!(
@@ -1036,272 +1036,6 @@ fn fixture(jobs: u64, output_bytes: u64) -> Fixture {
     };
     fixture.assert_no_side_effects();
     fixture
-}
-
-#[cfg(target_os = "macos")]
-#[test]
-#[ignore = "requires native macOS Seatbelt and the existing native fixture"]
-fn installed_macos_children_run_and_escaped_cleanup_remains_uncertain() {
-    let mut f = fixture(24, 128 * 1024);
-    let work = f.root.join("work");
-    fs::create_dir(&work).unwrap();
-    let mut settings: Configuration =
-        serde_json::from_slice(&fs::read(f.root.join("target.json")).unwrap()).unwrap();
-    let mut operations = BTreeMap::new();
-    for (name, script) in [
-        (
-            "children",
-            format!(
-                "/bin/echo external-child > '{0}/result'; ( /bin/sleep 0.3; printf 'background-result\\n' >> '{0}/result' ) &",
-                work.display()
-            ),
-        ),
-        (
-            "cancel",
-            format!(
-                "( printf 'persistent-result\\n' > '{0}/cancel'; exec /bin/sleep 30 ) & printf 'launcher-exit\\n'",
-                work.display()
-            ),
-        ),
-        (
-            "timeout",
-            format!(
-                "( printf 'timeout-result\\n' > '{0}/timeout'; exec /bin/sleep 30 ) &",
-                work.display()
-            ),
-        ),
-        (
-            "restart",
-            format!(
-                "( printf 'restart-result\\n' > '{0}/restart'; exec /bin/sleep 1.5 ) &",
-                work.display()
-            ),
-        ),
-        (
-            "limit",
-            "for ((i=0;i<16;i++)); do (while :; do :; done) & done; wait".into(),
-        ),
-        (
-            "denied",
-            format!(
-                "if /usr/bin/true; then exit 1; fi; if /bin/bash -c 'read x < \"{}\"'; then exit 2; fi; printf 'child-boundaries-refused\\n'",
-                f.root.join("forbidden").display()
-            ),
-        ),
-    ] {
-        let mut operation = f.target.package.operations["observe"].clone();
-        let e = &mut operation.execution;
-        e.executable = "/bin/bash".into();
-        e.executable_sha256 = hash(Path::new("/bin/bash"));
-        e.argv = vec![
-            Word::Literal { value: "-c".into() },
-            Word::Literal { value: script },
-        ];
-        e.filesystem.read.push("/bin".into());
-        e.filesystem.write = vec![work.to_string_lossy().into_owned()];
-        e.broader.insert(BroaderBound::Processes);
-        e.resources.processes = if name == "limit" { 2 } else { 8 };
-        e.resources.timeout_seconds = if name == "timeout" { 2 } else { 5 };
-        operations.insert(name.into(), operation);
-    }
-    let mut escape = operations["children"].clone();
-    escape.execution.executable = f.root.join("probe").to_string_lossy().into_owned();
-    escape.execution.executable_sha256 = hash(&f.root.join("probe"));
-    escape.execution.argv = vec![
-        Word::Literal {
-            value: "mac-group-escapes".into(),
-        },
-        Word::Literal {
-            value: work.to_string_lossy().into_owned(),
-        },
-        Word::Literal {
-            value: f.network_listener.local_addr().unwrap().port().to_string(),
-        },
-    ];
-    operations.insert("escape".into(), escape);
-    settings.target = common::target(f.target.target_id.clone(), operations, &f.key);
-    f.target = settings.target.clone();
-    f.server.kill().unwrap();
-    f.server.wait().unwrap();
-    let mut missing = settings.clone();
-    missing
-        .target
-        .package
-        .operations
-        .get_mut("children")
-        .unwrap()
-        .execution
-        .broader
-        .remove(&BroaderBound::Processes);
-    missing.target = common::target(
-        missing.target.target_id.clone(),
-        missing.target.package.operations.clone(),
-        &f.key,
-    );
-    fs::write(
-        f.root.join("target.json"),
-        serde_json::to_vec_pretty(&missing).unwrap(),
-    )
-    .unwrap();
-    let refused = Command::new(executor())
-        .args(["check", "--config"])
-        .arg(f.root.join("target.json"))
-        .arg("--state")
-        .arg(f.root.join("state"))
-        .output()
-        .unwrap();
-    assert!(!refused.status.success());
-    assert!(String::from_utf8_lossy(&refused.stderr).contains("broader processes authority"));
-    fs::write(
-        f.root.join("target.json"),
-        serde_json::to_vec_pretty(&settings).unwrap(),
-    )
-    .unwrap();
-    f.server = start(&f.root);
-    f.check_file_results();
-
-    for mode in ["children", "escape", "denied"] {
-        let (job, _) = f.invoke(mode);
-        let result = f.terminal(&job.job_id);
-        eprintln!("{mode}: {result:?}");
-        assert_eq!(result.state, JobState::Uncertain, "{result:?}");
-        assert!(result.process.as_ref().unwrap().descendants_may_escape);
-        let native = result.native.as_ref().unwrap();
-        assert_eq!(native.exit_code, Some(0), "{result:?}");
-        assert!(!native.processes_stopped);
-        assert!(
-            native
-                .dependencies
-                .iter()
-                .any(|fact| fact.contains("escaped descendants may outlive"))
-        );
-        if mode == "escape" {
-            let escaped: Vec<u32> = fs::read_to_string(work.join("escaped-pid"))
-                .unwrap()
-                .split_whitespace()
-                .map(|value| value.parse().unwrap())
-                .collect();
-            assert_ne!(escaped[1], result.process.as_ref().unwrap().process_group);
-            let mut info = std::mem::MaybeUninit::<libc::proc_bsdinfo>::uninit();
-            let size = std::mem::size_of::<libc::proc_bsdinfo>() as i32;
-            assert_eq!(
-                unsafe {
-                    libc::proc_pidinfo(
-                        escaped[0] as i32,
-                        libc::PROC_PIDTBSDINFO,
-                        0,
-                        info.as_mut_ptr().cast(),
-                        size,
-                    )
-                },
-                size
-            );
-            let info = unsafe { info.assume_init() };
-            assert_ne!(info.pbi_status, 5, "escaped process must actually be live");
-            assert_eq!(info.pbi_pgid, escaped[1]);
-            eprintln!(
-                "live escaped child pid={} group={} birth={}.{}; selected writes work, outside file/TCP/IPC controls refused",
-                info.pbi_pid, info.pbi_pgid, info.pbi_start_tvsec, info.pbi_start_tvusec
-            );
-            assert!(
-                native.output_truncated,
-                "escaped writer must be reported as partial"
-            );
-            let Response::Output { data_base64, .. } = f.call(Action::Output {
-                job_id: job.job_id.clone(),
-                offset: 0,
-                max_bytes: 4096,
-            }) else {
-                panic!("signed child output");
-            };
-            assert!(
-                String::from_utf8_lossy(&STANDARD.decode(data_base64).unwrap())
-                    .contains("ordinary-posix-spawn-child")
-            );
-            f.restart();
-            assert_eq!(f.job(&job.job_id).state, JobState::Uncertain);
-            let deadline = Instant::now() + Duration::from_secs(4);
-            while !work.join("escaped-done").exists() {
-                assert!(
-                    Instant::now() < deadline,
-                    "owned escaped probe did not finish"
-                );
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            f.restart();
-            let retained = f.job(&job.job_id);
-            assert!(
-                !retained.detail.contains("observed quiescence"),
-                "{retained:?}"
-            );
-            let invocation = f.invocation("escape");
-            let refused = f.call(Action::Invoke { invocation });
-            assert!(
-                matches!(refused, Response::Refused { refusal } if refusal.code == RefusalCode::Budget),
-                "uncertain tree must retain its concurrency reservation"
-            );
-        }
-    }
-    assert_eq!(
-        fs::read(work.join("result")).unwrap(),
-        b"external-child\nbackground-result\n"
-    );
-    for (mode, state, reason) in [
-        ("cancel", JobState::Uncertain, "cancelled"),
-        ("timeout", JobState::Uncertain, "timeout"),
-        ("limit", JobState::Uncertain, "observed_process_limit"),
-    ] {
-        let (job, _) = f.invoke(mode);
-        if mode == "cancel" {
-            let deadline = Instant::now() + Duration::from_secs(3);
-            while !work.join(mode).exists() {
-                assert!(Instant::now() < deadline);
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            // Give the launcher time to exit. Its background child must keep
-            // the job running and retain the group's concurrency reservation.
-            std::thread::sleep(Duration::from_millis(100));
-            let running = f.job(&job.job_id);
-            assert_eq!(running.state, JobState::Running, "{running:?}");
-            f.call(Action::Cancel {
-                job_id: job.job_id.clone(),
-                expected_revision: running.revision,
-            });
-        }
-        let result = f.terminal(&job.job_id);
-        eprintln!("{mode}: {result:?}");
-        assert_eq!(result.state, state, "{result:?}");
-        let native = result.native.unwrap();
-        assert!(!native.processes_stopped);
-        assert_eq!(native.termination_reason, reason);
-    }
-    let (job, _) = f.invoke("restart");
-    let deadline = Instant::now() + Duration::from_secs(3);
-    while !work.join("restart").exists() {
-        assert!(Instant::now() < deadline);
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    std::thread::sleep(Duration::from_millis(100));
-    f.restart();
-    let retained = f.job(&job.job_id);
-    assert_eq!(retained.state, JobState::Uncertain, "{retained:?}");
-    assert!(!retained.detail.contains("observed quiescence"));
-    // Do not signal a recovered PID/group. This owned child exits naturally.
-    std::thread::sleep(Duration::from_secs(2));
-    f.restart();
-    let quiescent = f.job(&job.job_id);
-    assert_eq!(quiescent.state, JobState::Uncertain);
-    assert!(
-        !quiescent.detail.contains("observed quiescence"),
-        "{quiescent:?}"
-    );
-    f.assert_file_result(&job.job_id, &work.join("restart"), b"restart-result\n");
-    assert_eq!(
-        fs::read(work.join("cancel")).unwrap(),
-        b"persistent-result\n"
-    );
-    assert_eq!(fs::read(work.join("timeout")).unwrap(), b"timeout-result\n");
-    f.assert_no_side_effects();
 }
 
 #[test]
@@ -4428,6 +4162,11 @@ fn installed_unix_listener_handoff_revalidates_and_retains_socket() {
         if ["fallback", "missing-fallback"].contains(&mode) {
             candidates.push(candidate(v4, 0));
         }
+        #[cfg(target_os = "macos")]
+        if mode == "descendant" {
+            e.resources.processes = 8;
+            e.broader.insert(BroaderBound::Processes);
+        }
         e.network.listener_handoff = Some(EndpointSelection { candidates });
         if mode == "timeout" {
             // Leave launch/rounding margin, but expire before the probe's
@@ -4492,9 +4231,6 @@ fn installed_unix_listener_handoff_revalidates_and_retains_socket() {
         "timeout",
         "restart",
     ] {
-        if mode == "descendant" && cfg!(target_os = "macos") {
-            continue;
-        }
         let receipt = first.take().unwrap_or_else(|| f.invoke(mode).0);
         let deadline = Instant::now() + Duration::from_secs(3);
         let observed = if mode == "timeout" {
