@@ -151,7 +151,7 @@ fn proxy_observation(root: &Path) -> Result<Value, Error> {
             let selected = status(root)?;
             let checksum = hash_file(&host.join("SHA256SUMS"))?;
             return Ok(json!({"state":"running", "pid":pid, "host_package":host,
-                "host":describe_host(host)?["host"],
+                "host":describe_host(host, PackageUse::CurrentHost)?["host"],
                 "host_checksums_sha256":checksum,
                 "matches_selected_host":selected["current"]["host_checksums_sha256"] == checksum,
             }));
@@ -273,10 +273,13 @@ fn display_preview(view: &Value) {
     eprintln!(
         "Activation reuses a proxy already running the proposed host; otherwise it stops and starts this instance's proxy and managed Coord, interrupting traffic and Coord. Agents keep running with their existing inputs unless you choose to restart them.\nPolicy, credentials, homes and audit data are retained. Rollback checks the previous host against retained Coord state and can refuse without changing selection. It does not reverse later store or user-state changes."
     );
+    if view["effect"]["rollback"] == CURRENT_ONLY_ROLLBACK_NOTICE {
+        eprintln!("{CURRENT_ONLY_ROLLBACK_NOTICE}");
+    }
 }
 
 fn proposed(prepared: &Prepared) -> Result<Value, Error> {
-    let mut pair = describe_host(&prepared.host)?;
+    let mut pair = describe_host(&prepared.host, prepared.host_use)?;
     pair["guest"] = serde_json::to_value(&prepared.guest)?;
     Ok(pair)
 }
@@ -417,6 +420,9 @@ async fn run_inner(root: &Path, arguments: &[OsString]) -> Result<(), Error> {
         view["proposed"] = proposed(&prepared)?;
         view["release"] = json!(release);
         view["effect"] = json!({"proxy":"reuse a proxy already running the proposed host; otherwise stop and start this instance's proxy and managed Coord, interrupting traffic and Coord", "agents":"running agents keep their inputs; restart only the agents you choose", "retention":"policy, credentials, homes, audit and unrelated installations are retained", "rollback":"the previous-pair command validates retained Coord state before restoring components and can refuse without changing selection; it does not reverse later store or user-state changes"});
+        if !prepared.retain_previous {
+            view["effect"]["rollback"] = json!(CURRENT_ONLY_ROLLBACK_NOTICE);
+        }
         if interactive {
             display_preview(&view);
             let answer = input("Activate now? [y/N]: ")?;
