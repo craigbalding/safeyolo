@@ -19,6 +19,8 @@ mod shared_approval_fixture;
 mod test_owned_endpoint;
 use shared_approval_fixture::*;
 
+#[path = "native_operator_cli/host_review.rs"]
+mod host_review;
 #[path = "native_operator_cli/observations.rs"]
 mod observations;
 #[path = "support/operator_pty.rs"]
@@ -3250,7 +3252,8 @@ async fn interactive_explain_keeps_the_selected_request_open_for_the_same_decisi
         terminal.until(after, prompt).await;
     }
     terminal.send("approve persistent\n");
-    let output = terminal.until(0, "Status: approved").await;
+    let approved = format!("Request {}: approved", blocked.id());
+    let output = terminal.until(0, &approved).await;
     assert!(output.contains("Why was this stopped?"), "{output}");
     assert!(output.contains("Agent-provided context"), "{output}");
     assert!(output.contains("UNTRUSTED"), "{output}");
@@ -3258,7 +3261,7 @@ async fn interactive_explain_keeps_the_selected_request_open_for_the_same_decisi
         output.contains("What approval would NOT grant:"),
         "{output}"
     );
-    assert!(output.contains("Status: approved"), "{output}");
+    assert!(output.contains(&approved), "{output}");
     let after = success(
         fixture.root.path(),
         &["approvals", "show", &blocked.id(), "--json"],

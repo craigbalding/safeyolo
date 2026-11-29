@@ -693,9 +693,13 @@ nodes:
         - path: proxy/tests/native_operator_cli/watch.rs
           sha256: 42eb1b4ae7b2a9e1696e446c1f0f1d70c26e6725eef2fa5b3618a829b989d122
         - path: proxy/tests/support/operator_pty.rs
-          sha256: 91b44420810fa41e437a30ecc44b17572b27aacaf1f3456650ed509b01f5ef51
+          sha256: 278655574668fbb12fffa5eb6fc70504e8ae357a79dfe7bf95a800ed493c6292
+        - path: proxy/tests/native_operator_cli/host_review.rs
+          sha256: 4f5064640da525fae4232bc530f7911144527fe4f770db6470636cdfa5a36fcd
+        - path: proxy/tests/fixtures/host-approval.json
+          sha256: edf95bb4400286091e94f31c66bb79defed18791fc3cc3ba56e0c6eea133f2db
         - path: proxy/tests/native_operator_cli.rs
-          sha256: 4803f3081edb2181b42067622356023bb20c529b9aaddb69c67b0d757628f428
+          sha256: c5e5fb69ad961435a704bd8ba1c53b91d03dda6f6127a7e42a85212e22048723
         - path: proxy/tests/native_coord/federation.rs
           sha256: 7bfc83e871c120479782f1e0d027a6346de321b819e823d7f985a4d4509edcb7
         - path: proxy/src/agent_api/coord.rs

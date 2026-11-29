@@ -143,13 +143,17 @@ fn review(
         println!("Request #{number} identity changed. Use list to select the current request.");
         return Ok(true);
     }
+    let compact = host_approval::summary(&view);
     println!(
         "{} #{number} | Agent: {} | Destination: {}",
         cue("REVIEW", "36", color),
         safe(text(&view["agent"])),
         safe(text(&view["approval"]["target"]))
     );
-    if view["action"]["kind"] == "credential_allow" {
+    if let Some(summary) = &compact {
+        println!("Instance: {}", safe(&config.display().to_string()));
+        print!("{summary}");
+    } else if view["action"]["kind"] == "credential_allow" {
         println!(
             "Credential access requested. Observed request: {} on port {}.",
             safe(text(&view["authority"]["method"])),
@@ -179,7 +183,9 @@ fn review(
             show_decision_summary(&view);
         }
     }
-    if let Some(count) = view["request_history"]["equivalent_request_count"].as_u64() {
+    if let Some(count) = view["request_history"]["equivalent_request_count"].as_u64()
+        && (compact.is_none() || count > 1)
+    {
         println!("{count} equivalent requests grouped under this decision.");
     }
     if view["status"] != "pending" {
@@ -200,20 +206,27 @@ fn review(
         .flatten()
         .filter(|option| option["status"] == "available")
         .filter_map(|option| {
-            option["id"]
-                .as_str()
-                .map(|id| (id.to_owned(), option["effect"].as_str().unwrap_or("")))
+            option["id"].as_str().map(|id| {
+                (
+                    id.to_owned(),
+                    host_approval::option_effect(option, compact.is_some()),
+                )
+            })
         })
         .collect();
     for (index, (id, effect)) in choices.iter().enumerate() {
         println!("  {}  {} — {}", index + 1, safe(id), safe(effect));
     }
-    println!(
-        "  r  Reject: retain the current denial
+    if compact.is_some() {
+        println!("  r Reject | d Details | l Leave pending | q Detach");
+    } else {
+        println!(
+            "  r  Reject: retain the current denial
   d  Details and expanded explanation
   l  Leave pending
   q  Detach"
-    );
+        );
+    }
     let context = handle
         .block_on(approval_context(config, id, None, false))
         .ok();
@@ -223,10 +236,14 @@ fn review(
                 && !value["context"]["delivery"].is_null()
     });
     if context_usable {
-        println!(
-            "  c  Read agent context (untrusted)
+        if compact.is_some() {
+            println!("  c Read agent context | ask Request context (untrusted)");
+        } else {
+            println!(
+                "  c  Read agent context (untrusted)
   ask  Request current context"
-        );
+            );
+        }
     }
     let mut selected_option = None::<String>;
     loop {
