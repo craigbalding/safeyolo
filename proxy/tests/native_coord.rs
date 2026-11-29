@@ -2059,10 +2059,10 @@ async fn send_receipt_identifies_each_recipient_request() {
     fs::create_dir(root.join("builtin-services")).unwrap();
     fs::write(root.join("data/instance_id"), "si-receipt").unwrap();
     fs::write(root.join("data/agent_token"), "fixture-token").unwrap();
-    fs::write(root.join("config.toml"), "admin_port=0\nflow_store_enabled=false\n[[listeners]]\nagent_id='alice'\nsocket_path='alice.sock'\n[[listeners]]\nagent_id='bob'\nsocket_path='bob.sock'\n").unwrap();
+    fs::write(root.join("config.toml"), "admin_port=0\nflow_store_enabled=false\n[[listeners]]\nagent_id='alice'\nsocket_path='alice.sock'\n[[listeners]]\nagent_id='bob'\nsocket_path='bob.sock'\n[[listeners]]\nagent_id='carol'\nsocket_path='carol.sock'\n").unwrap();
     fs::write(
         root.join("policy.toml"),
-        "[agents.alice]\nagent_id='ag-alice'\n[agents.bob]\nagent_id='ag-bob'\n",
+        "[agents.alice]\nagent_id='ag-alice'\n[agents.bob]\nagent_id='ag-bob'\n[agents.carol]\nagent_id='ag-carol'\n",
     )
     .unwrap();
     coord_rooms::start(root, Some(&binary), None, None)
@@ -2070,7 +2070,7 @@ async fn send_receipt_identifies_each_recipient_request() {
         .unwrap();
     let _cleanup = NatsCleanup(root.into());
     coord_rooms::create_room(root, "shared").await.unwrap();
-    for agent in ["alice", "bob"] {
+    for agent in ["alice", "bob", "carol"] {
         coord_rooms::grant(&root.join("config.toml"), "shared", agent, &[], false, None).unwrap();
     }
     let alice = Client {
@@ -2083,13 +2083,25 @@ async fn send_receipt_identifies_each_recipient_request() {
         token_file: root.join("data/agent_token"),
         home: None,
     };
+    let carol = Client {
+        socket: Some(root.join("carol.sock")),
+        ..alice.clone()
+    };
     let proxy = Proxy::start(native_config::read(&root.join("config.toml")).unwrap())
         .await
         .unwrap();
     let mut cursor = 0;
     let mut request_ids = Vec::new();
+    let mut message_ids = Vec::new();
+    let task = "TASK target=https://example.test/issue assignee=bob";
     for _ in 0..2 {
-        let receipt = alice.call("send", &json!({"room_name":"shared","body":"TASK target=https://example.test/issue assignee=bob","notify":["bob"]})).await.unwrap();
+        let receipt = alice
+            .call(
+                "send",
+                &json!({"room_name":"shared","body":task,"notify":["bob"]}),
+            )
+            .await
+            .unwrap();
         let delivered = bob
             .call(
                 "wait_for_coord",
@@ -2107,9 +2119,18 @@ async fn send_receipt_identifies_each_recipient_request() {
             }])
         );
         request_ids.push(resolved["edge"]["attention_id"].clone());
+        message_ids.push(receipt["envelope"]["msg_id"].clone());
         cursor = delivered["next_cursor"].as_u64().unwrap();
     }
     assert_ne!(request_ids[0], request_ids[1]);
+    let broadcast = alice
+        .call(
+            "send",
+            &json!({"room_name":"shared","body":"room notification","notify":"room"}),
+        )
+        .await
+        .unwrap();
+    message_ids.push(broadcast["envelope"]["msg_id"].clone());
     let receipt = alice
         .call(
             "send",
@@ -2118,6 +2139,82 @@ async fn send_receipt_identifies_each_recipient_request() {
         .await
         .unwrap();
     assert_eq!(receipt["attention_recipients"], json!([]));
+    message_ids.push(receipt["envelope"]["msg_id"].clone());
+    // Addressing changes attention, while every receive-authorized member
+    // reads the same retained messages, including an unnotified observer.
+    for (client, expected_attention) in [
+        (&alice, &message_ids[..0]),
+        (&bob, &message_ids[..3]),
+        (&carol, &message_ids[2..3]),
+    ] {
+        let history = client
+            .call("read_room", &json!({"room_name":"shared","limit":10}))
+            .await
+            .unwrap();
+        let messages = history["messages"].as_array().unwrap();
+        assert_eq!(
+            messages
+                .iter()
+                .map(|m| m["msg_id"].clone())
+                .collect::<Vec<_>>(),
+            message_ids
+        );
+        assert_eq!(
+            messages
+                .iter()
+                .map(|m| m["body"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            [task, task, "room notification", "information only"]
+        );
+        assert!(
+            messages
+                .iter()
+                .all(|m| m["sender_kind"] == "agent" && m["sender_agent_id"] == "ag-alice")
+        );
+        let attention = client
+            .call(
+                "wait_for_attention",
+                &json!({"since_sequence":0,"limit":10,"timeout_seconds":0}),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            attention["edges"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|edge| edge["object_id"].clone())
+                .collect::<Vec<_>>()
+                .as_slice(),
+            expected_attention
+        );
+    }
+    coord_rooms::grant(
+        &root.join("config.toml"),
+        "shared",
+        "carol",
+        &[],
+        true,
+        None,
+    )
+    .unwrap();
+    let carol_attention = broadcast["attention_recipients"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|recipient| recipient["agent_id"] == "ag-carol")
+        .unwrap()["attention_id"]
+        .clone();
+    for (tool, arguments) in [
+        ("read_room", json!({"room_name":"shared"})),
+        ("read_attention", json!({"attention_id":carol_attention})),
+    ] {
+        let refusal = carol.call(tool, &arguments).await.unwrap_err().to_string();
+        assert!(
+            refusal.starts_with("API 403") || refusal.starts_with("API 404"),
+            "{refusal}"
+        );
+    }
     proxy.shutdown().await;
     coord_rooms::stop(root).await.unwrap();
 }

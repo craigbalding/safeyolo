@@ -1196,6 +1196,12 @@ async fn pending_network_approval_survives_inspection_and_resolves_through_nativ
         success(fixture.root.path(), &["approvals", "reject", id, "--json"]).await,
         approved
     );
+    assert!(
+        timeout(Duration::from_millis(100), fixture.origin.accept())
+            .await
+            .is_err(),
+        "network approval must not replay a blocked request"
+    );
     let origin = fixture.origin.clone();
     let witness = tokio::spawn(async move {
         let (mut stream, _) = timeout(LIMIT, origin.accept()).await.unwrap().unwrap();
@@ -1208,6 +1214,12 @@ async fn pending_network_approval_survives_inspection_and_resolves_through_nativ
     });
     assert_eq!(fixture.network("worker", fixture.address).await.status, 200);
     witness.await.unwrap();
+    assert!(
+        timeout(Duration::from_millis(100), fixture.origin.accept())
+            .await
+            .is_err(),
+        "the explicit retry must cause only one origin connection"
+    );
     assert_eq!(fixture.network("peer", fixture.address).await.status, 428);
     let (other, address) = test_owned_endpoint::bind().await;
     assert_eq!(fixture.network("worker", address).await.status, 403);

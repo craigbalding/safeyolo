@@ -129,6 +129,7 @@ AUTHORITY_CONTROLS = {
 # Model, human-interaction, long-duration and child-helper tests remain opt-in.
 NATIVE_AUTHORITY = {
     "BB-24": (
+        "send_receipt_identifies_each_recipient_request",
         "work::native_work_claims_replay_identity_revocation_and_crash_recovery",
         "attestations::native_attestations_exact_candidate_authorship_replay_and_recovery",
         "outputs::retained_external_outputs_recover_once_or_reject_stale_publication",
