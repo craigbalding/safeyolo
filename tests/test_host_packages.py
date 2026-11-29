@@ -433,7 +433,7 @@ def test_workflow_prepares_runtime_before_installation_and_propagates_failure(
         assert environment_file.read_text() == f"SAFEYOLO_RUNSC_ARTIFACTS={runner}/gvisor-runtime\n"
         result = run("sha256sum", "--check", "--strict", "SHA256SUMS", cwd=runner / "gvisor-runtime")
         assert result.returncode == 0, result.stderr
-        assert len(result.stdout.splitlines()) == 4
+        assert len(result.stdout.splitlines()) == 5
 
 
 @pytest.mark.parametrize("defect", [None, "checksum", "missing", "version", "architecture"])
