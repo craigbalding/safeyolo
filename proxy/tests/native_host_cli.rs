@@ -132,10 +132,11 @@ fn runtime_selection_checks_bundled_bytes_with_an_unrelated_runsc_on_path() {
         "gvisor-bin/gvisor_sentry",
         "gvisor-bin/gvisor-sentry-prewarmer",
         "gvisor-bin/runsc-fd-parking",
+        "gvisor-bin/gvisor-proc-umounter",
     ] {
         owned_run::install_runtime(&root, "#!/bin/sh\nexit 0\n");
         let valid = inspect();
-        assert_eq!(valid["version"], "release-20261005.0-safeyolo.2", "{valid}");
+        assert_eq!(valid["version"], "release-20261109.0-safeyolo.1", "{valid}");
         assert_eq!(valid["origin"], "bundled");
         let path = root.join("libexec").join(name);
         fs::OpenOptions::new()

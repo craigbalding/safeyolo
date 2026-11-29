@@ -10,12 +10,13 @@ use std::{
     process::Command,
 };
 
-pub(super) const VERSION: &str = "release-20261005.0-safeyolo.2";
+pub(super) const VERSION: &str = "release-20261109.0-safeyolo.1";
 pub(super) const FILES: &[&str] = &[
     "runsc",
     "gvisor-bin/gvisor-sentry-prewarmer",
     "gvisor-bin/gvisor_sentry",
     "gvisor-bin/runsc-fd-parking",
+    "gvisor-bin/gvisor-proc-umounter",
 ];
 
 pub(crate) fn check_runtime(path: &Path) -> Result<String, Error> {

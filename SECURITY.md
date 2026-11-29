@@ -133,7 +133,7 @@ Agents have no direct internet access. Each sandbox has no external network
 interface. Its only egress path is a host-owned, per-agent Unix domain socket
 that routes through SafeYOLO. No host firewall rule participates in this
 boundary. On Linux, SafeYOLO bundles a gVisor runtime with
-[three patches](docs/ARCHITECTURE.md#bundled-patched-gvisor); one limits host
+[two patches](docs/ARCHITECTURE.md#bundled-patched-gvisor); one limits host
 Unix-domain socket access to that proxy socket's directory.
 
 The host creates each managed proxy socket at

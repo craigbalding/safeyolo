@@ -108,7 +108,7 @@ def monitor_cli(tmp_path):
     """Run the real CLI with local upstream and issue API subprocess fixtures."""
     subject = tmp_path / "subject"
     (subject / "scripts/gvisor").mkdir(parents=True)
-    for source in ("check_gvisor_pin.py", "gvisor/nofollow.patch", "gvisor/portforward.patch"):
+    for source in ("check_gvisor_pin.py", "gvisor/host-uds-paths.patch", "gvisor/portforward.patch"):
         shutil.copyfile(ROOT / "scripts" / source, subject / "scripts" / source)
     # Keep decision fixtures independent of future upgrades to the real pin.
     (subject / "scripts/build_runsc.sh").write_text(f"version={PIN}-safeyolo.1\n")
@@ -130,7 +130,7 @@ def monitor_cli(tmp_path):
             if args[0] == "ls-remote":
                 print("fixture\\trefs/tags/" + data["newest"])
             elif args[:2] == ["apply", "--check"]:
-                sys.exit(1 if Path(args[-1]).name == "nofollow.patch" else 0)
+                sys.exit(1 if Path(args[-1]).name == "host-uds-paths.patch" else 0)
             elif args[0] != "clone":
                 raise AssertionError(args)
         elif args[0] == "api":
@@ -191,7 +191,7 @@ def test_workflow_commands_report_findings_and_only_the_writer_creates_issues(mo
     assert len(writes) == int(created)
     body = writes[0][writes[0].index("--body") + 1] if created else result.stdout
     assert "31 days older than the newest upstream release" in body
-    assert "`nofollow.patch`: does not apply; upstream may contain it, or it needs a rebase" in body
+    assert "`host-uds-paths.patch`: does not apply; upstream may contain it, or it needs a rebase" in body
     assert "`portforward.patch`: applies" in body
 
 

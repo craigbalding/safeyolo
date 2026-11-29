@@ -157,15 +157,14 @@ fn package_guest_allows_only_known_installed_runsc_pins() {
         "source_commit=99b0e98ac3b1ef0ddfdccfeb98eddea782d5bee3\nprofile=production\nplatform={os}-{architecture}\nminimum_runtime=2.39\nguest_compatibility=v1\nguest_repository={}\nguest_discovery_tag=compat-v1\n",
         guest_oci::REPOSITORY
     );
-    let stock_version = "release-20261005.0";
-    let stock_source = "https://github.com/google/gvisor/releases/tag/release-20261005.0";
-    let patched_version = "release-20261005.0-safeyolo.2";
-    let patched_source =
+    let previous_version = "release-20261005.0-safeyolo.2";
+    let previous_source =
         "https://github.com/google/gvisor/commit/97e8e896904cb364319cd9758241d3f0bd27a6f4";
-    let earlier_patched_version = "release-20261005.0-safeyolo.1";
+    let patched_version = "release-20261109.0-safeyolo.1";
+    let patched_source =
+        "https://github.com/google/gvisor/commit/a0e6be6fb5e03d8ebea13592f36a097c7e9a41b9";
     for (version, source, target_allowed) in [
-        (stock_version, stock_source, false),
-        (earlier_patched_version, patched_source, false),
+        (previous_version, previous_source, false),
         (patched_version, patched_source, true),
     ] {
         let metadata =
@@ -188,8 +187,8 @@ fn package_guest_allows_only_known_installed_runsc_pins() {
         }
     }
     for (version, source) in [
-        (stock_version, patched_source),
-        (patched_version, stock_source),
+        (previous_version, patched_source),
+        (patched_version, previous_source),
     ] {
         fs::write(
             &path,

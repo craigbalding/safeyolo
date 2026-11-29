@@ -1245,7 +1245,7 @@ def test_verified_bundle_installer_and_proxy_restart_retain_guest(native_cli, re
         "('libexec', 'libexec/gvisor-bin')); "
         "assert all(os.access(root / 'libexec' / name, os.R_OK | os.X_OK) for name in "
         "('runsc', 'gvisor-bin/gvisor-sentry-prewarmer', 'gvisor-bin/gvisor_sentry', "
-        "'gvisor-bin/runsc-fd-parking')); "
+        "'gvisor-bin/runsc-fd-parking', 'gvisor-bin/gvisor-proc-umounter')); "
         "assert all(not os.access(root / name, os.R_OK) for name in "
         "('config.toml', 'data/admin_token', 'data/agent_token', 'certs/mitmproxy-ca.pem'))",
         str(root),

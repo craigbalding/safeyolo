@@ -16,7 +16,7 @@ chmod 0755 "$work" "$work/workspace" "$work/proxy"
 verify_runsc_payload "$runtime" "$(host_platform)"
 (cd "$runtime"; sha256sum runsc gvisor-bin/*) > "$work/reports/SHA256SUMS"
 version=$("$runtime/runsc" --version)
-[[ ${version%%$'\n'*} == 'runsc version release-20261005.0-safeyolo.2' ]] || { package_error "unexpected runtime: $version"; exit 1; }
+[[ ${version%%$'\n'*} == 'runsc version release-20261109.0-safeyolo.1' ]] || { package_error "unexpected runtime: $version"; exit 1; }
 printf '%s\n' "$version" > "$work/reports/version.txt"
 privileged=()
 (($(id -u) == 0)) || privileged=(sudo -n)

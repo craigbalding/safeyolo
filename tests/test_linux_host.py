@@ -25,7 +25,7 @@ native_cli = acquisition.native_cli
 package_info = acquisition.package_info
 
 FILES = ("runsc", "gvisor-bin/gvisor-sentry-prewarmer", "gvisor-bin/gvisor_sentry",
-         "gvisor-bin/runsc-fd-parking")
+         "gvisor-bin/runsc-fd-parking", "gvisor-bin/gvisor-proc-umounter")
 
 
 def command(binary, *arguments, **kwargs):
@@ -136,7 +136,7 @@ def test_retained_systrap_caller_remaps_only_its_private_copy(native_cli, owned_
 
 def payload(path):
     (path / "gvisor-bin").mkdir(parents=True)
-    executable(path / "runsc", "runsc version release-20261005.0-safeyolo.2")
+    executable(path / "runsc", "runsc version release-20261109.0-safeyolo.1")
     for name in FILES[1:]:
         shutil.copy2(path / "runsc", path / name)
     return path / "runsc"
@@ -548,7 +548,7 @@ def test_doctor_keeps_selected_system_identity_when_runtime_disappears(native_cl
     assert first.returncode == json.loads(first.stdout)["exit_code"], first.stderr
     observed = next(check["details"] for check in json.loads(first.stdout)["checks"] if check["name"] == "Linux runtime and namespaces")
     assert observed["path"] == str(runtime) and observed["origin"] == "system"
-    assert observed["version"] == "release-20261005.0-safeyolo.2"
+    assert observed["version"] == "release-20261109.0-safeyolo.1"
     tools = parent / "tools"
     tools.mkdir()
     (tools / "getent").symlink_to(shutil.which("getent"))
@@ -560,7 +560,7 @@ def test_doctor_keeps_selected_system_identity_when_runtime_disappears(native_cl
     assert "newuidmap" in observed["error"] and "newgidmap" in observed["error"]
     assert "zstd" not in observed["error"]
     assert observed["path"] == str(runtime) and observed["origin"] == "system"
-    assert observed["version"] == "release-20261005.0-safeyolo.2"
+    assert observed["version"] == "release-20261109.0-safeyolo.1"
     for name in ("newuidmap", "newgidmap", "setfacl", "getfacl", "unshare",
                  "nsenter", "ip", "ssh", "curl", "tar", "true", "aa-exec"):
         path = shutil.which(name)

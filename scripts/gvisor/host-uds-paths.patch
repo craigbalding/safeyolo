@@ -1,20 +1,20 @@
 diff --git a/runsc/cmd/gofer.go b/runsc/cmd/gofer.go
-index 456c6de..1283982 100644
+index f9646d5..f2883ed 100644
 --- a/runsc/cmd/gofer.go
 +++ b/runsc/cmd/gofer.go
-@@ -443,6 +443,7 @@ func (g *Gofer) serve(spec *specs.Spec, conf *config.Config, root string, ruid i
+@@ -485,6 +485,7 @@ func (g *Gofer) serve(spec *specs.Spec, conf *config.Config, root string, ruid i
  	// These are global fsgofer configurations.
  	fsgoferConf := &fsgofer.Config{
  		HostUDS:            conf.GetHostUDS(),
 +		HostUDSPaths:       conf.GetHostUDSPaths(),
  		HostFifo:           conf.HostFifo,
  		CharDevicePolicy:   conf.CharacterDevicePolicy,
- 		DonateMountPointFD: conf.DirectFS,
+ 		InodeNumbers:       conf.InodeNumbers,
 diff --git a/runsc/config/config.go b/runsc/config/config.go
-index 1e56534..a83ee14 100644
+index cb5dacc..0876116 100644
 --- a/runsc/config/config.go
 +++ b/runsc/config/config.go
-@@ -111,6 +111,11 @@ type Config struct {
+@@ -116,6 +116,11 @@ type Config struct {
  	// DO NOT call it directly, use GetHostUDS() instead.
  	HostUDS HostUDS `flag:"host-uds"`
 
@@ -26,7 +26,7 @@ index 1e56534..a83ee14 100644
  	// HostFifo controls permission to access host FIFO (or named pipes).
  	HostFifo HostFifo `flag:"host-fifo"`
 
-@@ -562,6 +567,11 @@ func (c *Config) Validate() error {
+@@ -663,6 +668,11 @@ func (c *Config) Validate() error {
  		// Deprecated flag was used together with flag that replaced it.
  		return fmt.Errorf("fsgofer-host-uds has been replaced with host-uds flag")
  	}
@@ -38,7 +38,7 @@ index 1e56534..a83ee14 100644
  	if len(c.ProfilingMetrics) > 0 && len(c.ProfilingMetricsLog) == 0 {
  		return fmt.Errorf("profiling-metrics flag requires defining a profiling-metrics-log for output")
  	}
-@@ -634,6 +644,18 @@ func (c *Config) GetHostUDS() HostUDS {
+@@ -735,6 +745,18 @@ func (c *Config) GetHostUDS() HostUDS {
  	return c.HostUDS
  }
 
@@ -58,24 +58,24 @@ index 1e56534..a83ee14 100644
  // flags that affect the result.
  func (c *Config) GetOverlay2() Overlay2 {
 diff --git a/runsc/config/flags.go b/runsc/config/flags.go
-index 535e01e..1004977 100644
+index 49d2da1..ab0745e 100644
 --- a/runsc/config/flags.go
 +++ b/runsc/config/flags.go
-@@ -144,6 +144,7 @@ func RegisterFlags(flagSet *flag.FlagSet) {
- 		"    'medium' can be 'memory', 'self' or 'dir=/abs/dir/path' in which filestore will be created\n"+
+@@ -156,6 +156,7 @@ func RegisterFlags(flagSet *flag.FlagSet) {
  		"    'size' optional parameter overrides default overlay upper layer size\n")
+ 	flagSet.Var(tarTimestampResolutionPtr(TarTimestampSeconds), "tar-timestamp-resolution", "resolution of modification times in tar archives of overlay upper layers and filesystem checkpoints. 'nanoseconds' adds about 1 KiB per tar entry. Values: seconds|nanoseconds, default: seconds")
  	flagSet.Var(hostUDSPtr(HostUDSNone), flagHostUDS, "controls permission to access host Unix-domain sockets. Values: none|open|create|all, default: none")
 +	flagSet.String("host-uds-paths", "", "comma-separated list of absolute container paths. When set, --host-uds access applies only to sockets at or below these paths and other host sockets are refused. Empty applies --host-uds to every gofer mount.")
  	flagSet.Var(hostFifoPtr(HostFifoNone), "host-fifo", "controls permission to access host FIFOs (or named pipes). Values: none|open, default: none")
  	flagSet.Var(charDevicePolicyPtr(CharDevEmulatedOnly), "character-device-policy", "controls how character device files on gofer mounts (rootfs and bind mounts) are handled. 'emulated-only' serves devices implemented by the sentry and fails opens of other devices with ENXIO (default and more secure); 'prefer-emulated' serves sentry-implemented devices from the sentry and opens the rest through the host; 'passthrough' opens all of them through the host. Values: emulated-only|prefer-emulated|passthrough, default: emulated-only")
- 	flagSet.Bool("gvisor-marker-file", false, "enable the presence of the /proc/gvisor/kernel_is_gvisor file that can be used by applications to detect that gVisor is in use")
-diff --git a/runsc/fsgofer/BUILD b/runsc/fsgofer/BUILD
-index c3b00f8..5ff214e 100644
---- a/runsc/fsgofer/BUILD
-+++ b/runsc/fsgofer/BUILD
+ 	flagSet.Var(inodeNumbersPtr(InodeNumbersPassthrough), "inode-numbers", "controls inode numbers on gofer mounts: 'passthrough' reports host inode numbers; 'virtual' assigns sandbox-private sequential numbers, which costs memory per file seen and a stat(2) per getdents(2) entry. Values: passthrough|virtual, default: passthrough")
+diff --git a/runsc/gofer/fs/BUILD b/runsc/gofer/fs/BUILD
+index 3cd07b1..1b5d98a 100644
+--- a/runsc/gofer/fs/BUILD
++++ b/runsc/gofer/fs/BUILD
 @@ -8,6 +8,7 @@ package(
  go_library(
-     name = "fsgofer",
+     name = "fs",
      srcs = [
 +        "host_uds_paths.go",
          "lisafs.go",
@@ -89,17 +89,17 @@ index c3b00f8..5ff214e 100644
 +    name = "host_uds_paths_test",
 +    size = "small",
 +    srcs = ["host_uds_paths_test.go"],
-+    library = ":fsgofer",
++    library = ":fs",
 +)
 +
  go_test(
      name = "lisafs_test",
      size = "small",
-diff --git a/runsc/fsgofer/host_uds_paths.go b/runsc/fsgofer/host_uds_paths.go
+diff --git a/runsc/gofer/fs/host_uds_paths.go b/runsc/gofer/fs/host_uds_paths.go
 new file mode 100644
-index 0000000..534e27b
+index 0000000..ffd139d
 --- /dev/null
-+++ b/runsc/fsgofer/host_uds_paths.go
++++ b/runsc/gofer/fs/host_uds_paths.go
 @@ -0,0 +1,33 @@
 +// Copyright 2026 The SafeYolo Authors.
 +//
@@ -115,7 +115,7 @@ index 0000000..534e27b
 +// See the License for the specific language governing permissions and
 +// limitations under the License.
 +
-+package fsgofer
++package fs
 +
 +import "strings"
 +
@@ -134,11 +134,11 @@ index 0000000..534e27b
 +	}
 +	return false
 +}
-diff --git a/runsc/fsgofer/host_uds_paths_test.go b/runsc/fsgofer/host_uds_paths_test.go
+diff --git a/runsc/gofer/fs/host_uds_paths_test.go b/runsc/gofer/fs/host_uds_paths_test.go
 new file mode 100644
-index 0000000..928bc65
+index 0000000..1db4595
 --- /dev/null
-+++ b/runsc/fsgofer/host_uds_paths_test.go
++++ b/runsc/gofer/fs/host_uds_paths_test.go
 @@ -0,0 +1,44 @@
 +// Copyright 2026 The SafeYolo Authors.
 +//
@@ -154,7 +154,7 @@ index 0000000..928bc65
 +// See the License for the specific language governing permissions and
 +// limitations under the License.
 +
-+package fsgofer
++package fs
 +
 +import "testing"
 +
@@ -184,11 +184,11 @@ index 0000000..928bc65
 +		})
 +	}
 +}
-diff --git a/runsc/fsgofer/lisafs.go b/runsc/fsgofer/lisafs.go
-index 0b3b598..e489e16 100644
---- a/runsc/fsgofer/lisafs.go
-+++ b/runsc/fsgofer/lisafs.go
-@@ -54,6 +54,10 @@ type Config struct {
+diff --git a/runsc/gofer/fs/lisafs.go b/runsc/gofer/fs/lisafs.go
+index 17e4d0a..e51a098 100644
+--- a/runsc/gofer/fs/lisafs.go
++++ b/runsc/gofer/fs/lisafs.go
+@@ -57,6 +57,10 @@ type Config struct {
  	// HostUDS signals whether the gofer can connect to host unix domain sockets.
  	HostUDS config.HostUDS
 
@@ -199,7 +199,7 @@ index 0b3b598..e489e16 100644
  	// HostFifo signals whether the gofer can connect to host FIFOs.
  	HostFifo config.HostFifo
 
-@@ -553,9 +557,9 @@ func (fd *controlFDLisa) Open(flags uint32) (*lisafs.OpenFD, int, error) {
+@@ -568,9 +572,9 @@ func (fd *controlFDLisa) Open(flags uint32) (*lisafs.OpenFD, int, error) {
  			return nil, -1, unix.EPERM
  		}
  	case unix.S_IFSOCK:
@@ -211,25 +211,43 @@ index 0b3b598..e489e16 100644
  			})
  			return nil, -1, unix.EPERM
  		}
-@@ -885,7 +889,7 @@ func isSockTypeSupported(sockType uint32) bool {
+@@ -900,9 +904,9 @@ func isSockTypeSupported(sockType uint32) bool {
 
  // Connect implements lisafs.ControlFDImpl.Connect.
  func (fd *controlFDLisa) Connect(sockType uint32) (int, error) {
 -	if !fd.Conn().Impl().(*connectionImpl).config.HostUDS.AllowOpen() {
 +	if impl := fd.Conn().Impl().(*connectionImpl); !impl.config.HostUDS.AllowOpen() || !hostUDSPathAllowed(impl.config.HostUDSPaths, fd.ControlFD.Node().FilePath()) {
  		logRejectedUdsConnectOnce.Do(func() {
- 			log.Warningf("Rejecting attempt to connect to unix domain socket from host filesystem: %q. If you want to allow this, set flag --host-uds=open", fd.ControlFD.Node().FilePath())
+-			log.Warningf("Rejecting attempt to connect to unix domain socket from host filesystem: %q. If you want to allow this, set flag --host-uds=open", fd.ControlFD.Node().FilePath())
++			log.Warningf("Rejecting attempt to connect to unix domain socket from host filesystem: %q. If you want to allow this, set flag --host-uds=open and include its path in --host-uds-paths if that flag is set", fd.ControlFD.Node().FilePath())
  		})
-@@ -921,7 +925,7 @@ func (fd *controlFDLisa) Connect(sockType uint32) (int, error) {
+ 		return -1, unix.EPERM
+ 	}
+@@ -936,9 +940,9 @@ func (fd *controlFDLisa) Connect(sockType uint32) (int, error) {
  // ConnectWithCreds implements lisafs.ControlFDImpl.ConnectWithCreds.
  func (fd *controlFDLisa) ConnectWithCreds(sockType uint32, uid lisafs.UID, gid lisafs.GID) (int, error) {
  	impl := fd.Conn().Impl().(*connectionImpl)
 -	if !impl.config.HostUDS.AllowOpen() {
 +	if !impl.config.HostUDS.AllowOpen() || !hostUDSPathAllowed(impl.config.HostUDSPaths, fd.ControlFD.Node().FilePath()) {
  		logRejectedUdsConnectOnce.Do(func() {
- 			log.Warningf("Rejecting attempt to connect to unix domain socket from host filesystem: %q. If you want to allow this, set flag --host-uds=open", fd.ControlFD.Node().FilePath())
+-			log.Warningf("Rejecting attempt to connect to unix domain socket from host filesystem: %q. If you want to allow this, set flag --host-uds=open", fd.ControlFD.Node().FilePath())
++			log.Warningf("Rejecting attempt to connect to unix domain socket from host filesystem: %q. If you want to allow this, set flag --host-uds=open and include its path in --host-uds-paths if that flag is set", fd.ControlFD.Node().FilePath())
  		})
-@@ -984,7 +988,7 @@ func (fd *controlFDLisa) ConnectWithCreds(sockType uint32, uid lisafs.UID, gid l
+ 		return -1, unix.EPERM
+ 	}
+@@ -997,9 +1001,9 @@ func (fd *controlFDLisa) ConnectWithCreds(sockType uint32, uid lisafs.UID, gid l
+ // ConnectWithGroups implements lisafs.ControlFDImpl.ConnectWithGroups.
+ func (fd *controlFDLisa) ConnectWithGroups(sockType uint32, uid lisafs.UID, gid lisafs.GID, groups []lisafs.GID) (int, error) {
+ 	impl := fd.Conn().Impl().(*connectionImpl)
+-	if !impl.config.HostUDS.AllowOpen() {
++	if !impl.config.HostUDS.AllowOpen() || !hostUDSPathAllowed(impl.config.HostUDSPaths, fd.ControlFD.Node().FilePath()) {
+ 		logRejectedUdsConnectOnce.Do(func() {
+-			log.Warningf("Rejecting attempt to connect to unix domain socket from host filesystem: %q. If you want to allow this, set flag --host-uds=open", fd.ControlFD.Node().FilePath())
++			log.Warningf("Rejecting attempt to connect to unix domain socket from host filesystem: %q. If you want to allow this, set flag --host-uds=open and include its path in --host-uds-paths if that flag is set", fd.ControlFD.Node().FilePath())
+ 		})
+ 		return -1, unix.EPERM
+ 	}
+@@ -1090,7 +1094,7 @@ func groupsAlreadySet(want, have []int) bool {
  // +checklocksread:fd.ControlFD.conn.server.renameMu
  // +checklocksexclude:fd.ControlFD.conn.fdsMu
  func (fd *controlFDLisa) BindAt(name string, sockType uint32, mode linux.FileMode, uid lisafs.UID, gid lisafs.GID) (*lisafs.ControlFD, lisafs.Statx, *lisafs.BoundSocketFD, int, error) {
@@ -238,3 +256,13 @@ index 0b3b598..e489e16 100644
  		logRejectedUdsCreateOnce.Do(func() {
  			log.Warningf("Rejecting attempt to create unix domain socket from host filesystem: %q. If you want to allow this, set flag --host-uds=create", name)
  		})
+diff --git a/tools/workspace_status.sh b/tools/workspace_status.sh
+index b4b3614..b8094a3 100755
+--- a/tools/workspace_status.sh
++++ b/tools/workspace_status.sh
+@@ -15,4 +15,4 @@
+ # limitations under the License.
+
+ # The STABLE_ prefix will trigger a re-link if it changes.
+-echo STABLE_VERSION "$(git describe --always --tags --exclude 'release-*-staging' --abbrev=12 --dirty 2>/dev/null || echo 0.0.0)"
++echo STABLE_VERSION release-20261109.0-safeyolo.1
