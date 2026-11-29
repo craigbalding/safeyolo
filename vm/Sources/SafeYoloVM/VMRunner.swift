@@ -9,6 +9,7 @@ class VMRunner: NSObject, VZVirtualMachineDelegate {
     private var observation: NSKeyValueObservation?
     private var hasExited = false
     let runtimeStatus = VMRuntimeStatus()
+    var beforeExit: (() -> Void)?
 
     func refreshRuntimeStatus() {
         guard runtimeStatus.beginRefresh() else { return }
@@ -258,6 +259,7 @@ class VMRunner: NSObject, VZVirtualMachineDelegate {
     private func exitClean(code: Int32) {
         guard !hasExited else { return }
         hasExited = true
+        beforeExit?()
         if ProcessInfo.processInfo.environment["SAFEYOLO_DEBUG"] == "1" {
             fputs("[exitClean] code=\(code)\n", stderr)
         }

@@ -225,6 +225,15 @@ where
                     "invalid typed diagnostic query; unsupported fields and filters are refused",
                 )),
             },
+            "/support/diagnostics/artifact" => match serde_json::from_slice(&content) {
+                Ok(input) => {
+                    crate::host_platform::in_config(config, async {
+                        diagnostics::artifact(state, writer, &run, input)
+                    })
+                    .await
+                }
+                Err(_) => Err(refuse(400, "invalid retained incident artifact selection")),
+            },
             _ => Err(refuse(404, "diagnostic endpoint unavailable")),
         }
     } else {

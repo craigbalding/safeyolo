@@ -31,6 +31,9 @@ pub(crate) struct Room {
 pub(crate) struct Scope {
     pub audit: bool,
     pub runtime: bool,
+    /// Raw outer-VM evidence needs explicit scope for that durable subject.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub incidents: bool,
     pub rooms: Vec<Room>,
     pub system_categories: Vec<String>,
     pub history: History,
@@ -43,6 +46,7 @@ impl Scope {
     pub(crate) fn validate(&self) -> Result<()> {
         if (!self.audit
             && !self.runtime
+            && !self.incidents
             && self.rooms.is_empty()
             && self.system_categories.is_empty())
             || self

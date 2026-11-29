@@ -10,6 +10,8 @@ mod client;
 mod controlled_runs;
 #[path = "diagnostic_disclosure/coord.rs"]
 mod coord;
+#[path = "diagnostic_disclosure/incidents.rs"]
+mod incidents;
 #[path = "support/shared_approvals.rs"]
 #[allow(dead_code)]
 mod fixture;

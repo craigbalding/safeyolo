@@ -78,6 +78,7 @@ pub(crate) fn observation_selected(grant: &crate::policy::support::Grant, source
             Notification::SandboxRecovered,
         ],
         "host_start" => &[Notification::LaunchFailed],
+        "vm_incidents" => &[Notification::GuestIncident],
         "guest_command_supervisor" => &[
             Notification::CommandExit,
             Notification::CommandRestart,
@@ -456,12 +457,41 @@ pub(crate) async fn observe(
         unavailable: runtime_unavailable,
     });
     observations.push(Observation::new("operational_records", false));
+    match crate::vm_incidents::list(root, instance, &agent.id) {
+        Ok(result) => {
+            for incident in result["incidents"].as_array().into_iter().flatten() {
+                let event = json!({"kind":"guest_incident","sequence":0,"at":incident["detected_at"],
+                    "state":{"incident_id":incident["incident_id"],"classification":incident["classification"],
+                    "finding":incident["finding"]},"expected_stop":false});
+                refs.push(reference(
+                    instance,
+                    agent,
+                    "vm_incidents",
+                    incident["incident_id"]
+                        .as_str()
+                        .ok_or("incident identity missing")?,
+                    incident["run_id"].clone(),
+                    Value::Null,
+                    &event,
+                )?);
+            }
+            observations.push(Observation::new(
+                "vm_incidents",
+                result["unavailable"].as_u64().unwrap_or(0) > 0,
+            ));
+        }
+        Err(_) => observations.push(Observation::new("vm_incidents", true)),
+    }
     Ok((refs, observations))
 }
 
 pub(crate) fn evidence(root: &Path, reference: &Reference) -> Result<Value, Error> {
     let directory = root.join("agents").join(&reference.target.name);
     let event = match reference.source.as_str() {
+        "vm_incidents" => crate::vm_incidents::manifest(root,&reference.instance_id,&reference.target.agent_id,&reference.source_id)
+            .ok().filter(|record|record["run_id"]==reference.run_id)
+            .map(|record|json!({"incident_id":record["incident_id"],"run_id":record["run_id"],"classification":record["classification"],
+                "phase":record["phase"],"finding":record["finding"],"next_action":"Use approved diagnostic incident disclosure to read raw evidence. A notification grants no raw evidence or recovery authority."})),
         "host_runtime" => crate::guest_commands::read_state(&observation_path(root,&reference.target.name))?
             .filter(|saved| saved["agent_id"] == reference.target.agent_id && saved["source_id"] == reference.source_id)
             .and_then(|saved| saved["events"].as_array()?.iter().find(|event| event["sequence"] == reference.sequence).cloned()),

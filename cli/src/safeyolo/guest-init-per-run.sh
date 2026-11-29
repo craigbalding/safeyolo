@@ -67,6 +67,7 @@ if [ ! -x "$GUEST_HELPER" ]; then
     GUEST_HELPER=/safeyolo/safeyolo-guest
 fi
 CLOCK_SYNC_PID=
+INCIDENT_OBSERVER_PID=
 case "$(uname -r)" in
     *-gvisor) ;;
     *)
@@ -76,10 +77,16 @@ case "$(uname -r)" in
         # in the console log.
         setsid "$GUEST_HELPER" clock-sync watch >/dev/console 2>&1 </dev/null &
         CLOCK_SYNC_PID=$!
+        setsid "$GUEST_HELPER" incident-observe >/dev/console 2>&1 </dev/null &
+        INCIDENT_OBSERVER_PID=$!
         ;;
 esac
 
 stop_guest_clock() {
+    if [ -n "${INCIDENT_OBSERVER_PID:-}" ]; then
+        kill "$INCIDENT_OBSERVER_PID" 2>/dev/null || true
+        INCIDENT_OBSERVER_PID=
+    fi
     if [ -n "${CLOCK_SYNC_PID:-}" ]; then
         kill "$CLOCK_SYNC_PID" 2>/dev/null || true
         wait "$CLOCK_SYNC_PID" 2>/dev/null || true

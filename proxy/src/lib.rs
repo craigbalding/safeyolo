@@ -66,6 +66,7 @@ mod host_lifecycle;
 mod host_mounts;
 pub mod host_root;
 mod host_runs;
+mod vm_incidents;
 mod host_sudo;
 pub mod instance;
 pub mod lab;

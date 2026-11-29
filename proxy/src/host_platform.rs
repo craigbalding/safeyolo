@@ -2309,7 +2309,12 @@ fn spawn_vz(
         runner.as_deref(),
         runner_timeout.as_deref(),
     )?;
-    let mut cmdline = "console=hvc0 root=/dev/vda rw quiet".to_owned();
+    let mut cmdline = if job {
+        "console=hvc0 root=/dev/vda rw quiet"
+    } else {
+        "console=hvc0 root=/dev/vda rw loglevel=5 printk.time=1"
+    }
+    .to_owned();
     if ephemeral {
         cmdline.push_str(" safeyolo.ephemeral_upper=1");
     }
@@ -2338,6 +2343,53 @@ fn spawn_vz(
         control.to_str().unwrap_or_default(),
         "--no-terminal",
     ]);
+    if !job {
+        let agent_id = launch_context["agent_id"].as_str().ok_or(io::Error::other(
+            "incident capture requires a durable agent identity",
+        ))?;
+        let run_id = launch_context["generation"]
+            .as_str()
+            .ok_or(io::Error::other(
+                "incident capture requires a sandbox run identity",
+            ))?;
+        let base = crate::vm_incidents::directory(&config, agent_id)
+            .map_err(|e| io::Error::other(e.to_string()))?;
+        std::fs::create_dir_all(&base)?;
+        std::fs::set_permissions(&base, std::fs::Permissions::from_mode(0o700))?;
+        if run_id.len() != 32 || !run_id.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(io::Error::other("invalid incident run identity"));
+        }
+        let retained = base.join("runs").join(run_id);
+        std::fs::create_dir_all(base.join("runs"))?;
+        // A reused generation must never truncate evidence from an earlier
+        // attempt. The lifecycle owner supplies a fresh run for a new start.
+        std::fs::create_dir(&retained)?;
+        std::fs::set_permissions(&retained, std::fs::Permissions::from_mode(0o700))?;
+        let context = retained.join("boot.json");
+        let console = retained.join("console.log");
+        let latest = directory.join("console.log.next");
+        match std::fs::remove_file(&latest) {
+            Ok(()) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+        }
+        std::os::unix::fs::symlink(&console, &latest)?;
+        std::fs::rename(&latest, directory.join("console.log"))?;
+        command.arg("--serial-log").arg(&console);
+        crate::guest_commands::write_json(&context,&serde_json::json!({
+            "instance_id":crate::vm_incidents::instance(&config).map_err(|e|io::Error::other(e.to_string()))?,
+            "agent":name,"agent_id":agent_id,"run_id":run_id,
+            "mounts":launch_context["extra_shares"],"failure_domain":"outer managed VZ guest; nested workers share this kernel"}))
+            .map_err(|e|io::Error::other(e.to_string()))?;
+        let settings = crate::native_config::host_settings()
+            .map_err(|e| io::Error::other(e.to_string()))?
+            .vm_incidents;
+        command
+            .arg("--incident-context")
+            .arg(context)
+            .arg("--incident-options")
+            .arg(serde_json::to_string(&settings)?);
+    }
     if !job || share.join("network").is_dir() {
         command.arg("--proxy-socket").arg(proxy);
     }
