@@ -8,6 +8,7 @@ mod macos;
 mod mediated;
 pub(crate) mod network;
 mod proxy_stream;
+pub(crate) mod scheduled;
 
 use crate::{Error, host_platform, host_runs};
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -34,6 +35,9 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 
 pub const HELP: &str = r#"safeyolo [--instance-dir PATH] job run SPEC.json [--input DIRECTORY] [--console-file PATH] [--json]
 safeyolo [--instance-dir PATH] job validate SPEC.json [--json]
+safeyolo [--instance-dir PATH] job schedule NAME configure FILE.json [--json]
+safeyolo [--instance-dir PATH] job schedule NAME status|pause|resume [--json]
+Schedules run adopted job specs through native NATS while the proxy is running, without starting an agent. Configure saves jobs.NAME in policy.toml; relative spec paths resolve beside that policy. Status shows saved configuration, broker adoption/next occurrence, last run and result deliveries. Pause disables future runs; an active job finishes with its captured limits. See docs/scheduled-jobs.md.
 Run a trusted host-supplied job definition. Only the host caller selects DIRECTORY.
 Inputs are copied without following symlinks. No job receives an Agent API, Coord, harness or host-script authority.
 Spec fields: gate_id, argv, timeout_seconds, max_input_bytes, max_input_entries, retain_bytes.
@@ -793,6 +797,9 @@ pub async fn command(config: &Path, args: &[String]) -> Result<i32, Error> {
     if args == ["--help"] {
         println!("{HELP}");
         return Ok(0);
+    }
+    if args.first().is_some_and(|arg| arg == "schedule") {
+        return scheduled::command(config, &args[1..]).await;
     }
     if let [validate, path] = args
         && validate == "validate"

@@ -44,7 +44,7 @@ Advanced and automation
   coord --help              Rooms, native work, signals and collaboration
   factory --help            Set up and run supervised agent roles
   guest --help              Acquire or select the next guest image
-  job --help                Validate and run bounded jobs
+  job --help                Validate, run and schedule bounded jobs
   lab --help / demo --help  Run owned demonstrations and acceptance fixtures
   instance --help           Ephemeral instances and cleanup
   helpers --help            Packaging, clients, transport and authoring tools

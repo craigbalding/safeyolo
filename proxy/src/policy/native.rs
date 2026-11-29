@@ -381,6 +381,40 @@ impl Policy {
                 }
             }
         }
+        if let Some(jobs) = document
+            .get_mut("jobs")
+            .and_then(toml_edit::Item::as_table_like_mut)
+        {
+            for (_, job) in jobs.iter_mut() {
+                if let Some(spec) = job.get("spec").and_then(toml_edit::Item::as_str) {
+                    let spec = Path::new(spec);
+                    if spec.is_relative() {
+                        job["spec"] = toml_edit::value(
+                            parent
+                                .join(spec)
+                                .to_str()
+                                .ok_or_else(|| invalid("job spec path must be Unicode"))?,
+                        );
+                    }
+                }
+                if let Some(results) = job
+                    .get_mut("results")
+                    .and_then(toml_edit::Item::as_array_of_tables_mut)
+                {
+                    for result in results.iter_mut() {
+                        if let Some(file) = result.get("file").and_then(toml_edit::Item::as_str) {
+                            let file = Path::new(file);
+                            if file.is_relative() {
+                                result["file"] =
+                                    toml_edit::value(parent.join(file).to_str().ok_or_else(
+                                        || invalid("job result path must be Unicode"),
+                                    )?);
+                            }
+                        }
+                    }
+                }
+            }
+        }
         Ok(Zeroizing::new(super::restore_large_toml_integers(
             &document.to_string(),
             &context,
@@ -906,6 +940,12 @@ fn validate_authoring(document: &Value) -> Result<()> {
         }
     }
     validate_hosts(fields.get("hosts"), "hosts")?;
+    if let Some(jobs) = fields.get("jobs") {
+        for (name, job) in super::object(jobs, "jobs")? {
+            crate::jobs::scheduled::configuration(job)
+                .map_err(|error| invalid(format!("jobs.{name}: {error}")))?;
+        }
+    }
     if let Some(agents) = fields.get("agents") {
         for (name, agent) in super::object(agents, "agents")? {
             let agent = super::object(agent, &format!("agents.{name}"))?;
