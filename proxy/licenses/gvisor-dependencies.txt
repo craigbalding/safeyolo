@@ -2213,8 +2213,8 @@ limitations under the License.
 
 
 ========================================================================
-Go 1.26.3
-Source: https://raw.githubusercontent.com/golang/go/go1.26.3/LICENSE
+Go 1.27.3
+Source: https://raw.githubusercontent.com/golang/go/go1.27.3/LICENSE
 
 Copyright 2009 The Go Authors.
 
