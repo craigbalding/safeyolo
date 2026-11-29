@@ -150,7 +150,7 @@ fn save(conn: &Connection, name: &str, value: &Value) -> Result<(), Error> {
 
 fn save_run(conn: &Connection, run: &Value) -> Result<(), Error> {
     conn.execute("INSERT INTO coord_job_runs(name,sequence,document_json) VALUES(?1,?2,?3) ON CONFLICT(name,sequence) DO UPDATE SET document_json=excluded.document_json",
-        params![run["name"].as_str(), run["occurrence"]["sequence"].as_u64(), run.to_string()])?;
+        params![run["name"].as_str(), run["occurrence"]["sequence"].as_u64().map(|s| s.to_string()), run.to_string()])?;
     Ok(())
 }
 
@@ -448,9 +448,7 @@ async fn execute(
     let mut run = json!({"name":name,"occurrence":occurrence,"state":"running","started_at":now(),"deliveries":[]});
     let result = super::run(&host_platform::config_path(), &spec, None).await;
     let failed = result.as_ref().map_or(true, |r| {
-        r.outcome != Some(Outcome::Exit { code: 0 })
-            || r.observation_error.is_some()
-            || super::command_status(r.outcome, r.observation_error.clone()) != 0
+        r.outcome != Some(Outcome::Exit { code: 0 }) || r.observation_error.is_some()
     });
     let mut output = Vec::new();
     match result {
@@ -542,7 +540,10 @@ fn status(root: &Path, name: &str, config: &Configuration) -> Result<Value, Erro
     let run: Option<String> = conn
         .query_row(
             "SELECT document_json FROM coord_job_runs WHERE name=?1 AND sequence=?2",
-            params![name, receipt["last_run_sequence"].as_u64()],
+            params![
+                name,
+                receipt["last_run_sequence"].as_u64().map(|s| s.to_string())
+            ],
             |r| r.get(0),
         )
         .optional()?;

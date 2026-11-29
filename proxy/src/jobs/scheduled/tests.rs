@@ -12,6 +12,7 @@ fn setup() -> tempfile::TempDir {
         serde_json::to_vec(&super::super::tests::spec()).unwrap(),
     )
     .unwrap();
+    coord_rooms::bootstrap(root.path()).unwrap();
     root
 }
 
@@ -101,6 +102,9 @@ async fn durable_claim_excludes_duplicates_stale_paused_and_expired_occurrences(
         let retained: String = conn.query_row("SELECT document_json FROM coord_job_runs", [], |r| r.get(0)).unwrap();
         assert_eq!(serde_json::from_str::<Value>(&retained).unwrap()["state"], "interrupted");
         assert!(claim(root.path(), "report", &config, &revision, &occurrence(14, now(), &revision)).unwrap());
+        assert!(claim(root.path(), "report", &config, &revision, &occurrence(u64::MAX, now(), &revision)).unwrap());
+        assert_eq!(status(root.path(), "report", &config).unwrap()["last_run"]["occurrence"]["sequence"], u64::MAX);
+        assert!(!claim(root.path(), "report", &config, &revision, &occurrence(u64::MAX, now(), &revision)).unwrap());
     }).await;
 }
 

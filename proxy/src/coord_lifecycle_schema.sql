@@ -11,7 +11,7 @@ CREATE TABLE IF NOT EXISTS coord_job_schedules (
 );
 CREATE TABLE IF NOT EXISTS coord_job_runs (
     name TEXT NOT NULL,
-    sequence INTEGER NOT NULL,
+    sequence TEXT NOT NULL,
     document_json TEXT NOT NULL,
     PRIMARY KEY (name, sequence)
 );
