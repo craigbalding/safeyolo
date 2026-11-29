@@ -130,7 +130,17 @@ pub(crate) fn list(root: &Path, instance: &str, agent_id: &str) -> Result<Value,
             Err(_) => unavailable += 1,
         }
     }
-    incidents.sort_by(|a, b| b["detected_at"].as_str().cmp(&a["detected_at"].as_str()));
+    incidents.sort_by(|a, b| {
+        b["detected_at"]
+            .as_str()
+            .cmp(&a["detected_at"].as_str())
+            .then_with(|| {
+                b["detected_host_monotonic"]
+                    .as_f64()
+                    .unwrap_or(0.0)
+                    .total_cmp(&a["detected_host_monotonic"].as_f64().unwrap_or(0.0))
+            })
+    });
     if incidents.len() > 100 {
         incidents.truncate(100);
         truncated = true;
@@ -366,4 +376,33 @@ pub(crate) fn owner_read(
         result.as_object_mut().unwrap().remove("data_base64");
     }
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn latest_incident_keeps_detection_order_when_warning_and_panic_share_a_wall_second() {
+        let root = tempfile::tempdir().unwrap();
+        let agent = "ag-11111111111111111111111111111111";
+        let instance = "sy-11111111111111111111111111111111";
+        let warning = "ffffffffffffffffffffffffffffffff";
+        let panic = "00000000000000000000000000000000";
+        for (id, monotonic) in [(warning, 100.0), (panic, 100.1)] {
+            let path = run_directory(root.path(), agent, id).unwrap();
+            fs::create_dir_all(&path).unwrap();
+            fs::write(
+                path.join("incident.json"),
+                json!({"instance_id":instance,"agent_id":agent,
+                "incident_id":id,"run_id":"22222222222222222222222222222222",
+                "detected_at":"2026-11-29T12:00:00Z","detected_host_monotonic":monotonic})
+                .to_string(),
+            )
+            .unwrap();
+        }
+        let found = list(root.path(), instance, agent).unwrap();
+        assert_eq!(found["incidents"][0]["incident_id"], panic);
+        assert_eq!(found["incidents"][1]["incident_id"], warning);
+    }
 }
