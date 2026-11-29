@@ -29,7 +29,7 @@ mod network;
 mod processes;
 // <spawn.h>; the pinned libc omits this macOS flag.
 const POSIX_SPAWN_SETSID: i16 = 0x0400;
-const DESCENDANT_LIMIT: &str = "EXPLICIT BROADER PROCESSES: fork/exec and posix_spawn children inherit Seatbelt and can change groups or sessions. Only the original group is counted, memory-polled and stopped on cancellation or deadline; escaped descendants may outlive either. Group quiescence and output EOF do not prove tree cleanup. Multi-process jobs finish Uncertain with processes_stopped=false and retain their concurrency reservation, including after restart. This backend cannot establish complete descendant ownership or stop an escaped tree.";
+const DESCENDANT_BOUNDARY: &str = "EXPLICIT BROADER PROCESSES: fork/exec and posix_spawn descendants inherit Seatbelt and their per-job launchd resource coalition, including across group/session changes and intermediate-parent exit. Process count and resident memory are polled, not hard caps. Cancellation/deadline and restart cleanup use kernel generation-bound signals and coalition task accounting before releasing the reservation. Launchd and macOS 14.4 or later are required. The trusted launch helper is excluded from workload process and memory observations.";
 pub(crate) fn network_enforcement(operation: &Operation) -> Vec<String> {
     let mut facts = network::disclosure(operation);
     if operation.execution.resources.processes > 1 {
@@ -38,7 +38,7 @@ pub(crate) fn network_enforcement(operation: &Operation) -> Vec<String> {
             .broader
             .contains(&BroaderBound::Processes)
         {
-            facts.push(DESCENDANT_LIMIT.into());
+            facts.push(DESCENDANT_BOUNDARY.into());
         } else {
             facts.push("UNSUPPORTED DESCENDANT BOUND: this class has no broader processes exception. Multi-process code cannot be qualified by this backend; a supported single-process subset remains available. No broader lifetime authority is inferred from the process ceiling.".into());
         }
@@ -182,7 +182,7 @@ impl MacRuntime {
                     || e.resources.processes == 1
                     || e.broader.contains(&BroaderBound::Processes),
                 RefusalCode::Unavailable,
-                "macOS descendants require explicit broader processes authority: only the original group is polled and stopped; escaped descendants can outlive cancellation or deadline, and tree cleanup remains unconfirmed",
+                "macOS descendants require explicit broader processes authority: process count and resident memory are polled within the job coalition, rather than hard-capped",
             )?;
             require(
                 e.network.ipc.is_empty() && (service || e.delegated_services.is_empty()),
@@ -555,7 +555,7 @@ impl MacRuntime {
             }
             child.reaped = true;
         }
-        let mut result = NativeObservation { backend: "macos-seatbelt".into(), enforcement: vec!["Seatbelt adopted read paths and ancestor directory metadata, no file writes, no direct socket connections or Mach lookups, pinned private primary executable snapshot and exact environment".into(), "dedicated initial session and process group; leader wait status is retained until original-group quiescence; bounded retained output and original-group wall deadline while the executor remains live".into()], dependencies: vec!["EXPLICIT BROADER MEMORY: original-group resident memory is polled; transient allocations, escaped descendants and kernel pressure are not hard-capped".into(), "EXPLICIT BROADER EXECUTOR RESTART: a controller crash may leave processes running beyond the deadline. Recovered PIDs/groups are never signalled. Single-process reconciliation can release a reservation after observing quiescence; multi-process cleanup and its reservation remain uncertain. macOS Seatbelt, baseline sysctl reads and host-owned libraries are required".into()], exit_code: status.and_then(|s| std::process::ExitStatus::from_raw(s).code()), signal: status.and_then(|s| std::process::ExitStatus::from_raw(s).signal()), processes_stopped: stopped, output_truncated: truncated, termination_reason: reason.into() };
+        let mut result = NativeObservation { backend: "macos-seatbelt".into(), enforcement: vec!["Seatbelt adopted read paths and ancestor directory metadata, no file writes, no direct socket connections or Mach lookups, pinned private primary executable snapshot and exact environment".into(), "dedicated initial session and process group; leader wait status is retained until original-group quiescence; bounded retained output and original-group wall deadline while the executor remains live".into()], dependencies: vec!["EXPLICIT BROADER MEMORY: resident memory of the original single-process group or the descendant job coalition is polled; transient allocations and kernel pressure are not hard-capped".into(), "EXPLICIT BROADER EXECUTOR RESTART: a controller crash may leave processes running beyond the deadline until recovery. Recovery stops recorded descendant coalitions with kernel generation-bound signals, confirms quiescence and releases their reservations without redispatch. Single-process recovery does not signal recorded PIDs/groups and releases only after observing quiescence. Prior exit and effects remain uncertain. macOS Seatbelt, baseline sysctl reads and host-owned libraries are required".into()], exit_code: status.and_then(|s| std::process::ExitStatus::from_raw(s).code()), signal: status.and_then(|s| std::process::ExitStatus::from_raw(s).signal()), processes_stopped: stopped, output_truncated: truncated, termination_reason: reason.into() };
         if endpoint {
             result.enforcement[0] = "Seatbelt permits host system libraries, denies workload file scopes, Mach lookups and fork; only the pinned trusted endpoint helper receives sockets. Its native implementation filters the authorised typed selector before output.".into();
             result.enforcement.extend(crate::endpoints::disclosure());
@@ -584,13 +584,14 @@ impl MacRuntime {
             result.enforcement.push("The trusted executor passes the selected listening TCP socket as descriptor 3. Additional binding, implicit listen and outbound connections remain denied unless separately granted. Authorised descendants inherit the same network boundary and descriptor.".into());
         }
         if descendants {
-            result.enforcement.push("Fork/exec and posix_spawn descendants inherit Seatbelt file/network/IPC bounds. Child executables use selected read/write paths; those mutable binaries are not content-pinned. Background work in the original group keeps the job running until that group becomes quiescent, cancellation or deadline. Output capture ends with that group; an open writer is reported as truncated.".into());
+            result.enforcement[1] = "One-shot launchd helper, private admission socket and explicit output/listener descriptor handoff; launcher exit status is separate from kernel coalition descendant lifetime. The existing ledger captures the coalition before the helper may spawn. Generation-bound signals and zero live coalition tasks establish cleanup.".into();
+            result.enforcement.push("Fork/exec and posix_spawn descendants inherit Seatbelt file/network/IPC bounds and the job coalition. Child executables use selected read/write paths; those mutable binaries are not content-pinned. Authorised background work keeps the job running after launcher exit or output EOF, until coalition quiescence, cancellation or deadline. Selected files survive cleanup and restart.".into());
             if !result
                 .dependencies
                 .iter()
-                .any(|fact| fact == DESCENDANT_LIMIT)
+                .any(|fact| fact == DESCENDANT_BOUNDARY)
             {
-                result.dependencies.push(DESCENDANT_LIMIT.into());
+                result.dependencies.push(DESCENDANT_BOUNDARY.into());
             }
         } else {
             result

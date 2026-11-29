@@ -249,3 +249,26 @@ pub(super) struct Launch {
     pub cwd: String,
     pub listener: bool,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn stale_audit_token_cannot_signal_the_current_process_generation() {
+        let mut child = Command::new("/bin/sleep").arg("10").spawn().unwrap();
+        let info = unique(child.id()).unwrap().unwrap();
+        let (signal, _) = symbols().unwrap();
+        let mut token = [0u32; 8];
+        token[5] = child.id();
+        token[7] = (info.unique.version as u32).wrapping_add(1);
+        assert_eq!(
+            unsafe { signal(token.as_ptr(), libc::SIGKILL) },
+            libc::ESRCH
+        );
+        assert!(child.try_wait().unwrap().is_none());
+        token[7] = info.unique.version as u32;
+        assert_eq!(unsafe { signal(token.as_ptr(), libc::SIGCONT) }, 0);
+        assert_eq!(unsafe { signal(token.as_ptr(), libc::SIGKILL) }, 0);
+        assert_eq!(child.wait().unwrap().signal(), Some(libc::SIGKILL));
+    }
+}

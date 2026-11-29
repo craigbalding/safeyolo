@@ -168,7 +168,7 @@ pub(super) fn spawn(
         require(
             bootstrap.status.success(),
             RefusalCode::Unavailable,
-            format!(
+            &format!(
                 "cannot create native job in launchd {domain}: {}",
                 String::from_utf8_lossy(&bootstrap.stderr)
             ),

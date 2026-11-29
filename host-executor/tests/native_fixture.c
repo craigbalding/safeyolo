@@ -326,6 +326,37 @@ int main(int argc, char **argv) {
     if (argc != 5) return 2;
     setbuf(stdout, NULL);
     if (!strncmp(argv[1],"handoff",7)) return handoff_probe(argv[1],argv[2],atoi(argv[4]));
+#ifdef __APPLE__
+    if (!strncmp(argv[1], "mac-tree-", 9)) {
+        char marker[PATH_MAX], result[PATH_MAX], finish[PATH_MAX];
+        if (snprintf(marker,sizeof(marker),"%s/%s-pid",argv[2],argv[1]) >= (int)sizeof(marker)
+            || snprintf(result,sizeof(result),"%s/%s-result",argv[2],argv[1]) >= (int)sizeof(result)
+            || snprintf(finish,sizeof(finish),"%s/finish",argv[2]) >= (int)sizeof(finish)) return 170;
+        pid_t launcher=getpid();
+        pid_t intermediate=fork();
+        if (intermediate<0) return 171;
+        if (!intermediate) {
+            if (setsid()<0) _exit(172);
+            pid_t child=fork();
+            if(child<0) _exit(173);
+            if(child) _exit(0);
+            if(setpgid(0,0)) _exit(174);
+            alarm(12); /* Bound only this owned development probe. */
+            FILE *file=fopen(result,"w");
+            if (!file || fputs("retained child result\n",file)<0 || fclose(file)) _exit(175);
+            file=fopen(marker,"w");
+            if (!file || fprintf(file,"%d %d\n",launcher,getpid())<0 || fclose(file)) _exit(176);
+            if (strstr(argv[1],"closed")) { close(STDOUT_FILENO); close(STDERR_FILENO); }
+            while (access(finish,F_OK)) usleep(10000);
+            file=fopen(result,"a");
+            if (!file || fputs("finished after launcher\n",file)<0 || fclose(file)) _exit(177);
+            _exit(0);
+        }
+        if(waitpid(intermediate,NULL,0)!=intermediate) return 178;
+        puts("launcher returned with daemonised descendant");
+        return 0;
+    }
+#endif
 #ifdef __linux__
     if (!strncmp(argv[1], "linux-tree-", 11)) {
         char marker[PATH_MAX], result[PATH_MAX], finish[PATH_MAX];
@@ -371,7 +402,12 @@ int main(int argc, char **argv) {
         }
         return 159;
     }
-    if (!strcmp(argv[1], "linux-file-full")) {
+    if (!strncmp(argv[1],"tcp-",4)) return tcp_probe(argv[1],argv[2],atoi(argv[3]),atoi(argv[4]));
+#endif
+#ifdef __APPLE__
+    if (!strncmp(argv[1],"mac-net-",8)) return mac_network_probe(argv[1],argv[2],atoi(argv[3]),atoi(argv[4]));
+#endif
+    if ((!strcmp(argv[1], "linux-file-full") || !strcmp(argv[1], "mac-file-full"))) {
         char path[PATH_MAX], data[4096];
         if (snprintf(path,sizeof(path),"%s/partial",argv[2]) >= (int)sizeof(path)) return 160;
         memset(data,'Z',sizeof(data));
@@ -391,11 +427,6 @@ int main(int argc, char **argv) {
         fclose(file);
         return 163; /* Refuse an accidentally unbounded fixture. */
     }
-    if (!strncmp(argv[1],"tcp-",4)) return tcp_probe(argv[1],argv[2],atoi(argv[3]),atoi(argv[4]));
-#endif
-#ifdef __APPLE__
-    if (!strncmp(argv[1],"mac-net-",8)) return mac_network_probe(argv[1],argv[2],atoi(argv[3]),atoi(argv[4]));
-#endif
     if (!strcmp(argv[1], "write-config")) {
         FILE *output = fopen(argv[2], "w");
         if (!output) return 25;
