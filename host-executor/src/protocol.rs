@@ -307,9 +307,15 @@ pub struct NativeProcess {
     pub process_group: u32,
     pub birth_seconds: u64,
     pub birth_microseconds: u32,
-    /// The admitted macOS operation permits children whose lifetime cannot be
-    /// proved from the original process group. Persist before resuming it.
-    pub descendants_may_escape: bool,
+    /// Immutable kernel ownership for macOS descendants, recorded before launch.
+    pub macos_coalition: Option<MacCoalition>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MacCoalition {
+    pub id: u64,
+    pub service: String,
 }
 
 /// Observed native facts. An absent exit code or cleanup observation stays

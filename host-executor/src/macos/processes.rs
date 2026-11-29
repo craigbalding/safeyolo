@@ -4,13 +4,13 @@ use super::*;
 // <sys/proc_info.h>; the pinned libc exposes proc_listpids but omits this selector.
 const PROC_PGRP_ONLY: u32 = 2;
 
-fn list(group: u32, buffer: *mut libc::c_void, bytes: i32) -> Result<usize, Refusal> {
+fn list(kind: u32, group: u32, buffer: *mut libc::c_void, bytes: i32) -> Result<usize, Refusal> {
     // libproc returns zero both for an empty list and for failure. Clear errno
     // before the call so a failed read cannot be reported as quiescence.
     unsafe {
         *libc::__error() = 0;
     }
-    let result = unsafe { libc::proc_listpids(PROC_PGRP_ONLY, group, buffer, bytes) };
+    let result = unsafe { libc::proc_listpids(kind, group, buffer, bytes) };
     let error = std::io::Error::last_os_error();
     if result < 0 || result == 0 && error.raw_os_error() != Some(0) {
         return Err(unavailable(error));
@@ -18,14 +18,15 @@ fn list(group: u32, buffer: *mut libc::c_void, bytes: i32) -> Result<usize, Refu
     Ok(result as usize)
 }
 
-fn group_pids(group: u32) -> Result<Vec<u32>, Refusal> {
+fn pids(kind: u32, group: u32) -> Result<Vec<u32>, Refusal> {
     // proc_listpids returns bytes, not a PID count. Allow growth between the
     // sizing and data calls; a filled buffer is incomplete and is never empty.
     for _ in 0..3 {
-        let bytes = list(group, std::ptr::null_mut(), 0)?;
+        let bytes = list(kind, group, std::ptr::null_mut(), 0)?;
         let capacity = (bytes / std::mem::size_of::<u32>()).saturating_add(64);
         let mut pids = vec![0u32; capacity];
         let bytes = list(
+            kind,
             group,
             pids.as_mut_ptr().cast(),
             (capacity * std::mem::size_of::<u32>())
@@ -43,6 +44,13 @@ fn group_pids(group: u32) -> Result<Vec<u32>, Refusal> {
     Err(unavailable(
         "process group changed faster than a complete observation",
     ))
+}
+
+pub(super) fn account_pids() -> Result<Vec<u32>, Refusal> {
+    pids(4, unsafe { libc::geteuid() })
+}
+fn group_pids(group: u32) -> Result<Vec<u32>, Refusal> {
+    pids(PROC_PGRP_ONLY, group)
 }
 
 pub(super) fn group_quiescent(group: u32) -> Result<bool, Refusal> {

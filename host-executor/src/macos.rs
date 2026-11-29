@@ -22,7 +22,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod coalition;
 mod filesystem;
+mod launch;
 mod network;
 mod processes;
 // <spawn.h>; the pinned libc omits this macOS flag.
@@ -108,7 +110,7 @@ fn process_birth(info: &libc::proc_bsdinfo) -> NativeProcess {
         process_group: info.pbi_pgid,
         birth_seconds: info.pbi_start_tvsec,
         birth_microseconds: info.pbi_start_tvusec as u32,
-        descendants_may_escape: false,
+        macos_coalition: None,
     }
 }
 fn birth(pid: u32) -> Result<Option<NativeProcess>, Refusal> {
@@ -187,6 +189,9 @@ impl MacRuntime {
                 RefusalCode::Unavailable,
                 "ordinary macOS programs cannot bind/connect Unix sockets, look up Mach services or delegate service control; service effects require the validated fixed OS client or an independently enforced service boundary",
             )?;
+            if !endpoint && !service && e.resources.processes > 1 {
+                coalition::validate()?;
+            }
             network::validate(e)?;
             filesystem::validate(&e.filesystem.write, protected)?;
             let mut read_paths = e.filesystem.read.clone();
@@ -237,11 +242,10 @@ impl MacRuntime {
     pub fn reconcile(&self, ledger: &mut Ledger) -> Result<(), Refusal> {
         for receipt in ledger.recover(now())? {
             if let Some(process) = &receipt.process {
-                if process.descendants_may_escape {
-                    // Neither the current catalogue nor group membership can
-                    // reconstruct the admitted tree after an intermediate
-                    // parent exits. Keep the original reservation even when
-                    // the leader, its group and its output writers are gone.
+                if let Some(scope) = &process.macos_coalition {
+                    coalition::stop(scope.id)?;
+                    coalition::retire(scope, ledger.artifact_root(), &receipt.job_id)?;
+                    ledger.confirm_quiescent(&receipt.job_id, now(), "recorded macOS coalition is quiescent after generation-bound descendant cleanup; prior exit and effects stay unknown")?;
                     continue;
                 }
                 if birth(process.pid)?.is_some_and(|p| same(&p, process))
@@ -444,24 +448,35 @@ impl MacRuntime {
             command.argv,
         ]
         .concat();
-        let child = spawn_suspended(
-            &args,
-            &command.environment,
-            &command.working_directory,
-            listener.as_ref().map(AsRawFd::as_raw_fd),
-        )?;
+        let mut child = if descendants {
+            launch::spawn(
+                &args,
+                &command.environment,
+                &command.working_directory,
+                listener.as_ref().map(AsRawFd::as_raw_fd),
+                &root,
+                &receipt.job_id,
+                ledger,
+            )?
+        } else {
+            let child = spawn_suspended(
+                &args,
+                &command.environment,
+                &command.working_directory,
+                listener.as_ref().map(AsRawFd::as_raw_fd),
+            )?;
+            let process = birth(child.pid)?
+                .ok_or_else(|| unavailable("suspended process identity unavailable"))?;
+            ledger
+                .lock()
+                .map_err(unavailable)?
+                .attach_process(&receipt.job_id, process)?;
+            if unsafe { libc::kill(child.pid as i32, libc::SIGCONT) } != 0 {
+                return Err(unavailable(std::io::Error::last_os_error()));
+            }
+            child
+        };
         drop(listener);
-        let mut child = child;
-        let mut process = birth(child.pid)?
-            .ok_or_else(|| unavailable("suspended process identity unavailable"))?;
-        process.descendants_may_escape = descendants;
-        ledger
-            .lock()
-            .map_err(unavailable)?
-            .attach_process(&receipt.job_id, process)?;
-        if unsafe { libc::kill(child.pid as i32, libc::SIGCONT) } != 0 {
-            return Err(unavailable(std::io::Error::last_os_error()));
-        }
         let deadline = Instant::now() + Duration::from_secs(receipt.deadline.saturating_sub(now()));
         let mut reason = "exited";
         let mut truncated = false;
@@ -484,16 +499,16 @@ impl MacRuntime {
                 reason = "timeout";
                 break;
             }
-            let members = group_members(child.pid)?;
-            if members.len() > op.execution.resources.processes as usize {
+            let (count, memory) = child.resources()?;
+            if count > u64::from(op.execution.resources.processes) {
                 reason = "observed_process_limit";
                 break;
             }
-            if group_memory(&members)? > op.execution.resources.memory_bytes {
+            if memory > op.execution.resources.memory_bytes {
                 reason = "observed_memory_limit";
                 break;
             }
-            if child.exited()? && group_quiescent(child.pid)? {
+            if child.exited()? && child.quiescent()? {
                 break;
             }
             std::thread::sleep(Duration::from_millis(10));
@@ -501,7 +516,7 @@ impl MacRuntime {
         if reason != "exited" {
             child.kill_group()?;
             let cleanup_deadline = Instant::now() + Duration::from_secs(2);
-            while !child.exited()? || !group_quiescent(child.pid)? {
+            while !child.exited()? || !child.quiescent()? {
                 require(
                     Instant::now() < cleanup_deadline,
                     RefusalCode::Unavailable,
@@ -519,18 +534,25 @@ impl MacRuntime {
         // Keep the leader unreaped until the group is quiescent. Its PID anchors
         // the group against reuse while group-directed signals are possible.
         let status = child.wait(true)?;
+        if let Some(job) = &child.launch {
+            coalition::stop(job.scope.id)?;
+        }
         // Escaped descendants can retain writers after group quiescence. Bound
         // this drain too; an escaped producer must not stall result recording.
-        let (overflow, eof) = child.output(ledger, &receipt.job_id, !descendants)?;
+        let (overflow, eof) = child.output(ledger, &receipt.job_id, true)?;
         truncated |= overflow || !eof;
         require(
-            eof || descendants,
+            eof,
             RefusalCode::Unavailable,
             "quiescent process group has an open output writer; cleanup is unconfirmed",
         )?;
-        let stopped = status.is_some() && !descendants;
+        let stopped = child.quiescent()?;
         if stopped {
-            fs::remove_file(snapshot).map_err(unavailable)?;
+            if let Some(job) = &child.launch {
+                coalition::retire(&job.scope, &root, &receipt.job_id)?;
+            } else {
+                fs::remove_file(snapshot).map_err(unavailable)?;
+            }
             child.reaped = true;
         }
         let mut result = NativeObservation { backend: "macos-seatbelt".into(), enforcement: vec!["Seatbelt adopted read paths and ancestor directory metadata, no file writes, no direct socket connections or Mach lookups, pinned private primary executable snapshot and exact environment".into(), "dedicated initial session and process group; leader wait status is retained until original-group quiescence; bounded retained output and original-group wall deadline while the executor remains live".into()], dependencies: vec!["EXPLICIT BROADER MEMORY: original-group resident memory is polled; transient allocations, escaped descendants and kernel pressure are not hard-capped".into(), "EXPLICIT BROADER EXECUTOR RESTART: a controller crash may leave processes running beyond the deadline. Recovered PIDs/groups are never signalled. Single-process reconciliation can release a reservation after observing quiescence; multi-process cleanup and its reservation remain uncertain. macOS Seatbelt, baseline sysctl reads and host-owned libraries are required".into()], exit_code: status.and_then(|s| std::process::ExitStatus::from_raw(s).code()), signal: status.and_then(|s| std::process::ExitStatus::from_raw(s).signal()), processes_stopped: stopped, output_truncated: truncated, termination_reason: reason.into() };
@@ -605,9 +627,38 @@ struct MacChild {
     pid: u32,
     pipes: [File; 2],
     reaped: bool,
+    launch: Option<coalition::LaunchdJob>,
+    birth: Option<NativeProcess>,
 }
 impl MacChild {
-    fn exited(&self) -> Result<bool, Refusal> {
+    fn helper_live(&self) -> Result<bool, Refusal> {
+        let Some(before) = &self.birth else {
+            return Ok(false);
+        };
+        Ok(birth(self.pid)?.is_some_and(|after| same(before, &after)))
+    }
+    fn quiescent(&self) -> Result<bool, Refusal> {
+        if let Some(job) = &self.launch {
+            return Ok(coalition::active(job.scope.id)? == u64::from(self.helper_live()?));
+        }
+        group_quiescent(self.pid)
+    }
+    fn resources(&self) -> Result<(u64, u64), Refusal> {
+        if let Some(job) = &self.launch {
+            let count =
+                coalition::active(job.scope.id)?.saturating_sub(u64::from(self.helper_live()?));
+            return Ok((
+                count,
+                coalition::memory(job.scope.id, self.helper_live()?.then_some(self.pid))?,
+            ));
+        }
+        let members = group_members(self.pid)?;
+        Ok((members.len() as u64, group_memory(&members)?))
+    }
+    fn exited(&mut self) -> Result<bool, Refusal> {
+        if let Some(job) = &mut self.launch {
+            return Ok(job.status()?.is_some() || coalition::active(job.scope.id)? == 0);
+        }
         let mut info = std::mem::MaybeUninit::<libc::siginfo_t>::zeroed();
         // WNOWAIT keeps the leader's PID/group reserved until its original
         // group is quiescent, even if a background launcher has exited.
@@ -624,7 +675,10 @@ impl MacChild {
         }
         Ok(unsafe { info.assume_init() }.si_pid != 0)
     }
-    fn kill_group(&self) -> Result<(), Refusal> {
+    fn kill_group(&mut self) -> Result<(), Refusal> {
+        if let Some(job) = &self.launch {
+            return coalition::stop(job.scope.id);
+        }
         // The unreaped leader reserves this group ID. Do not reuse this
         // operation after executor restart, when that ownership is lost.
         if unsafe { libc::kill(-(self.pid as i32), libc::SIGKILL) } != 0 {
@@ -643,6 +697,9 @@ impl MacChild {
         Ok(())
     }
     fn wait(&mut self, blocking: bool) -> Result<Option<i32>, Refusal> {
+        if let Some(job) = &mut self.launch {
+            return job.status();
+        }
         let mut status = 0;
         let result = unsafe {
             libc::waitpid(
@@ -709,6 +766,41 @@ impl Drop for MacChild {
     }
 }
 
+fn output_pipes() -> Result<([File; 2], Vec<File>), Refusal> {
+    let mut pipes = Vec::new();
+    let mut writes = Vec::new();
+    for _ in 0..2 {
+        let mut fds = [0; 2];
+        if unsafe { libc::pipe(fds.as_mut_ptr()) } != 0 {
+            return Err(unavailable(std::io::Error::last_os_error()));
+        }
+        let (read, write) = unsafe { (File::from_raw_fd(fds[0]), File::from_raw_fd(fds[1])) };
+        if unsafe { libc::fcntl(read.as_raw_fd(), libc::F_SETFL, libc::O_NONBLOCK) } < 0 {
+            return Err(unavailable(std::io::Error::last_os_error()));
+        }
+        pipes.push(read);
+        writes.push(write);
+    }
+    Ok((
+        pipes
+            .try_into()
+            .map_err(|_| unavailable("invalid native pipe count"))?,
+        writes,
+    ))
+}
+
+/// Internal launchd entry point; it confers no admission or target authority.
+pub fn command(args: &[String]) -> Option<Result<(), Refusal>> {
+    if args.first().map(String::as_str) != Some("--macos-job") {
+        return None;
+    }
+    Some(if args.len() == 2 {
+        launch::helper(&args[1])
+    } else {
+        Err(unavailable("native job helper requires its private socket"))
+    })
+}
+
 fn spawn_suspended(
     args: &[String],
     environment: &std::collections::BTreeMap<String, String>,
@@ -730,20 +822,7 @@ fn spawn_suspended(
     let mut envp: Vec<_> = env.iter().map(|s| s.as_ptr().cast_mut()).collect();
     envp.push(std::ptr::null_mut());
     let cwd = CString::new(cwd).map_err(unavailable)?;
-    let mut pipes = Vec::new();
-    let mut writes = Vec::new();
-    for _ in 0..2 {
-        let mut fds = [0; 2];
-        if unsafe { libc::pipe(fds.as_mut_ptr()) } != 0 {
-            return Err(unavailable(std::io::Error::last_os_error()));
-        }
-        let (read, write) = unsafe { (File::from_raw_fd(fds[0]), File::from_raw_fd(fds[1])) };
-        if unsafe { libc::fcntl(read.as_raw_fd(), libc::F_SETFL, libc::O_NONBLOCK) } < 0 {
-            return Err(unavailable(std::io::Error::last_os_error()));
-        }
-        pipes.push(read);
-        writes.push(write);
-    }
+    let (pipes, writes) = output_pipes()?;
     let null = File::open("/dev/null").map_err(unavailable)?;
     let mut actions = std::mem::MaybeUninit::<libc::posix_spawn_file_actions_t>::uninit();
     let mut attrs = std::mem::MaybeUninit::<libc::posix_spawnattr_t>::uninit();
@@ -801,10 +880,10 @@ fn spawn_suspended(
                 ))?;
                 Ok(MacChild {
                     pid: pid as u32,
-                    pipes: pipes
-                        .try_into()
-                        .map_err(|_| unavailable("invalid native pipe count"))?,
+                    pipes,
                     reaped: false,
+                    launch: None,
+                    birth: None,
                 })
             })();
             libc::posix_spawnattr_destroy(&mut attrs);
