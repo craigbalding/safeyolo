@@ -363,7 +363,8 @@ async fn connect_control(run: &Run) -> Result<std::os::unix::net::UnixStream, Er
             Err(error) => return Err(error.into()),
         }
     }
-    let (directory, before) = selected.ok_or("runsc filesystem control socket is missing; use a runtime with Fs.Mount support")?;
+    let (directory, before) = selected
+        .ok_or("runsc filesystem control socket is missing; use a runtime with Fs.Mount support")?;
     let path = format!("/proc/self/fd/{}/{}", directory.as_raw_fd(), filename);
     let bytes = path.as_bytes();
     let mut address: libc::sockaddr_un = unsafe { std::mem::zeroed() };
