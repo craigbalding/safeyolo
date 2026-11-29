@@ -441,10 +441,10 @@ This establishes the provider defect without excluding further Docker defects.
 ### Qualify the repaired provider first
 
 The current [runtime builder](../../scripts/build_runsc.sh) applies
-[`nofollow.patch`](../../scripts/gvisor/nofollow.patch),
 [`portforward.patch`](../../scripts/gvisor/portforward.patch) and
-[`host-uds-paths.patch`](../../scripts/gvisor/host-uds-paths.patch) to that pinned
-upstream source. The portforward patch keeps the reverse copy alive after
+[`host-uds-paths.patch`](../../scripts/gvisor/host-uds-paths.patch) to gVisor `release-20261109.0` at
+`a0e6be6fb5e03d8ebea13592f36a097c7e9a41b9`. The upstream release includes the
+nofollow fix. The portforward patch keeps the reverse copy alive after
 orderly EOF and cancels both copies on a real error or shutdown. Its focused upstream
 tests include response after EOF in either direction, buffered final bytes,
 write/read/shutdown errors, and the three connection adapters.
@@ -456,10 +456,10 @@ job. Relay admits one selected run at the candidate branch and verifies its
 actual head against the candidate commit. The hosted build is independent of
 the protected provider fixture's execution slot.
 
-The workflow runs the focused tests, builds the four runtime files and qualifies
+The workflow runs the focused tests, builds the five runtime files and qualifies
 the selected native payload on both guest filesystems. Its artifact is named
 `runsc-ARCHITECTURE-SOURCE-RUN-ATTEMPT`. With `runsc_build_run`, reuse selects
-that architecture's artifact and compares the builder, all three patches,
+that architecture's artifact and compares the builder, both patches,
 packaging helper and qualification inputs before checking the output hashes. Reached
 logs, downloaded operands and test results are retained on failure. Preserve
 those results before deciding whether another acquisition or build is needed.
@@ -470,37 +470,33 @@ slot and inspect the retained upstream checkout and compatible Bazel outputs.
 Preserve active source, prepared runtime and the existing disk reserves. If the
 checkout is clean at the pinned revision, invoke the candidate's
 `scripts/build_runsc.sh UPSTREAM_SOURCE NEW_RUNTIME_DIRECTORY`. The builder applies
-all three current patches, runs their focused tests, builds and validates all
-four runtime files, and stages them together in the new output directory.
+both current patches, runs their focused tests, builds and validates all
+five runtime files, and stages them together in the new output directory.
 
 For an interrupted build, retain the patched checkout and its existing Bazel
-output root. Compare its full source delta with all three current patch inputs.
-Apply only the verified missing changes; a nofollow-only checkout is incomplete.
-The current nofollow patch also sets the `.2` version marker, so an older `.1`
-delta does not match. From the SafeYOLO candidate checkout on that Linux host,
-set `upstream` to the retained pinned upstream directory, then check that all
-three current patches are present:
+output root. Compare its full source delta with both current patch inputs.
+Apply only the verified missing changes; a checkout with only one patch is incomplete.
+The host-UDS patch also sets the current runtime version marker.
+From the SafeYOLO candidate checkout on that Linux host, set `upstream` to the retained pinned upstream directory, then check that both
+current patches are present:
 
 ```bash
 git -C "$upstream" apply --reverse --check \
-  "$PWD/scripts/gvisor/nofollow.patch" \
   "$PWD/scripts/gvisor/portforward.patch" \
   "$PWD/scripts/gvisor/host-uds-paths.patch"
 ```
 
 Expected: exit 0. Resolve a differing delta before resuming. Do not reset the
-warm checkout or rerun the builder's clean-checkout entry. Resume its VFS,
-portforward and host-UDS tests, four-target build and validated output-staging
+warm checkout or rerun the builder's clean-checkout entry. Resume its
+portforward and host-UDS tests, five-target build and validated output-staging
 commands from `scripts/build_runsc.sh`. Keep its architecture configuration,
-`opt` profile, one job and existing Bazel output root. The output must contain
+`opt` profile and existing Bazel output root. The output must contain
 `runsc`, `gvisor-bin/gvisor_sentry`, `gvisor-bin/gvisor-sentry-prewarmer` and
-`gvisor-bin/runsc-fd-parking` from that build.
+`gvisor-bin/runsc-fd-parking` and `gvisor-bin/gvisor-proc-umounter` from that build.
 
-The runtime version marker is `release-20261005.0-safeyolo.2`; it changed when
-[`host-uds-paths.patch`](../../scripts/gvisor/host-uds-paths.patch) added a
-runtime flag. Record the actual SafeYOLO source, all patch
-inputs and all four output hashes; the version string alone does not establish
-the patch inputs or executing bytes. Acquisition binds all three patches and the
+The runtime version marker is `release-20261109.0-safeyolo.1`. Record the actual
+SafeYOLO source, both patch inputs and all five output hashes; the version string alone does not establish
+the patch inputs or executing bytes. Acquisition binds both patches and the
 builder in one aggregate cache digest. Do not relabel an unmodified runtime as
 repaired.
 

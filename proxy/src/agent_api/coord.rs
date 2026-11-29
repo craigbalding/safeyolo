@@ -594,7 +594,7 @@ impl CoordClient {
                 }
                 Ok(access)
             }
-            Sender::Operator => {
+            Sender::Operator | Sender::Job { .. } => {
                 let db = self.owner.data_dir.join("v0.db");
                 let room = room.to_owned();
                 tokio::task::spawn_blocking(move || {
@@ -3260,6 +3260,10 @@ fn query_bool(path_and_query: &str, wanted: &str, default: bool) -> Result<bool,
 // constructs Agent from its reconciled listener; payload fields cannot select it.
 #[derive(Clone, Copy)]
 enum Sender<'a> {
+    /// Host-scheduled output is data, never a human operator direction.
+    Job {
+        name: &'a str,
+    },
     Agent {
         id: &'a str,
         name: &'a str,
@@ -3356,6 +3360,24 @@ pub(crate) async fn operator_state(
 }
 
 impl OperatorCoord {
+    pub(crate) async fn send_job_result(
+        &self,
+        room: &str,
+        name: &str,
+        body: &str,
+    ) -> Result<Value, OperatorCoordError> {
+        let payload = json!({"body":body,"notify":"room","declared_content_type":"text/plain"});
+        operator_result(
+            send(
+                &self.client,
+                local_operator_request(),
+                room,
+                Sender::Job { name },
+                payload.to_string().as_bytes(),
+            )
+            .await,
+        )
+    }
     pub(crate) fn open(config: &Path) -> Result<Self, crate::Error> {
         let config = crate::native_config::read(config)?;
         Ok(Self {
@@ -3726,7 +3748,7 @@ fn inspect_collaboration(
         summary: error.into(),
         agent: match sender {
             Sender::Agent { name, .. } | Sender::Direction { name, .. } => Some(name.into()),
-            Sender::Operator => None,
+            Sender::Operator | Sender::Job { .. } => None,
         },
         request_id: None,
         host: None,
@@ -3747,6 +3769,7 @@ async fn prepare_send(
             (id, Some(name), "agent")
         }
         Sender::Operator => ("operator", None, "operator"),
+        Sender::Job { name } => (name, None, "job"),
     };
     let Ok(document) = serde_json::from_slice::<Value>(payload) else {
         return response(400, json!({"error":"invalid JSON body"}));
@@ -3978,6 +4001,9 @@ async fn prepare_send(
     if let Some(metadata) = inspected {
         envelope["inspection"] = metadata;
     }
+    if let Sender::Job { name } = sender {
+        envelope["sender_job_name"] = json!(name);
+    }
     if let Some(remote) = &client.remote {
         envelope["origin_agent_id"] = json!(remote.agent_id);
     }
@@ -4006,6 +4032,7 @@ fn validate_prepared(
     let envelope = &prepared.envelope;
     let (kind, id, name) = match sender {
         Sender::Operator => ("operator", Value::Null, Value::Null),
+        Sender::Job { .. } => ("job", Value::Null, Value::Null),
         Sender::Agent { id, name } | Sender::Direction { id, name, .. } => {
             ("agent", json!(id), json!(name))
         }
@@ -4016,6 +4043,7 @@ fn validate_prepared(
         || envelope["sender_kind"] != kind
         || envelope["sender_agent_id"] != id
         || envelope["sender_agent_name"] != name
+        || matches!(sender, Sender::Job { name } if envelope["sender_job_name"] != name)
         || envelope["sent_at"].as_i64().is_none_or(|value| value <= 0)
         || !matches!(
             envelope["content_type"].as_str(),
@@ -4200,7 +4228,7 @@ async fn publish_prepared(
             summary: "Collaboration message inspected and accepted".into(),
             agent: match sender {
                 Sender::Agent { name, .. } | Sender::Direction { name, .. } => Some(name.into()),
-                Sender::Operator => None,
+                Sender::Operator | Sender::Job { .. } => None,
             },
             request_id: Some(request.request_id.into()),
             host: None,
@@ -4358,7 +4386,7 @@ async fn read_messages_with_timeout(
 ) -> Outcome<'static> {
     let principal = match sender {
         Sender::Agent { id, .. } | Sender::Direction { id, .. } => id,
-        Sender::Operator => "operator",
+        Sender::Operator | Sender::Job { .. } => "operator",
     };
     let connection = match client.client().await {
         Ok(connection) => connection,

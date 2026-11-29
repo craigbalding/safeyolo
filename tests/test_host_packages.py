@@ -36,19 +36,21 @@ def prepared_runsc(tmp_path):
         pytest.skip("gVisor runtime acquisition requires Linux")
     directory = tmp_path / "prepared-runsc"
     (directory / "gvisor-bin").mkdir(parents=True)
-    executable(directory / "runsc", "runsc version release-20261005.0-safeyolo.2")
-    for name in ("gvisor_sentry", "gvisor-sentry-prewarmer", "runsc-fd-parking"):
+    executable(directory / "runsc", "runsc version release-20261109.0-safeyolo.1")
+    for name in ("gvisor_sentry", "gvisor-sentry-prewarmer", "runsc-fd-parking", "gvisor-proc-umounter"):
         shutil.copy2(directory / "runsc", directory / "gvisor-bin" / name)
     return directory
 
 
-@pytest.mark.parametrize("defect", [None, "missing", "version", "architecture"])
+@pytest.mark.parametrize("defect", [None, "missing", "missing-proc-umounter", "version", "architecture"])
 def test_runsc_acquisition_checks_the_complete_prepared_input(
     tmp_path, monkeypatch, prepared_runsc, defect,
 ):
     monkeypatch.setenv("SAFEYOLO_RUNSC_ARTIFACTS", str(prepared_runsc))
     if defect == "missing":
         (prepared_runsc / "gvisor-bin/runsc-fd-parking").unlink()
+    elif defect == "missing-proc-umounter":
+        (prepared_runsc / "gvisor-bin/gvisor-proc-umounter").unlink()
     elif defect == "version":
         executable(prepared_runsc / "runsc", "runsc version release-20261005.0")
     elif defect == "architecture":
@@ -64,7 +66,7 @@ def test_runsc_acquisition_checks_the_complete_prepared_input(
     else:
         assert sorted(str(path.relative_to(destination)) for path in destination.rglob("*")
                       if path.is_file()) == [
-            "gvisor-bin/gvisor-sentry-prewarmer", "gvisor-bin/gvisor_sentry",
+            "gvisor-bin/gvisor-proc-umounter", "gvisor-bin/gvisor-sentry-prewarmer", "gvisor-bin/gvisor_sentry",
             "gvisor-bin/runsc-fd-parking", "runsc",
         ]
         for path in destination.rglob("*"):
@@ -80,7 +82,7 @@ def runsc_build_inputs(
     (scripts / "gvisor").mkdir(parents=True)
     for name in ("native_package.sh", "acquire_runsc.sh"):
         shutil.copy2(REPO / "scripts" / name, scripts / name)
-    for name in ("nofollow.patch", "portforward.patch", "host-uds-paths.patch"):
+    for name in ("portforward.patch", "host-uds-paths.patch"):
         shutil.copy2(REPO / "scripts/gvisor" / name, scripts / "gvisor" / name)
     build_calls = tmp_path / "build-calls"
     (scripts / "build_runsc.sh").write_text(
@@ -91,7 +93,7 @@ def runsc_build_inputs(
     (scripts / "build_runsc.sh").chmod(0o755)
     tools = tmp_path / "tools"
     tools.mkdir()
-    (tools / "bazel").write_text('#!/bin/sh\nprintf "bazel 8.3.1\\n"\n')
+    (tools / "bazel").write_text('#!/bin/sh\nprintf "bazel 9.3.1\\n"\n')
     (tools / "git").write_text('#!/bin/sh\nif [ "$1" = init ]; then mkdir "$2"; fi\n')
     for tool in tools.iterdir():
         tool.chmod(0o755)
@@ -102,6 +104,46 @@ def runsc_build_inputs(
     cache = tmp_path / "cache"
     monkeypatch.setenv("XDG_CACHE_HOME", str(cache))
     return scripts, tools, build_calls, cache
+
+
+def test_runsc_builder_ignores_android_sdk_hints_for_linux_targets(
+    tmp_path, monkeypatch, prepared_runsc,
+):
+    tools, upstream = tmp_path / "tools", tmp_path / "upstream"
+    tools.mkdir()
+    upstream.mkdir()
+    builder = REPO / "scripts/build_runsc.sh"
+    revision = re.search(r"^revision=(\w+)$", builder.read_text(), re.MULTILINE)[1]
+    (tools / "git").write_text(
+        f'#!/bin/sh\nif [ "$3" = rev-parse ]; then echo {revision}; fi\n',
+    )
+    (tools / "bazel").write_text(
+        '#!/bin/bash\nset -eu\n'
+        '[[ ! ${ANDROID_HOME+x} && ! ${ANDROID_SDK_ROOT+x} ]] || exit 91\n'
+        'if [[ $1 == cquery ]]; then\n'
+        '  case "${@: -1}" in\n'
+        '    //runsc:runsc) name=runsc;;\n'
+        '    //runsc/cmd/sentry:gvisor_sentry) name=gvisor-bin/gvisor_sentry;;\n'
+        '    //runsc/prewarmer:prewarmer_binary) name=gvisor-bin/gvisor-sentry-prewarmer;;\n'
+        '    //runsc/fdparking:fdparking_binary) name=gvisor-bin/runsc-fd-parking;;\n'
+        '    //runsc/procumounter:procumounter_binary) name=gvisor-bin/gvisor-proc-umounter;;\n'
+        '    *) exit 92;;\n'
+        '  esac\n'
+        '  printf "%s/%s\\n" "$RUNSC_TEST_FIXTURE" "$name"\n'
+        'fi\n',
+    )
+    for tool in tools.iterdir():
+        tool.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tools}:{os.environ['PATH']}")
+    monkeypatch.setenv("RUNSC_TEST_FIXTURE", str(prepared_runsc))
+    monkeypatch.setenv("ANDROID_HOME", str(tmp_path / "removed-sdk"))
+    monkeypatch.setenv("ANDROID_SDK_ROOT", str(tmp_path / "removed-sdk"))
+    output = tmp_path / "runtime"
+    result = run("bash", str(builder), str(upstream), str(output))
+    assert result.returncode == 0, result.stdout + result.stderr
+    for path in prepared_runsc.rglob("*"):
+        if path.is_file():
+            assert (output / path.relative_to(prepared_runsc)).read_bytes() == path.read_bytes()
 
 
 def test_runsc_acquisition_reuses_its_build_and_refuses_corrupt_cached_companions(
@@ -122,15 +164,15 @@ def test_runsc_acquisition_reuses_its_build_and_refuses_corrupt_cached_companion
     assert build_calls.read_text().splitlines() == ["build"]
 
     # Every changed patch or build recipe selects a fresh cache component.
-    for index, name in enumerate(("gvisor/nofollow.patch", "gvisor/portforward.patch",
+    for index, name in enumerate(("gvisor/portforward.patch",
                                   "gvisor/host-uds-paths.patch", "build_runsc.sh"), 2):
         source = scripts / name
         source.write_bytes(source.read_bytes() + b"\n")
         result = run("bash", str(scripts / "acquire_runsc.sh"), str(tmp_path / f"repaired-{index}"))
         assert result.returncode == 0, result.stderr
         assert build_calls.read_text().splitlines() == ["build"] * index
-    components = list((cache / "safeyolo/gvisor/release-20261005.0-safeyolo.2").iterdir())
-    assert len(components) == 5 and all(len(path.name) == 64 for path in components)
+    components = list((cache / "safeyolo/gvisor/release-20261109.0-safeyolo.1").iterdir())
+    assert len(components) == 4 and all(len(path.name) == 64 for path in components)
 
 
 @pytest.mark.parametrize("failure", ["http", "reset"])
@@ -143,7 +185,7 @@ def test_bazel_acquisition_retries_download_failures_before_building(
     scripts, tools, build_calls, cache = runsc_build_inputs
     # Keep the real curl retry and SHA-256 checks; substitute only the owned
     # HTTPS origin, tiny Bazel bytes and their fixture pin, not their logic.
-    payload = b'#!/bin/sh\nprintf "bazel 8.3.1\\n"\n'
+    payload = b'#!/bin/sh\nprintf "bazel 9.3.1\\n"\n'
     acquire = scripts / "acquire_runsc.sh"
     acquire.write_text(re.sub(r"bazel_sha=[0-9a-f]{64}",
                               f"bazel_sha={hashlib.sha256(payload).hexdigest()}",
@@ -192,7 +234,7 @@ def test_bazel_acquisition_retries_download_failures_before_building(
         '#!/bin/bash\nset -eu\n'
         f'printf "%s\\n" "$@" > {shlex.quote(str(arguments))}\n'
         'args=("$@")\nfor i in "${!args[@]}"; do\n'
-        '  case "${args[i]}" in https://github.com/bazelbuild/bazel/releases/download/8.3.1/*)\n'
+        '  case "${args[i]}" in https://github.com/bazelbuild/bazel/releases/download/9.3.1/*)\n'
         f'    args[i]="https://localhost:{server.server_port}/bazel";; esac\ndone\n'
         f'exec {shlex.quote(curl)} --cacert {shlex.quote(str(ca))} "${{args[@]}}"\n',
     )
@@ -211,7 +253,7 @@ def test_bazel_acquisition_retries_download_failures_before_building(
     for option in ("--retry-max-time", "--connect-timeout", "--max-time"):
         assert int(args[args.index(option) + 1]) > 0
     architecture = "arm64" if os.uname().machine in ("aarch64", "arm64") else "x86_64"
-    assert f"https://github.com/bazelbuild/bazel/releases/download/8.3.1/bazel-8.3.1-linux-{architecture}" in args
+    assert f"https://github.com/bazelbuild/bazel/releases/download/9.3.1/bazel-9.3.1-linux-{architecture}" in args
     if failure == "reset":
         assert "curl: (56)" in result.stderr, result.stderr
     if outcome == "transient":
@@ -391,7 +433,7 @@ def test_workflow_prepares_runtime_before_installation_and_propagates_failure(
         assert environment_file.read_text() == f"SAFEYOLO_RUNSC_ARTIFACTS={runner}/gvisor-runtime\n"
         result = run("sha256sum", "--check", "--strict", "SHA256SUMS", cwd=runner / "gvisor-runtime")
         assert result.returncode == 0, result.stderr
-        assert len(result.stdout.splitlines()) == 4
+        assert len(result.stdout.splitlines()) == 5
 
 
 @pytest.mark.parametrize("defect", [None, "checksum", "missing", "version", "architecture"])
@@ -762,9 +804,9 @@ def package_inputs(tmp_path, request, monkeypatch):
     shutil.copy2(shutil.which("tmux"), runtime / "tmux")
     runsc = tmp_path / "gvisor"
     (runsc / "gvisor-bin").mkdir(parents=True)
-    executable(runsc / "runsc", "runsc version release-20261005.0-safeyolo.2")
+    executable(runsc / "runsc", "runsc version release-20261109.0-safeyolo.1")
     for name in ("gvisor-bin/checkpointgofer", "gvisor-bin/gvisor-sentry-prewarmer",
-                 "gvisor-bin/gvisor_sentry", "gvisor-bin/runsc-fd-parking", "gvisor-bin/runsc-metric-server"):
+                 "gvisor-bin/gvisor_sentry", "gvisor-bin/runsc-fd-parking", "gvisor-bin/gvisor-proc-umounter", "gvisor-bin/runsc-metric-server"):
         shutil.copy2(runsc / "runsc", runsc / name)
     monkeypatch.setenv("PACKAGE_RUNSC_FIXTURE", str(runsc))
     (runtime / "licenses").mkdir()
@@ -1154,7 +1196,7 @@ def test_native_bundle_metadata_records_guest_discovery_without_pinning_an_archi
     assert set(fields) == {"source_commit", "profile", "platform", "minimum_runtime",
                            "guest_compatibility", "guest_repository", "guest_discovery_tag",
                            "runsc_version", "runsc_source", "runsc_origin"}
-    assert fields["runsc_version"] == "release-20261005.0-safeyolo.2"
+    assert fields["runsc_version"] == "release-20261109.0-safeyolo.1"
     assert fields["runsc_origin"] == "bundled"
     assert fields["guest_compatibility"] == "v1"
     assert fields["guest_repository"] == "ghcr.io/craigbalding/safeyolo-guest"
@@ -1642,7 +1684,7 @@ def test_installer_grants_final_runtime_access_before_publishing_config(package_
         "assert not (root / 'config.toml').exists()\n"
         "assert all((runtime.parent / name).is_file() for name in "
         "('runsc', 'gvisor-bin/gvisor-sentry-prewarmer', 'gvisor-bin/gvisor_sentry', "
-        "'gvisor-bin/runsc-fd-parking'))\n"
+        "'gvisor-bin/runsc-fd-parking', 'gvisor-bin/gvisor-proc-umounter'))\n"
         f"pathlib.Path({str(marker)!r}).write_text(str(runtime))\n"
         f"raise SystemExit({grant_status})\n",
     )

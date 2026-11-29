@@ -470,8 +470,10 @@ inputs, versions and source definition. The shared evaluator applies its
 freshness/type/binding validation on every reuse. The service capability and
 operation must still be authorized. `max_cached` bounds retained entries;
 zero disables reuse. A new policy has a new execution cache. There is no
-always-on checker, separate scheduler or persistent result store. Service
-checks need no fresh sandbox for each URL.
+always-on policy checker or separate policy-check scheduler. Service checks
+need no fresh sandbox for each URL. Independently configured
+[scheduled jobs](scheduled-jobs.md) retain and deliver their own run results;
+those results do not populate policy-check evidence.
 
 ### GitHub provenance example
 

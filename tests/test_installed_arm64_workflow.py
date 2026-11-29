@@ -143,7 +143,7 @@ def test_manual_route_separates_acquisition_and_pins_read_only_qualification():
 def runsc_inputs(tmp_path):
     scripts = tmp_path / "scripts"
     scripts.mkdir()
-    for source in ("build_runsc.sh", "native_package.sh", "gvisor/nofollow.patch", "gvisor/portforward.patch",
+    for source in ("build_runsc.sh", "native_package.sh", "gvisor/portforward.patch",
                    "gvisor/host-uds-paths.patch",
                    "probe_runsc_nofollow.py", "qualify_runsc_nofollow.sh"):
         target = scripts / source
@@ -167,8 +167,8 @@ def runsc_inputs(tmp_path):
 
 
 @pytest.mark.parametrize("architecture,machine,bazel_architecture,bazel_sha256", [
-    ("arm64", "aarch64", "arm64", "52bb74f0880ee87b17e3a1aa41257d0dba9e9cb92df4e83f8f6c656a46df152d"),
-    ("amd64", "x86_64", "x86_64", "17247e8a84245f59d3bc633d0cfe0a840992a7760a11af1a30012d03da31604c"),
+    ("arm64", "aarch64", "arm64", "10ba9cb76d4ee748d274dcc2981992bb12b74a203dc41a9c2eceeb8f29359366"),
+    ("amd64", "x86_64", "x86_64", "7f775b54bbec487efaf0f49ccda1d2ed02cd34f582edfdd6aeeec76e39ef585c"),
     ("arm64", "x86_64", None, None), ("amd64", "aarch64", None, None),
     ("unknown", "x86_64", None, None),
 ])
@@ -198,7 +198,7 @@ def test_runsc_selection_binds_native_runner_and_compiler(
 
 @pytest.mark.parametrize("architecture", ["arm64", "amd64"])
 @pytest.mark.parametrize("damage", [
-    None, "build_runsc.sh", "native_package.sh", "nofollow.patch", "portforward.patch", "host-uds-paths.patch",
+    None, "build_runsc.sh", "native_package.sh", "portforward.patch", "host-uds-paths.patch",
     "probe_runsc_nofollow.py", "qualify_runsc_nofollow.sh", "architecture", "checksum",
 ])
 def test_runsc_reuse_requires_architecture_complete_inputs_and_output_hashes(tmp_path, runsc_inputs, architecture, damage):
@@ -211,7 +211,7 @@ def test_runsc_reuse_requires_architecture_complete_inputs_and_output_hashes(tmp
     shutil.copytree(work / "reports", artifact / "reports")
     runtime = artifact / "runtime"
     (runtime / "gvisor-bin").mkdir(parents=True)
-    names = ["runsc", "gvisor-bin/gvisor_sentry", "gvisor-bin/gvisor-sentry-prewarmer", "gvisor-bin/runsc-fd-parking"]
+    names = ["runsc", "gvisor-bin/gvisor_sentry", "gvisor-bin/gvisor-sentry-prewarmer", "gvisor-bin/runsc-fd-parking", "gvisor-bin/gvisor-proc-umounter"]
     for name in names:
         (runtime / name).write_text(f"controlled {architecture} runtime {name}\n")
     (artifact / "reports/SHA256SUMS").write_text("".join(
@@ -312,16 +312,16 @@ def test_runsc_acquisition_failure_retains_download_diagnostic_and_acquired_inpu
     work = Path(env["RUNSC_WORK"])
     source = work / "source"
     source.mkdir()
-    for name, content in {".bazelversion": "8.3.1\n", "go.mod": "go 1.26.3\n",
+    for name, content in {".bazelversion": "9.3.1\n", "go.mod": "go 1.27.3\n",
                           ".bazelrc": "controlled config\n", "MODULE.bazel": "controlled module\n", "go.sum": "controlled sum\n"}.items():
         (source / name).write_text(content)
-    (tmp_path / "tools/git").write_text('#!/bin/sh\n[ "$3" != rev-parse ] || echo 97e8e896904cb364319cd9758241d3f0bd27a6f4\nexit 0\n')
+    (tmp_path / "tools/git").write_text('#!/bin/sh\n[ "$3" != rev-parse ] || echo a0e6be6fb5e03d8ebea13592f36a097c7e9a41b9\nexit 0\n')
     curl = tmp_path / "tools/curl"
     curl.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > download-args\nprintf partial > "$RUNSC_WORK/tools/bazel"\necho "controlled acquisition failure" >&2\nexit 22\n')
     curl.chmod(0o755)
     result = execute("Acquire the pinned upstream source and compiler", tmp_path, env, RUNSC_JOB)
     assert result.returncode == 22, result.stdout + result.stderr
-    assert "bazel-8.3.1-linux-x86_64" in (tmp_path / "download-args").read_text()
+    assert "bazel-9.3.1-linux-x86_64" in (tmp_path / "download-args").read_text()
     assert "controlled acquisition failure" in (work / "reports/inputs.log").read_text()
     for name in (".bazelversion", ".bazelrc", "MODULE.bazel", "go.mod", "go.sum"):
         assert (work / "reports" / name).read_bytes() == (source / name).read_bytes()
@@ -919,38 +919,54 @@ else:
 
 
 @pytest.mark.parametrize("failure,exit_code", [(None, 0), *[
-    (suite, code) for suite in ("identity", "guest", "guest-root", "lifecycle") for code in (1, 2)
+    (suite, code) for suite in ("identity", "guest-agent", "guest-root", "host-lifecycle") for code in (1, 2)
 ]])
 def test_maintained_isolation_caller_requests_individual_guest_root_and_home_outcomes(tmp_path, failure, exit_code):
     runner = (ROOT / "tests/blackbox/run-tests.sh").read_text()
+    helper_start = runner.index("run_pytest_phase() {")
+    helper = runner[helper_start:runner.index("\n}\n", helper_start) + 3]
     phase = runner[runner.index("# --- Phase 2: Run tests ---"):]
     (tmp_path / "host").mkdir()
     capture = tmp_path / "pytest-calls.jsonl"
     record = (
         "import json,os,sys; from pathlib import Path; args=sys.argv[2:]; "
         "Path(sys.argv[1]).open('a').write(json.dumps(args)+'\\n'); "
-        "suite=('guest-root' if '--user' in args else 'guest') if args[0].endswith('guest_exec.py') "
-        "else 'identity' if 'identity/' in args else 'lifecycle'; "
+        "suite=args[args.index('--phase')+1]; "
         "sys.exit(int(os.environ['SUITE_EXIT']) if suite==os.environ['FAIL_SUITE'] else 0)"
     )
     command = " ".join(map(shlex.quote, [sys.executable, "-c", record, str(capture)]))
     probe = tmp_path / "isolation-caller.sh"
     probe.write_text(
         "set -euo pipefail\nRUN_PROXY=false\nRUN_ISOLATION=true\nLISTENER_RESTART=false\nVERBOSE=\n"
-        "PYTEST_FORWARD_ARGS=()\nPYTEST_FORWARD_SHELL=\nINSTALLED_CLI=installed-cli\nAGENT_NAME=bbtest\n"
+        "PYTEST_FORWARD_ARGS=('--maxfail=1' '-k' 'name with spaces')\n"
+        "INSTALLED_CLI=installed-cli\nAGENT_NAME=bbtest\nEXPECTED_PLATFORM=linux\n"
+        "SAFEYOLO_BLACKBOX_RUN_ID=caller-fixture\n"
         + f"SCRIPT_DIR={shlex.quote(str(tmp_path))}\n"
+        + f"CONFIG_SHARE={shlex.quote(str(tmp_path / 'config-share'))}\n"
+        + f"SAFEYOLO_CONFIG_DIR={shlex.quote(str(tmp_path / 'instance'))}\n"
+        + f"ARTIFACTS_DIR={shlex.quote(str(tmp_path / 'artifacts'))}\n"
         + f'python3() {{ {command} "$@"; }}\n'
-        + f'pytest() {{ {command} pytest "$@"; }}\n'
+        + helper
         + phase
     )
     result = subprocess.run(["bash", str(probe)], capture_output=True, text=True, timeout=10,
                             env={**os.environ, "FAIL_SUITE": failure or "", "SUITE_EXIT": str(exit_code)})
     assert result.returncode == exit_code, result.stdout + result.stderr
     calls = [json.loads(line) for line in capture.read_text().splitlines()]
-    guest = [call for call in calls if call[0].endswith("guest_exec.py")]
-    assert len(guest) == 2 and "--user" in guest[1]
-    for call in guest:
-        args = shlex.split(call[-1])
-        assert "-v" in args and "-rs" in args
-    home = next(call for call in calls if "lifecycle/" in call)
+    phases = [call[call.index("--phase") + 1] for call in calls]
+    assert phases == ["identity", "guest-agent", "guest-root", "host-lifecycle"]
+    for call in calls:
+        assert call[call.index("--lane") + 1] == "linux"
+        pytest_start = max(index for index, arg in enumerate(call) if arg == "--") + 1
+        assert call[pytest_start:pytest_start + 3] == ["--maxfail=1", "-k", "name with spaces"]
+    for call, guest_phase in zip(calls[1:3], ("guest-agent", "guest-root"), strict=True):
+        assert call[0] == str(tmp_path / "harness/containment.py")
+        assert call[call.index("--share") + 1] == str(tmp_path / "config-share")
+        guest = call[call.index("--") + 1:]
+        assert guest[:2] == ["python3", str(tmp_path / "guest_exec.py")]
+        assert guest[guest.index("--pytest-phase") + 1] == guest_phase
+        assert guest[guest.index("--output") + 1] == str(tmp_path / f"artifacts/pytest-{guest_phase}.json")
+        assert "-v" in guest and "-rs" in guest
+    assert all(call[0] == str(tmp_path / "execution_receipt.py") for call in (calls[0], calls[3]))
+    home = calls[3]
     assert "-v" in home and "-rs" in home

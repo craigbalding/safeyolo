@@ -363,7 +363,8 @@ async fn connect_control(run: &Run) -> Result<std::os::unix::net::UnixStream, Er
             Err(error) => return Err(error.into()),
         }
     }
-    let (directory, before) = selected.ok_or("runsc filesystem control socket is missing; use a runtime with Fs.Mount support (proved release-20261005.0)")?;
+    let (directory, before) = selected
+        .ok_or("runsc filesystem control socket is missing; use a runtime with Fs.Mount support")?;
     let path = format!("/proc/self/fd/{}/{}", directory.as_raw_fd(), filename);
     let bytes = path.as_bytes();
     let mut address: libc::sockaddr_un = unsafe { std::mem::zeroed() };
@@ -750,7 +751,7 @@ pub(crate) async fn attach(
         let response = rpc(&run, json!({"method":"Fs.Mount","arg":{"container_id":run.id,"source":format!("safeyolo-share-{id}"),"target":guest.path,"fs_type":"gofer","flags":6 | u64::from(read_only),"data":"cache=remote_revalidating,directfs"}}), Some(connection.as_raw_fd())).await?;
         if response["success"] != true {
             share["state"] = "refused".into();
-            return Err(format!("extra mount {target} failed: {}; requires Fs.Mount support (proved release-20261005.0)", response["err"]).into());
+            return Err(format!("extra mount {target} failed: {}; requires Fs.Mount support", response["err"]).into());
         }
         share["state"] = "mounted".into();
         Ok::<_, Error>(())

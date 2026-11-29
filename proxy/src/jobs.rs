@@ -8,6 +8,7 @@ mod macos;
 mod mediated;
 pub(crate) mod network;
 mod proxy_stream;
+pub(crate) mod scheduled;
 
 use crate::{Error, host_platform, host_runs};
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -34,6 +35,9 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 
 pub const HELP: &str = r#"safeyolo [--instance-dir PATH] job run SPEC.json [--input DIRECTORY] [--console-file PATH] [--json]
 safeyolo [--instance-dir PATH] job validate SPEC.json [--json]
+safeyolo [--instance-dir PATH] job schedule NAME configure FILE.json [--json]
+safeyolo [--instance-dir PATH] job schedule NAME status|pause|resume [--json]
+Schedules run adopted job specs through native NATS while the proxy is running, without starting an agent. Configure saves jobs.NAME in policy.toml; relative spec paths resolve beside that policy. Status shows saved configuration, broker adoption/next occurrence, last run and result deliveries. Pause disables future runs; an active job finishes with its captured limits. See docs/scheduled-jobs.md.
 Run a trusted host-supplied job definition. Only the host caller selects DIRECTORY.
 Inputs are copied without following symlinks. No job receives an Agent API, Coord, harness or host-script authority.
 Spec fields: gate_id, argv, timeout_seconds, max_input_bytes, max_input_entries, retain_bytes.
@@ -432,7 +436,10 @@ fn raw_status(log: &Path, observed: ExitStatus) -> Result<Outcome, Error> {
         let line: Value = serde_json::from_str(line)?;
         if line["level"] == "info"
             && let Some(message) = line.get("msg").and_then(Value::as_str)
-            && let Some(raw) = message.strip_prefix("cli.go:317] Exiting with status: ")
+            && let Some((location, raw)) = message.split_once("] Exiting with status: ")
+            && location.strip_prefix("cli.go:").is_some_and(|line| {
+                !line.is_empty() && line.bytes().all(|byte| byte.is_ascii_digit())
+            })
         {
             if status.is_some() {
                 return Err("runsc returned duplicate job wait status".into());
@@ -794,6 +801,9 @@ pub async fn command(config: &Path, args: &[String]) -> Result<i32, Error> {
         println!("{HELP}");
         return Ok(0);
     }
+    if args.first().is_some_and(|arg| arg == "schedule") {
+        return scheduled::command(config, &args[1..]).await;
+    }
     if let [validate, path] = args
         && validate == "validate"
     {
@@ -1027,31 +1037,35 @@ mod tests {
                 },
             ),
         ] {
-            fs::write(
-                &log,
-                format!(
-                    "{}\n",
-                    json!({"level":"info","msg":format!("cli.go:317] Exiting with status: {raw}")})
-                ),
-            )
-            .unwrap();
-            assert_eq!(
-                raw_status(&log, ExitStatus::from_raw(139 << 8)).unwrap(),
-                expected
-            );
+            for line in [323, 1024] {
+                fs::write(
+                    &log,
+                    format!(
+                        "{}\n",
+                        json!({"level":"info","msg":format!("cli.go:{line}] Exiting with status: {raw}")})
+                    ),
+                )
+                .unwrap();
+                assert_eq!(
+                    raw_status(&log, ExitStatus::from_raw(139 << 8)).unwrap(),
+                    expected
+                );
+            }
         }
         for data in [
             "",
             "not json",
-            "{\"level\":\"info\",\"msg\":\"cli.go:317] Exiting with status: nope\"}",
-            "{\"level\":\"info\",\"msg\":\"cli.go:317] Exiting with status: 0\"}\n{\"level\":\"info\",\"msg\":\"cli.go:317] Exiting with status: 0\"}",
+            "{\"level\":\"info\",\"msg\":\"cli.go:323] Exiting with status: nope\"}",
+            "{\"level\":\"info\",\"msg\":\"cli.go:323] Exiting with status: 0\"}\n{\"level\":\"info\",\"msg\":\"cli.go:1024] Exiting with status: 0\"}",
+            "{\"level\":\"info\",\"msg\":\"cli.go:invalid] Exiting with status: 0\"}",
+            "{\"level\":\"info\",\"msg\":\"exec.go:323] Exiting with status: 0\"}",
         ] {
             fs::write(&log, data).unwrap();
             assert!(raw_status(&log, ExitStatus::from_raw(0)).is_err(), "{data}");
         }
         fs::write(
             &log,
-            json!({"level":"info","msg":"cli.go:317] Exiting with status: 256"}).to_string(),
+            json!({"level":"info","msg":"cli.go:323] Exiting with status: 256"}).to_string(),
         )
         .unwrap();
         assert!(raw_status(&log, ExitStatus::from_raw(0)).is_err());

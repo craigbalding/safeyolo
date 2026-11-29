@@ -52,8 +52,9 @@ pub(crate) fn chat_message(message: &Value) -> String {
     let who = if message["sender_kind"] == "operator" {
         "operator"
     } else {
-        message["sender_agent_name"]
+        message["sender_job_name"]
             .as_str()
+            .or_else(|| message["sender_agent_name"].as_str())
             .or_else(|| message["sender_agent_id"].as_str())
             .unwrap_or("?")
     };

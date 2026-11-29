@@ -2146,6 +2146,7 @@ pub struct Proxy {
     feed_refresh: policy_feeds::Refresh,
     signal_follow: signals::Follow,
     lifecycle_follow: host_lifecycle::scheduled::Follow,
+    job_schedule_follow: jobs::scheduled::Follow,
 }
 
 impl Proxy {
@@ -2211,6 +2212,7 @@ impl Proxy {
             feed_refresh: policy_feeds::Refresh::default(),
             signal_follow: signals::Follow::default(),
             lifecycle_follow: host_lifecycle::scheduled::Follow::default(),
+            job_schedule_follow: jobs::scheduled::Follow::default(),
             policy_check_at: config
                 .policy_file
                 .as_ref()
@@ -2549,6 +2551,12 @@ impl Proxy {
             && let Err(error) = self.lifecycle_follow.poll(self.runtime.clone()).await
         {
             eprintln!("Worker lifecycle: {error}");
+        }
+        if lifecycle_configured
+            && result.is_ok()
+            && let Err(error) = self.job_schedule_follow.poll(self.runtime.clone()).await
+        {
+            eprintln!("Job schedules: {error}");
         }
         result.map(|changed| changed || catalogue_activated)
     }

@@ -1,5 +1,7 @@
 # Configure a worker's operating lifecycle
 
+For a fixed adopted job that needs no agent, use [job schedules](scheduled-jobs.md).
+
 The host lifecycle owner starts and stops the existing worker. The running
 proxy consumes schedules from its managed NATS JetStream. The guest supervisor
 continues to own harness turns, its checkpoint and native Coord Work. No

@@ -1,5 +1,5 @@
 //! Configured activation and host-observed dormancy share the ordinary lifecycle owner.
-mod broker;
+pub(crate) mod broker;
 mod completion;
 #[cfg(test)]
 mod tests;
@@ -118,6 +118,12 @@ pub(crate) fn configuration(value: &Value) -> Result<Configuration, Error> {
         time::OffsetDateTime::from_unix_timestamp_nanos(i128::from(deadline) * 1_000_000)?;
     }
     Ok(config)
+}
+
+/// Calendar syntax and timezone names are validated by native NATS on adoption.
+pub(crate) fn validate_schedule(schedule: &str, timezone: Option<&str>) -> Result<(), Error> {
+    configuration(&json!({"mode":"scheduled","schedule":schedule,"timezone":timezone}))?;
+    Ok(())
 }
 
 fn now() -> i64 {
