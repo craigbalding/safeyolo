@@ -124,11 +124,14 @@ fn package_guest_uses_the_existing_strict_fields() {
         guest_oci::REPOSITORY
     );
     fs::write(&path, &original).unwrap();
-    assert!(PackageGuest::read(&path, false).is_ok());
+    assert!(PackageGuest::read(&path, PackageUse::NewTarget).is_ok());
     for libc in ["glibc", "musl"] {
         fs::write(&path, format!("{original}libc={libc}\n")).unwrap();
         let expected = libc != "musl" || os == "linux";
-        assert_eq!(PackageGuest::read(&path, false).is_ok(), expected);
+        assert_eq!(
+            PackageGuest::read(&path, PackageUse::NewTarget).is_ok(),
+            expected
+        );
     }
     for bad in [
         original.replace("compat-v1", "compat-v2"),
@@ -141,8 +144,12 @@ fn package_guest_uses_the_existing_strict_fields() {
         format!("{original}libc=musl\nlibc=glibc\n"),
     ] {
         fs::write(&path, bad).unwrap();
-        for installed in [false, true] {
-            assert!(PackageGuest::read(&path, installed).is_err());
+        for usage in [
+            PackageUse::NewTarget,
+            PackageUse::Installed,
+            PackageUse::CurrentHost,
+        ] {
+            assert!(PackageGuest::read(&path, usage).is_err());
         }
     }
 }
@@ -163,15 +170,25 @@ fn package_guest_allows_only_known_installed_runsc_pins() {
     let patched_version = "release-20261109.0-safeyolo.1";
     let patched_source =
         "https://github.com/google/gvisor/commit/a0e6be6fb5e03d8ebea13592f36a097c7e9a41b9";
-    for (version, source, target_allowed) in [
-        (previous_version, previous_source, false),
-        (patched_version, patched_source, true),
+    let current_only_version = "release-20261005.0-safeyolo.1";
+    for (version, source, target_allowed, installed_allowed) in [
+        (current_only_version, previous_source, false, false),
+        (previous_version, previous_source, false, true),
+        (patched_version, patched_source, true, true),
     ] {
         let metadata =
             format!("{base}runsc_version={version}\nrunsc_source={source}\nrunsc_origin=bundled\n");
         fs::write(&path, &metadata).unwrap();
-        assert_eq!(PackageGuest::read(&path, false).is_ok(), target_allowed);
-        assert!(PackageGuest::read(&path, true).is_ok());
+        assert_eq!(
+            PackageGuest::read(&path, PackageUse::NewTarget).is_ok(),
+            target_allowed
+        );
+        assert_eq!(
+            PackageGuest::read(&path, PackageUse::Installed).is_ok(),
+            installed_allowed
+        );
+        let current = PackageGuest::read(&path, PackageUse::CurrentHost).unwrap();
+        assert_eq!(current.current_only_runtime, !installed_allowed);
         for bad in [
             metadata.replace(source, "https://example.test/runsc"),
             metadata.replace("runsc_origin=bundled", "runsc_origin=system"),
@@ -181,12 +198,17 @@ fn package_guest_allows_only_known_installed_runsc_pins() {
             metadata.replace(version, "release-unknown"),
         ] {
             fs::write(&path, bad).unwrap();
-            for installed in [false, true] {
-                assert!(PackageGuest::read(&path, installed).is_err());
+            for usage in [
+                PackageUse::NewTarget,
+                PackageUse::Installed,
+                PackageUse::CurrentHost,
+            ] {
+                assert!(PackageGuest::read(&path, usage).is_err());
             }
         }
     }
     for (version, source) in [
+        (current_only_version, patched_source),
         (previous_version, patched_source),
         (patched_version, previous_source),
     ] {
@@ -195,7 +217,13 @@ fn package_guest_allows_only_known_installed_runsc_pins() {
             format!("{base}runsc_version={version}\nrunsc_source={source}\nrunsc_origin=bundled\n"),
         )
         .unwrap();
-        assert!(PackageGuest::read(&path, true).is_err());
+        for usage in [
+            PackageUse::NewTarget,
+            PackageUse::Installed,
+            PackageUse::CurrentHost,
+        ] {
+            assert!(PackageGuest::read(&path, usage).is_err());
+        }
     }
 }
 
@@ -373,6 +401,7 @@ mod linux {
                 discovery_tag: "compat-v1".into(),
                 repository: format!("{}/guest", self.address),
                 platform: consumer_platform().unwrap(),
+                current_only_runtime: false,
             }
         }
 

@@ -62,10 +62,11 @@ native_executable() {
 runsc_files() {
   printf '%s\n' runsc gvisor-bin/gvisor-sentry-prewarmer \
     gvisor-bin/gvisor_sentry gvisor-bin/runsc-fd-parking
-  # The preceding installed release predates this required sidecar.
-  if [[ ${1:-} != release-20261005.0-safeyolo.2 ]]; then
-    printf '%s\n' gvisor-bin/gvisor-proc-umounter
-  fi
+  # Both October pins predate this required sidecar.
+  case ${1:-} in
+    release-20261005.0-safeyolo.1|release-20261005.0-safeyolo.2) ;;
+    *) printf '%s\n' gvisor-bin/gvisor-proc-umounter;;
+  esac
 }
 
 verify_runsc_payload() {
@@ -118,7 +119,7 @@ verify_native_package() {
   local package=$1 key value source= profile= platform= minimum= identity binary libc=glibc runtime
   local compatibility= repository= discovery= seen=$'\n' runsc_version= runsc_source= runsc_origin=
   local legacy_installed=false file line checksums checksum_errors=
-  if [[ ${2:-} == --installed ]]; then
+  if [[ ${2:-} == --installed || ${2:-} == --current-host ]]; then
     # The original installer copied runtime files but omitted all three
     # packaging scripts. Only an installed layout may have those omissions.
     legacy_installed=true
@@ -150,7 +151,10 @@ verify_native_package() {
     [[ $platform == linux-* && $runsc_origin == bundled && ( \
        ( $runsc_version == release-20261109.0-safeyolo.1 && \
          $runsc_source == https://github.com/google/gvisor/commit/a0e6be6fb5e03d8ebea13592f36a097c7e9a41b9 ) || \
-       ( ${2:-} == --installed && $runsc_version == release-20261005.0-safeyolo.2 && \
+       ( ( ${2:-} == --installed || ${2:-} == --current-host ) && \
+         $runsc_version == release-20261005.0-safeyolo.2 && \
+         $runsc_source == https://github.com/google/gvisor/commit/97e8e896904cb364319cd9758241d3f0bd27a6f4 ) || \
+       ( ${2:-} == --current-host && $runsc_version == release-20261005.0-safeyolo.1 && \
          $runsc_source == https://github.com/google/gvisor/commit/97e8e896904cb364319cd9758241d3f0bd27a6f4 ) ) ]] || {
       package_error 'invalid gVisor package metadata'; return 1;
     }

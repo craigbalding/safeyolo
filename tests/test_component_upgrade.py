@@ -80,16 +80,16 @@ def host_pair(package_inputs, tmp_path, monkeypatch):
     return first, second
 
 
-def previous_runsc(bundle):
+def previous_runsc(bundle, version="release-20261005.0-safeyolo.2"):
     """Use the exact preceding bundled pin with controlled executable identities."""
     metadata = bundle / "package-info"
     metadata.write_text(metadata.read_text().replace(
-        "release-20261109.0-safeyolo.1", "release-20261005.0-safeyolo.2",
+        "release-20261109.0-safeyolo.1", version,
     ).replace(
         "https://github.com/google/gvisor/commit/a0e6be6fb5e03d8ebea13592f36a097c7e9a41b9",
         "https://github.com/google/gvisor/commit/97e8e896904cb364319cd9758241d3f0bd27a6f4",
     ))
-    executable(bundle / "libexec/runsc", "runsc version release-20261005.0-safeyolo.2")
+    executable(bundle / "libexec/runsc", f"runsc version {version}")
     for name in ("gvisor_sentry", "gvisor-sentry-prewarmer", "runsc-fd-parking"):
         shutil.copy2(bundle / "libexec/runsc", bundle / "libexec/gvisor-bin" / name)
     (bundle / "libexec/gvisor-bin/gvisor-proc-umounter").unlink()
@@ -97,7 +97,7 @@ def previous_runsc(bundle):
 
 
 @pytest.fixture
-def previous_installation(native_cli, host_pair, registry, guest_store, tmp_path):
+def previous_installation(native_cli, host_pair, registry, guest_store, tmp_path, request):
     first, second = host_pair
     contents, _requests, _faults, environment = registry
     contents.update(release(compressed_archive()))
@@ -105,7 +105,7 @@ def previous_installation(native_cli, host_pair, registry, guest_store, tmp_path
     installation(native_cli, root, first, guest_store, environment)
     # Acquisition sets up current-format guest inputs before we retain the
     # preceding installed package. A fresh target cannot use the preceding pin.
-    previous_runsc(first)
+    previous_runsc(first, getattr(request, "param", "release-20261005.0-safeyolo.2"))
     for name in ("package-info", "SHA256SUMS", "libexec/runsc",
                  "libexec/gvisor-bin/gvisor_sentry", "libexec/gvisor-bin/gvisor-sentry-prewarmer",
                  "libexec/gvisor-bin/runsc-fd-parking"):
@@ -147,9 +147,67 @@ def test_previous_installed_pair_status_upgrade_and_rollback(
     assert_preserved(root, saved)
 
 
+@pytest.mark.parametrize("previous_installation", ["release-20261005.0-safeyolo.1"], indirect=True)
+@pytest.mark.parametrize("omitted_installers", [False, True])
+def test_current_only_host_forward_selection_retains_files_without_rollback(
+        native_cli, previous_installation, registry, omitted_installers):
+    root, target = previous_installation
+    _contents, requests, _faults, environment = registry
+    if omitted_installers:
+        for name in ("install.sh", "install_native.sh", "native_package.sh"):
+            (root / name).unlink()
+    original = upgrade(native_cli, root, environment, "status")
+    assert original["current"]["host"]["runsc_version"] == "release-20261005.0-safeyolo.1"
+    saved = state_files(root)
+    receipt = (root / "SHA256SUMS").read_bytes()
+    runtime = (root / "libexec/runsc").read_bytes()
+    tree = (root / "share/rootfs-tree").resolve()
+    before_requests = len(requests)
+    preview = upgrade(native_cli, root, environment, "--bundle", target, "--preview")
+    assert preview["outcome"] == "preview_only"
+    assert "Component rollback to that runtime is unavailable" in preview["effect"]["rollback"]
+    assert upgrade(native_cli, root, environment, "status") == original
+    human = subprocess.run(
+        [str(native_cli), "--instance-dir", str(root), "upgrade", "--bundle", str(target), "--preview"],
+        env=environment, capture_output=True, text=True, timeout=30,
+    )
+    assert human.returncode == 0, human.stderr
+    assert "Component rollback to that runtime is unavailable" in human.stdout
+    assert str(root) in human.stdout
+    selected = upgrade(native_cli, root, environment, "--bundle", target)
+    assert selected["current"]["host"]["runsc_version"] == "release-20261109.0-safeyolo.1"
+    assert selected["current"]["guest"] == original["current"]["guest"]
+    assert selected["previous"] is None
+    assert not (root / "current/previous").is_symlink()
+    old = root / "versions/initial/host"
+    assert (old / "SHA256SUMS").read_bytes() == receipt
+    assert (old / "libexec/runsc").read_bytes() == runtime
+    assert not (old / "libexec/gvisor-bin/gvisor-proc-umounter").exists()
+    assert (root / "share/rootfs-tree").resolve() == tree
+    assert_preserved(root, saved)
+    published = Path(os.environ.get("SAFEYOLO_PUBLISHED_TARGET_CLI", native_cli))
+    assert upgrade(published, root, environment, "status") == selected
+    current = os.readlink(root / "current")
+    assert upgrade(native_cli, root, environment, "--bundle", target) == selected
+    assert os.readlink(root / "current") == current
+    assert len(requests) == before_requests
+    # An injected old pair cannot turn current-host verification into rollback
+    # admission. The rollback path validates its metadata before selecting it.
+    (root / "current/previous").symlink_to(old.parent)
+    refused = command(native_cli, root, environment, "upgrade", "rollback")
+    assert refused.returncode != 0
+    assert "invalid gVisor package metadata" in refused.stderr
+    assert os.readlink(root / "current") == current
+    assert_preserved(root, saved)
+
+
+@pytest.mark.parametrize("previous_installation", [
+    "release-20261005.0-safeyolo.1", "release-20261005.0-safeyolo.2",
+], indirect=True)
 @pytest.mark.parametrize("fault", [
-    "current-checksum", "current-runtime", "current-source", "target-checksum",
-    "target-previous", "target-runtime", "target-source", "target-origin", "target-profile",
+    "current-checksum", "current-runtime", "current-source", "current-host-source",
+    "current-profile", "current-unlisted", "current-missing", "target-checksum",
+    "target-previous", "target-current-only", "target-runtime", "target-source", "target-origin", "target-profile",
 ])
 def test_runsc_pin_refusals_preserve_current_and_state(
         native_cli, previous_installation, registry, fault):
@@ -164,6 +222,12 @@ def test_runsc_pin_refusals_preserve_current_and_state(
             stream.write(b"tampered")
     elif fault == "target-previous":
         previous_runsc(target)
+    elif fault == "target-current-only":
+        previous_runsc(target, "release-20261005.0-safeyolo.1")
+    elif fault == "current-unlisted":
+        (package / "assets/unlisted").write_bytes(b"not covered by the original manifest")
+    elif fault == "current-missing":
+        (package / "libexec/gvisor-bin/gvisor_sentry").unlink()
     elif fault.endswith("runtime"):
         version = "release-20261109.0-safeyolo.1" if fault.startswith("current-") else "release-20261005.0-safeyolo.2"
         executable(package / "libexec/runsc", f"runsc version {version}")
@@ -171,7 +235,10 @@ def test_runsc_pin_refusals_preserve_current_and_state(
     else:
         metadata = package / "package-info"
         text = metadata.read_text()
-        if fault.endswith("source"):
+        if fault == "current-host-source":
+            fields = dict(line.split("=", 1) for line in text.splitlines())
+            text = text.replace("source_commit=" + fields["source_commit"], "source_commit=" + "c" * 40)
+        elif fault.endswith("source"):
             text = text.replace("https://github.com/google/gvisor/", "https://example.test/")
         elif fault.endswith("origin"):
             text = text.replace("runsc_origin=bundled", "runsc_origin=system")
@@ -181,14 +248,17 @@ def test_runsc_pin_refusals_preserve_current_and_state(
         checksums(package)
     # Save after deliberate metadata damage; validation must make no changes.
     saved["package-info"] = (root / "package-info").read_bytes()
-    original = upgrade(native_cli, root, environment, "status") if fault != "current-source" else None
-    refused = command(native_cli, root, environment, "upgrade", "--bundle", str(target))
+    invalid_metadata = fault in ("current-source", "current-profile")
+    original = None if invalid_metadata else upgrade(native_cli, root, environment, "status")
+    refused = command(native_cli, root, environment, "upgrade", "--bundle", str(target), "--activate")
     assert refused.returncode != 0
-    assert "gVisor" in refused.stderr or "checksum" in refused.stderr or "source/profile" in refused.stderr
+    assert ("gVisor" in refused.stderr or "checksum" in refused.stderr
+            or "source/profile" in refused.stderr or "package source differs" in refused.stderr
+            or "No such file" in refused.stderr or "missing from SHA256SUMS" in refused.stderr)
     assert (os.readlink(root / "current") if (root / "current").is_symlink() else None) == current
     assert (root / "share/guest-selection.json").read_bytes() == selection
     assert_preserved(root, saved)
-    if fault != "current-source":
+    if not invalid_metadata:
         assert upgrade(native_cli, root, environment, "status") == original
 
 
@@ -293,24 +363,33 @@ def test_rollback_checks_retained_coord_before_selection(
             connection.close()
 
 
-@pytest.mark.parametrize("previous", [False, True])
-@pytest.mark.parametrize("installed", [False, True])
-def test_shell_verifier_distinguishes_installed_and_target_runsc_pins(host_pair, previous, installed):
+@pytest.mark.parametrize("version", [
+    "release-20261109.0-safeyolo.1", "release-20261005.0-safeyolo.2", "release-20261005.0-safeyolo.1",
+])
+@pytest.mark.parametrize("mode", ["", "--installed", "--current-host"])
+def test_shell_verifier_distinguishes_installed_and_target_runsc_pins(host_pair, version, mode):
     bundle, _target = host_pair
-    if previous:
-        previous_runsc(bundle)
+    if version != "release-20261109.0-safeyolo.1":
+        previous_runsc(bundle, version)
     result = packages.run(
         "bash", "-c", 'source "$1"; verify_native_package "$2" "${3:-}"',
         "verify", str(packages.REPO / "scripts/native_package.sh"), str(bundle),
-        "--installed" if installed else "",
+        mode,
     )
-    assert (result.returncode == 0) == (installed or not previous), result.stderr
+    allowed = (version == "release-20261109.0-safeyolo.1"
+               or mode == "--current-host"
+               or (version == "release-20261005.0-safeyolo.2" and mode == "--installed"))
+    assert (result.returncode == 0) == allowed, result.stderr
 
 
+@pytest.mark.parametrize("version,mode", [
+    ("release-20261005.0-safeyolo.2", "--installed"),
+    ("release-20261005.0-safeyolo.1", "--current-host"),
+])
 @pytest.mark.parametrize("fault", ["checksum", "runtime", "source", "origin", "missing", "unlisted"])
-def test_shell_installed_previous_runtime_keeps_integrity_checks(host_pair, fault):
+def test_shell_installed_previous_runtime_keeps_integrity_checks(host_pair, fault, version, mode):
     bundle, _target = host_pair
-    previous_runsc(bundle)
+    previous_runsc(bundle, version)
     if fault == "checksum":
         with (bundle / "libexec/gvisor-bin/gvisor_sentry").open("ab") as stream:
             stream.write(b"tampered")
@@ -330,8 +409,8 @@ def test_shell_installed_previous_runtime_keeps_integrity_checks(host_pair, faul
         sums.write_text("".join(line for line in sums.read_text().splitlines(keepends=True)
                                 if not line.endswith(" ./libexec/gvisor-bin/gvisor_sentry\n")))
     result = packages.run(
-        "bash", "-c", 'source "$1"; verify_native_package "$2" --installed',
-        "verify", str(packages.REPO / "scripts/native_package.sh"), str(bundle),
+        "bash", "-c", 'source "$1"; verify_native_package "$2" "$3"',
+        "verify", str(packages.REPO / "scripts/native_package.sh"), str(bundle), mode,
     )
     assert result.returncode != 0
     assert "gVisor" in result.stderr or "checksum" in result.stderr
