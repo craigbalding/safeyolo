@@ -260,7 +260,7 @@ nodes:
         - path: guest/build-rootfs.sh
           sha256: ebb58e7846c94e308e5d1c8ba64380c5a5e52e6e5218d4609000698a8afb1612
         - path: proxy/src/jobs.rs
-          sha256: 56f5509c5fd929653b008996a20cb409616a93deabfe53cc2a5c3a028d5f2912
+          sha256: 792f529c9c35a3da04754ada18d4a7383a72e55e5927105e6ce829fdc61a65ac
         - path: proxy/src/jobs/input.rs
           sha256: d7127ef7c4535bb999e3334fce663ee476de785bf9fffd86c4a0ac7382757599
         - path: tests/blackbox/host/job_sandbox.py
@@ -357,7 +357,7 @@ nodes:
         - path: proxy/src/host_platform.rs
           sha256: 452a13a36a0e00d19d6f4668fd30d8bf1e270356813cfcae2358f30549ab8178
         - path: proxy/src/jobs.rs
-          sha256: 56f5509c5fd929653b008996a20cb409616a93deabfe53cc2a5c3a028d5f2912
+          sha256: 792f529c9c35a3da04754ada18d4a7383a72e55e5927105e6ce829fdc61a65ac
         - path: proxy/src/jobs/input.rs
           sha256: d7127ef7c4535bb999e3334fce663ee476de785bf9fffd86c4a0ac7382757599
         - path: proxy/src/jobs/macos.rs

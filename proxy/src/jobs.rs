@@ -436,7 +436,10 @@ fn raw_status(log: &Path, observed: ExitStatus) -> Result<Outcome, Error> {
         let line: Value = serde_json::from_str(line)?;
         if line["level"] == "info"
             && let Some(message) = line.get("msg").and_then(Value::as_str)
-            && let Some(raw) = message.strip_prefix("cli.go:317] Exiting with status: ")
+            && let Some((location, raw)) = message.split_once("] Exiting with status: ")
+            && location.strip_prefix("cli.go:").is_some_and(|line| {
+                !line.is_empty() && line.bytes().all(|byte| byte.is_ascii_digit())
+            })
         {
             if status.is_some() {
                 return Err("runsc returned duplicate job wait status".into());
@@ -1034,31 +1037,35 @@ mod tests {
                 },
             ),
         ] {
-            fs::write(
-                &log,
-                format!(
-                    "{}\n",
-                    json!({"level":"info","msg":format!("cli.go:317] Exiting with status: {raw}")})
-                ),
-            )
-            .unwrap();
-            assert_eq!(
-                raw_status(&log, ExitStatus::from_raw(139 << 8)).unwrap(),
-                expected
-            );
+            for line in [323, 1024] {
+                fs::write(
+                    &log,
+                    format!(
+                        "{}\n",
+                        json!({"level":"info","msg":format!("cli.go:{line}] Exiting with status: {raw}")})
+                    ),
+                )
+                .unwrap();
+                assert_eq!(
+                    raw_status(&log, ExitStatus::from_raw(139 << 8)).unwrap(),
+                    expected
+                );
+            }
         }
         for data in [
             "",
             "not json",
-            "{\"level\":\"info\",\"msg\":\"cli.go:317] Exiting with status: nope\"}",
-            "{\"level\":\"info\",\"msg\":\"cli.go:317] Exiting with status: 0\"}\n{\"level\":\"info\",\"msg\":\"cli.go:317] Exiting with status: 0\"}",
+            "{\"level\":\"info\",\"msg\":\"cli.go:323] Exiting with status: nope\"}",
+            "{\"level\":\"info\",\"msg\":\"cli.go:323] Exiting with status: 0\"}\n{\"level\":\"info\",\"msg\":\"cli.go:1024] Exiting with status: 0\"}",
+            "{\"level\":\"info\",\"msg\":\"cli.go:invalid] Exiting with status: 0\"}",
+            "{\"level\":\"info\",\"msg\":\"exec.go:323] Exiting with status: 0\"}",
         ] {
             fs::write(&log, data).unwrap();
             assert!(raw_status(&log, ExitStatus::from_raw(0)).is_err(), "{data}");
         }
         fs::write(
             &log,
-            json!({"level":"info","msg":"cli.go:317] Exiting with status: 256"}).to_string(),
+            json!({"level":"info","msg":"cli.go:323] Exiting with status: 256"}).to_string(),
         )
         .unwrap();
         assert!(raw_status(&log, ExitStatus::from_raw(0)).is_err());
