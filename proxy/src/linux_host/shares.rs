@@ -67,7 +67,7 @@ fn share_uses_worker_metadata(source: &File) -> io::Result<bool> {
     // the stat caller. Use the mapped host account's metadata over lisafs;
     // root-Sentry directfs stat would otherwise import synthetic root owners.
     // libc uses different signedness for f_type on GNU and musl targets.
-    Ok(unsafe { filesystem.assume_init() }.f_type == libc::FUSE_SUPER_MAGIC as _)
+    Ok(unsafe { filesystem.assume_init() }.f_type as u64 == libc::FUSE_SUPER_MAGIC as u64)
 }
 
 fn parse_gofer_stat(stat: &str) -> Result<(u32, u32, &str), Error> {
