@@ -457,6 +457,23 @@ def run_proof(root: Path, base: Path, native_test: Path | None = None, candidate
         assert runtime(agent)[receipt_backend]["extra_shares"] == before_duplicate
         guest("printf guest-write > /mnt/proof1042live/guest.txt")
         assert (base / "live/guest.txt").read_text() == "guest-write"
+        if sys.platform == "linux":
+            # Operator shells retain DAC capabilities. Exercise the ordinary
+            # coding identity too, so synthetic root ownership cannot hide
+            # behind a privileged shell's successful write.
+            ordinary = "setpriv --reuid=1000 --regid=1000 --keep-groups --inh-caps=-all --ambient-caps=-all /bin/sh -eu -c "
+            script = """test "$(id -u):$(id -g)" = 1000:1000
+awk '/^Cap(Prm|Eff|Amb):/ {print; n++; if ($2 != "0000000000000000") bad=1} END {if (n != 3 || bad) exit 1}' /proc/self/status
+printf '#!/bin/sh\\nprintf created\\n' > /mnt/proof1042live/ordinary
+chmod 700 /mnt/proof1042live/ordinary
+test "$(/mnt/proof1042live/ordinary)" = created
+printf '#!/bin/sh\\nprintf updated\\n' > /mnt/proof1042live/ordinary
+test "$(stat -c %a /mnt/proof1042live/ordinary)" = 700
+test "$(/mnt/proof1042live/ordinary)" = updated
+"""
+            guest(ordinary + shlex.quote(script))
+            refused = guest(ordinary + shlex.quote("printf forbidden > /mnt/proof1042ro/ordinary-forbidden"), check=False)
+            assert refused.returncode != 0 and not (base / "readonly/ordinary-forbidden").exists()
         refused = guest("printf forbidden > /mnt/proof1042ro/forbidden", check=False)
         assert refused.returncode != 0 and not (base / "readonly/forbidden").exists()
         guest("ln -s /safeyolo /workspace/control-alias")

@@ -24,6 +24,7 @@ const REQUIRED_PACKAGES: &[(&str, &[&str])] = &[
     ("uidmap", &["newuidmap", "newgidmap"]),
     ("acl", &["setfacl", "getfacl"]),
     ("util-linux", &["unshare", "nsenter"]),
+    ("setpriv", &["setpriv"]),
     ("iproute2", &["ip"]),
     ("openssh-client", &["ssh"]),
     ("curl", &["curl"]),
@@ -62,6 +63,15 @@ fn host_tool_ready(name: &str) -> bool {
         // Shared-directory Gofers need their child to stop with the launcher.
         // --version checks option parsing without creating a namespace.
         "unshare" => &["--kill-child=SIGKILL", "--version"],
+        "setpriv" => &[
+            "--reuid=1000",
+            "--regid=1000",
+            "--keep-groups",
+            "--pdeathsig=keep",
+            "--inh-caps=-all",
+            "--ambient-caps=-all",
+            "--version",
+        ],
         _ => return false,
     };
     Command::new(path)
@@ -1050,12 +1060,20 @@ fn prepare(root: &Path, args: &[String], applied: &mut Vec<String>) -> Result<Se
             ("tar", "tar"),
             ("find", "findutils"),
             ("unshare", "util-linux-misc"),
+            ("setpriv", "setpriv"),
         ] {
             if !host_tool_ready(command) && !packages.contains(&package) {
                 packages.push(package);
             }
         }
     } else if !packages.is_empty() {
+        for package in &mut packages {
+            if *package == "setpriv" {
+                *package = "util-linux";
+            }
+        }
+        packages.sort_unstable();
+        packages.dedup();
         // A prepared contributor host needs no distro metadata. Propagate a
         // read error only when automatic package setup actually needs it.
         if !release?

@@ -562,7 +562,7 @@ def test_doctor_keeps_selected_system_identity_when_runtime_disappears(native_cl
     assert observed["path"] == str(runtime) and observed["origin"] == "system"
     assert observed["version"] == "release-20261109.0-safeyolo.1"
     for name in ("newuidmap", "newgidmap", "setfacl", "getfacl", "unshare",
-                 "nsenter", "ip", "ssh", "curl", "tar", "true", "aa-exec"):
+                 "nsenter", "setpriv", "ip", "ssh", "curl", "tar", "true", "aa-exec"):
         path = shutil.which(name)
         if path:
             (tools / name).symlink_to(path)
