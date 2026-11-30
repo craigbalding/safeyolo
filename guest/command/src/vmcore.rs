@@ -12,6 +12,13 @@ use std::{
 const RECORD: &str = "/safeyolo-status/vmcore.json";
 const DESTINATION: &str = "/safeyolo-vmcore";
 
+// Linux asm-generic/unistd.h assigns 294 to kexec_file_load on ARM64.
+// libc 0.2.189 omits the constant for ARM64 musl.
+#[cfg(all(target_arch = "aarch64", target_env = "musl"))]
+const SYS_KEXEC_FILE_LOAD: libc::c_long = 294;
+#[cfg(not(all(target_arch = "aarch64", target_env = "musl")))]
+const SYS_KEXEC_FILE_LOAD: libc::c_long = libc::SYS_kexec_file_load;
+
 fn word(value: &Value, key: &str) -> Result<String, Error> {
     let text = value[key].as_str().ok_or("missing vmcore identity")?;
     if text.is_empty()
@@ -116,7 +123,7 @@ fn load(context: &Value, boot: &str) -> Result<Value, Error> {
     // regular, host-staged inputs; the kernel owns ARM64 ELF/DTB preparation.
     let loaded = unsafe {
         libc::syscall(
-            libc::SYS_kexec_file_load,
+            SYS_KEXEC_FILE_LOAD,
             image.as_raw_fd(),
             initrd.as_raw_fd(),
             command.as_bytes_with_nul().len(),
