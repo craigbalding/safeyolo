@@ -35,6 +35,11 @@ fn main() -> Result<(), Error> {
         child
             .archive
             .verify(File::open(blob(layout, &child.archive.digest)?)?)?;
+        if let Some(kernel) = &child.kernel {
+            kernel
+                .archive
+                .verify(File::open(blob(layout, &kernel.archive.digest)?)?)?;
+        }
         let (os, architecture) = child.platform.os_architecture();
         println!(
             "verified {os}/{architecture} child={} archive={} size={}",

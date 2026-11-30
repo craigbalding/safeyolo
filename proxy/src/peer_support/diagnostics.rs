@@ -434,7 +434,7 @@ async fn collect(state: &RuntimeState, writer: &Arc<audit::Writer>, grant: &Gran
             sources.push(match crate::vm_incidents::list(&root, &grant.instance_id, &subject.agent_id) {
                 Ok(result) => {
                     incident_bytes+=result.to_string().len();
-                    let rows: Vec<_> = result["incidents"].as_array().into_iter().flatten().map(|incident| incident_row(incident)).collect();
+                    let rows: Vec<_> = result["incidents"].as_array().into_iter().flatten().map(incident_row).collect();
                     json!({"source":"incidents","subject_id":subject.agent_id,"status":result["status"],"rows":rows,"limitations":[result["limitations"]]})
                 },
                 Err(_) => json!({"source":"incidents","subject_id":subject.agent_id,"status":"unavailable","rows":[],"limitations":["retained incident index unavailable"]}),

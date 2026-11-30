@@ -231,6 +231,9 @@ pub fn show(arguments: &[OsString]) -> bool {
         "credentials" => super::credential_commands::CREDENTIAL_HELP,
         "services" => super::credential_commands::SERVICE_HELP,
         "factory" => sy::factory::HELP,
+        "guest" if words.get(1).is_some_and(|v| v == "kernel-assets") => {
+            sy::guest_acquisition::KERNEL_ASSETS_HELP
+        }
         "guest" => sy::guest_acquisition::HELP,
         "upgrade" => sy::guest_acquisition::COMPONENT_UPGRADE_HELP,
         "job" => sy::jobs::HELP,
