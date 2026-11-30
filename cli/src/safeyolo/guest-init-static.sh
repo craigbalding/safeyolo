@@ -133,6 +133,16 @@ if [ "$needs_virtiofs_mount" = 1 ]; then
     mount -t virtiofs workspace /workspace
 fi
 
+# KFENCE's enabled flag and counters describe the running kernel. Keep a
+# failed diagnostic mount visible without preventing ordinary guest startup.
+if [ "$needs_virtiofs_mount" = 1 ] && [ -d /sys/module/kfence ]; then
+    if ! mountpoint -q /sys/kernel/debug; then
+        { mkdir -p /sys/kernel/debug &&
+            mount -t debugfs -o nosuid,nodev,noexec debugfs /sys/kernel/debug; } ||
+            echo "KFENCE runtime statistics unavailable: debugfs mount failed" >&2
+    fi
+fi
+
 # Status share -- writable channel for guest→host signals (vm-status,
 # per-run-started, etc.). Separate from /safeyolo so the config share
 # can be read-only.

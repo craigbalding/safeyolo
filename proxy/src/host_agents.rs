@@ -18,6 +18,7 @@ pub(crate) const CONFIGURATION_FIELDS: &[&str] = &[
     "launcher",
     "host_script",
     "memory_mb",
+    "kfence_sample_interval_ms",
     "rootfs_overlay",
     "nested_docker",
     "user_default_args",
@@ -36,6 +37,7 @@ pub(crate) struct Agent {
     pub(crate) launcher: Option<String>,
     pub(crate) host_script: Option<String>,
     pub(crate) memory_mb: Option<i64>,
+    pub(crate) kfence_sample_interval_ms: Option<i64>,
     pub(crate) rootfs_overlay: Option<String>,
     pub(crate) nested_docker: bool,
     pub(crate) user_default_args: Vec<String>,
@@ -72,6 +74,12 @@ impl Agent {
             }
         }
         let string = |key| table.get(key).and_then(Item::as_str).map(str::to_owned);
+        if table
+            .get("kfence_sample_interval_ms")
+            .is_some_and(|item| item.as_integer().is_none_or(|value| value < 0))
+        {
+            return Err("agent kfence_sample_interval_ms must be a nonnegative integer".into());
+        }
         let integer = |key| table.get(key).and_then(Item::as_integer);
         let strings = |key| -> Result<Vec<String>, Error> {
             let Some(item) = table.get(key) else {
@@ -97,6 +105,7 @@ impl Agent {
             launcher: string("launcher"),
             host_script: string("host_script"),
             memory_mb: integer("memory_mb"),
+            kfence_sample_interval_ms: integer("kfence_sample_interval_ms"),
             rootfs_overlay: string("rootfs_overlay"),
             nested_docker: table
                 .get("nested_docker")
@@ -384,6 +393,13 @@ pub(crate) async fn configure_with_host_state(
                 value(memory)
             }
             "dangerously_allow_unowned" | "nested_docker" => value(text.parse::<bool>()?),
+            "kfence_sample_interval_ms" => {
+                let interval: i64 = text.parse()?;
+                if interval < 0 {
+                    return Err("agent kfence_sample_interval_ms must be nonnegative".into());
+                }
+                value(interval)
+            }
             "mounts" => {
                 let (_, destination, _) = crate::host_boot::mount(text)?;
                 edit_mounts(&mut document["agents"][name], &destination, Some(text))?;
@@ -756,6 +772,28 @@ mod tests {
                 .err()
                 .unwrap();
             assert_eq!(error.to_string(), "nested_docker must be a Boolean");
+        }
+    }
+
+    #[test]
+    fn kfence_selection_accepts_zero_and_rejects_invalid_authored_values() {
+        for (authored, interval) in [
+            ("", None),
+            ("kfence_sample_interval_ms=0", Some(0)),
+            ("kfence_sample_interval_ms=100", Some(100)),
+        ] {
+            let document =
+                DocumentMut::from_str(&format!("[agents.work]\nagent_id='ag-work'\n{authored}\n"))
+                    .unwrap();
+            let agent = Agent::from_item("work".into(), &document["agents"]["work"]).unwrap();
+            assert_eq!(agent.kfence_sample_interval_ms, interval);
+        }
+        for authored in ["-1", "'100'", "true", "[]"] {
+            let document = DocumentMut::from_str(&format!(
+                "[agents.work]\nagent_id='ag-work'\nkfence_sample_interval_ms={authored}\n"
+            ))
+            .unwrap();
+            assert!(Agent::from_item("work".into(), &document["agents"]["work"]).is_err());
         }
     }
 

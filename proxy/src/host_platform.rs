@@ -2309,10 +2309,7 @@ fn spawn_vz(
         runner.as_deref(),
         runner_timeout.as_deref(),
     )?;
-    let mut cmdline = "console=hvc0 root=/dev/vda rw quiet".to_owned();
-    if ephemeral {
-        cmdline.push_str(" safeyolo.ephemeral_upper=1");
-    }
+    let cmdline = crate::kernel_kfence::vz_kernel_command_line(&launch_context, ephemeral);
     command.arg("run").args([
         "--kernel",
         kernel.to_str().unwrap_or_default(),

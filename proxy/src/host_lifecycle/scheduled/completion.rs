@@ -491,6 +491,7 @@ mod tests {
             launcher: None,
             host_script: None,
             memory_mb: None,
+            kfence_sample_interval_ms: None,
             rootfs_overlay: None,
             nested_docker: false,
             user_default_args: vec![],

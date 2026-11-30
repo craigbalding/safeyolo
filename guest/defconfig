@@ -35,6 +35,10 @@ CONFIG_DEBUG_KERNEL=y
 CONFIG_DEBUG_INFO_DWARF4=y
 # CONFIG_DEBUG_INFO_NONE is not set
 CONFIG_KALLSYMS=y
+# KFENCE is available for explicit boot-time selection. Sampling stays off.
+CONFIG_KFENCE=y
+CONFIG_KFENCE_SAMPLE_INTERVAL=0
+CONFIG_DEBUG_FS=y
 # CONFIG_FTRACE is not set
 # CONFIG_KPROBES is not set
 # CONFIG_PROFILING is not set
