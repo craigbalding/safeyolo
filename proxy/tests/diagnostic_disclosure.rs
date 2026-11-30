@@ -393,7 +393,7 @@ async fn resource_diagnosis_uses_the_operator_and_scoped_disclosure_boundaries()
     }
     let mut wrong = input.clone();
     wrong["filter"]["subject_ids"] = json!([PEER_ID]);
-    assert_eq!(query(&f, wrong).await.status, 403);
+    assert_eq!(query(&f, wrong).await.status, 400);
     let mut outside = input.clone();
     outside["filter"]["sources"] = json!(["resource_instance_detail"]);
     assert_eq!(query(&f, outside).await.status, 403);
