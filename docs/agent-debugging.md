@@ -314,9 +314,10 @@ See [approved diagnostic evidence](../cli/src/safeyolo/agent_context/skills/safe
 Collection reports its deadline, overwritten context, ring-sequence gaps,
 late-start coverage and missing sources. Kernel-ring records preserve exact
 bytes in `raw_base64`; their `display` field is a lossy text view. Initial ring
-history does not count as a newly observed fault. A distinct stronger observation,
-such as a later panic, receives another incident without overwriting evidence
-already selected in a fixed snapshot. The host keeps locally captured evidence
+history does not count as a newly observed fault. A distinct warning, fault or
+changed progress observation receives another incident without overwriting
+evidence already selected in a fixed snapshot. Recent repeat reports coalesce,
+including a delayed ring record of a retained console warning. The host keeps locally captured evidence
 when audit or notification delivery is unavailable. Compact incident references
 enter the canonical audit log when its delivery worker is available.
 
@@ -332,12 +333,13 @@ The maintained physical-VZ driver is
 instance and two disposable workers, including a guest-only panic. Its report
 separates a controlled progress-observer stall from proof of a kernel hang.
 `make -C vm test-incidents` checks first-fault/flood preservation, immutable
-escalation, one unresolved probe, retention and transport-only classification.
+distinct incidents, repeated-report coalescing, one unresolved probe, retention
+and transport-only classification.
 `make -C vm test-incident-costs` measures the actual recorder with production
 defaults and synthetic console input. Its process CPU includes the input producer;
-it does not measure a VZ guest. In one macOS VM sample, a 5.15-second idle interval used
-0.0093 CPU seconds and a 10.3 MiB process peak. An approximately 16 MiB warning/flood used
-2.99 CPU seconds, a 32.6 MiB peak and about 5.0 MiB retained storage. These are bounded
+it does not measure a VZ guest. In one macOS VM sample, a 5.12-second idle interval used
+0.0086 CPU seconds and a 10.3 MiB process peak. An approximately 16 MiB warning/flood used
+2.95 CPU seconds, a 33.0 MiB peak and about 5.0 MiB retained storage. These are bounded
 collector observations, not a guarantee for every host or workload. Use the
 physical driver and its owned runner measurements for complete VM costs.
 
