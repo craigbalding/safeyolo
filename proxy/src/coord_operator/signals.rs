@@ -145,7 +145,9 @@ pub(super) async fn watch(config: &Path, args: &[String]) -> Result<(), Error> {
         return Ok(());
     }
     let mut once = false;
-    let mut json = false;
+    let mut no_follow = false;
+    let mut json = crate::operator_output::json_requested();
+    let mut json_flag = false;
     let mut source = None;
     let mut no_interactive = false;
     let mut no_color = false;
@@ -153,7 +155,13 @@ pub(super) async fn watch(config: &Path, args: &[String]) -> Result<(), Error> {
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--once" if !once => once = true,
-            "--json" if !json => json = true,
+            "--no-follow" if !no_follow => no_follow = true,
+            "--follow" | "-f" | "--interactive" | "-i" => {}
+            "--json" if !json_flag => {
+                json_flag = true;
+                json = true;
+            }
+            "--log-only" if !no_interactive => no_interactive = true,
             "--no-interactive" if !no_interactive => no_interactive = true,
             "--no-color" if !no_color => no_color = true,
             "--jsonl" if source.is_none() => {
@@ -191,6 +199,22 @@ pub(super) async fn watch(config: &Path, args: &[String]) -> Result<(), Error> {
         }
         return Ok(());
     }
+    let interactive = !json
+        && !no_interactive
+        && std::io::stdin().is_terminal()
+        && std::io::stdout().is_terminal();
+    if no_follow && !once {
+        if interactive {
+            return crate::operator_commands::watch_approvals(config, no_color, true).await;
+        }
+        if json {
+            let approvals = approval_snapshot(config).await?;
+            return crate::operator_output::json(
+                &json!({"pending_approvals": approvals.into_values().collect::<Vec<_>>()}),
+            );
+        }
+        return refresh_approvals(config, false, &mut BTreeMap::new(), &mut print_update).await;
+    }
     if once {
         let signals = refresh_signals(config, json, &mut BTreeMap::new(), &mut print_update).await;
         let approvals =
@@ -199,15 +223,20 @@ pub(super) async fn watch(config: &Path, args: &[String]) -> Result<(), Error> {
         signals?;
         return approvals;
     }
-    if !json && !no_interactive && std::io::stdin().is_terminal() && std::io::stdout().is_terminal()
-    {
-        return crate::operator_commands::watch_approvals(config, no_color).await;
+    if interactive {
+        return crate::operator_commands::watch_approvals(config, no_color, false).await;
     }
     let mut interrupt = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
     tokio::select! {
         _ = interrupt.recv() => Ok(()),
         result = follow(config, json, print_update) => result,
     }
+}
+
+pub(crate) async fn approval_snapshot(config: &Path) -> Result<BTreeMap<String, Value>, Error> {
+    let mut approvals = BTreeMap::new();
+    refresh_approvals(config, false, &mut approvals, &mut |_| Ok(())).await?;
+    Ok(approvals)
 }
 
 /// The same subscriber and canonical reconciliation serve both human and JSON views.

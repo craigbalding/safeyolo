@@ -1,7 +1,7 @@
 //! Live approval review uses the existing subscriber, explanation and resolver.
 
 use super::*;
-use crate::coord_operator::signals::{WatchUpdate, follow};
+use crate::coord_operator::signals::{WatchUpdate, approval_snapshot, follow};
 use rustyline::{DefaultEditor, ExternalPrinter, error::ReadlineError};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -208,12 +208,16 @@ fn review(
     for (index, (id, effect)) in choices.iter().enumerate() {
         println!("  {}  {} — {}", index + 1, safe(id), safe(effect));
     }
-    println!(
-        "  r  Reject: retain the current denial
-  d  Details and expanded explanation
-  l  Leave pending
-  q  Detach"
-    );
+    for action in ["approve", "reject", "later", "quit"] {
+        if action != "approve" || choices.len() == 1 {
+            println!(
+                "  {}  {}",
+                crate::cli_spec::watch_key(action),
+                crate::cli_spec::template("watch", action, &[])
+            );
+        }
+    }
+    println!("  details  Expanded explanation");
     let context = handle
         .block_on(approval_context(config, id, None, false))
         .ok();
@@ -230,7 +234,17 @@ fn review(
     }
     let mut selected_option = None::<String>;
     loop {
-        let prompt = format!("Request #{number} [choice / d / r / l / q] > ");
+        let prompt = crate::cli_spec::template(
+            "watch",
+            "prompt",
+            &[
+                ("number", &number.to_string()),
+                ("approve", crate::cli_spec::watch_key("approve")),
+                ("reject", crate::cli_spec::watch_key("reject")),
+                ("later", crate::cli_spec::watch_key("later")),
+                ("quit", crate::cli_spec::watch_key("quit")),
+            ],
+        );
         let Some(answer) = line(editor, &prompt)? else {
             return Ok(false);
         };
@@ -241,11 +255,15 @@ fn review(
                 .map(|(id, _)| format!("approve {id}"))
                 .unwrap_or_else(|| trimmed.to_owned())
         } else {
-            match trimmed {
-                "r" => "reject".to_owned(),
-                "l" => "later".to_owned(),
-                _ => trimmed.to_owned(),
-            }
+            let key = if trimmed == "r" {
+                crate::cli_spec::watch_key("reject")
+            } else {
+                trimmed
+            };
+            crate::cli_spec::WATCH_DECISIONS
+                .iter()
+                .find_map(|(shortcut, action)| (*shortcut == key).then_some(*action))
+                .map_or_else(|| trimmed.to_owned(), str::to_owned)
         };
         let parts: Vec<_> = normalized.split_whitespace().collect();
         match parts.as_slice() {
@@ -289,7 +307,7 @@ fn review(
                     ),
                 }
             }
-            ["d" | "details"] => match handle.block_on(explain(config, id, None, None)) {
+            ["details"] => match handle.block_on(explain(config, id, None, None)) {
                 Ok(value) => show_explanation(&value)?,
                 Err(error) => println!(
                     "Explanation unavailable: {}. Decision choices remain available.",
@@ -319,7 +337,7 @@ fn review(
                     None
                 };
                 if decision == "approve" && option.is_none() && choices.len() > 1 {
-                    println!("Select a displayed number to choose the exact approval scope.");
+                    println!("Choose a displayed number to select the exact approval scope.");
                     continue;
                 }
                 // resolve_preview re-reads identity, scope, options and current
@@ -352,21 +370,43 @@ fn review(
                 return Ok(true);
             }
             _ => println!(
-                "Choose a displayed number, r (reject), d (details), l (leave pending), or q (detach)."
+                "Choose a displayed number, {} (deny), {} (leave pending), details, or {} (detach).",
+                crate::cli_spec::watch_key("reject"),
+                crate::cli_spec::watch_key("later"),
+                crate::cli_spec::watch_key("quit"),
             ),
         }
     }
 }
 
-pub(crate) async fn run(config: &Path, no_color: bool) -> Result<(), Error> {
+pub(crate) async fn run(config: &Path, no_color: bool, once: bool) -> Result<(), Error> {
+    let snapshot = if once {
+        Some(approval_snapshot(config).await?)
+    } else {
+        None
+    };
     let config = config.to_owned();
     let handle = tokio::runtime::Handle::current();
     tokio::task::spawn_blocking(move || host_platform::with_config(config.clone(), || -> Result<(), Error> {
         let color = !no_color && std::env::var_os("NO_COLOR").is_none()
             && std::env::var("TERM").is_ok_and(|term| term != "dumb");
         let mut editor = DefaultEditor::new()?;
-        let mut printer = editor.create_external_printer()?;
         let requests = Arc::new(Mutex::new(PendingRequests::default()));
+        if let Some(snapshot) = snapshot {
+            {
+                let mut pending = requests.lock().map_err(|_| "pending view unavailable")?;
+                pending.replace(snapshot, true);
+                print!("{}", pending.render(color)?);
+            }
+            let entries = requests.lock().map_err(|_| "pending view unavailable")?.numbered.clone();
+            for (number, entry) in entries {
+                if !review(&config, number, &entry, &mut editor, &handle, &requests, color)? {
+                    break;
+                }
+            }
+            return Ok(());
+        }
+        let mut printer = editor.create_external_printer()?;
         println!("SafeYolo live approvals | Instance configuration: {}", safe(&config.display().to_string()));
         println!("Type a displayed request number to review it; list revisits pending requests; later leaves a request pending; q or Ctrl-C detaches. Waiting for current pending state.");
         let received_requests = requests.clone();

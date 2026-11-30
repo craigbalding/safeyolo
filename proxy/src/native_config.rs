@@ -410,7 +410,7 @@ pub(crate) fn resolve_protected_directory(path: &Path) -> Result<PathBuf, Error>
 /// Publish only the operator's selected extra-mount protection. The listener
 /// lock serializes this edit with the existing native configuration writer.
 pub(crate) async fn protect_directory(path: &Path, protect: bool) -> Result<Vec<PathBuf>, Error> {
-    use std::{fs, io::Write};
+    use std::fs;
     let lock = crate::host_platform::config_dir().join("data/native-listeners.lock");
     let _lock =
         tokio::task::spawn_blocking(move || crate::host_platform::lock_host_state(&lock)).await??;
@@ -435,6 +435,43 @@ pub(crate) async fn protect_directory(path: &Path, protect: bool) -> Result<Vec<
         );
     }
     document["protected_host_directories"] = toml_edit::value(array);
+    publish_host_settings(&config, &document)?;
+    Ok(directories)
+}
+
+pub(crate) async fn set_agent_launcher(
+    launcher: Option<&str>,
+    session: Option<&str>,
+) -> Result<AgentLauncher, Error> {
+    let lock = crate::host_platform::config_dir().join("data/native-listeners.lock");
+    let _lock =
+        tokio::task::spawn_blocking(move || crate::host_platform::lock_host_state(&lock)).await??;
+    let config = crate::host_platform::config_path();
+    let mut document: toml_edit::DocumentMut = std::fs::read_to_string(&config)?.parse()?;
+    if let Some(launcher) = launcher {
+        if launcher.is_empty() {
+            if let Some(table) = document
+                .get_mut("agent_launcher")
+                .and_then(toml_edit::Item::as_table_like_mut)
+            {
+                table.remove("default");
+            }
+        } else {
+            document["agent_launcher"]["default"] = toml_edit::value(launcher);
+        }
+    }
+    if let Some(session) = session {
+        if session.is_empty() || session.contains(['.', ':']) {
+            return Err("Supply a tmux session name without '.' or ':'.".into());
+        }
+        document["agent_launcher"]["tmux_session"] = toml_edit::value(session);
+    }
+    publish_host_settings(&config, &document)?;
+    Ok(host_settings()?.agent_launcher)
+}
+
+fn publish_host_settings(config: &Path, document: &toml_edit::DocumentMut) -> Result<(), Error> {
+    use std::{fs, io::Write};
     let parent = config.parent().ok_or("configuration has no parent")?;
     let mut temporary = tempfile::Builder::new()
         .suffix(".toml")
@@ -443,11 +480,11 @@ pub(crate) async fn protect_directory(path: &Path, protect: bool) -> Result<Vec<
     read(temporary.path())?;
     temporary
         .as_file()
-        .set_permissions(fs::metadata(&config)?.permissions())?;
+        .set_permissions(fs::metadata(config)?.permissions())?;
     temporary.as_file().sync_all()?;
-    temporary.persist(&config)?;
+    temporary.persist(config)?;
     fs::File::open(parent)?.sync_all()?;
-    Ok(directories)
+    Ok(())
 }
 
 /// Native host readers share the same file and type checks as proxy startup.

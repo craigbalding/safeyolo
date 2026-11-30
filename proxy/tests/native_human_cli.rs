@@ -195,7 +195,14 @@ async fn publication_failure_preserves_context_and_recovers_to_real_empty_result
     ] {
         let failed = cli(&root, &args);
         assert_eq!(failed.status.code(), Some(1));
-        assert!(failed.stdout.is_empty());
+        if args.contains(&"--json") {
+            let report: Value = serde_json::from_slice(&failed.stdout).unwrap();
+            assert_eq!(report["command"], "agent publications");
+            assert_eq!(report["ok"], false);
+            assert!(report["error"].as_str().unwrap().contains("agent builder"));
+        } else {
+            assert!(failed.stdout.is_empty());
+        }
         let error = String::from_utf8(failed.stderr).unwrap();
         assert!(
             error.contains("agent builder") && error.contains("selected web instance"),
@@ -502,7 +509,7 @@ fn discovery_precedes_instance_access_and_does_not_create_state() {
     let overview = stdout(cli(&absent, &[]));
     for action in [
         "agent list",
-        "agent launch",
+        "agent add",
         "status",
         "watch",
         "--instance-dir",
@@ -654,7 +661,7 @@ fn empty_inventory_and_redirected_status_are_human_and_json_is_explicit() {
     stdout(cli(&root, &["init"]));
     let inventory = stdout(cli(&root, &["agent", "list"]));
     assert!(inventory.contains("No agents configured"));
-    assert!(inventory.contains("agent launch"));
+    assert!(inventory.contains("agent add NAME FOLDER"));
     assert!(!inventory.trim_start().starts_with('{'));
     let report: Value =
         serde_json::from_str(&stdout(cli(&root, &["agent", "list", "--json"]))).unwrap();

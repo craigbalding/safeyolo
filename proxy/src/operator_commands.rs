@@ -39,7 +39,7 @@ pub fn help(group: &str) -> &'static str {
             "safeyolo [--instance-dir PATH] support grants [--json]\nsafeyolo [--instance-dir PATH] support verify GRANT TARGET --agent SUPPORT [--home HOME] [--json]\nsafeyolo [--instance-dir PATH] support notices --agent SUPPORT [--home HOME] [--since CURSOR] [--lines NUMBER] [--json]\nsafeyolo [--instance-dir PATH] support result OPERATION_ID --agent SUPPORT [--home HOME] [--output] [--json]\nsafeyolo [--instance-dir PATH] support receipts [--agent TARGET] [--lines NUMBER] [--json]\nsafeyolo [--instance-dir PATH] support receipt|recover OPERATION_ID [--initiator PRINCIPAL] [--output] [--json]\nsafeyolo [--instance-dir PATH] support preview|apply|revoke|report NAME --file PROPOSAL.json [--json]\nSharing permits selected diagnostic/approval reads only. A named approval delegation separately permits bounded Helper decisions. Other Helper work prepares a human decision.\nIf evidence or the model is unavailable, direct policy controls and local logs/diagnose remain usable."
         }
         "logs" => {
-            "safeyolo [--instance-dir PATH] logs [--file PATH ...] [--agent NAME] [--lines NUMBER] [--json]\nsafeyolo [--instance-dir PATH] logs list [--instance ID] [--runtime ID] [--sandbox-run ID] [--file PATH ...] [--agent NAME] [--lines NUMBER] [--json]\nsafeyolo [--instance-dir PATH] logs connection ID --instance ID --runtime ID [--sandbox-run ID] [--file PATH ...] [--capture FILE] [--agent NAME] [--lines NUMBER] [--json]\nsafeyolo [--instance-dir PATH] logs request ID --instance ID --runtime ID [--sandbox-run ID] [--file PATH ...] [--capture FILE] [--agent NAME] [--lines NUMBER] [--json]\nOrdinary log views summarize retained evidence. Guard evaluation is stage evidence, not final authorization or a granted permission. Select --json on ordinary logs or pivots for complete original records, attribution, links and capture metadata. Logs list --json provides complete listing metadata and navigation references. Logs connection/request accept --capture FILE to read existing current pcap:compat metadata. Matches require the selected audit namespace, connection and recorded agent attribution; request observations require the selected request ID. Lower-layer ancestry can be shared input, not exclusive request bytes. Results include audit lines, one-based packet numbers and PCAP packet-header byte offsets. --lines also bounds retained matching connection observations and runtime loss records separately. Missing/unsupported captures remain unavailable; malformed/truncated input and omissions can leave partial evidence. Loss is runtime-wide with unknown connection/request attribution. Synthetic headers are representation, not measured wire behaviour. No payload is returned or capture enabled. EOF does not prove complete evidence.\nWith --capture, prompt-exposure source/model transports also show retained stream chunk counts, observed-byte sums, size ranges and monotonic intervals, grouped by connection/point/layer/direction. Chunk references preserve observation IDs, packet/byte offsets and audit lines. The same observation limit covers selected and correlated connections together. These are connection-wide retained measurements, not exclusive request bytes, anomaly scores or complete coverage. Layers must not be added as application bytes.\nLogs use the configured local audit file unless --file PATH is supplied. Repeat --file for explicitly selected offline inputs; no installed config or API is needed. Each file is validated to EOF and retains the last --lines selected-agent rows (default 100 per file), so total retention is at most input count times --lines. Selected-file pivots identify every input/physical line and duplicate copy, and refuse conflicting event copies or transport owners as join evidence. Input order is not chronological order. Selection and schema validation do not authenticate the producer. Use logs list to discover retained namespaces, agent context, and connection/request/indicator references; --instance and --runtime optionally narrow that listing. It is not live inventory. Unknown attribution and conflicting copies stay distinct from recorded resolved agent context. Pivots require instance and runtime; only validated NSM records can join. Results report the searched line range and available/unavailable recorded links. Prompt exposure correlations explain exact source and source/model transport novelty support, including partial or unavailable evidence. These are connection-wide relationships, not proof of malicious intent or model receipt. Rotation, drops, queued writes and the window can omit evidence. Supporting links are followed once; no bodies are fetched.\nIf evidence or the model is unavailable, direct policy controls and local logs/diagnose remain usable."
+            "safeyolo [--instance-dir PATH] logs [--file PATH ...] [--agent NAME] [--tail NUMBER] [--event PREFIX] [--request-id ID] [--severity LEVEL] [--raw|--json]\nsafeyolo [--instance-dir PATH] logs list [--instance ID] [--runtime ID] [--sandbox-run ID] [--file PATH ...] [--agent NAME] [--lines NUMBER] [--json]\nsafeyolo [--instance-dir PATH] logs connection ID --instance ID --runtime ID [--sandbox-run ID] [--file PATH ...] [--capture FILE] [--agent NAME] [--lines NUMBER] [--json]\nsafeyolo [--instance-dir PATH] logs request ID --instance ID --runtime ID [--sandbox-run ID] [--file PATH ...] [--capture FILE] [--agent NAME] [--lines NUMBER] [--json]\nOrdinary log views summarize retained evidence. Guard evaluation is stage evidence, not final authorization or a granted permission. Select --json on ordinary logs or pivots for complete original records, attribution, links and capture metadata. Logs list --json provides complete listing metadata and navigation references. Logs connection/request accept --capture FILE to read existing current pcap:compat metadata. Matches require the selected audit namespace, connection and recorded agent attribution; request observations require the selected request ID. Lower-layer ancestry can be shared input, not exclusive request bytes. Results include audit lines, one-based packet numbers and PCAP packet-header byte offsets. --lines also bounds retained matching connection observations and runtime loss records separately. Missing/unsupported captures remain unavailable; malformed/truncated input and omissions can leave partial evidence. Loss is runtime-wide with unknown connection/request attribution. Synthetic headers are representation, not measured wire behaviour. No payload is returned or capture enabled. EOF does not prove complete evidence.\nWith --capture, prompt-exposure source/model transports also show retained stream chunk counts, observed-byte sums, size ranges and monotonic intervals, grouped by connection/point/layer/direction. Chunk references preserve observation IDs, packet/byte offsets and audit lines. The same observation limit covers selected and correlated connections together. These are connection-wide retained measurements, not exclusive request bytes, anomaly scores or complete coverage. Layers must not be added as application bytes.\nLogs use the configured local audit file unless --file PATH is supplied. Repeat --file for explicitly selected offline inputs; no installed config or API is needed. Each file is validated to EOF and retains the last --lines selected-agent rows (default 100 per file), so total retention is at most input count times --lines. Selected-file pivots identify every input/physical line and duplicate copy, and refuse conflicting event copies or transport owners as join evidence. Input order is not chronological order. Selection and schema validation do not authenticate the producer. Use logs list to discover retained namespaces, agent context, and connection/request/indicator references; --instance and --runtime optionally narrow that listing. It is not live inventory. Unknown attribution and conflicting copies stay distinct from recorded resolved agent context. Pivots require instance and runtime; only validated NSM records can join. Results report the searched line range and available/unavailable recorded links. Prompt exposure correlations explain exact source and source/model transport novelty support, including partial or unavailable evidence. These are connection-wide relationships, not proof of malicious intent or model receipt. Rotation, drops, queued writes and the window can omit evidence. Supporting links are followed once; no bodies are fetched.\nIf evidence or the model is unavailable, direct policy controls and local logs/diagnose remain usable."
         }
         "observations" => {
             "safeyolo [--instance-dir PATH] observations [--instance ID] [--runtime ID] [--details] [--json]\nObservations summarizes current runtime aggregates. Use --details for all counters and histograms, or --json for complete structured records. --instance and --runtime check a retained namespace; they do not retrieve historical or per-agent measurements. Reload preserves counters; restart changes the runtime. Reading observations does not enable payload capture or content storage."
@@ -232,6 +232,7 @@ struct Options {
     helper: Option<String>,
     filter: String,
     json: bool,
+    raw_log: bool,
     deep: bool,
     lines: usize,
     instance: Option<String>,
@@ -263,25 +264,36 @@ impl Options {
         while let Some(arg) = args.next() {
             match arg.as_str() {
                 "--json" => options.json = true,
+                "--raw" => options.raw_log = true,
                 "--deep" => options.deep = true,
                 "--output" => options.output = true,
                 "--unattributed" => {
                     options.scope.insert("unattributed".into(), json!(true));
                 }
-                "--agent" | "--factory" | "--helper" | "--filter" | "--lines" | "--offset"
-                | "--socket" | "--token-file" | "--reason" | "--test" | "--intent" | "--role"
-                | "--expect" | "--option" | "--delegation" | "--file" | "--instance"
-                | "--runtime" | "--sandbox-run" | "--capture" | "--home" | "--since"
-                | "--initiator" => {
+                "--agent" | "-a" | "--factory" | "--helper" | "--filter" | "--lines" | "--tail"
+                | "-n" | "--offset" | "--socket" | "--token-file" | "--reason" | "--test"
+                | "--intent" | "--role" | "--expect" | "--option" | "--delegation" | "--file"
+                | "--instance" | "--runtime" | "--sandbox-run" | "--capture" | "--home"
+                | "--since" | "--initiator" | "--event" | "-e" | "--request-id" | "-r"
+                | "--severity" => {
                     let value = args
                         .next()
                         .ok_or_else(|| format!("{arg} requires a value"))?;
                     match arg.as_str() {
-                        "--agent" => options.agent = Some(value.clone()),
+                        "--agent" | "-a" => options.agent = Some(value.clone()),
                         "--factory" => options.factory = Some(value.clone()),
                         "--helper" => options.helper = Some(value.clone()),
                         "--filter" => options.filter = value.clone(),
-                        "--lines" => options.lines = value.parse()?,
+                        "--lines" | "--tail" | "-n" => options.lines = value.parse()?,
+                        "--event" | "-e" => {
+                            options.scope.insert("event".into(), json!(value));
+                        }
+                        "--request-id" | "-r" => {
+                            options.scope.insert("request-id".into(), json!(value));
+                        }
+                        "--severity" => {
+                            options.scope.insert("severity".into(), json!(value));
+                        }
                         "--instance" => options.instance = Some(value.clone()),
                         "--runtime" => options.runtime = Some(value.clone()),
                         "--sandbox-run" => options.sandbox_run = Some(value.clone()),
@@ -2144,6 +2156,43 @@ async fn traffic(root: &Path, options: &Options) -> Result<Value, Error> {
 }
 
 fn logs(_root: &Path, options: &Options) -> Result<Value, Error> {
+    let severity_rank = |name: &str| {
+        ["low", "medium", "high", "critical"]
+            .iter()
+            .position(|entry| *entry == name)
+    };
+    let minimum = options
+        .scope
+        .get("severity")
+        .map(|value| {
+            let value = text(value);
+            severity_rank(value).ok_or_else(|| {
+                format!("Invalid severity {value}. Choose low, medium, high or critical.")
+            })
+        })
+        .transpose()?;
+    let prefix = options.scope.get("event").and_then(Value::as_str);
+    let request_id = options.scope.get("request-id").and_then(Value::as_str);
+    if !options.positional.is_empty()
+        && (options.raw_log || minimum.is_some() || prefix.is_some() || request_id.is_some())
+    {
+        return Err(
+            "Use --raw, --severity, --event and --request-id with ordinary logs reads.".into(),
+        );
+    }
+    let retained = |row: &Value| {
+        prefix.is_none_or(|prefix| {
+            row["event"]
+                .as_str()
+                .is_some_and(|event| event.starts_with(prefix))
+        }) && request_id.is_none_or(|id| row["request_id"] == id)
+            && minimum.is_none_or(|limit| {
+                row["severity"]
+                    .as_str()
+                    .and_then(severity_rank)
+                    .is_some_and(|rank| rank >= limit)
+            })
+    };
     if options.capture.is_some()
         && !matches!(options.positional.as_slice(), [kind, _] if matches!(kind.as_str(), "connection" | "request"))
     {
@@ -2186,6 +2235,7 @@ fn logs(_root: &Path, options: &Options) -> Result<Value, Error> {
             let rows: Vec<_> = tails
                 .into_iter()
                 .flat_map(|tail| tail.rows.into_iter().map(|(_, row)| row))
+                .filter(retained)
                 .collect();
             Ok(json!({"file":paths[0],"events":rows}))
         }
@@ -2193,7 +2243,7 @@ fn logs(_root: &Path, options: &Options) -> Result<Value, Error> {
             let inputs: Vec<_> = paths.iter().zip(tails).enumerate().map(|(index, (path, tail))| {
                 json!({"input":index + 1,"file":path,"lines_read":tail.lines_read,
                     "agent_rows":tail.agent_rows,"omitted_rows":tail.agent_rows - tail.rows.len(),
-                    "events":tail.rows.into_iter().map(|(line, record)| json!({"line":line,"record":record})).collect::<Vec<_>>()})
+                    "events":tail.rows.into_iter().filter(|(_, row)| retained(row)).map(|(line, record)| json!({"line":line,"record":record})).collect::<Vec<_>>()})
             }).collect();
             Ok(json!({"inputs":inputs,"line_limit_per_input":options.lines,
                 "limits":"Each selected file is validated to EOF and retains at most --lines selected-agent rows. Input order is not chronological order. Selection and schema validation do not authenticate the producer."}))
@@ -2906,6 +2956,14 @@ async fn run_inner(root: &Path, args: &[String]) -> Result<(), Error> {
     }
     let mut options = Options::parse(&args[1..])?;
     options.json |= crate::operator_output::json_requested();
+    if args[0] != "logs"
+        && (options.raw_log
+            || ["event", "request-id", "severity"]
+                .iter()
+                .any(|key| options.scope.contains_key(*key)))
+    {
+        return Err("These event filters apply to logs.".into());
+    }
     if args[0] == "resources" {
         let stream = match options
             .positional
@@ -3083,7 +3141,25 @@ async fn run_inner(root: &Path, args: &[String]) -> Result<(), Error> {
         }
         _ => return Err("usage: safeyolo inspect --help".into()),
     };
-    if value.get("context").is_some() && value["trust"] == "untrusted" {
+    if args[0] == "logs" && options.raw_log && !options.json {
+        if let Some(events) = value["events"].as_array() {
+            for event in events {
+                println!(
+                    "{}",
+                    crate::coord_operator::signals::json_text(event)?.trim_end()
+                );
+            }
+        }
+        for input in value["inputs"].as_array().into_iter().flatten() {
+            for event in input["events"].as_array().into_iter().flatten() {
+                println!(
+                    "{}",
+                    crate::coord_operator::signals::json_text(&event["record"])?.trim_end()
+                );
+            }
+        }
+        Ok(())
+    } else if value.get("context").is_some() && value["trust"] == "untrusted" {
         if options.json || args[0] == "helper" {
             println!("{}", context_json(&value)?);
             Ok(())

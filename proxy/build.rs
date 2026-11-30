@@ -3,6 +3,8 @@ use std::path::{Path, PathBuf};
 
 #[path = "../scripts/rust_build_identity.rs"]
 mod build_identity;
+#[path = "operator_cli_codegen.rs"]
+mod operator_cli_codegen;
 
 fn sources(path: &Path, paths: &mut Vec<PathBuf>) {
     for entry in std::fs::read_dir(path).expect("read implementation sources") {
@@ -24,6 +26,8 @@ fn main() {
         PathBuf::from("Cargo.toml"),
         PathBuf::from("Cargo.lock"),
         PathBuf::from("build.rs"),
+        PathBuf::from("operator-cli.json"),
+        PathBuf::from("operator_cli_codegen.rs"),
         PathBuf::from("../scripts/rust_build_identity.rs"),
         PathBuf::from("../host-executor/Cargo.toml"),
     ];
@@ -50,5 +54,6 @@ fn main() {
         .map(|byte| format!("{byte:02x}"))
         .collect();
     println!("cargo:rustc-env=SAFEYOLO_DEFINITION_VERSION={version}");
+    operator_cli_codegen::emit();
     build_identity::emit();
 }

@@ -32,12 +32,27 @@ Use `safeyolo agent list` to find saved agent names. The examples below use the 
 created during setup. Check that the instance and agent match the guest terminal
 you opened. A running proxy alone does not mean that the agent is running.
 
+Use `safeyolo agent add NAME FOLDER` to set up and start an agent. The folder
+can be `.` for the current project. Use `--no-run` to save the settings for
+later or `--sandbox-only` to start only the sandbox. From any directory,
+`safeyolo agent start NAME` uses that agent's saved project folder and mounts.
+`agent config NAME --show` shows saved settings and `agent diag NAME` runs the
+ordered agent checks. `agent remove NAME` previews removal and asks for
+confirmation in a terminal. Use `--keep-home` to preserve the agent's private
+home, and `--yes` for explicitly confirmed automation.
+
 Human output is the default, including when redirected. Select `--json` for
 complete structured records. `safeyolo` and bare command groups show navigable
 help before any instance lookup. `doctor` orders prerequisites before dependent
 probes and reports pass, warning, failure, skip and unknown counts. Its exit
 status is 1 for a failed or unknown required check, and 0 otherwise. It does not
 start or repair services. A skipped check is not a pass.
+
+The [operator CLI specification](../proxy/operator-cli.json) drives native
+command discovery, aliases, and the migrated output templates. Run
+`safeyolo cli reference > safeyolo-cli-reference.html` to browse the command
+syntax and projected transcripts for a candidate build. `safeyolo cli spec`
+prints the exact specification used to build that binary.
 
 Doctor reads the configured audit path and retained flow database, including
 when the proxy is stopped. It reports log size, available audit disk space,

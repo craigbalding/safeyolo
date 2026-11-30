@@ -3908,20 +3908,27 @@ fn same_named_agents_have_separate_native_state_and_read_only_diagnostics() {
 }
 
 #[test]
-fn help_uses_native_lifecycle_and_has_no_old_aliases() {
+fn help_uses_spec_lifecycle_names_and_keeps_run_as_an_alias() {
     let root = tempfile::tempdir().unwrap();
     initialize(root.path());
     let output = cli(root.path(), &["agent", "--help"]);
     assert!(output.status.success());
     let help = String::from_utf8(output.stdout).unwrap();
-    for required in ["create / configure", "start NAME", "attach", "diagnostics"] {
+    for required in [
+        "add NAME FOLDER",
+        "start NAME",
+        "attach",
+        "diag NAME",
+        "config [NAME]",
+        "remove NAME",
+    ] {
         assert!(help.contains(required), "{required}: {help}");
     }
-    assert!(help.contains("agent ACTION --help"));
-    let output = cli(root.path(), &["agent", "start", "--help"]);
+    assert!(help.contains("agent COMMAND --help"));
+    let output = cli(root.path(), &["agent", "run", "--help"]);
     assert!(output.status.success());
     let start_help = String::from_utf8(output.stdout).unwrap();
-    for required in ["start NAME", "--foreground", "--sandbox-only"] {
+    for required in ["start NAME", "--foreground", "--sandbox-only", "agent run"] {
         assert!(start_help.contains(required), "{required}: {start_help}");
     }
     for alias in [
@@ -3930,6 +3937,7 @@ fn help_uses_native_lifecycle_and_has_no_old_aliases() {
         "agent check",
         "python -m",
         "hostPython",
+        "retire",
     ] {
         assert!(!help.contains(alias));
     }
@@ -4612,4 +4620,107 @@ fn retirement_preserves_definition_on_stop_failure_and_reports_final_write_failu
             "kept"
         );
     }
+}
+
+#[test]
+fn operator_spec_controls_native_agent_journey() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().join("instance");
+    let project = directory.path().join("codey project");
+    let reference = directory.path().join("references");
+    fs::create_dir(&project).unwrap();
+    fs::create_dir(&reference).unwrap();
+    fs::write(project.join("keep.txt"), "project file").unwrap();
+    initialize(&root);
+
+    let specification = value(cli(&root, &["cli", "spec"]));
+    assert_eq!(specification["version"], 1);
+    let browser_reference = cli(&root, &["cli", "reference"]);
+    let browser_reference = String::from_utf8(browser_reference.stdout).unwrap();
+    assert!(browser_reference.contains("agent add codey . --no-run"));
+    assert!(browser_reference.contains("Saved codey for /projects/codey."));
+
+    let mount = format!("{}:/reference:ro", reference.display());
+    let created = value(cli(
+        &root,
+        &[
+            "agent",
+            "add",
+            "codey",
+            project.to_str().unwrap(),
+            "--no-run",
+            "-m",
+            &mount,
+        ],
+    ));
+    assert_eq!(created["state"], "saved");
+    assert_eq!(created["agent"]["folder"], project.to_str().unwrap());
+    let saved_id = created["agent"]["id"].as_str().unwrap();
+    assert!(!root.join("data/proxy-process.json").exists());
+    assert_eq!(
+        value(cli(&root, &["agent", "list"]))["agents"][0]["name"],
+        "codey"
+    );
+
+    let settings = value(cli(
+        &root,
+        &[
+            "agent",
+            "config",
+            "codey",
+            "--memory",
+            "6144",
+            "--remove-mount",
+            "/reference",
+        ],
+    ));
+    assert_eq!(settings["saved_settings"]["memory_mb"], 6144);
+    assert_eq!(settings["saved_settings"]["mounts"], serde_json::json!([]));
+    assert_eq!(settings["saved_settings"]["id"], saved_id);
+    assert_eq!(settings["effective_configuration"], Value::Null);
+    let defaults = value(cli(
+        &root,
+        &["agent", "config", "--tmux-session", "operator"],
+    ));
+    assert_eq!(defaults["host_defaults"]["tmux_session"], "operator");
+
+    let diagnose = cli(&root, &["agent", "diag", "codey"]);
+    assert_eq!(diagnose.status.code(), Some(1));
+    let diagnose: Value = serde_json::from_slice(&diagnose.stdout).unwrap();
+    let ids = diagnose["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|row| row["id"].as_str())
+        .filter(|id| !matches!(*id, "ssh_banner" | "helper"))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        ids,
+        [
+            "agent_config",
+            "supervisor",
+            "launcher",
+            "agent_map",
+            "attribution",
+            "proxy_socket",
+            "proxy_process",
+            "sandbox",
+            "proxy_transport",
+            "agent_api"
+        ]
+    );
+
+    let home = root.join("agents/codey/home");
+    fs::create_dir_all(&home).unwrap();
+    fs::write(home.join("private.txt"), "private agent file").unwrap();
+    let preview = cli(&root, &["agent", "remove", "codey"]);
+    assert_eq!(preview.status.code(), Some(2));
+    let preview: Value = serde_json::from_slice(&preview.stdout).unwrap();
+    assert_eq!(preview["home_retained"], true);
+    assert!(home.join("private.txt").is_file());
+    let removed = value(cli(&root, &["agent", "remove", "codey", "--yes"]));
+    assert_eq!(removed["definition_removed"], true);
+    assert_eq!(removed["home_retained"], false);
+    assert!(!home.exists());
+    assert!(project.join("keep.txt").is_file());
 }

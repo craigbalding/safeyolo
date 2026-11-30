@@ -405,6 +405,61 @@ async fn run() -> Result<(), Error> {
                 .map_err(|_| "command arguments must be UTF-8 text")
         })
         .collect::<Result<_, _>>()?;
+    if let [group, action] = arguments.as_slice()
+        && group == "cli"
+    {
+        match action.as_str() {
+            "spec" => print!("{}", safeyolo_proxy::cli_spec::source()),
+            "reference" => print!("{}", safeyolo_proxy::cli_spec::reference()),
+            "rust" => print!("{}", safeyolo_proxy::cli_spec::generated_rust()),
+            _ => return Err("use safeyolo cli spec, cli reference, or cli rust".into()),
+        }
+        return Ok(());
+    }
+    let mut formal_arguments = safeyolo_proxy::operator_output::without_json(&arguments);
+    if let Some(command) = safeyolo_proxy::cli_spec::find(&formal_arguments) {
+        use safeyolo_proxy::cli_spec::Route;
+
+        // The native diagnostic spelling retains its original observation
+        // receipt and exit semantics for existing scripts.
+        if !matches!(formal_arguments.as_slice(), [group, verb, ..] if group == "agent" && verb == "diagnostics")
+        {
+            for (argument, word) in formal_arguments
+                .iter_mut()
+                .zip(command.path.split_whitespace())
+            {
+                if argument != word {
+                    *argument = word.into();
+                }
+            }
+        }
+        let result = match command.route {
+            Route::Host => safeyolo_proxy::host_commands::run(config, &formal_arguments).await,
+            Route::Operator => safeyolo_proxy::operator_commands::run(&config, &formal_arguments)
+                .await
+                .map(|()| 0),
+            Route::Watch => safeyolo_proxy::coord_operator::watch(&config, &formal_arguments[1..])
+                .await
+                .map(|()| 0),
+        };
+        let code = match result {
+            Ok(code) => code,
+            Err(error) => {
+                if safeyolo_proxy::operator_output::json_requested() {
+                    safeyolo_proxy::operator_output::json(&json!({
+                        "command": command.path,
+                        "ok": false,
+                        "error": error.to_string(),
+                    }))?;
+                }
+                return Err(error);
+            }
+        };
+        if code != 0 {
+            std::process::exit(code);
+        }
+        return Ok(());
+    }
     if arguments.first().is_some_and(|value| value == "policy") {
         arguments = safeyolo_proxy::operator_output::without_json(&arguments);
     }
@@ -442,9 +497,6 @@ async fn run() -> Result<(), Error> {
     }
     if safeyolo_proxy::operator_commands::handles(&arguments) {
         return safeyolo_proxy::operator_commands::run(&config, &arguments).await;
-    }
-    if arguments.first().is_some_and(|arg| arg == "watch") {
-        return safeyolo_proxy::coord_operator::watch(&config, &arguments[1..]).await;
     }
     if arguments
         .first()

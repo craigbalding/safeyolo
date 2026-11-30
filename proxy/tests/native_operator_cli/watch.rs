@@ -29,6 +29,36 @@ async fn shown(fixture: &Fixture, request: &str) -> Value {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn native_watch_no_follow_restores_inline_approve_and_deny() {
+    let fixture = Fixture::new().await;
+    configure(&fixture);
+    let pending = fixture.network("worker", fixture.address).await;
+    assert_eq!(pending.status, 428);
+    let mut terminal =
+        Terminal::start(fixture.root.path(), &["watch", "--no-follow", "--no-color"]);
+    terminal
+        .until(0, "Request #1 [choice / a / d / l / q]")
+        .await;
+    terminal.send("d\n");
+    terminal
+        .until(0, "CANONICAL OUTCOME Request #1: rejected")
+        .await;
+    assert_eq!(shown(&fixture, &pending.id()).await["status"], "rejected");
+    let pending = fixture.network("helper", fixture.address).await;
+    assert_eq!(pending.status, 428);
+    let mut terminal =
+        Terminal::start(fixture.root.path(), &["watch", "--no-follow", "--no-color"]);
+    terminal
+        .until(0, "a  Approve the displayed permission")
+        .await;
+    terminal.send("a\n");
+    terminal
+        .until(0, "CANONICAL OUTCOME Request #1: approved")
+        .await;
+    assert_eq!(shown(&fixture, &pending.id()).await["status"], "approved");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn native_watch_keeps_selected_input_arrivals_deferral_and_concurrent_outcomes() {
     let fixture = Fixture::new().await;
     configure(&fixture);
@@ -70,7 +100,7 @@ async fn native_watch_keeps_selected_input_arrivals_deferral_and_concurrent_outc
     let reviewed = terminal
         .until(
             0,
-            &format!("Request #{worker_number} [choice / d / r / l / q]"),
+            &format!("Request #{worker_number} [choice / a / d / l / q]"),
         )
         .await;
     assert_eq!(
@@ -87,7 +117,7 @@ async fn native_watch_keeps_selected_input_arrivals_deferral_and_concurrent_outc
     terminal.until(empty, "No decision selected").await;
     assert_eq!(shown(&fixture, &worker.id()).await["status"], "pending");
     let invalid = terminal.mark();
-    terminal.send("a\n");
+    terminal.send("z\n");
     terminal.until(invalid, "Choose a displayed number").await;
     assert_eq!(shown(&fixture, &worker.id()).await["status"], "pending");
     let unavailable = terminal.mark();
