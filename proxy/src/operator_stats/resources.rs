@@ -293,7 +293,7 @@ fn current(
     json!({"instance_id":instance,"runtime_id":runtime.instance_id,"sampled_at":crate::circuit_runtime::now(),"ts":timestamp(),
         "build_revision":env!("SAFEYOLO_BUILD_REVISION"),"build_profile":env!("SAFEYOLO_BUILD_PROFILE"),
         "proxy_process":process,"host_context":super::process::context(),"retained_traffic":traffic,
-        "storage":runtime.config.data_dir.as_deref().or_else(||runtime.config.native_config_dir.as_deref()).map(super::process::storage),
+        "storage":runtime.config.data_dir.as_deref().or(runtime.config.native_config_dir.as_deref()).map(super::process::storage),
         "capture_writer":runtime.flow_recorder.resources(),"audit_queue":runtime.audit.resources(),"connection_records":runtime.memory_monitor.resource_counts(),"coord_queues":runtime.coord.resource_queues(),
         "temporary":{"decode":DECODE.report(),"export":EXPORT.report(),"http_buffer":HTTP_BUFFER.report()},"settings":runtime.config.resource_diagnostics,
         "interpretation":["Start with ranked retained_traffic contributors, capture_writer queue and temporary work. RSS, allocator storage, application capacity and disk bytes overlap and must not be summed.",
@@ -497,10 +497,10 @@ fn sample(runtime: &Runtime, broker: Value, started: Instant) {
         .as_object_mut()
         .map(|m| m.remove("contributors"));
     value["nats"] = broker;
-    value.as_object_mut().map(|m| {
+    if let Some(m) = value.as_object_mut() {
         m.remove("interpretation");
         m.remove("next_action");
-    });
+    }
     value["collection_micros"] = json!(started.elapsed().as_micros() as u64);
     let mut history = runtime
         .memory_monitor

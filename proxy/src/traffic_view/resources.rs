@@ -219,7 +219,8 @@ impl TrafficView {
             "The largest 128 contributor groups are returned. Collection examines at most 20000 retained flow rows and 20000 WebSocket messages; partial totals are lower bounds."
         ]);
         if deep {
-            let mut variants: BTreeMap<Vec<u8>, Vec<Arc<Zeroizing<Vec<u8>>>>> = BTreeMap::new();
+            type RetainedBody = Arc<Zeroizing<Vec<u8>>>;
+            let mut variants: BTreeMap<Vec<u8>, Vec<RetainedBody>> = BTreeMap::new();
             let mut pointers = HashSet::new();
             let mut shared = 0;
             let mut duplicates = 0;

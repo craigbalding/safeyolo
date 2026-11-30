@@ -166,7 +166,7 @@ pub(crate) fn storage(path: &std::path::Path) -> Value {
         return json!({"status":"unavailable"});
     }
     let stat = unsafe { stat.assume_init() };
-    json!({"status":"observed","available_bytes":(stat.f_bavail as u64).saturating_mul(stat.f_frsize as u64),
-        "total_bytes":(stat.f_blocks as u64).saturating_mul(stat.f_frsize as u64),"available_inodes":stat.f_favail,
+    json!({"status":"observed","available_bytes":stat.f_bavail.saturating_mul(stat.f_frsize),
+        "total_bytes":stat.f_blocks.saturating_mul(stat.f_frsize),"available_inodes":stat.f_favail,
         "boundary":"filesystem containing this instance's data directory; may include unrelated data and may be virtualized"})
 }
