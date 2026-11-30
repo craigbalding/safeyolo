@@ -84,6 +84,7 @@ fn config(root: &Path) -> Config {
         via_token: Some("coord-wait-test".into()),
         inspection: None,
         collaboration: Default::default(),
+        resource_diagnostics: Default::default(),
     }
 }
 
