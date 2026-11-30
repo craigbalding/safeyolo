@@ -285,7 +285,7 @@ fn process_arguments(pid: i32) -> Result<Vec<String>, Error> {
         .collect())
 }
 
-fn process_owner() -> Result<(String, Vec<String>), Error> {
+pub(super) fn process_owner() -> Result<(String, Vec<String>), Error> {
     // Walk past hook shells to the actual package process. Retain only identity and
     // package operands; command lines can contain repository passwords.
     let mut pid = unsafe { libc::getppid() };
@@ -303,6 +303,34 @@ fn process_owner() -> Result<(String, Vec<String>), Error> {
         pid = parent_pid(pid)?;
     }
     Err("cannot identify the package process".into())
+}
+
+pub(super) fn status_owner(store: &GuestState) -> Result<(String, Vec<String>), Error> {
+    match process_owner() {
+        Ok(owner) => Ok(owner),
+        Err(error) => {
+            // dpkg can exit before its status logger is scheduled. Its synchronous
+            // post hook binds the still-open pipe to the original process birth.
+            let pipe = fs::read_link("/proc/self/fd/0")?;
+            let value = store.read()?;
+            let mut owners = value["transactions"]
+                .as_object()
+                .ok_or("invalid transactions")?
+                .iter()
+                .filter(|(_, transaction)| {
+                    transaction["status_pipes"].as_array().is_some_and(|pipes| {
+                        pipes.iter().any(|saved| saved.as_str() == pipe.to_str())
+                    })
+                });
+            let Some((owner, _)) = owners.next() else {
+                return Err(error);
+            };
+            if owners.next().is_some() {
+                return Err("ambiguous package status pipe".into());
+            }
+            Ok((owner.clone(), Vec::new()))
+        }
+    }
 }
 
 fn enclosing_apt_arguments(owner: &str) -> Result<Vec<String>, Error> {
@@ -382,12 +410,13 @@ pub(super) fn hook(
     value: &mut Value,
     event: &str,
     input: &str,
+    package_process: &(String, Vec<String>),
 ) -> Result<(), Error> {
     store.current_base(value)?;
     if value["reconcile_required"] == true {
         return Err("package capture paused until startup restoration is checked".into());
     }
-    let (owner, args) = process_owner()?;
+    let (owner, args) = package_process;
     let transactions = value["transactions"]
         .as_object_mut()
         .ok_or("invalid transactions")?;
@@ -417,9 +446,24 @@ pub(super) fn hook(
         }
         if event == "apt-pre" {
             transaction["plan"] = json!(apt_plan(input)?);
-            transaction["explicit_choices"] = json!(package_choices(&args));
+            transaction["explicit_choices"] = json!(package_choices(args));
         }
     } else if event.ends_with("post") {
+        if event == "dpkg-post" {
+            let pid = owner.split_once('/').ok_or("invalid package owner")?.0;
+            let mut pipes = Vec::new();
+            for entry in fs::read_dir(format!("/proc/{pid}/fd"))? {
+                let entry = entry?;
+                if entry.file_name().to_string_lossy().parse::<i32>()? <= 2 {
+                    continue;
+                }
+                let target = fs::read_link(entry.path())?;
+                if target.to_string_lossy().starts_with("pipe:[") {
+                    pipes.push(target);
+                }
+            }
+            transaction["status_pipes"] = json!(pipes);
+        }
         // A clean snapshot is observed package state, never process exit proof.
         transaction["post_hook_seen"] = json!(true);
         transaction["outcome"] = if transaction["error_seen"] == true {
@@ -437,15 +481,15 @@ pub(super) fn hook(
         }
     }
     if event == "apt-pre" {
-        for (package, choice) in package_choices(&args) {
+        for (package, choice) in package_choices(args) {
             value["desired_packages"][&package] = choice;
         }
     }
     if event == "dpkg-pre" {
         // Read the enclosing request, independent of bounded transaction history.
         // Only parsed package choices are retained, never the raw command line.
-        let apt_choices = package_choices(&enclosing_apt_arguments(&owner)?);
-        let requested = value["transactions"][&owner]["requested_archives"]
+        let apt_choices = package_choices(&enclosing_apt_arguments(owner)?);
+        let requested = value["transactions"][owner.as_str()]["requested_archives"]
             .as_array()
             .cloned()
             .unwrap_or_default();
@@ -479,7 +523,7 @@ pub(super) fn hook(
     if transactions.len() > 16 {
         let oldest = transactions
             .iter()
-            .filter(|(key, _)| *key != &owner)
+            .filter(|(key, _)| *key != owner)
             .min_by(|a, b| {
                 a.1["started"]
                     .as_f64()

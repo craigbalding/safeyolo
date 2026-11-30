@@ -203,13 +203,24 @@ pub(super) fn run(args: &[OsString]) -> Result<i32, Error> {
         return result;
     }
     if args == ["dpkg-status"] {
+        // Capture the package identity before queued status lines or the state
+        // lock can outlive dpkg. Later lines still belong to this same pipe.
+        let package_process = packages::status_owner(&store)?;
         for line in std::io::stdin().lock().lines() {
             let line = line?;
             let _lock = store.lock()?;
             let mut value = store.initialize()?;
-            packages::hook(&store, &mut value, "dpkg-status", &line)?;
+            packages::hook(&store, &mut value, "dpkg-status", &line, &package_process)?;
             store.save(&value)?;
         }
+        let _lock = store.lock()?;
+        let mut value = store.read()?;
+        if let Some(transaction) = value["transactions"][&package_process.0].as_object_mut() {
+            // The pipe has drained; do not retain an inode association after its
+            // reader closes and the kernel can reuse that inode.
+            transaction.remove("status_pipes");
+        }
+        store.save(&value)?;
         return Ok(0);
     }
     let _lock = store.lock()?;
@@ -331,7 +342,13 @@ pub(super) fn run(args: &[OsString]) -> Result<i32, Error> {
                         .take(4 * 1024 * 1024)
                         .read_to_string(&mut input)?;
                 }
-                packages::hook(&store, &mut value, event, &input)?;
+                packages::hook(
+                    &store,
+                    &mut value,
+                    event,
+                    &input,
+                    &packages::process_owner()?,
+                )?;
                 store.save(&value)?;
                 Ok(0)
             }
