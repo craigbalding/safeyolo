@@ -52,6 +52,71 @@ For connections between instances and separately scoped support, notices,
 approval reviewers and factory directions, follow [guided federation and
 authority setup](federation-setup.md). It includes editing and named revocation.
 
+## Diagnose resource use
+
+On the host that owns the running instance, use your ordinary operator account.
+For another installation, put `--instance-dir PATH` before `resources`.
+These commands read evidence and do not change retention or restart anything:
+
+```sh
+safeyolo resources
+safeyolo resources --json
+safeyolo resources --deep --json
+```
+
+The human report ranks retained payload owners by agent and destination/path.
+Queries, fragments and URL user information are excluded. The same document
+includes separate proxy and owned NATS process observations, capture and audit
+queues, temporary buffering/decoding/export work, effective settings and recent
+samples. A failed observation is unavailable, rather than zero use. Process
+identities and broker start times identify restart boundaries.
+
+HTTP logical lengths count references. Owned payload capacity counts a shared
+allocation once. WebSocket disk spool lengths are separate from memory capacity.
+Resident set size (RSS), private/shared residency, application capacity, allocator
+storage and disk lengths overlap; do not add them. Unexplained residency does
+not prove a leak or fragmentation. The report lists uncovered owners.
+
+`--deep` compares at most 4096 HTTP body references and 64 MiB of their logical
+lengths, after releasing the retention lock. Hash matches receive exact byte
+comparisons. Reported savings are hypothetical; no content is removed or
+deduplicated. No body content or body hashes are returned.
+
+NATS summaries use native monitoring. Deep detail uses the owned local
+JetStream account's paged names and individual stream/consumer reads, with a
+five-second deadline. Each stream page contains at most 16 streams; each stream
+contains at most 32 consumer observations. Use `resources --deep --offset NUMBER`
+for another broker client/stream page. To page one stream's consumers, use
+`resources stream NAME --offset NUMBER --json`. Empty, disabled, partial and
+unavailable results have different meanings. JetStream memory/file storage is
+logical broker storage, not broker RSS. Arbitrary subjects and message content
+are excluded. Client IDs alone do not establish an agent identity.
+
+The existing memory monitor samples during idle periods every five seconds and
+retains at most 120 compact observations. Sampled peaks are not exhaustive
+allocation peaks. Gaps cannot establish recovery. Canonical
+`ops.resource_condition` events record entry, escalation, continuing incidents
+and recovery. Routine samples and diagnostic reads do not emit ordinary sample
+events. The configurable defaults and current platform limits are in
+[resource diagnostic settings](settings.md#resource-diagnostic-settings).
+
+For an agent investigation, use the normal diagnostic discovery, request and
+query tools. An existing sufficient grant permits immediate reads. Select
+`resource_summary` for instance process/queue totals and compact history,
+`resource_detail` for selected durable subjects and optional sandbox runs,
+`resource_events` for historical resource conditions, or
+`resource_instance_detail` for explicit disclosure of all instance subjects and
+destinations. Pending or rejected requests disclose no evidence. The existing
+approval, narrowing, expiry, revocation and continuation checks apply. A narrowed
+run scope excludes a previously collected broader aggregate; use a new collection
+operation for the narrower result. Access to evidence grants no repair authority.
+
+Start with the largest measured owner and its effective settings. A growing
+writer queue needs investigation of drain progress and storage errors; many
+retained completed flows need examination of retention and ownership. When
+application measurements do not explain RSS, keep that uncertainty explicit.
+Use the separate allocator opt-in below when that expensive measurement is useful.
+
 ## Read allocator accounting
 
 The authenticated operator `GET /stats` endpoint returns the ordinary statistics

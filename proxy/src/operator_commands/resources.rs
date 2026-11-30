@@ -1,0 +1,103 @@
+//! Human summary of the same resource document used by structured readers.
+use super::*;
+fn size(value: &Value) -> String {
+    let Some(bytes) = value.as_u64() else {
+        return "unavailable".into();
+    };
+    let units = ["B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"];
+    let mut value = bytes as f64;
+    let mut unit = 0;
+    while value >= 1024. && unit < units.len() - 1 {
+        value /= 1024.;
+        unit += 1;
+    }
+    if unit == 0 {
+        format!("{bytes} B")
+    } else {
+        format!("{value:.1} {}", units[unit])
+    }
+}
+fn show_size(label: &str, value: &Value) {
+    println!("{label}: {}", size(value));
+}
+pub(super) fn show(value: &Value) {
+    use crate::operator_output::field;
+    println!("Resource diagnosis for the selected instance");
+    field("Instance", &value["instance_id"]);
+    field("Runtime", &value["runtime_id"]);
+    field("Sample time", &value["sampled_at"]);
+    field("Proxy PID", &value["proxy_process"]["pid"]);
+    field("Build", &value["build_revision"]);
+    if let Some(owner) = value["findings"]
+        .as_array()
+        .and_then(|owners| owners.first())
+        .filter(|owner| owner["bytes"].as_u64().unwrap_or(0) > 0)
+    {
+        println!(
+            "Largest measured owner: {} ({}).",
+            safe(text(&owner["owner"])),
+            size(&owner["bytes"])
+        );
+    }
+    show_size("Proxy RSS", &value["proxy_process"]["rss_bytes"]);
+    show_size("NATS RSS", &value["nats"]["process"]["rss_bytes"]);
+    field("NATS monitoring", &value["nats"]["status"]);
+    field(
+        "Proxy CPU (last observed interval, percent of one core)",
+        &value["last_observed_interval"]["proxy_cpu_percent_one_core"],
+    );
+    show_size(
+        "Instance filesystem available",
+        &value["storage"]["available_bytes"],
+    );
+    show_size(
+        "Retained HTTP capacity",
+        &value["retained_traffic"]["http_owned_capacity_bytes"],
+    );
+    show_size(
+        "Retained WebSocket memory capacity",
+        &value["retained_traffic"]["websocket_owned_capacity_bytes"],
+    );
+    show_size(
+        "Retained WebSocket disk",
+        &value["retained_traffic"]["websocket_disk_bytes"],
+    );
+    field(
+        "Capture queued records",
+        &value["capture_writer"]["queue"]["queued_records"],
+    );
+    show_size(
+        "Capture queued body capacity",
+        &value["capture_writer"]["queue"]["queued_body_capacity_bytes"],
+    );
+    println!("Largest measured retained payload owners:");
+    for row in value["retained_traffic"]["contributors"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .take(10)
+    {
+        println!(
+            "  {} {}: {} HTTP capacity; {} WebSocket memory; {} disk; {} retained flows",
+            safe(text(&row["agent"])),
+            safe(text(&row["endpoint"])),
+            size(&row["http_owned_capacity_bytes"]),
+            size(&row["websocket_owned_capacity_bytes"]),
+            size(&row["websocket_disk_bytes"]),
+            row["flows"]
+        );
+    }
+    if value["retained_traffic"]["status"] != "observed" {
+        field(
+            "Retention observation",
+            &value["retained_traffic"]["status"],
+        );
+    }
+    for note in value["interpretation"].as_array().into_iter().flatten() {
+        println!("{}", safe(text(note)));
+    }
+    field("Next action", &value["next_action"]);
+    println!(
+        "Use --json for supporting measurements, settings, deltas and bounded recent history. Use --deep for bounded duplicate and NATS detail."
+    );
+}

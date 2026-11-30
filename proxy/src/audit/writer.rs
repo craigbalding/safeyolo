@@ -94,6 +94,10 @@ struct Pending {
     inflight: usize,
     dropped: BigInt,
     closed: bool,
+    bytes: u64,
+    peak_bytes: u64,
+    peak_records: usize,
+    oldest: Option<Instant>,
 }
 struct Queue {
     pending: Mutex<Pending>,
@@ -144,6 +148,8 @@ impl Queue {
             }
         }
         self.changed.notify_all();
+        pending.bytes = 0;
+        pending.oldest = None;
         Some((records, receipts, stop))
     }
 }
@@ -353,6 +359,7 @@ impl Writer {
             worker.task = Some(task);
             worker.done = Some(done);
         }
+        let owned_bytes = record.owned_bytes();
         let mut pending = self
             .queue
             .pending
@@ -362,20 +369,20 @@ impl Writer {
         // cannot mistake an in-progress enqueue for an empty writer.
         if self.queue.full(&pending) {
             pending.dropped += 1;
-            let total = pending.dropped.clone();
             drop(pending);
             drop(worker);
-            writeln!(
-                io::stderr().lock(),
-                "[safeyolo] audit writer queue full (maxsize={}); dropped event (total_dropped={})",
-                self.settings.max_queue,
-                total
-            )
-            .map_err(|_| Error(ErrorKind::Io))?;
+            // The idle resource sampler coalesces drop observations. A slow
+            // stderr reader must not block an already failed queue admission.
             return Ok(Submission::QueueFull);
         }
         pending.inflight += 1;
+        if pending.items.is_empty() {
+            pending.oldest = Some(Instant::now());
+        }
+        pending.bytes = pending.bytes.saturating_add(owned_bytes);
+        pending.peak_bytes = pending.peak_bytes.max(pending.bytes);
         pending.items.push_back(Item::Record(record, receipt));
+        pending.peak_records = pending.peak_records.max(pending.items.len());
         self.queue.changed.notify_one();
         Ok(Submission::Queued)
     }
@@ -386,6 +393,16 @@ impl Writer {
             .lock()
             .map_err(|_| Error(ErrorKind::Poisoned))?
             .inflight)
+    }
+    pub(crate) fn resources(&self) -> serde_json::Value {
+        let file_bytes = std::fs::metadata(&self.path).ok().map(|m| m.len());
+        let Ok(pending) = self.queue.pending.try_lock() else {
+            return serde_json::json!({"status":"unavailable"});
+        };
+        serde_json::json!({"status":"observed","queued_records":pending.items.len(),"queued_owned_bytes_estimate":pending.bytes,"current_log_file_bytes":file_bytes,
+            "inflight_records_including_batch":pending.inflight,"peak_queued_records":pending.peak_records,"peak_queued_owned_bytes_estimate":pending.peak_bytes,
+            "oldest_age_ms":pending.oldest.map(|at|at.elapsed().as_millis() as u64),"dropped":pending.dropped.to_string(),"record_limit":self.settings.max_queue.to_string(),
+            "limits":"Owned byte estimate covers queued scalar/string/container storage, excluding allocator overhead, temporal operands and the active write batch. No byte limit is imposed."})
     }
     pub fn dropped_count(&self) -> Result<BigInt> {
         Ok(self
@@ -449,6 +466,8 @@ impl Writer {
                         Item::Stop => None,
                     })
                     .collect();
+                pending.bytes = 0;
+                pending.oldest = None;
                 drop(pending);
                 let echoed = records
                     .iter()

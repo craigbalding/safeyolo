@@ -2588,6 +2588,55 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
         let path = path.to_owned();
         return traffic::respond(request, &path, view).await;
     }
+    if method == Method::GET && path == "/admin/resources" {
+        let Some(state) = task_state else {
+            return Ok(response(
+                StatusCode::SERVICE_UNAVAILABLE,
+                json!({"error":"resource runtime unavailable"}),
+            ));
+        };
+        let deep = request
+            .uri()
+            .query()
+            .is_some_and(|q| q.split('&').any(|p| p == "deep=true"));
+        let query = request.uri().query().unwrap_or("");
+        let offset = query
+            .split('&')
+            .find_map(|p| p.strip_prefix("offset="))
+            .unwrap_or("0")
+            .parse::<usize>();
+        let Ok(offset) = offset else {
+            return Ok(response(
+                StatusCode::BAD_REQUEST,
+                json!({"error":"resource offset must be a nonnegative integer"}),
+            ));
+        };
+        let stream = query
+            .split('&')
+            .find_map(|p| p.strip_prefix("stream="))
+            .map(|s| {
+                percent_encoding::percent_decode_str(s)
+                    .decode_utf8()
+                    .map(|s| s.into_owned())
+            })
+            .transpose();
+        let Ok(stream) = stream else {
+            return Ok(response(
+                StatusCode::BAD_REQUEST,
+                json!({"error":"resource stream must be UTF-8"}),
+            ));
+        };
+        return Ok(
+            match crate::operator_stats::resources::report(state, None, deep, offset, stream).await
+            {
+                Ok(value) => response(StatusCode::OK, value),
+                Err(_) => response(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    json!({"status":"unavailable","error":"resource collection unavailable"}),
+                ),
+            },
+        );
+    }
     if method == Method::GET
         && path == "/stats"
         && let Some(stats) = stats

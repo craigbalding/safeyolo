@@ -29,6 +29,7 @@ Manage and recover
   agent --help              Start, stop, attach, configure and diagnose agents
   doctor                    Check host prerequisites and the request pipeline
   logs                      Read recent audit events
+  resources                 Explain measured RAM, CPU, storage and queued work
   inspect                   Explore an agent's access and evidence
   upgrade                   Review and apply a packaged component upgrade
 
@@ -264,8 +265,8 @@ pub fn show(arguments: &[OsString]) -> bool {
             );
             return true;
         }
-        "approvals" | "traffic" | "logs" | "diagnose" | "observations" | "support" | "inspect"
-        | "helper" => sy::operator_commands::help(group),
+        "resources" | "approvals" | "traffic" | "logs" | "diagnose" | "observations"
+        | "support" | "inspect" | "helper" => sy::operator_commands::help(group),
         "mount" => {
             "safeyolo mount list [--json]\nsafeyolo mount protect PATH\nsafeyolo mount unprotect PATH\nProtect a path and descendants against writable extra mounts. Existing shares and workspaces stay unchanged. Explicit :ro permits a protected source.\nExample: safeyolo mount protect ~/private"
         }

@@ -726,6 +726,140 @@ pub async fn status(root: &Path) -> Result<Value, Error> {
     }
 }
 
+/// Read native counters only from this instance's verified owned broker. Never
+/// return its saved token, arbitrary subjects, account names or user content.
+pub(crate) async fn resources(
+    root: &Path,
+    deep: bool,
+    offset: usize,
+    stream: Option<&str>,
+) -> Value {
+    let saved = match record(root) {
+        Ok(Some(saved)) => saved,
+        Ok(None) => return json!({"status":"not_configured"}),
+        Err(_) => return json!({"status":"unavailable","source":"owned NATS record"}),
+    };
+    if !verified(root, &saved).await.unwrap_or(false) {
+        return json!({"status":"unavailable","source":"owned NATS process","reason":"saved process is absent or changed"});
+    }
+    let Some(port) = saved["monitor_port"]
+        .as_u64()
+        .and_then(|p| u16::try_from(p).ok())
+    else {
+        return json!({"status":"unavailable","source":"NATS monitoring"});
+    };
+    let varz = match monitor(port).await {
+        Ok(v) if v["server_name"] == saved["server_name"] => v,
+        _ => {
+            return json!({"status":"unavailable","source":"NATS monitoring","reason":"monitor unavailable or broker identity changed"});
+        }
+    };
+    let mut broker = json!({"status":"observed","server_start":varz["start"],"process":saved["pid"].as_u64().and_then(|pid|u32::try_from(pid).ok()).map(crate::operator_stats::process::sample),
+        "connections":varz["connections"],"subscriptions":varz["subscriptions"],"slow_consumers":varz["slow_consumers"],
+        "in_bytes":varz["in_bytes"],"out_bytes":varz["out_bytes"],"in_messages":varz["in_msgs"],"out_messages":varz["out_msgs"],
+        "max_pending_bytes":varz["max_pending"],"max_payload_bytes":varz["max_payload"]});
+    broker["connections_page"] = match monitor_path(
+        port,
+        &format!("/connz?sort=pending&limit=32&offset={offset}"),
+    )
+    .await
+    {
+        Ok(v) => {
+            json!({"status":"observed","total":v["total"],"offset":offset,"limit":32,"next_offset":v["total"].as_u64().filter(|total|*total>offset.saturating_add(32) as u64).map(|_|offset.saturating_add(32)),
+            "clients":v["connections"].as_array().map(|items|items.iter().take(32).map(|c|json!({"id":c["cid"],"pending_bytes":c["pending_bytes"],"subscriptions":c["subscriptions"],"in_messages":c["in_msgs"],"out_messages":c["out_msgs"],"in_bytes":c["in_bytes"],"out_bytes":c["out_bytes"],"owner":"unresolved; connection IDs do not establish agent identity"})).collect::<Vec<_>>()),
+            "limits":"First 32 clients sorted by pending bytes; omitted clients remain unmeasured."})
+        }
+        Err(_) => json!({"status":"unavailable"}),
+    };
+    if varz["jetstream"].is_object() {
+        broker["jetstream"] = match monitor_path(port, "/jsz").await {
+            Ok(v) if v["disabled"] == true => json!({"status":"disabled"}),
+            Ok(v) => {
+                json!({"status":"observed","memory_bytes":v["memory"],"file_bytes":v["storage"],"streams":v["streams"],"consumers":v["consumers"],"limits":v["config"],
+                "meaning":"JetStream logical memory/file storage is distinct from broker RSS."})
+            }
+            Err(_) => json!({"status":"unavailable"}),
+        };
+        if deep && broker["jetstream"]["status"] == "observed" {
+            broker["jetstream"]["detail"] = tokio::time::timeout(
+                Duration::from_secs(5),
+                resource_streams(root, offset, stream),
+            )
+            .await
+            .unwrap_or_else(
+                |_| json!({"status":"unavailable","reason":"bounded detail deadline elapsed"}),
+            );
+        }
+    } else {
+        broker["jetstream"] = json!({"status":"disabled"});
+    }
+    broker
+}
+
+async fn resource_streams(root: &Path, offset: usize, selected: Option<&str>) -> Value {
+    use futures_util::StreamExt;
+    let js = match jetstream(root).await {
+        Ok(js) => js,
+        Err(_) => return json!({"status":"unavailable"}),
+    };
+    // The native names APIs page names only. /jsz's account limit does not
+    // bound per-account streams or consumers in NATS 2.14.5.
+    let mut names = js
+        .stream_names()
+        .skip(if selected.is_some() { 0 } else { offset });
+    let mut streams = Vec::new();
+    let mut incomplete = false;
+    while streams.len() < 16 {
+        let name = if let Some(selected) = selected {
+            if !streams.is_empty() {
+                break;
+            }
+            selected.to_owned()
+        } else {
+            let Some(next) = names.next().await else {
+                break;
+            };
+            let Ok(name) = next else {
+                incomplete = true;
+                break;
+            };
+            name
+        };
+        let stream = match js.get_stream(&name).await {
+            Ok(stream) => stream,
+            Err(_) => {
+                incomplete = true;
+                break;
+            }
+        };
+        let info = stream.cached_info();
+        let mut consumers = Vec::new();
+        let mut names = stream
+            .consumer_names()
+            .skip(if selected.is_some() { offset } else { 0 });
+        while consumers.len() < 32 {
+            let Some(next) = names.next().await else {
+                break;
+            };
+            let Ok(name) = next else {
+                incomplete = true;
+                break;
+            };
+            match stream.consumer_info(&name).await {
+                Ok(c)=>consumers.push(json!({"name":name,"pending":c.num_pending,"ack_pending":c.num_ack_pending,"redelivered":c.num_redelivered,"waiting":c.num_waiting,"delivered_sequence":c.delivered.stream_sequence,"ack_floor_sequence":c.ack_floor.stream_sequence})),
+                Err(_)=>{incomplete=true;break;},
+            }
+        }
+        streams.push(json!({"name":name,"messages":info.state.messages,"bytes":info.state.bytes,
+            "storage":info.config.storage,"max_bytes":info.config.max_bytes,"consumers_total":info.state.consumer_count,"consumers":consumers,
+            "consumer_offset":if selected.is_some(){offset}else{0},"consumer_truncated":info.state.consumer_count>(if selected.is_some(){offset}else{0})+32}));
+    }
+    let more = selected.is_none() && names.next().await.is_some();
+    json!({"status":if incomplete {"partial"}else{"observed"},"streams":streams,"offset":offset,"stream_limit":16,"consumer_limit_per_stream":32,
+        "next_offset":more.then_some(offset.saturating_add(16)),"scope":"owned local JetStream account; no message content, filter subjects, credentials or client-supplied descriptions",
+        "limits":"Names use native paged listings. Consumer detail is the first 32 per selected stream; larger consumer sets remain partial."})
+}
+
 pub(crate) async fn jetstream(root: &Path) -> Result<async_nats::jetstream::Context, Error> {
     let saved = record(root)?.ok_or("NATS is not running; run coord start")?;
     if !verified(root, &saved).await? {

@@ -26,6 +26,7 @@ pub const BUFFERED_BODY_THRESHOLD: usize = 10 * 1024 * 1024;
 /// Dropping the owner or switching to streamed content wipes its retained bytes.
 pub struct BufferedContent {
     content: Option<Zeroizing<Vec<u8>>>,
+    resource_work: crate::operator_stats::resources::Work,
 }
 
 impl BufferedContent {
@@ -34,6 +35,7 @@ impl BufferedContent {
             || content_length.is_some_and(|length| length > BUFFERED_BODY_THRESHOLD as u64);
         Self {
             content: (!streamed).then(|| Zeroizing::new(Vec::new())),
+            resource_work: crate::operator_stats::resources::HTTP_BUFFER.begin(),
         }
     }
 
@@ -56,6 +58,8 @@ impl BufferedContent {
                 .map_err(|_| ContentError::Allocation)?;
             content.extend_from_slice(data);
         }
+        self.resource_work
+            .capacity(self.content.as_ref().map_or(0, |c| c.capacity()));
         Ok(())
     }
 
@@ -133,6 +137,7 @@ pub fn decode_prefix_with_size(
 }
 
 struct Output {
+    resource_work: crate::operator_stats::resources::Work,
     bytes: Zeroizing<Vec<u8>>,
     prefix_len: Option<usize>,
     total_bytes: usize,
@@ -141,6 +146,7 @@ struct Output {
 impl Output {
     fn new(prefix_len: Option<usize>) -> Self {
         Self {
+            resource_work: crate::operator_stats::resources::DECODE.begin(),
             bytes: Zeroizing::new(Vec::new()),
             prefix_len,
             total_bytes: 0,
@@ -159,6 +165,7 @@ impl Output {
             .try_reserve(retained)
             .map_err(|_| ContentError::Allocation)?;
         self.bytes.extend_from_slice(&decoded[..retained]);
+        self.resource_work.capacity(self.bytes.capacity());
         Ok(())
     }
 

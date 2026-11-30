@@ -92,9 +92,15 @@ fn full_queue_drops_without_waiting_for_a_locked_database() {
     // All producer calls above completed while the database remained locked.
     assert!(dropped >= 1);
     assert_eq!(writer.stats().queue_dropped, dropped);
+    let backlog = writer.resources();
+    assert!(backlog["peak_queued_records"].as_u64().unwrap() >= 1);
+    assert!(backlog["peak_queued_body_capacity_bytes"].as_u64().unwrap() >= 27);
+    assert!(backlog["queued_records"].as_u64().unwrap() <= 1);
     blocker.execute_batch("COMMIT").unwrap();
     assert!(writer.shutdown(Duration::from_secs(3)));
     assert_eq!(writer.stats().write_errors, 0);
+    assert_eq!(writer.resources()["queued_records"], 0);
+    assert_eq!(writer.resources()["queued_body_capacity_bytes"], 0);
     let stored: i64 = blocker
         .query_row("SELECT COUNT(*) FROM flows", [], |row| row.get(0))
         .unwrap();

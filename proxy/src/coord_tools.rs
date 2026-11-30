@@ -1206,7 +1206,7 @@ pub fn tools() -> Vec<Value> {
             "scope":{"type":"object","properties":{
                 "audit":{"type":"boolean"},"runtime":{"type":"boolean"},"snapshot":{"type":"boolean"},
                 "rooms":{"type":"array","items":{"type":"object","properties":{"room_id":string,"history":{"type":"boolean"},"membership":{"type":"boolean"},"attention":{"type":"boolean"}},"required":["room_id","history","membership","attention"],"additionalProperties":false}},
-                "system_categories":{"type":"array","items":{"type":"string","enum":["coord_health","audit_health"]}},
+                "system_categories":{"type":"array","items":{"type":"string","enum":["coord_health","audit_health","resource_summary","resource_detail","resource_instance_detail","resource_events"]}},
                 "history":{"type":"object","properties":{"since":{"type":["string","null"]},"until":{"type":["string","null"]},"future":{"type":"boolean"}},"required":["since","until","future"],"additionalProperties":false},
                 "runs":{"type":"object","additionalProperties":{"type":"array","items":string}}},"required":["audit","runtime","snapshot","rooms","system_categories","history"],"additionalProperties":false},
             "expires_at":{"type":["string","null"]},"reason":string}),
@@ -1223,7 +1223,7 @@ pub fn tools() -> Vec<Value> {
         "query_diagnostic_evidence",
         "Read/filter/correlate an approved local disclosure. Every read and page checks current requester, subject, instance and grant authority. Use the canonical approval's grant ID. A snapshot freezes one bounded collection across all queries and pages. Other grants freeze each operation_id collection for retries/pagination. Reuse exact filters, limit, operation_id and the returned page token for continuation. Changed filters need a new operation_id for a non-snapshot result. Request/connection correlation requires runtime_id and never follows unrelated raw records or references. Inspect sources, applied_scope, truncation and retention limitations; empty matches do not prove that no event occurred. Lost/expired snapshot data is reported rather than recollected. Narrow/revoke using the owning operator's support grant controls; disclosed bytes cannot be recalled.",
         json!({"operation_id":string,"grant":string,"limit":{"type":"integer","minimum":1,"maximum":200},"page_token":{"type":["string","null"]},
-            "filter":{"type":"object","properties":{"sources":{"type":"array","items":string},"subject_ids":{"type":"array","items":string},"events":{"type":"array","items":string},"since":string,"until":string,"runtime_id":string,"run_id":string,"request_id":string,"connection_id":string,"failures_only":{"type":"boolean"}},"additionalProperties":false}}),
+            "filter":{"type":"object","properties":{"sources":{"type":"array","items":string},"subject_ids":{"type":"array","items":string},"events":{"type":"array","items":string},"since":string,"until":string,"runtime_id":string,"run_id":string,"request_id":string,"connection_id":string,"failures_only":{"type":"boolean"},"resource_deep":{"type":"boolean"},"resource_offset":{"type":"integer","minimum":0},"resource_stream":string},"additionalProperties":false}}),
         &["operation_id", "grant"],
     );
     add(

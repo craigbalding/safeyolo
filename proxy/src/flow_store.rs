@@ -193,6 +193,23 @@ impl DerefMut for ConnectionGuard<'_> {
 }
 
 impl FlowStore {
+    pub(crate) fn storage_resources(&self) -> Value {
+        let Ok(connection) = self.connection.try_lock() else {
+            return serde_json::json!({"status":"unavailable","reason":"capture store busy"});
+        };
+        let Some(connection) = connection.as_ref() else {
+            return serde_json::json!({"status":"unavailable"});
+        };
+        let Some(path) = connection.path() else {
+            return serde_json::json!({"status":"in_memory"});
+        };
+        let size = |suffix: &str| {
+            std::fs::metadata(format!("{path}{suffix}"))
+                .ok()
+                .map(|m| m.len())
+        };
+        serde_json::json!({"status":"observed","database_file_bytes":size(""),"wal_file_bytes":size("-wal"),"shm_file_bytes":size("-shm"),"limits":"File lengths are storage, not process residency; absent sidecars are null."})
+    }
     /// Recorder startup retains the assigned store even if initialization fails.
     /// A typed path error leaves no connection; reached query operations then
     /// fail with Attribute, as the source's assigned-but-unopened store does.

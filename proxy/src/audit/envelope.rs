@@ -446,6 +446,32 @@ fn timestamp(now: OffsetDateTime) -> String {
 
 pub(super) struct Record(CircuitValue);
 impl Record {
+    pub(super) fn owned_bytes(&self) -> u64 {
+        use std::mem::size_of;
+        let mut bytes = 0;
+        let mut pending = vec![&self.0];
+        while let Some(value) = pending.pop() {
+            match value {
+                CircuitValue::Other(value) => {
+                    bytes += crate::operator_stats::resources::json_owned_bytes(value)
+                }
+                CircuitValue::Integer(value) => bytes += (value.bits() / 8) as usize,
+                CircuitValue::Array(values) => {
+                    bytes += values.capacity() * size_of::<CircuitValue>();
+                    pending.extend(values);
+                }
+                CircuitValue::Object(values) => {
+                    bytes += values.capacity() * size_of::<(String, CircuitValue)>();
+                    for (key, value) in values {
+                        bytes += key.capacity();
+                        pending.push(value);
+                    }
+                }
+                _ => {}
+            }
+        }
+        bytes as u64
+    }
     pub(super) fn from_json(line: &str) -> Result<Self> {
         Ok(Self(super::parse_record(line)?.into()))
     }
