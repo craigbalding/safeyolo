@@ -78,6 +78,13 @@ if (( ! from_layout )); then
         }
         build_base=$(cat "$directory/build-base.txt")
         input_annotations=()
+        layers=('guest.tar.zst:application/vnd.safeyolo.guest.v1.tar+zstd')
+        if [[ "$platform" == darwin-arm64 && -s "$directory/kernel-analysis.tar.zst" ]]; then
+            image_digest=$(cat "$directory/kernel-image.sha256")
+            [[ $image_digest =~ ^sha256:[a-f0-9]{64}$ ]] || { echo 'Invalid kernel Image digest.' >&2; exit 1; }
+            input_annotations+=(--annotation "dev.safeyolo.guest.kernel-image=$image_digest")
+            layers+=('kernel-analysis.tar.zst:application/vnd.safeyolo.kernel-analysis.v1.tar+zstd')
+        fi
         if [[ -n $profile ]]; then
             jq -e --arg profile "$profile" --arg arch "${platform##*-}" \
                 '.profile.name == $profile and .architecture == $arch' "$directory/build-inputs.json" >/dev/null
@@ -90,7 +97,7 @@ if (( ! from_layout )); then
             "$oras" push --oci-layout --image-spec v1.1 --artifact-type "$artifact_type" \
                 --config "$scratch/platform.json:application/vnd.safeyolo.guest.platform.v1+json" \
                 "${annotations[@]}" "${input_annotations[@]}" --annotation "dev.safeyolo.guest.build-base=$build_base" \
-                "$layout:$version-$platform" 'guest.tar.zst:application/vnd.safeyolo.guest.v1.tar+zstd' >/dev/null
+                "$layout:$version-$platform" "${layers[@]}" >/dev/null
         )
         child=$("$oras" resolve --oci-layout "$layout:$version-$platform")
         children+=("$child")
@@ -145,6 +152,27 @@ if jq -e --arg version "$version" '(.tags // []) | index($version) != null' "$sc
     [[ "$existing" == "$index_digest" ]] || { echo "Immutable guest version conflict: $repository:$version" >&2; exit 1; }
 fi
 
+# Check Image-addressed identity before attaching any version tags. The same
+# build can accompany another rootfs release without replacing its original tag.
+kernel_child= kernel_tag=
+for child in "${children[@]}"; do
+    child_file="$layout/blobs/sha256/${child#sha256:}"
+    image_digest=$(jq -r '.annotations["dev.safeyolo.guest.kernel-image"] // empty' "$child_file")
+    [[ -n $image_digest ]] || continue
+    kernel_child=$child
+    kernel_tag="kernel-${image_digest#sha256:}"
+    if jq -e --arg tag "$kernel_tag" '(.tags // []) | index($tag) != null' "$scratch/tags.json" >/dev/null; then
+        "$oras" manifest fetch "${remote_options[@]}" "$repository:$kernel_tag" --output "$scratch/existing-kernel.json"
+        jq -e --slurpfile current "$child_file" '
+            .annotations["dev.safeyolo.guest.kernel-image"] == $current[0].annotations["dev.safeyolo.guest.kernel-image"] and
+            (.layers[1] | {mediaType, digest, size}) ==
+            ($current[0].layers[1] | {mediaType, digest, size})' "$scratch/existing-kernel.json" >/dev/null || {
+            echo "Immutable kernel analysis conflict: $kernel_tag" >&2; exit 1;
+        }
+        kernel_child=
+    fi
+done
+
 # Fetch every uploaded child/config/blob into fresh local storage. The native
 # contract verifier challenges every descriptor and all consumer platforms.
 roundtrip="$scratch/roundtrip"
@@ -167,6 +195,12 @@ cp -- "$scratch/fetched-index.json" "$roundtrip/blobs/sha256/${index_digest#sha2
 "$verifier" "$roundtrip" "$index_digest" "$compatibility"
 "$oras" tag "${remote_options[@]}" "$repository@$index_digest" "$version" >/dev/null
 [[ $("$oras" resolve "${remote_options[@]}" "$repository:$version") == "$index_digest" ]]
+# Keep Image lookup independent of the moving guest selection. Preserve an
+# existing publication when a later guest reuses the same Image and analysis.
+if [[ -n $kernel_child ]]; then
+    "$oras" tag "${remote_options[@]}" "$repository@$kernel_child" "$kernel_tag" >/dev/null
+    [[ $("$oras" resolve "${remote_options[@]}" "$repository:$kernel_tag") == "$kernel_child" ]]
+fi
 # Completion is recorded only after the complete index and all archives pass
 # registry readback. The following job binds this time to this successful job.
 staged_at=$("${SAFEYOLO_BUILD_PYTHON:-python3}" -c 'from datetime import UTC, datetime; print(datetime.now(UTC).isoformat())')

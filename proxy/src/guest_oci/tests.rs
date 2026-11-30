@@ -91,6 +91,53 @@ fn raw_index(bytes: &[u8]) -> Result<GuestIndex, Error> {
     GuestIndex::parse(bytes, &digest(bytes), "v1")
 }
 
+#[test]
+fn optional_kernel_analysis_binds_image_and_separate_descriptor() {
+    let mut release = Release::new();
+    let image = digest(b"one actual Image");
+    release.children[0]["annotations"][KERNEL_IMAGE] = json!(image);
+    release.children[0]["layers"]
+        .as_array_mut()
+        .unwrap()
+        .push(descriptor(KERNEL_MEDIA_TYPE, b"separate analysis archive"));
+    release.refresh_children();
+    let child = release.selected_child().unwrap();
+    let kernel = child.kernel.unwrap();
+    assert_eq!(kernel.image_sha256, image);
+    kernel
+        .archive
+        .verify(b"separate analysis archive".as_slice())
+        .unwrap();
+    assert_eq!(child.archive.digest, digest(&release.archives[0]));
+    KernelAssets::parse(&encode(&release.children[0]), &image).unwrap();
+    assert!(
+        KernelAssets::parse(&encode(&release.children[0]), &digest(b"different Image")).is_err()
+    );
+    release.children[0]["layers"][1]["mediaType"] = json!(ARCHIVE_MEDIA_TYPE);
+    release.refresh_children();
+    assert!(release.selected_child().is_err());
+}
+
+#[test]
+fn analysis_requires_both_image_identity_and_darwin_consumer() {
+    let mut release = Release::new();
+    release.children[0]["annotations"][KERNEL_IMAGE] = json!(digest(b"Image"));
+    release.refresh_children();
+    assert!(release.selected_child().is_err());
+    release.children[1]["annotations"][KERNEL_IMAGE] = json!(digest(b"Image"));
+    release.children[1]["layers"]
+        .as_array_mut()
+        .unwrap()
+        .push(descriptor(KERNEL_MEDIA_TYPE, b"analysis"));
+    release.refresh_children();
+    let index = release.parse().unwrap();
+    assert!(
+        index
+            .validate_child(ConsumerPlatform::LinuxAmd64, &encode(&release.children[1]))
+            .is_err()
+    );
+}
+
 // Splice the field into raw JSON after serialization so duplicate entries and
 // library-private object shapes reach the real parser unchanged.
 fn wire_field(value: &Value, pointer: &str, raw: &str) -> Vec<u8> {

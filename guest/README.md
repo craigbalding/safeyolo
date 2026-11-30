@@ -12,6 +12,10 @@ This guide is for optional custom-image builds, which use builder sudo.
 Builds the artifacts SafeYOLO needs to run agent sandboxes:
 
 - `out/Image` — Linux kernel (macOS Virtualization.framework only)
+- `out/kernel-analysis/` — matching debug ELF, symbols, effective configuration,
+  verified source and build identity. [Obtain and resolve recorded kernel
+  assets](../docs/guest-oci.md#analysis-assets-for-a-recorded-kernel-image)
+  separately from ordinary installation.
 - `out/initramfs.cpio.gz` — minimal initramfs (macOS only)
 - `out/rootfs-base.ext4` — Debian trixie base image (macOS VZ mounts this read-only as /dev/vda; runtime writes use a separate overlay)
 - `out/rootfs-tree/` — Debian trixie rootfs as an unpacked directory (Linux gVisor uses this as OCI `root.path`; guest IDs, named ACL principals and capability root identities use canonical base 100000)

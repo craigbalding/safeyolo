@@ -34,6 +34,8 @@ mod archive;
 mod components;
 #[path = "guest_acquisition/download_timing.rs"]
 mod download_timing;
+#[path = "guest_acquisition/kernel.rs"]
+mod kernel;
 #[cfg(target_os = "linux")]
 #[path = "guest_acquisition/namespace.rs"]
 mod namespace;
@@ -48,6 +50,7 @@ pub async fn upgrade_components(root: &Path, arguments: &[OsString]) -> Result<(
 }
 
 pub const COMPONENT_UPGRADE_HELP: &str = components::HELP;
+pub const KERNEL_ASSETS_HELP: &str = kernel::HELP;
 
 #[cfg(target_os = "linux")]
 pub(crate) fn validate_prepared_linux_assets(
@@ -57,7 +60,7 @@ pub(crate) fn validate_prepared_linux_assets(
     archive::validate_assets(path, consumer_platform()?, mapping)
 }
 
-pub const HELP: &str = "safeyolo [--instance-dir PATH] guest upgrade [--index sha256:DIGEST]\nsafeyolo [--instance-dir PATH] guest rollback\nUpgrade the installed default guest, or restore its previous selection without a registry request.\nUpgrade resolves the installed host's compatibility tag once. --index pins an explicit OCI index.\nThe selected guest applies to the next sandbox boot. Running guests keep their existing inputs.\nStop and start an agent to use the selected guest. Host binaries and persistent state stay unchanged.\nPrint the selected guest and its previous selection as JSON.\n\nsafeyolo [--instance-dir PATH] guest acquire --package-info FILE --write-selection FILE [--store DIRECTORY] [--index sha256:DIGEST]\nPrepare a compatible guest for the verified installer.\nWithout --index, resolve the package compatibility tag. --index pins the OCI index for first acquisition.\nPrint the prepared asset directory and write its OCI selection as JSON.\nExisting installed selections are retained even with --index; use guest upgrade to change them.\nDownloads and prepared trees stay in HOME/.local/share/safeyolo/guests by default.\nKeep this directory: installations and rollback selections reference its trees. --store selects another persistent directory.\n\nsafeyolo guest download --package-info FILE [--store DIRECTORY] [--index sha256:DIGEST] [--prepare]\nDownload and verify the compatible guest archive. By default, do not extract it.\n--prepare also attempts early cache extraction without changing host settings or asking for authentication.\nDuring download, --prepare decodes into a private temporary tar file. Extraction waits for archive size and digest verification. Temporary disk use includes the decoded archive.\nLinux uses existing validated UID/GID ranges and namespace authorization without sudo. Missing host setup defers preparation to the ordinary installer after host consent.\nThe installer checks its actual host settings and guest selection before activation.\nPrint its verified index digest. The installer can then acquire that exact index and reuse the archive.\nInterrupting the download removes its partial blob and retains completed verified blobs.\nDuring early extraction, interruption waits for extraction and private staging cleanup before exit. A completed verified tree remains reusable.\nExplicit platform inputs remain available through install.sh --platform-assets DIRECTORY.";
+pub const HELP: &str = "safeyolo [--instance-dir PATH] guest upgrade [--index sha256:DIGEST]\nsafeyolo [--instance-dir PATH] guest rollback\nUpgrade the installed default guest, or restore its previous selection without a registry request.\nUpgrade resolves the installed host's compatibility tag once. --index pins an explicit OCI index.\nThe selected guest applies to the next sandbox boot. Running guests keep their existing inputs.\nStop and start an agent to use the selected guest. Host binaries and persistent state stay unchanged.\nPrint the selected guest and its previous selection as JSON.\n\nsafeyolo [--instance-dir PATH] guest acquire --package-info FILE --write-selection FILE [--store DIRECTORY] [--index sha256:DIGEST]\nPrepare a compatible guest for the verified installer.\nWithout --index, resolve the package compatibility tag. --index pins the OCI index for first acquisition.\nPrint the prepared asset directory and write its OCI selection as JSON.\nExisting installed selections are retained even with --index; use guest upgrade to change them.\nDownloads and prepared trees stay in HOME/.local/share/safeyolo/guests by default.\nKeep this directory: installations and rollback selections reference its trees. --store selects another persistent directory.\n\nsafeyolo guest download --package-info FILE [--store DIRECTORY] [--index sha256:DIGEST] [--prepare]\nDownload and verify the compatible guest archive. By default, do not extract it.\n--prepare also attempts early cache extraction without changing host settings or asking for authentication.\nDuring download, --prepare decodes into a private temporary tar file. Extraction waits for archive size and digest verification. Temporary disk use includes the decoded archive.\nLinux uses existing validated UID/GID ranges and namespace authorization without sudo. Missing host setup defers preparation to the ordinary installer after host consent.\nThe installer checks its actual host settings and guest selection before activation.\nPrint its verified index digest. The installer can then acquire that exact index and reuse the archive.\nInterrupting the download removes its partial blob and retains completed verified blobs.\nDuring early extraction, interruption waits for extraction and private staging cleanup before exit. A completed verified tree remains reusable.\nExplicit platform inputs remain available through install.sh --platform-assets DIRECTORY.\n\nsafeyolo guest kernel-assets --help\nObtain and verify kernel analysis files for a recorded boot Image, separately from ordinary installation.";
 
 #[derive(Debug)]
 struct PackageGuest {
@@ -825,6 +828,12 @@ fn guest_store_directory(store: Option<PathBuf>) -> Result<PathBuf, Error> {
 }
 
 pub async fn run(root: &Path, arguments: &[OsString]) -> Result<(), Error> {
+    if arguments
+        .first()
+        .is_some_and(|value| value == "kernel-assets")
+    {
+        return kernel::run(&arguments[1..]).await;
+    }
     if matches!(arguments, [help] if help == "--help")
         || matches!(arguments, [command, help] if matches!(command.to_str(), Some("acquire" | "download" | "upgrade" | "rollback")) && help == "--help")
     {

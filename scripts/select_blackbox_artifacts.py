@@ -474,11 +474,20 @@ def guest_child(children: list[dict], platforms: list[str], platform: str, annot
 
 def verify_guest_child(value: dict, platform: str, annotations: dict) -> None:
     if (value["schemaVersion"] != 2 or value["mediaType"] != "application/vnd.oci.image.manifest.v1+json"
-            or value["artifactType"] != "application/vnd.safeyolo.guest.v1" or len(value["layers"]) != 1
+            or value["artifactType"] != "application/vnd.safeyolo.guest.v1" or len(value["layers"]) not in (1, 2)
             or not isinstance(value["annotations"], dict) or any(value["annotations"].get(key) != annotations[key] for key in (
                 "org.opencontainers.image.source", "org.opencontainers.image.revision",
                 "org.opencontainers.image.version", "dev.safeyolo.guest.compatibility"))):
         raise ValueError("guest child identity/layout differs from the complete index")
+    image = value["annotations"].get("dev.safeyolo.guest.kernel-image")
+    if len(value["layers"]) == 2:
+        analysis = value["layers"][1]
+        if platform != "darwin-arm64" or analysis["mediaType"] != "application/vnd.safeyolo.kernel-analysis.v1.tar+zstd":
+            raise ValueError("kernel analysis layer must select darwin-arm64")
+        digest(image)
+        public_descriptor(analysis)
+    elif image is not None:
+        raise ValueError("kernel Image identity requires its analysis layer")
     config, archive = value["config"], value["layers"][0]
     if (config["mediaType"] != "application/vnd.safeyolo.guest.platform.v1+json"
             or archive["mediaType"] != "application/vnd.safeyolo.guest.v1.tar+zstd"):
