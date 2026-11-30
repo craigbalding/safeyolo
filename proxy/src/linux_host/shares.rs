@@ -45,8 +45,30 @@ exec </dev/null
 IFS= read -r identity < /proc/self/stat
 printf '%s\0' "$identity"
 exec 1>&2
-shift
+metadata=$2
+shift 2
+if [ "$metadata" = worker ]; then
+    # Only this isolated Gofer changes identity. Keep its existing filesystem
+    # capabilities and mount-setup capability across exec; runsc drops the
+    # latter before serving. The coding process gains no capabilities.
+    caps=-all,+chown,+dac_override,+fowner,+fsetid,+sys_chroot,+sys_admin
+    exec setpriv --reuid=1000 --regid=1000 --keep-groups --pdeathsig=keep \
+        --inh-caps="$caps" --ambient-caps="$caps" "$@"
+fi
 exec "$@""#;
+
+fn share_uses_worker_metadata(source: &File) -> io::Result<bool> {
+    let mut filesystem = std::mem::MaybeUninit::<libc::statfs>::uninit();
+    // fstatfs observes the pinned source, without reopening a replaceable path.
+    if unsafe { libc::fstatfs(source.as_raw_fd(), filesystem.as_mut_ptr()) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // FUSE includes virtiofs. These filesystems can synthesize ownership from
+    // the stat caller. Use the mapped host account's metadata over lisafs;
+    // root-Sentry directfs stat would otherwise import synthetic root owners.
+    // libc uses different signedness for f_type on GNU and musl targets.
+    Ok(unsafe { filesystem.assume_init() }.f_type as u64 == libc::FUSE_SUPER_MAGIC as u64)
+}
 
 fn parse_gofer_stat(stat: &str) -> Result<(u32, u32, &str), Error> {
     if stat.is_empty() || stat.len() >= 4096 {
@@ -646,6 +668,7 @@ pub(crate) async fn attach(
         .read(true)
         .custom_flags(libc::O_PATH | libc::O_DIRECTORY | libc::O_NOFOLLOW)
         .open(&source)?;
+    let worker_metadata = share_uses_worker_metadata(&source_fd)?;
     let guest = GuestTarget::open(&run, &target, false)
         .await
         .map_err(|error| format!("could not prepare extra mount at {target}: {error}"))?;
@@ -695,7 +718,13 @@ pub(crate) async fn attach(
             "share-gofer-source",
         ])
         .arg(&source)
+        .arg(if worker_metadata { "worker" } else { "root" })
         .arg(super::runtime_path()?)
+        .arg(if worker_metadata {
+            "--directfs=false"
+        } else {
+            "--directfs=true"
+        })
         .args([
             // This gofer serves only an extra share, rooted at /. It has no
             // proxy mount, so no host socket belongs to its allowed paths.
@@ -748,7 +777,12 @@ pub(crate) async fn attach(
         share["gofer_token"] = token.into();
         share["state"] = "mounting".into();
         run.save_share(&share)?;
-        let response = rpc(&run, json!({"method":"Fs.Mount","arg":{"container_id":run.id,"source":format!("safeyolo-share-{id}"),"target":guest.path,"fs_type":"gofer","flags":6 | u64::from(read_only),"data":"cache=remote_revalidating,directfs"}}), Some(connection.as_raw_fd())).await?;
+        let data = if worker_metadata {
+            "cache=remote_revalidating"
+        } else {
+            "cache=remote_revalidating,directfs"
+        };
+        let response = rpc(&run, json!({"method":"Fs.Mount","arg":{"container_id":run.id,"source":format!("safeyolo-share-{id}"),"target":guest.path,"fs_type":"gofer","flags":6 | u64::from(read_only),"data":data}}), Some(connection.as_raw_fd())).await?;
         if response["success"] != true {
             share["state"] = "refused".into();
             return Err(format!("extra mount {target} failed: {}; requires Fs.Mount support", response["err"]).into());
@@ -1123,6 +1157,7 @@ mod tests {
             command
                 .args(["-eu", "-c", PIN_GOFER_SOURCE, "share-gofer-source"])
                 .arg(&source)
+                .arg("root")
                 .args([
                     "/bin/sh",
                     "-eu",
@@ -1183,6 +1218,7 @@ mod tests {
                 "share-gofer-source",
             ])
             .arg(fixture.path())
+            .arg("root")
             .args([
                 "/bin/sh",
                 "-eu",
