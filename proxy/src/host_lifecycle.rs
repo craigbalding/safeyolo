@@ -1678,7 +1678,7 @@ pub(super) async fn start_inner(
     let agent = &current;
     let observed = runtime(agent).await?;
     check()?;
-    let result: Result<Value, Error> = async {
+    let mut result: Result<Value, Error> = async {
     let state = observed
         .get("agent_state")
         .and_then(Value::as_str)
@@ -1835,6 +1835,10 @@ pub(super) async fn start_inner(
     );
     runtime(agent).await
     }.await;
+    if let Ok(observed) = &mut result {
+        let capture = crate::kernel_vmcore::observe(agent, observed).await;
+        observed["vmcore"] = capture;
+    }
     if !result.as_ref().is_ok_and(|value| {
         value["status_code"]
             .as_u64()
@@ -2475,6 +2479,22 @@ async fn stop_locked(
         json!({"reason":"user_request"}),
     );
     let mut result = runtime(agent).await?;
+    if result["runtime_state"] == "stopped" {
+        let capture_cleanup = (|| {
+            let context = crate::guest_commands::read_state(
+                &agent_dir(&agent.name).join("config-share/host-launch-context.json"),
+            )?;
+            if let Some(context) = context {
+                crate::kernel_vmcore::release_unused(&context)?;
+            }
+            Ok::<_, Error>(())
+        })();
+        if let Err(error) = capture_cleanup {
+            result["vmcore_storage_warning"] = json!(format!(
+                "VM stopped; unused capture storage was retained: {error}"
+            ));
+        }
+    }
     if let Some(warning) = command_warning {
         result["command_stop_warning"] = warning.into();
     }

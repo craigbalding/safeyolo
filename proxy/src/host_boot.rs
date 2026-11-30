@@ -293,7 +293,7 @@ pub(crate) async fn stage(agent: &Agent, ip: &str, run_id: &str) -> Result<Value
     }
     let previous = crate::guest_commands::read_state(&share.join("host-launch-context.json"))?
         .unwrap_or(Value::Null);
-    let context = json!({"generation":run_id,"agent_id":agent.id,"ip":ip,"workspace":workspace,"memory_mb":agent.memory_mb.unwrap_or(4096),
+    let mut context = json!({"generation":run_id,"agent_id":agent.id,"ip":ip,"workspace":workspace,"memory_mb":agent.memory_mb.unwrap_or(4096),
         "kfence_sample_interval_ms":agent.kfence_sample_interval_ms,
         "guest_inputs":guest_inputs,"host_package":host_package,
         "extra_shares":shares.iter().map(|(host,guest,ro)| json!({"host_path":host,"guest_path":guest,"read_only":ro})).collect::<Vec<_>>(),
@@ -404,7 +404,24 @@ pub(crate) async fn stage(agent: &Agent, ip: &str, run_id: &str) -> Result<Value
     }
     // Select the new context and command wrappers only after host preparation
     // succeeds. Command staging restores unwrapped inputs if publication fails.
-    crate::guest_commands::stage(&home, &share, &host_package.join("assets/guest"), context)
+    context["vmcore"] =
+        crate::kernel_vmcore::stage(agent, &share, &guest_inputs, run_id, &previous)?;
+    let staged = crate::guest_commands::stage(
+        &home,
+        &share,
+        &host_package.join("assets/guest"),
+        context.clone(),
+    );
+    if let Err(error) = &staged
+        && let Err(cleanup) = crate::kernel_vmcore::release_unused(&context)
+    {
+        return Err(format!(
+            "{error}; unused vmcore storage retained at {}: {cleanup}",
+            context["vmcore"]["host_directory"]
+        )
+        .into());
+    }
+    staged
 }
 
 async fn stage_skills(source: &Path, share: &Path) -> Result<(), Error> {
@@ -969,6 +986,9 @@ mod package_tests {
             host_script: None,
             memory_mb: None,
             kfence_sample_interval_ms: None,
+            vmcore: false,
+            vmcore_directory: None,
+            vmcore_memory_mb: None,
             rootfs_overlay: None,
             nested_docker: false,
             user_default_args: vec![],

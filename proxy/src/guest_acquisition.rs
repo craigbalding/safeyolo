@@ -42,6 +42,7 @@ mod namespace;
 #[path = "guest_acquisition/upgrade.rs"]
 mod upgrade;
 
+pub(crate) use components::hash_file as sha256_file;
 use download_timing::DownloadTiming;
 
 /// Select a complete installed host/guest pair without initializing state.

@@ -19,6 +19,9 @@ pub(crate) const CONFIGURATION_FIELDS: &[&str] = &[
     "host_script",
     "memory_mb",
     "kfence_sample_interval_ms",
+    "vmcore",
+    "vmcore_directory",
+    "vmcore_memory_mb",
     "rootfs_overlay",
     "nested_docker",
     "user_default_args",
@@ -38,6 +41,9 @@ pub(crate) struct Agent {
     pub(crate) host_script: Option<String>,
     pub(crate) memory_mb: Option<i64>,
     pub(crate) kfence_sample_interval_ms: Option<i64>,
+    pub(crate) vmcore: bool,
+    pub(crate) vmcore_directory: Option<String>,
+    pub(crate) vmcore_memory_mb: Option<i64>,
     pub(crate) rootfs_overlay: Option<String>,
     pub(crate) nested_docker: bool,
     pub(crate) user_default_args: Vec<String>,
@@ -57,6 +63,7 @@ impl Agent {
             "launcher",
             "host_script",
             "rootfs_overlay",
+            "vmcore_directory",
         ] {
             if table.get(key).is_some_and(|item| item.as_str().is_none()) {
                 return Err(format!("agent {key} must be a string").into());
@@ -68,7 +75,7 @@ impl Agent {
         {
             return Err("agent memory_mb must be a positive integer".into());
         }
-        for key in ["dangerously_allow_unowned", "nested_docker"] {
+        for key in ["dangerously_allow_unowned", "nested_docker", "vmcore"] {
             if table.get(key).is_some_and(|item| item.as_bool().is_none()) {
                 return Err(format!("{key} must be a Boolean").into());
             }
@@ -81,6 +88,24 @@ impl Agent {
             return Err("agent kfence_sample_interval_ms must be a nonnegative integer".into());
         }
         let integer = |key| table.get(key).and_then(Item::as_integer);
+        if table
+            .get("vmcore_memory_mb")
+            .is_some_and(|item| item.as_integer().is_none_or(|value| value <= 0))
+        {
+            return Err("agent vmcore_memory_mb must be a positive integer".into());
+        }
+        let vmcore = table.get("vmcore").and_then(Item::as_bool).unwrap_or(false);
+        if vmcore && string("vmcore_directory").is_none_or(|directory| directory.is_empty()) {
+            return Err(
+                "vmcore capture needs --vmcore-directory for its private durable output".into(),
+            );
+        }
+        if vmcore
+            && integer("vmcore_memory_mb").unwrap_or(crate::kernel_vmcore::DEFAULT_MEMORY_MB)
+                >= integer("memory_mb").unwrap_or(4096)
+        {
+            return Err("capture memory must be smaller than the VM's total memory".into());
+        }
         let strings = |key| -> Result<Vec<String>, Error> {
             let Some(item) = table.get(key) else {
                 return Ok(Vec::new());
@@ -106,6 +131,9 @@ impl Agent {
             host_script: string("host_script"),
             memory_mb: integer("memory_mb"),
             kfence_sample_interval_ms: integer("kfence_sample_interval_ms"),
+            vmcore,
+            vmcore_directory: string("vmcore_directory"),
+            vmcore_memory_mb: integer("vmcore_memory_mb"),
             rootfs_overlay: string("rootfs_overlay"),
             nested_docker: table
                 .get("nested_docker")
@@ -385,14 +413,17 @@ pub(crate) async fn configure_with_host_state(
                 .to_string_lossy()
                 .as_ref(),
             ),
-            "memory_mb" => {
+            "memory_mb" | "vmcore_memory_mb" => {
                 let memory: i64 = text.parse()?;
                 if memory <= 0 {
-                    return Err("agent memory_mb must be positive".into());
+                    return Err(format!("agent {key} must be positive").into());
                 }
                 value(memory)
             }
-            "dangerously_allow_unowned" | "nested_docker" => value(text.parse::<bool>()?),
+            "dangerously_allow_unowned" | "nested_docker" | "vmcore" => {
+                value(text.parse::<bool>()?)
+            }
+            "vmcore_directory" => value(std::path::absolute(text)?.to_string_lossy().as_ref()),
             "kfence_sample_interval_ms" => {
                 let interval: i64 = text.parse()?;
                 if interval < 0 {

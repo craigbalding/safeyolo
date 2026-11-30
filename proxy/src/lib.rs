@@ -99,6 +99,7 @@ pub mod ignored_host_logger;
 pub mod inspection;
 pub mod jobs;
 mod kernel_kfence;
+mod kernel_vmcore;
 pub mod memory_monitor;
 mod memory_runtime;
 pub mod metrics;

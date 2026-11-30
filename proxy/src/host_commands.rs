@@ -11,7 +11,7 @@ use std::{
 #[cfg(any(target_os = "macos", test))]
 use tokio::io::AsyncReadExt;
 
-pub const AGENT_HELP: &str = "safeyolo [--instance-dir PATH] agent launch [WORKSPACE] [--name NAME] [--harness claude|codex] [--launcher LAUNCHER] [--authentication client|host-vault]\nsafeyolo [--instance-dir PATH] agent auth NAME [--json]\nsafeyolo [--instance-dir PATH] agent create|configure NAME --workspace PATH [--memory MB] [--kfence-sample-interval-ms MS] [--nested-docker true|false] [--mount HOST:GUEST[:ro]] [--launcher tmux-window|tmux-pane|supervisor|SCRIPT] [--host-script SCRIPT] [--command COMMAND] [--dangerously-allow-unowned]\nsafeyolo [--instance-dir PATH] agent start NAME [--foreground|--sandbox-only] [--dangerously-allow-unowned] [-- ARGUMENTS...]\nsafeyolo [--instance-dir PATH] agent status|stop|cleanup|attach|present|diagnostics NAME\nsafeyolo [--instance-dir PATH] agent recover NAME [--timeout SECONDS]\nsafeyolo [--instance-dir PATH] agent watch NAME [--history COUNT] [--once] [--plain]\nsafeyolo [--instance-dir PATH] agent shell [--persistent] [--] NAME [-c COMMAND]\nsafeyolo [--instance-dir PATH] agent mount NAME HOST:GUEST[:ro]\nsafeyolo [--instance-dir PATH] agent unmount NAME GUEST\nsafeyolo [--instance-dir PATH] agent mounts add|update NAME HOST:GUEST[:ro]\nsafeyolo [--instance-dir PATH] agent mounts remove NAME GUEST\nsafeyolo [--instance-dir PATH] agent retire NAME [--yes]\nsafeyolo [--instance-dir PATH] agent diagnostics NAME relays|dump|cancel INSTANCE ID\nSaved mount add/update replaces that guest destination; remove selects the guest path. Saved edits affect the next explicit start; live mount/unmount affects only the current run. A live-removed saved mount returns on restart. retire without --yes previews effects and retained paths/references. --yes stops/cleans the selected agent and removes its saved definition while retaining its home and external data. Home deletion is separate.\nLaunch defaults to the current directory, reuses an unambiguous saved workspace/name harness, and defaults new agents to Claude. Setup and optional Claude host-state copying require host consent. Codex uses agent-local authentication and settings. Detach from the agent terminal to review requests here. Configure changes apply at the next sandbox start. KFENCE sampling applies to managed VZ kernels: 0 disables sampling; an unset selection uses the kernel build default (off in the managed kernel); a positive interval in milliseconds requests sampling after a stop/start. agent diagnostics reports observed support and state separately from the saved setting. Linux nested-docker enables guest mount and namespace administration for an inner Docker daemon; it adds no host mounts or network interface. Mount and unmount change only the current sandbox; saved mounts are unchanged and apply again on restart. Busy removal is refused. Copied or already resident data is not erased. Start arguments affect only that launch. Attach never launches an absent coding agent. Shell is independent. For runtime, coding-agent, terminal or shell failures, use agent diagnostics NAME; it probes the selected runtime/control and reports a targeted next_action. Use doctor for host/pipeline probes, or diagnose for saved/current policy and audit availability without test traffic.";
+pub const AGENT_HELP: &str = "safeyolo [--instance-dir PATH] agent launch [WORKSPACE] [--name NAME] [--harness claude|codex] [--launcher LAUNCHER] [--authentication client|host-vault]\nsafeyolo [--instance-dir PATH] agent auth NAME [--json]\nsafeyolo [--instance-dir PATH] agent create|configure NAME --workspace PATH [--memory MB] [--kfence-sample-interval-ms MS] [--vmcore true|false] [--vmcore-directory PATH] [--vmcore-memory-mb MB] [--nested-docker true|false] [--mount HOST:GUEST[:ro]] [--launcher tmux-window|tmux-pane|supervisor|SCRIPT] [--host-script SCRIPT] [--command COMMAND] [--dangerously-allow-unowned]\nsafeyolo [--instance-dir PATH] agent start NAME [--foreground|--sandbox-only] [--dangerously-allow-unowned] [-- ARGUMENTS...]\nsafeyolo [--instance-dir PATH] agent status|stop|cleanup|attach|present|diagnostics NAME\nsafeyolo [--instance-dir PATH] agent recover NAME [--timeout SECONDS]\nsafeyolo [--instance-dir PATH] agent watch NAME [--history COUNT] [--once] [--plain]\nsafeyolo [--instance-dir PATH] agent shell [--persistent] [--] NAME [-c COMMAND]\nsafeyolo [--instance-dir PATH] agent mount NAME HOST:GUEST[:ro]\nsafeyolo [--instance-dir PATH] agent unmount NAME GUEST\nsafeyolo [--instance-dir PATH] agent mounts add|update NAME HOST:GUEST[:ro]\nsafeyolo [--instance-dir PATH] agent mounts remove NAME GUEST\nsafeyolo [--instance-dir PATH] agent retire NAME [--yes]\nsafeyolo [--instance-dir PATH] agent diagnostics NAME relays|dump|cancel INSTANCE ID\nSaved mount add/update replaces that guest destination; remove selects the guest path. Saved edits affect the next explicit start; live mount/unmount affects only the current run. A live-removed saved mount returns on restart. retire without --yes previews effects and retained paths/references. --yes stops/cleans the selected agent and removes its saved definition while retaining its home and external data. Home deletion is separate.\nLaunch defaults to the current directory, reuses an unambiguous saved workspace/name harness, and defaults new agents to Claude. Setup and optional Claude host-state copying require host consent. Codex uses agent-local authentication and settings. Detach from the agent terminal to review requests here. Configure changes apply at the next sandbox start. KFENCE sampling applies to managed VZ kernels: 0 disables sampling; an unset selection uses the kernel build default (off in the managed kernel); a positive interval in milliseconds requests sampling after a stop/start. agent diagnostics reports observed support and state separately from the saved setting. VMcore capture is off by default. --vmcore true requires --vmcore-directory PATH. It reserves 128 MiB of guest RAM by default and preallocates guest RAM plus 1 MiB of private destination space. Changes require stop/start; diagnostics reports actual readiness. Capture applies to managed VZ Linux guests, not the Linux host. Linux nested-docker enables guest mount and namespace administration for an inner Docker daemon; it adds no host mounts or network interface. Mount and unmount change only the current sandbox; saved mounts are unchanged and apply again on restart. Busy removal is refused. Copied or already resident data is not erased. Start arguments affect only that launch. Attach never launches an absent coding agent. Shell is independent. For runtime, coding-agent, terminal or shell failures, use agent diagnostics NAME; it probes the selected runtime/control and reports a targeted next_action. Use doctor for host/pipeline probes, or diagnose for saved/current policy and audit availability without test traffic.";
 
 pub fn handles(args: &[String]) -> bool {
     args.first().is_some_and(|arg| {
@@ -201,6 +201,31 @@ pub(crate) fn print(value: &Value) -> Result<(), Error> {
             text(&value["terminal_state"])
         );
         field("Guest control", &value["control_state"]);
+        if let Some(capture) = value.get("vmcore")
+            && (capture["selected"]["enabled"] == true
+                || matches!(
+                    capture["state"].as_str(),
+                    Some("ready" | "not_ready" | "stale")
+                ))
+        {
+            field("VMcore capture", &capture["state"]);
+            field(
+                "VMcore selected directory (next boot)",
+                &capture["selected"]["directory"],
+            );
+            field(
+                "VMcore reserved memory (bytes; observed)",
+                &capture["running"]["reserved_memory_bytes"],
+            );
+            field("VMcore observation", &capture["reason"]);
+            field("VMcore running observation", &capture["running"]["reason"]);
+            if let Some(reason) = capture["running"]["preparation"]["reason"].as_str() {
+                field(
+                    "VMcore preparation",
+                    &json!(reason.escape_debug().to_string()),
+                );
+            }
+        }
         if let Some(kfence) = value.get("kfence") {
             field(
                 "KFENCE running state",
@@ -313,6 +338,25 @@ pub(crate) fn print(value: &Value) -> Result<(), Error> {
             &value["configuration"]["kfence_sample_interval_ms"],
         );
         field("Activation", &value["scope"]);
+        if value["configuration"]["vmcore_directory"].is_string() {
+            field(
+                "VMcore capture (next VZ boot)",
+                &value["configuration"]["vmcore"],
+            );
+            field(
+                "VMcore destination",
+                &value["configuration"]["vmcore_directory"],
+            );
+            if value["configuration"]["vmcore"] == true {
+                let memory = value["configuration"]["vmcore_memory_mb"]
+                    .as_i64()
+                    .unwrap_or(crate::kernel_vmcore::DEFAULT_MEMORY_MB);
+                let storage = value["configuration"]["memory_mb"].as_i64().unwrap_or(4096) + 1;
+                println!(
+                    "Capture reserves {memory} MiB of guest memory and {storage} MiB of private disk space at the next VZ boot. Stop/start, then inspect agent diagnostics for actual readiness."
+                );
+            }
+        }
     } else if value.get("proxy_state").is_some() {
         field("Instance", &value["root"]);
         field("Proxy", &value["proxy_state"]);
@@ -669,6 +713,8 @@ pub(crate) async fn diagnostics(agent: &host_agents::Agent) -> Result<Value, Err
     let mut observed = Box::pin(host_lifecycle::operate("status", Some(&agent.id))).await?;
     observed["diagnostic_commands"] = diagnostic_commands(Some(&agent.name));
     observed["kfence"] = crate::kernel_kfence::observe_guest_kfence(agent).await;
+    let capture = crate::kernel_vmcore::observe(agent, &observed).await;
+    observed["vmcore"] = capture;
     observed["proxy_state"] = if proxy_live() {
         "running"
     } else {
@@ -865,6 +911,9 @@ async fn run_inner(args: &[String]) -> Result<i32, Error> {
                     "--workspace" => "folder",
                     "--memory" => "memory_mb",
                     "--kfence-sample-interval-ms" => "kfence_sample_interval_ms",
+                    "--vmcore" => "vmcore",
+                    "--vmcore-directory" => "vmcore_directory",
+                    "--vmcore-memory-mb" => "vmcore_memory_mb",
                     "--nested-docker" => "nested_docker",
                     "--mount" => "mounts",
                     "--launcher" => "launcher",
@@ -1164,6 +1213,9 @@ mod tests {
             host_script: None,
             memory_mb: None,
             kfence_sample_interval_ms: None,
+            vmcore: false,
+            vmcore_directory: None,
+            vmcore_memory_mb: None,
             rootfs_overlay: None,
             nested_docker: false,
             user_default_args: Vec::new(),

@@ -1007,6 +1007,12 @@ pub(super) fn inspection(observed: &Value) -> Value {
         value[field] = observed[field].clone();
     }
     value["proxy_attachment"] = observed["proxy_attachment"]["state"].clone();
+    value["vmcore"] = json!({
+        "state":observed["vmcore"]["state"],
+        "crash_loaded":observed["vmcore"]["running"]["crash_loaded"].as_bool(),
+        "reserved_memory_bytes":observed["vmcore"]["running"]["reserved_memory_bytes"].as_u64(),
+        "source":observed["vmcore"]["source"].as_str(),
+        "scope":"Readiness facts only; this inspection grants no memory-dump access."});
     value["launcher_kind"] = observed["launcher"]["kind"].clone();
     value["guest_exec_state"] = observed["shell"]["state"]
         .as_str()
@@ -1040,4 +1046,20 @@ pub(super) fn inspection(observed: &Value) -> Value {
         "The guest and coding harness respond. Proxy attachment is a separate observation."
     });
     value
+}
+
+#[cfg(test)]
+mod capture_inspection_tests {
+    use super::*;
+
+    #[test]
+    fn vmcore_inspection_exposes_facts_without_dump_paths_or_guest_error_text() {
+        let result = inspection(&json!({"vmcore":{"state":"not_ready",
+            "selected":{"directory":"private-outer-dump-path"},
+            "running":{"crash_loaded":true,"reserved_memory_bytes":134217728,
+                "reason":"private-guest-error", "preparation":{"host_directory":"private-outer-dump-path"}}}}));
+        assert_eq!(result["vmcore"]["crash_loaded"], true);
+        assert_eq!(result["vmcore"]["reserved_memory_bytes"], 134217728);
+        assert!(!result.to_string().contains("private-"));
+    }
 }

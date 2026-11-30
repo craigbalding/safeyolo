@@ -1051,8 +1051,8 @@ An unknown relocation offset, corrupt or mismatched file, unavailable tool, or
 unresolved address remains an explicit error. The retained source archive
 supplies the matching source when the temporary build directory no longer
 exists. Kernel debug information does not itself enable detection or capture.
-KFENCE has a separate selection described below. Kdump, vmcore capture and
-physical-VZ incident collection remain separate capabilities. Other runtimes
+KFENCE and opt-in [Linux vmcore capture](#opt-in-linux-vmcore-capture) have
+separate selections below. Physical-VZ incident collection remains separate. Other runtimes
 keep their existing diagnostics. A newly installed Image applies only to a
 subsequent guest boot.
 
@@ -1113,3 +1113,99 @@ Keep sampling off as the production default until representative native
 measurements justify a different selection. Emulated functional results do not
 establish native VZ overhead. KFENCE is a detection option; it is not a fix for
 the unidentified corruption motivating issue #1686.
+
+
+## Opt-in Linux vmcore capture
+
+The managed ARM64 kernel includes kexec file loading, crash-dump support and
+`/proc/vmcore`. Ordinary boots reserve no capture RAM or destination storage.
+The existing initramfs also serves as the capture userspace; the capture kernel
+is the same exact `Image`. Analysis assets use the existing Image-bound
+publication described above. A custom kernel must supply these facilities;
+configuration or build support alone does not establish current readiness.
+
+On the trusted macOS host, use the account owning the selected instance and a
+managed VZ agent named `work`. Choose a private durable directory on a filesystem
+with enough available space. The following saves the choice, interrupts that
+agent at the explicit stop, and starts a new VM boot:
+
+```sh
+safeyolo agent configure work --vmcore true --vmcore-directory /private/path/dumps
+safeyolo agent stop work
+safeyolo agent start work
+safeyolo agent diagnostics work
+```
+
+Select another instance with the usual `--instance-dir PATH`. Capture is off by
+default. Selection reserves 128 MiB of guest RAM; `--vmcore-memory-mb MB` changes
+that reservation when a particular supported kernel needs more. The reservation
+must be smaller than the VM's memory. Startup preallocates VM memory plus 1 MiB
+of destination space for the ELF header and notes, and refuses an unavailable
+reservation. A 4096 MiB VM therefore needs 4097 MiB of free capture storage.
+Saving a choice allocates neither RAM nor dump space. Changes apply only after
+stop/start. Linux gVisor reports this managed-kernel selection as not applicable;
+it does not capture the Linux host's memory.
+
+Startup and diagnostics report the saved selection separately from the running
+boot's preparation, actual crash-kernel load flag and reserved RAM. `ready`
+requires a successful load, a matching run and boot identity, and a present
+reserved destination. `not_ready` retains the preparation failure, including
+unsupported kernels, insufficient crash memory, bad kernel inputs or an
+unavailable destination. `stale` means preparation belongs to another boot or
+run. A failed observation leaves readiness unknown. Use `--json` for the full
+observation and its identities. Readiness describes preparation; only a completed
+capture establishes a dump. It cannot guarantee that devices, storage or the
+capture kernel will survive a later failure.
+
+A kernel panic transfers control to the loaded capture kernel. It writes Linux
+ELF core memory from `/proc/vmcore` to the selected run directory, then powers
+off. The directory is created as 0700 and files as 0600. Completed files are
+`vmcore-RUN.elf` and `vmcore-RUN.json`; the JSON records the original run, boot,
+Image hash, size and dump SHA-256. A failed write retains `.incomplete` material
+and prints the failure on the console; it publishes no completion receipt.
+An untouched reservation is released after the VM is confirmed stopped or at
+its next boot preparation. Partial and completed dumps remain with the existing
+evidence and retention owner. Disabling capture uses `--vmcore false` followed
+by stop/start; this does not delete retained dumps.
+
+Raw dumps may contain credentials and memory belonging to several inner
+workers. Keep the selected directory private and apply existing disclosure and
+retention rules. An inner worker's identity, diagnostics access or peer
+inspection does not grant access to the outer VM dump. Peer inspection reports
+capture state and resource facts without exposing destination paths or raw
+memory. No arbitrary host-file reader is added by capture.
+
+For analysis, take the Image hash from the completed dump receipt and obtain its
+exact assets through `safeyolo guest kernel-assets --image-sha256 sha256:DIGEST`.
+Verify the receipt's dump hash before analysis. Use a reader supporting that
+kernel and ARM64 layout; symbols for another Image are insufficient. For
+example, with matching unstripped `vmlinux`, the Python `drgn` API can inspect
+each present CPU's current task and saved stack:
+
+```python
+import drgn
+from drgn.helpers.linux.cpumask import for_each_present_cpu
+from drgn.helpers.linux.sched import cpu_curr
+
+program = drgn.Program()
+program.set_core_dump('/private/path/vmcore-RUN.elf')
+program.load_debug_info(['/private/path/kernel-analysis/vmlinux'])
+for cpu in for_each_present_cpu(program):
+    task = cpu_curr(program, cpu)
+    print(cpu, task.comm.string_(), program.stack_trace(task))
+```
+
+This opt-in path handles failures that enter the Linux panic/crash path.
+It does not change panic policy for an oops or warning, and does not turn every
+hang into a panic. A nonresponsive CPU or broken kexec path may prevent capture.
+Console logs and panic backtraces are useful but are not a memory dump. A VZ
+saved machine state is also distinct from a Linux vmcore. Even a usable dump
+may show the eventual victim without identifying the earlier corrupting write.
+
+The maintained functional probe is `tests/blackbox/kernel_vmcore.py`, with the
+disposable PID 1 fixture in `tests/fixtures/vmcore-init.c`. Run it only in an
+owned disposable ARM64 QEMU runtime: the positive case deliberately causes a
+panic after preparation. Its negative cases cover disabled capture, absent
+reservation, mismatched or unloadable Image, unavailable destination, stale
+boot state and a failed dump write. QEMU functional results do not establish
+physical VZ behaviour or native performance.

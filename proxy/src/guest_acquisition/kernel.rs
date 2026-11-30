@@ -340,7 +340,9 @@ pub(super) async fn run(arguments: &[OsString]) -> Result<(), Error> {
             "{}",
             serde_json::json!({"image_sha256":subject,"assets":assets,
             "support":{"debug_info":enabled("DEBUG_INFO"),"kallsyms":enabled("KALLSYMS"),
-                "kfence":enabled("KFENCE"),"kexec":enabled("KEXEC"),"crash_dump":enabled("CRASH_DUMP")},
+                "kfence":enabled("KFENCE"),"kexec":enabled("KEXEC"),
+                "kexec_file":enabled("KEXEC_FILE"),"crash_dump":enabled("CRASH_DUMP"),
+                "proc_vmcore":enabled("PROC_VMCORE")},
             "resolution":resolution})
         );
     } else {
@@ -349,12 +351,14 @@ pub(super) async fn run(arguments: &[OsString]) -> Result<(), Error> {
             assets.display()
         );
         println!(
-            "Build configuration: debug information={}, kallsyms={}, KFENCE={}, kexec={}, crash dump={}",
+            "Build configuration: debug information={}, kallsyms={}, KFENCE={}, kexec={}, kexec file loading={}, crash dump={}, proc vmcore={}",
             enabled("DEBUG_INFO"),
             enabled("KALLSYMS"),
             enabled("KFENCE"),
             enabled("KEXEC"),
-            enabled("CRASH_DUMP")
+            enabled("KEXEC_FILE"),
+            enabled("CRASH_DUMP"),
+            enabled("PROC_VMCORE")
         );
         if let Some(resolution) = resolution {
             println!("{resolution}");

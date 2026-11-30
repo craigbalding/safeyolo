@@ -44,6 +44,12 @@ mount -t proc proc /proc
 mount -t sysfs sys /sys
 mount -t devtmpfs dev /dev
 
+# A kdump boot must preserve the failed kernel instead of starting another
+# agent. The file loader selects this path explicitly for its capture kernel.
+if grep -qE '(^| )safeyolo\.vmcore=1( |$)' /proc/cmdline; then
+    exec /sbin/capture-vmcore
+fi
+
 # Mountpoints for the overlay stack. build-initramfs.sh pre-creates
 # /mnt/root; creating the other two here keeps the build script
 # agnostic to the init's mount topology.

@@ -92,6 +92,14 @@ stop_guest_clock() {
 # is enough; content isn't used.
 ls /safeyolo >/dev/null 2>&1 || true
 
+if [ -f /safeyolo/vmcore/selected ]; then
+    # A failed load leaves an explicit not-ready receipt and ordinary diagnosis
+    # available. A saved capture choice alone is never a readiness observation.
+    if ! "$GUEST_HELPER" vmcore prepare >/dev/console 2>&1; then
+        echo '[per-run] vmcore capture is not ready; inspect agent diagnostics' > /dev/console
+    fi
+fi
+
 # --------------------------------------------------------------------------
 # 1. Configure environment
 #

@@ -440,3 +440,11 @@ source = "proxy/config/native/policy.toml"
 pattern = 'unknown_creds = "(?P<mode>prompt)"'
 docs = ["website/how-it-works/policy-and-approvals/index.html"]
 must_contain = "sends unknown credentials for approval"
+
+
+[[assertion]]
+name = "vmcore-reserved-memory-default"
+source = "proxy/src/kernel_vmcore.rs"
+pattern = 'DEFAULT_MEMORY_MB: i64 = (?P<mib>\d+)'
+docs = ["docs/guest-oci.md"]
+must_contain = "Selection reserves {mib} MiB of guest RAM"
