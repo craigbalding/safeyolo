@@ -136,9 +136,9 @@ fi
 # KFENCE's enabled flag and counters describe the running kernel. Keep a
 # failed diagnostic mount visible without preventing ordinary guest startup.
 if [ "$needs_virtiofs_mount" = 1 ] && [ -d /sys/module/kfence ]; then
-    mkdir -p /sys/kernel/debug
     if ! mountpoint -q /sys/kernel/debug; then
-        mount -t debugfs -o nosuid,nodev,noexec debugfs /sys/kernel/debug ||
+        { mkdir -p /sys/kernel/debug &&
+            mount -t debugfs -o nosuid,nodev,noexec debugfs /sys/kernel/debug; } ||
             echo "KFENCE runtime statistics unavailable: debugfs mount failed" >&2
     fi
 fi
