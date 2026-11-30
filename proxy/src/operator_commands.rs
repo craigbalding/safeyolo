@@ -1393,9 +1393,11 @@ fn show_explanation(view: &Value) -> Result<(), Error> {
     if facts.get("requested_disclosure").is_some() {
         println!("Requested diagnostic disclosure:");
         show_evidence_fields(&facts["requested_disclosure"], 2);
+        resources::show_disclosure_categories(&facts["requested_disclosure"]);
         if !facts["operator_selection"].is_null() {
             println!("Narrowed operator selection:");
             show_evidence_fields(&facts["operator_selection"], 2);
+            resources::show_disclosure_categories(&facts["operator_selection"]);
         }
     }
     if let Some(routes) = facts["configured_routes"].as_array() {
@@ -1496,6 +1498,7 @@ pub(crate) fn show_approval(view: &Value) -> Result<(), Error> {
             .get("diagnostic_selection")
             .unwrap_or(&view["action"]["grant"]);
         show_evidence_fields(selected, 2);
+        resources::show_disclosure_categories(selected);
         println!(
             "Fixed results retain at most 2000 rows / 4 MiB for seven days. Audit history is independent of access expiry. Current runtime/membership observations are not reconstructed history. No room send, guest administration, lifecycle or policy change is granted. Use approvals narrow-diagnostics APPROVAL_ID --file SELECTION.json to prepare a narrower scope before deciding; inspect its returned preview."
         );

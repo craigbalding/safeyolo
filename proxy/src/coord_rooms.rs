@@ -754,7 +754,7 @@ pub(crate) async fn resources(
             return json!({"status":"unavailable","source":"NATS monitoring","reason":"monitor unavailable or broker identity changed"});
         }
     };
-    let mut broker = json!({"status":"observed","server_start":varz["start"],"process":saved["pid"].as_u64().and_then(|pid|u32::try_from(pid).ok()).map(crate::operator_stats::process::sample),
+    let mut broker = json!({"status":"observed","version":varz["version"],"server_start":varz["start"],"process":saved["pid"].as_u64().and_then(|pid|u32::try_from(pid).ok()).map(crate::operator_stats::process::sample),
         "connections":varz["connections"],"subscriptions":varz["subscriptions"],"slow_consumers":varz["slow_consumers"],
         "in_bytes":varz["in_bytes"],"out_bytes":varz["out_bytes"],"in_messages":varz["in_msgs"],"out_messages":varz["out_msgs"],
         "max_pending_bytes":varz["max_pending"],"max_payload_bytes":varz["max_payload"]});

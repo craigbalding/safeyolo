@@ -321,6 +321,54 @@ async fn resource_diagnosis_uses_the_operator_and_scoped_disclosure_boundaries()
     let id = pending["approval_id"].as_str().unwrap();
     let input = json!({"operation_id":"resource-read","grant":id,"filter":{"sources":["resource_detail"],"resource_deep":true}});
     assert_eq!(query(&f, input.clone()).await.status, 403);
+    let mut broad = request("resource-instance-explanation", false, vec!["helper"]);
+    broad["scope"]["audit"] = json!(false);
+    broad["scope"]["system_categories"] = json!(["resource_instance_detail"]);
+    let broad = submit(&f, broad).await;
+    let broad_id = broad["approval_id"].as_str().unwrap().to_owned();
+    let root = f.root.path().to_owned();
+    let shown_id = broad_id.clone();
+    let shown = tokio::task::spawn_blocking(move || {
+        std::process::Command::new(env!("CARGO_BIN_EXE_safeyolo"))
+            .env(safeyolo_proxy::host_root::ENVIRONMENT, "1")
+            .arg("--instance-dir")
+            .arg(root)
+            .args(["approvals", "show", &shown_id])
+            .output()
+            .unwrap()
+    })
+    .await
+    .unwrap();
+    assert!(
+        shown.status.success(),
+        "{}",
+        String::from_utf8_lossy(&shown.stderr)
+    );
+    let explanation = String::from_utf8(shown.stdout).unwrap();
+    assert!(
+        explanation.contains("All agents in this instance"),
+        "{explanation}"
+    );
+    assert!(explanation.contains("peers outside the selected agents"));
+    assert_eq!(
+        f.admin(
+            "POST",
+            &format!("/admin/approvals/{broad_id}"),
+            Some(json!({"decision":"reject"}))
+        )
+        .await
+        .status,
+        200
+    );
+    assert_eq!(
+        query(
+            &f,
+            json!({"operation_id":"resource-rejected","grant":broad_id})
+        )
+        .await
+        .status,
+        403
+    );
     approve(&f, id).await;
     let disclosed = query(&f, input.clone()).await;
     assert_eq!(disclosed.status, 200, "{}", disclosed.json());

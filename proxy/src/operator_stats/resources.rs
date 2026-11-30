@@ -832,7 +832,7 @@ mod tests {
                 .unwrap()
                 >= body.len() as u64
         );
-        let view = std::sync::Arc::new(crate::TrafficView::new(10, 8 * 1024 * 1024));
+        let view = std::sync::Arc::new(crate::traffic_view::TrafficView::new(10, 8 * 1024 * 1024));
         let exchange = view.begin(crate::traffic_view::RequestInfo {
             id: "temporary-export".into(),
             connection_id: "c".into(),
