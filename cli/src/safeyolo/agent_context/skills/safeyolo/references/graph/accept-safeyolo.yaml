@@ -727,7 +727,7 @@ nodes:
         - path: proxy/tests/native_coord/stage0.rs
           sha256: 055d2ffb8e70aedf8544e46ea5d8c0f77983dddb7ea32c09f96f19ca2a0ddcef
         - path: proxy/src/coord_rooms.rs
-          sha256: ba61d9ab029cdb7f28d6ec43dfdde07d4d2f02389e8e7fd43fee54bf2058be72
+          sha256: 18afb1f43837a215729b2cf6ffb2e9eb34151f4d6933d8ec7c5c2f91214a83a4
         - path: proxy/tests/native_coord/inventory.rs
           sha256: 1de6227ecdc2bbf2062f0e912c0c4ae7d6e149e2ea61837d75705393891b7276
         - path: proxy/src/agent_api/coord/inventory.rs

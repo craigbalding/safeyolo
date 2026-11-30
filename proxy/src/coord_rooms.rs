@@ -771,7 +771,11 @@ pub(crate) async fn resources(
         }
         Err(_) => json!({"status":"unavailable"}),
     };
-    if varz["jetstream"].is_object() {
+    // The pinned server returns an empty object when JetStream is disabled.
+    if varz["jetstream"]
+        .as_object()
+        .is_some_and(|js| !js.is_empty())
+    {
         broker["jetstream"] = match monitor_path(port, "/jsz").await {
             Ok(v) if v["disabled"] == true => json!({"status":"disabled"}),
             Ok(v) => {
