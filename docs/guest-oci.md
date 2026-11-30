@@ -557,6 +557,15 @@ sandbox to use the restored selection. Preserve home, workspace and required
 customisations through their existing owners; home-installed tools, the host's
 gVisor runtime and the separately supplied VZ boot kernel need their own updates.
 
+After recreation, the worker follows the shipped
+[guest restoration guidance](../cli/src/safeyolo/agent_context/skills/safeyolo/references/guest-tools.md#retain-and-restore-guest-changes)
+to inspect retained package/configuration state, restore missing task
+prerequisites within existing authority and verify useful work can continue.
+Keep setup purpose in the retained task note. Reuse satisfactory prerequisites;
+report unavailable restoration or configuration conflicts without widening access.
+The Debian capture integration requires its prepared image and matching staged
+helper; other distributions retain their own package mechanisms.
+
 For already-running Debian agents, [adopted signal assessment](signals.md#assess-running-debian-guests)
 can collect actual installed packages on explicit request or at a selected
 interval. It reassesses retained advisories without waiting for republication
