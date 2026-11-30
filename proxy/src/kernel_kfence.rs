@@ -8,6 +8,11 @@ pub(crate) fn vz_kernel_command_line(context: &Value, ephemeral: bool) -> String
     if let Some(interval) = context["kfence_sample_interval_ms"].as_u64() {
         line.push_str(&format!(" kfence.sample_interval={interval}"));
     }
+    if context["vmcore"]["enabled"] == true
+        && let Some(memory) = context["vmcore"]["reserved_memory_mb"].as_u64()
+    {
+        line.push_str(&format!(" crashkernel={memory}M"));
+    }
     if ephemeral {
         line.push_str(" safeyolo.ephemeral_upper=1");
     }
@@ -176,6 +181,24 @@ mod tests {
         assert!(
             vz_kernel_command_line(&json!({"kfence_sample_interval_ms":100}), true)
                 .ends_with("kfence.sample_interval=100 safeyolo.ephemeral_upper=1")
+        );
+    }
+
+    #[test]
+    fn capture_reserves_memory_only_for_the_selected_boot() {
+        assert!(
+            !vz_kernel_command_line(
+                &json!({"vmcore":{"enabled":false,"reserved_memory_mb":128}}),
+                false
+            )
+            .contains("crashkernel=")
+        );
+        assert!(
+            vz_kernel_command_line(
+                &json!({"vmcore":{"enabled":true,"reserved_memory_mb":128}}),
+                false
+            )
+            .ends_with("crashkernel=128M")
         );
     }
 

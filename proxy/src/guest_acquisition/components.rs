@@ -46,7 +46,7 @@ fn legacy_installer_omissions(package: &Path) -> bool {
     })
 }
 
-fn hash_file(path: &Path) -> Result<String, Error> {
+pub(crate) fn hash_file(path: &Path) -> Result<String, Error> {
     let mut input = fs::File::open(path)?;
     let mut hash = Context::new(&SHA256);
     let mut buffer = [0_u8; 64 * 1024];

@@ -2335,6 +2335,12 @@ fn spawn_vz(
         control.to_str().unwrap_or_default(),
         "--no-terminal",
     ]);
+    if launch_context["vmcore"]["enabled"] == true {
+        let directory = launch_context["vmcore"]["host_directory"]
+            .as_str()
+            .ok_or(io::Error::other("selected vmcore destination is missing"))?;
+        command.arg("--share").arg(format!("{directory}:vmcore:rw"));
+    }
     if !job || share.join("network").is_dir() {
         command.arg("--proxy-socket").arg(proxy);
     }

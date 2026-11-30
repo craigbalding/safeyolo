@@ -10,6 +10,7 @@ mod observation;
 mod probe;
 mod retained_state;
 mod supervision;
+mod vmcore;
 
 use serde_json::Value;
 use std::{
@@ -172,6 +173,8 @@ fn run() -> Result<i32, Error> {
         std::env::var_os("SAFEYOLO_COMMAND_SUPERVISOR_STOP"),
     )?;
     match args.as_slice() {
+        [capture, action] if capture == "vmcore" && action == "prepare" => vmcore::prepare(&paths),
+        [capture, action] if capture == "vmcore" && action == "status" => vmcore::status(&paths),
         [clock] if clock == "clock-sync" => clock::run(false),
         [clock, watch] if clock == "clock-sync" && watch == "watch" => clock::run(true),
         [state, rest @ ..] if state == "retained-state" => retained_state::run(rest),
@@ -182,7 +185,7 @@ fn run() -> Result<i32, Error> {
         }
         [help] if help == "--help" => {
             println!(
-                "safeyolo-guest [--context FILE] [--records DIR] [--state FILE] [--stop FILE] [--workspace DIR] git-credential get|store|erase | observe check | observe exec -- PROGRAM [ARGS] | observe stop GENERATION LAUNCH_ID | supervise [check | owner-binding | owner-exit BINDING STATUS] | clock-sync [watch] | probe ID [--ssh-port PORT] | desktop-probe | desktop-bridge --web DIRECTORY LOOPBACK:PORT VNC_LOOPBACK:PORT | lab-evidence capture --output DIR [--socket PATH] [--pane ID] [--file PATH] | lab-evidence redact [--check-text FILE | INPUT OUTPUT]\nGuest-only Linux executable. PID 1 launches supervise as the agent user and uses owner-binding/owner-exit to record its reaped owner. The host publishes command state in the shared home."
+                "safeyolo-guest [--context FILE] [--records DIR] [--state FILE] [--stop FILE] [--workspace DIR] git-credential get|store|erase | observe check | observe exec -- PROGRAM [ARGS] | observe stop GENERATION LAUNCH_ID | supervise [check | owner-binding | owner-exit BINDING STATUS] | clock-sync [watch] | vmcore prepare|status | probe ID [--ssh-port PORT] | desktop-probe | desktop-bridge --web DIRECTORY LOOPBACK:PORT VNC_LOOPBACK:PORT | lab-evidence capture --output DIR [--socket PATH] [--pane ID] [--file PATH] | lab-evidence redact [--check-text FILE | INPUT OUTPUT]\nGuest-only Linux executable. PID 1 launches supervise as the agent user and uses owner-binding/owner-exit to record its reaped owner. The host publishes command state in the shared home."
             );
             Ok(0)
         }

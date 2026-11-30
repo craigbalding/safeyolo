@@ -35,6 +35,12 @@ CONFIG_DEBUG_KERNEL=y
 CONFIG_DEBUG_INFO_DWARF4=y
 # CONFIG_DEBUG_INFO_NONE is not set
 CONFIG_KALLSYMS=y
+# The same relocatable Image can capture a crashed kernel. Memory is reserved
+# only when an operator selects crashkernel at boot.
+CONFIG_KEXEC_FILE=y
+CONFIG_CRASH_DUMP=y
+CONFIG_PROC_VMCORE=y
+CONFIG_RELOCATABLE=y
 # KFENCE is available for explicit boot-time selection. Sampling stays off.
 CONFIG_KFENCE=y
 CONFIG_KFENCE_SAMPLE_INTERVAL=0
