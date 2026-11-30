@@ -294,6 +294,7 @@ pub(crate) async fn stage(agent: &Agent, ip: &str, run_id: &str) -> Result<Value
     let previous = crate::guest_commands::read_state(&share.join("host-launch-context.json"))?
         .unwrap_or(Value::Null);
     let context = json!({"generation":run_id,"agent_id":agent.id,"ip":ip,"workspace":workspace,"memory_mb":agent.memory_mb.unwrap_or(4096),
+        "kfence_sample_interval_ms":agent.kfence_sample_interval_ms.unwrap_or(0),
         "guest_inputs":guest_inputs,"host_package":host_package,
         "extra_shares":shares.iter().map(|(host,guest,ro)| json!({"host_path":host,"guest_path":guest,"read_only":ro})).collect::<Vec<_>>(),
         "writable_mounts":shares.iter().filter(|(_,_,ro)| !ro).map(|(host,_,_)| host).collect::<Vec<_>>(),
@@ -967,6 +968,7 @@ mod package_tests {
             launcher: None,
             host_script: None,
             memory_mb: None,
+            kfence_sample_interval_ms: None,
             rootfs_overlay: None,
             nested_docker: false,
             user_default_args: vec![],

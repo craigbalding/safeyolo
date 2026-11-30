@@ -1050,6 +1050,64 @@ ARM64-capable tool. The output contains function names and source locations.
 An unknown relocation offset, corrupt or mismatched file, unavailable tool, or
 unresolved address remains an explicit error. The retained source archive
 supplies the matching source when the temporary build directory no longer
-exists. Kernel debug information does not itself enable KFENCE, kdump, vmcore
-capture or physical-VZ incident collection. Other runtimes keep their existing
-diagnostics. A newly installed Image applies only to a subsequent guest boot.
+exists. Kernel debug information does not itself enable detection or capture.
+KFENCE has a separate selection described below. Kdump, vmcore capture and
+physical-VZ incident collection remain separate capabilities. Other runtimes
+keep their existing diagnostics. A newly installed Image applies only to a
+subsequent guest boot.
+
+
+## KFENCE memory-error detection
+
+The maintained ARM64 kernel configuration includes Kernel Electric-Fence
+(KFENCE), with sampling disabled by default. The existing kernel builder and
+analysis publication retain the effective configuration and matching symbols.
+`guest kernel-assets` reports build support for its recorded Image. This report
+does not establish the state of a running guest.
+
+On the trusted macOS host, use the account that owns the selected instance and
+an existing managed VZ agent named `work`. Select an instance with the usual
+`--instance-dir PATH` option when needed. The guest must boot a kernel with
+KFENCE support. These commands save a 100 millisecond sampling interval, stop
+the selected agent, and start a new guest boot. The stop interrupts its current
+work; preserve that work before running the sequence.
+
+```sh
+safeyolo agent configure work --kfence-sample-interval-ms 100
+safeyolo agent stop work
+safeyolo agent start work
+safeyolo agent diagnostics work
+```
+
+Configuration output identifies the saved value and its next-start scope.
+Diagnostics reports the selected interval separately from the observed kernel,
+boot identity, interval and KFENCE enabled flag. `--json` includes the statistics,
+observation time and run identity. `active` requires a successful current guest
+read with a nonzero interval and an enabled flag. `inactive` means the interval
+is nonzero but the kernel reports KFENCE disabled. Missing statistics, an
+unsupported or unobserved custom kernel, a failed guest command, or a changed
+run leaves active state unknown. Installing a CLI, saving a setting, or replacing
+an Image cannot establish activation. Linux gVisor uses its host kernel and
+reports this managed-kernel selection as not applicable.
+
+To disable sampling, save `--kfence-sample-interval-ms 0`, then stop/start that
+agent when its work can be interrupted. Diagnostics reports the observed zero
+interval as `disabled`. The default is also zero when no selection is saved.
+Managed VZ startup mounts the kernel's debug filesystem for runtime statistics;
+a mount failure is visible and does not prevent ordinary guest startup.
+An older guest without those statistics remains unknown until they can be read.
+
+KFENCE samples eligible kernel heap allocations. It can detect guarded
+out-of-bounds accesses, use-after-free and invalid frees. Most allocations are
+not sampled. The fixed pool can fill, large allocations and excluded allocation
+paths are not covered, and writes within the bounds of a valid object are not
+detected. A clean run does not prove that memory corruption is absent. The
+sampling timer can wake an idle CPU. With the default 255 objects and 4 KiB
+pages, the guarded pool uses 2 MiB when allocated, plus metadata and page tables.
+The [kernel documentation](https://docs.kernel.org/dev-tools/kfence.html)
+describes sampling and coverage.
+
+Keep sampling off as the production default until representative native
+measurements justify a different selection. Emulated functional results do not
+establish native VZ overhead. KFENCE is a detection option; it is not a fix for
+the unidentified corruption motivating issue #1686.
