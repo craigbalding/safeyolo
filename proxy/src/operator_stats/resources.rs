@@ -850,7 +850,7 @@ mod tests {
             headers: vec![],
             started: 1.,
         });
-        exchange.response_head(200, vec![]);
+        exchange.response_head_observed(200, Some("HTTP/1.1"), vec![], Some(b"OK"));
         exchange.response_body(Some(&body));
         exchange.finish(None);
         let plan = view

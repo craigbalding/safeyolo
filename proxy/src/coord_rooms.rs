@@ -740,7 +740,7 @@ pub(crate) async fn resources(
         Err(_) => return json!({"status":"unavailable","source":"owned NATS record"}),
     };
     if !verified(root, &saved).await.unwrap_or(false) {
-        return json!({"status":"unavailable","source":"owned NATS process","reason":"saved process is absent or changed"});
+        return json!({"status":"unavailable","source":"owned NATS verification","reason":"saved process ownership, endpoints or monitoring could not be verified"});
     }
     let Some(port) = saved["monitor_port"]
         .as_u64()
