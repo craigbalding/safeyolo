@@ -419,6 +419,9 @@ impl CoordClient {
             && let Some(client) = client.as_ref()
         {
             let stats = client.statistics();
+            value["local_broker_client_id"] = json!(client.server_info().client_id);
+            value["local_broker_client_owner"] =
+                json!("proxy Coord client; match this ID with the owned broker connection page");
             value["local_client"] = json!({"in_bytes":stats.in_bytes.load(Ordering::Relaxed),"out_bytes":stats.out_bytes.load(Ordering::Relaxed),"in_messages":stats.in_messages.load(Ordering::Relaxed),"out_messages":stats.out_messages.load(Ordering::Relaxed),"connects":stats.connects.load(Ordering::Relaxed),"queue_occupancy":"unavailable from pinned async-nats client API"});
         }
         value

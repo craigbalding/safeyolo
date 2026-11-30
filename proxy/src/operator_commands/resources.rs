@@ -89,6 +89,14 @@ pub(super) fn show(value: &Value) {
         "Retained WebSocket disk",
         &value["retained_traffic"]["websocket_disk_bytes"],
     );
+    show_size(
+        "Retained WebSocket message records",
+        &value["retained_traffic"]["websocket_message_record_capacity_bytes"],
+    );
+    show_size(
+        "Retained flow records (estimate)",
+        &value["retained_traffic"]["flow_record_storage_bytes_estimate"],
+    );
     field(
         "Capture queued records",
         &value["capture_writer"]["queue"]["queued_records"],

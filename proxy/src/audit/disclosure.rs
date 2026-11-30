@@ -181,13 +181,15 @@ fn system_record(row: &Value, scope: &Scope) -> Option<Value> {
             details["largest_measured_owners"] = json!(
                 owners
                     .iter()
-                    .take(7)
+                    .take(9)
                     .filter_map(|owner| {
                         let name = owner["owner"].as_str()?;
                         if !matches!(
                             name,
                             "retained HTTP payload capacity"
                                 | "retained WebSocket memory capacity"
+                                | "retained WebSocket message records"
+                                | "retained flow record storage estimate"
                                 | "capture queue owned-byte estimate"
                                 | "audit queue owned-byte estimate"
                                 | "temporary decoder capacity"

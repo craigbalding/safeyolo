@@ -73,6 +73,8 @@ identities and broker start times identify restart boundaries.
 
 HTTP logical lengths count references. Owned payload capacity counts a shared
 allocation once. WebSocket disk spool lengths are separate from memory capacity.
+WebSocket message-vector capacity and trimmed-message counts are included;
+flow-record storage is an inline/container estimate with heap metadata excluded.
 Resident set size (RSS), private/shared residency, application capacity, allocator
 storage and disk lengths overlap; do not add them. Unexplained residency does
 not prove a leak or fragmentation. The report lists uncovered owners.

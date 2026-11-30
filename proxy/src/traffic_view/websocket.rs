@@ -46,7 +46,7 @@ impl Session {
         &self,
         seen: &mut std::collections::HashSet<usize>,
         remaining: &mut usize,
-    ) -> (u64, u64, u64, u64, u64) {
+    ) -> (u64, u64, u64, u64, u64, u64, u64) {
         let mut memory = 0;
         let mut disk = 0;
         let count = self.messages.len().min(*remaining);
@@ -66,6 +66,8 @@ impl Session {
             memory,
             disk,
             (self.messages.len() - count) as u64,
+            (self.messages.capacity() * std::mem::size_of::<Message>()) as u64,
+            self.trimmed,
         )
     }
 
@@ -449,6 +451,13 @@ mod resource_tests {
         assert_eq!(report["omitted_websocket_messages"], 5);
         assert_eq!(report["websocket_logical_bytes"], 40_000);
         assert_eq!(report["websocket_owned_capacity_bytes"], 2);
+        assert!(
+            report["websocket_message_record_capacity_bytes"]
+                .as_u64()
+                .unwrap()
+                >= 20_005 * std::mem::size_of::<Message>() as u64
+        );
+        assert_eq!(report["trimmed_websocket_messages"], 0);
         assert_eq!(
             view.lock().rows["many-messages"]
                 .websocket

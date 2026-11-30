@@ -313,6 +313,14 @@ fn findings(report: &Value) -> Value {
             report["retained_traffic"]["websocket_owned_capacity_bytes"].as_u64(),
         ),
         (
+            "retained WebSocket message records",
+            report["retained_traffic"]["websocket_message_record_capacity_bytes"].as_u64(),
+        ),
+        (
+            "retained flow record storage estimate",
+            report["retained_traffic"]["flow_record_storage_bytes_estimate"].as_u64(),
+        ),
+        (
             "capture queue owned-byte estimate",
             report["capture_writer"]["queue"]["queued_owned_bytes_estimate"].as_u64(),
         ),
@@ -844,7 +852,7 @@ mod tests {
         });
         exchange.response_head(200, vec![]);
         exchange.response_body(Some(&body));
-        exchange.finish_at(None, 2.);
+        exchange.finish(None);
         let plan = view
             .export(
                 "temporary-export",

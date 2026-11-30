@@ -25,13 +25,17 @@ struct Counts {
     websocket_capacity: u64,
     websocket_disk: u64,
     omitted_websocket_messages: u64,
+    websocket_record_capacity: u64,
+    trimmed_websocket_messages: u64,
 }
 impl Counts {
     fn document(&self) -> Value {
         json!({"flows":self.flows,"active_flows":self.active,"completed_retained_flows":self.flows-self.active,
             "http_logical_bytes":self.http_logical,"http_owned_capacity_bytes":self.http_capacity,
             "websocket_messages":self.websocket_messages,"websocket_logical_bytes":self.websocket_logical,
-            "websocket_owned_capacity_bytes":self.websocket_capacity,"websocket_disk_bytes":self.websocket_disk,"omitted_websocket_messages":self.omitted_websocket_messages})
+            "websocket_owned_capacity_bytes":self.websocket_capacity,"websocket_disk_bytes":self.websocket_disk,"omitted_websocket_messages":self.omitted_websocket_messages,
+            "websocket_message_record_capacity_bytes":self.websocket_record_capacity,"trimmed_websocket_messages":self.trimmed_websocket_messages,
+            "flow_record_storage_bytes_estimate":self.flows * std::mem::size_of::<Row>() as u64})
     }
     fn add(
         &mut self,
@@ -51,13 +55,15 @@ impl Counts {
             }
         }
         if let Some(ws) = &row.websocket {
-            let (messages, logical, capacity, disk, omitted) =
+            let (messages, logical, capacity, disk, omitted, records, trimmed) =
                 ws.resource_bytes(ws_seen, messages_left);
             self.websocket_messages += messages;
             self.websocket_logical += logical;
             self.websocket_capacity += capacity;
             self.websocket_disk += disk;
             self.omitted_websocket_messages += omitted;
+            self.websocket_record_capacity += records;
+            self.trimmed_websocket_messages += trimmed;
         }
     }
 }
@@ -141,6 +147,10 @@ impl TrafficView {
                 counts.websocket_logical += total.websocket_logical - before.websocket_logical;
                 counts.omitted_websocket_messages +=
                     total.omitted_websocket_messages - before.omitted_websocket_messages;
+                counts.websocket_record_capacity +=
+                    total.websocket_record_capacity - before.websocket_record_capacity;
+                counts.trimmed_websocket_messages +=
+                    total.trimmed_websocket_messages - before.trimmed_websocket_messages;
             }
             for body in [&row.request_body, &row.response_body] {
                 if let Body::Bytes(bytes) = body
@@ -160,6 +170,11 @@ impl TrafficView {
         let settings = json!({"max_flows":state.max_flows,"max_body_bytes":state.max_body_bytes,"pruned_flows":state.pruned_flows,
             "retention":"soft target while observation handles remain alive"});
         let partial = state.rows.len() > MAX_EXAMINED_FLOWS || total.omitted_websocket_messages > 0;
+        let flow_records = if subjects.is_none() {
+            state.rows.capacity()
+        } else {
+            total.flows as usize
+        };
         drop(state);
         let mut ranked: Vec<_> = groups
             .into_iter()
@@ -178,12 +193,20 @@ impl TrafficView {
         ranked.sort_by_key(|v| {
             std::cmp::Reverse(
                 v["http_owned_capacity_bytes"].as_u64().unwrap_or(0)
-                    + v["websocket_owned_capacity_bytes"].as_u64().unwrap_or(0),
+                    + v["websocket_owned_capacity_bytes"].as_u64().unwrap_or(0)
+                    + v["websocket_message_record_capacity_bytes"]
+                        .as_u64()
+                        .unwrap_or(0)
+                    + v["flow_record_storage_bytes_estimate"]
+                        .as_u64()
+                        .unwrap_or(0),
             )
         });
         let omitted_groups = ranked.len().saturating_sub(MAX_GROUPS);
         ranked.truncate(MAX_GROUPS);
         let mut report = total.document();
+        report["flow_record_storage_bytes_estimate"] =
+            json!(flow_records * std::mem::size_of::<(String, Row)>());
         report["status"] = json!(if partial { "partial" } else { "observed" });
         report["flow_scan_limit"] = json!(MAX_EXAMINED_FLOWS);
         report["websocket_message_scan_limit"] = json!(MAX_EXAMINED_MESSAGES);
@@ -191,7 +214,7 @@ impl TrafficView {
         report["settings"] = settings;
         report["contributors"] = json!(ranked);
         report["limits"] = json!([
-            "Logical bytes count references; owned capacity counts each shared payload allocation once, attributed to its first retained reference. Capacity excludes allocator metadata, row metadata and uninstrumented owners.",
+            "Logical bytes count references; owned capacity counts each shared payload allocation once, attributed to its first retained reference. Flow-record storage is a container/inline estimate; WebSocket record capacity measures the message vector. These exclude heap strings, hash indexes, allocator metadata and uninstrumented owners.",
             "WebSocket spool length is disk storage, not resident memory. Sampled process residency can overlap mapped spool pages.",
             "The largest 128 contributor groups are returned. Collection examines at most 20000 retained flow rows and 20000 WebSocket messages; partial totals are lower bounds."
         ]);
