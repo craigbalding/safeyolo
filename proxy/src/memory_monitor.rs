@@ -124,9 +124,22 @@ impl Drop for State {
 #[derive(Default)]
 pub struct MemoryMonitor {
     state: Mutex<State>,
+    pub(crate) resources: Mutex<crate::operator_stats::resources::History>,
+    pub(crate) idle_sampling: std::sync::atomic::AtomicBool,
 }
 
 impl MemoryMonitor {
+    pub(crate) fn resource_counts(&self) -> Value {
+        let Ok(state) = self.state.try_lock() else {
+            return serde_json::json!({"status":"unavailable"});
+        };
+        let connection_bytes =
+            state.connections.capacity() * std::mem::size_of::<(String, Connection)>();
+        let websocket_bytes =
+            state.websockets.capacity() * std::mem::size_of::<(String, WebSocket)>();
+        serde_json::json!({"status":"observed","active_connections":state.connections.len(),"active_websockets":state.websockets.len(),
+            "record_storage_bytes_estimate":connection_bytes+websocket_bytes,"limits":"Container storage estimate excludes hash indexes, strings, allocator overhead and transport buffers."})
+    }
     pub fn new() -> Self {
         Self::default()
     }
@@ -232,7 +245,11 @@ impl MemoryMonitor {
             info.sent += decoded_size()?;
         }
         let now = clock();
-        if now - state.last_event_time >= 60. {
+        if !self
+            .idle_sampling
+            .load(std::sync::atomic::Ordering::Relaxed)
+            && now - state.last_event_time >= 60.
+        {
             state.last_event_time = now;
             periodic(&state, now, sample()?, writer)?;
         }

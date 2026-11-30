@@ -238,6 +238,7 @@ passed to the existing storage/queue owners without a new positive-only rule.
 | `sse_streaming_enabled`, `sse_stream_json` | Booleans; `true`, `false` | Existing streaming inputs; response streaming consumer. Host exceptions remain policy. |
 | `flow_store_enabled`, `flow_store_db_path` | Boolean/path; `true`, `logs/flows.sqlite3` | Generated capture inputs; existing FlowRecorder and FlowStore. Context and evidence authority still govern capture. |
 | `flow_pruner_max`, `flow_pruner_max_body_bytes` | Integers; `5000`, `1073741824` | Existing inspector inputs; existing FlowStore pruner. Active flows remain retained. |
+| `resource_diagnostics` | Table; see [resource diagnostic settings](#resource-diagnostic-settings) | Idle resource observations, bounded recent history and material-event thresholds. These settings do not impose execution quotas or automatic repairs. |
 | `collaboration.max_participants`, `collaboration.max_message_bytes` | Integers; `8`, `1048576` | New approved collaboration rooms. The message bound counts UTF-8 body bytes. Zero skips the body check; HTTP/envelope/broker bounds still apply. |
 | `collaboration.default_ttl_seconds` | Integer; `3600` | Collaboration deadline measured from the request. Nonpositive defaults select 3600. See [collaboration limits](../cli/src/safeyolo/agent_context/skills/safeyolo/references/agent-api.md#approved-collaboration-rooms). |
 | `capture.max_request_body_bytes`, `capture.max_response_body_bytes` | Integers; `1048576`, `4194304` | Former flow-store tuning; FlowStore body limits. |
@@ -317,6 +318,51 @@ automatic refresh, snapshot status and stale/unavailable behavior. Advanced `[[p
 `[[scan_patterns]]`, service bindings, contract bindings and `[[risk]]` retain
 the shared evaluator and parser. Host expiry uses `expires`, evaluated at policy
 load/reload. Context never supplies trusted identity or capture authority.
+
+## Resource diagnostic settings
+
+Set these fields in `[resource_diagnostics]` in the selected instance's
+`config.toml`. The running proxy uses accepted configuration reloads. The
+resource report shows its effective thresholds. These are diagnostic
+significance thresholds, not execution quotas or retention changes.
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `rss_growth_bytes` | `268435456` | Proxy RSS growth above the first observed baseline. |
+| `queue_bytes` | `8388608` | Capture/audit queued owned-byte estimate and Coord's separate durable pending payload bytes. Coord storage is not a RAM attribution. |
+| `nats_pending_bytes` | `8388608` | Pending bytes in the observed broker client page; omitted clients remain unknown. |
+| `storage_free_bytes` | `536870912` | Low available storage on the instance data filesystem. |
+| `cpu_percent_one_core` | `90` | Sustained proxy CPU use, as a percentage of one core. |
+| `memory_percent` | `90` | Visible container memory use relative to a known limit, or visible host use computed from available memory when that limit is unavailable. These views are not added together. |
+| `sustain_seconds` | `30` | Minimum observed duration before pressure/backlog/source-failure entry. Drop/slow-consumer counter increases enter immediately. |
+| `recovery_seconds` | `30` | Minimum observed duration below the recovery threshold. A gap restarts this duration. |
+| `cooldown_seconds` | `300` | Minimum interval between continuing-incident summaries, with a five-second minimum. Escalation and recovery bypass this cooldown. |
+
+A zero byte or percentage threshold disables its condition. Recovery uses 80 percent of
+the entry measurement; low-storage recovery needs 120 percent of the configured
+free-space threshold. Escalation requires at least a further 50 percent of the
+last reported value or entry threshold, with a one-unit minimum. Continuing
+summaries retain incident duration, observed peak and suppressed observations.
+Stable high use does not emit one event per sample.
+
+Cheap observations run every five seconds and retain at most 120 samples in
+memory. Resource reporting scans at most 20000 retained flow rows and 20000
+WebSocket messages and returns the largest 128 contributor groups. A partial scan is labelled and its totals
+are lower bounds. Deep equality checks examine at most 4096 HTTP references
+and 64 MiB of reference lengths. These bounds do not delete retained traffic.
+Read cost and the recent history's estimated owned storage are included in
+structured output. Current capacity/queue peaks and sampled history have
+different measurement boundaries.
+
+Linux process evidence uses procfs, including available private/shared, swap,
+CPU, descriptor and input/output fields. Visible host/container memory and
+pressure observations are separate overlapping views. macOS uses native
+libproc and Mach timebase information for residency, CPU, threads, footprint,
+descriptors and input/output. Process private/shared residency and swap are
+unavailable in the macOS sampler. Unreadable fields stay null. The report lists
+uncovered owners, including NATS-client buffer occupancy and some protocol,
+inspection and allocator overhead. No RSS residual is labelled proven
+fragmentation or reclaimable memory.
 
 ## Merged and removed inputs
 

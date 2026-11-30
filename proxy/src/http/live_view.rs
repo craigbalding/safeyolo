@@ -51,6 +51,9 @@ pub(super) fn begin<B>(
         headers,
         started: crate::circuit_runtime::now(),
     });
+    if let Some(run) = identity.current_agent_run() {
+        exchange.resource_subject(run);
+    }
     if identity.ingress_binding.is_some() {
         exchange.metadata(&serde_json::Map::from_iter([
             ("ingress".into(), serde_json::json!(identity.ingress())),

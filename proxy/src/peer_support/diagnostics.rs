@@ -24,6 +24,9 @@ pub(crate) struct Filter {
     pub request_id: Option<String>,
     pub connection_id: Option<String>,
     pub failures_only: bool,
+    pub resource_deep: bool,
+    pub resource_offset: usize,
+    pub resource_stream: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -73,7 +76,8 @@ pub(crate) fn discover(state: &RuntimeState, run: &AgentRun) -> Result<Value, Er
     Ok(
         json!({"instance_id":instance,"requester":run,"readable":readable,
         "requestable":{"subjects":"Explicit local agent names are resolved to durable identities by the owner; select your own name for own logs.",
-            "sources":["audit","runtime","coord_history","coord_membership","coord_attention","coord_health","audit_health"],
+            "sources":["audit","runtime","coord_history","coord_membership","coord_attention","coord_health","audit_health","resource_summary","resource_detail","resource_instance_detail","resource_events"],
+            "resource_scope":"resource_summary discloses instance process/queue totals and compact history without peer destinations. resource_detail discloses only selected subjects' retained payload owners. resource_instance_detail explicitly discloses all instance subjects and destinations. resource_events discloses sanitized historical instance resource conditions. Read authority never authorizes repairs.",
             "lifetimes":["snapshot","selected_expiry","until_revoked"],
             "history":"Select since/until RFC3339 timestamps independently of access expiry. future=true requires until=null and is unavailable for snapshots. Null since means all retained history.",
             "run_selection":"Optional runs maps selected durable subject IDs to sandbox run IDs; absent or empty selects all provably attributed retained runs.",
@@ -124,6 +128,10 @@ fn validate(query: &Query, grant: &Grant) -> Result<(), Error> {
                     | "coord_attention"
                     | "coord_health"
                     | "audit_health"
+                    | "resource_summary"
+                    | "resource_detail"
+                    | "resource_instance_detail"
+                    | "resource_events"
             )
         })
         || f.subject_ids
@@ -217,19 +225,41 @@ fn permitted_row(row: &Value, grant: &Grant) -> bool {
         if let Some(runs) = scope.runs.get(id)
             && !runs.is_empty()
         {
-            let run = if source == "runtime" {
-                row["record"]["observation"]["run_id"].as_str()
+            if source == "resource_detail" {
+                // Aggregates cannot be split after collection. A narrowed
+                // continuation drops a broader aggregate; a new operation can
+                // collect the newly selected run scope.
+                if row["resource_runs"].as_array().is_none_or(|selected| {
+                    selected.is_empty()
+                        || selected.iter().any(|run| {
+                            run.as_str()
+                                .is_none_or(|run| !runs.iter().any(|r| r == run))
+                        })
+                }) {
+                    return false;
+                }
             } else {
-                row["record"]["details"]["sandbox_run"]["run_id"].as_str()
-            };
-            if run.is_none_or(|run| !runs.iter().any(|r| r == run)) {
-                return false;
+                let run = if source == "runtime" {
+                    row["record"]["observation"]["run_id"].as_str()
+                } else {
+                    row["record"]["details"]["sandbox_run"]["run_id"].as_str()
+                };
+                if run.is_none_or(|run| !runs.iter().any(|r| r == run)) {
+                    return false;
+                }
             }
         }
     }
     !matches!(
         source,
-        "audit" | "audit_health" | "coord_history" | "coord_attention"
+        "audit"
+            | "audit_health"
+            | "coord_history"
+            | "coord_attention"
+            | "resource_summary"
+            | "resource_detail"
+            | "resource_instance_detail"
+            | "resource_events"
     ) || row["record"]["ts"]
         .as_str()
         .is_some_and(|t| scope.contains_time(t))
@@ -306,14 +336,19 @@ fn matches_filter(row: &Value, f: &Filter) -> bool {
             || record["severity"] == "critical")
 }
 
-async fn collect(state: &RuntimeState, writer: &Arc<audit::Writer>, grant: &Grant) -> Value {
+async fn collect(
+    state: &RuntimeState,
+    writer: &Arc<audit::Writer>,
+    grant: &Grant,
+    filter: &Filter,
+) -> Value {
     let scope = grant.diagnostics.as_ref().expect("diagnostic grant");
     let mut sources = Vec::new();
     if scope.audit
         || scope
             .system_categories
             .iter()
-            .any(|category| category == "audit_health")
+            .any(|category| matches!(category.as_str(), "audit_health" | "resource_events"))
     {
         let writer = writer.clone();
         let grant = grant.clone();
@@ -354,6 +389,16 @@ async fn collect(state: &RuntimeState, writer: &Arc<audit::Writer>, grant: &Gran
         }
     }
     let mut rows = Vec::new();
+    sources.extend(
+        crate::operator_stats::resources::disclose(
+            state,
+            grant,
+            filter.resource_deep,
+            filter.resource_offset,
+            filter.resource_stream.clone(),
+        )
+        .await,
+    );
     let mut statuses = Vec::new();
     let mut bytes = 0;
     let mut truncated = false;
@@ -453,7 +498,7 @@ pub(crate) async fn query(
         let mut receipt = json!({"state":"collecting","grant":input.grant,"grant_revision":grant.revision(),"requester":run,"query_digest":expected,
             "retain_until":now()+RETAIN_SECONDS,"collection_id":uuid::Uuid::new_v4().to_string(),"scope":grant});
         crate::guest_commands::write_json(&path, &receipt)?;
-        receipt["evidence"] = collect(state, writer, &grant).await;
+        receipt["evidence"] = collect(state, writer, &grant, &input.filter).await;
         receipt["state"] = json!("complete");
         let encoded_bytes = receipt.to_string().len();
         if encoded_bytes > MAX_BYTES as usize {
@@ -542,7 +587,11 @@ pub(crate) async fn query(
         .filter(|source| {
             let allowed = match source["source"].as_str() {
                 Some("audit") => {
-                    scope.audit || scope.system_categories.iter().any(|c| c == "audit_health")
+                    scope.audit
+                        || scope
+                            .system_categories
+                            .iter()
+                            .any(|c| matches!(c.as_str(), "audit_health" | "resource_events"))
                 }
                 Some("coord") => scope.rooms.iter().any(|r| source["room_id"] == r.room_id),
                 Some(name) => source_allowed(name, scope, None),

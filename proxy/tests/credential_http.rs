@@ -150,6 +150,7 @@ fn config(
         via_token: Some("credential-http-test".into()),
         inspection: None,
         collaboration: Default::default(),
+        resource_diagnostics: Default::default(),
     }
 }
 

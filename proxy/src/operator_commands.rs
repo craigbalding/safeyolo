@@ -15,6 +15,7 @@ use crate::{Error, host_platform, native_client, native_config, network_guard};
 
 mod configure;
 mod observations;
+mod resources;
 mod support;
 mod watch;
 pub(crate) use watch::run as watch_approvals;
@@ -22,6 +23,9 @@ pub(crate) use watch::run as watch_approvals;
 /// Each command family owns its syntax and relevant evidence limits.
 pub fn help(group: &str) -> &'static str {
     match group {
+        "resources" => {
+            "safeyolo [--instance-dir PATH] resources [stream NAME] [--offset NUMBER] [--deep] [--json]\nRead ranked retained-data owners, capture backlog, temporary work, separate proxy/NATS process evidence and recent observations for this instance. --deep explicitly compares at most 64 MiB/4096 retained HTTP body references and reads bounded NATS detail. Use stream NAME for its paged consumer detail; --offset continues the selected stream or broker page. No payload content or repair is returned. Allocator walks remain a separate explicit stats?allocator=true read."
+        }
         "inspect" => {
             "safeyolo [--instance-dir PATH] inspect [--factory NAME] [--agent NAME]\ninspect keeps selection only in this session; it never changes a script's target.\nFactory roles come from the existing selected snapshot; live state supplies readiness.\nSharing permits selected diagnostic/approval reads only. A named approval delegation separately permits bounded Helper decisions. Other Helper work prepares a human decision.\nIf evidence or the model is unavailable, direct policy controls and local logs/diagnose remain usable."
         }
@@ -55,6 +59,7 @@ pub fn handles(args: &[String]) -> bool {
         matches!(
             arg.as_str(),
             "inspect"
+                | "resources"
                 | "traffic"
                 | "approvals"
                 | "helper"
@@ -227,6 +232,7 @@ struct Options {
     helper: Option<String>,
     filter: String,
     json: bool,
+    deep: bool,
     lines: usize,
     instance: Option<String>,
     runtime: Option<String>,
@@ -257,6 +263,7 @@ impl Options {
         while let Some(arg) = args.next() {
             match arg.as_str() {
                 "--json" => options.json = true,
+                "--deep" => options.deep = true,
                 "--output" => options.output = true,
                 "--unattributed" => {
                     options.scope.insert("unattributed".into(), json!(true));
@@ -1386,9 +1393,11 @@ fn show_explanation(view: &Value) -> Result<(), Error> {
     if facts.get("requested_disclosure").is_some() {
         println!("Requested diagnostic disclosure:");
         show_evidence_fields(&facts["requested_disclosure"], 2);
+        resources::show_disclosure_categories(&facts["requested_disclosure"]);
         if !facts["operator_selection"].is_null() {
             println!("Narrowed operator selection:");
             show_evidence_fields(&facts["operator_selection"], 2);
+            resources::show_disclosure_categories(&facts["operator_selection"]);
         }
     }
     if let Some(routes) = facts["configured_routes"].as_array() {
@@ -1489,6 +1498,7 @@ pub(crate) fn show_approval(view: &Value) -> Result<(), Error> {
             .get("diagnostic_selection")
             .unwrap_or(&view["action"]["grant"]);
         show_evidence_fields(selected, 2);
+        resources::show_disclosure_categories(selected);
         println!(
             "Fixed results retain at most 2000 rows / 4 MiB for seven days. Audit history is independent of access expiry. Current runtime/membership observations are not reconstructed history. No room send, guest administration, lifecycle or policy change is granted. Use approvals narrow-diagnostics APPROVAL_ID --file SELECTION.json to prepare a narrower scope before deciding; inspect its returned preview."
         );
@@ -2888,7 +2898,7 @@ async fn run_inner(root: &Path, args: &[String]) -> Result<(), Error> {
         return configure::run(root, &args[1..]).await;
     }
     if args.iter().any(|arg| arg == "--help") {
-        println!("{}", help("inspect"));
+        println!("{}", help(&args[0]));
         return Ok(());
     }
     if args[0] == "observations" {
@@ -2896,6 +2906,37 @@ async fn run_inner(root: &Path, args: &[String]) -> Result<(), Error> {
     }
     let mut options = Options::parse(&args[1..])?;
     options.json |= crate::operator_output::json_requested();
+    if args[0] == "resources" {
+        let stream = match options
+            .positional
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .as_slice()
+        {
+            [] => None,
+            ["stream", name] => Some((*name).to_owned()),
+            _ => {
+                return Err(
+                    "use resources [stream NAME] [--offset NUMBER] [--deep] [--json]".into(),
+                );
+            }
+        };
+        let mut path = format!(
+            "/admin/resources?deep={}&offset={}",
+            options.deep || stream.is_some(),
+            options.offset
+        );
+        if let Some(stream) = stream {
+            path.push_str(&format!("&stream={}", encoded(&stream)));
+        }
+        let value = admin(root, &path, Method::GET, Value::Null).await?;
+        if options.json {
+            return print_json(&value);
+        }
+        resources::show(&value);
+        return Ok(());
+    }
     if args[0] == "support" && support::handles(&options) {
         return support::run(root, &options).await;
     }

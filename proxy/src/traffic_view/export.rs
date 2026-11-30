@@ -138,6 +138,7 @@ struct ZlibState {
 /// A preflighted source-shaped export. Parts retain immutable content owners;
 /// no complete transcript or rendered archive is held in one response buffer.
 pub(crate) struct ExportPlan {
+    _resource_work: crate::operator_stats::resources::Work,
     format: ExportFormat,
     parts: Vec<ExportPart>,
     position: usize,
@@ -287,6 +288,7 @@ impl ExportPlan {
         mut snapshot: ExportSnapshot,
         format: ExportFormat,
     ) -> Result<Self, ExportError> {
+        let mut resource_work = crate::operator_stats::resources::EXPORT.begin();
         let mut parts = Vec::new();
         match format {
             ExportFormat::Curl | ExportFormat::Httpie => {
@@ -361,7 +363,17 @@ impl ExportPlan {
                 parts = har::build(snapshot)?;
             }
         }
+        resource_work.capacity(
+            parts
+                .iter()
+                .map(|part| match part {
+                    ExportPart::Bytes { data, .. } => data.capacity(),
+                    _ => 0,
+                })
+                .sum(),
+        );
         Ok(Self {
+            _resource_work: resource_work,
             format,
             parts,
             position: 0,

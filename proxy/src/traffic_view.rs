@@ -16,6 +16,8 @@ use zeroize::{Zeroize, Zeroizing};
 mod codec_tables;
 pub(crate) mod export;
 mod filter;
+mod resources;
+pub(crate) use resources::ResourceSubject;
 mod websocket;
 
 pub use filter::FilterError;
@@ -68,6 +70,7 @@ struct State {
     user_filter: Arc<filter::UserFilter>,
     max_flows: usize,
     max_body_bytes: usize,
+    pruned_flows: u64,
 }
 
 /// Only the view owns retained evidence. A handle holds a weak view reference,
@@ -78,6 +81,7 @@ pub struct Exchange {
 }
 
 struct Row {
+    resource_subject: Option<crate::host_runs::AgentRun>,
     handle: Weak<Exchange>,
     request: RequestInfo,
     metadata: Value,
@@ -230,6 +234,7 @@ impl TrafficView {
                 user_filter: Arc::new(filter::UserFilter::empty()),
                 max_flows,
                 max_body_bytes,
+                pruned_flows: 0,
             }),
         }
     }
@@ -260,6 +265,7 @@ impl TrafficView {
         state.rows.insert(
             info.id.clone(),
             Row {
+                resource_subject: None,
                 handle: Arc::downgrade(&handle),
                 request: info,
                 metadata: Value::Object(metadata),
@@ -479,6 +485,14 @@ impl TrafficView {
 }
 
 impl Exchange {
+    /// Only the trusted connection owner supplies durable subject/run identity.
+    pub(crate) fn resource_subject(&self, run: &crate::host_runs::AgentRun) {
+        self.update(|row| {
+            if row.request.agent.as_deref() == Some(run.agent.as_str()) {
+                row.resource_subject = Some(run.clone());
+            }
+        });
+    }
     fn update(&self, change: impl FnOnce(&mut Row)) {
         if let Some(view) = self.view.upgrade() {
             let mut state = view.lock();
@@ -766,6 +780,7 @@ impl State {
                 break;
             }
             if let Some((mut key, row)) = self.rows.shift_remove_entry(id.as_str()) {
+                self.pruned_flows = self.pruned_flows.saturating_add(1);
                 key.zeroize();
                 bytes -= row.retained_bytes();
             }

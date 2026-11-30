@@ -72,10 +72,17 @@ impl Scope {
             .rooms
             .iter()
             .any(|r| r.room_id.is_empty() || !(r.history || r.membership || r.attention))
-            || self
-                .system_categories
-                .iter()
-                .any(|s| !matches!(s.as_str(), "coord_health" | "audit_health"))
+            || self.system_categories.iter().any(|s| {
+                !matches!(
+                    s.as_str(),
+                    "coord_health"
+                        | "audit_health"
+                        | "resource_summary"
+                        | "resource_detail"
+                        | "resource_instance_detail"
+                        | "resource_events"
+                )
+            })
             || self
                 .runs
                 .values()

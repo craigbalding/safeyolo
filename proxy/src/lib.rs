@@ -2140,6 +2140,7 @@ pub struct Proxy {
     circuit_snapshots: Option<circuit_runtime::Snapshots>,
     coord_delivery: Option<agent_api::coord::outbox::Delivery>,
     coord_federation: Option<agent_api::coord::federation::Running>,
+    resource_sampling: Option<operator_stats::resources::Sampling>,
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     heap_release: Option<heap_release::HeapRelease>,
     service_files: Option<services::CatalogMetadata>,
@@ -2207,6 +2208,7 @@ impl Proxy {
             circuit_snapshots: None,
             coord_delivery: None,
             coord_federation: None,
+            resource_sampling: None,
             #[cfg(all(target_os = "linux", target_env = "gnu"))]
             heap_release: None,
             service_check_at: service_files.as_ref().map(|_| tokio::time::Instant::now()),
@@ -2259,6 +2261,7 @@ impl Proxy {
         startup.record("listeners_readiness");
         proxy.coord_federation =
             agent_api::coord::federation::Running::start(proxy.runtime.clone());
+        proxy.resource_sampling = Some(operator_stats::resources::start(proxy.runtime.clone()));
         {
             let runtime = proxy
                 .runtime
@@ -2671,6 +2674,9 @@ impl Proxy {
     }
 
     pub async fn shutdown(mut self) {
+        if let Some(task) = self.resource_sampling.take() {
+            task.stop().await;
+        }
         self.feed_refresh = policy_feeds::Refresh::default();
         self.signal_follow = signals::Follow::default();
         clear_readiness(&self.readiness_file, &self.default_via);
