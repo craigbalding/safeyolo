@@ -66,7 +66,8 @@ fn share_uses_worker_metadata(source: &File) -> io::Result<bool> {
     // FUSE includes virtiofs. These filesystems can synthesize ownership from
     // the stat caller. Use the mapped host account's metadata over lisafs;
     // root-Sentry directfs stat would otherwise import synthetic root owners.
-    Ok(unsafe { filesystem.assume_init() }.f_type == libc::FUSE_SUPER_MAGIC)
+    // libc uses different signedness for f_type on GNU and musl targets.
+    Ok(unsafe { filesystem.assume_init() }.f_type == libc::FUSE_SUPER_MAGIC as _)
 }
 
 fn parse_gofer_stat(stat: &str) -> Result<(u32, u32, &str), Error> {
