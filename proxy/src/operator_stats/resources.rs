@@ -248,15 +248,26 @@ pub(crate) async fn report(
         .read()
         .map_err(|_| "resource runtime unavailable")?
         .clone();
+    if let Some(subjects) = subjects {
+        // A subject read needs the retention owner only. Do not repeatedly
+        // collect broker/process evidence or clone instance-wide history merely
+        // to discard it after each selected subject's disclosure.
+        return Ok(tokio::task::spawn_blocking(move || {
+            let instance =
+                root(&runtime).and_then(|root| crate::peer_support::events::instance(&root).ok());
+            json!({"ts":timestamp(),"instance_id":instance,"runtime_id":runtime.instance_id,
+                "retained_traffic":runtime.traffic_view.resources(Some(&subjects),deep)})
+        })
+        .await?);
+    }
     let root = root(&runtime);
     let broker = if let Some(root) = root {
-        crate::coord_rooms::resources(&root, deep && subjects.is_none(), offset, stream.as_deref())
-            .await
+        crate::coord_rooms::resources(&root, deep, offset, stream.as_deref()).await
     } else {
         json!({"status":"not_configured"})
     };
     let result=tokio::task::spawn_blocking(move || {
-        let mut report=current(&runtime,subjects.as_deref(),deep);
+        let mut report=current(&runtime,None,deep);
         report["nats"]=broker;
         let history=runtime.memory_monitor.resources.lock().unwrap_or_else(|e|e.into_inner());
         report["recent"]=json!({"samples":history.samples,"sample_interval_seconds":SAMPLE_SECONDS,"maximum_samples":HISTORY_SAMPLES,
