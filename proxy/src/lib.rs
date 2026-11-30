@@ -11,6 +11,7 @@ pub mod approvals;
 pub mod audit;
 mod circuit_runtime;
 pub mod circuits;
+pub mod cli_spec;
 pub mod codex_package;
 pub mod coding_client;
 mod command_centre;

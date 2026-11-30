@@ -1120,7 +1120,9 @@ pub(crate) fn selected_launcher(agent: &Agent) -> Result<Value, Error> {
         Some(value) => (value, "host default"),
         None => ("tmux-window".to_owned(), "built-in"),
     };
-    let kind = if value.starts_with("manager:") {
+    let kind = if value == "interactive" {
+        "tmux-window"
+    } else if value.starts_with("manager:") {
         "manager"
     } else if value.starts_with('/') {
         "script"
@@ -1581,11 +1583,19 @@ pub(crate) async fn operate(operation: &str, agent_id: Option<&str>) -> Result<V
     if operation == "list" && agent_id.is_none() {
         let mut observed = Vec::with_capacity(agents.len());
         for agent in &agents {
-            observed.push(match runtime(agent).await {
+            let mut row = match runtime(agent).await {
                 Ok(value) => value,
-                Err(error) => json!({"agent_id":agent.id,"name":agent.name,"sandbox_state":"unknown","runtime_state":"unknown","control_state":"unknown","agent_state":"unknown","terminal_state":"unknown","attachable":false,"exec":false,"error":error.to_string(),"next_action":"inspect agent diagnostics; existing runtime evidence is preserved"}),
-            });
+                Err(error) => {
+                    json!({"agent_id":agent.id,"name":agent.name,"sandbox_state":"unknown","runtime_state":"unknown","control_state":"unknown","agent_state":"unknown","terminal_state":"unknown","attachable":false,"exec":false,"error":error.to_string(),"next_action":"inspect agent diagnostics; existing runtime evidence is preserved"})
+                }
+            };
+            row["host_script"] = json!(agent.host_script);
+            if row["next_start_configuration"].is_null() {
+                row["next_start_configuration"] = json!({"workspace":agent.folder,"memory_mb":agent.memory_mb.unwrap_or(4096),"mounts":agent.mounts});
+            }
+            observed.push(row);
         }
+        observed.sort_by(|left, right| left["name"].as_str().cmp(&right["name"].as_str()));
         return Ok(json!({"agents":observed}));
     }
     let selected = agent_id
@@ -2636,20 +2646,58 @@ async fn cleanup_stopped(agent: &Agent) -> Result<Value, Error> {
 
 /// Local operator path; support lifecycle authority does not include retirement.
 pub(crate) async fn retire(selected: &Agent, apply: bool) -> Result<Value, Error> {
+    remove_agent(selected, apply, true, true).await
+}
+
+pub(crate) async fn remove(selected: &Agent, apply: bool, keep_home: bool) -> Result<Value, Error> {
+    remove_agent(selected, apply, keep_home, false).await
+}
+
+async fn remove_agent(
+    selected: &Agent,
+    apply: bool,
+    keep_home: bool,
+    legacy: bool,
+) -> Result<Value, Error> {
     let directory = agent_dir(&selected.name);
     let _setup =
         tokio::task::spawn_blocking(move || SetupLock::acquire_in(&directory, None)).await??;
     let agent = crate::host_agents::refresh(selected)?;
-    let mut result = json!({"ok":true,"operation":"retire","root":crate::host_platform::config_dir(),
+    if !legacy && (agent.folder != selected.folder || agent.mounts != selected.mounts) {
+        return Err("The agent's project folder or mounts changed. Run agent remove again to review the current settings.".into());
+    }
+    let verb = if legacy { "retire" } else { "remove" };
+    let home = agent_dir(&agent.name).join("home");
+    let mut result = json!({"ok":true,"operation":verb,"root":crate::host_platform::config_dir(),
         "agent":agent.name,"agent_id":agent.id,"retirement_state":"preview",
-        "definition_removed":false,"home_retained":true,"home":agent_dir(&agent.name).join("home"),
+        "definition_removed":false,"home_retained":true,"home":home,"keep_home_requested":keep_home,
         "workspace_retained":agent.folder,"saved_mount_sources_retained":agent.mounts.iter().map(|spec| spec.split(':').next().unwrap_or(spec)).collect::<Vec<_>>(),
-        "effects":"Stop this agent and its coding harness, clean its runtime records, then remove only its saved agents table. Its home, workspace and extra mount sources remain. Grants, credentials, factory snapshots and Coord records remain unchanged.",
+        "effects":if keep_home {"Stop the agent, clean up its runtime, and remove its saved definition. Keep its private home, project folder, and extra mount sources."} else {"Stop the agent, clean up its runtime, and remove its saved definition and private home. Keep its project folder and extra mount sources."},
         "retained_references":crate::host_agents::retained_references(&agent),
-        "apply_command":["safeyolo","--instance-dir",crate::host_platform::config_dir().to_string_lossy().as_ref(),"agent","retire",agent.name.as_str(),"--yes"]});
+        "apply_command":["safeyolo","--instance-dir",crate::host_platform::config_dir().to_string_lossy().as_ref(),"agent",verb,agent.name.as_str(),"--yes"]});
+    if keep_home && !legacy {
+        result["apply_command"]
+            .as_array_mut()
+            .unwrap()
+            .push("--keep-home".into());
+    }
+    if !legacy {
+        result
+            .as_object_mut()
+            .unwrap()
+            .shift_remove("retirement_state");
+        result["state"] = "preview".into();
+    }
     // Existing delegation validation can refuse removal. Disclose it before
     // stopping and revalidate the fresh document after stop/cleanup waits.
-    if let Err(error) = crate::host_agents::remove_definition(&agent, false).await {
+    let preflight = async {
+        let policy = crate::host_agents::RemovalPolicy::acquire().await?;
+        if !keep_home {
+            private_home_removable(&home, &policy.agents()?)?;
+        }
+        policy.remove_definition(&agent, false)
+    };
+    if let Err(error) = preflight.await {
         result["ok"] = false.into();
         result["error"] = error.to_string().into();
         result["failed_stage"] = "preflight".into();
@@ -2667,18 +2715,104 @@ pub(crate) async fn retire(selected: &Agent, apply: bool) -> Result<Value, Error
         return Ok(retirement_failure(result, &agent, "cleanup", error).await);
     }
     result["cleanup_completed"] = true.into();
-    if let Err(error) = crate::host_agents::remove_definition(&agent, true).await {
+    let policy = match crate::host_agents::RemovalPolicy::acquire().await {
+        Ok(policy) => policy,
+        Err(error) => return Ok(retirement_failure(result, &agent, "saved_removal", error).await),
+    };
+    if !keep_home
+        && let Err(error) = policy
+            .agents()
+            .and_then(|agents| private_home_removable(&home, &agents))
+    {
+        drop(policy);
+        return Ok(retirement_failure(result, &agent, "home_preflight", error).await);
+    }
+    if let Err(error) = policy.remove_definition(&agent, true) {
+        drop(policy);
         return Ok(retirement_failure(result, &agent, "saved_removal", error).await);
     }
     result["definition_removed"] = true.into();
-    result["retirement_state"] = "retired".into();
+    if !keep_home {
+        // A saved edit can use this directory as its project or mount source.
+        // Keep the policy lock until the disappearing path cannot be saved.
+        let path = home.clone();
+        let removed = tokio::task::spawn_blocking(move || {
+            let _policy = policy;
+            match std::fs::remove_dir_all(path) {
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                result => result,
+            }
+        })
+        .await;
+        let removed = removed
+            .map_err(Error::from)
+            .and_then(|result| result.map_err(Error::from));
+        if let Err(error) = removed {
+            let mut failed = retirement_failure(result, &agent, "home_removal", error).await;
+            failed["home_retained"] = Value::Null;
+            failed["recovery"] = format!(
+                "The saved definition was removed. Inspect {} for remaining private files.",
+                home.display()
+            )
+            .into();
+            return Ok(failed);
+        }
+        result["home_retained"] = false.into();
+    }
+    if legacy {
+        result["retirement_state"] = "retired".into();
+    } else {
+        result["state"] = "removed".into();
+    }
     result["runtime_state"] = "stopped".into();
     Ok(result)
 }
 
+fn private_home_removable(home: &std::path::Path, agents: &[Agent]) -> Result<(), Error> {
+    match std::fs::symlink_metadata(home) {
+        Ok(metadata) if !metadata.is_dir() => {
+            return Err("Private home is not a directory. Inspect it or use --keep-home.".into());
+        }
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error.into()),
+    }
+    let home = home.canonicalize()?;
+    for selected in agents {
+        for path in selected.folder.iter().map(String::as_str).chain(
+            selected
+                .mounts
+                .iter()
+                .map(|mount| mount.split(':').next().unwrap_or(mount)),
+        ) {
+            let resolved =
+                crate::native_config::resolve_protected_directory(std::path::Path::new(path))?;
+            if resolved.starts_with(&home) {
+                return Err(format!(
+                    "{} is inside this private home. Use --keep-home to preserve it.",
+                    resolved.display()
+                )
+                .into());
+            }
+        }
+        // A VM dump directory can also point into another agent's private home.
+        if let Some(directory) = &selected.vmcore_directory
+            && crate::native_config::resolve_protected_directory(std::path::Path::new(directory))?
+                .starts_with(&home)
+        {
+            return Err("A guest crash dump directory is inside this private home. Use --keep-home to preserve it.".into());
+        }
+    }
+    Ok(())
+}
+
 async fn retirement_failure(mut result: Value, agent: &Agent, stage: &str, error: Error) -> Value {
     result["ok"] = false.into();
-    result["retirement_state"] = "incomplete".into();
+    if result["operation"] == "retire" {
+        result["retirement_state"] = "incomplete".into();
+    } else {
+        result["state"] = "incomplete".into();
+    }
     result["failed_stage"] = stage.into();
     result["error"] = error.to_string().into();
     result["runtime_state"] = crate::host_runs::observe(&agent.name).await["runtime_state"].clone();
@@ -2696,7 +2830,8 @@ async fn retirement_failure(mut result: Value, agent: &Agent, stage: &str, error
         Some("present") => false.into(),
         _ => Value::Null,
     };
-    result["recovery"] = format!("Inspect agent status {} and the saved definition at this root. Resolve the reported {stage} failure before retrying agent retire {} --yes. If the definition is already absent, do not recreate it merely to retry; verify policy-file durability. The retained home is unchanged.", agent.name, agent.name).into();
+    let verb = result["operation"].as_str().unwrap_or("remove");
+    result["recovery"] = format!("Inspect agent status {} and the saved definition at this root. Resolve the reported {stage} failure before retrying agent {verb} {}. If the definition is already absent, verify policy-file durability.", agent.name, agent.name).into();
     result
 }
 

@@ -283,23 +283,39 @@ pub(crate) async fn saved_mount(
     )
 }
 
-/// Caller holds the selected agent's setup lock through final publication.
-pub(crate) async fn remove_definition(selected: &Agent, apply: bool) -> Result<(), Error> {
-    let path = policy_path()?;
-    let lock_path = path.clone();
-    let _policy =
-        tokio::task::spawn_blocking(move || crate::approvals::lock_policy(&lock_path)).await??;
-    refresh(selected)?;
-    let mut document = read_document(&path)?;
-    document["agents"]
-        .as_table_like_mut()
-        .ok_or("agents table is missing")?
-        .remove(&selected.name);
-    validate_document(&path, &document).map_err(|error| format!("cannot remove agent {}: {error}. Resolve the reported policy error through its configuration owner before retrying retirement; use configure approvals for named approval dependencies", selected.name))?;
-    if apply {
-        save_document(&path, &document)?;
+/// Keep saved path references stable through publication and optional home deletion.
+pub(crate) struct RemovalPolicy {
+    path: PathBuf,
+    _lock: File,
+}
+
+impl RemovalPolicy {
+    pub(crate) async fn acquire() -> Result<Self, Error> {
+        let path = policy_path()?;
+        let lock_path = path.clone();
+        let lock = tokio::task::spawn_blocking(move || crate::approvals::lock_policy(&lock_path))
+            .await??;
+        Ok(Self { path, _lock: lock })
     }
-    Ok(())
+
+    pub(crate) fn agents(&self) -> Result<Vec<Agent>, Error> {
+        list_from(&self.path)
+    }
+
+    /// The caller also holds the selected agent's setup lock.
+    pub(crate) fn remove_definition(&self, selected: &Agent, apply: bool) -> Result<(), Error> {
+        refresh_from(&self.agents()?, selected)?;
+        let mut document = read_document(&self.path)?;
+        document["agents"]
+            .as_table_like_mut()
+            .ok_or("agents table is missing")?
+            .remove(&selected.name);
+        validate_document(&self.path, &document).map_err(|error| format!("cannot remove agent {}: {error}. Resolve the reported policy error through its configuration owner before retrying removal; use configure approvals for named approval dependencies", selected.name))?;
+        if apply {
+            save_document(&self.path, &document)?;
+        }
+        Ok(())
+    }
 }
 
 /// Inventory only the local owners already available to this host command.
@@ -436,6 +452,18 @@ pub(crate) async fn configure_with_host_state(
                 edit_mounts(&mut document["agents"][name], &destination, Some(text))?;
                 continue;
             }
+            "remove_mount" => {
+                edit_mounts(
+                    &mut document["agents"][name],
+                    text.trim_end_matches('/'),
+                    None,
+                )?;
+                continue;
+            }
+            "clear_mounts" => {
+                document["agents"][name]["mounts"] = value(toml_edit::Array::new());
+                continue;
+            }
             "user_default_args" => {
                 let args: Vec<String> = serde_json::from_str(text)?;
                 let mut array = toml_edit::Array::new();
@@ -443,6 +471,13 @@ pub(crate) async fn configure_with_host_state(
                     array.push(arg);
                 }
                 value(array)
+            }
+            "launcher" if text.is_empty() => {
+                document["agents"][name]
+                    .as_table_like_mut()
+                    .expect("validated agent table")
+                    .remove("launcher");
+                continue;
             }
             "launcher" | "host_script" | "rootfs_overlay" => value(text.as_str()),
             _ => return Err(format!("unsupported agent setting: {key}").into()),
@@ -467,7 +502,11 @@ pub(crate) async fn configure_with_host_state(
 /// Policy-only overrides do not create host agents. Fresh creation owns ID
 /// assignment; status does not migrate or rewrite configuration.
 pub(crate) fn list() -> Result<Vec<Agent>, Error> {
-    let document = read_document(&policy_path()?)?;
+    list_from(&policy_path()?)
+}
+
+fn list_from(path: &Path) -> Result<Vec<Agent>, Error> {
+    let document = read_document(path)?;
     let mut agents = Vec::new();
     if let Some(table) = document.get("agents").and_then(Item::as_table_like) {
         for (name, item) in table.iter() {
@@ -515,8 +554,11 @@ pub(crate) fn by_id<'a>(agents: &'a [Agent], id: &str) -> Result<Option<&'a Agen
 
 /// Reread configuration without replacing a previously selected name or ID.
 pub(crate) fn refresh(selected: &Agent) -> Result<Agent, Error> {
-    let agents = list()?;
-    by_id(&agents, &selected.id)?
+    refresh_from(&list()?, selected)
+}
+
+fn refresh_from(agents: &[Agent], selected: &Agent) -> Result<Agent, Error> {
+    by_id(agents, &selected.id)?
         .filter(|current| current.name == selected.name)
         .cloned()
         .ok_or_else(|| {
@@ -778,6 +820,50 @@ mod tests {
             assert_eq!(std::fs::read(&path).unwrap(), original);
             assert_eq!(std::fs::read(&run).unwrap(), b"unverified runtime must be preserved");
         }).await;
+    }
+
+    #[tokio::test]
+    async fn home_removal_rechecks_mounts_after_acquiring_the_final_policy_lock() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir(root.path().join("data")).unwrap();
+        std::fs::write(root.path().join("config.toml"), "listeners = []\n").unwrap();
+        crate::host_platform::in_instance(root.path().to_owned(), async {
+            let options = [("folder".into(), root.path().to_string_lossy().into_owned())];
+            let alice = configure("alice", &options, true, None).await.unwrap();
+            configure("bob", &options, true, None).await.unwrap();
+            let shared = root.path().join("agents/alice/home/shared");
+            std::fs::create_dir_all(&shared).unwrap();
+            let evidence = shared.join("project.txt");
+            std::fs::write(&evidence, b"preserve me").unwrap();
+
+            let path = policy_path().unwrap();
+            let other_policy = path.clone();
+            let mount = format!("{}:/reference:ro", shared.display());
+            let expected_mount = mount.clone();
+            // Schedule a competing writer after the first preflight and just
+            // before removal acquires its final policy lock.
+            crate::approvals::before_next_policy_lock(path.clone(), move || {
+                crate::approvals::before_next_policy_lock(other_policy.clone(), move || {
+                    let _lock = crate::approvals::lock_policy(&other_policy).unwrap();
+                    let mut document = read_document(&other_policy).unwrap();
+                    edit_mounts(&mut document["agents"]["bob"], "/reference", Some(&mount))
+                        .unwrap();
+                    validate_document(&other_policy, &document).unwrap();
+                    save_document(&other_policy, &document).unwrap();
+                });
+            });
+
+            let result = crate::host_lifecycle::remove(&alice, true, false)
+                .await
+                .unwrap();
+            assert_eq!(result["failed_stage"], "home_preflight", "{result}");
+            assert_eq!(result["definition_removed"], false);
+            assert_eq!(std::fs::read(&evidence).unwrap(), b"preserve me");
+            let agents = list().unwrap();
+            assert_eq!(agents[0].id, alice.id);
+            assert_eq!(agents[1].mounts, [expected_mount]);
+        })
+        .await;
     }
 
     #[test]

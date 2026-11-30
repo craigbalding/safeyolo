@@ -124,7 +124,7 @@ def _check_readme_quick_start(surface: dict[str, set[str]]) -> list[str]:
 
 
 def _native_cli_surface() -> dict[str, set[str]]:
-    """Read commands/flags from the native CLI's authoritative usage strings.
+    """Read commands/flags from the specification and remaining usage strings.
 
     This keeps the existing source-only doc check usable before a Rust build.
     Native help and its parser are also checked by native_host_cli tests.
@@ -168,6 +168,13 @@ def _native_cli_surface() -> dict[str, set[str]]:
                         surface.setdefault(path, set())
                 for path in paths:
                     surface[path].update(flags)
+    specification = json.loads((REPO_ROOT / "proxy/operator-cli.json").read_text())
+    for command in specification["commands"]:
+        flags = {form for forms, _operand, _purpose in command["options"] for form in forms}
+        flags.add("--json")
+        for path in [command["path"], *command["aliases"]]:
+            surface.setdefault(path.partition(" ")[0], set())
+            surface.setdefault(path, set()).update(flags)
     return surface
 
 

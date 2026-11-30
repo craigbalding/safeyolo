@@ -20,8 +20,9 @@ check and evaluate are read-only. apply activates a validated policy. show disti
 const OVERVIEW: &str = "SafeYolo — run coding agents with controlled access
 
 Start here
-  agent launch [WORKSPACE]  Create or resume an agent (current folder by default)
   agent list                List saved agents and their observed state
+  agent add NAME FOLDER     Set up and start an agent for a project folder
+  agent start NAME          Start a saved agent by name
   status                    Inspect this instance and find the next action
   watch                     Review pending approvals and decide in place
 
@@ -63,35 +64,10 @@ ordinary host account. To override, put --dangerously-allow-root before the
 command, or set SAFEYOLO_DANGEROUSLY_ALLOW_ROOT=1 for that invocation.
 
 Examples
-  safeyolo agent launch
-  safeyolo agent launch ./project --name builder --harness codex
+  safeyolo agent add codey . --harness codex
+  safeyolo agent start codey
   safeyolo agent list
   safeyolo status --json";
-
-const AGENT: &str = "Agents — saved identities, persistent homes and separate runtimes
-
-  list                      List agents; no runtime is started
-  launch [WORKSPACE]         Create or resume a coding agent
-  status NAME               Inspect current observations
-  start NAME                Start the saved agent
-  stop NAME                 Stop its runtime; retain home and workspace
-  attach NAME               Return to a running coding-agent terminal
-  shell NAME                Open a guest shell independently of the coding agent
-  auth NAME                 Inspect and select authentication custody
-  watch NAME                Follow the selected agent's activity
-  diagnostics NAME          Probe the selected runtime and explain recovery
-  publish NAME              Share a guest HTTP port locally or over the tailnet
-  publications NAME         Inspect this agent's web publications
-  unpublish NAME            Stop only a selected web publication
-  recover NAME              Recover guest control after inspecting diagnostics
-  create / configure        Save workspace, memory, launcher and mount settings
-  mount / unmount           Change shares in the current run
-  mounts                    Change shares for the next start
-  retire NAME               Preview stopping and removing the saved definition
-  lifecycle                 Scheduled saved-worker lifecycle controls
-
-Use agent ACTION --help for syntax and material effects.
-Examples: safeyolo agent list; safeyolo agent launch . --name builder";
 
 const POLICY: &str = "Policy — inspect, validate and activate access rules
 
@@ -139,7 +115,7 @@ pub fn show(arguments: &[OsString]) -> bool {
         .collect();
     let explicit = words.iter().any(|v| v == "--help" || v == "-h")
         || words.first().is_some_and(|v| v == "help");
-    words.retain(|v| !matches!(v.as_str(), "--help" | "-h" | "help"));
+    words.retain(|v| !matches!(v.as_str(), "--help" | "-h" | "help" | "--json"));
     if words.is_empty() {
         println!("{OVERVIEW}\nVersion and source identity: {VERSION_USAGE}");
         return true;
@@ -152,6 +128,7 @@ pub fn show(arguments: &[OsString]) -> bool {
                 | "mount"
                 | "policy"
                 | "config"
+                | "cli"
                 | "coord"
                 | "job"
                 | "guest"
@@ -170,12 +147,12 @@ pub fn show(arguments: &[OsString]) -> bool {
     if !explicit && !bare_group {
         return false;
     }
+    if let Some(help) = sy::cli_spec::help(&words) {
+        print!("{help}");
+        return true;
+    }
     let path = words.join(" ");
     let reference = match group {
-        "agent" if words.len() == 1 => {
-            println!("{AGENT}");
-            return true;
-        }
         "agent" if words.get(1).is_some_and(|v| v == "list") => {
             println!(
                 "safeyolo agent list [--json]\nList saved agents and current observations. No agent is started.\nExample: safeyolo agent list"
@@ -202,7 +179,7 @@ pub fn show(arguments: &[OsString]) -> bool {
             );
             return true;
         }
-        "agent" => sy::host_commands::AGENT_HELP,
+        "agent" => "Use safeyolo agent --help to choose a supported action.",
         "policy" if words.len() == 1 => {
             println!("{POLICY}");
             return true;
@@ -213,6 +190,9 @@ pub fn show(arguments: &[OsString]) -> bool {
             "safeyolo init\nCreate configuration, a fresh instance identity and local TLS CA. Existing configuration is preserved and refused; the installer supplies packaged runtime inputs.\nExample: safeyolo init"
         }
         "config" => CONFIG,
+        "cli" => {
+            "safeyolo cli spec\nsafeyolo cli reference\nsafeyolo cli rust\nPrint the operator specification, its HTML reference, or the compiled Rust definitions."
+        }
         "coord" if words.len() == 1 => {
             println!("{COORD}");
             return true;

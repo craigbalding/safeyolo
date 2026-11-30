@@ -11,8 +11,6 @@ use std::{
 #[cfg(any(target_os = "macos", test))]
 use tokio::io::AsyncReadExt;
 
-pub const AGENT_HELP: &str = "safeyolo [--instance-dir PATH] agent launch [WORKSPACE] [--name NAME] [--harness claude|codex] [--launcher LAUNCHER] [--authentication client|host-vault]\nsafeyolo [--instance-dir PATH] agent auth NAME [--json]\nsafeyolo [--instance-dir PATH] agent create|configure NAME --workspace PATH [--memory MB] [--kfence-sample-interval-ms MS] [--vmcore true|false] [--vmcore-directory PATH] [--vmcore-memory-mb MB] [--nested-docker true|false] [--mount HOST:GUEST[:ro]] [--launcher tmux-window|tmux-pane|supervisor|SCRIPT] [--host-script SCRIPT] [--command COMMAND] [--dangerously-allow-unowned]\nsafeyolo [--instance-dir PATH] agent start NAME [--foreground|--sandbox-only] [--dangerously-allow-unowned] [-- ARGUMENTS...]\nsafeyolo [--instance-dir PATH] agent status|stop|cleanup|attach|present|diagnostics NAME\nsafeyolo [--instance-dir PATH] agent recover NAME [--timeout SECONDS]\nsafeyolo [--instance-dir PATH] agent watch NAME [--history COUNT] [--once] [--plain]\nsafeyolo [--instance-dir PATH] agent shell [--persistent] [--] NAME [-c COMMAND]\nsafeyolo [--instance-dir PATH] agent mount NAME HOST:GUEST[:ro]\nsafeyolo [--instance-dir PATH] agent unmount NAME GUEST\nsafeyolo [--instance-dir PATH] agent mounts add|update NAME HOST:GUEST[:ro]\nsafeyolo [--instance-dir PATH] agent mounts remove NAME GUEST\nsafeyolo [--instance-dir PATH] agent retire NAME [--yes]\nsafeyolo [--instance-dir PATH] agent diagnostics NAME relays|dump|cancel INSTANCE ID\nSaved mount add/update replaces that guest destination; remove selects the guest path. Saved edits affect the next explicit start; live mount/unmount affects only the current run. A live-removed saved mount returns on restart. retire without --yes previews effects and retained paths/references. --yes stops/cleans the selected agent and removes its saved definition while retaining its home and external data. Home deletion is separate.\nLaunch defaults to the current directory, reuses an unambiguous saved workspace/name harness, and defaults new agents to Claude. Setup and optional Claude host-state copying require host consent. Codex uses agent-local authentication and settings. Detach from the agent terminal to review requests here. Configure changes apply at the next sandbox start. KFENCE sampling applies to managed VZ kernels: 0 disables sampling; an unset selection uses the kernel build default (off in the managed kernel); a positive interval in milliseconds requests sampling after a stop/start. agent diagnostics reports observed support and state separately from the saved setting. VMcore capture is off by default. --vmcore true requires --vmcore-directory PATH. It reserves 128 MiB of guest RAM by default and preallocates guest RAM plus 1 MiB of private destination space. Changes require stop/start; diagnostics reports actual readiness. Capture applies to managed VZ Linux guests, not the Linux host. Linux nested-docker enables guest mount and namespace administration for an inner Docker daemon; it adds no host mounts or network interface. Mount and unmount change only the current sandbox; saved mounts are unchanged and apply again on restart. Busy removal is refused. Copied or already resident data is not erased. Start arguments affect only that launch. Attach never launches an absent coding agent. Shell is independent. For runtime, coding-agent, terminal or shell failures, use agent diagnostics NAME; it probes the selected runtime/control and reports a targeted next_action. Use doctor for host/pipeline probes, or diagnose for saved/current policy and audit availability without test traffic.";
-
 pub fn handles(args: &[String]) -> bool {
     args.first().is_some_and(|arg| {
         matches!(
@@ -150,19 +148,29 @@ pub(crate) fn print(value: &Value) -> Result<(), Error> {
         field("Proxy", &value["proxy_state"]);
         if agents.is_empty() {
             println!(
-                "No agents configured. Start with: {} agent launch [WORKSPACE]",
-                host_lifecycle::current_instance_command()?
+                "{}",
+                crate::cli_spec::template(
+                    "list",
+                    "empty",
+                    &[("command", &host_lifecycle::current_instance_command()?)]
+                )
             );
         } else {
-            rows(
-                agents,
-                &[
-                    ("AGENT", "name"),
-                    ("RUNTIME", "runtime_state"),
-                    ("CODING AGENT", "agent_state"),
-                    ("WORKSPACE", "/next_start_configuration/workspace"),
-                ],
-            );
+            println!("{}", crate::cli_spec::template("list", "title", &[]));
+            let mut inventory = agents.clone();
+            for entry in &mut inventory {
+                entry["launcher_label"] = operator_agent::launcher_label(&entry["launcher"]).into();
+                if entry["host_script"].is_null() {
+                    entry["host_script"] = "".into();
+                }
+            }
+            let columns = crate::cli_spec::output("list")["columns"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|column| (column[0].as_str().unwrap(), column[1].as_str().unwrap()))
+                .collect::<Vec<_>>();
+            rows(&inventory, &columns);
             let mut failures = std::collections::BTreeMap::<String, Vec<String>>::new();
             for agent in agents {
                 for key in ["error", "runtime_error"] {
@@ -184,7 +192,7 @@ pub(crate) fn print(value: &Value) -> Result<(), Error> {
             }
             let command = host_lifecycle::current_instance_command()?;
             println!(
-                "Inspect an agent: {command} agent status NAME\nDiagnose uncertain state: {command} agent diagnostics NAME"
+                "Inspect an agent: {command} agent status NAME\nDiagnose uncertain state: {command} agent diag NAME"
             );
         }
         if value["proxy_state"] == "unavailable" {
@@ -390,7 +398,7 @@ fn agent(name: &str) -> Result<host_agents::Agent, Error> {
     let selected = agents
         .iter()
         .find(|agent| agent.name == name)
-        .ok_or_else(|| format!("agent not found: {name}"))?;
+        .ok_or_else(|| format!("agent not found: {name}. Run agent list to see saved agents."))?;
     host_agents::by_id(&agents, &selected.id)?;
     Ok(selected.clone())
 }
@@ -752,22 +760,31 @@ fn start_arguments(extra: &[String]) -> Result<(&str, Option<&[String]>, bool), 
     let mut operation = "start";
     let mut allow_unowned = false;
     let mut arguments = None;
+    let mut detached = false;
+    let spec = crate::cli_spec::find(&["agent", "start"]).expect("registered start");
     for (index, option) in extra.iter().enumerate() {
-        match option.as_str() {
+        match spec
+            .option(option)
+            .map_or(option.as_str(), |option| option.name())
+        {
             "--" => {
                 arguments = Some(&extra[index + 1..]);
                 break;
             }
             "--foreground" | "--sandbox-only" if operation == "start" => {
-                operation = if option == "--foreground" {
+                operation = if option != "--sandbox-only" {
                     "start-foreground"
                 } else {
                     "sandbox-start"
                 };
             }
+            "--detach" => detached = true,
             "--dangerously-allow-unowned" => allow_unowned = true,
             _ => return Err(format!("unexpected start argument: {option}").into()),
         }
+    }
+    if detached && operation == "start-foreground" {
+        return Err("--detach and --foreground select different launch modes".into());
     }
     if operation == "sandbox-start" && arguments.is_some() {
         return Err("--sandbox-only does not launch coding-agent arguments".into());
@@ -787,6 +804,80 @@ fn inherited_setup_lock(
         Err(error) => Err(error.into()),
     }
 }
+
+async fn run_named_lifecycle(
+    agent: &host_agents::Agent,
+    operation: &str,
+    extra: &[String],
+) -> Result<i32, Error> {
+    let (operation, arguments, allow_unowned) = if operation == "start" {
+        start_arguments(extra)?
+    } else {
+        if !extra.is_empty() {
+            return Err("unexpected agent argument".into());
+        }
+        (operation, None, false)
+    };
+    if matches!(operation, "start" | "start-foreground" | "sandbox-start") {
+        crate::host_root::refuse_root("start an agent")?;
+    }
+    let setup_lock = if matches!(
+        operation,
+        "start" | "start-foreground" | "sandbox-start" | "stop"
+    ) {
+        inherited_setup_lock(agent)?
+    } else {
+        None
+    };
+    if operation.starts_with("start") || operation == "sandbox-start" {
+        let mut proposed = agent.clone();
+        proposed.dangerously_allow_unowned |= allow_unowned;
+        let observed = host_lifecycle::runtime(agent).await?;
+        if !host_lifecycle::reuses_current_launch(&observed) {
+            host_lifecycle::validate_start_launcher(&proposed, operation)?;
+            #[cfg(target_os = "macos")]
+            crate::host_boot::warn_broad_shares(&proposed);
+        }
+        start_proxy().await?;
+    }
+    // Ordinary named runtime operations use the same authenticated
+    // Admin path as Commander. Foreground terminals stay local;
+    // independent stop remains available when the proxy is down.
+    let observed = if matches!(operation, "start" | "start-foreground" | "sandbox-start")
+        && (setup_lock.is_some() || arguments.is_some() || allow_unowned)
+    {
+        host_lifecycle::start(agent, operation, setup_lock, arguments, allow_unowned).await?
+    } else if operation == "stop" && setup_lock.is_some() {
+        host_lifecycle::stop(agent, setup_lock).await?
+    } else if matches!(operation, "start" | "stop") && proxy_live() {
+        crate::native_client::admin(
+            &host_platform::config_path(),
+            &format!("/admin/agents/{}/{operation}", agent.id),
+            hyper::Method::POST,
+            Value::Null,
+            Duration::from_secs(130),
+        )
+        .await?
+    } else {
+        host_lifecycle::operate(operation, Some(&agent.id)).await?
+    };
+    if let Some(error) = observed["error"]
+        .as_str()
+        .filter(|_| observed["status_code"].is_number())
+    {
+        return Err(error.into());
+    }
+    if operation == "start-foreground" && observed["state"] == "starting" {
+        let id = observed["launch_id"]
+            .as_str()
+            .ok_or("no foreground launch was prepared")?;
+        return host_lifecycle::run_entrypoint(&agent.name, id).await;
+    }
+    print(&observed)?;
+    Ok(0)
+}
+
+mod operator_agent;
 
 async fn run_inner(args: &[String]) -> Result<i32, Error> {
     let root = host_platform::config_dir();
@@ -836,6 +927,16 @@ async fn run_inner(args: &[String]) -> Result<i32, Error> {
             start_proxy().await?;
             print(&json!({"proxy_state":"running","root":root}))?;
         }
+        [command, flag] if command == "stop" && flag == "--all" => {
+            let mut reports = Vec::new();
+            for agent in host_agents::list()? {
+                reports.push(host_lifecycle::stop(&agent, None).await?);
+            }
+            stop_proxy().await?;
+            print(
+                &json!({"proxy_state":"stopped","agents":"stopped","agent_results":reports,"root":root}),
+            )?;
+        }
         [command] if command == "stop" => {
             stop_proxy().await?;
             print(&json!({"proxy_state":"stopped","agents":"unchanged","root":root}))?;
@@ -863,11 +964,19 @@ async fn run_inner(args: &[String]) -> Result<i32, Error> {
             print(&report)?;
         }
         [agent, help] if agent == "agent" && help == "--help" => {
-            println!("{AGENT_HELP}");
-            println!("{}", host_lifecycle::scheduled::HELP);
+            print!("{}", crate::cli_spec::help(args.get(..1).unwrap()).unwrap());
         }
         [kind, group, help] if kind == "agent" && group == "lifecycle" && help == "--help" => {
             println!("{}", host_lifecycle::scheduled::HELP);
+        }
+        [kind, operation, rest @ ..] if kind == "agent" && operation == "add" => {
+            return operator_agent::add(rest).await;
+        }
+        [kind, operation, rest @ ..] if kind == "agent" && operation == "config" => {
+            return operator_agent::config(rest).await;
+        }
+        [kind, operation, rest @ ..] if kind == "agent" && operation == "remove" => {
+            return operator_agent::remove(rest).await;
         }
         [kind, operation, rest @ ..] if kind == "agent" && operation == "launch" => {
             return crate::host_launch::run(rest).await;
@@ -908,7 +1017,7 @@ async fn run_inner(args: &[String]) -> Result<i32, Error> {
                     continue;
                 }
                 let key = match option.as_str() {
-                    "--workspace" => "folder",
+                    "--folder" | "--workspace" => "folder",
                     "--memory" => "memory_mb",
                     "--kfence-sample-interval-ms" => "kfence_sample_interval_ms",
                     "--vmcore" => "vmcore",
@@ -999,55 +1108,11 @@ async fn run_inner(args: &[String]) -> Result<i32, Error> {
                     print(&result)?;
                 },
                 "start"|"stop"|"status"|"cleanup"=>{
-                    let (operation, arguments, allow_unowned) = if operation=="start" {
-                        start_arguments(extra)?
-                    }else{if !extra.is_empty(){return Err("unexpected agent argument".into());} (operation.as_str(), None, false)};
-                    if matches!(operation, "start"|"start-foreground"|"sandbox-start") {
-                        crate::host_root::refuse_root("start an agent")?;
-                    }
-                    let setup_lock = if matches!(operation, "start"|"start-foreground"|"sandbox-start"|"stop") {
-                        inherited_setup_lock(&agent)?
-                    } else { None };
-                    if operation.starts_with("start") || operation=="sandbox-start" {
-                        let mut proposed = agent.clone();
-                        proposed.dangerously_allow_unowned |= allow_unowned;
-                        let observed = host_lifecycle::runtime(&agent).await?;
-                        if !host_lifecycle::reuses_current_launch(&observed) {
-                            host_lifecycle::validate_start_launcher(&proposed,operation)?;
-                            #[cfg(target_os = "macos")]
-                            crate::host_boot::warn_broad_shares(&proposed);
-                        }
-                        start_proxy().await?;
-                    }
-                    // Ordinary named runtime operations use the same authenticated
-                    // Admin path as Commander. Foreground terminals stay local;
-                    // independent stop remains available when the proxy is down.
-                    let observed = if matches!(operation, "start"|"start-foreground"|"sandbox-start")
-                        && (setup_lock.is_some() || arguments.is_some() || allow_unowned) {
-                        host_lifecycle::start(&agent,operation,setup_lock,arguments,allow_unowned).await?
-                    } else if operation=="stop" && setup_lock.is_some() {
-                        host_lifecycle::stop(&agent,setup_lock).await?
-                    } else if matches!(operation, "start" | "stop") && proxy_live() {
-                        crate::native_client::admin(
-                            &host_platform::config_path(),
-                            &format!("/admin/agents/{}/{operation}", agent.id),
-                            hyper::Method::POST,
-                            Value::Null,
-                            Duration::from_secs(130),
-                        ).await?
-                    } else {
-                        host_lifecycle::operate(operation,Some(&agent.id)).await?
-                    };
-                    if let Some(error)=observed["error"].as_str().filter(|_|observed["status_code"].is_number()){return Err(error.into());}
-                    if operation=="start-foreground" && observed["state"]=="starting" {
-                        let id=observed["launch_id"].as_str().ok_or("no foreground launch was prepared")?;
-                        return host_lifecycle::run_entrypoint(name,id).await;
-                    }
-                    print(&observed)?;
+                    return run_named_lifecycle(&agent, operation, extra).await;
                 },
                 "attach"=>{if !extra.is_empty(){return Err("unexpected attach argument".into());}return host_lifecycle::attach(&agent).await;},
                 "shell"=>{
-                    let command=match extra {[]=>"exec /bin/bash -l",[flag,command]if flag=="-c"=>command,_=>return Err("shell accepts -c COMMAND".into())};
+                    let command=match extra {[]=>"exec /bin/bash -l",[flag,command]if flag=="-c"||flag=="--command"=>command,_=>return Err("shell accepts -c COMMAND".into())};
                     if persistent {return host_lifecycle::persistent_shell(&agent,command,"sy-shell").await;}
                     let mut child=host_platform::spawn_guest_command(name,command,true).await?;
                     return Ok(child.wait().await?.code().unwrap_or(1));
@@ -1064,8 +1129,10 @@ async fn run_inner(args: &[String]) -> Result<i32, Error> {
                     ).await?;
                     print(&result)?;
                 },
-                "diagnostics"=>{
+                "diag" | "diagnostics"=>{
                     match extra {
+                        [] if operation == "diag" => return operator_agent::diag(&agent, false).await,
+                        [flag] if flag == "--hang" => return operator_agent::diag(&agent, true).await,
                         []=>print(&diagnostics(&agent).await?)?,
                         [op] if op=="relays"||op=="dump"=>print(&host_runs::control(name,json!({"operation":op})).await?)?,
                         [op,instance,id] if op=="cancel"=>print(&host_runs::control(name,json!({"operation":"cancel","instance":instance,"ids":[id.parse::<u64>()?],"reason":"operator requested cancellation"})).await?)?,

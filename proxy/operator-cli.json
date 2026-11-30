@@ -1,0 +1,1220 @@
+{
+  "version": 1,
+  "baseline": "Python command registrations ae0b65bb and Python agent diagnostics and configuration at 53495b17.",
+  "global_json": "Emit structured JSON without interactive prompts.",
+  "commands": [
+    {
+      "path": "agent list",
+      "purpose": "List saved agents and their observed state.",
+      "args": "",
+      "options": [],
+      "aliases": [],
+      "route": "host",
+      "example": "agent list"
+    },
+    {
+      "path": "agent add",
+      "purpose": "Set up and start an agent for a project folder. Use --no-run to save it for later.",
+      "args": "NAME FOLDER",
+      "options": [
+        [
+          [
+            "--no-run"
+          ],
+          null,
+          "Save the agent and leave it stopped."
+        ],
+        [
+          [
+            "--sandbox-only"
+          ],
+          null,
+          "Start the sandbox without the coding agent."
+        ],
+        [
+          [
+            "--host-script"
+          ],
+          "PATH",
+          "Use an explicit host setup script."
+        ],
+        [
+          [
+            "--harness"
+          ],
+          "claude|codex",
+          "Use the shipped setup for this coding harness."
+        ],
+        [
+          [
+            "--force",
+            "-f"
+          ],
+          null,
+          "Update an existing agent under the same name."
+        ],
+        [
+          [
+            "--ephemeral"
+          ],
+          null,
+          "Use a memory-backed root filesystem overlay."
+        ],
+        [
+          [
+            "--user-default-args"
+          ],
+          "ARGS",
+          "Save default coding-agent arguments."
+        ],
+        [
+          [
+            "--mount",
+            "-m"
+          ],
+          "HOST:GUEST[:ro]",
+          "Share another folder. Repeat for more mounts."
+        ],
+        [
+          [
+            "--memory"
+          ],
+          "MIB",
+          "Memory for the next start."
+        ],
+        [
+          [
+            "--kfence-sample-interval-ms"
+          ],
+          "MS",
+          "Set managed guest KFENCE sampling."
+        ],
+        [
+          [
+            "--vmcore"
+          ],
+          "BOOL",
+          "Enable managed guest crash capture."
+        ],
+        [
+          [
+            "--vmcore-directory"
+          ],
+          "PATH",
+          "Private crash dump directory."
+        ],
+        [
+          [
+            "--vmcore-memory-mb"
+          ],
+          "MIB",
+          "Guest RAM reserved for crash capture."
+        ],
+        [
+          [
+            "--nested-docker"
+          ],
+          "BOOL",
+          "Enable Linux guest nested Docker."
+        ],
+        [
+          [
+            "--launcher"
+          ],
+          "LAUNCHER",
+          "Select launcher, or use an empty value to inherit."
+        ],
+        [
+          [
+            "--dangerously-allow-unowned"
+          ],
+          null,
+          "Permit a folder not owned by your account."
+        ]
+      ],
+      "aliases": [],
+      "route": "host",
+      "example": "agent add codey . --harness codex"
+    },
+    {
+      "path": "agent start",
+      "purpose": "Start a saved agent by name from any folder.",
+      "args": "NAME",
+      "options": [
+        [
+          [
+            "--foreground",
+            "--interactive"
+          ],
+          null,
+          "Use the current terminal."
+        ],
+        [
+          [
+            "--detach",
+            "-d"
+          ],
+          null,
+          "Start in the background."
+        ],
+        [
+          [
+            "--sandbox-only"
+          ],
+          null,
+          "Start only the sandbox."
+        ],
+        [
+          [
+            "--dangerously-allow-unowned"
+          ],
+          null,
+          "Permit a folder not owned by your account."
+        ]
+      ],
+      "aliases": [
+        "agent run"
+      ],
+      "route": "host",
+      "example": "agent start codey",
+      "trailing": "[-- ARGS...]"
+    },
+    {
+      "path": "agent stop",
+      "purpose": "Stop the agent sandbox and coding terminal.",
+      "args": "NAME",
+      "options": [],
+      "aliases": [],
+      "route": "host",
+      "example": "agent stop codey"
+    },
+    {
+      "path": "agent status",
+      "purpose": "Show the selected agent\u2019s saved and observed state.",
+      "args": "NAME",
+      "options": [],
+      "aliases": [],
+      "route": "host",
+      "example": "agent status codey"
+    },
+    {
+      "path": "agent config",
+      "purpose": "Show or edit settings for the next sandbox start. Omit NAME for host launcher defaults.",
+      "args": "[NAME]",
+      "options": [
+        [
+          [
+            "--show"
+          ],
+          null,
+          "Show the saved settings."
+        ],
+        [
+          [
+            "--folder",
+            "-f"
+          ],
+          "FOLDER",
+          "Change the project folder."
+        ],
+        [
+          [
+            "--user-default-args"
+          ],
+          "ARGS",
+          "Save default coding-agent arguments."
+        ],
+        [
+          [
+            "--add-mount"
+          ],
+          "HOST:GUEST[:ro]",
+          "Add or replace a mount."
+        ],
+        [
+          [
+            "--remove-mount"
+          ],
+          "GUEST",
+          "Remove a saved mount by sandbox path."
+        ],
+        [
+          [
+            "--clear-mounts"
+          ],
+          null,
+          "Clear saved extra mounts."
+        ],
+        [
+          [
+            "--default-launcher"
+          ],
+          "LAUNCHER",
+          "Set the host default when no name is given."
+        ],
+        [
+          [
+            "--tmux-session"
+          ],
+          "NAME",
+          "Set the host tmux session when no name is given."
+        ],
+        [
+          [
+            "--memory"
+          ],
+          "MIB",
+          "Memory for the next start."
+        ],
+        [
+          [
+            "--kfence-sample-interval-ms"
+          ],
+          "MS",
+          "Set managed guest KFENCE sampling."
+        ],
+        [
+          [
+            "--vmcore"
+          ],
+          "BOOL",
+          "Enable managed guest crash capture."
+        ],
+        [
+          [
+            "--vmcore-directory"
+          ],
+          "PATH",
+          "Private crash dump directory."
+        ],
+        [
+          [
+            "--vmcore-memory-mb"
+          ],
+          "MIB",
+          "Guest RAM reserved for crash capture."
+        ],
+        [
+          [
+            "--nested-docker"
+          ],
+          "BOOL",
+          "Enable Linux guest nested Docker."
+        ],
+        [
+          [
+            "--launcher"
+          ],
+          "LAUNCHER",
+          "Select launcher, or use an empty value to inherit."
+        ],
+        [
+          [
+            "--dangerously-allow-unowned"
+          ],
+          null,
+          "Permit a folder not owned by your account."
+        ]
+      ],
+      "aliases": [],
+      "route": "host",
+      "example": "agent config codey --show"
+    },
+    {
+      "path": "agent diag",
+      "purpose": "Check the agent from saved settings through proxy and guest control.",
+      "args": "NAME",
+      "options": [
+        [
+          [
+            "--hang"
+          ],
+          null,
+          "Read the bounded macOS VM hang report."
+        ]
+      ],
+      "aliases": [
+        "agent diagnostics"
+      ],
+      "route": "host",
+      "example": "agent diag codey",
+      "trailing": "[relays|dump|cancel INSTANCE ID]"
+    },
+    {
+      "path": "agent remove",
+      "purpose": "Stop and remove this agent, including its private home by default.",
+      "args": "NAME",
+      "options": [
+        [
+          [
+            "--keep-home"
+          ],
+          null,
+          "Keep the private home."
+        ],
+        [
+          [
+            "--yes"
+          ],
+          null,
+          "Apply the removal without an interactive confirmation."
+        ]
+      ],
+      "aliases": [],
+      "route": "host",
+      "example": "agent remove codey"
+    },
+    {
+      "path": "agent attach",
+      "purpose": "Return to a running coding terminal.",
+      "args": "NAME",
+      "options": [],
+      "aliases": [],
+      "route": "host"
+    },
+    {
+      "path": "agent shell",
+      "purpose": "Open a shell in the running sandbox.",
+      "args": "NAME",
+      "options": [
+        [
+          [
+            "--command",
+            "-c"
+          ],
+          "COMMAND",
+          "Run a shell command."
+        ],
+        [
+          [
+            "--persistent"
+          ],
+          null,
+          "Open a detached, persistent terminal."
+        ]
+      ],
+      "aliases": [],
+      "route": "host"
+    },
+    {
+      "path": "agent watch",
+      "purpose": "Follow activity for the selected agent.",
+      "args": "NAME",
+      "options": [
+        [
+          [
+            "--history"
+          ],
+          "COUNT",
+          ""
+        ],
+        [
+          [
+            "--once"
+          ],
+          null,
+          ""
+        ],
+        [
+          [
+            "--plain"
+          ],
+          null,
+          ""
+        ]
+      ],
+      "aliases": [],
+      "route": "host"
+    },
+    {
+      "path": "agent auth",
+      "purpose": "Inspect or change how the agent authenticates.",
+      "args": "NAME",
+      "options": [],
+      "aliases": [],
+      "route": "host",
+      "delegate_help": true
+    },
+    {
+      "path": "agent launch",
+      "purpose": "Guide first-use harness and authentication setup.",
+      "args": "[FOLDER]",
+      "options": [
+        [
+          [
+            "--name"
+          ],
+          "NAME",
+          "Choose the saved agent."
+        ],
+        [
+          [
+            "--harness"
+          ],
+          "claude|codex",
+          "Explicitly select the harness."
+        ],
+        [
+          [
+            "--launcher"
+          ],
+          "LAUNCHER",
+          "Select the launch mode."
+        ],
+        [
+          [
+            "--authentication"
+          ],
+          "client|host-vault",
+          "Select login custody."
+        ],
+        [
+          [
+            "--dangerously-allow-unowned"
+          ],
+          null,
+          "Permit an unowned project folder."
+        ]
+      ],
+      "aliases": [],
+      "route": "host",
+      "delegate_help": true,
+      "advanced": true
+    },
+    {
+      "path": "agent create",
+      "purpose": "Save a definition without starting it.",
+      "args": "NAME",
+      "options": [
+        [
+          [
+            "--folder",
+            "--workspace"
+          ],
+          "FOLDER",
+          "Set the project folder."
+        ],
+        [
+          [
+            "--command"
+          ],
+          "COMMAND",
+          "Save a shell command for the next run."
+        ],
+        [
+          [
+            "--host-script"
+          ],
+          "PATH",
+          "Use an explicit host setup script."
+        ],
+        [
+          [
+            "--mount"
+          ],
+          "HOST:GUEST[:ro]",
+          "Share another folder. Repeat for more mounts."
+        ],
+        [
+          [
+            "--memory"
+          ],
+          "MIB",
+          "Memory for the next start."
+        ],
+        [
+          [
+            "--kfence-sample-interval-ms"
+          ],
+          "MS",
+          "Set managed guest KFENCE sampling."
+        ],
+        [
+          [
+            "--vmcore"
+          ],
+          "BOOL",
+          "Enable managed guest crash capture."
+        ],
+        [
+          [
+            "--vmcore-directory"
+          ],
+          "PATH",
+          "Private crash dump directory."
+        ],
+        [
+          [
+            "--vmcore-memory-mb"
+          ],
+          "MIB",
+          "Guest RAM reserved for crash capture."
+        ],
+        [
+          [
+            "--nested-docker"
+          ],
+          "BOOL",
+          "Enable Linux guest nested Docker."
+        ],
+        [
+          [
+            "--launcher"
+          ],
+          "LAUNCHER",
+          "Select launcher, or use an empty value to inherit."
+        ],
+        [
+          [
+            "--dangerously-allow-unowned"
+          ],
+          null,
+          "Permit a folder not owned by your account."
+        ]
+      ],
+      "aliases": [],
+      "route": "host",
+      "advanced": true
+    },
+    {
+      "path": "agent configure",
+      "purpose": "Set native launch options for a named agent.",
+      "args": "NAME",
+      "options": [
+        [
+          [
+            "--folder",
+            "--workspace"
+          ],
+          "FOLDER",
+          "Set the project folder."
+        ],
+        [
+          [
+            "--command"
+          ],
+          "COMMAND",
+          "Save a shell command for the next run."
+        ],
+        [
+          [
+            "--host-script"
+          ],
+          "PATH",
+          "Use an explicit host setup script."
+        ],
+        [
+          [
+            "--mount"
+          ],
+          "HOST:GUEST[:ro]",
+          "Share another folder. Repeat for more mounts."
+        ],
+        [
+          [
+            "--memory"
+          ],
+          "MIB",
+          "Memory for the next start."
+        ],
+        [
+          [
+            "--kfence-sample-interval-ms"
+          ],
+          "MS",
+          "Set managed guest KFENCE sampling."
+        ],
+        [
+          [
+            "--vmcore"
+          ],
+          "BOOL",
+          "Enable managed guest crash capture."
+        ],
+        [
+          [
+            "--vmcore-directory"
+          ],
+          "PATH",
+          "Private crash dump directory."
+        ],
+        [
+          [
+            "--vmcore-memory-mb"
+          ],
+          "MIB",
+          "Guest RAM reserved for crash capture."
+        ],
+        [
+          [
+            "--nested-docker"
+          ],
+          "BOOL",
+          "Enable Linux guest nested Docker."
+        ],
+        [
+          [
+            "--launcher"
+          ],
+          "LAUNCHER",
+          "Select launcher, or use an empty value to inherit."
+        ],
+        [
+          [
+            "--dangerously-allow-unowned"
+          ],
+          null,
+          "Permit a folder not owned by your account."
+        ]
+      ],
+      "aliases": [],
+      "route": "host",
+      "advanced": true
+    },
+    {
+      "path": "agent retire",
+      "purpose": "Remove a saved definition and preserve the private home.",
+      "args": "NAME",
+      "options": [
+        [
+          [
+            "--yes"
+          ],
+          null,
+          "Stop and clean up the agent, then remove its saved definition. Keep the private home."
+        ]
+      ],
+      "aliases": [],
+      "route": "host",
+      "advanced": true,
+      "hidden": true
+    },
+    {
+      "path": "agent lifecycle",
+      "purpose": "Manage scheduled starts for a saved agent.",
+      "args": "NAME",
+      "options": [],
+      "aliases": [],
+      "route": "host",
+      "delegate_help": true,
+      "advanced": true
+    },
+    {
+      "path": "agent cleanup",
+      "purpose": "Clean up stopped runtime records.",
+      "args": "NAME",
+      "options": [],
+      "aliases": [],
+      "route": "host",
+      "advanced": true
+    },
+    {
+      "path": "agent recover",
+      "purpose": "Recover guest control.",
+      "args": "NAME",
+      "options": [
+        [
+          [
+            "--timeout"
+          ],
+          "SECONDS",
+          ""
+        ]
+      ],
+      "aliases": [],
+      "route": "host",
+      "advanced": true
+    },
+    {
+      "path": "agent present",
+      "purpose": "Open a desktop session for the agent.",
+      "args": "NAME",
+      "options": [],
+      "aliases": [],
+      "route": "host",
+      "advanced": true
+    },
+    {
+      "path": "agent publish",
+      "purpose": "Publish an agent HTTP port.",
+      "args": "NAME",
+      "options": [],
+      "aliases": [],
+      "route": "host",
+      "delegate_help": true,
+      "advanced": true
+    },
+    {
+      "path": "agent unpublish",
+      "purpose": "Stop a selected publication.",
+      "args": "NAME",
+      "options": [],
+      "aliases": [],
+      "route": "host",
+      "delegate_help": true,
+      "advanced": true
+    },
+    {
+      "path": "agent publications",
+      "purpose": "List active publications for a named agent.",
+      "args": "NAME",
+      "options": [],
+      "aliases": [],
+      "route": "host",
+      "delegate_help": true,
+      "advanced": true
+    },
+    {
+      "path": "agent mount",
+      "purpose": "Add a mount to this running sandbox.",
+      "args": "NAME HOST:GUEST[:ro]",
+      "options": [],
+      "aliases": [],
+      "route": "host",
+      "advanced": true
+    },
+    {
+      "path": "agent unmount",
+      "purpose": "Remove a mount from this running sandbox.",
+      "args": "NAME GUEST",
+      "options": [],
+      "aliases": [],
+      "route": "host",
+      "advanced": true
+    },
+    {
+      "path": "agent mounts",
+      "purpose": "Edit mounts for the next run.",
+      "args": "add|update|remove NAME PATH",
+      "options": [],
+      "aliases": [],
+      "route": "host",
+      "advanced": true
+    },
+    {
+      "path": "start",
+      "purpose": "Start the SafeYOLO proxy.",
+      "args": "",
+      "options": [],
+      "aliases": [],
+      "route": "host"
+    },
+    {
+      "path": "stop",
+      "purpose": "Stop the proxy. Running agent sandboxes continue.",
+      "args": "",
+      "options": [
+        [
+          [
+            "--all"
+          ],
+          null,
+          "Stop saved agent sandboxes as well."
+        ]
+      ],
+      "aliases": [],
+      "route": "host"
+    },
+    {
+      "path": "status",
+      "purpose": "Show proxy and agent state.",
+      "args": "",
+      "options": [],
+      "aliases": [],
+      "route": "host"
+    },
+    {
+      "path": "doctor",
+      "purpose": "Check host prerequisites and proxy health.",
+      "args": "",
+      "options": [],
+      "aliases": [],
+      "route": "host"
+    },
+    {
+      "path": "watch",
+      "purpose": "Review pending approvals and decide inline.",
+      "args": "",
+      "options": [
+        [
+          [
+            "--once"
+          ],
+          null,
+          "Print one read-only snapshot."
+        ],
+        [
+          [
+            "--no-follow"
+          ],
+          null,
+          "Review the current pending approvals and exit."
+        ],
+        [
+          [
+            "--follow",
+            "-f"
+          ],
+          null,
+          "Continue watching."
+        ],
+        [
+          [
+            "--interactive",
+            "-i"
+          ],
+          null,
+          "Use the terminal decision view."
+        ],
+        [
+          [
+            "--log-only"
+          ],
+          null,
+          "Watch activity without asking for decisions."
+        ],
+        [
+          [
+            "--no-interactive"
+          ],
+          null,
+          ""
+        ],
+        [
+          [
+            "--no-color"
+          ],
+          null,
+          ""
+        ],
+        [
+          [
+            "--jsonl"
+          ],
+          "FILE",
+          ""
+        ]
+      ],
+      "aliases": [],
+      "route": "watch",
+      "example": "watch --no-follow"
+    },
+    {
+      "path": "logs",
+      "purpose": "Read retained audit events.",
+      "args": "[list|request ID|connection ID]",
+      "options": [
+        [
+          [
+            "--agent",
+            "-a"
+          ],
+          "NAME",
+          "Filter by agent name."
+        ],
+        [
+          [
+            "--tail",
+            "-n",
+            "--lines"
+          ],
+          "COUNT",
+          "Bound the number of retained rows."
+        ],
+        [
+          [
+            "--event",
+            "-e"
+          ],
+          "PREFIX",
+          "Filter by event type prefix."
+        ],
+        [
+          [
+            "--request-id",
+            "-r"
+          ],
+          "ID",
+          "Filter by recorded request ID."
+        ],
+        [
+          [
+            "--severity"
+          ],
+          "LEVEL",
+          "Minimum severity (low, medium, high or critical)."
+        ],
+        [
+          [
+            "--raw"
+          ],
+          null,
+          "Print one retained JSON record per line."
+        ],
+        [
+          [
+            "--file"
+          ],
+          "PATH",
+          "Read existing evidence from this file. Repeat for multiple inputs."
+        ],
+        [
+          [
+            "--instance"
+          ],
+          "ID",
+          "Narrow a logs pivot to the selected instance."
+        ],
+        [
+          [
+            "--runtime"
+          ],
+          "ID",
+          "Narrow a logs pivot to the selected proxy runtime."
+        ],
+        [
+          [
+            "--sandbox-run"
+          ],
+          "ID",
+          "Narrow a logs pivot to the selected sandbox run."
+        ],
+        [
+          [
+            "--capture"
+          ],
+          "FILE",
+          "Read matching existing capture metadata."
+        ]
+      ],
+      "aliases": [],
+      "route": "operator",
+      "delegate_help": true
+    }
+  ],
+  "outputs": {
+    "list": {
+      "title": "Configured Agents",
+      "empty": "No agents configured. Start with: {command} agent add NAME FOLDER",
+      "columns": [
+        [
+          "Name",
+          "name"
+        ],
+        [
+          "Project folder",
+          "/next_start_configuration/workspace"
+        ],
+        [
+          "Host script",
+          "host_script"
+        ],
+        [
+          "Sandbox",
+          "runtime_state"
+        ],
+        [
+          "Agent",
+          "agent_state"
+        ],
+        [
+          "Launcher",
+          "launcher_label"
+        ]
+      ]
+    },
+    "add": {
+      "saved": "Saved {name} for {folder}.",
+      "start_failed": "Saved {name} for {folder}. Start failed: {error}\nInspect: {command} agent diag {quoted_name}\nThen start when ready: {command} agent start {quoted_name}"
+    },
+    "config": {
+      "title": "Agent: {name}",
+      "host_title": "Host agent launch defaults",
+      "activation": "Saved changes apply at the next sandbox start.",
+      "columns": [
+        [
+          "Project folder",
+          "folder"
+        ],
+        [
+          "Launcher",
+          "launcher_label"
+        ],
+        [
+          "Memory",
+          "memory"
+        ],
+        [
+          "Host script",
+          "host_script"
+        ],
+        [
+          "Rootfs script",
+          "rootfs_script"
+        ],
+        [
+          "Rootfs cloned from",
+          "rootfs_from"
+        ],
+        [
+          "Default args",
+          "default_args"
+        ],
+        [
+          "Mounts",
+          "mounts"
+        ],
+        [
+          "Ports",
+          "ports"
+        ],
+        [
+          "Tailnet HTTPS",
+          "tailnet_port"
+        ]
+      ]
+    },
+    "diag": {
+      "title": "SafeYOLO diagnostic: {name}",
+      "summary": "Summary: {pass} pass, {fail} fail, {warn} warn, {skip} skipped",
+      "checks": [
+        [
+          "agent_config",
+          "Agent config"
+        ],
+        [
+          "supervisor",
+          "Command supervisor"
+        ],
+        [
+          "launcher",
+          "Agent launcher"
+        ],
+        [
+          "agent_map",
+          "Agent map"
+        ],
+        [
+          "attribution",
+          "Attribution IP"
+        ],
+        [
+          "proxy_socket",
+          "Proxy socket"
+        ],
+        [
+          "proxy_process",
+          "Proxy process"
+        ],
+        [
+          "sandbox",
+          "Sandbox"
+        ],
+        [
+          "proxy_transport",
+          "Proxy transport"
+        ],
+        [
+          "agent_api",
+          "Agent API"
+        ]
+      ]
+    },
+    "remove": {
+      "prompt": "Remove this agent [y/N] ",
+      "cancelled": "Kept {name} and its private home.",
+      "removed": "Removed agent: {name}"
+    },
+    "watch": {
+      "approve": "Approve the displayed permission",
+      "reject": "Deny: record refusal",
+      "later": "Leave pending",
+      "quit": "Detach",
+      "prompt": "Request #{number} [choice / {approve} / {reject} / {later} / {quit}] > "
+    }
+  },
+  "decisions": {
+    "watch": {
+      "approve": "a",
+      "reject": "d",
+      "later": "l",
+      "quit": "q"
+    }
+  },
+  "suggestions": [
+    "Keep project-folder syntax alongside deliberately explicit native-only controls. Keep the sy executable name as a separate decision.",
+    "Keep advanced VM and scheduled lifecycle controls discoverable under agent help.",
+    "The Python raw port-forward and custom rootfs options need native backend equivalents before their old spellings can be accepted. Native HTTP publications are a distinct operation.",
+    "Watch approves only options offered by the current resolver. A past shortcut that changes domain, duration, or all-agent scope needs a matching offered permission.",
+    "The original diagnostics spelling is retained for existing Rust automation while agent diag is the Python-style check report."
+  ],
+  "examples": [
+    {
+      "input": "safeyolo agent list",
+      "command": "list",
+      "state": "empty",
+      "fields": {
+        "command": "safeyolo"
+      }
+    },
+    {
+      "input": "safeyolo agent add codey . --no-run",
+      "command": "add",
+      "state": "saved",
+      "fields": {
+        "name": "codey",
+        "folder": "/projects/codey"
+      },
+      "json": {
+        "state": "saved",
+        "agent": {
+          "name": "codey",
+          "folder": "/projects/codey",
+          "mounts": []
+        }
+      }
+    },
+    {
+      "input": "safeyolo agent config codey --show",
+      "command": "config",
+      "state": "title",
+      "fields": {
+        "name": "codey"
+      }
+    },
+    {
+      "input": "safeyolo agent diag codey",
+      "command": "diag",
+      "state": "title",
+      "fields": {
+        "name": "codey"
+      }
+    },
+    {
+      "input": "safeyolo agent remove codey",
+      "command": "remove",
+      "state": "prompt",
+      "fields": {}
+    }
+  ],
+  "historical_gaps": {
+    "agent add / agent config": [
+      "Python custom rootfs scripts and clones, port mappings and pane rename controls require a native equivalent."
+    ],
+    "agent run": [
+      "One-run folder, mount, port and snapshot overrides, fresh boot and harness-specific YOLO switches still differ from the Python release."
+    ],
+    "agent shell": [
+      "Guest-root and explicit guest entrypoint switches are absent from this native command."
+    ],
+    "watch": [
+      "Python arbitrary host/domain/all-agent approval modifiers are not reconstructed. Select the offered native permission shown in the terminal. The deny key rejects this request. A persistent deny rule is a separate policy change."
+    ],
+    "logs": [
+      "Retained log filters are available. Python --follow is outside this migration."
+    ],
+    "other command families": [
+      "Unlisted commands remain with their current native owners. This spec covers the agent and proxy operator paths listed above."
+    ]
+  }
+}
