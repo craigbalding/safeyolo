@@ -160,7 +160,7 @@ esac
                 assert!(transport["stdout"].as_str().unwrap().len() <= 512);
                 match mode {
                     "nonzero" => assert_eq!(transport["exit_code"], 7),
-                    "timeout" => assert_eq!(transport["state"], "transport_timeout"),
+                    "timeout" => assert_eq!(transport["state"], "timed_out"),
                     "truncated" => assert_eq!(transport["stdout_truncated"], true),
                     "changed" => assert!(
                         response.result["diagnostic"]
