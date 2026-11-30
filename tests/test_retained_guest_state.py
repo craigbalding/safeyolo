@@ -301,8 +301,9 @@ def test_maintenance_recovery_failure_and_masked_payload_cannot_claim_repair(gue
 
 @guest_root_required
 @pytest.mark.parametrize("recover", [False, True])
-def test_maintenance_with_real_dpkg_status_logger(guest, tmp_path, recover):
-    root, _, command = guest
+@pytest.mark.parametrize("late_start", [False, True])
+def test_maintenance_with_real_dpkg_status_logger(guest, tmp_path, recover, late_start):
+    root, state, command = guest
     request = maintenance_request(guest, tmp_path)
     wrapper = tmp_path / "guest-state-hook"
     source = Path(__file__).resolve().parents[1] / "guest/rootfs/safeyolo-guest-state-hook"
@@ -320,11 +321,58 @@ def test_maintenance_with_real_dpkg_status_logger(guest, tmp_path, recover):
         'cp -a "$SAFEYOLO_MAINTENANCE_DIRECTORY/etc/." "$SAFEYOLO_GUEST_ROOT/etc/"')
     if recover:
         request["health_command"] = 'test "$(cat "$SAFEYOLO_GUEST_ROOT/usr/share/retention-fixture/version")" = 1.0'
-    receipt = maintain(command, request)
+    if late_start:
+        gate = tmp_path / "release-status"
+        os.mkfifo(gate)
+        text = wrapper.read_text().replace('if ! "$helper"',
+            f'if [ "${{1:-}}" = dpkg-status ]; then read -r permit < {shlex.quote(str(gate))}; fi\nif ! "$helper"')
+        wrapper.write_text(text)
+        stages = ["patch_command", "recover_command"] if recover else ["patch_command"]
+        for stage in stages:
+            request[stage] += f"; touch {shlex.quote(str(tmp_path / stage))}"
+        process = subprocess.Popen([*command, "maintain"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                   stderr=subprocess.PIPE, text=True)
+        group = None
+        try:
+            process.stdin.write(json.dumps(request))
+            process.stdin.close()
+            process.stdin = None
+            for stage in stages:
+                # dpkg has returned without the status helper even starting.
+                eventually(lambda: (tmp_path / stage).exists())
+                status = json.loads(run(*command, "maintenance-status", request["operation_id"]).stdout)
+                group = status["commands"][stage]["group"]
+                assert status["command_activity"]["state"] == "active"
+                assert process.poll() is None
+                with gate.open("w") as stream:
+                    stream.write("release\n")
+            stdout, stderr = process.communicate(timeout=15)
+            assert process.returncode == 0, stderr
+            receipt = json.loads(stdout)
+            group = None
+        finally:
+            fd = os.open(gate, os.O_RDWR | os.O_NONBLOCK)
+            os.write(fd, b"release\n")
+            os.close(fd)
+            if process.poll() is None:
+                process.kill()
+                process.wait(timeout=5)
+            if group is not None:
+                try:
+                    os.killpg(group, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass  # The released fixture may have already ended the group.
+    else:
+        receipt = maintain(command, request)
     assert receipt["outcome"] == ("recovered" if recover else "verified")
     assert receipt["command_activity"]["state"] == "quiescent"
     for stage in ("patch_command", "recover_command") if recover else ("patch_command",):
         assert "capture failed" not in Path(receipt["commands"][stage]["log"]).read_text()
+
+    transactions = list(saved(state)["transactions"].values())
+    assert len(transactions) == (2 if recover else 1)
+    assert all(tx.get("last_processing") and tx["post_hook_seen"] for tx in transactions)
+    assert all("status_pipes" not in tx for tx in transactions)
 
 
 @guest_root_required

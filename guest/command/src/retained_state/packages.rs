@@ -305,6 +305,34 @@ pub(super) fn process_owner() -> Result<(String, Vec<String>), Error> {
     Err("cannot identify the package process".into())
 }
 
+pub(super) fn status_owner(store: &GuestState) -> Result<(String, Vec<String>), Error> {
+    match process_owner() {
+        Ok(owner) => Ok(owner),
+        Err(error) => {
+            // dpkg can exit before its status logger is scheduled. Its synchronous
+            // post hook binds the still-open pipe to the original process birth.
+            let pipe = fs::read_link("/proc/self/fd/0")?;
+            let value = store.read()?;
+            let mut owners = value["transactions"]
+                .as_object()
+                .ok_or("invalid transactions")?
+                .iter()
+                .filter(|(_, transaction)| {
+                    transaction["status_pipes"].as_array().is_some_and(|pipes| {
+                        pipes.iter().any(|saved| saved.as_str() == pipe.to_str())
+                    })
+                });
+            let Some((owner, _)) = owners.next() else {
+                return Err(error);
+            };
+            if owners.next().is_some() {
+                return Err("ambiguous package status pipe".into());
+            }
+            Ok((owner.clone(), Vec::new()))
+        }
+    }
+}
+
 fn enclosing_apt_arguments(owner: &str) -> Result<Vec<String>, Error> {
     let mut pid = owner
         .split_once('/')
@@ -421,6 +449,21 @@ pub(super) fn hook(
             transaction["explicit_choices"] = json!(package_choices(args));
         }
     } else if event.ends_with("post") {
+        if event == "dpkg-post" {
+            let pid = owner.split_once('/').ok_or("invalid package owner")?.0;
+            let mut pipes = Vec::new();
+            for entry in fs::read_dir(format!("/proc/{pid}/fd"))? {
+                let entry = entry?;
+                if entry.file_name().to_string_lossy().parse::<i32>()? <= 2 {
+                    continue;
+                }
+                let target = fs::read_link(entry.path())?;
+                if target.to_string_lossy().starts_with("pipe:[") {
+                    pipes.push(target);
+                }
+            }
+            transaction["status_pipes"] = json!(pipes);
+        }
         // A clean snapshot is observed package state, never process exit proof.
         transaction["post_hook_seen"] = json!(true);
         transaction["outcome"] = if transaction["error_seen"] == true {
