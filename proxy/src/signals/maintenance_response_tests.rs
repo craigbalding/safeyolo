@@ -42,6 +42,7 @@ async fn maintenance_retains_failure_evidence_without_repeating_the_effect() {
         let id = "ag-11111111111111111111111111111111";
         let run_path = root.join("agents/alice/runtime.json");
         let mut run: Value = serde_json::from_slice(&fs::read(&run_path).unwrap()).unwrap();
+        run["name"] = json!("alice");
         run["state"] = json!("running");
         run["agent_id"] = json!(id);
         save(&run_path, &run).unwrap();
