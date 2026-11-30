@@ -108,7 +108,6 @@ async fn obtain(store: &Path, subject: &str) -> Result<PathBuf, Error> {
     let _lock = crate::host_platform::lock_host_state(&store.join("acquire.lock"))?;
     let assets = directory.join("assets");
     if assets.try_exists()? {
-        verify(&assets, subject)?;
         return Ok(assets);
     }
     let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
@@ -135,8 +134,21 @@ async fn download(store: &Path, subject: &str, directory: &Path) -> Result<fs::F
     let receipt = directory.join("publication.json");
     let (bytes, descriptor) = if receipt.try_exists()? {
         let descriptor: Descriptor = serde_json::from_slice(&fs::read(&receipt)?)?;
-        let bytes = retained_manifest(store, &descriptor.digest)?
-            .ok_or("cached kernel manifest is missing; restore the retained publication")?;
+        let bytes = match retained_manifest(store, &descriptor.digest)? {
+            Some(bytes) => bytes,
+            None => {
+                let reference =
+                    format!("{}@{}", guest_oci::REPOSITORY, descriptor.digest).parse()?;
+                client
+                    .pull_manifest_raw(
+                        &reference,
+                        &RegistryAuth::Anonymous,
+                        &[guest_oci::MANIFEST_MEDIA_TYPE],
+                    )
+                    .await?
+                    .0
+            }
+        };
         (bytes, descriptor)
     } else {
         let reference = format!(

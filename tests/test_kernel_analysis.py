@@ -192,3 +192,21 @@ def test_kernel_assets_help_exposes_the_recorded_subject_and_resolution(native_c
     assert "--assets" in help_result.stdout
     guest_help = subprocess.run([str(native_cli), "guest", "--help"], capture_output=True, text=True)
     assert guest_help.returncode == 0 and "kernel-assets" in guest_help.stdout
+
+
+def test_missing_cached_manifest_recovers_the_pinned_publication(native_cli, registry, analysis, tmp_path):
+    contents, requests, _faults, environment = registry
+    assets, subject, _address = analysis
+    published, _payload = published_analysis(assets, subject)
+    contents.update(published)
+    store = tmp_path / "store"
+    first = invoke(native_cli, tmp_path, "--image-sha256", subject, "--store", store, "--json", environment=environment)
+    assert first.returncode == 0, first.stderr
+    shutil.rmtree(Path(json.loads(first.stdout)["assets"]))
+    receipt = json.loads((store / "kernel-analysis" / subject.removeprefix("sha256:") / "publication.json").read_text())
+    (store / "blobs/sha256" / receipt["digest"].removeprefix("sha256:")).unlink()
+    requests.clear()
+    recovered = invoke(native_cli, tmp_path, "--image-sha256", subject, "--store", store, environment=environment)
+    assert recovered.returncode == 0, recovered.stderr
+    assert PREFIX + "manifests/" + receipt["digest"] in requests
+    assert not any("/manifests/kernel-" in request for request in requests)
