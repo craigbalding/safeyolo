@@ -166,7 +166,12 @@ pub(crate) fn storage(path: &std::path::Path) -> Value {
         return json!({"status":"unavailable"});
     }
     let stat = unsafe { stat.assume_init() };
-    json!({"status":"observed","available_bytes":stat.f_bavail.saturating_mul(stat.f_frsize),
-        "total_bytes":stat.f_blocks.saturating_mul(stat.f_frsize),"available_inodes":stat.f_favail,
+    // Darwin's block counts are u32; Linux's are u64 on supported hosts.
+    #[cfg(target_os = "macos")]
+    let (blocks, available) = (u64::from(stat.f_blocks), u64::from(stat.f_bavail));
+    #[cfg(target_os = "linux")]
+    let (blocks, available) = (stat.f_blocks, stat.f_bavail);
+    json!({"status":"observed","available_bytes":available.saturating_mul(stat.f_frsize),
+        "total_bytes":blocks.saturating_mul(stat.f_frsize),"available_inodes":stat.f_favail,
         "boundary":"filesystem containing this instance's data directory; may include unrelated data and may be virtualized"})
 }
