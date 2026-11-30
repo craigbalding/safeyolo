@@ -15,6 +15,8 @@ pub const MANIFEST_MEDIA_TYPE: &str = "application/vnd.oci.image.manifest.v1+jso
 pub const ARTIFACT_TYPE: &str = "application/vnd.safeyolo.guest.v1";
 pub const CONFIG_MEDIA_TYPE: &str = "application/vnd.safeyolo.guest.platform.v1+json";
 pub const ARCHIVE_MEDIA_TYPE: &str = "application/vnd.safeyolo.guest.v1.tar+zstd";
+pub const KERNEL_MEDIA_TYPE: &str = "application/vnd.safeyolo.kernel-analysis.v1.tar+zstd";
+pub const KERNEL_IMAGE: &str = "dev.safeyolo.guest.kernel-image";
 pub const VERSION: &str = "org.opencontainers.image.version";
 pub const SOURCE_ANNOTATION: &str = "org.opencontainers.image.source";
 pub const REVISION: &str = "org.opencontainers.image.revision";
@@ -403,9 +405,7 @@ impl GuestIndex {
             return Err("guest build-base must name a fully qualified pinned build input".into());
         }
         let layers: Vec<JsonObject> = read_field(&value, "layers")?;
-        if layers.len() != 1 {
-            return Err("guest child must have exactly one opaque archive layer".into());
-        }
+        let kernel = kernel_layer(platform, &layers, &annotations)?;
         let build_inputs = if self.annotations.profile.is_some() {
             let digest = annotation(&annotations, BUILD_INPUTS)?;
             sha256_hex(digest)?;
@@ -417,6 +417,7 @@ impl GuestIndex {
             platform,
             config: Descriptor::parse(&read_field(&value, "config")?, CONFIG_MEDIA_TYPE)?,
             archive: Descriptor::parse(&layers[0], ARCHIVE_MEDIA_TYPE)?,
+            kernel,
             build_base: build_base.into(),
             build_inputs,
         })
@@ -458,26 +459,85 @@ pub struct GuestChild {
     pub platform: ConsumerPlatform,
     pub config: Descriptor,
     pub archive: Descriptor,
+    pub kernel: Option<KernelAssets>,
     pub build_base: String,
     pub build_inputs: Option<String>,
 }
 
+/// A separate analysis archive bound to the exact boot Image, in the guest repository.
+#[derive(Clone, Debug)]
+pub struct KernelAssets {
+    pub image_sha256: String,
+    pub archive: Descriptor,
+}
+
+fn kernel_layer(
+    platform: ConsumerPlatform,
+    layers: &[JsonObject],
+    annotations: &AnnotationMap,
+) -> Result<Option<KernelAssets>, Error> {
+    if layers.len() == 1 && !annotations.contains_key(KERNEL_IMAGE) {
+        return Ok(None);
+    }
+    if layers.len() != 2 || platform != ConsumerPlatform::DarwinArm64 {
+        return Err(
+            "guest child requires one boot archive and an optional darwin/arm64 analysis archive"
+                .into(),
+        );
+    }
+    let image_sha256 = annotation(annotations, KERNEL_IMAGE)?;
+    sha256_hex(image_sha256)?;
+    Ok(Some(KernelAssets {
+        image_sha256: image_sha256.into(),
+        archive: Descriptor::parse(&layers[1], KERNEL_MEDIA_TYPE)?,
+    }))
+}
+
+impl KernelAssets {
+    /// Read an Image-addressed child without selecting today's guest index.
+    pub fn parse(bytes: &[u8], image_sha256: &str) -> Result<(Self, Descriptor), Error> {
+        sha256_hex(image_sha256)?;
+        let (value, annotations) = document(bytes, MANIFEST_MEDIA_TYPE)?;
+        GuestAnnotations::parse(&annotations)?;
+        let layers: Vec<JsonObject> = read_field(&value, "layers")?;
+        let assets = kernel_layer(ConsumerPlatform::DarwinArm64, &layers, &annotations)?
+            .ok_or("matching kernel analysis assets are unavailable")?;
+        Descriptor::parse(&layers[0], ARCHIVE_MEDIA_TYPE)?;
+        if assets.image_sha256 != image_sha256 {
+            return Err("kernel analysis Image differs from the recorded subject".into());
+        }
+        Ok((
+            assets,
+            Descriptor::parse(&read_field(&value, "config")?, CONFIG_MEDIA_TYPE)?,
+        ))
+    }
+}
+
 impl GuestChild {
     pub fn validate_config(&self, bytes: &[u8]) -> Result<(), Error> {
-        self.config.verify(bytes)?;
-        let value: JsonObject = serde_json::from_slice(bytes)?;
-        if value.len() != 2
-            || ConsumerPlatform::from_oci(
-                &read_field::<String>(&value, "os")?,
-                &read_field::<String>(&value, "architecture")?,
-            )? != self.platform
-        {
-            return Err(
-                "guest config must contain only the selected consumer os and architecture".into(),
-            );
-        }
-        Ok(())
+        validate_platform_config(&self.config, self.platform, bytes)
     }
+}
+
+/// Check the same platform contract during guest and separate analysis acquisition.
+pub fn validate_platform_config(
+    config: &Descriptor,
+    platform: ConsumerPlatform,
+    bytes: &[u8],
+) -> Result<(), Error> {
+    config.verify(bytes)?;
+    let value: JsonObject = serde_json::from_slice(bytes)?;
+    if value.len() != 2
+        || ConsumerPlatform::from_oci(
+            &read_field::<String>(&value, "os")?,
+            &read_field::<String>(&value, "architecture")?,
+        )? != platform
+    {
+        return Err(
+            "guest config must contain only the selected consumer os and architecture".into(),
+        );
+    }
+    Ok(())
 }
 
 #[cfg(test)]

@@ -58,7 +58,7 @@ Use OCI Image Specification 1.1.1 objects with `schemaVersion: 2`.
 | Index and child `artifactType` | `application/vnd.safeyolo.guest.v1` |
 | Child config descriptor | `application/vnd.safeyolo.guest.platform.v1+json` |
 | Child config bytes | JSON containing only string `os` and `architecture` |
-| Exactly one child archive layer | `application/vnd.safeyolo.guest.v1.tar+zstd` |
+| One boot archive layer | `application/vnd.safeyolo.guest.v1.tar+zstd` |
 
 The config records the **consumer host**, so ORAS can infer the platform for
 the index descriptor. The release index must have exactly one child descriptor
@@ -989,3 +989,67 @@ The contract uses the primary [OCI index](https://github.com/opencontainers/imag
 and [annotation](https://github.com/opencontainers/image-spec/blob/v1.1.1/annotations.md)
 specifications, the pinned [ORAS index implementation](https://github.com/oras-project/oras/blob/v1.3.4/cmd/oras/root/manifest/index/create.go)
 and [oci-client API](https://docs.rs/oci-client/0.18.0/oci_client/client/struct.Client.html).
+
+## Analysis assets for a recorded kernel Image
+
+The maintained ARM64 kernel build retains `Image`, unstripped `vmlinux` with
+DWARF debug information, `System.map`, the effective configuration, the verified
+upstream source archive, and build inputs and toolchain identity. The files and
+their SHA-256 hashes are in `out/kernel-analysis/manifest.json`. The manifest
+records the upstream release input and its verification, with an empty patch
+list because this builder applies no kernel patches.
+
+For `darwin/arm64`, `archive-default.sh` emits `kernel-analysis.tar.zst` beside
+`guest.tar.zst`. Publication adds the analysis archive as a second layer with
+media type `application/vnd.safeyolo.kernel-analysis.v1.tar+zstd` and records the
+Image digest in `dev.safeyolo.guest.kernel-image`. The same guest repository
+exposes that child at `kernel-<Image SHA-256 hexadecimal digest>`. The publisher
+preserves an existing Image tag when another guest release reuses the same
+analysis archive. It refuses a conflicting archive for that Image.
+Ordinary guest acquisition downloads only the boot archive. Analysis files are
+obtained separately and use the existing persistent guest cache. Extraction
+uses additional temporary space for the decoded tar and unpublished files.
+An interruption preserves verified blobs and removes unpublished staging files
+before the command exits.
+
+On the trusted host, use the installed native CLI under the account that owns
+the selected instance. The following command reads a retained VZ snapshot
+fingerprint. Set `SNAPSHOT_METADATA` to its `.meta.json` file. The command obtains
+and verifies matching analysis files without changing the guest selection or a
+running kernel:
+
+```sh
+safeyolo guest kernel-assets --snapshot-metadata "$SNAPSHOT_METADATA"
+```
+
+The output identifies the recorded Image, the verified asset directory and the
+build configuration's analysis facilities. `--json` selects structured output.
+For an investigation with a separately recorded Image hash, use
+`--image-sha256 sha256:DIGEST`. The digest must identify that subject boot;
+hashing today's installed `Image` after a replacement cannot recover the old
+boot identity. If the old or custom build has no retained analysis publication,
+the command reports that limit. It does not substitute the current guest.
+Use `--assets DIRECTORY` for a matching local `kernel-analysis` directory, or
+`--store DIRECTORY` to select another persistent guest cache.
+
+For address resolution, install an ARM64-capable LLVM or GNU `addr2line` on the
+analysis host. Set `RECORDED_ADDRESS` and `RECORDED_KASLR_OFFSET` to hexadecimal
+values beginning with `0x`, obtained from the subject boot. The offset is the
+kernel address space layout randomisation (KASLR) slide. Use `0x0` only for a
+known unrelocated address. This command verifies every retained file before
+resolving the address through `vmlinux`:
+
+```sh
+safeyolo guest kernel-assets --snapshot-metadata "$SNAPSHOT_METADATA" \
+  --address "$RECORDED_ADDRESS" --kaslr-offset "$RECORDED_KASLR_OFFSET"
+```
+
+The default tool selection tries `llvm-addr2line`, then
+`aarch64-linux-gnu-addr2line`. `--addr2line PROGRAM` selects another installed
+ARM64-capable tool. The output contains function names and source locations.
+An unknown relocation offset, corrupt or mismatched file, unavailable tool, or
+unresolved address remains an explicit error. The retained source archive
+supplies the matching source when the temporary build directory no longer
+exists. Kernel debug information does not itself enable KFENCE, kdump, vmcore
+capture or physical-VZ incident collection. Other runtimes keep their existing
+diagnostics. A newly installed Image applies only to a subsequent guest boot.

@@ -737,3 +737,31 @@ def test_actual_oras_staging_attachment_round_trip(tmp_path, monkeypatch):
     assert actual["index"] == index and actual["staged_at"] == staging["staged_at"]
     assert actual["receipt_blob"]["mediaType"] == selector.STAGING_TYPE
     assert str(tmp_path) not in json.dumps(actual)
+
+
+def test_guest_selection_preserves_separate_kernel_analysis_without_fetching_it(monkeypatch):
+    from unittest.mock import create_autospec
+
+    contents = release(b"ordinary boot archive")
+    index = json.loads(contents["manifests/compat-v1"])
+    value = json.loads(contents["manifests/" + index["manifests"][0]["digest"]])
+    analysis = descriptor(b"separate debug archive", "application/vnd.safeyolo.kernel-analysis.v1.tar+zstd")
+    value["layers"].append(analysis)
+    value["annotations"]["dev.safeyolo.guest.kernel-image"] = "sha256:" + "e" * 64
+
+    def fetch(*arguments):
+        reference = arguments[-1].split("@", 1)[1]
+        if "--descriptor" in arguments:
+            return json.dumps(value["layers"][0]).encode()
+        return contents["blobs/" + reference]
+
+    capture = create_autospec(selector.capture, spec_set=True, side_effect=fetch)
+    monkeypatch.setattr(selector, "capture", capture)
+    selector.verify_guest_child(value, "darwin-arm64", index["annotations"])
+    assert len(capture.call_args_list) == 2
+    assert not any(analysis["digest"] in str(call) for call in capture.call_args_list)
+    with pytest.raises(ValueError, match="darwin-arm64"):
+        selector.verify_guest_child(value, "linux-arm64", index["annotations"])
+    value["layers"][1]["size"] = -1
+    with pytest.raises(ValueError, match="nonnegative"):
+        selector.verify_guest_child(value, "darwin-arm64", index["annotations"])
