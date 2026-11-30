@@ -256,7 +256,7 @@ nodes:
         - path: proxy/src/host_platform.rs
           sha256: 44d8abe095684485c5941b8aae32a67cfe80563cebe0b90e9b25466b0a82b2e7
         - path: proxy/src/host_boot.rs
-          sha256: 7ef3f1fa69f1c9c7addc3693b7283a92d3eee881791327d60645f8b281904e35
+          sha256: a9f9ce1e8423c540b9178639e220563619a70a47f8cc27051d77f63670a0f1db
         - path: guest/build-rootfs.sh
           sha256: ebb58e7846c94e308e5d1c8ba64380c5a5e52e6e5218d4609000698a8afb1612
         - path: proxy/src/jobs.rs

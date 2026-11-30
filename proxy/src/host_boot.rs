@@ -412,15 +412,14 @@ pub(crate) async fn stage(agent: &Agent, ip: &str, run_id: &str) -> Result<Value
         &host_package.join("assets/guest"),
         context.clone(),
     );
-    if staged.is_err() {
-        if let Err(cleanup) = crate::kernel_vmcore::release_unused(&context) {
-            return Err(format!(
-                "{}; unused vmcore storage retained at {}: {cleanup}",
-                staged.unwrap_err(),
-                context["vmcore"]["host_directory"]
-            )
-            .into());
-        }
+    if let Err(error) = &staged
+        && let Err(cleanup) = crate::kernel_vmcore::release_unused(&context)
+    {
+        return Err(format!(
+            "{error}; unused vmcore storage retained at {}: {cleanup}",
+            context["vmcore"]["host_directory"]
+        )
+        .into());
     }
     staged
 }
