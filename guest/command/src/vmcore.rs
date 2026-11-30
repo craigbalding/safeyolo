@@ -212,10 +212,10 @@ pub(super) fn status(paths: &Paths) -> Result<i32, Error> {
             observed["reason"] = json!("capture preparation belongs to another boot or run");
         } else if observed["state"] == "not_ready" {
             observed["reason"] = record["reason"].clone();
-            if record["state"] == "ready" {
-                if let Err(error) = current {
-                    observed["reason"] = json!(error.to_string());
-                }
+            if record["state"] == "ready"
+                && let Err(error) = current
+            {
+                observed["reason"] = json!(error.to_string());
             }
             if observed["reason"].is_null() {
                 observed["reason"] = json!("the crash kernel is no longer loaded");
