@@ -460,7 +460,10 @@ pub(crate) async fn configure_with_host_state(
                 )?;
                 continue;
             }
-            "clear_mounts" => value(toml_edit::Array::new()),
+            "clear_mounts" => {
+                document["agents"][name]["mounts"] = value(toml_edit::Array::new());
+                continue;
+            }
             "user_default_args" => {
                 let args: Vec<String> = serde_json::from_str(text)?;
                 let mut array = toml_edit::Array::new();

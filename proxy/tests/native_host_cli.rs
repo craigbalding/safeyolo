@@ -4623,6 +4623,101 @@ fn retirement_preserves_definition_on_stop_failure_and_reports_final_write_failu
 }
 
 #[test]
+fn operator_clear_mounts_updates_saved_agent_and_preserves_other_configuration() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().join("selected instance");
+    let project = directory.path().join("project");
+    fs::create_dir(&project).unwrap();
+    initialize(&root);
+    let first = format!("{}:/first:ro", project.display());
+    let second = format!("{}:/second", project.display());
+    let replacement = format!("{}:/replacement:ro", project.display());
+    let created = value(cli(
+        &root,
+        &[
+            "agent",
+            "add",
+            "codey",
+            project.to_str().unwrap(),
+            "--no-run",
+            "--memory",
+            "6144",
+            "--mount",
+            &first,
+            "--mount",
+            &second,
+        ],
+    ));
+    let saved_id = &created["agent"]["id"];
+    let policy_path = root.join("policy.toml");
+    let original: toml_edit::DocumentMut =
+        fs::read_to_string(&policy_path).unwrap().parse().unwrap();
+    let other_configuration = original["agents"]["codey"].clone();
+
+    let cleared = value(cli(&root, &["agent", "config", "codey", "--clear-mounts"]));
+    assert_eq!(cleared["saved_settings"]["mounts"], serde_json::json!([]));
+    assert_eq!(cleared["effective_configuration"], Value::Null);
+    let readback = value(cli(&root, &["agent", "config", "codey", "--show"]));
+    assert_eq!(readback["saved_settings"]["mounts"], serde_json::json!([]));
+
+    for clear_first in [true, false] {
+        value(cli(
+            &root,
+            &[
+                "agent",
+                "config",
+                "codey",
+                "--add-mount",
+                &first,
+                "--add-mount",
+                &second,
+            ],
+        ));
+        let before_invalid = fs::read(&policy_path).unwrap();
+        let invalid = cli(
+            &root,
+            &[
+                "agent",
+                "config",
+                "codey",
+                "--clear-mounts",
+                "--add-mount",
+                "/missing-saved-source:/invalid",
+            ],
+        );
+        assert!(!invalid.status.success());
+        assert_eq!(fs::read(&policy_path).unwrap(), before_invalid);
+        let options = if clear_first {
+            ["--clear-mounts", "--add-mount", replacement.as_str()]
+        } else {
+            ["--add-mount", replacement.as_str(), "--clear-mounts"]
+        };
+        let changed = value(cli(
+            &root,
+            &[
+                "agent", "config", "codey", options[0], options[1], options[2],
+            ],
+        ));
+        assert_eq!(
+            changed["saved_settings"]["mounts"],
+            serde_json::json!([replacement])
+        );
+        assert_eq!(&changed["saved_settings"]["id"], saved_id);
+        assert_eq!(
+            changed["saved_settings"]["folder"],
+            project.to_str().unwrap()
+        );
+        assert_eq!(changed["saved_settings"]["memory_mb"], 6144);
+        let mut saved: toml_edit::DocumentMut =
+            fs::read_to_string(&policy_path).unwrap().parse().unwrap();
+        assert!(saved["agents"]["codey"].get("clear_mounts").is_none());
+        saved["agents"]["codey"]["mounts"] = other_configuration["mounts"].clone();
+        assert_eq!(saved.to_string(), original.to_string());
+        assert!(!root.join("data/proxy-process.json").exists());
+    }
+}
+
+#[test]
 fn operator_spec_controls_native_agent_journey() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path().join("selected instance");
