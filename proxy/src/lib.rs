@@ -66,7 +66,6 @@ mod host_lifecycle;
 mod host_mounts;
 pub mod host_root;
 mod host_runs;
-mod vm_incidents;
 mod host_sudo;
 pub mod instance;
 pub mod lab;
@@ -80,6 +79,7 @@ pub mod observations;
 pub mod operator_output;
 mod packet_capture;
 pub mod tls_commands;
+mod vm_incidents;
 
 /// Run the bounded PID-1/shared-home diagnostic without guest SSH.
 pub fn recover_guest_probe(

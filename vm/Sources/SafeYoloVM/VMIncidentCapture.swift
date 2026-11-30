@@ -47,6 +47,7 @@ final class VMIncidentCapture {
     private var kernelSequence: UInt64?
     private var kernelGaps: UInt64 = 0
     private var repeatedReports: UInt64 = 0
+    private var recentReports: [String: [Data]] = [:]
     private var helperObservation: [String: Any]?
     private var errors: [String] = []
     private var helperDump: (() -> [String: Any])?
@@ -149,21 +150,31 @@ final class VMIncidentCapture {
     private func classify(_ text: String) -> Bool {
         let fault = ["Kernel panic", "Oops:", "BUG:", "Unable to handle kernel"].contains { text.contains($0) }
         let warning = ["WARNING:", "blocked for more than", "rcu_preempt detected stalls", "rcu_sched detected stalls", "EXT4-fs error", "I/O error"].contains { text.contains($0) }
-        if fault || warning { detect(fault ? "kernel_fault" : "kernel_warning", finding: fault ? "Explicit kernel fault reported in guest console or kernel ring" : "New kernel warning or filesystem error reported") }
+        if fault || warning {
+            // Serial timestamps differ from the ring's sequence/time header.
+            // Compare the report itself so repeated observations coalesce.
+            let message = text.replacingOccurrences(of: #"^\s*\[\s*\d+(?:\.\d+)?\]\s*"#, with: "", options: .regularExpression)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            detect(fault ? "kernel_fault" : "kernel_warning", finding: fault ? "Explicit kernel fault reported in guest console or kernel ring" : "New kernel warning or filesystem error reported", report: message)
+        }
         return fault || warning
     }
-    private func detect(_ kind: String, finding: String) {
+    private func detect(_ kind: String, finding: String, report: String? = nil) {
+        // Keep recent signatures within the existing retention count. Ring
+        // collection can report a serial warning after a later console fault.
+        // Neither a repeated report nor its severity determines a new failure.
+        let signature = Data(SHA256.hash(data: Data((report ?? kind).utf8)))
+        if recentReports[kind, default: []].contains(signature) { repeatedReports += 1; return }
         var previous: String?
         if let current = incident {
-            repeatedReports += 1
-            let rank = ["transport_failure":1,"transport_only_failure":1,"inferred_loss_of_progress":2,"kernel_warning":3,"kernel_fault":4]
-            guard rank[kind,default:0] > rank[current["classification"] as? String ?? "",default:0] else { return }
-            if incidentConsole != nil { finalize(reason:"a distinct stronger observation followed; preceding incident retained") }
+            if incidentConsole != nil { finalize(reason:"a distinct observation followed; preceding incident retained") }
             previous = current["incident_id"] as? String
         }
         directory = incidentRoot.appendingPathComponent(UUID().uuidString.replacingOccurrences(of:"-",with:"").lowercased())
         do { try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:false,attributes:[.posixPermissions:0o700]) }
         catch { recordError("incident directory creation failed: \(error.localizedDescription)"); return }
+        recentReports[kind, default: []].append(signature)
+        if recentReports[kind]!.count > limits.retain_count { recentReports[kind]!.removeFirst() }
         repeatedReports = 0; incidentDiscarded = 0
         incidentRingBefore = ring; incidentFirstKernelReport = nil
         var value = boot
@@ -199,6 +210,9 @@ final class VMIncidentCapture {
         if relayUnavailable || helperObservation?["shell_listener_path_present"] as? Bool == false {
             detect(lastProgress.map {now-$0<Double(limits.progress_timeout_seconds)} == true ? "transport_only_failure" : "transport_failure",
                 finding:"Host relay execution or its shell listener path is unavailable; guest progress is a separate observation and a kernel crash is unproved")
+        } else {
+            recentReports.removeValue(forKey: "transport_only_failure")
+            recentReports.removeValue(forKey: "transport_failure")
         }
         stateLock.lock(); let probeAt = nextProbe; stateLock.unlock()
         if let pending = outstanding {
@@ -206,7 +220,7 @@ final class VMIncidentCapture {
                 lastProgress = now; outstanding = nil
                 stateLock.lock(); nextProbe = now + Double(limits.probe_seconds); stateLock.unlock()
             } else if now - pending.started >= Double(limits.progress_timeout_seconds) {
-                detect("inferred_loss_of_progress", finding: "Fresh pathname-lookup probe has not answered; guest termination and kernel crash are unproved")
+                detect("inferred_loss_of_progress", finding: "Fresh pathname-lookup probe has not answered; guest termination and kernel crash are unproved", report: pending.id)
                 // Do not replace the unresolved probe or spawn another command.
             }
         } else if now >= probeAt {
@@ -240,7 +254,9 @@ final class VMIncidentCapture {
                         // It is not a newly observed report after a restore or
                         // late collector start. The boot serial path captures
                         // new faults before guest collection is available.
-                        if !initial, classify(record["display"] as? String ?? ""), incidentFirstKernelReport == nil,
+                        let display = record["display"] as? String ?? ""
+                        let message = display.split(separator: ";", maxSplits: 1, omittingEmptySubsequences: false).last.map(String.init) ?? display
+                        if !initial, classify(message), incidentFirstKernelReport == nil,
                            incident?["phase"] as? String == "collecting" {
                             incidentFirstKernelReport = record
                         }
