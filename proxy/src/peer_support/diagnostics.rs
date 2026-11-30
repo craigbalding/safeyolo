@@ -73,7 +73,8 @@ pub(crate) fn discover(state: &RuntimeState, run: &AgentRun) -> Result<Value, Er
     Ok(
         json!({"instance_id":instance,"requester":run,"readable":readable,
         "requestable":{"subjects":"Explicit local agent names are resolved to durable identities by the owner; select your own name for own logs.",
-            "sources":["audit","runtime","coord_history","coord_membership","coord_attention","coord_health","audit_health"],
+            "sources":["audit","runtime","incidents","coord_history","coord_membership","coord_attention","coord_health","audit_health"],
+            "incidents":"Raw evidence requires scope.incidents=true for the outer VM's durable agent. An inspection grant or inner worker identity does not authorize enclosing VM evidence.",
             "lifetimes":["snapshot","selected_expiry","until_revoked"],
             "history":"Select since/until RFC3339 timestamps independently of access expiry. future=true requires until=null and is unavailable for snapshots. Null since means all retained history.",
             "run_selection":"Optional runs maps selected durable subject IDs to sandbox run IDs; absent or empty selects all provably attributed retained runs.",
@@ -119,6 +120,7 @@ fn validate(query: &Query, grant: &Grant) -> Result<(), Error> {
                 s.as_str(),
                 "audit"
                     | "runtime"
+                    | "incidents"
                     | "coord_history"
                     | "coord_membership"
                     | "coord_attention"
@@ -188,6 +190,7 @@ fn source_allowed(
     match source {
         "audit" => scope.audit,
         "runtime" => scope.runtime,
+        "incidents" => scope.incidents,
         "coord_history" => scope
             .rooms
             .iter()
@@ -229,7 +232,7 @@ fn permitted_row(row: &Value, grant: &Grant) -> bool {
     }
     !matches!(
         source,
-        "audit" | "audit_health" | "coord_history" | "coord_attention"
+        "audit" | "audit_health" | "coord_history" | "coord_attention" | "incidents"
     ) || row["record"]["ts"]
         .as_str()
         .is_some_and(|t| scope.contains_time(t))
@@ -306,9 +309,138 @@ fn matches_filter(row: &Value, f: &Filter) -> bool {
             || record["severity"] == "critical")
 }
 
+fn incident_row(incident: &Value) -> Value {
+    json!({"source":"incidents","subject_id":incident["agent_id"],
+        "record":{"ts":incident["detected_at"],"event":"vm.incident","details":{
+            "sandbox_run":{"run_id":incident["run_id"]},"incident":incident}}})
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ArtifactRead {
+    pub grant: String,
+    pub subject_id: String,
+    pub run_id: String,
+    pub incident_id: String,
+    pub artifact: String,
+    pub expected_sha256: String,
+    pub offset: u64,
+    pub length: usize,
+}
+
+pub(crate) fn artifact(
+    state: &RuntimeState,
+    writer: &Arc<audit::Writer>,
+    run: &AgentRun,
+    input: ArtifactRead,
+) -> Result<Value, Error> {
+    let grant = authorize(&super::current_policy(state)?, run, &input.grant)?;
+    let scope = grant.diagnostics.as_ref().unwrap();
+    // DOC: docs/agent-debugging.md
+    // SKILL: safeyolo/references/agent-api.md
+    if !scope.incidents
+        || !grant
+            .targets
+            .iter()
+            .any(|target| target.agent_id == input.subject_id)
+    {
+        return Err(super::refuse(
+            403,
+            "explicit incident disclosure for the outer VM's durable subject is required",
+        ));
+    }
+    let root = crate::host_platform::config_dir();
+    let incident = if scope.snapshot {
+        let receipt = crate::guest_commands::read_state_bounded(&path(run, &format!("snapshot:{}", input.grant))?,MAX_BYTES)?
+            .ok_or_else(||super::refuse(409,"query the retained diagnostic snapshot first; unavailable snapshots are not recollected"))?;
+        let original: Grant = serde_json::from_value(receipt["scope"].clone())?;
+        if !crate::approvals::pending::diagnostics::grant_subset(&grant, &original) {
+            return Err(super::refuse(
+                403,
+                "diagnostic selection is outside the frozen snapshot authority",
+            ));
+        }
+        receipt["evidence"]["rows"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|row| {
+                row["source"] == "incidents"
+                    && row["subject_id"] == input.subject_id
+                    && row["record"]["details"]["incident"]["incident_id"] == input.incident_id
+            })
+            .map(|row| row["record"]["details"]["incident"].clone())
+            .ok_or_else(|| {
+                super::refuse(403, "incident is outside the frozen diagnostic snapshot")
+            })?
+    } else {
+        crate::vm_incidents::manifest(
+            &root,
+            &grant.instance_id,
+            &input.subject_id,
+            &input.incident_id,
+        )
+        .map_err(|_| super::refuse(409, "retained incident is missing, expired or does not match the selected identity; list approved incidents again"))?
+    };
+    if incident["run_id"] != input.run_id
+        || !permitted_row(&incident_row(&incident), &grant)
+        || incident["artifacts"][&input.artifact]["sha256"] != input.expected_sha256
+    {
+        return Err(super::refuse(
+            403,
+            "incident history, run or artifact identity is outside the reviewed selection; list approved incidents again",
+        ));
+    }
+    let result = crate::vm_incidents::read_artifact(
+        &root,
+        &incident,
+        &input.artifact,
+        input.offset,
+        input.length,
+    )
+    .map_err(|_| super::refuse(409, "retained artifact is missing, changed or failed integrity verification; no bytes were returned; inspect the approved incident again"))?;
+    let current = authorize(&super::current_policy(state)?, run, &input.grant)?;
+    if current.revision() != grant.revision() {
+        return Err(super::refuse(
+            403,
+            "diagnostic disclosure changed during the artifact read",
+        ));
+    }
+    let mut event = audit::Event::new(
+        "agent.diagnostic_artifact_read",
+        audit::Kind::Agent,
+        audit::Severity::Low,
+        "Agent read approved retained incident artifact",
+    );
+    event.agent = Some(run.agent.clone());
+    event.details=json!({"requester":run,"grant":input.grant,"grant_revision":grant.revision(),"instance_id":grant.instance_id,
+        "subject_id":input.subject_id,"incident_run":input.run_id,"incident_id":input.incident_id,"artifact":input.artifact,"sha256":input.expected_sha256,
+        "offset":input.offset,"length":input.length,"sandbox_run":run}).into();
+    let _ = writer.emit(event);
+    Ok(result)
+}
+
 async fn collect(state: &RuntimeState, writer: &Arc<audit::Writer>, grant: &Grant) -> Value {
     let scope = grant.diagnostics.as_ref().expect("diagnostic grant");
     let mut sources = Vec::new();
+    if scope.incidents {
+        let root = crate::host_platform::config_dir();
+        let mut incident_bytes = 0;
+        for subject in &grant.targets {
+            if incident_bytes >= 2 * 1024 * 1024 {
+                sources.push(json!({"source":"incidents","subject_id":subject.agent_id,"status":"limited","rows":[],"limitations":["selected incident subjects exceed this collection's bounded metadata budget; narrow the diagnostic subjects"]}));
+                break;
+            }
+            sources.push(match crate::vm_incidents::list(&root, &grant.instance_id, &subject.agent_id) {
+                Ok(result) => {
+                    incident_bytes+=result.to_string().len();
+                    let rows: Vec<_> = result["incidents"].as_array().into_iter().flatten().map(incident_row).collect();
+                    json!({"source":"incidents","subject_id":subject.agent_id,"status":result["status"],"rows":rows,"limitations":[result["limitations"]]})
+                },
+                Err(_) => json!({"source":"incidents","subject_id":subject.agent_id,"status":"unavailable","rows":[],"limitations":["retained incident index unavailable"]}),
+            });
+        }
+    }
     if scope.audit
         || scope
             .system_categories

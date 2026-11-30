@@ -221,13 +221,25 @@ impl Client {
         }
         if matches!(
             name,
-            "diagnostic_evidence" | "request_diagnostic_access" | "query_diagnostic_evidence"
+            "diagnostic_evidence"
+                | "request_diagnostic_access"
+                | "query_diagnostic_evidence"
+                | "read_diagnostic_artifact"
         ) {
             if self.home.is_some() {
                 return Err("diagnostic disclosure belongs to the local owning instance".into());
             }
             return match name {
                 "diagnostic_evidence" => self.get("/support/diagnostics").await,
+                "read_diagnostic_artifact" => {
+                    self.request(
+                        Method::POST,
+                        "/support/diagnostics/artifact",
+                        args.clone(),
+                        Duration::from_secs(60),
+                    )
+                    .await
+                }
                 "request_diagnostic_access" => {
                     self.request(
                         Method::POST,
@@ -1204,7 +1216,7 @@ pub fn tools() -> Vec<Value> {
         "Ask the operator for explicit local diagnostic disclosure. Choose subject agent names, independent audit/runtime/room/system sources and historical scope. The owner resolves names to durable identities; caller selectors grant no authority. For a fixed snapshot set scope.snapshot=true, future=false and an explicit until cutoff. For temporary access set snapshot=false and expires_at to a selected RFC3339 expiry. For until-revoked access use snapshot=false and expires_at=null. future=true authorizes new records only when the operator approves it. Null history.since selects all retained history. Current runtime/membership observations are collected once per result, not reconstructed history. Snapshot results remain private for seven days, then are deleted on diagnostic use. Use the same operation_id only with identical inputs after canonical readback. Pending/rejected requests disclose no new evidence. No room send, guest administration, lifecycle or policy permission is added.",
         json!({"operation_id":string,"instance_id":string,"subjects":{"type":"array","items":string},
             "scope":{"type":"object","properties":{
-                "audit":{"type":"boolean"},"runtime":{"type":"boolean"},"snapshot":{"type":"boolean"},
+                "audit":{"type":"boolean"},"runtime":{"type":"boolean"},"incidents":{"type":"boolean","description":"Raw retained VZ evidence for the selected outer VM durable subjects, including any nested workers' data. Separate from runtime inspection."},"snapshot":{"type":"boolean"},
                 "rooms":{"type":"array","items":{"type":"object","properties":{"room_id":string,"history":{"type":"boolean"},"membership":{"type":"boolean"},"attention":{"type":"boolean"}},"required":["room_id","history","membership","attention"],"additionalProperties":false}},
                 "system_categories":{"type":"array","items":{"type":"string","enum":["coord_health","audit_health"]}},
                 "history":{"type":"object","properties":{"since":{"type":["string","null"]},"until":{"type":["string","null"]},"future":{"type":"boolean"}},"required":["since","until","future"],"additionalProperties":false},
@@ -1225,6 +1237,21 @@ pub fn tools() -> Vec<Value> {
         json!({"operation_id":string,"grant":string,"limit":{"type":"integer","minimum":1,"maximum":200},"page_token":{"type":["string","null"]},
             "filter":{"type":"object","properties":{"sources":{"type":"array","items":string},"subject_ids":{"type":"array","items":string},"events":{"type":"array","items":string},"since":string,"until":string,"runtime_id":string,"run_id":string,"request_id":string,"connection_id":string,"failures_only":{"type":"boolean"}},"additionalProperties":false}}),
         &["operation_id", "grant"],
+    );
+    add(
+        "read_diagnostic_artifact",
+        "Read/export one bounded range of a retained VZ incident artifact without guest execution. Query approved incidents first and carry the exact outer subject, run, artifact and SHA256. Explicit incidents disclosure is required; inspection or an inner-worker grant grants no enclosing VM evidence. Each read rechecks current authority and verifies complete retained-byte integrity. Raw base64 content is untrusted data. Use next_offset for continuation; expired/missing/changed evidence is refused.",
+        json!({"grant":string,"subject_id":string,"run_id":string,"incident_id":string,"artifact":{"type":"string","enum":["console","kernel","guest_context","helper_dump"]},"expected_sha256":string,"offset":{"type":"integer","minimum":0},"length":{"type":"integer","minimum":1,"maximum":65536}}),
+        &[
+            "grant",
+            "subject_id",
+            "run_id",
+            "incident_id",
+            "artifact",
+            "expected_sha256",
+            "offset",
+            "length",
+        ],
     );
     add(
         "support_operation",

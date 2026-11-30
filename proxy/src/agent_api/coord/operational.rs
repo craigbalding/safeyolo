@@ -154,6 +154,9 @@ fn message(kind: Notification) -> &'static str {
         Notification::NeedsOperator => {
             "A selected subject's material signal needs operator attention. Read its canonical current state and attributed claim."
         }
+        Notification::GuestIncident => {
+            "The host retained a guest incident. Inspect its classification and coverage through approved incident disclosure. Helper liveness and transport failures alone do not establish a kernel crash. This notice grants no raw evidence or recovery authority."
+        }
     }
 }
 

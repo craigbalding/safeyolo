@@ -254,7 +254,7 @@ nodes:
         - path: tests/blackbox/run-tests.sh
           sha256: 61e260170020bddc06ddf7a0ba25656ca9694d7cb2dd8de93ccd22c2934729b3
         - path: proxy/src/host_platform.rs
-          sha256: 452a13a36a0e00d19d6f4668fd30d8bf1e270356813cfcae2358f30549ab8178
+          sha256: 0049fe424127a9b4818880abceace34f7ebfe5a9e221431a72b530eed8b75449
         - path: proxy/src/host_boot.rs
           sha256: a355aa1115403cb79d6ee64ca1d9b294f8b4384411777144bad299a361ca9746
         - path: guest/build-rootfs.sh
@@ -272,7 +272,7 @@ nodes:
         - path: proxy/Cargo.lock
           sha256: 27d736083645fbe7a18088c012e4424da2c48d276d791b985e6c38f38cff110f
         - path: proxy/src/lib.rs
-          sha256: 8f72b3318a2238651374a6913c0b6daab650d4ddfa2f2b0b8128fdc5dff74d1c
+          sha256: 33df027fe996be3424aed18999b911756b3648002cda0540ab02f7ee2d79f4ef
         - path: proxy/src/bin/safeyolo.rs
           sha256: 710741ca0897a6a60d48c8bcf4a8fbb2867eaeb9b87fdd8a9bd9900b36ad9118
         - path: scripts/run_claude_blackbox.py
@@ -341,7 +341,7 @@ nodes:
       obtain_from: "safeyolo-vm built from the exact trusted-base Swift sources with the operator-approved Apple toolchain"
       sources:
         - path: vm/Makefile
-          sha256: 91781bb6cf1531798875e30e46cd6de894cdb2e9515cb47209427369662b4403
+          sha256: 04201f7c0c5fb3b56c6dbb0302759db449b767ed5ba09221f999a77f8dbeb78c
         - path: vm/Package.swift
           sha256: cacd73db22ee6e881da5cbbcdd9de7f8d56a920951b6feca6ac65d637bcbc47b
         - path: vm/test/snapshot-smoke.sh
@@ -355,7 +355,7 @@ nodes:
         - path: tests/blackbox/run-lane.sh
           sha256: 46c612b62bd3880177bb3d96bd129db59daf28e4fa6dc269a18d06a70c8d8f41
         - path: proxy/src/host_platform.rs
-          sha256: 452a13a36a0e00d19d6f4668fd30d8bf1e270356813cfcae2358f30549ab8178
+          sha256: 0049fe424127a9b4818880abceace34f7ebfe5a9e221431a72b530eed8b75449
         - path: proxy/src/jobs.rs
           sha256: 792f529c9c35a3da04754ada18d4a7383a72e55e5927105e6ce829fdc61a65ac
         - path: proxy/src/jobs/input.rs
@@ -371,7 +371,7 @@ nodes:
         - path: proxy/Cargo.lock
           sha256: 27d736083645fbe7a18088c012e4424da2c48d276d791b985e6c38f38cff110f
         - path: proxy/src/lib.rs
-          sha256: 8f72b3318a2238651374a6913c0b6daab650d4ddfa2f2b0b8128fdc5dff74d1c
+          sha256: 33df027fe996be3424aed18999b911756b3648002cda0540ab02f7ee2d79f4ef
         - path: proxy/src/bin/safeyolo.rs
           sha256: 710741ca0897a6a60d48c8bcf4a8fbb2867eaeb9b87fdd8a9bd9900b36ad9118
         - path: proxy/src/jobs/vz-guest-init.sh
@@ -393,6 +393,7 @@ nodes:
       setup: "Use the approved physical Apple Silicon host and a source-compatible signed helper. For snapshot smoke, select an extracted standard Darwin guest, current public staged guest assets and a new disk-backed run directory. Set SAFEYOLO_VZ_TEST_RUNNER to the maintained run-vz-test on Bristol; wrapped discovery uses Python 3.10+ and the two kernel observers listed in sources, at their checkout-relative paths. Full mode requires separate restore authority and a working VZ recipient. Mount checks require SAFEYOLO_MOUNT_HOLDER_PROBE built from tests/fixtures/live-mount-holder.c on Linux ARM64 and transferred to the host; use the build command in tests/blackbox/README.md. Credentialed jobs require the selected installed assets/guest/guest-proxy-forwarder in the prepared instance."
       verify: "sha256sum vm/Makefile vm/Package.swift vm/test/snapshot-smoke.sh vm/test/snapshot-scheduling.sh tests/blackbox/run-lane.sh && safeyolo-vm version && safeyolo-vm check"
       run:
+        retained_incident_controls: "make -C vm test-incidents"
         full_vz: "./tests/blackbox/run-lane.sh vz --verbose"
         snapshot_capture: "bash vm/test/snapshot-smoke.sh capture-only <signed-helper> <standard-guest-dir> <staged-assets-dir> <new-run-dir>"
         snapshot_restore: "bash vm/test/snapshot-smoke.sh full <signed-helper> <standard-guest-dir> <staged-assets-dir> <new-run-dir>"
@@ -643,7 +644,7 @@ nodes:
         - path: proxy/src/coord_tools/sources.rs
           sha256: 52dc00c644c4b499c19a1f5dd652c2cd187352a7d82ecdf1a89e9dd85f4275a8
         - path: proxy/src/peer_support/audit_delivery.rs
-          sha256: 5fb644b28e9c01f3724e7dca5ede300701f1ed01b13035c064405a90ea67654f
+          sha256: b790d945d49e961a57131e8b08eb804032a7c2d34a730776963e3e2f46d223bc
         - path: proxy/src/peer_support/authority.rs
           sha256: accd051cfc9ad3aa2b18bfa5dc20a1b5456ce990c2bf2794826cbd67f14de979
         - path: proxy/src/peer_support/authority/collection.rs
@@ -671,9 +672,9 @@ nodes:
         - path: proxy/tests/support/controlled_runs.rs
           sha256: af1ce356a298d4a9bfebe626287bfbe79dda404693e87a4e610785a70b4fcfaf
         - path: proxy/src/agent_api/support.rs
-          sha256: e9e15372c3188f64c4d0ffab28b391cc2020f09bb9214da938e18010cb29f494
+          sha256: 76a3da6e946b4352bb4f8da5054f4c3ff1a29c92337b02b4cd82145afd13ce77
         - path: proxy/src/agent_api/coord/operational.rs
-          sha256: 5d2320572ad95603f2e71b10b6074c688ae5c1caf560197ce9bcd0c37d96bfba
+          sha256: d959e996b020c4925def45f8eb95bb44615e578cdd527f4028162e5434ecfd62
         - path: proxy/src/agent_api/coord/outbox.rs
           sha256: 9b0cfced1a0395cfdb9fb9063e3fae68f533aeeb1b908140dafd07ddce376a16
         - path: proxy/src/peer_support.rs
@@ -683,9 +684,9 @@ nodes:
         - path: proxy/src/peer_support/grants.rs
           sha256: 7a3347e7bf4ae084188edaf1b158ad014b2307b11d735ea6ec3e776c08949c4f
         - path: proxy/src/peer_support/events.rs
-          sha256: ce708ef9d44900fcb2ab9dc49a9236bec8d07adac1610b441f3259dcc4684ad0
+          sha256: a265eba478202c7b386d28c128cceb25ed9b08972579408ae7e58ca578286c9a
         - path: proxy/src/policy/support.rs
-          sha256: ca51dfabebf07b4999793ab80eec4f526928878ef2990323146814743e17fe02
+          sha256: ae054e15236a2c681e6c568e24f6bb55754ebcb300ea5468f3f46325c0e16c36
         - path: proxy/tests/native_coord/federation/reliability.rs
           sha256: 4007cf013367767ddaea471f1dda9ee133a50bf0999af04b10d3ea5d86c159eb
         - path: proxy/tests/native_coord/federation/guided.rs
@@ -825,7 +826,7 @@ nodes:
         - path: proxy/src/coord_operator/signals.rs
           sha256: 335db600fde362fe0a2af6931fcff944b8cc44c846035131e9f2f68e7ec10925
         - path: proxy/src/coord_tools.rs
-          sha256: e61af91a7c38db5b4e0b4805ccf069be30cbe5facd2af9dcc1dcc43e0db9a574
+          sha256: bc3c158d5b8eb7d7ac1dfa6c16c36488d2ada3bdc8625479102df3e621bb2cb5
         - path: proxy/src/coord_rooms/room_status.rs
           sha256: 05f0b1d6f80acd82b843bc6b7c443452cb15b58808b6527d260c33bc30719a6b
         - path: proxy/src/coord_rooms/room_status/tests.rs

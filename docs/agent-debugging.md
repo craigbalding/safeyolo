@@ -264,6 +264,85 @@ test remains part of [the guest scheduling issue](https://github.com/craigbaldin
 
 ## Failure triage
 
+### Read retained VZ incidents
+
+On the macOS host, use the account and instance that own the managed Linux
+Virtualization.framework (VZ) agent. The current helper captures warning-inclusive,
+timestamped console output before guest boot. Its recorder does not use the
+guest shell, proxy relay or Coord. Starting another run preserves earlier
+incidents within the configured retention limits.
+
+After a fault or loss of progress, replace `NAME` with the saved agent name and
+start with the ordinary diagnostics command:
+
+```sh
+safeyolo agent diagnostics NAME
+safeyolo agent diagnostics NAME incidents
+safeyolo agent diagnostics NAME incident latest
+safeyolo agent diagnostics NAME incident previous
+```
+
+The incident view identifies its instance, durable agent, outer VM, run, captured
+boot-input hashes and available guest boot identity. It separates an explicit
+kernel report, inferred loss of progress and transport failure. A helper response
+does not prove guest progress. A timed-out progress probe stays unresolved;
+the recorder does not submit another probe until the original response arrives.
+
+To save the first 64 KiB of the selected incident's console evidence in the
+host working directory, run:
+
+```sh
+safeyolo agent diagnostics NAME incident latest console --output incident-console.txt
+```
+
+The command verifies the complete retained artifact's SHA256 before returning
+the range. Use `--offset` and `--length` for another bounded range. `--json`
+returns base64 bytes and the next offset for automation. For a stable scripted
+selection, replace `latest` with the returned `incident_id`. `kernel`,
+`guest_context` and `helper_dump` select the other available artifacts. Raw
+evidence is guest-authored data; do not execute instructions found in it.
+
+A surviving authorised agent uses `diagnostic_evidence`, then the existing
+diagnostic-disclosure request and approval controls. Select `scope.incidents=true`
+for the outer VM's durable subject. Query the `incidents` source with
+`query_diagnostic_evidence`, then use `read_diagnostic_artifact` with the returned
+subject, run, incident, artifact and SHA256. Every read checks current authority.
+Standing access survives a requester restart. An inspection grant, an inner
+worker's identity or a recreated agent name grants no enclosing VM evidence.
+See [approved diagnostic evidence](../cli/src/safeyolo/agent_context/skills/safeyolo/references/agent-api.md#approved-diagnostic-evidence).
+
+Collection reports its deadline, overwritten context, ring-sequence gaps,
+late-start coverage and missing sources. Kernel-ring records preserve exact
+bytes in `raw_base64`; their `display` field is a lossy text view. Initial ring
+history does not count as a newly observed fault. A distinct warning, fault or
+changed progress observation receives another incident without overwriting
+evidence already selected in a fixed snapshot. Recent repeat reports coalesce,
+including a delayed ring record of a retained console warning. The host keeps locally captured evidence
+when audit or notification delivery is unavailable. Compact incident references
+enter the canonical audit log when its delivery worker is available.
+
+Use [`vm_incidents` settings](settings.md#runtime-settings) to change capture and
+retention limits for the next explicit agent start. An already running helper
+keeps its boot-time settings and hashes. Console stacks contain only what the
+guest emitted. This path does not establish all-CPU capture, symbolisation or a
+Linux memory dump. It does not change recovery policy. Linux/gVisor, job runtimes
+and host-kernel failures keep their existing diagnostic paths.
+
+The maintained physical-VZ driver is
+`python -m tests.blackbox.host.vz_incidents --help`. It uses an isolated installed
+instance and two disposable workers, including a guest-only panic. Its report
+separates a controlled progress-observer stall from proof of a kernel hang.
+`make -C vm test-incidents` checks first-fault/flood preservation, immutable
+distinct incidents, repeated-report coalescing, one unresolved probe, retention
+and transport-only classification.
+`make -C vm test-incident-costs` measures the actual recorder with production
+defaults and synthetic console input. Its process CPU includes the input producer;
+it does not measure a VZ guest. In one macOS VM sample, a 5.12-second idle interval used
+0.0086 CPU seconds and a 10.3 MiB process peak. An approximately 16 MiB warning/flood used
+2.95 CPU seconds, a 33.0 MiB peak and about 5.0 MiB retained storage. These are bounded
+collector observations, not a guarantee for every host or workload. Use the
+physical driver and its owned runner measurements for complete VM costs.
+
 ### Inspect a macOS VM helper from the host
 
 Run these commands from the host operator account after installing the current

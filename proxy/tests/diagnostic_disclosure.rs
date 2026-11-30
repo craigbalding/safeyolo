@@ -13,6 +13,8 @@ mod coord;
 #[path = "support/shared_approvals.rs"]
 #[allow(dead_code)]
 mod fixture;
+#[path = "diagnostic_disclosure/incidents.rs"]
+mod incidents;
 mod test_owned_endpoint;
 use fixture::{Fixture, HELPER_ID, WORKER_ID};
 const PEER_ID: &str = "ag-33333333333333333333333333333333";

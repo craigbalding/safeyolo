@@ -11,7 +11,7 @@ use std::{
 #[cfg(any(target_os = "macos", test))]
 use tokio::io::AsyncReadExt;
 
-pub const AGENT_HELP: &str = "safeyolo [--instance-dir PATH] agent launch [WORKSPACE] [--name NAME] [--harness claude|codex] [--launcher LAUNCHER] [--authentication client|host-vault]\nsafeyolo [--instance-dir PATH] agent auth NAME [--json]\nsafeyolo [--instance-dir PATH] agent create|configure NAME --workspace PATH [--memory MB] [--nested-docker true|false] [--mount HOST:GUEST[:ro]] [--launcher tmux-window|tmux-pane|supervisor|SCRIPT] [--host-script SCRIPT] [--command COMMAND] [--dangerously-allow-unowned]\nsafeyolo [--instance-dir PATH] agent start NAME [--foreground|--sandbox-only] [--dangerously-allow-unowned] [-- ARGUMENTS...]\nsafeyolo [--instance-dir PATH] agent status|stop|cleanup|attach|present|diagnostics NAME\nsafeyolo [--instance-dir PATH] agent recover NAME [--timeout SECONDS]\nsafeyolo [--instance-dir PATH] agent watch NAME [--history COUNT] [--once] [--plain]\nsafeyolo [--instance-dir PATH] agent shell [--persistent] [--] NAME [-c COMMAND]\nsafeyolo [--instance-dir PATH] agent mount NAME HOST:GUEST[:ro]\nsafeyolo [--instance-dir PATH] agent unmount NAME GUEST\nsafeyolo [--instance-dir PATH] agent mounts add|update NAME HOST:GUEST[:ro]\nsafeyolo [--instance-dir PATH] agent mounts remove NAME GUEST\nsafeyolo [--instance-dir PATH] agent retire NAME [--yes]\nsafeyolo [--instance-dir PATH] agent diagnostics NAME relays|dump|cancel INSTANCE ID\nSaved mount add/update replaces that guest destination; remove selects the guest path. Saved edits affect the next explicit start; live mount/unmount affects only the current run. A live-removed saved mount returns on restart. retire without --yes previews effects and retained paths/references. --yes stops/cleans the selected agent and removes its saved definition while retaining its home and external data. Home deletion is separate.\nLaunch defaults to the current directory, reuses an unambiguous saved workspace/name harness, and defaults new agents to Claude. Setup and optional Claude host-state copying require host consent. Codex uses agent-local authentication and settings. Detach from the agent terminal to review requests here. Configure changes apply at the next sandbox start. Linux nested-docker enables guest mount and namespace administration for an inner Docker daemon; it adds no host mounts or network interface. Mount and unmount change only the current sandbox; saved mounts are unchanged and apply again on restart. Busy removal is refused. Copied or already resident data is not erased. Start arguments affect only that launch. Attach never launches an absent coding agent. Shell is independent. For runtime, coding-agent, terminal or shell failures, use agent diagnostics NAME; it probes the selected runtime/control and reports a targeted next_action. Use doctor for host/pipeline probes, or diagnose for saved/current policy and audit availability without test traffic.";
+pub const AGENT_HELP: &str = "safeyolo [--instance-dir PATH] agent launch [WORKSPACE] [--name NAME] [--harness claude|codex] [--launcher LAUNCHER] [--authentication client|host-vault]\nsafeyolo [--instance-dir PATH] agent auth NAME [--json]\nsafeyolo [--instance-dir PATH] agent create|configure NAME --workspace PATH [--memory MB] [--nested-docker true|false] [--mount HOST:GUEST[:ro]] [--launcher tmux-window|tmux-pane|supervisor|SCRIPT] [--host-script SCRIPT] [--command COMMAND] [--dangerously-allow-unowned]\nsafeyolo [--instance-dir PATH] agent start NAME [--foreground|--sandbox-only] [--dangerously-allow-unowned] [-- ARGUMENTS...]\nsafeyolo [--instance-dir PATH] agent status|stop|cleanup|attach|present|diagnostics NAME\nsafeyolo [--instance-dir PATH] agent recover NAME [--timeout SECONDS]\nsafeyolo [--instance-dir PATH] agent watch NAME [--history COUNT] [--once] [--plain]\nsafeyolo [--instance-dir PATH] agent shell [--persistent] [--] NAME [-c COMMAND]\nsafeyolo [--instance-dir PATH] agent mount NAME HOST:GUEST[:ro]\nsafeyolo [--instance-dir PATH] agent unmount NAME GUEST\nsafeyolo [--instance-dir PATH] agent mounts add|update NAME HOST:GUEST[:ro]\nsafeyolo [--instance-dir PATH] agent mounts remove NAME GUEST\nsafeyolo [--instance-dir PATH] agent retire NAME [--yes]\nsafeyolo [--instance-dir PATH] agent diagnostics NAME relays|dump|cancel INSTANCE ID\nsafeyolo [--instance-dir PATH] agent diagnostics NAME incidents\nsafeyolo [--instance-dir PATH] agent diagnostics NAME incident latest|previous|ID [ARTIFACT --offset BYTES --length BYTES --output FILE]\nSaved mount add/update replaces that guest destination; remove selects the guest path. Saved edits affect the next explicit start; live mount/unmount affects only the current run. A live-removed saved mount returns on restart. retire without --yes previews effects and retained paths/references. --yes stops/cleans the selected agent and removes its saved definition while retaining its home and external data. Home deletion is separate.\nLaunch defaults to the current directory, reuses an unambiguous saved workspace/name harness, and defaults new agents to Claude. Setup and optional Claude host-state copying require host consent. Codex uses agent-local authentication and settings. Detach from the agent terminal to review requests here. Configure changes apply at the next sandbox start. Linux nested-docker enables guest mount and namespace administration for an inner Docker daemon; it adds no host mounts or network interface. Mount and unmount change only the current sandbox; saved mounts are unchanged and apply again on restart. Busy removal is refused. Copied or already resident data is not erased. Start arguments affect only that launch. Attach never launches an absent coding agent. Shell is independent. For runtime, coding-agent, terminal or shell failures, use agent diagnostics NAME; it probes the selected runtime/control and reports a targeted next_action. Use doctor for host/pipeline probes, or diagnose for saved/current policy and audit availability without test traffic.";
 
 pub fn handles(args: &[String]) -> bool {
     args.first().is_some_and(|arg| {
@@ -77,6 +77,69 @@ pub(crate) fn print(value: &Value) -> Result<(), Error> {
     use crate::operator_output::{field, json, json_requested, rows, text};
     if json_requested() {
         return json(value);
+    }
+    if let Some(incidents) = value.get("incidents").and_then(Value::as_array) {
+        field("Instance", &value["instance_id"]);
+        field("Agent", &value["agent"]);
+        field("Incident search", &value["status"]);
+        if incidents.is_empty() {
+            println!(
+                "No retained incidents were found. Missing or expired evidence does not prove that no failure occurred."
+            );
+        }
+        for (index, incident) in incidents.iter().enumerate() {
+            println!(
+                "{}. {} — {} ({})",
+                index + 1,
+                text(&incident["detected_at"]),
+                text(&incident["classification"]),
+                text(&incident["phase"])
+            );
+            field("  Finding", &incident["finding"]);
+            field("  Run", &incident["run_id"]);
+        }
+        field("Next action", &value["next_action"]);
+        return Ok(());
+    }
+    if value["classification"].is_string() && value["artifacts"].is_object() {
+        field("Instance", &value["instance_id"]);
+        field("Agent", &value["agent"]);
+        field("Run", &value["run_id"]);
+        field("Detected", &value["detected_at"]);
+        field("Finding", &value["finding"]);
+        field("Classification", &value["classification"]);
+        field("Capture", &value["phase"]);
+        field("Coverage", &value["capture_coverage"]);
+        field("Missing evidence", &value["missing_evidence"]);
+        if let Some(artifacts) = value["artifacts"].as_object() {
+            for (name, artifact) in artifacts {
+                println!(
+                    "Artifact {name}: {} bytes; SHA256 {}",
+                    text(&artifact["size"]),
+                    text(&artifact["sha256"])
+                );
+            }
+        }
+        println!(
+            "Read a bounded artifact range with incident ID ARTIFACT --offset BYTES --length BYTES --output FILE. Use --json for the complete retained observations."
+        );
+        return Ok(());
+    }
+    if value["artifact"].is_string() && value["sha256"].is_string() {
+        field("Instance", &value["instance_id"]);
+        field("Artifact", &value["artifact"]);
+        field("Run", &value["run_id"]);
+        field("Verified SHA256", &value["sha256"]);
+        field("Offset", &value["offset"]);
+        field("Output", &value["output"]);
+        field("Written bytes", &value["written_bytes"]);
+        field("Next offset", &value["next_offset"]);
+        if value["data_base64"].is_string() {
+            println!(
+                "Use --output FILE to save this bounded range, or --json for its base64 bytes."
+            );
+        }
+        return Ok(());
     }
     if let Some(probe) = value.get("guest_probe") {
         field("Instance", &json!(host_platform::config_dir()));
@@ -203,6 +266,20 @@ pub(crate) fn print(value: &Value) -> Result<(), Error> {
         field("Guest control", &value["control_state"]);
         field("Runtime observation", &value["runtime_error"]);
         field("Coding-agent observation", &value["error"]);
+        if let Some(retained) = value.get("retained_incidents") {
+            field("Retained incident search", &retained["status"]);
+            if let Some(latest) = retained["incidents"]
+                .as_array()
+                .and_then(|rows| rows.first())
+            {
+                field("Latest incident", &latest["finding"]);
+                println!(
+                    "Inspect: {} agent diagnostics {} incident latest",
+                    host_lifecycle::current_instance_command()?,
+                    host_lifecycle::shell_quote(value["name"].as_str().unwrap_or_default())
+                );
+            }
+        }
         if value["runtime_state"] == "stopped" && value["error"].is_null() {
             if let Some(code) = value["exit_code"].as_i64() {
                 println!(
@@ -639,6 +716,8 @@ pub(crate) fn diagnostic_commands(agent: Option<&str>) -> Value {
 
 pub(crate) async fn diagnostics(agent: &host_agents::Agent) -> Result<Value, Error> {
     let mut observed = Box::pin(host_lifecycle::operate("status", Some(&agent.id))).await?;
+    observed["retained_incidents"] = crate::vm_incidents::owner_list(agent)
+        .unwrap_or_else(|error| json!({"status":"unavailable","error":error.to_string()}));
     observed["diagnostic_commands"] = diagnostic_commands(Some(&agent.name));
     observed["proxy_state"] = if proxy_live() {
         "running"
@@ -988,9 +1067,11 @@ async fn run_inner(args: &[String]) -> Result<i32, Error> {
                 "diagnostics"=>{
                     match extra {
                         []=>print(&diagnostics(&agent).await?)?,
+                        [op] if op=="incidents"=>print(&crate::vm_incidents::owner_list(&agent)?)?,
+                        [op,rest @ ..] if op=="incident"=>print(&crate::vm_incidents::owner_read(&agent,rest)?)?,
                         [op] if op=="relays"||op=="dump"=>print(&host_runs::control(name,json!({"operation":op})).await?)?,
                         [op,instance,id] if op=="cancel"=>print(&host_runs::control(name,json!({"operation":"cancel","instance":instance,"ids":[id.parse::<u64>()?],"reason":"operator requested cancellation"})).await?)?,
-                        _=>return Err("diagnostics accepts relays, dump, or cancel INSTANCE ID".into()),
+                        _=>return Err("diagnostics accepts incidents, incident latest|previous|ID [ARTIFACT --offset BYTES --length BYTES --output FILE], relays, dump, or cancel INSTANCE ID".into()),
                     }
                 },
                 "recover"=>{

@@ -79,6 +79,7 @@ pub mod observations;
 pub mod operator_output;
 mod packet_capture;
 pub mod tls_commands;
+mod vm_incidents;
 
 /// Run the bounded PID-1/shared-home diagnostic without guest SSH.
 pub fn recover_guest_probe(
