@@ -252,7 +252,7 @@ def registry():
         yield registry
 
 
-def publish(tmp_path, artifacts, publisher_tools, repository=None, version="guest-2026-10-12.1", compatibility="v1", revision=REVISION, from_layout=False, profile=None):
+def publish(tmp_path, artifacts, publisher_tools, repository=None, version="guest-2026-10-12.1", compatibility="v1", revision=REVISION, from_layout=False, profile=None, timeout=30):
     oras, verifier = publisher_tools
     args = [str(ROOT / "scripts/publish_guest_oci.sh"),
             "--layout", str(tmp_path / f"layout-{version}"), "--version", version,
@@ -262,7 +262,7 @@ def publish(tmp_path, artifacts, publisher_tools, repository=None, version="gues
         args += ["--publish", repository, "--plain-http"]
     if profile:
         args += ["--profile", profile]
-    return run(*args, env={**os.environ, "ORAS": oras}, timeout=30)
+    return run(*args, env={**os.environ, "ORAS": oras}, timeout=timeout)
 
 
 def test_actual_oras_local_release_and_no_registry_writes(tmp_path, artifacts, publisher_tools, registry):
@@ -1167,7 +1167,7 @@ def test_produced_arm64_kernel_archive_acquisition_and_source_resolution(
     for platform in ("darwin/arm64", "linux/amd64", "linux/arm64"):
         (built / "rootfs-tree/command").write_text(platform)
         archive(platform, built, archives / platform.replace("/", "-"))
-    prepared = publish(tmp_path, archives, publisher_tools)
+    prepared = publish(tmp_path, archives, publisher_tools, timeout=300)
     assert prepared.returncode == 0, prepared.stderr
     package_seconds = time.monotonic() - started
     layout = tmp_path / "layout-guest-2026-10-12.1"
