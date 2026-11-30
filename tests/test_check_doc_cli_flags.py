@@ -81,6 +81,10 @@ def test_native_usage_adds_real_host_commands_and_rejects_invented_flags():
         "safeyolo agent launch PATH --harness claude --launcher tmux-window",
         "safeyolo agent create marker --workspace PATH --memory 640",
         "safeyolo agent start marker --foreground",
+        "safeyolo agent run marker --detach",
+        "safeyolo agent add marker PATH --no-run",
+        "safeyolo agent config marker --show",
+        "safeyolo agent retire marker --yes",
         "safeyolo agent shell --persistent marker -c bash",
         "safeyolo agent diagnostics marker",
         "safeyolo agent recover marker --timeout 15",
@@ -104,7 +108,7 @@ def test_native_usage_adds_real_host_commands_and_rejects_invented_flags():
     assert mod._validate_line("safeyolo coord mattermost run --invented", surface)
     assert mod._validate_line("safeyolo lab --invented", surface)
     assert mod._validate_line("safeyolo factory approve FILE --invented", surface)
-    assert "agent run" not in surface
+    assert mod._validate_line("safeyolo agent run marker --invented", surface)
 
 
 # ---------------------------------------------------------------------------

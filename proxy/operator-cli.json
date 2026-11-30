@@ -190,7 +190,7 @@
     },
     {
       "path": "agent status",
-      "purpose": "Show the selected agent’s saved and observed state.",
+      "purpose": "Show the selected agent\u2019s saved and observed state.",
       "args": "NAME",
       "options": [],
       "aliases": [],
@@ -675,7 +675,15 @@
       "path": "agent retire",
       "purpose": "Remove a saved definition and preserve the private home.",
       "args": "NAME",
-      "options": [],
+      "options": [
+        [
+          [
+            "--yes"
+          ],
+          null,
+          "Stop and clean up the agent, then remove its saved definition. Keep the private home."
+        ]
+      ],
       "aliases": [],
       "route": "host",
       "advanced": true,
@@ -1017,7 +1025,7 @@
     },
     "add": {
       "saved": "Saved {name} for {folder}.",
-      "start_failed": "Saved {name} for {folder}. Start failed: {error}\nTry agent diag {name}, then agent start {name}."
+      "start_failed": "Saved {name} for {folder}. Start failed: {error}\nInspect: {command} agent diag {quoted_name}\nThen start when ready: {command} agent start {quoted_name}"
     },
     "config": {
       "title": "Agent: {name}",

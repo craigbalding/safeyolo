@@ -34,6 +34,83 @@ fn stdout(output: Output) -> String {
 }
 
 #[test]
+fn retained_log_filters_preserve_human_json_and_raw_views() {
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path().join("absent instance");
+    let file = scratch.path().join("audit.jsonl");
+    let records = [
+        ("traffic.request_outcome", "high", "selected"),
+        ("traffic.request_outcome", "low", "selected"),
+        ("traffic.request_outcome", "critical", "other"),
+        ("ops.fixture", "high", "selected"),
+    ];
+    let lines = records.map(|(event, severity, request)| {
+        serde_json::json!({"schema_version":2,"ts":"2026-11-30T00:00:00Z",
+            "event":event,"kind":event.split('.').next().unwrap(),"severity":severity,
+            "summary":"Retained filter example","agent":"codey","request_id":request,
+            "details":{"status":200}})
+        .to_string()
+    });
+    fs::write(&file, lines.join("\n") + "\n").unwrap();
+    let arguments = [
+        "logs",
+        "--file",
+        file.to_str().unwrap(),
+        "-a",
+        "codey",
+        "-n",
+        "10",
+        "-e",
+        "traffic.",
+        "-r",
+        "selected",
+        "--severity",
+        "high",
+    ];
+    let human = stdout(cli(&root, &arguments));
+    assert!(human.contains("Retained filter example"), "{human}");
+    let mut json = arguments.to_vec();
+    json.push("--json");
+    let result: Value = serde_json::from_str(&stdout(cli(&root, &json))).unwrap();
+    let selected = &result["inputs"][0]["events"];
+    assert_eq!(selected.as_array().unwrap().len(), 1, "{result}");
+    assert_eq!(selected[0]["record"]["severity"], "high");
+    let mut raw = arguments.to_vec();
+    raw.push("--raw");
+    let record: Value = serde_json::from_str(&stdout(cli(&root, &raw))).unwrap();
+    assert_eq!(record, selected[0]["record"]);
+    let empty = stdout(cli(
+        &root,
+        &[
+            "logs",
+            "--file",
+            file.to_str().unwrap(),
+            "--event",
+            "missing.",
+        ],
+    ));
+    assert!(
+        empty.contains("No retained events in this selection."),
+        "{empty}"
+    );
+    let invalid = cli(
+        &root,
+        &[
+            "logs",
+            "--file",
+            file.to_str().unwrap(),
+            "--severity",
+            "invented",
+        ],
+    );
+    assert!(!invalid.status.success());
+    assert!(
+        String::from_utf8_lossy(&invalid.stderr).contains("Choose low, medium, high or critical")
+    );
+    assert!(!root.exists(), "offline logs created an instance");
+}
+
+#[test]
 fn policy_capabilities_explain_definitions_without_exposing_internal_records() {
     let scratch = tempfile::tempdir().unwrap();
     let root = scratch.path().join("selected policy instance");

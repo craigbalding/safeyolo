@@ -385,6 +385,17 @@ exposure = "Race-resistant OS file creation, unsafe platform code; exclusive rus
 decision = "Retain. Replacing secure temporary files needs platform/race/cleanup ownership; removing getrandom does not remove shared randomness and is not justified."
 
 [[libraries]]
+name = "shlex"
+version = "2.0.1"
+features = []
+default_features = true
+handoff = "Native agent add/config default arguments."
+apis = "split in host_commands/operator_agent.rs parses --user-default-args into an argument vector without executing a shell."
+feature_use = "Default std support returns owned arguments; malformed quoting is reported to the operator."
+exposure = "MIT OR Apache-2.0; pure Rust shell-word parsing with no native code or build script. Already present in the locked build dependency graph."
+decision = "Retain the small parser. Correct quoting and escaping are the requested behavior; a second local parser would duplicate that logic."
+
+[[libraries]]
 name = "toml_edit"
 version = "0.25.15+spec-1.1.0"
 features = []

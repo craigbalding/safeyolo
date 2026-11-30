@@ -169,10 +169,18 @@ pub(super) async fn add(args: &[String]) -> Result<i32, Error> {
         Ok(code) => Ok(code),
         Err(error) => {
             let error = error.to_string();
+            let command = host_lifecycle::current_instance_command()?;
+            let quoted_name = host_lifecycle::shell_quote(name);
             let message = cli_spec::template(
                 "add",
                 "start_failed",
-                &[("name", name), ("folder", folder), ("error", &error)],
+                &[
+                    ("name", name),
+                    ("folder", folder),
+                    ("error", &error),
+                    ("command", &command),
+                    ("quoted_name", &quoted_name),
+                ],
             );
             if operator_output::json_requested() {
                 operator_output::json(
@@ -353,6 +361,13 @@ pub(super) async fn diag(selected: &host_agents::Agent, hang: bool) -> Result<i3
     use std::{os::unix::fs::FileTypeExt, time::Duration};
 
     let mut report = super::diagnostics(selected).await?;
+    let command = host_lifecycle::current_instance_command()?;
+    let name = host_lifecycle::shell_quote(&selected.name);
+    let inspect_status = format!("Inspect the current state: {command} agent status {name}");
+    let inspect_launcher = format!("Inspect the saved launcher: {command} agent config {name}");
+    let start_agent = format!("Prepare the sandbox and listener: {command} agent start {name}");
+    let inspect_proxy = format!("Inspect the proxy: {command} status");
+    let inspect_logs = format!("Inspect retained logs: {command} logs --agent {name}");
     let config = crate::native_config::read(&host_platform::config_path());
     let listener = config.as_ref().ok().and_then(|config| {
         config
@@ -385,7 +400,7 @@ pub(super) async fn diag(selected: &host_agents::Agent, hang: bool) -> Result<i3
                 "pass"
             },
             message("agent_state"),
-            "Inspect the current coding-agent state with agent status.",
+            inspect_status.as_str(),
         ),
     );
     observed.insert(
@@ -393,7 +408,7 @@ pub(super) async fn diag(selected: &host_agents::Agent, hang: bool) -> Result<i3
         (
             if launcher_ready { "pass" } else { "warn" },
             launcher_label(&report["launcher"]),
-            "Inspect the saved launcher with agent config.",
+            inspect_launcher.as_str(),
         ),
     );
     observed.insert(
@@ -411,7 +426,7 @@ pub(super) async fn diag(selected: &host_agents::Agent, hang: bool) -> Result<i3
             } else {
                 "No configured listener for this agent".into()
             },
-            "Use agent start to prepare the listener.",
+            start_agent.as_str(),
         ),
     );
     observed.insert(
@@ -453,7 +468,7 @@ pub(super) async fn diag(selected: &host_agents::Agent, hang: bool) -> Result<i3
             } else {
                 "Rust proxy not verified running".into()
             },
-            "Run safeyolo status, then start the proxy if stopped.",
+            inspect_proxy.as_str(),
         ),
     );
     observed.insert(
@@ -461,7 +476,7 @@ pub(super) async fn diag(selected: &host_agents::Agent, hang: bool) -> Result<i3
         (
             if running { "pass" } else { "fail" },
             message("runtime_state"),
-            "Inspect agent status. Use agent start if the sandbox is stopped.",
+            inspect_status.as_str(),
         ),
     );
     observed.insert(
@@ -472,7 +487,7 @@ pub(super) async fn diag(selected: &host_agents::Agent, hang: bool) -> Result<i3
             (
                 "fail",
                 "Agent Unix socket did not accept a connection".into(),
-                "Inspect retained logs for this agent.",
+                inspect_logs.as_str(),
             )
         } else {
             ("skip", "No available agent proxy listener".into(), "")

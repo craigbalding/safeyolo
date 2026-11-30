@@ -4625,7 +4625,7 @@ fn retirement_preserves_definition_on_stop_failure_and_reports_final_write_failu
 #[test]
 fn operator_spec_controls_native_agent_journey() {
     let directory = tempfile::tempdir().unwrap();
-    let root = directory.path().join("instance");
+    let root = directory.path().join("selected instance");
     let project = directory.path().join("codey project");
     let reference = directory.path().join("references");
     fs::create_dir(&project).unwrap();
@@ -4709,6 +4709,38 @@ fn operator_spec_controls_native_agent_journey() {
             "agent_api"
         ]
     );
+    let proxy_action = diagnose["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == "proxy_process")
+        .unwrap()["next_action"]
+        .as_str()
+        .unwrap();
+    assert!(
+        proxy_action.contains(root.to_str().unwrap()),
+        "{proxy_action}"
+    );
+
+    let human = Command::new(env!("CARGO_BIN_EXE_safeyolo"))
+        .args([
+            "--instance-dir",
+            root.to_str().unwrap(),
+            "agent",
+            "diag",
+            "codey",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(human.status.code(), Some(1));
+    let human = String::from_utf8(human.stdout).unwrap();
+    assert!(
+        human.contains("Proxy process: Rust proxy not verified running"),
+        "{human}"
+    );
+    assert!(human.contains(proxy_action), "{human}");
+    assert!(human.contains("Summary:"), "{human}");
+    assert!(!human.contains("\"agent_id\""), "{human}");
 
     let home = root.join("agents/codey/home");
     fs::create_dir_all(&home).unwrap();

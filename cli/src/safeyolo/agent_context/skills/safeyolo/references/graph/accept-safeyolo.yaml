@@ -268,13 +268,13 @@ nodes:
         - path: tests/blackbox/host/job_network.py
           sha256: 67ba2b103bcbe53884d0744f60ebb5aa077134d7f1a7f27f862da88c28ef4927
         - path: proxy/Cargo.toml
-          sha256: d7eeb74ad1750018fc8195f55468e37d49e8622f5b540891e43dcc79fda096f7
+          sha256: 261e359b56f7528c9304a8cf645dfdde3aeeafc7b3799bce408d76c171cb8d88
         - path: proxy/Cargo.lock
-          sha256: 27d736083645fbe7a18088c012e4424da2c48d276d791b985e6c38f38cff110f
+          sha256: 849f5402c4d5643794deb6bd65a9e34933bbef0326600fd1b8f98dc349b63552
         - path: proxy/src/lib.rs
-          sha256: 6d486cd6b03398c37f2cabd1584c590a3d9fe96406cf9e5fc5139c40b9d674ca
+          sha256: 89c8d8910d69f44de7fbca1d1f80f75c1f130e4a58d4a4a733e301e8ede7473a
         - path: proxy/src/bin/safeyolo.rs
-          sha256: 710741ca0897a6a60d48c8bcf4a8fbb2867eaeb9b87fdd8a9bd9900b36ad9118
+          sha256: 43dc61cd850139188c1d7981f2d8f0a0c196bd1423cb07ef82ec5a891b4f3ea6
         - path: scripts/run_claude_blackbox.py
           sha256: b876d251146193e999b4a8d163ccfedab2e5cb295220e92f169c64674fc530d6
         - path: tests/blackbox/claude_smoke.py
@@ -367,13 +367,13 @@ nodes:
         - path: tests/blackbox/host/job_network.py
           sha256: 67ba2b103bcbe53884d0744f60ebb5aa077134d7f1a7f27f862da88c28ef4927
         - path: proxy/Cargo.toml
-          sha256: d7eeb74ad1750018fc8195f55468e37d49e8622f5b540891e43dcc79fda096f7
+          sha256: 261e359b56f7528c9304a8cf645dfdde3aeeafc7b3799bce408d76c171cb8d88
         - path: proxy/Cargo.lock
-          sha256: 27d736083645fbe7a18088c012e4424da2c48d276d791b985e6c38f38cff110f
+          sha256: 849f5402c4d5643794deb6bd65a9e34933bbef0326600fd1b8f98dc349b63552
         - path: proxy/src/lib.rs
-          sha256: 6d486cd6b03398c37f2cabd1584c590a3d9fe96406cf9e5fc5139c40b9d674ca
+          sha256: 89c8d8910d69f44de7fbca1d1f80f75c1f130e4a58d4a4a733e301e8ede7473a
         - path: proxy/src/bin/safeyolo.rs
-          sha256: 710741ca0897a6a60d48c8bcf4a8fbb2867eaeb9b87fdd8a9bd9900b36ad9118
+          sha256: 43dc61cd850139188c1d7981f2d8f0a0c196bd1423cb07ef82ec5a891b4f3ea6
         - path: proxy/src/jobs/vz-guest-init.sh
           sha256: 7fc4a7442ccf50eea20dad24b7bb5659f69875f7853f11da2bb96665fc25dc4b
         - path: proxy/src/jobs/vz-exec.sh
@@ -691,7 +691,7 @@ nodes:
         - path: proxy/tests/native_coord/federation/guided.rs
           sha256: 4394b1086ac19aee265ccbbdb0ae6bc2f477eaf6f48fa50ea3f937b3b8453f0d
         - path: proxy/tests/native_operator_cli/watch.rs
-          sha256: 42eb1b4ae7b2a9e1696e446c1f0f1d70c26e6725eef2fa5b3618a829b989d122
+          sha256: 56db6b24dacb9c166b444ffc023fa38637a0d22664f99d5167eb15b6306eeab3
         - path: proxy/tests/support/operator_pty.rs
           sha256: 91b44420810fa41e437a30ecc44b17572b27aacaf1f3456650ed509b01f5ef51
         - path: proxy/tests/native_operator_cli.rs
@@ -823,7 +823,7 @@ nodes:
         - path: proxy/src/admin_api/coord_signals.rs
           sha256: 02a963eef1bf4e390e9c57b9dbb0f95854bbb6c7592f6bb0b461ee2f04f41624
         - path: proxy/src/coord_operator/signals.rs
-          sha256: 335db600fde362fe0a2af6931fcff944b8cc44c846035131e9f2f68e7ec10925
+          sha256: 49061cc5583707e5d0464e6bbfaaf705868e79f35f2c368ed04da54b09d4e3ce
         - path: proxy/src/coord_tools.rs
           sha256: 7c1ecd878fc5757362b80fd9719802a46f4611c389a3c7c0c42e13906c40bb98
         - path: proxy/src/coord_rooms/room_status.rs
@@ -977,7 +977,7 @@ nodes:
         - path: tests/blackbox/host/uds_transport.py
           sha256: 3f4c2d9f5cea0a7e63e6bf8a80cb5df1cba86eda021e223a5bd62c1316355eab
         - path: proxy/tests/native_host_cli.rs
-          sha256: 0f97cb869b0256088a506a2c610a30a8bd98ad34db5c05dfb946ee56d0262982
+          sha256: 62f8d30da03895cfce3c0ea9229db475bc9baec564d25807d8b0e39fda3cd314
       setup: "Use the prepared native proxy/platform lane for system evidence. For an ownership probe, select the affected native_host_cli test with the trusted Cargo toolchain and warm target."
       verify: "sha256sum tests/blackbox/run-tests.sh tests/blackbox/host/uds_transport.py proxy/tests/native_host_cli.rs"
       run:
