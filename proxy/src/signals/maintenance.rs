@@ -131,6 +131,10 @@ pub(super) async fn execute(
         &mut || authorize(),
     )
     .await?;
+    // Keep the bounded transport evidence even when validation or authority
+    // revalidation fails after the guest command may have taken effect.
+    prepared["transport"] = output;
+    let output = &prepared["transport"];
     authorize()?;
     if output["state"] != "completed"
         || output["exit_code"] != 0

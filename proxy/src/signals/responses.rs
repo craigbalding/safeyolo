@@ -1013,7 +1013,6 @@ async fn apply(
             let request = super::maintenance::request(procedure, selected, operation)?;
             reaction.result["prepared"] = json!({"request":request});
             save(&path(root, rule_name, agent), reaction)?;
-            let mut prepared = reaction.result["prepared"].clone();
             let (status, mut result) = super::maintenance::execute(
                 root,
                 runtime,
@@ -1021,7 +1020,7 @@ async fn apply(
                 agent,
                 procedure,
                 &request,
-                &mut prepared,
+                &mut reaction.result["prepared"],
             )
             .await?;
             result["assessment_partial"] = json!(current_unknown);
@@ -1735,3 +1734,7 @@ mod tests {
         assert!(debian_compare("01:1.0-01", "1:1.0-1").is_eq());
     }
 }
+
+#[cfg(all(test, target_os = "linux"))]
+#[path = "maintenance_response_tests.rs"]
+mod maintenance_response_tests;
