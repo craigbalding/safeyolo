@@ -202,7 +202,10 @@ pub(crate) fn print(value: &Value) -> Result<(), Error> {
         );
         field("Guest control", &value["control_state"]);
         if let Some(kfence) = value.get("kfence") {
-            field("KFENCE running state", &kfence["state"]);
+            field(
+                "KFENCE running state",
+                &json!(text(&kfence["state"]).replace('_', " ")),
+            );
             field(
                 "KFENCE selected interval (ms; next VZ boot)",
                 &kfence["selected_sample_interval_ms"],
@@ -661,7 +664,7 @@ pub(crate) fn diagnostic_commands(agent: Option<&str>) -> Value {
 pub(crate) async fn diagnostics(agent: &host_agents::Agent) -> Result<Value, Error> {
     let mut observed = Box::pin(host_lifecycle::operate("status", Some(&agent.id))).await?;
     observed["diagnostic_commands"] = diagnostic_commands(Some(&agent.name));
-    observed["kfence"] = crate::kernel_kfence::observe(agent).await;
+    observed["kfence"] = crate::kernel_kfence::observe_guest_kfence(agent).await;
     observed["proxy_state"] = if proxy_live() {
         "running"
     } else {

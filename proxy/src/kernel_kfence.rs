@@ -3,7 +3,7 @@
 use serde_json::{Value, json};
 
 #[cfg(any(target_os = "macos", test))]
-pub(crate) fn command_line(context: &Value, ephemeral: bool) -> String {
+pub(crate) fn vz_kernel_command_line(context: &Value, ephemeral: bool) -> String {
     let interval = context["kfence_sample_interval_ms"].as_u64().unwrap_or(0);
     let mut line = format!("console=hvc0 root=/dev/vda rw quiet kfence.sample_interval={interval}");
     if ephemeral {
@@ -14,6 +14,7 @@ pub(crate) fn command_line(context: &Value, ephemeral: bool) -> String {
 
 // Read the actual kernel, not the currently installed Image or its config.
 // A missing stats read must not turn a requested interval into active detection.
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
 const PROBE: &str = r#"set -eu
 cat /proc/sys/kernel/osrelease
 cat /proc/sys/kernel/random/boot_id
@@ -27,7 +28,8 @@ if [ -r /sys/kernel/debug/kfence/stats ]; then
 fi
 "#;
 
-fn running_state(output: &str) -> Result<Value, &'static str> {
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
+fn parse_running_kfence(output: &str) -> Result<Value, &'static str> {
     let mut lines = output.lines();
     let release = lines
         .next()
@@ -65,18 +67,28 @@ fn running_state(output: &str) -> Result<Value, &'static str> {
         (Some(_), Some(false)) => "inactive",
         _ => "unknown",
     };
+    let reason = match (interval, enabled) {
+        (None, _) => Some(
+            "The running kernel did not expose KFENCE support or state; inspect its matching build configuration.",
+        ),
+        (Some(interval), None) if interval > 0 => {
+            Some("KFENCE enabled statistics are unavailable; check this guest's debugfs mount.")
+        }
+        _ => None,
+    };
     Ok(
         json!({"state":state,"running_build_support":interval.map(|_| true),
         "kernel_release":release,"boot_id":boot_id,"sample_interval_ms":interval,
-        "enabled":enabled,"stats":stats,
+        "enabled":enabled,"stats":stats,"reason":reason,
         "source":"current guest /proc, KFENCE sysfs parameter and debugfs statistics"}),
     )
 }
 
-pub(crate) async fn observe(agent: &crate::host_agents::Agent) -> Value {
+pub(crate) async fn observe_guest_kfence(agent: &crate::host_agents::Agent) -> Value {
     let mut result = json!({"selected_sample_interval_ms":agent.kfence_sample_interval_ms.unwrap_or(0),
         "selection_scope":"next managed VZ guest boot; stop/start required after a changed selection",
         "state":"not_applicable","reason":"Linux gVisor uses the host kernel; managed VZ kernel selection does not apply"});
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     if cfg!(target_os = "macos") {
         use crate::{host_platform, host_runs};
         use std::time::Duration;
@@ -104,7 +116,10 @@ pub(crate) async fn observe(agent: &crate::host_agents::Agent) -> Value {
                 || output["exit_code"] != 0
                 || output["stdout_truncated"] != false
             {
-                return Err(format!("running kernel read failed: {}", output["state"]).into());
+                return Err(format!(
+                    "running kernel read incomplete (transport={}, exit_code={}, truncated={}); inspect this agent's guest shell",
+                    output["state"], output["exit_code"], output["stdout_truncated"]
+                ).into());
             }
             let after =
                 host_runs::read(&agent.name)?.ok_or("guest run disappeared during observation")?;
@@ -115,7 +130,7 @@ pub(crate) async fn observe(agent: &crate::host_agents::Agent) -> Value {
                 );
             }
             let mut observed =
-                running_state(output["stdout"].as_str().ok_or("missing kernel output")?)?;
+                parse_running_kfence(output["stdout"].as_str().ok_or("missing kernel output")?)?;
             observed["run_id"] = json!(run_id);
             observed["observed_at_unix_ms"] = json!(
                 std::time::SystemTime::now()
@@ -148,9 +163,9 @@ mod tests {
 
     #[test]
     fn selection_preserves_ephemeral_boot_and_defaults_to_disabled() {
-        assert!(command_line(&json!({}), false).ends_with("kfence.sample_interval=0"));
+        assert!(vz_kernel_command_line(&json!({}), false).ends_with("kfence.sample_interval=0"));
         assert!(
-            command_line(&json!({"kfence_sample_interval_ms":100}), true)
+            vz_kernel_command_line(&json!({"kfence_sample_interval_ms":100}), true)
                 .ends_with("kfence.sample_interval=100 safeyolo.ephemeral_upper=1")
         );
     }
@@ -164,15 +179,16 @@ mod tests {
             ("100", "", "unknown"),
             ("unknown", "", "unknown"),
         ] {
-            let observed = running_state(&format!(
+            let observed = parse_running_kfence(&format!(
                 "test-kernel\nboot-identity\n{interval}\n{stats}\n"
             ))
             .unwrap();
             assert_eq!(observed["state"], state);
             assert_eq!(observed["kernel_release"], "test-kernel");
+            assert_eq!(observed["reason"].is_string(), state == "unknown");
         }
-        assert!(running_state("unavailable").is_err());
-        assert!(running_state("kernel\nboot\ninvalid\n").is_err());
+        assert!(parse_running_kfence("unavailable").is_err());
+        assert!(parse_running_kfence("kernel\nboot\ninvalid\n").is_err());
         assert!(PROBE.contains("/sys/kernel/debug/kfence/stats"));
     }
 }

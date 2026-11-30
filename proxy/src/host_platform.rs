@@ -2309,7 +2309,7 @@ fn spawn_vz(
         runner.as_deref(),
         runner_timeout.as_deref(),
     )?;
-    let cmdline = crate::kernel_kfence::command_line(&launch_context, ephemeral);
+    let cmdline = crate::kernel_kfence::vz_kernel_command_line(&launch_context, ephemeral);
     command.arg("run").args([
         "--kernel",
         kernel.to_str().unwrap_or_default(),

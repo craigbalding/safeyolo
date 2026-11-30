@@ -16,7 +16,7 @@ def probe(image: Path, initrd: Path, output: Path, interval: int, fault: bool,
     if fault:
         command_line += " kunit.filter_glob=kfence.test_use_after_free_read"
     command = [qemu, "-machine", "virt", "-cpu", "cortex-a72", "-m", "512", "-smp", "2",
-               "-display", "none", "-monitor", "none", "-serial", "null", "-no-reboot",
+               "-display", "none", "-monitor", "none", "-serial", "null", "-nic", "none", "-no-reboot",
                "-chardev", "stdio,id=console,signal=off", "-device", "virtio-serial-device",
                "-device", "virtconsole,chardev=console", "-kernel", str(image),
                "-initrd", str(initrd), "-append", command_line]

@@ -54,6 +54,7 @@ def test_saved_sampling_selection_is_not_running_activation(native_cli, tmp_path
 def test_human_terminal_reports_saved_scope_and_observation_limit(native_cli, tmp_path):
     root = configured(tmp_path)
     master, slave = pty.openpty()
+    child = None
     try:
         child = subprocess.Popen([str(native_cli), "--instance-dir", str(root),
                                   "agent", "configure", "work", "--kfence-sample-interval-ms", "0"],
@@ -77,9 +78,12 @@ def test_human_terminal_reports_saved_scope_and_observation_limit(native_cli, tm
         assert "next sandbox start" in text
         assert "KFENCE selected interval (ms; next VZ boot): 0" in text
     finally:
+        if child is not None and child.poll() is None:
+            child.kill()
+            child.wait(timeout=5)
         os.close(master)
         if slave != -1:
             os.close(slave)
     observed = invoke(native_cli, root, "agent", "diagnostics", "work")
     assert observed.returncode == 0, observed.stderr
-    assert "KFENCE running state: not_applicable" in observed.stdout
+    assert "KFENCE running state: not applicable" in observed.stdout
