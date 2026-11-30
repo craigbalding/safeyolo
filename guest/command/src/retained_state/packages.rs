@@ -285,7 +285,7 @@ fn process_arguments(pid: i32) -> Result<Vec<String>, Error> {
         .collect())
 }
 
-fn process_owner() -> Result<(String, Vec<String>), Error> {
+pub(super) fn process_owner() -> Result<(String, Vec<String>), Error> {
     // Walk past hook shells to the actual package process. Retain only identity and
     // package operands; command lines can contain repository passwords.
     let mut pid = unsafe { libc::getppid() };
@@ -382,12 +382,13 @@ pub(super) fn hook(
     value: &mut Value,
     event: &str,
     input: &str,
+    package_process: &(String, Vec<String>),
 ) -> Result<(), Error> {
     store.current_base(value)?;
     if value["reconcile_required"] == true {
         return Err("package capture paused until startup restoration is checked".into());
     }
-    let (owner, args) = process_owner()?;
+    let (owner, args) = package_process;
     let transactions = value["transactions"]
         .as_object_mut()
         .ok_or("invalid transactions")?;
@@ -417,7 +418,7 @@ pub(super) fn hook(
         }
         if event == "apt-pre" {
             transaction["plan"] = json!(apt_plan(input)?);
-            transaction["explicit_choices"] = json!(package_choices(&args));
+            transaction["explicit_choices"] = json!(package_choices(args));
         }
     } else if event.ends_with("post") {
         // A clean snapshot is observed package state, never process exit proof.
@@ -437,15 +438,15 @@ pub(super) fn hook(
         }
     }
     if event == "apt-pre" {
-        for (package, choice) in package_choices(&args) {
+        for (package, choice) in package_choices(args) {
             value["desired_packages"][&package] = choice;
         }
     }
     if event == "dpkg-pre" {
         // Read the enclosing request, independent of bounded transaction history.
         // Only parsed package choices are retained, never the raw command line.
-        let apt_choices = package_choices(&enclosing_apt_arguments(&owner)?);
-        let requested = value["transactions"][&owner]["requested_archives"]
+        let apt_choices = package_choices(&enclosing_apt_arguments(owner)?);
+        let requested = value["transactions"][owner.as_str()]["requested_archives"]
             .as_array()
             .cloned()
             .unwrap_or_default();
@@ -479,7 +480,7 @@ pub(super) fn hook(
     if transactions.len() > 16 {
         let oldest = transactions
             .iter()
-            .filter(|(key, _)| *key != &owner)
+            .filter(|(key, _)| *key != owner)
             .min_by(|a, b| {
                 a.1["started"]
                     .as_f64()

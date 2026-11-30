@@ -203,11 +203,14 @@ pub(super) fn run(args: &[OsString]) -> Result<i32, Error> {
         return result;
     }
     if args == ["dpkg-status"] {
+        // Capture the package identity before queued status lines or the state
+        // lock can outlive dpkg. Later lines still belong to this same pipe.
+        let package_process = packages::process_owner()?;
         for line in std::io::stdin().lock().lines() {
             let line = line?;
             let _lock = store.lock()?;
             let mut value = store.initialize()?;
-            packages::hook(&store, &mut value, "dpkg-status", &line)?;
+            packages::hook(&store, &mut value, "dpkg-status", &line, &package_process)?;
             store.save(&value)?;
         }
         return Ok(0);
@@ -331,7 +334,13 @@ pub(super) fn run(args: &[OsString]) -> Result<i32, Error> {
                         .take(4 * 1024 * 1024)
                         .read_to_string(&mut input)?;
                 }
-                packages::hook(&store, &mut value, event, &input)?;
+                packages::hook(
+                    &store,
+                    &mut value,
+                    event,
+                    &input,
+                    &packages::process_owner()?,
+                )?;
                 store.save(&value)?;
                 Ok(0)
             }

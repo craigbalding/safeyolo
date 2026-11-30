@@ -6,6 +6,7 @@ ETCKEEPER_CONF_DIR). No test installs into the running environment.
 """
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import json
 import os
@@ -45,7 +46,7 @@ def guest(tmp_path):
     shutil.copytree(root / "etc", baseline / "configuration/etc")
     (baseline / "configuration/usr/local/etc").mkdir(parents=True)
     (baseline / "packages.tsv").write_text("")
-    command = [str(HELPER), "retained-state", "--instance-dir", str(root), "--directory", str(state)]
+    command = [str(HELPER), "retained-state", "--root", str(root), "--directory", str(state)]
     run(*command, "start")
     return root, state, command
 
@@ -299,11 +300,96 @@ def test_maintenance_recovery_failure_and_masked_payload_cannot_claim_repair(gue
 
 
 @guest_root_required
-def test_interrupted_maintenance_same_operation_is_inspection_not_retry(guest, tmp_path):
+@pytest.mark.parametrize("recover", [False, True])
+def test_maintenance_with_real_dpkg_status_logger(guest, tmp_path, recover):
+    root, _, command = guest
+    request = maintenance_request(guest, tmp_path)
+    wrapper = tmp_path / "guest-state-hook"
+    source = Path(__file__).resolve().parents[1] / "guest/rootfs/safeyolo-guest-state-hook"
+    wrapper.write_text(source.read_text().replace("/run/safeyolo/safeyolo-guest", str(HELPER))
+                       .replace('retained-state "$@"', shlex.join(command[1:]) + ' "$@"'))
+    wrapper.chmod(0o755)
+    hooks = " ".join(shlex.quote("--" + option + "=" + shlex.join([str(wrapper), event]))
+                     for option, event in (("pre-invoke", "dpkg-pre"), ("post-invoke", "dpkg-post"),
+                                           ("status-logger", "dpkg-status")))
+    request["patch_command"] = request["patch_command"].replace("dpkg --root=", f"dpkg {hooks} --root=")
+    old = tmp_path / "fixture-1.0.deb"
+    request["recover_command"] = (
+        f'dpkg {hooks} --root="$SAFEYOLO_GUEST_ROOT" --force-not-root --force-script-chrootless '
+        f'--log="$SAFEYOLO_GUEST_ROOT/var/log/dpkg.log" --install {shlex.quote(str(old))}; '
+        'cp -a "$SAFEYOLO_MAINTENANCE_DIRECTORY/etc/." "$SAFEYOLO_GUEST_ROOT/etc/"')
+    if recover:
+        request["health_command"] = 'test "$(cat "$SAFEYOLO_GUEST_ROOT/usr/share/retention-fixture/version")" = 1.0'
+    receipt = maintain(command, request)
+    assert receipt["outcome"] == ("recovered" if recover else "verified")
+    assert receipt["command_activity"]["state"] == "quiescent"
+    for stage in ("patch_command", "recover_command") if recover else ("patch_command",):
+        assert "capture failed" not in Path(receipt["commands"][stage]["log"]).read_text()
+
+
+@guest_root_required
+@pytest.mark.parametrize("stage", ["checkpoint_command", "patch_command", "recover_command"])
+def test_maintenance_waits_for_command_descendants(guest, tmp_path, stage):
     root, state, command = guest
     request = maintenance_request(guest, tmp_path)
-    request["patch_command"] = ('printf "%s\\n" "$$" > "$SAFEYOLO_MAINTENANCE_DIRECTORY/patch.pid"; '
-                                'sleep 60; ' + request["patch_command"])
+    gate, ready, done = (tmp_path / name for name in ("release-child", "child-ready", "child-done"))
+    os.mkfifo(gate)
+    child = f"touch {shlex.quote(str(ready))}; read -r permit < {shlex.quote(str(gate))}; touch {shlex.quote(str(done))}"
+    request[stage] += f"; sh -c {shlex.quote(child)} &"
+    request["health_command"] = f"test -f {shlex.quote(str(done))}"
+    process = subprocess.Popen([*command, "maintain"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                               stderr=subprocess.PIPE, text=True)
+    group = None
+    try:
+        process.stdin.write(json.dumps(request))
+        process.stdin.close()
+        process.stdin = None
+        operation_dir = state / "maintenance" / request["operation_id"]
+        eventually(lambda: ready.exists())
+
+        def completed_shell():
+            value = json.loads((operation_dir / "result.json").read_text())
+            return value if value["commands"].get(stage, {}).get("finished") else None
+
+        record = eventually(completed_shell)
+        group = record["commands"][stage]["group"]
+        assert process.poll() is None, "the stage ended before its child"
+        status = json.loads(run(*command, "maintenance-status", request["operation_id"]).stdout)
+        assert status["command_activity"]["state"] == "active"
+        assert status["outcome"] == "uncertain" and not done.exists()
+        with gate.open("w") as stream:
+            stream.write("release\n")
+        stdout, stderr = process.communicate(timeout=15)
+        assert process.returncode == 0, stderr
+        receipt = json.loads(stdout)
+        assert receipt["outcome"] == ("recovered" if stage == "recover_command" else "verified")
+        assert receipt["command_activity"]["state"] == "quiescent"
+        assert done.exists()
+        group = None
+    finally:
+        # Release only this fixture's FIFO even when the old helper returns
+        # early. That preserves the failed observation without stranding a child.
+        fd = os.open(gate, os.O_RDWR | os.O_NONBLOCK)
+        os.write(fd, b"release\n")
+        os.close(fd)
+        if process.poll() is None:
+            process.kill()
+            process.wait(timeout=5)
+        if group is not None:
+            try:
+                os.killpg(group, signal.SIGKILL)
+            except ProcessLookupError:
+                pass  # The released child may already have ended the owned group.
+
+
+@guest_root_required
+@pytest.mark.parametrize("background", [False, True])
+def test_interrupted_maintenance_same_operation_is_inspection_not_retry(guest, tmp_path, background):
+    root, state, command = guest
+    request = maintenance_request(guest, tmp_path)
+    waiting = 'printf "%s\\n" "$$" > "$SAFEYOLO_MAINTENANCE_DIRECTORY/patch.pid"; sleep 60'
+    request["patch_command"] = (f"sh -c {shlex.quote(waiting)} &" if background
+                                else waiting + "; " + request["patch_command"])
     process = subprocess.Popen([*command, "maintain"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                stderr=subprocess.PIPE, text=True, start_new_session=True)
     patch_group = None
@@ -314,6 +400,9 @@ def test_interrupted_maintenance_same_operation_is_inspection_not_retry(guest, t
         eventually(lambda: (operation_dir / "patch.pid").exists())
         patch_pid = int((operation_dir / "patch.pid").read_text())
         patch_group = os.getpgid(patch_pid)
+        if background:
+            eventually(lambda: json.loads((operation_dir / "result.json").read_text())
+                       ["commands"]["patch_command"]["finished"])
         # A lost transport can kill the helper while its guest child continues.
         process.kill()
         process.wait(timeout=5)
@@ -423,6 +512,47 @@ def test_direct_dpkg_selections_and_adopted_constraints(guest, tmp_path):
     run(*command, "restore")
     assert saved(state)["restore"]["installs"] == []
     assert (root / "usr/share/retention-fixture/version").read_text() == "1.0"
+
+
+def test_status_logger_retains_package_identity_after_dpkg_exits(guest, tmp_path):
+    root, state, command = guest
+    archive = make_deb(tmp_path, "1.0")
+    gate, ready, done = (tmp_path / name for name in ("release-dpkg", "dpkg-ready", "logger-exit"))
+    os.mkfifo(gate)
+    postinst = tmp_path / "package-1.0/DEBIAN/postinst"
+    postinst.write_text(f"#!/bin/sh\ntouch {shlex.quote(str(ready))}\nread -r permit < {shlex.quote(str(gate))}\n")
+    postinst.chmod(0o755)
+    run("dpkg-deb", "--root-owner-group", "--build", str(postinst.parents[1]), str(archive))
+    wrapper = tmp_path / "status-logger"
+    wrapper.write_text(f"#!/bin/sh\n{shlex.join(command)} dpkg-status\nprintf '%s' \"$?\" > {shlex.quote(str(done))}\n")
+    wrapper.chmod(0o755)
+    with (tmp_path / "dpkg-output").open("w") as log, (state / "lock").open("w") as lock:
+        process = subprocess.Popen(["dpkg", "--root=" + str(root), "--force-not-root",
+                                    "--force-script-chrootless", "--log=" + str(root / "var/log/dpkg.log"),
+                                    "--status-logger=" + str(wrapper), "--install", str(archive)],
+                                   stdout=log, stderr=log, start_new_session=True)
+        try:
+            eventually(lambda: ready.exists() and any(tx.get("last_processing")
+                       for tx in saved(state)["transactions"].values()))
+            # First input has reached the native logger. Hold later writes
+            # until dpkg exits, reproducing the original parent's lifetime race.
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            with gate.open("w") as stream:
+                stream.write("release\n")
+            assert process.wait(timeout=10) == 0
+            fcntl.flock(lock, fcntl.LOCK_UN)
+            eventually(lambda: done.exists())
+            assert done.read_text() == "0", (tmp_path / "dpkg-output").read_text()
+            assert all(tx["owner"].startswith(f"{process.pid}/")
+                       for tx in saved(state)["transactions"].values())
+        finally:
+            fcntl.flock(lock, fcntl.LOCK_UN)
+            fd = os.open(gate, os.O_RDWR | os.O_NONBLOCK)
+            os.write(fd, b"release\n")
+            os.close(fd)
+            if process.poll() is None:
+                os.killpg(process.pid, signal.SIGKILL)
+                process.wait(timeout=5)
 
 
 @pytest.mark.parametrize("recorder,package_exit", [
@@ -731,7 +861,7 @@ def test_apt_choices_survive_real_nested_dpkg_hooks(guest, tmp_path, package_req
     config = tmp_path / "apt.conf"
     config.write_text(f'Dir "{root}";\nDir::Etc::parts "{root}/etc/apt/apt.conf.d";\nDir::Etc::main "{root}/etc/apt/apt.conf";\n')
     options += ["-o", "DPkg::Options::=--log=" + str(root / "var/log/dpkg.log")]
-    # --instance-dir does not redirect dpkg's host configuration lookup. Pass the
+    # --root does not redirect dpkg's host configuration lookup. Pass the
     # shipped hook settings explicitly, rebinding only the owned wrapper path.
     dpkg_config = root / "etc/dpkg/dpkg.cfg.d/99safeyolo-guest-state"
     for setting in dpkg_config.read_text().splitlines():
