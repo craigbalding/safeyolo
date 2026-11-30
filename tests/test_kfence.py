@@ -30,6 +30,9 @@ def invoke(binary, root, *args):
 
 def test_saved_sampling_selection_is_not_running_activation(native_cli, tmp_path):
     root = configured(tmp_path)
+    initial = invoke(native_cli, root, "agent", "diagnostics", "work", "--json")
+    assert initial.returncode == 0, initial.stderr
+    assert json.loads(initial.stdout)["kfence"]["selected_sample_interval_ms"] is None
     changed = invoke(native_cli, root, "agent", "configure", "work",
                      "--kfence-sample-interval-ms", "100", "--json")
     assert changed.returncode == 0, changed.stderr

@@ -4,8 +4,10 @@ use serde_json::{Value, json};
 
 #[cfg(any(target_os = "macos", test))]
 pub(crate) fn vz_kernel_command_line(context: &Value, ephemeral: bool) -> String {
-    let interval = context["kfence_sample_interval_ms"].as_u64().unwrap_or(0);
-    let mut line = format!("console=hvc0 root=/dev/vda rw quiet kfence.sample_interval={interval}");
+    let mut line = "console=hvc0 root=/dev/vda rw quiet".to_owned();
+    if let Some(interval) = context["kfence_sample_interval_ms"].as_u64() {
+        line.push_str(&format!(" kfence.sample_interval={interval}"));
+    }
     if ephemeral {
         line.push_str(" safeyolo.ephemeral_upper=1");
     }
@@ -85,8 +87,8 @@ fn parse_running_kfence(output: &str) -> Result<Value, &'static str> {
 }
 
 pub(crate) async fn observe_guest_kfence(agent: &crate::host_agents::Agent) -> Value {
-    let mut result = json!({"selected_sample_interval_ms":agent.kfence_sample_interval_ms.unwrap_or(0),
-        "selection_scope":"next managed VZ guest boot; stop/start required after a changed selection",
+    let mut result = json!({"selected_sample_interval_ms":agent.kfence_sample_interval_ms,
+        "selection_scope":"next managed VZ guest boot; unset uses the kernel build default; stop/start required after a changed selection",
         "state":"not_applicable","reason":"Linux gVisor uses the host kernel; managed VZ kernel selection does not apply"});
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     if cfg!(target_os = "macos") {
@@ -162,8 +164,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn selection_preserves_ephemeral_boot_and_defaults_to_disabled() {
-        assert!(vz_kernel_command_line(&json!({}), false).ends_with("kfence.sample_interval=0"));
+    fn selection_overrides_kernel_default_only_when_saved() {
+        assert_eq!(
+            vz_kernel_command_line(&json!({}), false),
+            "console=hvc0 root=/dev/vda rw quiet"
+        );
+        assert!(
+            vz_kernel_command_line(&json!({"kfence_sample_interval_ms":0}), false)
+                .ends_with("kfence.sample_interval=0")
+        );
         assert!(
             vz_kernel_command_line(&json!({"kfence_sample_interval_ms":100}), true)
                 .ends_with("kfence.sample_interval=100 safeyolo.ephemeral_upper=1")

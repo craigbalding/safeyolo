@@ -1092,7 +1092,9 @@ reports this managed-kernel selection as not applicable.
 
 To disable sampling, save `--kfence-sample-interval-ms 0`, then stop/start that
 agent when its work can be interrupted. Diagnostics reports the observed zero
-interval as `disabled`. The default is also zero when no selection is saved.
+interval as `disabled`. With no saved selection, the kernel build default applies:
+zero in the managed kernel. An explicit selection overrides a custom kernel's
+compiled default.
 Managed VZ startup mounts the kernel's debug filesystem for runtime statistics;
 a mount failure is visible and does not prevent ordinary guest startup.
 An older guest without those statistics remains unknown until they can be read.
