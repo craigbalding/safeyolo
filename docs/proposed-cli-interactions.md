@@ -1470,6 +1470,11 @@ $ safeyolo agent launch --name codex-demo
 [inspect/reuse the retained login; resume Codex without another device-code flow]
 ```
 
+This fixture deliberately selects the reported persistent option after showing
+its all-agent consequence. Persistent approval is not prescribed as a general
+login repair. A current-run grant cannot be carried across a sandbox restart;
+re-read actual authority for the resulting run rather than widening it.
+
 The stop/relaunch commands are the proposed recovery, not a reconstruction of
 unrecorded commands in Craig's session. Before suggesting another sign-in, launch
 inspects the retained login. A found login is reused; provider validity remains
@@ -2443,6 +2448,20 @@ membership does not imply administration or task assignment. Status/state bound
 their default display and expose omitted counts; full exact records are requested
 with the existing structured/read interfaces, not an automatic room dump.
 
+For the original custom-port observation, a one-process explicit port choice
+is not presented as a saved startup default. The current supported explicit
+sequence is `safeyolo coord start --client-port 4422 --monitor-port 8422`, then
+`safeyolo start`. After stopping Coord, those explicit ports must be selected
+again unless the existing configured broker owner supplies them. The result
+states that limitation and carries the selected ports in its next-start command;
+this proposal does not invent a persistent port setting. Resource detail likewise
+separates a configured Linux CPU scope (including the existing 400% systemd
+selection where applicable) from observed effective enforcement. Missing effective
+limit evidence says unknown; no new CPU configuration flag is advertised.
+Command Centre application build stamping is a separate graphical-app finding;
+this terminal proposal neither qualifies that app nor mistakes CLI version for
+its build identity.
+
 `coord` overview groups lifecycle/room/membership, send/chat/history,
 work/signal/brief/state/inventory and federation/adapter/authoring commands as
 the current help does. Ordinary send reports a message published, not delivered
@@ -2675,6 +2694,7 @@ tests written or run for this proposal.
 | Agent add/start/run/stop/status/list/config/diag/diagnostics/remove/attach/shell/watch/auth/launch/rename | Sections [2](#2-discover-actions-without-reading-a-manual)–[5](#5-agent-identity-lists-control-and-recovery); activity `agent watch` in section 10; preserved explicit aliases | P/D agent and current 33-entry Spec inventory; Human/Host/PTY |
 | Agent create/configure/retire/lifecycle/cleanup/recover/present/publish/publications/unpublish/mount/unmount/mounts | Sections [5](#5-agent-identity-lists-control-and-recovery)/[7](#7-open-an-app-through-the-right-access-path); scheduled saved/adopted/current distinctions and read-only recovery | Host command, scheduled lifecycle, web-publication and desktop owners; Host/Human |
 | Original direct HTTP sharing, own guest versus desktop versus gateway | Section [7](#7-open-an-app-through-the-right-access-path) localhost/SSH/tailnet, audience/port/expiry/scoped stop, failed and uncertain publication | A `agent.py`/preview; `proxy/src/desktop_present/web.rs`, desktop and gateway owners; existing web-publication/host tests |
+| Original [umask/related triage](https://github.com/craigbalding/safeyolo/issues/1716#issuecomment-7165019470), [delayed Codex decision](https://github.com/craigbalding/safeyolo/issues/1716#issuecomment-7166598490), [stop/relaunch output](https://github.com/craigbalding/safeyolo/issues/1716#issuecomment-7166710769) | Sections [3](#3-launch-choose-a-harness-and-reach-the-client)/[5](#5-agent-identity-lists-control-and-recovery)/[6](#6-review-requests-directly-and-return-to-monitoring)/[11](#11-maintain-the-instance-and-use-deliberate-advanced-tools): secure fresh state/refusal, concise stop, retained-login reuse, delayed-decision recovery; custom-port/CPU limits stay truthful, GUI build stamping is separate | Existing host-state, login, approval, resource and Coord owners; Human/Host/PTY after approval |
 | Original default provider access, Codex source choice and delayed-login recovery | Sections [3](#3-launch-choose-a-harness-and-reach-the-client)/[4](#4-host-credentials-storage-and-supported-authentication)/[6](#6-review-requests-directly-and-return-to-monitoring) explicit supported sources, current-state authorization, no generic replay, preserved personal-login deferral | `host_client_auth`, `coding_client`, subscription owners, Codex routing; existing coding-client/proxy contracts |
 | Credential init/list/add/import-client/import-codex/reference/provider/approve/unlock/lock/remove/refresh-host-task | Sections [4](#4-host-credentials-storage-and-supported-authentication)/[6](#6-review-requests-directly-and-return-to-monitoring)/[8](#8-commission-and-continue-useful-host-work)/[9](#9-inspect-and-change-access-without-losing-its-scope): each distinct storage, source, adoption, authorization and removal purpose | Credential commands, vault/external/subscription owners; Human/credentials/native operator contracts |
 | Services list/show/authorize/authorized/revoke/bind/approvals/approve/grants/revoke-grant/generate/check/assess-host | Sections [6](#6-review-requests-directly-and-return-to-monitoring)/[7](#7-open-an-app-through-the-right-access-path)/[8](#8-commission-and-continue-useful-host-work)/[9](#9-inspect-and-change-access-without-losing-its-scope): catalogue, selected access, binding and separate risk lifetimes | Service catalogue/gateway/effect owners; native operator/service contract tests |
