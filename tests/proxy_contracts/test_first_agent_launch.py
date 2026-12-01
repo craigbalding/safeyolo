@@ -122,6 +122,9 @@ def test_launch_refusal_has_no_setup_service_or_agent_effect(tmp_path, choice, h
     # This control stops before staging. No guest or provider input is used.
     initialized = subprocess.run([str(binary), "--dangerously-allow-root", "--instance-dir", str(root), "init"], capture_output=True, text=True, timeout=15)
     assert initialized.returncode == 0, initialized.stderr
+    # These controls select an existing policy before exercising auth/workspace choices.
+    policy_path = root / "policy.toml"
+    policy_path.write_text(policy_path.read_text() + "\n# Explicit operator policy for this control.\n")
     (root / "bin").mkdir()
     (root / "bin/safeyolo").symlink_to(binary.resolve())
     scripts = root / "assets/contrib"
@@ -165,6 +168,9 @@ def codex_login_launch(tmp_path, _binary_cache):
     initialized = subprocess.run([str(binary), "--dangerously-allow-root", "--instance-dir", str(root), "init"],
                                  capture_output=True, text=True, timeout=15)
     assert initialized.returncode == 0, initialized.stderr
+    # These controls select an existing policy before exercising auth/workspace choices.
+    policy_path = root / "policy.toml"
+    policy_path.write_text(policy_path.read_text() + "\n# Explicit operator policy for this control.\n")
     (root / "bin").mkdir()
     (root / "bin/safeyolo").symlink_to(binary)
     scripts = root / "assets/contrib"
@@ -637,8 +643,8 @@ def test_codex_login_refusal_and_failed_selection_create_no_authority(codex_logi
         else:
             if choice == "bad_input":
                 os.write(master, b"not-a-choice\n")
-                until(OPERATOR_CLI["decisions"]["launch"]["codex"]["invalid"].encode())
-                until(prompt("launch", "codex_choice"))
+                output = until(prompt("launch", "codex_choice"))
+                assert OPERATOR_CLI["decisions"]["launch"]["codex"]["invalid"].encode() in output
             os.write(master, b"q\n")
             until(b"Launch cancelled")
         code = wait_terminal_exit(process, master, bytearray(), timeout=5)
@@ -952,7 +958,8 @@ def test_missing_guest_retry_keeps_agent_setup_services_and_unrelated_traffic(mi
                 diagnostic = f"missing agent boot input: {share / missing_input}".encode()
         else:
             diagnostic = f"installed rootfs tree is missing: {instance.root / 'share/rootfs-tree'}".encode()
-        instance.environment.update(HOME=str(host_home), PATH=f"{instance.root / 'bin'}:/usr/bin:/bin",
+        instance.environment.update(HOME=str(host_home), CODEX_HOME=str(host_home / ".codex"),
+                                    PATH=f"{instance.root / 'bin'}:/usr/bin:/bin",
                                     TERM="xterm-256color", SAFEYOLO_NATS_TEST_INSTANCE=f"launch-{tmp_path.name}")
         arguments = ["coord", "start"]
         if binary := os.environ.get("SAFEYOLO_COORD_NATS_BINARY"):
@@ -1073,12 +1080,63 @@ def test_missing_guest_retry_keeps_agent_setup_services_and_unrelated_traffic(mi
             assert json.loads(instance.cli("coord", "status").stdout)["state"] == "stopped"
 
 
+def test_launch_waits_for_activation_without_applying_an_invalid_saved_policy(tmp_path):
+    policy = 'budget=12000\n[hosts]\n"*"={egress="allow",unknown_creds="allow"}\n' + AGENTS
+    # This refusal precedes guest startup; use source assets and real native
+    # services without acquiring an unrelated installed runtime.
+    with origin_server() as origin, native_instance(tmp_path, source=policy, source_fixture=True) as instance:
+        workspace = tmp_path / "workspace"
+        workspace.mkdir()
+        instance.environment.update(PATH=f"{instance.root / 'bin'}:/usr/bin:/bin", TERM="xterm-256color",
+                                    CODEX_HOME=str(tmp_path / "empty-host/.codex"))
+        arguments = ["coord", "start"]
+        if binary := os.environ.get("SAFEYOLO_COORD_NATS_BINARY"):
+            arguments += ["--binary", binary]
+        started = instance.cli(*arguments)
+        assert started.returncode == 0, started.stderr
+        try:
+            with terminal(instance, ["agent", "launch", str(workspace), "--name", "first",
+                                     "--harness", "codex", "--auth", "client"]) as (process, master, until):
+                until(prompt("launch", "consent_prompt"))
+                os.write(master, b"y\n")
+                until(prompt("launch", "codex_sign_in"))
+                saved = instance.policy.read_bytes()
+                command = instance.root / "agents/first/home/.safeyolo-command"
+                command_bytes = command.read_bytes()
+                # The operator changes the saved file while launch awaits input.
+                # The watcher must retain its active generation on rejection.
+                invalid = b"[hosts\n"
+                instance.policy.write_bytes(invalid)
+                os.write(master, b"\n")
+                until(prompt("policy_setup", "apply_uncertain"), timeout=10)
+                assert wait_terminal_exit(process, master, bytearray(), timeout=5) != 0
+            assert instance.policy.read_bytes() == invalid
+            assert not instance.show()["saved_matches_active"]
+            assert command.read_bytes() == command_bytes
+            assert not (command.parent / ".codex/auth.json").exists()
+            assert not (command.parent.parent / "runtime.json").exists()
+            assert not (command.parent.parent / "config-share/host-launch-context.json").exists()
+            assert instance.process.poll() is None
+            target = f"http://127.0.0.1:{origin.server_address[1]}/unrelated-agent"
+            assert request(instance.paths["alice"], target)[0] == 200
+            # Only explicit repair activates the retained, valid setup.
+            instance.apply(saved.decode())
+            assert instance.show()["saved_matches_active"]
+            assert command.read_bytes() == command_bytes
+        finally:
+            stopped = instance.cli("coord", "stop")
+            assert stopped.returncode == 0, stopped.stderr
+
+
 def test_unsupported_launch_harness_is_rejected_before_instance_mutation(tmp_path):
     artifacts, _, _ = native_inputs()
     root = tmp_path / "installed"
     initialized = subprocess.run([str(artifacts / "safeyolo"), "--dangerously-allow-root", "--instance-dir", str(root), "init"],
                                  capture_output=True, text=True, timeout=15)
     assert initialized.returncode == 0, initialized.stderr
+    # These controls select an existing policy before exercising auth/workspace choices.
+    policy_path = root / "policy.toml"
+    policy_path.write_text(policy_path.read_text() + "\n# Explicit operator policy for this control.\n")
     saved = {name: (root / name).read_bytes() for name in ("policy.toml", "config.toml")}
     result = subprocess.run([str(artifacts / "safeyolo"), "--instance-dir", str(root), "agent", "launch", "--harness", "unknown"],
                             capture_output=True, text=True, timeout=15)

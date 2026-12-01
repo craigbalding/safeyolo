@@ -772,6 +772,14 @@ async fn first_use_terminal_launch_uses_readable_names_preserves_explicit_names_
     let script = scripts.join("claude-host-setup.sh");
     fs::write(&script, "#!/bin/sh\nexit 99\n").unwrap();
     fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    // This control selects an existing operator policy. The fresh policy
+    // choices are exercised separately, without changing approved text.
+    let policy = root.join("policy.toml");
+    let selected = format!(
+        "{}\n# Explicit operator policy for workspace selection.\n",
+        fs::read_to_string(&policy).unwrap()
+    );
+    fs::write(policy, selected).unwrap();
     let saved = fs::read(root.join("policy.toml")).unwrap();
     for (name, arguments) in [
         (
@@ -845,6 +853,59 @@ async fn first_use_terminal_launch_uses_readable_names_preserves_explicit_names_
     assert!(!refused.status.success());
     assert!(String::from_utf8_lossy(&refused.stderr).contains("--name demo-review"));
     assert_eq!(fs::read(root.join("policy.toml")).unwrap(), saved);
+}
+
+#[tokio::test]
+async fn fresh_policy_choices_precede_agent_creation_and_resume_without_repeating_choices() {
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path().join("instance");
+    let project = scratch.path().join("project");
+    fs::create_dir(&project).unwrap();
+    stdout(cli(&root, &["init"]));
+    let scripts = root.join("assets/contrib");
+    fs::create_dir_all(&scripts).unwrap();
+    fs::write(scripts.join("claude-host-setup.sh"), "#!/bin/sh\nexit 99\n").unwrap();
+    let args = [
+        "agent",
+        "launch",
+        project.to_str().unwrap(),
+        "--name",
+        "preview",
+        "--harness",
+        "claude",
+        "--auth",
+        "client",
+    ];
+    let saved = fs::read(root.join("policy.toml")).unwrap();
+    let mut cancelled = operator_pty::Terminal::start(&root, &args);
+    cancelled.until(0, "Network choice").await;
+    cancelled.send("q\n");
+    cancelled.wait_success().await;
+    assert_eq!(fs::read(root.join("policy.toml")).unwrap(), saved);
+    assert!(!root.join("agents/preview").exists());
+    let mut first = operator_pty::Terminal::start(&root, &args);
+    first.until(0, "Network choice").await;
+    first.send("3\n");
+    first.until(0, "Content choice").await;
+    first.send("1\n");
+    first.until(0, "Apply these choices").await;
+    first.send("a\n");
+    first
+        .until(0, "Create agent and share workspace? [y/N]:")
+        .await;
+    first.send("n\n");
+    first.wait_success().await;
+    let selected = fs::read(root.join("policy.toml")).unwrap();
+    assert_ne!(selected, saved);
+    assert!(!root.join("agents/preview").exists());
+    let mut resumed = operator_pty::Terminal::start(&root, &args);
+    resumed
+        .until(0, "Create agent and share workspace? [y/N]:")
+        .await;
+    assert!(!resumed.output().contains("Network choice"));
+    resumed.send("n\n");
+    resumed.wait_success().await;
+    assert_eq!(fs::read(root.join("policy.toml")).unwrap(), selected);
 }
 
 #[test]

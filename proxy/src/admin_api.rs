@@ -2361,11 +2361,36 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
             };
             let state = state.clone();
             let source = zeroize::Zeroizing::new(source.to_owned());
+            let expected_source = match data.0.get("expected_source") {
+                None => None,
+                Some(Value::String(source)) => Some(zeroize::Zeroizing::new(source.clone())),
+                Some(_) => {
+                    return Ok(response(
+                        StatusCode::BAD_REQUEST,
+                        json!({"error":"expected_source must be a string"}),
+                    ));
+                }
+            };
+            let expected_feed = match data.0.get("expected_feed") {
+                None | Some(Value::Null) => None,
+                Some(value) => match (
+                    value["name"].as_str(),
+                    value["configuration_digest"].as_str(),
+                ) {
+                    (Some(name), Some(digest)) => Some((name.to_owned(), digest.to_owned())),
+                    _ => {
+                        return Ok(response(
+                            StatusCode::BAD_REQUEST,
+                            json!({"error":"expected_feed requires name and configuration_digest strings"}),
+                        ));
+                    }
+                },
+            };
             let writer = audit.writer.clone();
             let client_ip = zeroize::Zeroizing::new(audit.client_ip.to_owned());
             let target = zeroize::Zeroizing::new(audit.target.to_owned());
             return audit.mutation_owner.spawn_blocking(move || {
-                let mut outcome = match crate::apply_native_policy(&state, &source) {
+                let mut outcome = match crate::apply_native_policy(&state, &source, expected_source.as_ref().map(|value| value.as_str()), expected_feed.as_ref().map(|(name,digest)| (name.as_str(),digest.as_str()))) {
                     Ok(result) => {
                         let mut outcome = response(StatusCode::OK, result);
                         outcome.audit = Some(Audit::PolicyActivated);

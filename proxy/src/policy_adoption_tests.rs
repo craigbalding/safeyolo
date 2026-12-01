@@ -111,7 +111,7 @@ async fn catalogue_discovery_uses_actual_bytes_and_activates_coherent_gateway_de
         "{original}\n[host_catalogues]\n'{}'={encoded}\n[host_bindings]\nlocal={local}\nother={remote}\n",
         package.name
     );
-    apply_native_policy(&proxy.runtime, &adopted).unwrap();
+    apply_native_policy(&proxy.runtime, &adopted, None, None).unwrap();
     let registry = || {
         proxy
             .runtime
