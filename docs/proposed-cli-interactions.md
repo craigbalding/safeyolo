@@ -2121,16 +2121,19 @@ capabilities:
 ```
 
 Validate before copying it into this installed instance's existing operator
-service directory. `check` is offline; `show` below reads the running proxy's
-accepted catalogue, not merely the new file:
+service directory. This example uses the default `~/.safeyolo/services`
+directory. If the selected instance sets `gateway_services_dir`, copy to that
+directory instead; resolve a relative path against the directory containing
+that instance's `config.toml`. `check` is offline; `show` below reads the running
+proxy's accepted catalogue, not merely the new file:
 
 ```text
 $ safeyolo services check ./demo.yaml
 Service definition valid: demo. No adoption or access changed.
-$ cp ./demo.yaml ~/.safeyolo/data/services/demo.yaml
+$ cp ./demo.yaml ~/.safeyolo/services/demo.yaml
 $ safeyolo services show demo
 demo - Demo app hosted by agent demo
-  Source: ~/.safeyolo/data/services/demo.yaml (active catalogue)
+  Source: ~/.safeyolo/services/demo.yaml (active catalogue)
   Destination: demo.safeyolo.internal
   Provider: agent demo
   Capability: browse - GET /api/items
@@ -2143,8 +2146,9 @@ The catalogue watcher adopts a valid change with policy. If it has not done so,
 For a malformed edit, the existing last accepted catalogue remains active;
 `services check ./demo.yaml` instead prints `Service definition invalid: demo;
 capability browse has an invalid route.` for this invalid-route scenario and
-exits 1. Correct that route in the host editor, run the same check, recopy and
-inspect `show` again. A failed catalogue read says `Service catalogue unavailable:
+exits 1. Correct that route in the host editor, run the same check, recopy
+`demo.yaml` to the same watched service directory, and inspect `show` again.
+A failed catalogue read says `Service catalogue unavailable:
 proxy unavailable.`; restore the selected proxy and read again. None of these
 states authorizes `review`, starts `demo`, or falls back to public DNS.
 
