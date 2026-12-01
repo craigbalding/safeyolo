@@ -256,7 +256,7 @@ nodes:
         - path: proxy/src/host_platform.rs
           sha256: 44d8abe095684485c5941b8aae32a67cfe80563cebe0b90e9b25466b0a82b2e7
         - path: proxy/src/host_boot.rs
-          sha256: a9f9ce1e8423c540b9178639e220563619a70a47f8cc27051d77f63670a0f1db
+          sha256: 637893473e8be410432fc2fc4bca392e98b5e2305646a59eb9ba5dc26069b027
         - path: guest/build-rootfs.sh
           sha256: ebb58e7846c94e308e5d1c8ba64380c5a5e52e6e5218d4609000698a8afb1612
         - path: proxy/src/jobs.rs
@@ -272,9 +272,9 @@ nodes:
         - path: proxy/Cargo.lock
           sha256: 849f5402c4d5643794deb6bd65a9e34933bbef0326600fd1b8f98dc349b63552
         - path: proxy/src/lib.rs
-          sha256: 89c8d8910d69f44de7fbca1d1f80f75c1f130e4a58d4a4a733e301e8ede7473a
+          sha256: 77eebc2330c96158345e691e7e35bf35ad85e24e5d494eac4bb5f5c9ded61268
         - path: proxy/src/bin/safeyolo.rs
-          sha256: 43dc61cd850139188c1d7981f2d8f0a0c196bd1423cb07ef82ec5a891b4f3ea6
+          sha256: 76215dae612068b78ee3dd4b473fb6468e371301741fe6438eaefa29b3838dde
         - path: scripts/run_claude_blackbox.py
           sha256: b876d251146193e999b4a8d163ccfedab2e5cb295220e92f169c64674fc530d6
         - path: tests/blackbox/claude_smoke.py
@@ -371,9 +371,9 @@ nodes:
         - path: proxy/Cargo.lock
           sha256: 849f5402c4d5643794deb6bd65a9e34933bbef0326600fd1b8f98dc349b63552
         - path: proxy/src/lib.rs
-          sha256: 89c8d8910d69f44de7fbca1d1f80f75c1f130e4a58d4a4a733e301e8ede7473a
+          sha256: 77eebc2330c96158345e691e7e35bf35ad85e24e5d494eac4bb5f5c9ded61268
         - path: proxy/src/bin/safeyolo.rs
-          sha256: 43dc61cd850139188c1d7981f2d8f0a0c196bd1423cb07ef82ec5a891b4f3ea6
+          sha256: 76215dae612068b78ee3dd4b473fb6468e371301741fe6438eaefa29b3838dde
         - path: proxy/src/jobs/vz-guest-init.sh
           sha256: 7fc4a7442ccf50eea20dad24b7bb5659f69875f7853f11da2bb96665fc25dc4b
         - path: proxy/src/jobs/vz-exec.sh
@@ -693,9 +693,9 @@ nodes:
         - path: proxy/tests/native_operator_cli/watch.rs
           sha256: 56db6b24dacb9c166b444ffc023fa38637a0d22664f99d5167eb15b6306eeab3
         - path: proxy/tests/support/operator_pty.rs
-          sha256: 91b44420810fa41e437a30ecc44b17572b27aacaf1f3456650ed509b01f5ef51
+          sha256: 57a2eacd8f5c9447348dd1fdc3d3f2aaf256c74b7b6537a27ffbde1255552898
         - path: proxy/tests/native_operator_cli.rs
-          sha256: 4803f3081edb2181b42067622356023bb20c529b9aaddb69c67b0d757628f428
+          sha256: 164ccf1f17040856be64a73b047ea797b1edf6dfd19bd1648dbc36db5bfb1300
         - path: proxy/tests/native_coord/federation.rs
           sha256: 7bfc83e871c120479782f1e0d027a6346de321b819e823d7f985a4d4509edcb7
         - path: proxy/src/agent_api/coord.rs

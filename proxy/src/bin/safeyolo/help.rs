@@ -58,7 +58,8 @@ Instance selection (optional, before the command)
   --instance-dir PATH       Select an instance directory
   --config FILE             Select its TOML configuration instead
 Explicit selection overrides SAFEYOLO_NATIVE_CONFIG_PATH, SAFEYOLO_CONFIG_DIR,
-SAFEYOLO_HOME, then ~/.safeyolo. Status and help never start services.
+SAFEYOLO_HOME, then the instance containing this installed executable, then
+~/.safeyolo. Status and help never start services.
 SafeYolo does not create an instance or start the proxy as root. Use your
 ordinary host account. To override, put --dangerously-allow-root before the
 command, or set SAFEYOLO_DANGEROUSLY_ALLOW_ROOT=1 for that invocation.

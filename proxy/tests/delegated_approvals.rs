@@ -63,7 +63,7 @@ fn bound_runs(fixture: &Fixture, generation: &str, agents: &[(&str, &str)]) -> s
             "import time; time.sleep(300)",
             "boot",
             &format!("safeyolo-{generation}"),
-            "--instance-dir",
+            "--root",
         ])
         .arg(fixture.root.path().join("run"));
     let backend = command.spawn().unwrap();

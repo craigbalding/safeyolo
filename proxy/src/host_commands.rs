@@ -76,7 +76,26 @@ pub(crate) fn print(value: &Value) -> Result<(), Error> {
     if json_requested() {
         return json(value);
     }
-    if let Some(probe) = value.get("guest_probe") {
+    if value["renamed"] == true {
+        println!(
+            "Renamed agent {} to {}. Its identity, persistent home and policy grants are retained.",
+            text(&value["previous_name"]),
+            text(&value["name"])
+        );
+        if value["already_completed"] == true {
+            println!(
+                "The saved rename was already complete. Inspect current state: {} agent status {}",
+                host_lifecycle::current_instance_command()?,
+                host_lifecycle::shell_quote(value["name"].as_str().unwrap_or_default())
+            );
+        } else {
+            println!(
+                "The agent is stopped. Resume: {} agent launch --name {}",
+                host_lifecycle::current_instance_command()?,
+                host_lifecycle::shell_quote(value["name"].as_str().unwrap_or_default())
+            );
+        }
+    } else if let Some(probe) = value.get("guest_probe") {
         field("Instance", &json!(host_platform::config_dir()));
         println!(
             "Guest probe completed for agent {}.",
@@ -209,6 +228,17 @@ pub(crate) fn print(value: &Value) -> Result<(), Error> {
             text(&value["terminal_state"])
         );
         field("Guest control", &value["control_state"]);
+        if value.get("diagnostic_commands").is_some() {
+            field("Proxy", &value["proxy_state"]);
+            field("Shell access", &value["shell"]["state"]);
+            field("Shell transport", &value["shell"]["transport"]);
+            field("Shell evidence", &value["shell"]["evidence"]);
+            field("Shell failure", &value["shell"]["error"]);
+            field("Shell recovery", &value["shell"]["next_action"]);
+            if let Some(error) = value["private_control"]["error"].as_str() {
+                field("Private control failure", &json!(error));
+            }
+        }
         if let Some(capture) = value.get("vmcore")
             && (capture["selected"]["enabled"] == true
                 || matches!(
@@ -751,7 +781,7 @@ pub(crate) async fn diagnostics(agent: &host_agents::Agent) -> Result<Value, Err
     }
     #[cfg(target_os = "linux")]
     {
-        observed["shell"] = json!({"state":if observed["exec"]==true {"ready"} else {"unavailable"},"transport":"runsc exec in the recorded namespaces"});
+        observed["shell"] = json!({"state":if observed["exec"]==true {"ready"} else {"unavailable"},"transport":"runsc exec in the recorded namespaces","evidence":"Derived from this status operation's exec observation; no separate shell probe was run."});
     }
     Ok(observed)
 }
@@ -1046,6 +1076,9 @@ async fn run_inner(args: &[String]) -> Result<i32, Error> {
             print(
                 &json!({"configuration":agent,"scope":"next sandbox start; current run is unchanged"}),
             )?;
+        }
+        [kind, operation, name, new_name] if kind == "agent" && operation == "rename" => {
+            print(&host_lifecycle::rename(name, new_name).await?)?;
         }
         [kind, operation, action, name, operand] if kind == "agent" && operation == "mounts" => {
             let selected = agent(name)?;

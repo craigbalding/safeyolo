@@ -1432,6 +1432,26 @@ fn show_explanation(view: &Value) -> Result<(), Error> {
             "  Credential fingerprints: {} (use --json for fingerprints)",
             credentials.len()
         );
+        if let Some(observations) = facts["credential_observations"].as_array() {
+            println!(
+                "  Credential detection: {}",
+                observations
+                    .iter()
+                    .map(|observation| format!(
+                        "{} in {} (rule {})",
+                        safe(text(&observation["credential_type"])),
+                        safe(text(&observation["header"])),
+                        safe(text(&observation["rule"]))
+                    ))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            );
+        }
+        for key in ["credential_classification_limit", "refusal_effect"] {
+            if let Some(value) = facts[key].as_str() {
+                println!("  {}", safe(value));
+            }
+        }
     }
     println!(
         "Why was this stopped?\n  {}\nCurrent policy:\n  {}",
@@ -1476,6 +1496,35 @@ fn show_explanation(view: &Value) -> Result<(), Error> {
         safe(text(&view["evidence"]["details_command"]))
     );
     Ok(())
+}
+
+fn show_credential_detection(action: &Value) {
+    let observations = action["credential_observations"]
+        .as_array()
+        .map(|observations| {
+            observations
+                .iter()
+                .map(|observation| {
+                    format!(
+                        "{} in {} (rule {})",
+                        safe(text(&observation["credential_type"])),
+                        safe(text(&observation["header"])),
+                        safe(text(&observation["rule"]))
+                    )
+                })
+                .collect::<std::collections::BTreeSet<_>>()
+                .into_iter()
+                .collect::<Vec<_>>()
+                .join(", ")
+        })
+        .filter(|observations| !observations.is_empty())
+        .unwrap_or_else(|| "unknown (not recorded)".into());
+    println!(
+        "Detected credential: {observations}. Pattern classification does not verify the account, credential origin or connector intent."
+    );
+    println!(
+        "Refusal keeps this request blocked; the client may lose this operation or need a retry. Later approval does not replay an ended request. Use ask/context for the agent's explanation (untrusted)."
+    );
 }
 
 pub(crate) fn show_approval(view: &Value) -> Result<(), Error> {
@@ -1613,6 +1662,7 @@ pub(crate) fn show_approval(view: &Value) -> Result<(), Error> {
         }
     }
     if view["action"]["kind"] == "credential_allow" {
+        show_credential_detection(&view["action"]);
         println!(
             "Credential fingerprints: {}",
             serde_json::to_string(&view["action"]["credentials"])?
@@ -2814,7 +2864,7 @@ async fn inspect(root: &Path, options: &Options) -> Result<(), Error> {
         print!("inspect> ");
         std::io::stdout().flush()?;
         let mut input = String::new();
-        if std::io::stdin().read_line(&mut input)? == 0 {
+        if crate::terminal_input::read_line(&mut input)? == 0 {
             break;
         }
         let (command, rest) = input

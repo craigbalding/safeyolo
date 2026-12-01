@@ -1360,17 +1360,63 @@ async fn pending_credential_approval_binds_the_whole_request_and_preserves_share
     assert_eq!(view["status"], "pending");
     let explanation = explained_unchanged(&fixture, id, None).await;
     answered_context_unchanged(&fixture, id).await;
-    assert!(
-        explanation["selected_option"]["effect"]
-            .as_str()
+    assert!(explanation["selected_option"].is_null());
+    for (id, effect) in [("persistent", "all agents"), ("run", "run")] {
+        let option = explanation["options"]
+            .as_array()
             .unwrap()
-            .contains("all agents")
+            .iter()
+            .find(|row| row["id"] == id)
+            .unwrap();
+        assert!(
+            option["effect"].as_str().unwrap().contains(effect),
+            "{explanation}"
+        );
+    }
+    assert_eq!(
+        explanation["observed"]["credential_observations"],
+        view["action"]["credential_observations"]
     );
     assert!(
-        explanation["selected_option"]["effect"]
+        explanation["observed"]["credential_observations"]
+            .as_array()
+            .is_some_and(|rules| !rules.is_empty())
+    );
+    assert!(
+        explanation["evidence"]["details_command"]
             .as_str()
             .unwrap()
-            .contains("persistent")
+            .contains(fixture.root.path().to_str().unwrap())
+    );
+    let mut terminal =
+        operator_pty::Terminal::start(fixture.root.path(), &["watch", "--no-follow", "--no-color"]);
+    let human = terminal.until(0, "Request #1 [choice").await;
+    assert!(
+        human.contains("Detected credential:")
+            && human.to_ascii_lowercase().contains("authorization"),
+        "{human}"
+    );
+    assert!(
+        human.contains("persistent") && human.contains("Refusal keeps this request blocked"),
+        "{human}"
+    );
+    assert!(!human.contains(token));
+    let after = terminal.mark();
+    terminal.send("details\n");
+    let details = terminal
+        .until(after, "Evidence: safeyolo --instance-dir")
+        .await;
+    assert!(
+        // This fixture has no running backend. Canonical run status must stay
+        // visible rather than advertising unavailable run authority.
+        details.contains("run (superseded)") && details.contains("persistent (available)"),
+        "{details}"
+    );
+    terminal.send("l\n");
+    terminal.finish().await;
+    assert_eq!(
+        success(fixture.root.path(), &["approvals", "show", id, "--json"]).await["status"],
+        "pending"
     );
     assert!(!explanation.to_string().contains(token));
     assert_eq!(
@@ -3249,8 +3295,10 @@ async fn interactive_explain_keeps_the_selected_request_open_for_the_same_decisi
         terminal.send(answer);
         terminal.until(after, prompt).await;
     }
+    let after_input = terminal.mark();
     terminal.send("approve persistent\n");
-    let output = terminal.until(0, "Status: approved").await;
+    let receipt = format!("Request {}: approved", view["request_id"].as_str().unwrap());
+    let output = terminal.until(after_input, &receipt).await;
     assert!(output.contains("Why was this stopped?"), "{output}");
     assert!(output.contains("Agent-provided context"), "{output}");
     assert!(output.contains("UNTRUSTED"), "{output}");
@@ -3258,7 +3306,8 @@ async fn interactive_explain_keeps_the_selected_request_open_for_the_same_decisi
         output.contains("What approval would NOT grant:"),
         "{output}"
     );
-    assert!(output.contains("Status: approved"), "{output}");
+    assert!(output.contains("Selected option: persistent"), "{output}");
+    terminal.wait_success().await;
     let after = success(
         fixture.root.path(),
         &["approvals", "show", &blocked.id(), "--json"],

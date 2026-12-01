@@ -4,6 +4,15 @@
   "global_json": "Emit structured JSON without interactive prompts.",
   "commands": [
     {
+      "path": "agent rename",
+      "purpose": "Rename a stopped ordinary agent, preserving its identity, home and policy grants. Stop the agent first. Saved Lab names are retained; approved Factory name bindings must be changed by their owner.",
+      "args": "NAME NEW_NAME",
+      "options": [],
+      "aliases": [],
+      "route": "host",
+      "example": "agent rename demo-0123456789ab demo"
+    },
+    {
       "path": "agent list",
       "purpose": "List saved agents and their observed state.",
       "args": "",

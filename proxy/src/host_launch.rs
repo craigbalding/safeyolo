@@ -2,7 +2,7 @@
 
 use std::{
     io::{IsTerminal, Write},
-    os::unix::{ffi::OsStrExt, fs::PermissionsExt},
+    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -23,7 +23,7 @@ login/approvals. The first import asks for credential storage. Passphrase storag
 requires explicit unlock; installation asks no storage question. If the agent has no login, launch also copies the selected host file.
 In tmux, press Ctrl-b then d to return here for approvals.
 Numbered requests use the existing inspect/approve/reject operations. Network approval is
-agent-specific and reusable; credential approval changes persistent instance-shared policy.
+agent-specific and reusable; credential approval offers current-run or instance-wide lifetimes.
 Repeat launch keeps the same agent, home and workspace. Quit preserves the current sandbox state.
 Use agent stop NAME when you want to stop that agent.";
 
@@ -99,21 +99,14 @@ fn default_name(workspace: &Path) -> String {
                 '-'
             }
         })
-        .take(32)
+        .take(63)
         .collect();
-    let digest = ring::digest::digest(&ring::digest::SHA256, workspace.as_os_str().as_bytes());
-    let suffix: String = digest.as_ref()[..6]
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
-    format!(
-        "{}-{suffix}",
-        if stem.trim_matches('-').is_empty() {
-            "workspace"
-        } else {
-            stem.trim_matches('-')
-        }
-    )
+    let stem = stem.trim_matches('-');
+    if stem.is_empty() {
+        "workspace".into()
+    } else {
+        stem.into()
+    }
 }
 
 fn matches(agent: &host_agents::Agent, workspace: &Path, script: Option<&Path>) -> bool {
@@ -192,7 +185,7 @@ pub(crate) fn input(prompt: &str) -> Result<Option<String>, Error> {
     print!("{prompt}");
     std::io::stdout().flush()?;
     let mut answer = String::new();
-    Ok((std::io::stdin().read_line(&mut answer)? != 0).then(|| answer.trim().to_owned()))
+    Ok((crate::terminal_input::read_line(&mut answer)? != 0).then(|| answer.trim().to_owned()))
 }
 
 fn consent(prompt: &str) -> Result<bool, Error> {
@@ -537,6 +530,9 @@ pub(crate) async fn run(args: &[String]) -> Result<i32, Error> {
             return Ok(0);
         }
         if authentication.is_none() {
+            println!(
+                "Client-held: sign in with the native client inside the sandbox; no host client installation is needed. Host-vault: select an existing vault entry or a supported file-backed subscription login acquired through your trusted workflow. SafeYolo does not acquire a new host login or read a keychain. If you have no host login file, choose client-held sign-in."
+            );
             println!(
                 "Choose credential custody for {client}. Client-held authentication is readable by the guest. Host-vault authentication keeps the selected {harness} subscription login in the host encrypted store and sends only scoped service tokens to the guest. The first import selects storage; passphrase storage requires explicit unlock. Host renewal can rotate refresh tokens and make another client using the original login require sign-in again. Import grants no service, network, credential or risky-route approval."
             );
@@ -895,11 +891,11 @@ esac
     }
 
     #[test]
-    fn name_is_stable_and_distinguishes_equal_basenames() {
+    fn first_use_default_names_use_readable_basenames_and_leave_collision_selection_explicit() {
         let a = default_name(Path::new("/a/a project"));
-        assert_eq!(a, default_name(Path::new("/a/a project")));
+        assert_eq!(a, "a-project");
         assert!(host_platform::valid_agent_name(&a));
-        assert_ne!(a, default_name(Path::new("/b/a project")));
+        assert_eq!(a, default_name(Path::new("/b/a project")));
         assert!(host_platform::valid_agent_name(&default_name(Path::new(
             "/"
         ))));

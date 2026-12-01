@@ -79,6 +79,7 @@ pub mod mattermost;
 pub mod observations;
 pub mod operator_output;
 mod packet_capture;
+pub mod terminal_input;
 pub mod tls_commands;
 
 /// Run the bounded PID-1/shared-home diagnostic without guest SSH.

@@ -113,7 +113,7 @@ fn explain(agent: &host_agents::Agent, client: &str) {
         )
     );
     println!(
-        "Client-held authentication stays in the guest and can be read by the guest. Host-vault authentication keeps the selected provider login in the host's encrypted store; the guest receives only this agent's scoped service token. Storage selection happens on first import. Passphrase storage requires explicit unlock after proxy restart or lock. Host login/import leaves the original file unchanged; rotating refresh tokens can make another client using that original login require sign-in again. Import grants no service, network, credential or risky-route approval."
+        "Client-held authentication stays in the guest and can be read by the guest. Sign in inside the sandbox; no host client installation is needed. Host-vault authentication requires an existing vault entry or a supported file-backed subscription login from your trusted workflow. SafeYolo does not acquire a new host login or read a keychain. The selected provider login stays in the host encrypted store; the guest receives only this agent's scoped service token. Storage selection happens on first import. Passphrase storage requires explicit unlock after proxy restart or lock. Import leaves the original file unchanged; rotating refresh tokens can make another client using that file require sign-in again. Import grants no service, network, credential or risky-route approval."
     );
 }
 
@@ -350,7 +350,7 @@ pub(crate) async fn guide(agent: &host_agents::Agent, mode: &str) -> Result<(), 
         return Ok(());
     }
     println!(
-        "Select an existing vault credential account by name. To import a file-backed host login, enter a new credential name, then select the host file. For a missing login, run the native client's supported login on the host (Codex: codex login; Claude: claude auth login), then return here. The importer does not read a keychain."
+        "Select an existing vault credential account by name. To import a supported file-backed subscription login, enter a new credential name, then select the host file. If you have no host login file, cancel and choose client-held authentication to sign in inside the sandbox. Installing a coding client on the host is optional; the importer does not acquire authentication or read a keychain."
     );
     let credential =
         crate::host_launch::input("Vault credential name (Enter: save configuration only): ")?

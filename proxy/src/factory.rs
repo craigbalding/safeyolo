@@ -992,7 +992,7 @@ fn confirm(prompt: &str) -> Result<(), Error> {
     eprint!("{prompt}");
     std::io::stderr().flush()?;
     let mut input = String::new();
-    std::io::stdin().read_line(&mut input)?;
+    crate::terminal_input::read_line(&mut input)?;
     if !["y", "yes"].contains(&input.trim().to_ascii_lowercase().as_str()) {
         return Err("Factory operation cancelled".into());
     }

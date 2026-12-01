@@ -924,7 +924,15 @@ impl IssuedAccess {
                 "run",
                 "network_action",
             ],
-            "credential_allow" => &["kind", "agent", "agent_id", "host", "credentials", "run"],
+            "credential_allow" => &[
+                "kind",
+                "agent",
+                "agent_id",
+                "host",
+                "credentials",
+                "run",
+                "credential_observations",
+            ],
             "service_authorize" => &[
                 "kind",
                 "agent",

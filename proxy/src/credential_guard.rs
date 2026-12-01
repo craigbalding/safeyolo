@@ -863,7 +863,7 @@ impl CredentialGuard {
                 if decision.effect == PdpEffect::Deny {
                     details["expected_hosts"] = json!(expected_hosts);
                 }
-                let approval=matches!(decision.effect,PdpEffect::Deny|PdpEffect::RequireApproval).then(||ApprovalIntent {required:true,approval_type:"credential",key:fingerprint.clone(),target:host.clone(),scope_hint:json!({"rule":detection.finding.rule,"expected_hosts":expected_hosts})});
+                let approval=matches!(decision.effect,PdpEffect::Deny|PdpEffect::RequireApproval).then(||ApprovalIntent {required:true,approval_type:"credential",key:fingerprint.clone(),target:host.clone(),scope_hint:json!({"rule":detection.finding.rule,"credential_type":detection.finding.credential_type,"header":detection.finding.header,"expected_hosts":expected_hosts})});
                 let mode = if options.block {
                     output.kind = OutcomeKind::Blocked;
                     output.metadata["blocked_by"] = json!("credential-guard");

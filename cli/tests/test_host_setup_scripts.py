@@ -131,6 +131,29 @@ def _run_setup(
     return result
 
 
+@pytest.mark.parametrize("script", ["claude-host-setup.sh", "codex-host-setup.sh"])
+@pytest.mark.parametrize("mask", ["0002", "0022", "0077"])
+def test_first_use_shipped_setup_creates_private_managed_directories(tmp_path, script, mask):
+    operator_home, agent_home = tmp_path / "operator", tmp_path / "agent"
+    operator_home.mkdir(mode=0o700)
+    agent_home.mkdir(mode=0o700)
+    env = _setup_env(operator_home, agent_home, tmp_path)
+    env["SAFEYOLO_CLAUDE_COPY_HOST_STATE"] = "0"
+    result = subprocess.run(
+        ["bash", "-c", 'umask "$1"; shift; exec "$@"', "setup-test", mask,
+         str(REPO_ROOT / "contrib" / script)],
+        env=env, capture_output=True, text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    managed = [".safeyolo", ".local", ".local/bin"]
+    managed += [".claude"] if script.startswith("claude") else [".codex", ".agents", ".agents/skills"]
+    for relative in managed:
+        path = agent_home / relative
+        assert path.stat().st_mode & 0o777 == 0o700, (relative, oct(path.stat().st_mode))
+    assert not (agent_home / ".claude/.credentials.json").exists()
+    assert not (agent_home / ".codex/auth.json").exists()
+
+
 def _host_command(command: Path) -> Path:
     """Run a fixture launcher on this host without replacing its staged guest helper."""
     source = command.read_text()

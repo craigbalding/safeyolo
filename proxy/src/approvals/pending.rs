@@ -909,8 +909,20 @@ pub(crate) async fn bind_credentials(
     {
         return Err(invalid("credential fingerprint unavailable"));
     }
+    let mut credential_observations = Vec::new();
+    for event in &requested {
+        if let Some(approval) = &event.approval {
+            let hint = approval
+                .scope_hint
+                .json()
+                .map_err(|error| invalid(error.to_string()))?;
+            credential_observations.push(json!({"fingerprint":approval.key,"rule":hint["rule"],"credential_type":hint["credential_type"],"header":hint["header"]}));
+        }
+    }
+    credential_observations.sort_by_key(Value::to_string);
+    credential_observations.dedup();
     let action = json!({"kind":"credential_allow","agent":agent,"agent_id":agent_id,
-        "run":run,"host":request.host,"credentials":credentials});
+        "run":run,"host":request.host,"credentials":credentials,"credential_observations":credential_observations});
     let effect = format!(
         "Allow these credential fingerprints to {} for all agents in this instance, including future agents. This changes shared persistent policy until explicitly removed. Existing network rules still apply.",
         crate::network_guard::sanitize(request.host)

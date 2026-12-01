@@ -16,7 +16,9 @@ use serde_json::{Value, json};
 
 use crate::{Error, host_agents::Agent};
 
+mod rename;
 pub(crate) mod scheduled;
+pub(crate) use rename::rename;
 
 fn tmux_command() -> tokio::process::Command {
     tokio::process::Command::new(crate::host_platform::config_dir().join("bin/tmux"))
@@ -48,6 +50,7 @@ impl SetupLock {
         let file = Self::open_in(directory)?;
         loop {
             if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+                rename::check_pending(directory)?;
                 return Ok(Self { _file: file });
             }
             let error = std::io::Error::last_os_error();
@@ -64,6 +67,7 @@ impl SetupLock {
     ) -> Result<Self, Error> {
         let file = Self::open_in(directory)?;
         lock_until(&file, deadline)?;
+        rename::check_pending(directory)?;
         Ok(Self { _file: file })
     }
 
@@ -90,10 +94,22 @@ impl SetupLock {
         if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
             return Err(std::io::Error::last_os_error().into());
         }
+        rename::check_pending(directory)?;
         Ok(Self { _file: file })
     }
 
     fn open_in(directory: &std::path::Path) -> Result<File, Error> {
+        rename::check_pending(directory)?;
+        Self::open_directory(directory)
+    }
+
+    fn acquire_for_rename(directory: &std::path::Path) -> Result<Self, Error> {
+        let file = Self::open_directory(directory)?;
+        lock_until(&file, None)?;
+        Ok(Self { _file: file })
+    }
+
+    fn open_directory(directory: &std::path::Path) -> Result<File, Error> {
         // Agent home is writable by the guest UID. Keeping this host lock
         // there lets the guest unlink it and make concurrent host callers
         // lock different inodes while the first sandbox is still starting.
@@ -696,7 +712,9 @@ async fn attach_pane(record: &Value) -> Result<i32, Error> {
     let name = record["name"]
         .as_str()
         .ok_or("recorded agent name is absent")?;
-    name_terminal(socket, pane, name, true).await?;
+    if let Err(error) = name_terminal(socket, pane, name, true).await {
+        eprintln!("Agent {name}: terminal title was not updated: {error}. Continuing attachment.");
+    }
     let current = std::env::var("TMUX").unwrap_or_default();
     let own_socket = current
         .rsplit_once(',')
@@ -704,8 +722,11 @@ async fn attach_pane(record: &Value) -> Result<i32, Error> {
         .map(|(socket, _)| socket);
     if let Some(invoking_socket) = own_socket.filter(|current| *current != socket)
         && let Ok(invoking_pane) = std::env::var("TMUX_PANE")
+        && let Err(error) = name_terminal(invoking_socket, &invoking_pane, name, false).await
     {
-        name_terminal(invoking_socket, &invoking_pane, name, false).await?;
+        eprintln!(
+            "Agent {name}: invoking window title was not updated: {error}. Continuing attachment."
+        );
     }
     let mut command = tmux_command();
     command.args(["-S", socket]);
@@ -2936,6 +2957,27 @@ async fn stop_launcher(agent: &Agent) -> Result<(), Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn first_use_attachment_survives_title_failure_but_refuses_wrong_or_dead_launches() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        std::fs::create_dir(root.join("bin")).unwrap();
+        let tmux = root.join("bin/tmux");
+        std::fs::write(&tmux, format!("#!/bin/sh\ncase \"$3\" in\nshow-options) printf launch;;\ndisplay-message) case \"$*\" in *'#{{pane_dead}}'*) if [ -e {root}/dead ]; then printf 1; else printf 0; fi;; *) echo 'invoking window unavailable' >&2; exit 1;; esac;;\nattach-session|switch-client) echo attached >> {root}/attached;;\n*) exit 7;;\nesac\n", root=shell_quote(&root.to_string_lossy()))).unwrap();
+        std::fs::set_permissions(&tmux, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::host_platform::in_instance(root.to_owned(), async {
+            let mut record = json!({"tmux_socket":"owned-socket","pane_id":"%1","launch_id":"launch","name":"demo"});
+            assert_eq!(attach_pane(&record).await.unwrap(), 0);
+            assert_eq!(std::fs::read_to_string(root.join("attached")).unwrap(), "attached\n");
+            record["launch_id"] = json!("another-launch");
+            assert!(attach_pane(&record).await.unwrap_err().to_string().contains("another launch"));
+            record["launch_id"] = json!("launch");
+            std::fs::write(root.join("dead"), "").unwrap();
+            assert!(attach_pane(&record).await.unwrap_err().to_string().contains("terminal has exited"));
+            assert_eq!(std::fs::read_to_string(root.join("attached")).unwrap(), "attached\n");
+        }).await;
+    }
 
     #[tokio::test]
     #[ignore = "requires the installed tmux executable; run explicitly for terminal identity changes"]

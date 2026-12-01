@@ -12,6 +12,7 @@
 # See contrib/HOST_SCRIPT_GUIDE.md for the contract.
 
 set -euo pipefail
+umask 077
 
 : "${SAFEYOLO_AGENT_NAME:?run via agent create/configure --host-script (see HOST_SCRIPT_GUIDE.md)}"
 : "${SAFEYOLO_AGENT_HOME:?run via agent create/configure --host-script (see HOST_SCRIPT_GUIDE.md)}"

@@ -1,6 +1,8 @@
 //! Ordinary operator discovery and output through the real native executable.
 
 use serde_json::Value;
+#[path = "support/operator_pty.rs"]
+mod operator_pty;
 use std::{
     ffi::OsString,
     fs,
@@ -31,6 +33,294 @@ fn stdout(output: Output) -> String {
         String::from_utf8_lossy(&output.stderr)
     );
     String::from_utf8(output.stdout).unwrap()
+}
+
+#[test]
+fn first_use_diagnostics_show_shell_evidence_and_preserve_uncertain_state() {
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path().join("selected instance");
+    stdout(cli(&root, &["init"]));
+    stdout(cli(
+        &root,
+        &[
+            "agent",
+            "create",
+            "demo",
+            "--workspace",
+            scratch.path().to_str().unwrap(),
+        ],
+    ));
+    let ordinary = stdout(cli(&root, &["agent", "status", "demo"]));
+    assert!(!ordinary.contains("Shell evidence:"), "{ordinary}");
+    let human = stdout(cli(&root, &["agent", "diagnostics", "demo"]));
+    assert!(
+        human.contains("runtime stopped") && human.contains("Shell access: unavailable"),
+        "{human}"
+    );
+    let observed: Value = serde_json::from_str(&stdout(cli(
+        &root,
+        &["agent", "diagnostics", "demo", "--json"],
+    )))
+    .unwrap();
+    assert_eq!(observed["runtime_state"], "stopped");
+    assert_eq!(observed["shell"]["state"], "unavailable");
+    #[cfg(target_os = "linux")]
+    {
+        let evidence = observed["shell"]["evidence"].as_str().unwrap();
+        assert!(evidence.contains("Derived") && evidence.contains("no separate shell probe"));
+        assert!(human.contains(evidence), "{human}");
+    }
+    let record = root.join("agents/demo/runtime.json");
+    fs::write(&record, "corrupt").unwrap();
+    let uncertain = stdout(cli(&root, &["agent", "diagnostics", "demo"]));
+    assert!(uncertain.contains("runtime unknown"), "{uncertain}");
+    assert_eq!(fs::read_to_string(record).unwrap(), "corrupt");
+    assert!(!root.join("data/proxy-process.json").exists());
+}
+
+#[test]
+fn first_use_secure_home_creation_preserves_unsafe_existing_paths() {
+    let scratch = tempfile::tempdir().unwrap();
+    let project = scratch.path().join("project");
+    fs::create_dir(&project).unwrap();
+    let script = scratch.path().join("setup.sh");
+    fs::write(
+        &script,
+        "#!/bin/sh\nset -eu\nprintf setup > \"$SAFEYOLO_AGENT_HOME/kept\"\n",
+    )
+    .unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    for mask in ["0002", "0022", "0077"] {
+        let root = scratch.path().join(mask);
+        stdout(cli(&root, &["init"]));
+        let output = Command::new("sh")
+            .args(["-c", "umask \"$1\"; shift; exec \"$@\"", "home-test", mask])
+            .arg(executable())
+            .arg("--instance-dir")
+            .arg(&root)
+            .args(["agent", "create", "demo", "--workspace"])
+            .arg(&project)
+            .arg("--host-script")
+            .arg(&script)
+            .output()
+            .unwrap();
+        stdout(output);
+        let home = root.join("agents/demo/home");
+        assert_eq!(
+            fs::metadata(&home).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+        assert_eq!(fs::read(home.join("kept")).unwrap(), b"setup");
+        fs::set_permissions(&home, fs::Permissions::from_mode(0o777)).unwrap();
+        let refused = cli(
+            &root,
+            &[
+                "agent",
+                "configure",
+                "demo",
+                "--host-script",
+                script.to_str().unwrap(),
+            ],
+        );
+        assert!(!refused.status.success());
+        let error = String::from_utf8_lossy(&refused.stderr);
+        assert!(
+            error.contains("unsafe agent-local path") && error.contains("0777"),
+            "{error}"
+        );
+        assert_eq!(
+            fs::metadata(home).unwrap().permissions().mode() & 0o777,
+            0o777
+        );
+    }
+}
+
+#[test]
+fn first_use_installed_command_recovers_its_custom_instance() {
+    let binary = fs::canonicalize(executable()).unwrap();
+    let scratch = tempfile::tempdir_in(binary.parent().unwrap()).unwrap();
+    let root = scratch.path().join("custom instance");
+    stdout(cli(&root, &["init"]));
+    fs::create_dir(root.join("bin")).unwrap();
+    let installed = root.join("bin/safeyolo");
+    fs::hard_link(binary, &installed).unwrap();
+    let output = Command::new(&installed)
+        .args(["credentials", "init", "--storage", "local"])
+        .env_remove("SAFEYOLO_CONFIG_DIR")
+        .env_remove("SAFEYOLO_HOME")
+        .env_remove("SAFEYOLO_NATIVE_CONFIG_PATH")
+        .env("HOME", scratch.path().join("empty operator home"))
+        .output()
+        .unwrap();
+    let human = stdout(output);
+    assert!(human.contains(root.to_str().unwrap()), "{human}");
+    assert!(root.join("data/credentials.enc").is_file());
+    assert!(
+        !scratch
+            .path()
+            .join("empty operator home/.safeyolo")
+            .exists()
+    );
+    fs::remove_file(root.join("data/instance_id")).unwrap();
+    let output = Command::new(&installed)
+        .args(["credentials", "list"])
+        .env_remove("SAFEYOLO_CONFIG_DIR")
+        .env_remove("SAFEYOLO_HOME")
+        .env_remove("SAFEYOLO_NATIVE_CONFIG_PATH")
+        .env("HOME", scratch.path().join("empty operator home"))
+        .output()
+        .unwrap();
+    stdout(output);
+    fs::write(root.join("data/instance_id"), "retained-instance\n").unwrap();
+    fs::remove_file(root.join("config.toml")).unwrap();
+    let output = Command::new(&installed)
+        .args(["credentials", "list"])
+        .env_remove("SAFEYOLO_CONFIG_DIR")
+        .env_remove("SAFEYOLO_HOME")
+        .env_remove("SAFEYOLO_NATIVE_CONFIG_PATH")
+        .env("HOME", scratch.path().join("empty operator home"))
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains(root.to_str().unwrap()));
+}
+
+#[test]
+fn first_use_rename_retains_home_identity_configuration_and_collision_refusal() {
+    use std::os::unix::fs::MetadataExt;
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path().join("instance");
+    let project = scratch.path().join("demo");
+    fs::create_dir(&project).unwrap();
+    stdout(cli(&root, &["init"]));
+    stdout(cli(
+        &root,
+        &[
+            "agent",
+            "create",
+            "demo-0123456789ab",
+            "--workspace",
+            project.to_str().unwrap(),
+            "--memory",
+            "512",
+        ],
+    ));
+    let home = root.join("agents/demo-0123456789ab/home");
+    fs::create_dir(&home).unwrap();
+    fs::write(home.join("session"), b"retained session").unwrap();
+    let inode = fs::metadata(&home).unwrap().ino();
+    let before: toml::Value =
+        toml::from_str(&fs::read_to_string(root.join("policy.toml")).unwrap()).unwrap();
+    let human = stdout(cli(
+        &root,
+        &["agent", "rename", "demo-0123456789ab", "demo"],
+    ));
+    assert!(
+        human.contains("Renamed agent demo-0123456789ab to demo"),
+        "{human}"
+    );
+    let after: toml::Value =
+        toml::from_str(&fs::read_to_string(root.join("policy.toml")).unwrap()).unwrap();
+    assert_eq!(
+        after["agents"]["demo"],
+        before["agents"]["demo-0123456789ab"]
+    );
+    let renamed = root.join("agents/demo/home");
+    assert_eq!(fs::metadata(&renamed).unwrap().ino(), inode);
+    assert_eq!(
+        fs::read(renamed.join("session")).unwrap(),
+        b"retained session"
+    );
+    assert!(!home.exists());
+    let policy_path = root.join("policy.toml");
+    let saved = fs::read(&policy_path).unwrap();
+    let repeated: Value = serde_json::from_str(&stdout(cli(
+        &root,
+        &["agent", "rename", "demo-0123456789ab", "demo", "--json"],
+    )))
+    .unwrap();
+    assert_eq!(repeated["already_completed"], true);
+    assert_eq!(fs::read(&policy_path).unwrap(), saved);
+    let receipt_path = root.join("data/agent-rename-demo.json");
+    let mut receipt: Value = serde_json::from_slice(&fs::read(&receipt_path).unwrap()).unwrap();
+    let operation = receipt["operation_id"].clone();
+    receipt["completed"] = Value::Bool(false);
+    for name in ["demo", "demo-0123456789ab"] {
+        fs::write(
+            root.join(format!("data/agent-rename-{name}.json")),
+            serde_json::to_vec(&receipt).unwrap(),
+        )
+        .unwrap();
+    }
+    let mut interrupted: toml_edit::DocumentMut =
+        String::from_utf8(saved).unwrap().parse().unwrap();
+    let agents = interrupted["agents"].as_table_like_mut().unwrap();
+    let selected = agents.remove("demo").unwrap();
+    agents.insert("demo-0123456789ab", selected);
+    fs::write(&policy_path, interrupted.to_string()).unwrap();
+    for arguments in [
+        vec![
+            "agent",
+            "configure",
+            "demo-0123456789ab",
+            "--memory",
+            "1024",
+        ],
+        vec![
+            "agent",
+            "create",
+            "demo",
+            "--workspace",
+            project.to_str().unwrap(),
+        ],
+    ] {
+        let refused = cli(&root, &arguments);
+        assert!(!refused.status.success());
+        assert!(String::from_utf8_lossy(&refused.stderr).contains("rename is unfinished"));
+        assert!(!root.join("agents/demo-0123456789ab").exists());
+    }
+    let resumed: Value = serde_json::from_str(&stdout(cli(
+        &root,
+        &["agent", "rename", "demo-0123456789ab", "demo", "--json"],
+    )))
+    .unwrap();
+    assert_eq!(resumed["operation_id"], operation);
+    assert_eq!(fs::metadata(&renamed).unwrap().ino(), inode);
+    assert_eq!(
+        fs::read(renamed.join("session")).unwrap(),
+        b"retained session"
+    );
+    stdout(cli(
+        &root,
+        &[
+            "agent",
+            "create",
+            "other",
+            "--workspace",
+            project.to_str().unwrap(),
+        ],
+    ));
+    let saved = fs::read(root.join("policy.toml")).unwrap();
+    for name in ["other", "INVALID"] {
+        let refused = cli(&root, &["agent", "rename", "demo", name]);
+        assert!(!refused.status.success());
+        assert_eq!(fs::read(root.join("policy.toml")).unwrap(), saved);
+        assert_eq!(fs::metadata(&renamed).unwrap().ino(), inode);
+    }
+    let listed = stdout(cli(&root, &["agent", "list"]));
+    assert!(
+        listed.contains("demo") && !listed.contains("0123456789ab"),
+        "{listed}"
+    );
+    let lab = root.join("labs/demo/lab-state.json");
+    fs::create_dir_all(lab.parent().unwrap()).unwrap();
+    fs::write(&lab, b"retained Lab intent").unwrap();
+    let refused = cli(&root, &["agent", "rename", "demo", "another"]);
+    assert!(!refused.status.success());
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("saved Lab binding"));
+    assert_eq!(fs::read(&policy_path).unwrap(), saved);
+    assert_eq!(fs::read(lab).unwrap(), b"retained Lab intent");
+    assert_eq!(fs::metadata(&renamed).unwrap().ino(), inode);
 }
 
 #[test]
@@ -108,6 +398,71 @@ fn retained_log_filters_preserve_human_json_and_raw_views() {
         String::from_utf8_lossy(&invalid.stderr).contains("Choose low, medium, high or critical")
     );
     assert!(!root.exists(), "offline logs created an instance");
+}
+
+#[tokio::test]
+async fn first_use_terminal_launch_uses_readable_names_preserves_explicit_names_and_refuses_collisions()
+ {
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path().join("selected instance");
+    let project = scratch.path().join("demo");
+    fs::create_dir(&project).unwrap();
+    stdout(cli(&root, &["init"]));
+    let scripts = root.join("assets/contrib");
+    fs::create_dir_all(&scripts).unwrap();
+    let script = scripts.join("claude-host-setup.sh");
+    fs::write(&script, "#!/bin/sh\nexit 99\n").unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    let saved = fs::read(root.join("policy.toml")).unwrap();
+    for (name, arguments) in [
+        ("demo", vec!["agent", "launch", project.to_str().unwrap()]),
+        (
+            "chosen",
+            vec![
+                "agent",
+                "launch",
+                project.to_str().unwrap(),
+                "--name",
+                "chosen",
+            ],
+        ),
+    ] {
+        let mut terminal = operator_pty::Terminal::start(&root, &arguments);
+        let human = terminal
+            .until(0, "Run this setup and share this workspace? [y/N]")
+            .await;
+        assert!(
+            human.contains(&format!("SafeYolo host — agent {name}, workspace")),
+            "{human}"
+        );
+        let after = terminal.mark();
+        terminal.send("n\r");
+        terminal
+            .until(
+                after,
+                "Setup declined; saved agents and services are unchanged.",
+            )
+            .await;
+        terminal.wait_success().await;
+        assert_eq!(fs::read(root.join("policy.toml")).unwrap(), saved);
+    }
+    let other = scratch.path().join("other demo");
+    fs::create_dir(&other).unwrap();
+    stdout(cli(
+        &root,
+        &[
+            "agent",
+            "create",
+            "demo",
+            "--workspace",
+            other.to_str().unwrap(),
+        ],
+    ));
+    let saved = fs::read(root.join("policy.toml")).unwrap();
+    let refused = cli(&root, &["agent", "launch", project.to_str().unwrap()]);
+    assert!(!refused.status.success());
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("Choose another --name"));
+    assert_eq!(fs::read(root.join("policy.toml")).unwrap(), saved);
 }
 
 #[test]

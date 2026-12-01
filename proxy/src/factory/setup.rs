@@ -176,7 +176,7 @@ fn confirm_contract(value: &Value) -> Result<(), Error> {
         print!("Approve this exact Factory contract? [y/N/details] ");
         std::io::stdout().flush()?;
         let mut input = String::new();
-        std::io::stdin().read_line(&mut input)?;
+        crate::terminal_input::read_line(&mut input)?;
         match input.trim().to_ascii_lowercase().as_str() {
             "y" | "yes" => return Ok(()),
             "details" => crate::operator_output::json(
@@ -351,7 +351,7 @@ pub(super) async fn run(root: &Path, file: &Path, options: &[String]) -> Result<
                 print!("Workspace for role {name} (agent {}): ", role.agent);
                 std::io::stdout().flush()?;
                 let mut input = String::new();
-                std::io::stdin().read_line(&mut input)?;
+                crate::terminal_input::read_line(&mut input)?;
                 choices.workspaces.insert(
                     name.clone(),
                     host_boot::workspace(Path::new(input.trim()), choices.allow_unowned)?,
@@ -497,7 +497,7 @@ pub(super) async fn run(root: &Path, file: &Path, options: &[String]) -> Result<
             print!("Enter login to authenticate this role, or press Enter to return: ");
             std::io::stdout().flush()?;
             let mut choice = String::new();
-            std::io::stdin().read_line(&mut choice)?;
+            crate::terminal_input::read_line(&mut choice)?;
             if choice.trim() == "login" {
                 checked = match login(&snapshot, name).await {
                     Ok(()) => authentication(root, role).await,

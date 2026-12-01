@@ -185,7 +185,7 @@ pub(crate) async fn setup(
 ) -> Result<(), Error> {
     let root = config_dir();
     let home = root.join("agents").join(&agent.name).join("home");
-    fs::create_dir_all(&home)?;
+    crate::coord_setup::directory(&home)?;
     let script = Path::new(
         agent
             .host_script
@@ -255,9 +255,10 @@ pub(crate) async fn stage(agent: &Agent, ip: &str, run_id: &str) -> Result<Value
     let home = directory.join("home");
     let share = directory.join("config-share");
     let status = directory.join("status");
-    for path in [&directory, &home, &share, &status] {
+    for path in [&directory, &share, &status] {
         fs::create_dir_all(path)?;
     }
+    crate::coord_setup::directory(&home)?;
     crate::signals::stage_startup(&root, &agent.name, run_id)?;
     let workspace = workspace(
         Path::new(agent.folder.as_deref().ok_or("missing workspace")?),

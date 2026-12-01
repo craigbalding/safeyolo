@@ -38,7 +38,7 @@ fn ask(label: &str, default: &str) -> Result<String, Error> {
     );
     std::io::stdout().flush()?;
     let mut line = String::new();
-    if std::io::stdin().read_line(&mut line)? == 0 {
+    if crate::terminal_input::read_line(&mut line)? == 0 {
         return Err("Configuration interrupted. The pending edit was not applied; rerun to inspect saved steps.".into());
     }
     let line = line.trim();

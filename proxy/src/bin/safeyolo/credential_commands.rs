@@ -109,7 +109,7 @@ fn read_secret(fields: &BTreeMap<&str, &str>, prompt: &str) -> Result<Secret, Er
         echo = Some(TerminalEcho(original));
         eprint!("{prompt}");
         std::io::stderr().flush()?;
-        if std::io::stdin().read_line(&mut value)? == 0 {
+        if safeyolo_proxy::terminal_input::read_line(&mut value)? == 0 {
             return Err("secret input cancelled".into());
         }
     } else {
@@ -164,10 +164,11 @@ fn open_storage(
         Some(storage) => storage,
         None if !writing => return Ok(None),
         None if std::io::stdin().is_terminal() => loop {
-            eprint!("Choose credential storage [local: random key on this host / passphrase: explicit unlock / q: cancel]: ");
+            eprintln!("Local storage keeps an encryption key on this host and is available after proxy restart. Passphrase storage needs an explicit credentials unlock after every proxy restart; each CLI read/write asks again. Neither choice signs a coding client in or adds credentials. 1Password references remain in 1Password; only their reference metadata uses this store.");
+            eprint!("Choose credential storage [local / passphrase / q: cancel]: ");
             std::io::stderr().flush()?;
             let mut answer = String::new();
-            if std::io::stdin().read_line(&mut answer)? == 0 || answer.trim() == "q" {
+            if safeyolo_proxy::terminal_input::read_line(&mut answer)? == 0 || answer.trim() == "q" {
                 return Err("credential storage selection cancelled".into());
             }
             match answer.trim() {
@@ -339,7 +340,8 @@ pub async fn credentials(config_path: &Path, arguments: &[String]) -> Result<(),
         }
         return Ok(());
     }
-    let config = native_config::read(config_path)?;
+    let selected_config = format!("'{}'", config_path.to_string_lossy().replace('\'', "'\\''"));
+    let config = native_config::read(config_path).map_err(|error| format!("Cannot read instance configuration {}: {error}. Inspect this instance with safeyolo --config {selected_config} doctor. To select another instance, use --instance-dir PATH", config_path.display()))?;
     let data_dir = config
         .data_dir
         .as_deref()
@@ -352,9 +354,10 @@ pub async fn credentials(config_path: &Path, arguments: &[String]) -> Result<(),
         let (_, passphrase) =
             open_storage(data_dir, &fields, true)?.ok_or("credential storage unavailable")?;
         unlock_proxy_after_storage_write(config_path, &config, passphrase.as_ref()).await?;
-        message(
-            "Credential storage is ready. Existing credentials are preserved; resume the original operation that needs storage.",
-        );
+        message(format!(
+            "Credential storage is ready for {}. Existing credentials are preserved. Storage alone does not sign a client in; resume the import or operation that needs storage.",
+            config_path.parent().unwrap_or(Path::new(".")).display()
+        ));
         return Ok(());
     }
     if let [command, name, rest @ ..] = arguments

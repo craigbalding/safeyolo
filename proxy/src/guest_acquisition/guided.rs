@@ -119,7 +119,7 @@ fn input(prompt: &str) -> Result<String, Error> {
     eprint!("{prompt}");
     std::io::stderr().flush()?;
     let mut answer = String::new();
-    std::io::stdin().read_line(&mut answer)?;
+    crate::terminal_input::read_line(&mut answer)?;
     Ok(answer.trim().to_owned())
 }
 
