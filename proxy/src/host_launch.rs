@@ -910,16 +910,29 @@ async fn run_inner(args: &[String]) -> Result<i32, Error> {
     // Reconcile activation on the first attempt and after interrupted setup,
     // using the existing launch record rather than a second setup-state file.
     if first_policy || previous["launch_id"].is_null() {
-        let policy = crate::native_client::admin(
-            &host_platform::config_path(),
-            "/admin/policy/baseline",
-            hyper::Method::GET,
-            serde_json::Value::Null,
-            Duration::from_secs(5),
-        )
-        .await?;
-        if policy["status"] != "active" || policy["saved_matches_active"] != true {
-            return Err(crate::cli_spec::template("policy_setup", "apply_uncertain", &[]).into());
+        // Setup saves this agent in the policy. A running proxy can still be
+        // waiting for its watcher to load that write; observe activation rather
+        // than refusing a valid setup or replaying a policy mutation.
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if remaining.is_zero() {
+                return Err(
+                    crate::cli_spec::template("policy_setup", "apply_uncertain", &[]).into(),
+                );
+            }
+            let policy = crate::native_client::admin(
+                &host_platform::config_path(),
+                "/admin/policy/baseline",
+                hyper::Method::GET,
+                serde_json::Value::Null,
+                remaining,
+            )
+            .await?;
+            if policy["status"] == "active" && policy["saved_matches_active"] == true {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50).min(remaining)).await;
         }
     }
     let started = start(&agent);
