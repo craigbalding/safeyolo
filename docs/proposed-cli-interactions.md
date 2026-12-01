@@ -3,8 +3,9 @@
 **For Craig's review. These are proposed interactions, not captured product
 results.** The explicitly labelled debug reference in section 2 is the sole
 captured native presentation input. No parser, renderer, generator or test is changed by this document.
-The commands remain aligned with the current CLI. Guided missing-input paths
-and the short authentication option are identified beside their transcripts. Approval of this proposal
+The commands remain aligned with the current CLI. Guided missing-input paths,
+first-run source preference and the short authentication option are identified
+beside their transcripts. Approval of this proposal
 will permit a later assignment to extend the existing deterministic CLI
 specification and terminal tests with these interactions. Independent review of
 this document does not approve implementation on Craig's behalf.
@@ -665,6 +666,37 @@ with redirected input. `--json` does not turn a help screen into a data operatio
 A complete explicit mutation keeps its existing authority checks; an incomplete
 scripted one returns usage error 2 without prompting or starting services.
 
+### Short forms across ordinary journeys
+
+Use the context already selected and the existing short forms below. These
+are literal human forms, not prefix matching or a renamed command tree.
+
+| Ordinary action | Command or input to use |
+|---|---|
+| Launch from the project directory; reuse saved harness/authentication | `safeyolo agent launch` |
+| Start a fully configured saved agent from another directory | `safeyolo agent start demo` |
+| Inspect saved agent settings | `safeyolo agent config demo` — no redundant `--show` |
+| Inspect agent diagnostics | `safeyolo agent diag demo` |
+| Start in the background; run one guest command | `safeyolo agent start review -d`; `safeyolo agent shell review -c 'pwd'` |
+| Read three agent events; filter credential events | `safeyolo logs -a demo -n 3`; `safeyolo logs -a review -e credential` |
+| Add a key or import a subscription | `safeyolo credentials add`; `safeyolo credentials import-client` — select the displayed kind/source rather than transcribing flags |
+| Review and decide a request | `safeyolo watch`, then its displayed `a`, `p`, `d` or `l`; no copied approval ID |
+| Publish for the default 900 seconds | `safeyolo agent publish demo --port 3000 --audience local` — omit `--ttl 900` |
+
+These reuse the pinned Python CLI's direct positional actions and current
+`operator-cli.json` aliases/defaults. In help, show `--detach, -d`,
+`--command, -c`, `--agent, -a`, `--tail, -n` and `--event, -e` at their leaves;
+ordinary examples use the short form. The other ordinary families in sections
+8–11 already use positional names, displayed selections and defaults: for
+example `safeyolo configure connection` then Return for `verify` and `local`,
+`safeyolo policy show`, `safeyolo tls ca`, `safeyolo job validate ./check.json`,
+`safeyolo coord room list` and `safeyolo signals`. Do not add selectors, JSON,
+full paths, default lifetimes or repeated saved choices to those human paths.
+Keep an explicit audience, capability, nondefault lifetime or conflicting
+instance selector where it changes the effect. The complete scripted forms
+remain in scoped help. The only new option spelling is `--auth` in section 3;
+no guessed abbreviations or new completion framework are proposed.
+
 ## 3. Launch, choose a harness and reach the client
 
 The operator is in `~/projects/demo`. No saved agent or explicit harness exists.
@@ -680,6 +712,11 @@ Choose a coding agent
 Harness [1/2/q]:
 Choose 1, 2 or q.
 Harness [1/2/q]: 1
+Preferred host credential source
+  1  SafeYOLO local vault - not configured
+  2  1Password - unavailable (op CLI not installed)
+  q  Cancel
+Source [1]:
 Claude authentication
   1  Host credentials - keep provider credentials outside the sandbox
   2  Sandbox login - the agent can read the credentials
@@ -704,6 +741,19 @@ Agent: demo (Claude Code)
 Create agent and share workspace? [y/N]: y
 [handoff to the native Claude Code terminal]
 ```
+
+The first-run source choice precedes authentication and is saved for this
+instance as a nonsecret preference. It does not create, unlock or populate a
+vault, fetch a secret, or authorize a service. Installation itself still asks
+no storage question. The same choice appears if the first onboarding action is
+`agent auth`, before selecting credentials. Subsequent onboarding reuses the
+preference; actual source readiness is checked again when needed. Section 4
+specifies the other readiness states and repair path. Saving this preference
+through the existing host configuration owner is the small onboarding addition
+required by observation 06, not an already implemented capability.
+An explicit `--auth client` already selects guest custody and skips unused
+host-source setup for that operation. The next host-held onboarding operation
+still establishes the preference if none exists.
 
 The custody default is host-held, correcting the earlier illustrative
 sandbox-default prompt. No vault is initialized while exploring an unavailable
@@ -883,6 +933,70 @@ startup is replaced by a disappearing success screen.
 
 ### Vault comparison and first useful action
 
+The preferred source is established during first-run onboarding in section 3,
+before a generic key/token write. A populated store is never inferred from that
+preference. In the first-run source screen, the local row reports exactly
+`not configured`, `empty`, `locked (passphrase)`, `unavailable` or `configured`
+from the selected store's observation; an unreadable store is not called empty.
+The 1Password row uses exactly one of these current observations:
+
+| Readiness | Source row |
+|---|---|
+| No host executable found | `2  1Password - unavailable (op CLI not installed)` |
+| Executable found; proxy authentication unavailable | `2  1Password - installed; proxy authentication unavailable` |
+| Executable and proxy authentication usable | `2  1Password - usable by the proxy (API keys and bearer tokens)` |
+| Probe failed or proxy environment could not be inspected | `2  1Password - readiness unknown` |
+
+The initial default is `1`; an existing preference is the displayed default.
+Selecting an unavailable/unknown 1Password source saves that preference, without
+claiming readiness, and enters the exact setup/quit
+interaction under [1Password source readiness](#1password-source-readiness),
+with `1Password readiness could not be checked. No credential was read.` and
+`q  Quit and check host authentication` for the unknown case. It never
+substitutes local storage. `q`/EOF/Ctrl-C before selection prints `Onboarding cancelled. Credential
+source unchanged; no vault created.` A saved preference survives a later
+authentication cancellation. Rerunning `safeyolo agent launch` in the same
+project resumes that authentication step without asking for the source again.
+
+For usable 1Password, the first-run selection and connected subscription branch
+are literal:
+
+```text
+Preferred host credential source
+  1  SafeYOLO local vault - not configured
+  2  1Password - usable by the proxy (API keys and bearer tokens)
+  q  Cancel
+Source [1]: 2
+Claude authentication
+  1  Host credentials - keep provider credentials outside the sandbox
+  2  Sandbox login - the agent can read the credentials
+  q  Cancel
+Authentication [1]:
+Claude credentials - host
+Preferred source: 1Password for API keys and bearer tokens.
+Claude subscription import and renewal require the local vault.
+No compatible vault entry or supported host login found.
+  f  Select an existing subscription login file for local-vault import
+  b  Back
+  q  Cancel
+SafeYOLO cannot acquire a fresh host subscription login here.
+Choice [f/b/q]: q
+Authentication unchanged. Preferred source kept; no vault created.
+$
+```
+
+A supported host login or compatible saved subscription uses the import/entry
+selection below, with the same local-vault requirement visible before import.
+That explicit import consent does not change the preferred key/token source.
+A key/token operation needing an unusable preferred source prints
+`Preferred source: 1Password; authentication unavailable. No credential was read
+or source changed.` followed
+by its setup/quit interaction. After the operator repairs host `op`, the same
+launch rechecks it and resumes with the saved choice. Changing source explicitly
+at a later key/token operation uses `s` below; it does not change login custody.
+An unavailable 1Password source does not block a separately selected local
+subscription import or an operation that needs no stored credential.
+
 The old Python vault distinguished missing/empty storage and displayed names
 and types. Its `add` prompt took a hidden value but defaulted to a generic bearer;
 it was not subscription acquisition. Preserve the first property and repair the
@@ -902,17 +1016,14 @@ Add an API key or token: safeyolo credentials add
 Import an existing subscription login: safeyolo credentials import-client
 $ safeyolo credentials add
 Credential name: docs
+Source: SafeYOLO local vault (saved preference).
 Credential kind
   1  API key
   2  Bearer token
   3  Claude or Codex subscription login
+  s  Change preferred host source
   q  Cancel
-Kind [1/2/3/q]: 1
-Host credential source
-  1  Local vault
-  2  1Password - unavailable (op CLI not installed)
-  q  Quit
-Source [1]:
+Kind [1/2/3/s/q]: 1
 Use an API key issued by the service. Do not enter a password or login file.
 API key (input hidden): [hidden input]
 Vault storage
@@ -942,6 +1053,17 @@ explicit `--type` remain generic; the name `claude` never establishes provider
 or credential type. Kind 2 changes only the label and explanation to
 `Bearer token` / `Use the token issued for the intended service.` Kind 3 transfers
 to the supported import guide without reading a generic secret.
+
+`s` at the kind prompt opens the same state-aware source choice used during
+onboarding, then returns to the kind prompt. A valid explicit selection replaces
+the instance preference; cancellation preserves it.
+When no onboarding preference exists, `add` uses that choice before reading a
+secret. For a usable saved 1Password preference, the corresponding prompt is
+`Source: 1Password (saved preference).` The same kind selection collects a
+reference for a key/token; no pasted secret is requested. Kind 3 retains the
+explicit local-vault subscription requirement. An explicit
+`reference --provider onepassword` selects that
+operation's source without silently changing the instance preference.
 
 The storage-only operation has a distinct result:
 
@@ -1164,8 +1286,13 @@ Resume: safeyolo credentials reference
 $
 ```
 
-Source selection is offered for generic key/token storage, not during install
-or every proxy start. The next invocation re-detects readiness. When installed
+The first-run source screen is also used during onboarding in section 3.
+It is not a storage-type choice during installation or every proxy start.
+If the source screen was entered from launch, replace the reference-specific
+ending after a source selection with `Onboarding cancelled. Preferred source kept;
+no vault created.`
+and `Resume: safeyolo agent launch` for that same project. The next invocation
+re-detects readiness. When installed
 but not usable:
 
 ```text
@@ -1209,7 +1336,11 @@ $ safeyolo credentials reference
 1Password: usable by the proxy.
 Credential name: docs
 1Password reference (op://VAULT/ITEM/FIELD): op://Development/Docs/api-key
-Kind [api_key/bearer/q]: api_key
+Credential kind
+  1  API key
+  2  Bearer token
+  q  Cancel
+Kind [1/2/q]: 1
 Stored docs (1Password reference).
 $
 ```
@@ -1469,15 +1600,15 @@ $ safeyolo agent add review ~/projects/demo --harness codex --no-run
 Saved review; stopped.
 $ safeyolo agent config review --memory 4096
 review: memory saved as 4096 MiB for the next sandbox start.
-$ safeyolo agent config review --show
+$ safeyolo agent config review
 review - saved settings
   Project: ~/projects/demo
   Harness: Codex
   Memory: 4096 MiB
   Extra mounts: none
-$ safeyolo agent start review --detach
+$ safeyolo agent start review -d
 review started in the background.
-$ safeyolo agent shell review --command 'pwd'
+$ safeyolo agent shell review -c 'pwd'
 /workspace
 $ safeyolo agent stop review
 review stopped.
@@ -1564,6 +1695,7 @@ demo -> mcp-proxy.anthropic.com
 Observed: GET /mcp, HTTPS port 443; 1 blocked request
 Credential: Anthropic-pattern value in Authorization; account and origin unknown
 Permission: this credential to this host, all ports, methods and paths.
+Deny: the failed request stays blocked; its effect on the coding task is unknown.
   a  Allow for demo's current run
   p  Allow for all current and future agents until removed
   d  Deny this request
@@ -1582,6 +1714,15 @@ remain; the details screen says so. A changed token is a different credential.
 No account, OAuth type or connector intent is inferred from host/fingerprint.
 The method/path here are a controlled example, not a reconstruction of Craig's
 uncaptured connector request.
+
+When system evidence identifies the failed Claude Docs connector and separately
+shows that model inference remains available, replace that primary denial line
+with `Deny: Claude Docs stays disconnected; model inference remains available.`
+Do not make the operator open details to learn this known consequence. An agent's
+explanation alone is labelled untrusted and cannot establish that fact. If only
+the blocked request is known, retain the first screen's explicit task uncertainty.
+Every other approval kind follows the same rule: show the known blocked action
+and affected feature before its keys; do not promise unrelated work succeeds.
 
 The initial key is `a` only when the displayed grant is unambiguous. For one
 offered scope it displays `a` and that scope. For network requests, use the
@@ -1668,6 +1809,7 @@ demo -> mcp-proxy.anthropic.com
 Observed: GET /mcp, HTTPS port 443; 4 blocked requests
 Credential: Anthropic-pattern value in Authorization; account and origin unknown
 Permission: this credential to this host, all ports, methods and paths.
+Deny: the failed requests stay blocked; their effect on the coding task is unknown.
   a  Allow for demo's current run
   p  Allow for all current and future agents until removed
   d  Deny this request
@@ -1679,6 +1821,7 @@ Left pending.
 review -> packages.example.test:443
 Observed: HTTPS connection; 1 blocked request
 Permission: review may connect to this host and port.
+Deny: this connection stays blocked; no new network access is granted.
   a  Allow for the current run
   p  Allow for review until removed
   d  Deny this request
@@ -1777,6 +1920,7 @@ codex-demo -> chatgpt.com
 Observed: GET, HTTPS port 443; 2 blocked requests; request path unavailable
 Credential: unknown_secret in Authorization; account, type and origin unknown
 Permission: this exact credential to this host, all ports, methods and paths.
+Deny: these requests stay blocked; routing impact is unknown. Saved login is kept.
   a  Allow for codex-demo's current run
   p  Allow for all current and future agents until removed
   d  Deny this request
@@ -1830,6 +1974,7 @@ of credential wording. For a service risk approval, for example:
 ```text
 demo -> notes / delete-note
 Effect: DELETE /notes/123 for the selected notes account.
+Deny: this deletion stays blocked; denial does not undo earlier changes.
   a  Allow once
   s  Allow for this session
   p  Remember this route permission
@@ -1875,7 +2020,7 @@ The operator wants its browser on the host or tailnet. No desktop, peer-support
 grant or provider credential is needed to publish that own-guest app.
 
 ```text
-$ safeyolo agent publish demo --port 3000 --audience local --ttl 900
+$ safeyolo agent publish demo --port 3000 --audience local
 demo:3000 -> host localhost, expires at {{UTC}}.
 Open: {{URL}}
 Unlock code: {{UNLOCK_CODE}}
@@ -1903,7 +2048,7 @@ is implied.
 Tailnet publication uses the selected host's existing Tailscale Serve authority:
 
 ```text
-$ safeyolo agent publish demo --port 3000 --audience tailnet --tailnet-port 18443 --ttl 900
+$ safeyolo agent publish demo --port 3000 --audience tailnet --tailnet-port 18443
 demo:3000 -> tailnet, expires at {{UTC}}.
 Open: {{URL}}
 Unlock code: {{UNLOCK_CODE}}
@@ -1939,28 +2084,141 @@ An uncertain Serve reply says `Publication outcome unknown. Inspect: safeyolo
 agent publications demo`. Read the original mapping/receipt before creating
 another. Do not label a successful empty publication list as a failed read.
 
-Other intended uses keep their existing separate paths:
+### Guest browser and an agent consumer
 
 ```text
 $ safeyolo agent present demo
 [open the existing guest desktop presentation, with its own returned URL/access code]
-$ safeyolo services show demo-app
-demo-app - sandbox-hosted service
-  Provider: demo
-  Guest port: 3000
-  Capability: browse - read the app
-$ safeyolo services authorize review demo-app --capability browse
-review may use demo-app / browse.
 $
 ```
 
 `present` is for the browser/desktop running inside the guest, including security
 testing; it is not direct publication of port 3000. Guest-browser navigation
-uses the guest's own loopback. A consumer agent uses the configured service
-gateway mapping and its own permissions; it does not receive another agent's
-proxy socket. If a provider definition/mapping is absent, show that prerequisite
-and let its existing configuration owner prepare it. Do not invent a universal
-share command or ask the operator to install graphics for direct HTTP access.
+uses the guest's own loopback.
+
+For a separate agent consumer, the operator owns both saved agents `demo` and
+`review` in this instance. `demo` is kept running deliberately as in section 5,
+and its app serves `GET /api/items` on guest loopback port 3000. There is no
+existing `demo` service definition or destination rule in this fixture. The
+service must be named **demo**, matching the configured hosting agent. A service
+named `demo-app` would not select `demo`'s sandbox transport. A descriptive
+`Provider: demo` label cannot create that association.
+
+The operator saves this exact nonsecret definition as `./demo.yaml` in their
+host editor. No definition is generated or adopted by an agent request:
+
+```yaml
+schema_version: 1
+name: demo
+description: "Demo app hosted by agent demo"
+default_host: demo.safeyolo.internal
+capabilities:
+  browse:
+    description: "Read app items"
+    routes:
+      - methods: [GET]
+        path: /api/items
+```
+
+Validate before copying it into this installed instance's existing operator
+service directory. `check` is offline; `show` below reads the running proxy's
+accepted catalogue, not merely the new file:
+
+```text
+$ safeyolo services check ./demo.yaml
+Service definition valid: demo. No adoption or access changed.
+$ cp ./demo.yaml ~/.safeyolo/data/services/demo.yaml
+$ safeyolo services show demo
+demo - Demo app hosted by agent demo
+  Source: ~/.safeyolo/data/services/demo.yaml (active catalogue)
+  Destination: demo.safeyolo.internal
+  Provider: agent demo
+  Capability: browse - GET /api/items
+$
+```
+
+The catalogue watcher adopts a valid change with policy. If it has not done so,
+`show` says `No service named demo in the active catalogue.` and
+`Check the definition and catalogue errors: safeyolo logs -e ops.config_error`.
+For a malformed edit, the existing last accepted catalogue remains active;
+`services check ./demo.yaml` instead prints `Service definition invalid: demo;
+capability browse has an invalid route.` for this invalid-route scenario and
+exits 1. Correct that route in the host editor, run the same check, recopy and
+inspect `show` again. A failed catalogue read says `Service catalogue unavailable:
+proxy unavailable.`; restore the selected proxy and read again. None of these
+states authorizes `review`, starts `demo`, or falls back to public DNS.
+
+Port access uses the existing host-policy owner. The operator copies the current
+policy with `cp ~/.safeyolo/policy.toml ./demo-policy.toml` and adds only these
+destination tables in their host editor, keeping every unrelated rule/grant:
+
+```toml
+[hosts."demo.safeyolo.internal"]
+service = "demo"
+egress = "deny"
+
+[hosts."demo.safeyolo.internal:3000"]
+egress = "allow"
+```
+
+The host-only table selects service `demo` and denies other ports. The port rule
+permits network access to this destination on port 3000 for all instance agents;
+gateway capability checks still admit only authorized callers and routes. It
+does not grant every agent service access. This is the operator's explicit
+port decision in this example, not a new default restriction on other services.
+The fixture's existing network guard enforces host rules (`controls.network`
+enabled, with action `block`); an inactive/audit-only control is not enforcement.
+No `--allow-host-network` is used: that would add a broader host-wide permission.
+
+```text
+$ safeyolo policy check ./demo-policy.toml
+Policy valid: ./demo-policy.toml
+$ safeyolo policy apply ./demo-policy.toml
+Policy active in this instance.
+$ safeyolo services authorize review demo --capability browse
+review may use demo / browse at demo.safeyolo.internal.
+$ safeyolo services authorized review
+SERVICE  CAPABILITY  DESTINATION
+demo     browse      demo.safeyolo.internal
+$
+```
+
+These are complete explicit operator commands; do not add another generic
+confirmation. `--capability browse` selects real access and is not an optional
+default to discard for brevity. The service is credential-free, so no credential
+or account flag is needed. A rejected/stale policy apply leaves the accepted
+policy active and directs `safeyolo policy show` before another edit. An unknown
+authorization reply prints `Service authorization outcome unknown. Inspect:
+safeyolo services authorized review`; reconcile it before reissuing a grant.
+
+The `review` agent discovers its current binding through its own authenticated
+Agent API `GET /gateway/services` and obtains its own scoped gateway token in
+memory. It requests `GET http://demo.safeyolo.internal:3000/api/items` with that
+token through its existing proxy. The gateway checks caller, destination,
+capability and route before opening `demo`'s guest port. No provider secret,
+peer proxy socket, public publication or peer-support grant is supplied. The
+token is never printed in these human reports. A catalogue reload may invalidate
+an older token; the consumer rereads its current binding rather than creating
+another grant.
+
+Failures keep their actual owner and recovery:
+
+| Observed failure | Recovery using the same inputs |
+|---|---|
+| `ROUTE_DENIED` / HTTP 403 for another method or path | Use the adopted GET `/api/items`, or have the operator explicitly review the definition change; do not widen routes automatically. |
+| Network HTTP 403 for another port | Use port 3000. For a denied port-3000 request, inspect `safeyolo policy show` and its actual matching rule; a service grant cannot override it. |
+| `GATEWAY_AUTH_REQUIRED` or `INVALID_TOKEN` / HTTP 403 | Read `review`'s current binding. If absent, the operator inspects `services authorized review` and grants only the intended capability. |
+| Provider HTTP 502/503; `demo` is stopped | Read `safeyolo agent status demo`, then deliberately start it with its saved keep-running choice. No ordinary outbound fallback is allowed. |
+| Provider port refused while `demo` is running | Check that `demo`'s app listens on guest port 3000; use `safeyolo agent diag demo` for control/transport failure. Recreating the service grant does not start the app. |
+
+If the earlier browser publication expires or is unpublished, this separate
+service binding remains until `safeyolo services revoke review demo`. Revoking
+that binding preserves `demo`, its definition, the network rule and unrelated
+publications. Removing the definition or port rule is a separate operator edit
+through the same catalogue/policy owners. A successful declaration/authorization
+does not establish a successful application call; later installed proof must
+observe that call. Do not invent a universal share command or install graphics
+for either gateway access or direct HTTP publication.
 
 ## 8. Inspect host packages and retained task access
 
@@ -2763,11 +3021,11 @@ selection from the saved list; failed inventory reports its read failure.
 ### Logs, traffic, resources and observations
 
 ```text
-$ safeyolo logs --agent demo --tail 3
+$ safeyolo logs -a demo -n 3
 10:00:01  demo  request blocked  mcp-proxy.anthropic.com  approval required
 10:01:14  demo  credential permission applied  current run
 10:01:19  demo  request allowed  mcp-proxy.anthropic.com
-$ safeyolo logs --agent review --event credential
+$ safeyolo logs -a review -e credential
 No matching retained events for review.
 $ safeyolo traffic list --agent demo
 FLOW  METHOD  HOST                     STATUS  BODY
@@ -3288,7 +3546,7 @@ tests written or run for this proposal.
 | [02 short correct handoff](https://github.com/craigbalding/safeyolo/issues/1716#issuecomment-7304097000), reopened custom-instance selection | Section [1](#1-install-and-carry-the-selected-instance) default, environment-selected and conflicting executable/instance | Installer, `host_lifecycle::current_instance_command`, `bin/safeyolo.rs`; Human |
 | [03 harness choice](https://github.com/craigbalding/safeyolo/issues/1716#issuecomment-7304135516) | Section [3](#3-launch-choose-a-harness-and-reach-the-client) new Claude/Codex choice, saved reuse; no unsupported guided Pi claim | P agent/lifecycle; `host_launch.rs`, `host_boot.rs`; Spec/Human/Host |
 | [04 setup boundary](https://github.com/craigbalding/safeyolo/issues/1716#issuecomment-7304208578) | Section [3](#3-launch-choose-a-harness-and-reach-the-client) one host-setup/workspace/guest-YOLO consent | `host_launch.rs`, shipped host scripts; Human |
-| [05 custody choices](https://github.com/craigbalding/safeyolo/issues/1716#issuecomment-7304254245), superseded default by [06 host preference](https://github.com/craigbalding/safeyolo/issues/1716#issuecomment-7304354269) | Sections [3](#3-launch-choose-a-harness-and-reach-the-client)–[4](#4-host-credentials-storage-and-supported-authentication) host default, explicit guest exposure, source/storage distinction and honest fresh-host-login limit | `host_client_auth.rs`, `coding_client.rs`, `subscription_login.rs`, credential commands; Human/coding-client tests |
+| [05 custody choices](https://github.com/craigbalding/safeyolo/issues/1716#issuecomment-7304254245), superseded default by [06 host preference](https://github.com/craigbalding/safeyolo/issues/1716#issuecomment-7304354269) | Sections [3](#3-launch-choose-a-harness-and-reach-the-client)–[4](#4-host-credentials-storage-and-supported-authentication) first-run saved host-source choice and readiness/recovery before authentication, explicit guest exposure, source/storage distinction and honest fresh-host-login limit | `host_client_auth.rs`, `coding_client.rs`, `subscription_login.rs`, credential commands; Human/coding-client tests |
 | [07 compatible entries](https://github.com/craigbalding/safeyolo/issues/1716#issuecomment-7304387218) and [state clarification](https://github.com/craigbalding/safeyolo/issues/1716#issuecomment-7304452427) | Section [4](#4-host-credentials-storage-and-supported-authentication) absent/empty/locked/unavailable/populated screens and real import prerequisite | P `commands/vault.py`; credential storage/import owners; Human/credentials tests |
 | [08 quiet helpers](https://github.com/craigbalding/safeyolo/issues/1716#issuecomment-7304430898) | Common terminal rule; sections 1/3/5/11 quiet handoffs and visible failure | `host_launch.rs`, `host_boot.rs`, installer, launchers; Human/Host/PTY |
 | [09 interruption](https://github.com/craigbalding/safeyolo/issues/1716#issuecomment-7304480358) | Section [3](#3-launch-choose-a-harness-and-reach-the-client) incomplete-auth retained-state/resume transcript; section 4 partial import/authorization | `host_launch.rs`, `host_client_auth.rs`; Human |
@@ -3296,9 +3554,9 @@ tests written or run for this proposal.
 | [11 storage choices](https://github.com/craigbalding/safeyolo/issues/1716#issuecomment-7304612802), [key detail](https://github.com/craigbalding/safeyolo/issues/1716#issuecomment-7304661819), [op quit](https://github.com/craigbalding/safeyolo/issues/1716#issuecomment-7304679219) | Section [4](#4-host-credentials-storage-and-supported-authentication) local/passphrase consequences, hidden input, 1Password absent/installed/unusable/usable and resume | `credentials.rs`, credential commands/external provider; Human/credentials tests |
 | [12 empty/missing/scoped help](https://github.com/craigbalding/safeyolo/issues/1716#issuecomment-7304720201), [Python comparison](https://github.com/craigbalding/safeyolo/issues/1716#issuecomment-7304776720) | Sections [2](#2-discover-actions-without-reading-a-manual)/[4](#4-host-credentials-storage-and-supported-authentication) old-current comparison, direct add/import, prompted missing name | P vault; Spec/help/credential commands; Human |
 | [13 credential purpose](https://github.com/craigbalding/safeyolo/issues/1716#issuecomment-7304802219) | Section [4](#4-host-credentials-storage-and-supported-authentication) explicit key/token/subscription kind before hidden value; name conveys no provider identity | `Credential`, import-client/import-codex, external references; Human/credentials tests |
-| [14 short typing](https://github.com/craigbalding/safeyolo/issues/1716#issuecomment-7304841273) | Section [3](#3-launch-choose-a-harness-and-reach-the-client) minimal `--auth` spelling; interactive selections throughout; existing long scripted spelling retained | Spec, host launch/auth parsers and emitters; Human/Host |
+| [14 short typing](https://github.com/craigbalding/safeyolo/issues/1716#issuecomment-7304841273) | [CLI-wide short forms](#short-forms-across-ordinary-journeys) and sections 3–11: saved context, existing config/diag/-d/-c/log aliases, omitted default TTL, prompted credential inputs and inline decisions; `--auth` only new option spelling; complete explicit forms retained | Spec, host launch/auth parsers and emitters; Human/Host |
 | [15 quiet launch](https://github.com/craigbalding/safeyolo/issues/1716#issuecomment-7304912695), [global deletion-first rule](https://github.com/craigbalding/safeyolo/issues/1716#issuecomment-7304946560), [Unix-style rule](https://github.com/craigbalding/safeyolo/issues/1716#issuecomment-7304266542) | Common terminal rule and sections 1–11: no routine internals, inventory manuals or redundant success | Existing renderer/launch/helper owners; Spec/Human/Host/PTY |
-| [Positive inference](https://github.com/craigbalding/safeyolo/issues/1716#issuecomment-7304965867) does not resolve [16 connector/handoff](https://github.com/craigbalding/safeyolo/issues/1716#issuecomment-7304996263) | Section [6](#6-review-requests-directly-and-return-to-monitoring) connector classification/unknowns, direct watch guidance and explicit reconnect after failed call | `credential_guard`, watch/approval resolver, maintained skill guidance; native operator tests/PTY |
+| [Positive inference](https://github.com/craigbalding/safeyolo/issues/1716#issuecomment-7304965867) does not resolve [16 connector/handoff](https://github.com/craigbalding/safeyolo/issues/1716#issuecomment-7304996263) | Section [6](#6-review-requests-directly-and-return-to-monitoring) connector classification/unknowns, known denial consequences on the primary screen, direct watch guidance and explicit reconnect after failed call | `credential_guard`, watch/approval resolver, maintained skill guidance; native operator tests/PTY |
 | [17 single-request review](https://github.com/craigbalding/safeyolo/issues/1716#issuecomment-7305055490), [keys](https://github.com/craigbalding/safeyolo/issues/1716#issuecomment-7305084514), superseded success text by [quiet success](https://github.com/craigbalding/safeyolo/issues/1716#issuecomment-7305094939), [Python sequence](https://github.com/craigbalding/safeyolo/issues/1716#issuecomment-7305116403) | Section [6](#6-review-requests-directly-and-return-to-monitoring) old/proposed comparison and complete zero/one/multiple/arrival/stale/decision-to-idle sequences | P `commands/watch.py:1824`; native `operator_commands/watch.rs`, resolver and audit; Spec/PTY |
 | [18 normal exit](https://github.com/craigbalding/safeyolo/issues/1716#issuecomment-7305404944) | Section [5](#5-agent-identity-lists-control-and-recovery) normal zero exit → shell, explicit detach/reattach, visible failed exit | `host_launch.rs`, `host_lifecycle.rs`, guest launcher scripts; Host/PTY |
 | [21 ordinary exit stops sandbox](https://github.com/craigbalding/safeyolo/issues/1716#issuecomment-7306177159), superseding 18's earlier keep-running default | Section [5](#5-agent-identity-lists-control-and-recovery): verified A Python history, ordinary exit/cessation/restart, explicit keep-running, persistent ownership, detach/lost connection and refused/failed stop | A `agent_lifecycle.py:491`; P native delegation at `agent_lifecycle.py:279`; existing host lifecycle/launch owners; Spec/Host/PTY after approval |
@@ -3311,7 +3569,7 @@ tests written or run for this proposal.
 | Status versus diagnostics; original/reopened truthful lifecycle evidence | Section [5](#5-agent-identity-lists-control-and-recovery) short state / useful diagnostic observations and unknown recovery; section 10 distinct doctor/diagnose | D lifecycle; `host_commands`, `host_lifecycle`, `host_doctor`; Human/Host |
 | Agent add/start/run/stop/status/list/config/diag/diagnostics/remove/attach/shell/watch/auth/launch/rename | Sections [2](#2-discover-actions-without-reading-a-manual)–[5](#5-agent-identity-lists-control-and-recovery); activity `agent watch` in section 10; preserved explicit aliases | P/D agent and current 33-entry Spec inventory; Human/Host/PTY |
 | Agent create/configure/retire/lifecycle/cleanup/recover/present/publish/publications/unpublish/mount/unmount/mounts | Sections [5](#5-agent-identity-lists-control-and-recovery)/[7](#7-open-an-app-through-the-right-access-path); scheduled saved/adopted/current distinctions and read-only recovery | Host command, scheduled lifecycle, web-publication and desktop owners; Host/Human |
-| Original direct HTTP sharing, own guest versus desktop versus gateway | Section [7](#7-open-an-app-through-the-right-access-path) localhost/SSH/tailnet, audience/port/expiry/scoped stop, failed and uncertain publication | A `agent.py`/preview; `proxy/src/desktop_present/web.rs`, desktop and gateway owners; existing web-publication/host tests |
+| Original direct HTTP sharing, own guest versus desktop versus gateway | Section [7](#7-open-an-app-through-the-right-access-path) localhost/SSH/tailnet, audience/port/expiry/scoped stop; [gateway definition/adoption/port authorization](#guest-browser-and-an-agent-consumer) with hosting identity demo and failure/recovery | A `agent.py`/preview; `proxy/src/desktop_present/web.rs`, `services.rs`, `services/catalog.rs`, `admin_api/services.rs`, `http.rs`, `provider_stream.rs`, `host_platform.rs`; existing web-publication/host/provider contract tests |
 | Original [umask/related triage](https://github.com/craigbalding/safeyolo/issues/1716#issuecomment-7165019470), [delayed Codex decision](https://github.com/craigbalding/safeyolo/issues/1716#issuecomment-7166598490), [stop/relaunch output](https://github.com/craigbalding/safeyolo/issues/1716#issuecomment-7166710769) | Sections [3](#3-launch-choose-a-harness-and-reach-the-client)/[5](#5-agent-identity-lists-control-and-recovery)/[6](#6-review-requests-directly-and-return-to-monitoring)/[11](#11-maintain-the-instance-and-use-deliberate-advanced-tools): secure fresh state/refusal, concise stop, retained-login reuse, delayed-decision recovery; custom-port/CPU limits stay truthful, GUI build stamping is separate | Existing host-state, login, approval, resource and Coord owners; Human/Host/PTY after approval |
 | Original default provider access, Codex source choice and delayed-login recovery | Sections [3](#3-launch-choose-a-harness-and-reach-the-client)/[4](#4-host-credentials-storage-and-supported-authentication)/[6](#6-review-requests-directly-and-return-to-monitoring) explicit supported sources, current-state authorization, no generic replay, preserved personal-login deferral | `host_client_auth`, `coding_client`, subscription owners, Codex routing; existing coding-client/proxy contracts |
 | Credential init/list/add/import-client/import-codex/reference/provider/approve/unlock/lock/remove/refresh-host-task | Sections [4](#4-host-credentials-storage-and-supported-authentication)/[6](#6-review-requests-directly-and-return-to-monitoring)/[8](#8-inspect-host-packages-and-retained-task-access)/[9](#9-inspect-and-change-access-without-losing-its-scope): each distinct storage, source, adoption, authorization and removal purpose | Credential commands, vault/external/subscription owners; Human/credentials/native operator contracts |
@@ -3326,4 +3584,4 @@ tests written or run for this proposal.
 | Job run/validate/schedule, lab/demo, instance run/cleanup/asset-digest | Section [11](#11-maintain-the-instance-and-use-deliberate-advanced-tools) selected effects, actual outcomes, retained unknown cleanup and explicit full help | Existing job/lab/demo/instance owners and native tests |
 | Old bootstrap/init/build/check/mode/policies/proxy/cert/setup/tmux/command-centre | Sections [1](#1-install-and-carry-the-selected-instance)/[2](#2-discover-actions-without-reading-a-manual)/[5](#5-agent-identity-lists-control-and-recovery)/[9](#9-inspect-and-change-access-without-losing-its-scope)/[11](#11-maintain-the-instance-and-use-deliberate-advanced-tools): public install/init; packaged build helpers; config/policy checks; policy/TLS; agent launch/config/attach; configure command-centre. Obsolete Python runtime modes do not return. | P/A registrations; current help/dispatch and helpers; Human/Host |
 | Helper/automation surfaces: host preparation, host-package, codex package import/prefetch, guest-command stage, ssh-proxy, test-context, cli spec/reference/rust, guest-side launcher/entrypoint | Deliberate helpers/leaf help in section 2; retain current exact explicit output, validation and exits; suppress their routine chatter only when called by a human parent journey | Existing helper parsers/callers and format-specific tests; no new user workflow |
-| [Selected assignment](https://github.com/craigbalding/safeyolo/issues/1716#issuecomment-7305297784), operator clarifications 18290–18292 | This single proposed artifact; command alignment retained, full interactions before implementation, one operator review | Existing native Factory publication/exact-output review; no duplicate lifecycle |
+| [Selected assignment](https://github.com/craigbalding/safeyolo/issues/1716#issuecomment-7305297784), operator clarifications 18290–18292 and four-correction direction18313 | This single proposed artifact; command alignment retained, full interactions before implementation, one operator review | Existing native Factory publication/exact-output review; no duplicate lifecycle |
