@@ -159,6 +159,7 @@ pub enum SubscriptionClient {
 #[serde(deny_unknown_fields)]
 pub struct CodexAuthorization {
     pub import_id: String,
+    /// Human name at import; authorization follows the durable agent_id.
     pub agent: String,
     pub agent_id: String,
     pub run_id: Option<String>,

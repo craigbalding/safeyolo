@@ -908,6 +908,106 @@ async fn run_scoped_import_follows_the_verified_backend_lifetime() {
 }
 
 #[tokio::test]
+async fn persistent_import_survives_rename_without_widening_authority() {
+    let mut fixture = Fixture::new().await;
+    fixture.import();
+    let vault = credentials::open(fixture.config.data_dir.as_ref().unwrap()).unwrap();
+    let imported = vault.get("owned-codex").unwrap().unwrap();
+    let home = fixture.directory.path().join("agents/alice/home");
+    std::fs::create_dir_all(&home).unwrap();
+    let renamed = std::process::Command::new(env!("CARGO_BIN_EXE_safeyolo"))
+        .args([
+            "--instance-dir",
+            fixture.directory.path().to_str().unwrap(),
+            "agent",
+            "rename",
+            "alice",
+            "readable",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        renamed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&renamed.stderr)
+    );
+    let renamed: Value = serde_json::from_slice(&renamed.stdout).unwrap();
+    assert_eq!(
+        renamed["agent_id"],
+        imported.codex.as_ref().unwrap().agent_id
+    );
+    assert!(
+        fixture
+            .directory
+            .path()
+            .join("agents/readable/home")
+            .is_dir()
+    );
+    assert!(!home.exists());
+    assert_eq!(
+        vault.get("owned-codex").unwrap().unwrap().codex,
+        imported.codex
+    );
+    fixture.config.listeners[0].agent_id = "readable".into();
+    let proxy = Proxy::start(fixture.config.clone()).await.unwrap();
+    assert_eq!(fixture.access(ACCESS[0], "GET", ACCOUNT, true).await, 200);
+    assert_eq!(fixture.refresh(REFRESH[0], CLIENT, true).await, 200);
+    assert_eq!(
+        fixture
+            .send(
+                1,
+                request(
+                    "chatgpt.com",
+                    "POST",
+                    "/backend-api/codex/responses",
+                    &[("authorization", &format!("Bearer {}", ACCESS[0]))],
+                    vec![],
+                ),
+                true,
+            )
+            .await,
+        428
+    );
+    assert_eq!(
+        fixture.access(ACCESS[0], "GET", "/unrelated", true).await,
+        428
+    );
+    for constraint in ["identity", "expiry", "run", "type"] {
+        let mut restricted = imported.clone();
+        match constraint {
+            "identity" => {
+                restricted.codex.as_mut().unwrap().agent_id =
+                    "ag-cccccccccccccccccccccccccccccccc".into();
+            }
+            "expiry" => restricted.expires_at = Some("2000-01-01T00:00:00Z".into()),
+            "run" => {
+                restricted.codex.as_mut().unwrap().run_id =
+                    Some("0123456789abcdef0123456789abcdef".into());
+            }
+            "type" => restricted.credential_type = "other".into(),
+            _ => unreachable!(),
+        }
+        vault.store(restricted).unwrap();
+        assert_eq!(
+            fixture
+                .access(ACCESS[0], "POST", "/backend-api/codex/responses", true)
+                .await,
+            428,
+            "{constraint}"
+        );
+        assert_eq!(
+            fixture.refresh(REFRESH[0], CLIENT, true).await,
+            428,
+            "{constraint}"
+        );
+    }
+    vault.store(imported).unwrap();
+    assert_eq!(fixture.access(ACCESS[0], "GET", ACCOUNT, true).await, 200);
+    proxy.shutdown().await;
+}
+
+#[tokio::test]
 async fn guest_markers_expiry_identity_and_stopped_run_do_not_create_authority() {
     let fixture = Fixture::new().await;
     let home = fixture.directory.path().join("agents/alice/home/.codex");
