@@ -1038,7 +1038,7 @@ Metadata lives in [`controls.toml`](../tests/blackbox/controls.toml). The [assur
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-native-policy-cli-py).
 - [tests/proxy_contracts/test_service_effect_assessment.py](../tests/proxy_contracts/test_service_effect_assessment.py#L36) — Native process; Linux/macOS; host identity. Evidence: Owned HTTP origins; real native executable.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-service-effect-assessment-py).
-- [proxy/tests/native_policy_feeds.rs](../proxy/tests/native_policy_feeds.rs#L213) — Captured private policy snapshot and feed assessment; owned source; no guest. Evidence: Retained adoption scope, expiry and assessment identity without reloading the removed accepted snapshot.
+- [proxy/tests/native_policy_feeds.rs](../proxy/tests/native_policy_feeds.rs#L208) — Captured private policy snapshot and feed assessment; owned source; no guest. Evidence: Retained adoption scope, expiry and assessment identity without reloading the removed accepted snapshot.
   Exact identities: [source inventory](#witness-proxy-tests-native-policy-feeds-rs).
 - [tests/proxy_contracts/test_native_policy_feeds.py](../tests/proxy_contracts/test_native_policy_feeds.py#L183) — Native CLI/proxy in an installed layout; owned feed server; no guest. Evidence: Real acquisition, refresh and request decisions with retained snapshot provenance and independent destination contact observations.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-native-policy-feeds-py).
@@ -3469,7 +3469,7 @@ Selection: manual native phase `named-checks` (named execution receipt; ignored 
 
 Selection: manual native phase `managed-feeds` (named execution receipt; ignored cases remain incomplete); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
 
-- [`cargo test --manifest-path proxy/Cargo.toml --test native_policy_feeds assessment_keeps_adopted_feed_scope_and_expiry_without_reloading_its_path -- --exact`](../proxy/tests/native_policy_feeds.rs#L213)
+- [`cargo test --manifest-path proxy/Cargo.toml --test native_policy_feeds assessment_keeps_adopted_feed_scope_and_expiry_without_reloading_its_path -- --exact`](../proxy/tests/native_policy_feeds.rs#L208)
 
 <a id="witness-tests-proxy-contracts-test-native-policy-feeds-py"></a>
 ### [`tests/proxy_contracts/test_native_policy_feeds.py`](../tests/proxy_contracts/test_native_policy_feeds.py)

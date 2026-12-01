@@ -6,7 +6,7 @@ use std::{
     fs,
     io::{Read, Write},
     net::TcpListener,
-    os::unix::fs::{PermissionsExt, symlink},
+    os::unix::fs::symlink,
     path::{Path, PathBuf},
     process::{Command, Output},
     sync::{
@@ -168,11 +168,6 @@ impl Instance {
     }
     fn cli(&self, args: &[&str]) -> Output {
         self.command(args).output().unwrap()
-    }
-    fn json(&self, args: &[&str]) -> Value {
-        let result = self.cli(args);
-        successful(&result);
-        serde_json::from_slice(&result.stdout).unwrap()
     }
     fn configure(&self, overrides: Value) -> Output {
         let mut config = json!({"endpoint":ENDPOINT,"format":"domains","scope":"hostname",
