@@ -445,7 +445,13 @@ def native_instance(directory, source=DENY, *, services=False, parent_proxy=None
                 capture_output=True, text=True, timeout=15,
             )
             assert installation.returncode == 0, installation.stderr
-            assert "commit=" in installation.stdout and f"profile={profile}" in installation.stdout
+            # Bundle verification has its own human receipt. Read identity
+            # from the installed executable for both source and bundle inputs.
+            identity = subprocess.run(
+                [str(root / "bin/safeyolo"), "--version"],
+                check=True, capture_output=True, text=True, timeout=10,
+            )
+            assert "commit=" in identity.stdout and f"profile={profile}" in identity.stdout
             assert (root / "bin/tmux").is_file() and not (root / ".venv").exists()
             assert (root / "bin/watch-backlog-factory").stat().st_mode & 0o111
         assert set(HOST_BINARIES).issubset(path.name for path in (root / "bin").iterdir())
@@ -521,6 +527,7 @@ def native_instance(directory, source=DENY, *, services=False, parent_proxy=None
             for binary in ("runsc", "containerd-shim-runsc-v1"):
                 (root / "libexec" / binary).unlink(missing_ok=True)
             shutil.rmtree(root / "libexec/gvisor-bin", ignore_errors=True)
+            shutil.rmtree(root / "lib", ignore_errors=True)
         for binary in GUEST_BINARIES:
             (root / "assets/guest" / binary).unlink(missing_ok=True)
 
@@ -643,10 +650,16 @@ def test_installed_lab_stages_skills_without_the_optional_python_checker(tmp_pat
         assert (skill / "references/coord.md").is_file()
         assert (skill / "references/guest-tools.md").is_file()
 
-    # The fixture has stopped the proxy and removed its binary copies. Reuse
-    # its installed skills with the real CLI and checked Coord input. Missing
-    # host binaries stop startup after Lab staging, without allocating a guest
-    # or copying the two large inner inputs merely to check skill propagation.
+    # The fixture has stopped the proxy and removed its binary copies. Supply
+    # explicit nested inputs so Lab can reach skill staging. Only the matching
+    # ELF headers are needed for this staging-only fixture: the missing host
+    # proxy stops startup before any guest or nested executable can run.
+    nested = tmp_path / "nested-inputs/bin"
+    nested.mkdir(parents=True)
+    for binary in ("safeyolo", "safeyolo-proxy"):
+        with (artifacts / binary).open("rb") as source:
+            (nested / binary).write_bytes(source.read(20))
+        (nested / binary).chmod(0o755)
     coord = instance.root / "assets/guest/safeyolo-coord"
     home = instance.root / "agents/lab-staging/home"
     shutil.copy2(guest_artifacts / "safeyolo-coord", coord)
@@ -655,11 +668,16 @@ def test_installed_lab_stages_skills_without_the_optional_python_checker(tmp_pat
     try:
         result = subprocess.run(
             [str(artifacts / "safeyolo"), "--instance-dir", str(instance.root), "lab", "--agent", "lab-staging",
-             "--workspace", str(workspace), "--objective", "inspect installed Lab assets", "--yes"],
+             "--workspace", str(workspace), "--nested-assets", str(nested.parent),
+             "--objective", "inspect installed Lab assets", "--yes"],
             cwd=tmp_path, env=instance.environment, capture_output=True, text=True, timeout=15,
         )
-        assert result.returncode != 0
+        (tmp_path / "lab.stdout").write_text(result.stdout)
+        (tmp_path / "lab.stderr").write_text(result.stderr)
+        assert result.returncode != 0, (result.stdout, result.stderr)
+        assert result.stderr.endswith("No such file or directory (os error 2)\n"), (result.stdout, result.stderr)
         staged = instance.root / "agents/lab-staging/config-share/skills"
+        assert (staged / "safeyolo/SKILL.md").is_file(), (result.stdout, result.stderr)
         assert (staged / "safeyolo/SKILL.md").read_bytes() == instructions
         host_client = Path("safeyolo/scripts/host-operation.py")
         assert {path.relative_to(staged) for path in staged.rglob("*.py")} == {host_client}
@@ -1334,8 +1352,11 @@ def test_native_check_rejects_replaced_policy_fields(tmp_path, old_field):
 
 def test_installed_config_help_and_named_diagnostics(tmp_path):
     with native_instance(tmp_path, agent_api=True) as instance:
+        contract = json.loads((REPO / "proxy/operator-cli.json").read_text())
+        overview = instance.cli("--help")
+        assert overview.returncode == 0, overview.stderr
+        assert overview.stdout == contract["outputs"]["help"]["--help"]
         for arguments, discovery in (
-            (("--help",), "helpers --help"),
             (("helpers", "--help"), "test-context --help"),
             (("test-context", "--help"), "trusted listener"),
         ):
