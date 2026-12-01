@@ -817,10 +817,7 @@ pub async fn command(config: &Path, args: &[String]) -> Result<i32, Error> {
                 &json!({"engine":spec.engine.name(),"valid":true,"runtime":discovery}),
             )?;
         } else {
-            println!(
-                "Job definition valid for {}. Runtime discovery completed; no job was run.",
-                spec.engine.name()
-            );
+            println!("{}", crate::cli_spec::template("job", "valid", &[]));
         }
         return Ok(0);
     }
@@ -859,16 +856,27 @@ pub async fn command(config: &Path, args: &[String]) -> Result<i32, Error> {
         crate::operator_output::json(&serde_json::to_value(&result)?)?;
     } else {
         println!(
-            "Job {} ({}) — {}",
-            result.gate_id,
-            result.engine,
-            match &result.outcome {
-                Some(Outcome::Exit { code }) => format!("exited with code {code}"),
-                Some(Outcome::Signal { number }) => format!("terminated by signal {number}"),
-                Some(Outcome::Timeout) => "timed out".to_owned(),
-                Some(Outcome::Interrupted { signal }) => format!("interrupted by signal {signal}"),
-                None => "outcome unknown".to_owned(),
-            }
+            "{}",
+            crate::cli_spec::template(
+                "job",
+                if result.outcome.is_some() {
+                    "completed"
+                } else {
+                    "unknown"
+                },
+                &[(
+                    "outcome",
+                    &match &result.outcome {
+                        Some(Outcome::Exit { code }) => format!("exit {code}"),
+                        Some(Outcome::Signal { number }) =>
+                            format!("terminated by signal {number}"),
+                        Some(Outcome::Timeout) => "timed out".to_owned(),
+                        Some(Outcome::Interrupted { signal }) =>
+                            format!("interrupted by signal {signal}"),
+                        None => "outcome unknown".to_owned(),
+                    }
+                )]
+            )
         );
         if let Some(error) = &result.observation_error {
             println!(
@@ -876,10 +884,42 @@ pub async fn command(config: &Path, args: &[String]) -> Result<i32, Error> {
                 crate::network_guard::sanitize(error)
             );
         }
-        println!(
-            "Captured stdout: {} bytes; stderr: {} bytes. Select --json for retained streams and exact execution evidence.",
-            result.stdout.bytes, result.stderr.bytes
-        );
+        for (label, stream) in [("Output", &result.stdout), ("Error output", &result.stderr)] {
+            let bytes = STANDARD.decode(&stream.retained_base64)?;
+            if !bytes.is_empty() {
+                println!(
+                    "{}",
+                    crate::cli_spec::template(
+                        "job",
+                        "output",
+                        &[
+                            ("label", label),
+                            (
+                                "output",
+                                &crate::network_guard::sanitize_with_limit(
+                                    String::from_utf8_lossy(&bytes).trim_end(),
+                                    usize::MAX
+                                )
+                            )
+                        ]
+                    )
+                );
+            }
+            if bytes.len() as u64 != stream.bytes {
+                println!(
+                    "{}",
+                    crate::cli_spec::template(
+                        "job",
+                        "omitted",
+                        &[
+                            ("label", label),
+                            ("retained", &bytes.len().to_string()),
+                            ("total", &stream.bytes.to_string())
+                        ]
+                    )
+                );
+            }
+        }
     }
     Ok(command_status(result.outcome, result.observation_error))
 }

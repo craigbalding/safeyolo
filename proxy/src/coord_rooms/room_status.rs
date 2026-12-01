@@ -383,6 +383,52 @@ fn signal_rows(output: &mut String, title: &str, page: &Value) {
     }
 }
 
+pub(crate) fn summary(state: &Value) -> String {
+    use crate::{cli_spec, operator_output::text};
+    let work = &state["active_work"];
+    let items = work["items"].as_array();
+    let claimed = items
+        .into_iter()
+        .flatten()
+        .filter(|work| work["state"] == "claimed")
+        .count();
+    let open = items
+        .into_iter()
+        .flatten()
+        .filter(|work| work["state"] == "open")
+        .count();
+    let mut output = cli_spec::template(
+        "coord",
+        "status",
+        &[
+            ("room", &text(&state["room_name"])),
+            ("members", &text(&state["bounds"]["members"]["total"])),
+            ("work", &format!("{claimed} claimed; {open} open")),
+            ("signals", &text(&state["needs_operator"]["total"])),
+        ],
+    );
+    output.push('\n');
+    for (name, counts) in [
+        ("Members", &state["bounds"]["members"]),
+        ("Active work", work),
+        ("Pending signals", &state["needs_operator"]),
+    ] {
+        if counts["truncated"] == true {
+            output.push_str(&cli_spec::template(
+                "coord",
+                "omitted",
+                &[
+                    ("section", name),
+                    ("shown", &text(&counts["shown"])),
+                    ("total", &text(&counts["total"])),
+                ],
+            ));
+            output.push('\n');
+        }
+    }
+    visible(&output)
+}
+
 pub(crate) fn render(state: &Value) -> String {
     let mut output = String::new();
     let _ = writeln!(

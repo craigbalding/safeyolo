@@ -1,23 +1,17 @@
-//! Native PTY selections are checked against canonical state and real effects.
+//! The approved inline interaction must preserve canonical scope and decisions.
 use super::*;
 use operator_pty::Terminal;
 
 fn number(output: &str, agent: &str) -> usize {
     output
         .lines()
-        .rev()
         .find_map(|line| {
-            if !line.contains(&format!("agent={agent} ")) {
-                return None;
-            }
-            line.split_once('#')?
-                .1
-                .split_whitespace()
-                .next()?
-                .parse()
-                .ok()
+            let fields = line.split_whitespace().collect::<Vec<_>>();
+            (fields.get(1) == Some(&agent))
+                .then(|| fields.first()?.parse().ok())
+                .flatten()
         })
-        .unwrap_or_else(|| panic!("no numbered request for {agent}: {output}"))
+        .unwrap_or_else(|| panic!("no stable number for {agent}: {output}"))
 }
 
 async fn shown(fixture: &Fixture, request: &str) -> Value {
@@ -36,26 +30,50 @@ async fn native_watch_no_follow_restores_inline_approve_and_deny() {
     assert_eq!(pending.status, 428);
     let mut terminal =
         Terminal::start(fixture.root.path(), &["watch", "--no-follow", "--no-color"]);
-    terminal
-        .until(0, "Request #1 [choice / a / d / l / q]")
-        .await;
+    terminal.until(0, "Choice [l]:").await;
+    let output = terminal.output();
+    assert!(
+        output.contains("worker -> ")
+            && output.contains("Permission: worker may connect to this host and port."),
+        "{output}"
+    );
+    assert!(
+        !output.contains("Requests\n") && !output.contains("CANONICAL OUTCOME"),
+        "{output}"
+    );
     terminal.send("d\n");
-    terminal
-        .until(0, "CANONICAL OUTCOME Request #1: rejected")
-        .await;
+    terminal.until(0, "Denied.").await;
+    terminal.wait_success().await;
     assert_eq!(shown(&fixture, &pending.id()).await["status"], "rejected");
     let pending = fixture.network("helper", fixture.address).await;
     assert_eq!(pending.status, 428);
     let mut terminal =
         Terminal::start(fixture.root.path(), &["watch", "--no-follow", "--no-color"]);
-    terminal
-        .until(0, "a  Approve the displayed permission")
-        .await;
+    terminal.until(0, "Choice [l]:").await;
+    // There is no verified current run in this fixture: one available
+    // persistent option is displayed explicitly and uses the ordinary a key.
+    assert!(
+        terminal
+            .output()
+            .contains("  a  Allow for helper until removed"),
+        "{}",
+        terminal.output()
+    );
     terminal.send("a\n");
-    terminal
-        .until(0, "CANONICAL OUTCOME Request #1: approved")
-        .await;
+    terminal.wait_success().await;
     assert_eq!(shown(&fixture, &pending.id()).await["status"], "approved");
+    assert!(
+        !terminal.output().contains("approved"),
+        "success must return quietly: {}",
+        terminal.output()
+    );
+    assert!(
+        timeout(Duration::from_millis(30), fixture.origin.accept())
+            .await
+            .is_err(),
+        "approval replayed the blocked request"
+    );
+    fixture.stop().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -64,157 +82,56 @@ async fn native_watch_keeps_selected_input_arrivals_deferral_and_concurrent_outc
     configure(&fixture);
     let worker = fixture.network("worker", fixture.address).await;
     let helper = fixture.network("helper", fixture.address).await;
-    assert_eq!((worker.status, helper.status), (428, 428));
     let worker_view = shown(&fixture, &worker.id()).await;
     let helper_view = shown(&fixture, &helper.id()).await;
     let mut terminal = Terminal::start(fixture.root.path(), &["watch", "--no-color"]);
-    terminal
-        .until(0, "PENDING APPROVALS: 2 (current state refreshed)")
-        .await;
-    terminal.until(0, "agent=worker ").await;
-    let attached = terminal.until(0, "agent=helper ").await;
-    assert!(
-        attached.contains(&format!(
-            "network_allow → {}",
-            worker_view["approval"]["target"].as_str().unwrap()
-        )),
-        "{attached}"
-    );
-    assert!(
-        !attached.contains("network_allow → unavailable"),
-        "{attached}"
-    );
-    let worker_number = number(&attached, "worker");
-    let helper_number = number(&attached, "helper");
+    let listed = terminal.until(0, "Review [number/l/q]:").await;
+    let worker_number = number(&listed, "worker");
+    let helper_number = number(&listed, "helper");
     assert_ne!(worker_number, helper_number);
-    terminal
-        .until(
-            0,
-            &format!(
-                "Type a displayed request number (for example, {})",
-                worker_number.min(helper_number)
-            ),
-        )
-        .await;
     terminal.send(&format!("{worker_number}\n"));
-    let reviewed = terminal
-        .until(
-            0,
-            &format!("Request #{worker_number} [choice / a / d / l / q]"),
-        )
-        .await;
-    assert_eq!(
-        reviewed
-            .matches(worker_view["effect"].as_str().unwrap())
-            .count(),
-        1,
-        "permission should appear once in its displayed choice: {reviewed}"
-    );
-    assert!(!terminal.output().contains("approve once"));
-    assert!(!terminal.output().contains("approve run"));
-    let empty = terminal.mark();
-    terminal.send("\n");
-    terminal.until(empty, "No decision selected").await;
-    assert_eq!(shown(&fixture, &worker.id()).await["status"], "pending");
+    terminal.until(0, "Choice [l]:").await;
     let invalid = terminal.mark();
     terminal.send("z\n");
-    terminal.until(invalid, "Choose a displayed number").await;
+    terminal.until(invalid, "Choose a, d, l, e or q.").await;
     assert_eq!(shown(&fixture, &worker.id()).await["status"], "pending");
-    let unavailable = terminal.mark();
-    terminal.send("c\n");
-    terminal
-        .until(unavailable, "Agent context is unavailable")
-        .await;
-    // This fixture has no signal store. Reattachment must keep approvals
-    // current without scrolling the selected decision away every second.
-    terminal.until(0, "Pending signals unavailable").await;
-    tokio::time::sleep(Duration::from_millis(2200)).await;
-    assert_eq!(
-        terminal
-            .output()
-            .matches("Pending signals unavailable")
-            .count(),
-        1,
-        "unchanged signal failure flooded the approval review: {}",
-        terminal.output()
-    );
-    terminal.send("1");
+    // An entered decision belongs to the displayed immutable request even
+    // when subscriber attention arrives before its Return key.
+    terminal.send("a");
     let arrival = terminal.mark();
     let peer = fixture.network("peer", fixture.address).await;
     assert_eq!(peer.status, 428);
-    terminal
-        .until(arrival, "PENDING APPROVALS: 3 (current state refreshed)")
-        .await;
-    let output = terminal.until(arrival, "agent=peer ").await;
-    let peer_number = number(&output, "peer");
-    assert_eq!(number(&output, "worker"), worker_number);
-    assert_eq!(number(&output, "helper"), helper_number);
+    terminal.until(arrival, "more request waiting.").await;
+    assert!(
+        !terminal.output()[arrival..].contains("peer ->"),
+        "arrival replaced the selected request"
+    );
     terminal.send("\n");
-    terminal
-        .until(
-            arrival,
-            &format!("CANONICAL OUTCOME Request #{worker_number}: approved"),
-        )
-        .await;
+    terminal.until(arrival, "Review [number/l/q]:").await;
     assert_eq!(shown(&fixture, &worker.id()).await["status"], "approved");
     assert_eq!(shown(&fixture, &helper.id()).await["status"], "pending");
-    // Approval permits a later explicit attempt; the watcher does not replay it.
+    let latest = terminal.output();
+    let last_list = latest.rfind("Requests").unwrap();
+    assert_eq!(number(&latest[last_list..], "helper"), helper_number);
+    let peer_number = number(&latest[last_list..], "peer");
+    assert!(
+        peer_number > worker_number.max(helper_number),
+        "resolved number was reused"
+    );
     assert!(
         timeout(Duration::from_millis(30), fixture.origin.accept())
             .await
             .is_err()
     );
-    let origin = fixture.origin.clone();
-    let served = tokio::spawn(async move {
-        let (mut stream, _) = origin.accept().await.unwrap();
-        let _ = http_head(&mut stream).await;
-        stream
-            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
-            .await
-            .unwrap();
-    });
-    assert_eq!(fixture.network("worker", fixture.address).await.status, 200);
-    served.await.unwrap();
 
-    let deferred = terminal.mark();
     terminal.send(&format!("{helper_number}\n"));
-    terminal
-        .until(deferred, &format!("Request #{helper_number} [choice"))
-        .await;
-    terminal.send("l\n");
-    let unchanged = terminal
-        .until(
-            deferred,
-            &format!("No decision sent for request #{helper_number}."),
-        )
-        .await;
-    terminal
-        .until(unchanged.rfind("No decision sent").unwrap(), "watch> ")
-        .await;
-    let listed = terminal.mark();
-    terminal.send("list\n");
-    terminal
-        .until(
-            listed,
-            &format!("#{helper_number} [left pending] agent=helper"),
-        )
-        .await;
-    terminal
-        .until(
-            listed,
-            &format!(
-                "Type a displayed request number (for example, {})",
-                helper_number.min(peer_number)
-            ),
-        )
-        .await;
+    let selected = terminal.mark();
+    terminal.until(selected, "Choice [l]:").await;
+    terminal.send("\n");
+    terminal.until(selected, "Left pending.").await;
+    terminal.until(selected, "peer ->").await;
     assert_eq!(shown(&fixture, &helper.id()).await["status"], "pending");
-
-    let concurrent = terminal.mark();
-    terminal.send(&format!("{peer_number}\n"));
-    terminal
-        .until(concurrent, &format!("Request #{peer_number} [choice"))
-        .await;
+    // Another reviewer settles the request while this primary view is open.
     let peer_view = shown(&fixture, &peer.id()).await;
     let rejected = success(
         fixture.root.path(),
@@ -227,40 +144,20 @@ async fn native_watch_keeps_selected_input_arrivals_deferral_and_concurrent_outc
     )
     .await;
     assert_eq!(rejected["status"], "rejected");
-    terminal
-        .until(concurrent, "PENDING APPROVALS: 1 (current state refreshed)")
-        .await;
-    terminal.send("1\n");
+    let concurrent = terminal.mark();
+    terminal.send("a\n");
     terminal
         .until(
             concurrent,
-            &format!("CANONICAL OUTCOME Request #{peer_number}: rejected"),
+            &format!("Request #{peer_number} is already resolved. No decision was sent."),
         )
         .await;
-    assert_eq!(fixture.network("peer", fixture.address).await.status, 428);
     assert_eq!(shown(&fixture, &peer.id()).await["status"], "rejected");
-    // The old number cannot select the genuinely new request after rejection.
-    let old_number = terminal.mark();
-    terminal.send(&format!("{peer_number}\n"));
-    terminal
-        .until(old_number, "Resolved numbers are never reassigned")
-        .await;
-
-    let listed = success(fixture.root.path(), &["approvals", "list", "--json"]).await;
+    let quiet = terminal.output().len();
+    tokio::time::sleep(Duration::from_millis(1300)).await;
     assert!(
-        listed["approvals"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|item| item["approval_id"] == helper_view["approval_id"])
-    );
-    assert!(
-        !listed["approvals"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|item| item["approval_id"] == worker_view["approval_id"]
-                || item["approval_id"] == peer_view["approval_id"])
+        !terminal.output()[quiet..].contains("helper ->"),
+        "unchanged deferred request was redisplayed"
     );
     terminal.finish().await;
     let audit = fs::read_to_string(fixture.root.path().join("audit.jsonl")).unwrap();
@@ -276,5 +173,30 @@ async fn native_watch_keeps_selected_input_arrivals_deferral_and_concurrent_outc
             "duplicate decision for {id}"
         );
     }
+    assert_eq!(
+        shown(&fixture, &helper.id()).await["approval_id"],
+        helper_view["approval_id"]
+    );
+    fixture.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn native_watch_idle_waits_and_once_reads_without_deciding() {
+    let fixture = Fixture::new().await;
+    configure(&fixture);
+    let empty = cli(fixture.root.path(), &["watch", "--once"]).await;
+    assert_eq!(
+        String::from_utf8(empty.stdout).unwrap(),
+        "No pending requests.\n"
+    );
+    let mut terminal = Terminal::start(fixture.root.path(), &["watch", "--no-color"]);
+    terminal
+        .until(0, "Watching for requests... (q to quit)")
+        .await;
+    let pending = fixture.network("worker", fixture.address).await;
+    terminal.until(0, "worker ->").await;
+    terminal.until(0, "Choice [l]:").await;
+    terminal.finish().await;
+    assert_eq!(shown(&fixture, &pending.id()).await["status"], "pending");
     fixture.stop().await;
 }

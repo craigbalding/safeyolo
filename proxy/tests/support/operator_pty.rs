@@ -127,12 +127,17 @@ impl Terminal {
     }
 
     pub(crate) async fn wait_success(&mut self) {
+        self.wait_exit(0).await;
+    }
+
+    pub(crate) async fn wait_exit(&mut self, expected: i32) {
         let status = tokio::time::timeout(Duration::from_secs(5), self.child.wait())
             .await
             .unwrap_or_else(|_| panic!("terminal did not exit: {}", self.output()))
             .unwrap();
-        assert!(
-            status.success(),
+        assert_eq!(
+            status.code(),
+            Some(expected),
             "terminal exited {status}: {}",
             self.output()
         );

@@ -432,6 +432,51 @@ fn runtime_access_changes(
         .collect()
 }
 
+fn runtime_access_summary(uid: &str, paths: &[(PathBuf, bool)]) -> String {
+    if paths.is_empty() {
+        return String::new();
+    }
+    let directories: Vec<_> = paths
+        .iter()
+        .filter(|(_, file)| !file)
+        .map(|(path, _)| crate::operator_output::path(path))
+        .collect();
+    let mut runtime_parents: Vec<_> = paths
+        .iter()
+        .filter(|(_, file)| *file)
+        .filter_map(|(path, _)| path.parent())
+        .collect();
+    runtime_parents.sort_unstable();
+    runtime_parents.dedup();
+    let mut rows = String::new();
+    if !directories.is_empty() {
+        rows.push_str(&crate::cli_spec::template(
+            "installer",
+            "traversal",
+            &[("uid", uid), ("directories", &directories.join(", "))],
+        ));
+    } else {
+        rows.push_str(&crate::cli_spec::template(
+            "installer",
+            "uid",
+            &[("uid", uid)],
+        ));
+    }
+    if !runtime_parents.is_empty() {
+        let parents = runtime_parents
+            .iter()
+            .map(|path| crate::operator_output::path(path))
+            .collect::<Vec<_>>()
+            .join(", ");
+        rows.push_str(&crate::cli_spec::template(
+            "installer",
+            "runtime",
+            &[("runtime_paths", &parents)],
+        ));
+    }
+    crate::cli_spec::template("installer", "access", &[("acl_changes", &rows)])
+}
+
 fn permissions(value: &str) -> u32 {
     value.chars().take(3).fold(0, |bits, c| {
         bits | match c {
@@ -1169,34 +1214,46 @@ fn prepare(root: &Path, args: &[String], applied: &mut Vec<String>) -> Result<Se
             Err(error) => Some(Err(error)),
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let access_needed = if let Some(mapping) = planned_mapping {
-        if command_path("getfacl").is_some() {
-            !runtime_access_changes(&destination, mapping)?.is_empty()
-        } else {
-            true
-        }
-    } else {
-        true
-    };
-    if access_needed || !pending_runtime_paths.is_empty() {
+    let runtime_changes = planned_mapping
+        .filter(|_| command_path("getfacl").is_some())
+        .map(|mapping| runtime_access_changes(&destination, mapping))
+        .transpose()?;
+    let mut runtime_acl_paths: Vec<_> = runtime_changes
+        .iter()
+        .flatten()
+        .map(|(path, _, _)| (path.clone(), path.is_file()))
+        .collect();
+    runtime_acl_paths.extend(pending_runtime_paths.iter().cloned());
+    if runtime_changes.is_none() || !runtime_acl_paths.is_empty() {
         changes.push("allow the selected sandbox-root UID to traverse private runtime parent directories and read or execute the selected runtime payload".into());
     }
-    if kvm
+    let kvm_access_needed = kvm
         && (command_path("getfacl").is_none()
             || planned_mapping
                 .map(|mapping| kvm_access_change(Path::new("/dev/kvm"), mapping))
                 .transpose()?
                 .flatten()
                 .is_some()
-            || planned_mapping.is_none())
-    {
+            || planned_mapping.is_none());
+    if kvm_access_needed {
         changes.push("allow the selected sandbox-root GID to read and write /dev/kvm; repair a selected root UID denial if required, while preserving other ACL permissions".into());
     }
     if !changes.is_empty() {
-        eprintln!(
-            "SafeYolo needs these host changes:\n  {}",
-            changes.join("\n  ")
-        );
+        let uid = planned_mapping
+            .map(|mapping| mapping.uid_base.to_string())
+            .unwrap_or_else(|| "not allocated yet".into());
+        let access_summary = runtime_access_summary(&uid, &runtime_acl_paths);
+        if !access_summary.is_empty() {
+            eprintln!("{access_summary}");
+        }
+        if runtime_changes.is_none() {
+            eprintln!(
+                "{}",
+                crate::cli_spec::template("installer", "access_unavailable", &[])
+            );
+        }
+        // Missing packages, delegation and AppArmor remain separate actual
+        // changes, disclosed before the same decision with their privilege.
         for (command, purpose) in &package_commands {
             crate::host_sudo::preview(command, purpose)?;
         }
@@ -1209,65 +1266,70 @@ fn prepare(root: &Path, args: &[String], applied: &mut Vec<String>) -> Result<Se
         if entry_setup_needed {
             crate::host_sudo::preview(&namespace_profile, &namespace_profile_purpose)?;
         }
-        if let Some(mapping) = planned_mapping.filter(|_| command_path("getfacl").is_some()) {
-            for change in runtime_access_changes(&destination, mapping)? {
-                crate::host_sudo::preview(
-                    &access_command(&change),
-                    &access_purpose(&change.0, &format!("UID {}", mapping.uid_base)),
-                )?;
-            }
-            if kvm && let Some(change) = kvm_access_change(Path::new("/dev/kvm"), mapping)? {
-                crate::host_sudo::preview(
-                    &access_command(&change),
-                    &access_purpose(
-                        &change.0,
-                        &format!(
-                            "mapped root GID {} (UID {})",
-                            mapping.gid_base, mapping.uid_base
-                        ),
-                    ),
-                )?;
-            }
-        } else if access_needed || kvm {
+        if kvm_access_needed {
             eprintln!(
-                "Final ACL commands and mapped IDs will be shown after the required host tools or ID ranges are available, before those commands run."
+                "Mapped guest root also needs the selected /dev/kvm access; exact ACLs are available in details."
             );
         }
-        if !pending_runtime_paths.is_empty() {
-            let identity = planned_mapping
-                .map(|mapping| format!("mapped guest-root UID {}", mapping.uid_base))
-                .unwrap_or_else(|| "the selected mapped guest-root UID".into());
-            eprintln!(
-                "After creating the following runtime paths, installation checks access for {identity} and adds only missing access:"
-            );
-            for (path, file) in &pending_runtime_paths {
-                eprintln!(
-                    "  {}: {}",
-                    if *file {
-                        "read and execute runtime file"
-                    } else {
-                        "traverse directory (not list or read files)"
-                    },
-                    path.display()
-                );
-            }
-            eprintln!(
-                "A directory ACL covers the whole named directory. These ACLs persist until removed; other principals keep their effective permissions. Exact ACL commands are shown when the paths exist, before they run."
-            );
-        }
-        eprintln!(
-            "The host proxy and launcher run as {owner}. Guest extraction, ownership mapping and failed-stage cleanup use delegated user namespaces without host sudo. Only the host commands shown above need the displayed privileges."
-        );
         if !yes {
-            eprint!("Allow these host changes? [y/N] ");
-            io::stderr().flush()?;
-            let mut answer = String::new();
-            crate::terminal_input::read_line(&mut answer)?;
-            if !matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes") {
-                return Err("host preparation was declined; no host changes were applied. Run the installer again when ready".into());
+            eprintln!("{}", crate::cli_spec::template("installer", "choices", &[]));
+            loop {
+                let choice = crate::cli_spec::choose("installer", "consent", &[], None)?;
+                match choice.as_deref() {
+                    Some("y") => break,
+                    Some("d") => {
+                        eprintln!("UID {uid}");
+                        if let Some(mapping) =
+                            planned_mapping.filter(|_| command_path("getfacl").is_some())
+                        {
+                            for change in runtime_access_changes(&destination, mapping)? {
+                                eprintln!(
+                                    "  {}: {}",
+                                    if change.0.is_file() {
+                                        "Read/execute"
+                                    } else {
+                                        "Traverse"
+                                    },
+                                    change.0.display()
+                                );
+                                eprintln!(
+                                    "Command: {}",
+                                    crate::host_sudo::display(&access_command(&change))
+                                );
+                            }
+                            if kvm
+                                && let Some(change) =
+                                    kvm_access_change(Path::new("/dev/kvm"), mapping)?
+                            {
+                                crate::host_sudo::preview(
+                                    &access_command(&change),
+                                    &access_purpose(
+                                        &change.0,
+                                        &format!("UID {}", mapping.uid_base),
+                                    ),
+                                )?;
+                            }
+                        }
+                        for (path, file) in &pending_runtime_paths {
+                            eprintln!(
+                                "  Pending {}: {}",
+                                if *file { "read/execute" } else { "traversal" },
+                                path.display()
+                            );
+                        }
+                    }
+                    _ => {
+                        eprintln!(
+                            "{}",
+                            crate::cli_spec::template("installer", "cancelled", &[])
+                        );
+                        return Err(crate::terminal_input::Cancelled.into());
+                    }
+                }
             }
         }
     }
+
     for (mut command, purpose) in package_commands {
         execute(&mut command, purpose, applied)?;
     }
@@ -1441,7 +1503,17 @@ pub(super) fn run(root: &Path, args: &[String]) -> Result<(), Error> {
                 show_prepared(&settings, &applied)?;
                 Ok(())
             })();
-            result.map_err(|error|format!("{error}\nHost changes and attempted operations: {}. Completed changes remain; retry reuses valid prerequisites",if applied.is_empty(){"none".into()}else{applied.join("; ")}).into())
+            match result {
+                Err(error) if error.downcast_ref::<crate::terminal_input::Cancelled>().is_some() => {
+                    if crate::operator_output::json_requested() { crate::operator_output::json(&json!({"state":"cancelled"}))?; }
+                    Ok(())
+                }
+                Err(error) if error.downcast_ref::<io::Error>().is_some_and(|error| error.kind() == io::ErrorKind::Interrupted) => {
+                    eprintln!("{}", crate::cli_spec::template("installer", "cancelled", &[]));
+                    Err(error)
+                }
+                result => result.map_err(|error|format!("{error}\nHost changes and attempted operations: {}. Completed changes remain; retry reuses valid prerequisites",if applied.is_empty(){"none".into()}else{applied.join("; ")}).into()),
+            }
         }
         _ => Err(format!("use host prepare\n{}", linux_host::HELP).into()),
     }
@@ -1472,6 +1544,35 @@ fn show_prepared(settings: &Settings, applied: &[String]) -> Result<(), Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn runtime_acl_summary_omits_empty_plans_and_uses_only_selected_paths() {
+        // Package/AppArmor/ID changes do not imply any runtime ACL change.
+        assert!(runtime_access_summary("100000", &[]).is_empty());
+        let traversal =
+            runtime_access_summary("100000", &[(PathBuf::from("/srv/private runtime"), false)]);
+        assert!(
+            traversal.contains("Guest-root UID 100000: traverse /srv/private runtime."),
+            "{traversal}"
+        );
+        assert!(
+            !traversal.contains("Runtime files in") && !traversal.contains("/home/"),
+            "{traversal}"
+        );
+        let files = runtime_access_summary(
+            "100000",
+            &[
+                (PathBuf::from("/opt/runtime/runsc"), true),
+                (PathBuf::from("/opt/runtime/gvisor-bin/gvisor_sentry"), true),
+            ],
+        );
+        assert!(files.contains("Guest-root UID 100000"), "{files}");
+        assert!(
+            files.contains("Runtime files in /opt/runtime, /opt/runtime/gvisor-bin"),
+            "{files}"
+        );
+        assert!(!files.contains(": traverse "), "{files}");
+    }
 
     #[test]
     #[ignore = "requires getfacl, setfacl and a POSIX ACL-capable temporary directory"]

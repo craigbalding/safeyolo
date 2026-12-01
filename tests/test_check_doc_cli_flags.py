@@ -77,6 +77,7 @@ def test_readme_quick_start_drift_runs_in_existing_command_check(
 def test_native_usage_adds_real_host_commands_and_rejects_invented_flags():
     surface = mod._native_cli_surface()
     for invocation in (
+        "safeyolo --version",
         "safeyolo agent launch",
         "safeyolo agent launch PATH --harness claude --launcher tmux-window",
         "safeyolo agent create marker --workspace PATH --memory 640",

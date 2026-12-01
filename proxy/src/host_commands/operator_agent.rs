@@ -156,7 +156,7 @@ pub(super) async fn add(args: &[String]) -> Result<i32, Error> {
         } else {
             println!(
                 "{}",
-                cli_spec::template("add", "saved", &[("name", name), ("folder", folder)])
+                cli_spec::template("agent", "saved", &[("name", name)])
             );
         }
         return Ok(0);
@@ -256,39 +256,80 @@ pub(super) async fn config(args: &[String]) -> Result<i32, Error> {
         )?;
         return Ok(0);
     }
-    let mut fields = serde_json::to_value(&saved)?;
-    fields["launcher_label"] = launcher_label(&launcher).into();
-    fields["memory"] = saved
-        .memory_mb
-        .map_or_else(
-            || "4096 MiB (default)".into(),
-            |value| format!("{value} MiB"),
-        )
-        .into();
-    fields["default_args"] = if saved.user_default_args.is_empty() {
-        "not set".into()
-    } else {
-        saved.user_default_args.join(" ")
+    if edit {
+        for (key, value) in &settings {
+            if key == "memory_mb" {
+                println!(
+                    "{}",
+                    cli_spec::template(
+                        "agent",
+                        "memory_saved",
+                        &[("name", name), ("memory", value)]
+                    )
+                );
+            } else if key.contains("mount") {
+                println!(
+                    "{}",
+                    cli_spec::template("agent", "mount_saved", &[("name", name)])
+                );
+            } else {
+                println!(
+                    "{}",
+                    cli_spec::template(
+                        "agent",
+                        "setting_saved",
+                        &[
+                            ("name", name),
+                            ("setting", &key.replace('_', " ")),
+                            ("value", &operator_output::text(&json!(value)))
+                        ]
+                    )
+                );
+            }
+        }
+        return Ok(0);
     }
-    .into();
-    fields["mounts"] = if saved.mounts.is_empty() {
+    let harness = saved
+        .host_script
+        .as_deref()
+        .and_then(|path| Path::new(path).file_name())
+        .and_then(|name| name.to_str())
+        .map(|name| match name {
+            "claude-host-setup.sh" => "Claude",
+            "codex-host-setup.sh" => "Codex",
+            _ => name,
+        })
+        .unwrap_or("not configured");
+    let workspace = saved
+        .folder
+        .as_deref()
+        .map(|path| operator_output::path(Path::new(path)))
+        .unwrap_or_else(|| "not configured".into());
+    let mounts = if saved.mounts.is_empty() {
         "none".into()
     } else {
-        saved.mounts.join(", ")
-    }
-    .into();
+        saved
+            .mounts
+            .iter()
+            .map(|mount| operator_output::text(&json!(mount)))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
     println!(
         "{}",
-        cli_spec::template("config", "title", &[("name", name)])
+        cli_spec::template(
+            "agent",
+            "settings",
+            &[
+                ("name", name),
+                ("workspace", &workspace),
+                ("harness", harness),
+                ("memory", &saved.memory_mb.unwrap_or(4096).to_string()),
+                ("mounts", &mounts)
+            ]
+        )
     );
-    for row in cli_spec::output("config")["columns"].as_array().unwrap() {
-        let label = row[0].as_str().unwrap();
-        let key = row[1].as_str().unwrap();
-        operator_output::field(label, &fields[key]);
-    }
-    if edit {
-        println!("{}", cli_spec::template("config", "activation", &[]));
-    }
+
     Ok(0)
 }
 
@@ -301,27 +342,38 @@ pub(super) async fn remove(args: &[String]) -> Result<i32, Error> {
     let mut apply = input.get("--yes").is_some();
     let keep_home = input.get("--keep-home").is_some();
     if !apply {
+        if operator_output::json_requested()
+            || !std::io::stdin().is_terminal()
+            || !std::io::stdout().is_terminal()
+        {
+            return Err(cli_spec::UsageError("Removal requires --yes without an interactive terminal. Inspect the selected agent before removing it.".into()).into());
+        }
         let preview = host_lifecycle::remove(&selected, false, keep_home).await?;
-        let ready = preview["ok"] == true;
-        show_removal(&preview)?;
-        if !ready {
+        if preview["ok"] != true {
+            show_removal(&preview)?;
             return Ok(1);
         }
-        if !operator_output::json_requested()
-            && std::io::stdin().is_terminal()
-            && std::io::stdout().is_terminal()
-        {
-            apply = crate::host_launch::input(&cli_spec::template("remove", "prompt", &[]))?
-                .is_some_and(|answer| matches!(answer.to_ascii_lowercase().as_str(), "y" | "yes"));
-            if !apply {
-                println!(
-                    "{}",
-                    cli_spec::template("remove", "cancelled", &[("name", name)])
-                );
-                return Ok(0);
-            }
-        } else {
-            return Ok(2);
+        let workspace = selected
+            .folder
+            .as_deref()
+            .map(|path| operator_output::path(Path::new(path)))
+            .unwrap_or_else(|| "not configured".into());
+        println!(
+            "{}",
+            cli_spec::template(
+                "agent",
+                if keep_home {
+                    "remove_keep_home"
+                } else {
+                    "remove"
+                },
+                &[("name", name), ("workspace", &workspace)]
+            )
+        );
+        apply = cli_spec::choose("agent", "remove", &[], None)?.as_deref() == Some("y");
+        if !apply {
+            println!("{}", cli_spec::template("agent", "kept", &[("name", name)]));
+            return Ok(0);
         }
     }
     let report = host_lifecycle::remove(&selected, apply, keep_home).await?;
@@ -337,14 +389,21 @@ fn show_removal(report: &Value) -> Result<(), Error> {
         println!(
             "{}",
             cli_spec::template(
-                "remove",
+                "agent",
                 "removed",
-                &[("name", report["agent"].as_str().unwrap_or_default())]
+                &[
+                    ("name", report["agent"].as_str().unwrap_or_default()),
+                    (
+                        "home_state",
+                        if report["home_retained"] == true {
+                            "kept"
+                        } else {
+                            "removed"
+                        }
+                    )
+                ]
             )
         );
-        if report["home_retained"] == true {
-            operator_output::field("Private home kept", &report["home"]);
-        }
     } else {
         operator_output::field("Instance", &report["root"]);
         operator_output::field("Agent", &report["agent"]);
@@ -358,274 +417,19 @@ fn show_removal(report: &Value) -> Result<(), Error> {
 }
 
 pub(super) async fn diag(selected: &host_agents::Agent, hang: bool) -> Result<i32, Error> {
-    use std::{os::unix::fs::FileTypeExt, time::Duration};
-
     let mut report = super::diagnostics(selected).await?;
-    let command = host_lifecycle::current_instance_command()?;
-    let name = host_lifecycle::shell_quote(&selected.name);
-    let inspect_status = format!("Inspect the current state: {command} agent status {name}");
-    let inspect_launcher = format!("Inspect the saved launcher: {command} agent config {name}");
-    let start_agent = format!("Prepare the sandbox and listener: {command} agent start {name}");
-    let inspect_proxy = format!("Inspect the proxy: {command} status");
-    let inspect_logs = format!("Inspect retained logs: {command} logs --agent {name}");
-    let config = crate::native_config::read(&host_platform::config_path());
-    let listener = config.as_ref().ok().and_then(|config| {
-        config
-            .listeners
-            .iter()
-            .find(|row| row.agent_id == selected.name)
-    });
-    let address = listener.and_then(|row| row.source_id());
-    let socket = report["proxy_attachment"]["socket"].as_str().map(Path::new);
-    let running = report["runtime_state"] == "running";
-    let transport = report["proxy_attachment"]["state"] == "ready";
-    let proxy = report["proxy_state"] == "running";
-    let launcher_ready = report["launcher"]["kind"].is_string();
-    let message = |id: &str| operator_output::text(&report[id]);
-    let mut observed = std::collections::BTreeMap::new();
-    observed.insert(
-        "agent_config",
-        (
-            "pass",
-            host_agents::policy_path()?.display().to_string(),
-            "",
-        ),
-    );
-    observed.insert(
-        "supervisor",
-        (
-            if report["agent_state"] == "unknown" {
-                "warn"
-            } else {
-                "pass"
-            },
-            message("agent_state"),
-            inspect_status.as_str(),
-        ),
-    );
-    observed.insert(
-        "launcher",
-        (
-            if launcher_ready { "pass" } else { "warn" },
-            launcher_label(&report["launcher"]),
-            inspect_launcher.as_str(),
-        ),
-    );
-    observed.insert(
-        "agent_map",
-        (
-            if listener.is_some() {
-                "pass"
-            } else if running {
-                "fail"
-            } else {
-                "warn"
-            },
-            if listener.is_some() {
-                "Configured native listener".into()
-            } else {
-                "No configured listener for this agent".into()
-            },
-            start_agent.as_str(),
-        ),
-    );
-    observed.insert(
-        "attribution",
-        match address {
-            Some(ip) => ("pass", ip, ""),
-            None if listener.is_some() => (
-                "fail",
-                "Listener has no source IP".into(),
-                "Inspect this agent's listener and audit events.",
-            ),
-            None => ("skip", "No listener to check".into(), ""),
-        },
-    );
-    observed.insert(
-        "proxy_socket",
-        match socket {
-            Some(path)
-                if path
-                    .symlink_metadata()
-                    .is_ok_and(|metadata| metadata.file_type().is_socket()) =>
-            {
-                ("pass", path.display().to_string(), "")
-            }
-            Some(path) => (
-                "fail",
-                format!("{} is missing or is not a Unix socket", path.display()),
-                "Inspect the proxy and its current listener.",
-            ),
-            None => ("skip", "No socket recorded".into(), ""),
-        },
-    );
-    observed.insert(
-        "proxy_process",
-        (
-            if proxy { "pass" } else { "fail" },
-            if proxy {
-                "Rust proxy running".into()
-            } else {
-                "Rust proxy not verified running".into()
-            },
-            inspect_proxy.as_str(),
-        ),
-    );
-    observed.insert(
-        "sandbox",
-        (
-            if running { "pass" } else { "fail" },
-            message("runtime_state"),
-            inspect_status.as_str(),
-        ),
-    );
-    observed.insert(
-        "proxy_transport",
-        if transport {
-            ("pass", "Connected to the agent Unix socket".into(), "")
-        } else if socket.is_some() && proxy {
-            (
-                "fail",
-                "Agent Unix socket did not accept a connection".into(),
-                inspect_logs.as_str(),
-            )
-        } else {
-            ("skip", "No available agent proxy listener".into(), "")
-        },
-    );
-    let agent_api = match (config, socket.filter(|_| transport)) {
-        (Ok(config), Some(socket)) => {
-            let token = config.data_dir().join("agent_token");
-            // Probe the same local-only route as the guest helper. Identity comes
-            // from the attributed Unix listener, never from a caller header.
-            let result = tokio::time::timeout(Duration::from_secs(5), async {
-                let request = |path| {
-                    crate::native_client::helper_timeout(
-                        Some(socket),
-                        &token,
-                        path,
-                        hyper::Method::GET,
-                        Value::Null,
-                        Duration::from_secs(2),
-                    )
-                };
-                request("/health").await?;
-                request("/api/test-context/current").await
-            })
-            .await;
-            match result {
-                Ok(Ok(response)) if response["agent"] == selected.name => (
-                    "pass",
-                    "Agent API ready with verified source attribution".into(),
-                    "",
-                ),
-                Ok(Ok(response)) => (
-                    "fail",
-                    format!(
-                        "Expected {}, got {}",
-                        selected.name,
-                        operator_output::text(&response["agent"])
-                    ),
-                    "Inspect the listener's attribution configuration.",
-                ),
-                Ok(Err(error)) => (
-                    "fail",
-                    error.to_string(),
-                    "Inspect this agent's proxy logs and Agent API token configuration.",
-                ),
-                Err(_) => (
-                    "fail",
-                    "Timed out probing the Agent API".into(),
-                    "Inspect this agent's proxy logs.",
-                ),
-            }
-        }
-        _ => ("skip", "No available agent proxy listener".into(), ""),
-    };
-    observed.insert("agent_api", agent_api);
-    let mut checks = cli_spec::output("diag")["checks"].as_array().unwrap().iter().map(|row| {
-        let id = row[0].as_str().unwrap();
-        let (status, message, action) = &observed[id];
-        json!({"id":id,"name":row[1],"status":status,"message":message,"next_action":(!action.is_empty() && *status != "pass").then_some(action)})
-    }).collect::<Vec<_>>();
-    #[cfg(target_os = "macos")]
-    {
-        let shell = &report["shell"];
-        let (status, message) = if shell["state"] == "ready" {
-            ("pass", "SSH banner received".into())
-        } else {
-            ("warn", operator_output::text(&shell["error"]))
-        };
-        checks.insert(
-            1,
-            json!({"id":"ssh_banner","name":"SSH banner","status":status,"message":message}),
-        );
-        let helper = &report["private_control"];
-        checks.insert(2, json!({"id":"helper","name":"VM helper control","status":if helper["error"].is_null() {"pass"} else {"warn"},"message":helper["error"].as_str().unwrap_or("Helper replied to status") }));
-    }
     if hang {
         #[cfg(target_os = "macos")]
-        let (status, message) =
-            match crate::host_runs::control(&selected.name, json!({"operation":"dump"})).await {
-                Ok(value) => {
-                    report["hang_dump"] = value;
-                    (
-                        "pass",
-                        "VM helper returned its bounded dump. See --json for details.".to_owned(),
-                    )
-                }
-                Err(error) => ("warn", error.to_string()),
-            };
-        #[cfg(not(target_os = "macos"))]
-        let (status, message) = (
-            "warn",
-            "The VZ helper control channel is macOS-only.".to_owned(),
-        );
-        checks.insert(
-            1,
-            json!({"id":"hang","name":"VM hang dump","status":status,"message":message}),
-        );
-    }
-    let count = |status| {
-        checks
-            .iter()
-            .filter(|check| check["status"] == status)
-            .count()
-    };
-    let (pass, fail, warn, skip) = (count("pass"), count("fail"), count("warn"), count("skip"));
-    if operator_output::json_requested() {
-        report["checks"] = json!(checks);
-        report["summary"] = json!({"pass":pass,"fail":fail,"warn":warn,"skip":skip});
-        operator_output::json(&report)?;
-    } else {
-        println!(
-            "{}\n",
-            cli_spec::template("diag", "title", &[("name", &selected.name)])
-        );
-        for check in &checks {
-            println!(
-                "  {}  {}: {}",
-                operator_output::text(&check["status"]).to_uppercase(),
-                operator_output::text(&check["name"]),
-                operator_output::text(&check["message"])
-            );
-            if let Some(action) = check["next_action"].as_str() {
-                println!("        -> {action}");
-            }
+        {
+            report["hang_dump"] =
+                crate::host_runs::control(&selected.name, serde_json::json!({"operation":"dump"}))
+                    .await?;
         }
-        println!(
-            "\n  {}",
-            cli_spec::template(
-                "diag",
-                "summary",
-                &[
-                    ("pass", &pass.to_string()),
-                    ("fail", &fail.to_string()),
-                    ("warn", &warn.to_string()),
-                    ("skip", &skip.to_string())
-                ]
-            )
-        );
+        #[cfg(not(target_os = "macos"))]
+        {
+            report["hang_dump"] = serde_json::json!({"state":"unavailable", "reason":"The VZ helper control channel is macOS-only."});
+        }
     }
-    Ok(i32::from(fail != 0))
+    super::print(&report)?;
+    Ok(0)
 }

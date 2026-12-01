@@ -57,9 +57,10 @@ status is 1 for a failed or unknown required check, and 0 otherwise. It does not
 start or repair services. A skipped check is not a pass.
 
 The [operator CLI specification](../proxy/operator-cli.json) drives native
-command discovery, aliases, and the migrated output templates. Run
+command discovery, aliases, output, prompts and input choices. Run
 `safeyolo cli reference > safeyolo-cli-reference.html` to browse the command
-syntax and projected transcripts for a candidate build. `safeyolo cli spec`
+syntax and approved interaction scenarios for a candidate build. Those scenarios
+are specification inputs, not captured execution results. `safeyolo cli spec`
 prints the exact specification used to build that binary.
 
 Doctor reads the configured audit path and retained flow database, including
@@ -639,14 +640,15 @@ safeyolo observations --json
 ```
 
 For another installed instance, put `--instance-dir /path/to/instance` or
-`--config /path/to/selected.toml` before `observations`. The report identifies
-the selected config, durable `instance_id` and process `runtime_id`. The CLI
+`--config /path/to/selected.toml` before `observations`. The detailed report names
+the durable instance and process runtime. JSON also identifies the selected
+configuration in `source`. The CLI
 checks the returned instance against the selected installation's identity.
 JSON preserves the existing stats owner's values under `observations`;
 `source` identifies their owner and effective queue, payload and capture state.
 
-The ordinary report summarizes capture state, attempted observations and losses,
-and output delivery. `--details` shows all counters and transport histograms.
+The ordinary report shows request and connection counts and recorded loss ranges.
+`--details` shows capture availability, all counters and transport histograms.
 The measurements aggregate all agents, requests and connections in that runtime.
 They are not evidence about an individual retained connection or request.
 Reload preserves counters, namespace and effective observation settings.
@@ -666,8 +668,8 @@ the process remains running afterward or retrieve historical aggregates.
 
 Attempted observations, canonical admission loss, delivered consumer metadata
 and individual sink loss have different counters. A zero sink counter does not
-prove delivery or availability; check `source` for capture and subscription
-state. Empty `payload_layers` means metadata-only observation. Wire acquisition
+prove delivery or availability; check the detailed report or JSON `source` for
+capture and subscription state. Empty `payload_layers` means metadata-only observation. Wire acquisition
 and interface/filter loss have their separate scope. Fixed behaviour series
 show counters and cumulative finite histogram buckets, counts and sums.
 Counters are sampled as traffic continues; canonical processing can lag

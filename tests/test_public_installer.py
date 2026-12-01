@@ -540,14 +540,12 @@ def test_downloaded_installation_handoff_selects_the_new_instance_beside_old_sta
     (tmp_path / "install.stdout").write_text(installed.stdout)
     (tmp_path / "install.stderr").write_text(installed.stderr)
     assert installed.returncode == 0, installed.stderr
-    assert installed.stdout.count("Installed SafeYolo:") == 1
-    assert f"Selected instance: {selected}" in installed.stdout
-    assert "Proxy and agent readiness are checked when you launch." in installed.stdout
-    assert "from your project directory (or append its workspace path)" in installed.stdout
+    assert installed.stdout.count("Installed SafeYOLO in ") == 1
+    assert f"Installed SafeYOLO in {selected}." in installed.stdout
     assert '"host_ready"' not in installed.stdout and '"runtime_ready"' not in installed.stdout
     lines = installed.stdout.splitlines()
-    launch = shlex.split(lines[lines.index("Next: launch from your project directory (or append its workspace path):") + 1])
-    status = shlex.split(lines[lines.index("To inspect this instance first:") + 1])
+    launch = shlex.split(next(line.removeprefix("From your project directory: ") for line in lines if line.startswith("From your project directory: ")))
+    status = shlex.split(next(line.removeprefix("Inspect state: ") for line in lines if line.startswith("Inspect state: ")))
     assert launch == [status[0], "--instance-dir", str(selected), "agent", "launch"]
     assert status[1:] == ["--instance-dir", str(selected), "status"]
     redirected = run(*status, env=environment)
@@ -1527,3 +1525,19 @@ def test_unsupported_target_refuses_before_download_or_root_changes(tmp_path, sy
     assert result.returncode != 0 and "Unsupported host" in result.stderr
     assert not root.exists() and not marker.exists()
     assert not Path(environment["HOME"]).exists()
+
+
+@pytest.mark.parametrize("installer_status, expected", [(3, 0), (17, 17)])
+def test_local_bootstrap_cancellation_stops_before_launch(tmp_path, installer_status, expected):
+    checkout = tmp_path / "checkout"
+    scripts = checkout / "scripts"
+    scripts.mkdir(parents=True)
+    shutil.copyfile(REPO / "install.sh", checkout / "install.sh")
+    installer = scripts / "install_native.sh"
+    installer.write_text(f"#!/usr/bin/env bash\nset -euo pipefail\nexit {installer_status}\n")
+    installer.chmod(0o700)
+    # No CLI exists: continuing into launch would fail. An ordinary installer
+    # failure must retain its exit status, even inside the composed function.
+    result = run("bash", str(checkout / "install.sh"), "--instance-dir", str(tmp_path / "instance"), "--launch")
+    assert result.returncode == expected, result.stderr
+    assert not (tmp_path / "instance").exists()

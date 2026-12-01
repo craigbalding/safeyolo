@@ -44,7 +44,14 @@ fn check(path: &Path, root: &Path) -> Result<(), Error> {
     if safeyolo_proxy::operator_output::json_requested() {
         safeyolo_proxy::operator_output::json(&json!({"valid":true,"policy_file":path}))?;
     } else {
-        println!("Policy is valid: {}", path.display());
+        println!(
+            "{}",
+            safeyolo_proxy::cli_spec::template(
+                "policy",
+                "valid",
+                &[("path", &path.display().to_string())]
+            )
+        );
     }
     Ok(())
 }
@@ -430,12 +437,28 @@ async fn run() -> Result<(), Error> {
             "spec" => print!("{}", safeyolo_proxy::cli_spec::source()),
             "reference" => print!("{}", safeyolo_proxy::cli_spec::reference()),
             "rust" => print!("{}", safeyolo_proxy::cli_spec::generated_rust()),
+            "install-handoff" => println!(
+                "{}",
+                safeyolo_proxy::cli_spec::template(
+                    "installer",
+                    "installed",
+                    &[
+                        ("root", &safeyolo_proxy::operator_output::path(&root)),
+                        (
+                            "command",
+                            &safeyolo_proxy::operator_output::instance_command(&config)?
+                        )
+                    ]
+                )
+            ),
             _ => return Err("use safeyolo cli spec, cli reference, or cli rust".into()),
         }
         return Ok(());
     }
     let mut formal_arguments = safeyolo_proxy::operator_output::without_json(&arguments);
-    if let Some(command) = safeyolo_proxy::cli_spec::find(&formal_arguments) {
+    if let Some(command) = safeyolo_proxy::cli_spec::find(&formal_arguments)
+        && command.route != safeyolo_proxy::cli_spec::Route::Native
+    {
         use safeyolo_proxy::cli_spec::Route;
 
         // The native diagnostic spelling retains its original observation
@@ -459,6 +482,7 @@ async fn run() -> Result<(), Error> {
             Route::Watch => safeyolo_proxy::coord_operator::watch(&config, &formal_arguments[1..])
                 .await
                 .map(|()| 0),
+            Route::Native => unreachable!("native command keeps its existing dispatch"),
         };
         let code = match result {
             Ok(code) => code,
@@ -645,7 +669,10 @@ async fn run() -> Result<(), Error> {
             if safeyolo_proxy::operator_output::json_requested() {
                 safeyolo_proxy::operator_output::json(&json!({"valid":true,"config":path}))?;
             } else {
-                println!("Configuration is valid: {path}");
+                println!(
+                    "{}",
+                    safeyolo_proxy::cli_spec::template("policy", "config_valid", &[("path", path)])
+                );
             }
             Ok(())
         }
@@ -692,7 +719,8 @@ async fn run() -> Result<(), Error> {
             let source = Policy::read_native_candidate(Path::new(path))?;
             match admin(&config, "/admin/policy/baseline", Method::PUT, json!({"source":source.as_str()}), Duration::from_secs(5)).await {
                 Ok(result) if result["status"] == "active" => {
-                    safeyolo_proxy::operator_output::policy(&result)?;
+                    if safeyolo_proxy::operator_output::json_requested() { safeyolo_proxy::operator_output::json(&result)?; }
+                    else { println!("{}", safeyolo_proxy::cli_spec::template("policy", "active", &[])); }
                     Ok(())
                 }
                 Ok(_) => Err("Admin API did not confirm activation; run policy show to inspect saved and active state".into()),
@@ -709,14 +737,29 @@ async fn run() -> Result<(), Error> {
                 }
             }
         }
-        _ => Err(help::usage_error(&arguments).into()),
+        _ => Err(safeyolo_proxy::cli_spec::UsageError(help::usage_error(&arguments)).into()),
     }
 }
 
 #[tokio::main]
 async fn main() {
     if let Err(error) = run().await {
-        eprintln!("safeyolo: {error}");
-        std::process::exit(1);
+        if error
+            .downcast_ref::<std::io::Error>()
+            .is_some_and(|error| error.kind() == std::io::ErrorKind::Interrupted)
+        {
+            std::process::exit(130);
+        }
+        eprintln!("{error}");
+        std::process::exit(
+            if error
+                .downcast_ref::<safeyolo_proxy::cli_spec::UsageError>()
+                .is_some()
+            {
+                2
+            } else {
+                1
+            },
+        );
     }
 }

@@ -9,7 +9,7 @@ use std::{
         unix::ffi::OsStrExt,
         unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
     },
-    path::PathBuf,
+    path::{Path, PathBuf},
 };
 
 use serde_json::{Value, json};
@@ -1993,11 +1993,227 @@ fn configured_guest_command(agent: &Agent, interactive: bool) -> Result<String, 
 }
 
 pub(crate) fn current_instance_command() -> Result<String, Error> {
-    Ok(format!(
-        "{} --config {}",
-        shell_quote(&std::env::current_exe()?.to_string_lossy()),
-        shell_quote(&crate::host_platform::config_path().to_string_lossy())
-    ))
+    use std::os::unix::fs::MetadataExt;
+    let executable = std::env::current_exe()?;
+    let identity = std::fs::metadata(&executable)?;
+    let on_path = std::env::var_os("PATH").is_some_and(|paths| {
+        std::env::split_paths(&paths)
+            .map(|path| path.join("safeyolo"))
+            .find(|path| path.is_file())
+            .is_some_and(|path| {
+                std::fs::metadata(path).is_ok_and(|other| {
+                    other.dev() == identity.dev() && other.ino() == identity.ino()
+                })
+            })
+    });
+    let command = if on_path {
+        "safeyolo".into()
+    } else {
+        shell_quote(&executable.to_string_lossy())
+    };
+    let selected = crate::host_platform::config_path();
+    let inferred = std::env::var_os("SAFEYOLO_NATIVE_CONFIG_PATH")
+        .map(PathBuf::from)
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|extension| extension == "toml")
+        })
+        .or_else(|| {
+            std::env::var_os("SAFEYOLO_CONFIG_DIR")
+                .or_else(|| std::env::var_os("SAFEYOLO_HOME"))
+                .map(|path| PathBuf::from(path).join("config.toml"))
+        })
+        .or_else(|| {
+            executable
+                .ancestors()
+                .skip(1)
+                .find(|directory| {
+                    directory.join("bin/safeyolo").is_file()
+                        && (directory.join("config.toml").is_file()
+                            || directory.join("data/instance_id").is_file())
+                })
+                .map(|root| root.join("config.toml"))
+        })
+        .unwrap_or_else(|| {
+            PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
+                .join(".safeyolo/config.toml")
+        });
+    let same = |a: &Path, b: &Path| {
+        a.canonicalize().unwrap_or_else(|_| a.to_owned())
+            == b.canonicalize().unwrap_or_else(|_| b.to_owned())
+    };
+    if same(&selected, &inferred) {
+        return Ok(command);
+    }
+    Ok(
+        if selected
+            .file_name()
+            .is_some_and(|name| name == "config.toml")
+        {
+            format!(
+                "{command} --instance-dir {}",
+                shell_quote(
+                    &selected
+                        .parent()
+                        .ok_or("configuration has no directory")?
+                        .to_string_lossy()
+                )
+            )
+        } else {
+            format!(
+                "{command} --config {}",
+                shell_quote(&selected.to_string_lossy())
+            )
+        },
+    )
+}
+
+/// Capture the ordinary terminal owner's explicit lifetime on this launch.
+/// Attach clients reuse it; background/supervisor records never acquire it.
+pub(crate) fn set_interactive_exit(
+    agent: &Agent,
+    observed: &Value,
+    stop: bool,
+) -> Result<(), Error> {
+    let _lock = LaunchLock::acquire(&agent.name)?;
+    let mut record = read_json(&launch_path(&agent.name))?.ok_or("coding launch missing")?;
+    if record["launch_id"] != observed["launch_id"] || record["agent_id"] != agent.id {
+        return Err("coding launch changed; lifetime was not changed".into());
+    }
+    if record.get("stop_on_success").is_none() {
+        record["stop_on_success"] = stop.into();
+        write_json(&launch_path(&agent.name), &record)?;
+    }
+    Ok(())
+}
+
+pub(crate) async fn finish_interactive(
+    agent: &Agent,
+    selected: &Value,
+    attach_code: i32,
+) -> Result<i32, Error> {
+    let current = runtime(agent).await?;
+    let command = current_instance_command()?;
+    let harness = if agent
+        .host_script
+        .as_deref()
+        .is_some_and(|path| path.ends_with("claude-host-setup.sh"))
+    {
+        "Claude Code"
+    } else {
+        "Coding agent"
+    };
+    if current["launch_id"] != selected["launch_id"] || current["run_id"] != selected["run_id"] {
+        return Err("Agent run changed during attachment. The current run was left intact; inspect its status before continuing.".into());
+    }
+    if current["agent_state"] == "running" {
+        println!(
+            "{}",
+            crate::cli_spec::template(
+                "launch",
+                "detached",
+                &[("name", &agent.name), ("command", &command)]
+            )
+        );
+        return Ok(attach_code);
+    }
+    if current["agent_state"] != "exited" || current["exit_code"] != 0 {
+        eprintln!(
+            "{}",
+            crate::cli_spec::template(
+                "launch",
+                "failed_exit",
+                &[
+                    ("harness", harness),
+                    ("code", &crate::operator_output::text(&current["exit_code"])),
+                    ("name", &agent.name),
+                    ("command", &command)
+                ]
+            )
+        );
+        return Ok(if attach_code == 0 { 1 } else { attach_code });
+    }
+    let record = read_json(&launch_path(&agent.name))?.ok_or("coding launch missing")?;
+    if record["stop_on_success"] != true {
+        return Ok(0);
+    }
+    let ownership = if record["launcher"]["kind"] == "supervisor" {
+        Some("supervised")
+    } else if agent
+        .lifecycle
+        .as_ref()
+        .is_some_and(|configuration| configuration.mode != scheduled::Mode::OnDemand)
+    {
+        Some("scheduled or continuous")
+    } else {
+        let publications = crate::native_client::admin(
+            &crate::host_platform::config_path(),
+            &format!("/admin/agents/{}/web", agent.id),
+            hyper::Method::GET,
+            Value::Null,
+            std::time::Duration::from_secs(5),
+        )
+        .await?;
+        if publications["publications"]
+            .as_array()
+            .is_some_and(|items| !items.is_empty())
+        {
+            Some("published service")
+        } else {
+            let services = crate::native_client::admin(
+                &crate::host_platform::config_path(),
+                "/admin/services",
+                hyper::Method::GET,
+                Value::Null,
+                std::time::Duration::from_secs(5),
+            )
+            .await?;
+            services["services"]
+                .as_array()
+                .is_some_and(|services| {
+                    services
+                        .iter()
+                        .any(|service| service["provider"] == agent.name)
+                })
+                .then_some("service")
+        }
+    };
+    if let Some(ownership) = ownership {
+        println!(
+            "{}",
+            crate::cli_spec::template(
+                "launch",
+                "lifecycle_owned",
+                &[
+                    ("name", &agent.name),
+                    ("ownership", ownership),
+                    ("command", &command)
+                ]
+            )
+        );
+        return Ok(0);
+    }
+    let check = || -> Result<(), Error> {
+        let current = read_json(&launch_path(&agent.name))?.ok_or("coding launch missing")?;
+        let run = crate::host_runs::read(&agent.name)?.ok_or("sandbox run missing")?;
+        if current["launch_id"] != selected["launch_id"] || run["run_id"] != selected["run_id"] {
+            return Err("Agent run changed before stopping. The new run was left intact.".into());
+        }
+        Ok(())
+    };
+    match stop_authorized(agent, None, &check).await {
+        Ok(result) if result["runtime_state"] == "stopped" => Ok(0),
+        _ => Err(crate::cli_spec::template(
+            "launch",
+            "stop_failed",
+            &[
+                ("harness", harness),
+                ("name", &agent.name),
+                ("command", &command),
+            ],
+        )
+        .into()),
+    }
 }
 
 pub(crate) fn shell_quote(value: &str) -> String {

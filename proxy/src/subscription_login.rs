@@ -17,7 +17,7 @@ pub use crate::credentials::SubscriptionClient as Client;
 
 /// Inspect only the explicitly selected local file. Never expose its tokens,
 /// infer provider validity, or modify a source while building a login menu.
-pub(crate) fn inspect(path: &std::path::Path, client: Client) -> Value {
+pub fn inspect(path: &std::path::Path, client: Client) -> Value {
     use std::{fs, io::Read, os::unix::fs::OpenOptionsExt};
     let result = (|| -> Result<Value, Error> {
         let mut file = fs::OpenOptions::new()

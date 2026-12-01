@@ -17,6 +17,7 @@ pub(crate) const CONFIGURATION_FIELDS: &[&str] = &[
     "folder",
     "launcher",
     "host_script",
+    "authentication",
     "memory_mb",
     "kfence_sample_interval_ms",
     "vmcore",
@@ -39,6 +40,7 @@ pub(crate) struct Agent {
     pub(crate) folder: Option<String>,
     pub(crate) launcher: Option<String>,
     pub(crate) host_script: Option<String>,
+    pub(crate) authentication: Option<String>,
     pub(crate) memory_mb: Option<i64>,
     pub(crate) kfence_sample_interval_ms: Option<i64>,
     pub(crate) vmcore: bool,
@@ -62,6 +64,7 @@ impl Agent {
             "folder",
             "launcher",
             "host_script",
+            "authentication",
             "rootfs_overlay",
             "vmcore_directory",
         ] {
@@ -81,6 +84,11 @@ impl Agent {
             }
         }
         let string = |key| table.get(key).and_then(Item::as_str).map(str::to_owned);
+        if string("authentication")
+            .is_some_and(|mode| !matches!(mode.as_str(), "client" | "host-vault"))
+        {
+            return Err("agent authentication must be client or host-vault".into());
+        }
         if table
             .get("kfence_sample_interval_ms")
             .is_some_and(|item| item.as_integer().is_none_or(|value| value < 0))
@@ -129,6 +137,7 @@ impl Agent {
             folder: string("folder"),
             launcher: string("launcher"),
             host_script: string("host_script"),
+            authentication: string("authentication"),
             memory_mb: integer("memory_mb"),
             kfence_sample_interval_ms: integer("kfence_sample_interval_ms"),
             vmcore,
@@ -660,6 +669,9 @@ pub(crate) async fn configure_with_host_state(
                 continue;
             }
             "launcher" | "host_script" | "rootfs_overlay" => value(text.as_str()),
+            "authentication" if matches!(text.as_str(), "client" | "host-vault") => {
+                value(text.as_str())
+            }
             _ => return Err(format!("unsupported agent setting: {key}").into()),
         };
     }
@@ -683,6 +695,27 @@ pub(crate) async fn configure_with_host_state(
 /// assignment; status does not migrate or rewrite configuration.
 pub(crate) fn list() -> Result<Vec<Agent>, Error> {
     list_from(&policy_path()?)
+}
+
+/// Keep the selected custody in the existing agent definition after its client
+/// configuration has been saved. The caller retains this agent's setup lock.
+pub(crate) async fn remember_authentication(
+    selected: &Agent,
+    mode: &str,
+    _setup: &crate::host_lifecycle::SetupLock,
+) -> Result<(), Error> {
+    if !matches!(mode, "client" | "host-vault") {
+        return Err("unknown authentication mode".into());
+    }
+    let path = policy_path()?;
+    let lock_path = path.clone();
+    let _policy =
+        tokio::task::spawn_blocking(move || crate::approvals::lock_policy(&lock_path)).await??;
+    let current = refresh(selected)?;
+    let mut document = read_document(&path)?;
+    document["agents"][&current.name]["authentication"] = value(mode);
+    validate_document(&path, &document)?;
+    save_document(&path, &document)
 }
 
 fn list_from(path: &Path) -> Result<Vec<Agent>, Error> {

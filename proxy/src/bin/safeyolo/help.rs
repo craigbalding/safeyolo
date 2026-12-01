@@ -3,7 +3,6 @@
 use safeyolo_proxy as sy;
 use std::ffi::OsString;
 
-const VERSION_USAGE: &str = "safeyolo --version";
 const CONFIG: &str = "safeyolo config check FILE\nValidate a TOML configuration without activating it.\nExample: safeyolo config check ./config.toml";
 
 const CORE_USAGE: &str =
@@ -16,73 +15,6 @@ safeyolo policy capabilities [--json]
 safeyolo policy assess SNAPSHOT_REQUEST_ID FILE [--json]
 safeyolo policy restore APPROVAL_ID --operation-id req-ID [--json]
 check and evaluate are read-only. apply activates a validated policy. show distinguishes saved and active policy. assess and restore use retained snapshot authority; restore prepares a separate operator decision.";
-
-const OVERVIEW: &str = "SafeYolo — run coding agents with controlled access
-
-Start here
-  agent list                List saved agents and their observed state
-  agent add NAME FOLDER     Set up and start an agent for a project folder
-  agent start NAME          Start a saved agent by name
-  status                    Inspect this instance and find the next action
-  watch                     Review pending approvals and decide in place
-
-Manage and recover
-  agent --help              Start, stop, attach, configure and diagnose agents
-  doctor                    Check host prerequisites and the request pipeline
-  logs                      Read recent audit events
-  resources                 Explain measured RAM, CPU, storage and queued work
-  inspect                   Explore an agent's access and evidence
-  upgrade                   Review and apply a packaged component upgrade
-
-Configure access
-  configure --help          Connections, support and approval delegation
-  credentials --help        Store or import selected authentication
-  services --help           Inspect and authorize scoped service access
-  policy --help             Check, assess and activate policy
-  mount --help              Protect host directories from writable extra mounts
-  tls --help                Inspect the CA, trust upstream CAs, TLS passthrough
-
-Advanced and automation
-  coord --help              Rooms, native work, signals and collaboration
-  factory --help            Set up and run supervised agent roles
-  guest --help              Acquire or select the next guest image
-  job --help                Validate, run and schedule bounded jobs
-  lab --help / demo --help  Run owned demonstrations and acceptance fixtures
-  instance --help           Ephemeral instances and cleanup
-  helpers --help            Packaging, clients, transport and authoring tools
-
-Use COMMAND --help for options and examples. Human output is the default,
-including when redirected; select --json for complete structured records.
-
-Instance selection (optional, before the command)
-  --instance-dir PATH       Select an instance directory
-  --config FILE             Select its TOML configuration instead
-Explicit selection overrides SAFEYOLO_NATIVE_CONFIG_PATH, SAFEYOLO_CONFIG_DIR,
-SAFEYOLO_HOME, then the instance containing this installed executable, then
-~/.safeyolo. Status and help never start services.
-SafeYolo does not create an instance or start the proxy as root. Use your
-ordinary host account. To override, put --dangerously-allow-root before the
-command, or set SAFEYOLO_DANGEROUSLY_ALLOW_ROOT=1 for that invocation.
-
-Examples
-  safeyolo agent add codey . --harness codex
-  safeyolo agent start codey
-  safeyolo agent list
-  safeyolo status --json";
-
-const POLICY: &str = "Policy — inspect, validate and activate access rules
-
-  show                      Inspect saved versus effective policy
-  check FILE                Validate without activating or spending quotas
-  evaluate FILE REQUEST     Evaluate a request description offline
-  apply FILE                Validate and activate a policy
-  capabilities              Discover supported policy controls
-  assess REQUEST_ID FILE    Assess a candidate against a retained snapshot
-  restore APPROVAL_ID       Prepare a snapshot restore for review
-  feeds --help              Configure and refresh destination feeds
-
-Examples: safeyolo policy show; safeyolo policy check ./policy.toml
-Select --json for complete records. apply changes effective policy; check does not.";
 
 const COORD: &str = "Coord — collaboration and canonical work
 
@@ -118,7 +50,12 @@ pub fn show(arguments: &[OsString]) -> bool {
         || words.first().is_some_and(|v| v == "help");
     words.retain(|v| !matches!(v.as_str(), "--help" | "-h" | "help" | "--json"));
     if words.is_empty() {
-        println!("{OVERVIEW}\nVersion and source identity: {VERSION_USAGE}");
+        print!(
+            "{}",
+            sy::cli_spec::output("help")[if explicit { "--help" } else { "" }]
+                .as_str()
+                .unwrap()
+        );
         return true;
     }
     let group = words[0].as_str();
@@ -144,9 +81,19 @@ pub fn show(arguments: &[OsString]) -> bool {
                 | "codex"
                 | "instance"
                 | "factory"
+                | "configure"
         );
     if !explicit && !bare_group {
         return false;
+    }
+    let page = format!(
+        "{}{}",
+        words.join(" "),
+        if explicit { " --help" } else { "" }
+    );
+    if let Some(page) = sy::cli_spec::output("help")[page].as_str() {
+        print!("{page}");
+        return true;
     }
     if let Some(help) = sy::cli_spec::help(&words) {
         print!("{help}");
@@ -167,12 +114,6 @@ pub fn show(arguments: &[OsString]) -> bool {
         {
             sy::host_commands::WEB_HELP
         }
-        "agent" if words.get(1).is_some_and(|word| word == "launch") => {
-            sy::host_commands::AGENT_LAUNCH_HELP
-        }
-        "agent" if words.get(1).is_some_and(|word| word == "auth") => {
-            sy::host_commands::AGENT_AUTH_HELP
-        }
         "agent" if words.get(1).is_some_and(|word| word == "lifecycle") => {
             println!(
                 "{}\nExample: safeyolo agent lifecycle builder status",
@@ -182,7 +123,10 @@ pub fn show(arguments: &[OsString]) -> bool {
         }
         "agent" => "Use safeyolo agent --help to choose a supported action.",
         "policy" if words.len() == 1 => {
-            println!("{POLICY}");
+            print!(
+                "{}",
+                sy::cli_spec::output("help")["policy"].as_str().unwrap()
+            );
             return true;
         }
         "policy" if words.get(1).is_some_and(|v| v == "feeds") => sy::policy_feeds::HELP,
@@ -314,10 +258,20 @@ pub fn show(arguments: &[OsString]) -> bool {
 }
 
 pub fn usage_error(arguments: &[String]) -> String {
-    match arguments.first().map(String::as_str) {
-        Some("config") => format!("unknown or incomplete configuration command\n{CONFIG}"),
-        Some("policy") => format!("unknown or incomplete policy command\n{POLICY}"),
-        _ => "unknown or incomplete command; use safeyolo --help".to_owned(),
+    let family = arguments.first().map(String::as_str).unwrap_or("CLI");
+    if let Some(command) = sy::cli_spec::find(arguments) {
+        let help = command.help();
+        let usage = help
+            .lines()
+            .find(|line| line.starts_with("Usage:"))
+            .unwrap_or("Use safeyolo --help.");
+        sy::cli_spec::template(
+            "errors",
+            "incomplete",
+            &[("family", family), ("usage", usage), ("path", command.path)],
+        )
+    } else {
+        sy::cli_spec::template("errors", "unknown_command", &[("family", family)])
     }
 }
 

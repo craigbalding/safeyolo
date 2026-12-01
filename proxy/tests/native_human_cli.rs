@@ -36,6 +36,354 @@ fn stdout(output: Output) -> String {
 }
 
 #[test]
+fn approved_help_sequences_are_exact_and_create_no_instance() {
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path().join("absent instance");
+    let spec: Value = serde_json::from_str(include_str!("../operator-cli.json")).unwrap();
+    // This digest covers the 100 literal approved text blocks at 78a0fd6b,
+    // excluding the separately labelled historical debug capture (block 8).
+    // It is computed from the approved input, never from product output.
+    let mut approved = ring::digest::Context::new(&ring::digest::SHA256);
+    for example in spec["examples"].as_array().unwrap() {
+        approved.update(example["transcript"].as_str().unwrap().as_bytes());
+    }
+    assert_eq!(spec["examples"].as_array().unwrap().len(), 100);
+    assert_eq!(
+        approved
+            .finish()
+            .as_ref()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>(),
+        "596f3d0dbb4e92f7ef93d7512a038b5a78d05a267e5df997970745bbbdcb1587"
+    );
+    for (command, expected) in spec["outputs"]["help"].as_object().unwrap() {
+        let arguments = shlex::split(command).unwrap();
+        let arguments = arguments.iter().map(String::as_str).collect::<Vec<_>>();
+        let output = cli(&root, &arguments);
+        assert!(
+            output.status.success(),
+            "{command}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(
+            output.stderr.is_empty(),
+            "help emitted an error for {command}"
+        );
+        assert_eq!(
+            String::from_utf8(output.stdout).unwrap(),
+            expected.as_str().unwrap(),
+            "{command}"
+        );
+        assert!(!root.exists(), "{command} created an instance");
+    }
+    for command in spec["commands"].as_array().unwrap() {
+        let path = command["path"].as_str().unwrap();
+        let mut arguments = path.split_whitespace().collect::<Vec<_>>();
+        arguments.push("--help");
+        let output = cli(&root, &arguments);
+        assert!(
+            output.status.success(),
+            "{path}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(
+            output.stderr.is_empty(),
+            "{path}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let expected = safeyolo_proxy::cli_spec::help(
+            &arguments
+                .iter()
+                .map(|value| (*value).to_owned())
+                .collect::<Vec<_>>(),
+        );
+        // Help requests reach the compiled leaf without loading an instance.
+        // Native helper owners retain their deliberate delegated interfaces.
+        if let Some(expected) = expected {
+            assert_eq!(
+                String::from_utf8(output.stdout).unwrap(),
+                expected,
+                "{path}"
+            );
+        }
+        assert!(!root.exists(), "{path} created an instance");
+    }
+    // This compares the command's compiled input with the source under test;
+    // an older binary cannot pass by returning a subset of familiar words.
+    let compiled: Value = serde_json::from_str(&stdout(cli(&root, &["cli", "spec"]))).unwrap();
+    assert_eq!(compiled, spec);
+}
+
+#[tokio::test]
+async fn approved_key_entry_sequence_keeps_secret_bytes_and_commits_only_after_storage_choice() {
+    let scratch = tempfile::tempdir().unwrap();
+    stdout(cli(scratch.path(), &["init"]));
+    let config = scratch.path().join("config.toml");
+    fs::write(
+        &config,
+        format!(
+            "preferred_credential_source='local'\n{}",
+            fs::read_to_string(&config).unwrap()
+        ),
+    )
+    .unwrap();
+    let mut terminal = operator_pty::Terminal::start(scratch.path(), &["credentials", "add"]);
+    terminal.until(0, "Credential name: ").await;
+    terminal.send("docs\r\n");
+    terminal.until(0, "Kind [1/2/3/s/q]: ").await;
+    let spec: Value = serde_json::from_str(include_str!("../operator-cli.json")).unwrap();
+    let kind = spec["outputs"]["credentials"]["kind"].as_str().unwrap();
+    assert!(terminal.output().replace('\r', "").contains(kind));
+    terminal.send("perhaps\n");
+    terminal.until(0, "Choose 1, 2, 3, s or q.").await;
+    terminal.send(" 1 \r");
+    terminal.until(0, "API key (input hidden): ").await;
+    terminal.send(" q secret value \r\n");
+    terminal.until(0, "Storage [1/2/d/q]: ").await;
+    assert!(!terminal.output().contains("q secret value"));
+    assert!(!scratch.path().join("data/credentials.enc").exists());
+    assert!(!scratch.path().join("data/credentials.key").exists());
+    terminal.send("d\n");
+    terminal
+        .until(0, "Anyone with both files can decrypt the credentials.")
+        .await;
+    terminal.send("1\n");
+    terminal.until(0, "Stored docs (API key).").await;
+    terminal.wait_success().await;
+    let vault = safeyolo_proxy::credentials::open_existing(&scratch.path().join("data"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        vault.get("docs").unwrap().unwrap().value.expose_secret(),
+        " q secret value "
+    );
+    for name in ["credentials.enc", "credentials.key"] {
+        assert_eq!(
+            fs::metadata(scratch.path().join("data").join(name))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o600
+        );
+    }
+    let sequence = spec["examples"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find_map(|example| {
+            let text = example["transcript"].as_str().unwrap();
+            text.contains("Stored docs (API key).").then_some(text)
+        })
+        .unwrap();
+    let expected_list = sequence
+        .rsplit("$ safeyolo credentials list\n")
+        .next()
+        .unwrap()
+        .split("$\n")
+        .next()
+        .unwrap();
+    assert_eq!(
+        stdout(cli(scratch.path(), &["credentials", "list"])),
+        expected_list
+    );
+}
+
+#[test]
+fn long_project_cells_wrap_under_their_column_without_losing_the_path() {
+    let scratch = tempfile::tempdir().unwrap();
+    let project = scratch.path().join(format!("project-{}", "x".repeat(150)));
+    fs::create_dir(&project).unwrap();
+    let root = scratch.path().join("instance");
+    stdout(cli(&root, &["init"]));
+    stdout(cli(
+        &root,
+        &[
+            "agent",
+            "create",
+            "demo",
+            "--workspace",
+            project.to_str().unwrap(),
+        ],
+    ));
+    let listed = stdout(cli(&root, &["agent", "list"]));
+    let mut lines = listed.lines();
+    let header = lines.next().unwrap();
+    let start = header.find("PROJECT").unwrap();
+    let end = header.find("HARNESS").unwrap() - 2;
+    let mut displayed = String::new();
+    let mut rows = 0;
+    for line in lines {
+        assert!(line.chars().count() <= 100, "{listed}");
+        displayed.push_str(
+            line.chars()
+                .skip(start)
+                .take(end - start)
+                .collect::<String>()
+                .trim(),
+        );
+        rows += 1;
+    }
+    assert!(rows > 1, "{listed}");
+    assert_eq!(displayed, project.to_str().unwrap());
+}
+
+#[tokio::test]
+async fn unavailable_reference_source_and_name_cancellation_create_no_store_or_preference() {
+    let scratch = tempfile::tempdir().unwrap();
+    stdout(cli(scratch.path(), &["init"]));
+    let config = scratch.path().join("config.toml");
+    fs::write(
+        &config,
+        format!(
+            "onepassword_executable={:?}\n{}",
+            scratch.path().join("absent-op").to_str().unwrap(),
+            fs::read_to_string(&config).unwrap()
+        ),
+    )
+    .unwrap();
+    let before = fs::read(&config).unwrap();
+    let mut terminal = operator_pty::Terminal::start(scratch.path(), &["credentials", "reference"]);
+    terminal.until(0, "Source [1]: ").await;
+    assert!(terminal.output().contains("Host credential source"));
+    assert!(
+        terminal
+            .output()
+            .contains("1Password - unavailable (op CLI not installed)")
+    );
+    terminal.send("2\n");
+    terminal.until(0, "Choice [q]: ").await;
+    terminal.send(" Q \r\n");
+    terminal.until(0, "No source or vault was created.").await;
+    assert!(terminal.output().contains("credentials reference"));
+    terminal.wait_success().await;
+
+    let mut terminal = operator_pty::Terminal::start(scratch.path(), &["credentials", "reference"]);
+    terminal.until(0, "Source [1]: ").await;
+    terminal.send("1\n");
+    terminal.until(0, "Credential name: ").await;
+    terminal.send("docs\n");
+    terminal.until(0, "Kind [1/2/3/s/q]: ").await;
+    assert!(
+        terminal
+            .output()
+            .contains("Source: SafeYOLO local vault (selected for this operation).")
+    );
+    terminal.send("q\n");
+    terminal.wait_success().await;
+
+    let mut terminal = operator_pty::Terminal::start(scratch.path(), &["credentials", "add"]);
+    terminal.until(0, "Credential name: ").await;
+    terminal.send(" Q \n");
+    terminal.wait_success().await;
+    assert_eq!(fs::read(&config).unwrap(), before);
+    assert!(!scratch.path().join("data/credentials.enc").exists());
+    assert!(!scratch.path().join("data/credentials.key").exists());
+}
+
+#[test]
+fn approved_empty_inventory_and_vault_do_not_infer_stored_credentials() {
+    let scratch = tempfile::tempdir().unwrap();
+    stdout(cli(scratch.path(), &["init"]));
+    let command = format!(
+        "{} --instance-dir {}",
+        shlex::try_quote(fs::canonicalize(executable()).unwrap().to_str().unwrap()).unwrap(),
+        shlex::try_quote(scratch.path().to_str().unwrap()).unwrap()
+    );
+    assert_eq!(
+        stdout(cli(scratch.path(), &["agent", "list"])),
+        format!("No agents configured.\nFrom your project directory: {command} agent launch\n")
+    );
+    let absent = stdout(cli(scratch.path(), &["credentials", "list"]));
+    assert!(absent.starts_with("No vault configured."), "{absent}");
+    assert!(!scratch.path().join("data/credentials.enc").exists());
+    assert_eq!(
+        stdout(cli(
+            scratch.path(),
+            &["credentials", "init", "--storage", "local"]
+        )),
+        "Vault ready. No credentials stored.\n"
+    );
+    let empty = stdout(cli(scratch.path(), &["credentials", "list"]));
+    assert!(empty.starts_with("Vault is empty."), "{empty}");
+    let missing = cli(scratch.path(), &["credentials", "add"]);
+    assert_eq!(missing.status.code(), Some(2));
+    assert!(missing.stdout.is_empty());
+}
+
+#[tokio::test]
+async fn credential_hidden_q_is_a_value_and_cancellation_discards_pending_writes() {
+    let scratch = tempfile::tempdir().unwrap();
+    stdout(cli(scratch.path(), &["init"]));
+    let path = scratch.path().join("config.toml");
+    fs::write(
+        &path,
+        format!(
+            "preferred_credential_source='local'\n{}",
+            fs::read_to_string(&path).unwrap()
+        ),
+    )
+    .unwrap();
+    let mut terminal = operator_pty::Terminal::start(
+        scratch.path(),
+        &[
+            "credentials",
+            "add",
+            "docs",
+            "--type",
+            "api_key",
+            "--storage",
+            "local",
+        ],
+    );
+    terminal.until(0, "API key (input hidden):").await;
+    terminal.send("q\r\n");
+    terminal.until(0, "Stored docs (API key).").await;
+    terminal.wait_success().await;
+    let vault = safeyolo_proxy::credentials::open_existing(&scratch.path().join("data"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        vault.get("docs").unwrap().unwrap().value.expose_secret(),
+        "q"
+    );
+    // A separate fresh store reaches protection selection only after reading
+    // its value. Cancellation there must leave no key or encrypted placeholder.
+    let fresh = scratch.path().join("fresh");
+    stdout(cli(&fresh, &["init"]));
+    let path = fresh.join("config.toml");
+    fs::write(
+        &path,
+        format!(
+            "preferred_credential_source='local'\n{}",
+            fs::read_to_string(&path).unwrap()
+        ),
+    )
+    .unwrap();
+    let mut terminal = operator_pty::Terminal::start(
+        &fresh,
+        &["credentials", "add", "cancelled", "--type", "api_key"],
+    );
+    terminal.until(0, "API key (input hidden):").await;
+    terminal.send("private fixture value\r\n");
+    terminal.until(0, "Storage [1/2/d/q]:").await;
+    assert!(!terminal.output().contains("private fixture value"));
+    terminal.send("q\r\n");
+    terminal.wait_success().await;
+    assert!(!fresh.join("data/credentials.enc").exists());
+    assert!(!fresh.join("data/credentials.key").exists());
+    let mut terminal = operator_pty::Terminal::start(
+        &fresh,
+        &["credentials", "add", "interrupted", "--type", "api_key"],
+    );
+    terminal.until(0, "API key (input hidden):").await;
+    terminal.send("\u{3}");
+    terminal.wait_exit(130).await;
+    assert!(!fresh.join("data/credentials.enc").exists());
+}
+
+#[test]
 fn first_use_diagnostics_show_shell_evidence_and_preserve_uncertain_state() {
     let scratch = tempfile::tempdir().unwrap();
     let root = scratch.path().join("selected instance");
@@ -54,7 +402,10 @@ fn first_use_diagnostics_show_shell_evidence_and_preserve_uncertain_state() {
     assert!(!ordinary.contains("Shell evidence:"), "{ordinary}");
     let human = stdout(cli(&root, &["agent", "diagnostics", "demo"]));
     assert!(
-        human.contains("runtime stopped") && human.contains("Shell access: unavailable"),
+        human.contains("  Sandbox       stopped       Current runtime observation\n")
+            && human.contains(
+                "  Shell         unavailable   Derived from Linux exec/control evidence;\n"
+            ),
         "{human}"
     );
     let observed: Value = serde_json::from_str(&stdout(cli(
@@ -68,12 +419,20 @@ fn first_use_diagnostics_show_shell_evidence_and_preserve_uncertain_state() {
     {
         let evidence = observed["shell"]["evidence"].as_str().unwrap();
         assert!(evidence.contains("Derived") && evidence.contains("no separate shell probe"));
-        assert!(human.contains(evidence), "{human}");
+        assert!(
+            human.contains("Derived from Linux exec/control evidence;")
+                && human.contains("no separate shell probe"),
+            "{human}"
+        );
     }
     let record = root.join("agents/demo/runtime.json");
     fs::write(&record, "corrupt").unwrap();
     let uncertain = stdout(cli(&root, &["agent", "diagnostics", "demo"]));
-    assert!(uncertain.contains("runtime unknown"), "{uncertain}");
+    assert!(
+        uncertain
+            .contains("  Sandbox       unknown       Cannot read its retained runtime record\n"),
+        "{uncertain}"
+    );
     assert_eq!(fs::read_to_string(record).unwrap(), "corrupt");
     assert!(!root.join("data/proxy-process.json").exists());
 }
@@ -153,7 +512,7 @@ fn first_use_installed_command_recovers_its_custom_instance() {
         .output()
         .unwrap();
     let human = stdout(output);
-    assert!(human.contains(root.to_str().unwrap()), "{human}");
+    assert_eq!(human, "Vault ready. No credentials stored.\n");
     assert!(root.join("data/credentials.enc").is_file());
     assert!(
         !scratch
@@ -216,7 +575,7 @@ fn first_use_rename_retains_home_identity_configuration_and_collision_refusal() 
         &["agent", "rename", "demo-0123456789ab", "demo"],
     ));
     assert!(
-        human.contains("Renamed agent demo-0123456789ab to demo"),
+        human.contains("Renamed demo-0123456789ab to demo"),
         "{human}"
     );
     let after: toml::Value =
@@ -415,7 +774,18 @@ async fn first_use_terminal_launch_uses_readable_names_preserves_explicit_names_
     fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
     let saved = fs::read(root.join("policy.toml")).unwrap();
     for (name, arguments) in [
-        ("demo", vec!["agent", "launch", project.to_str().unwrap()]),
+        (
+            "demo",
+            vec![
+                "agent",
+                "launch",
+                project.to_str().unwrap(),
+                "--harness",
+                "claude",
+                "--auth",
+                "client",
+            ],
+        ),
         (
             "chosen",
             vec![
@@ -424,24 +794,25 @@ async fn first_use_terminal_launch_uses_readable_names_preserves_explicit_names_
                 project.to_str().unwrap(),
                 "--name",
                 "chosen",
+                "--harness",
+                "claude",
+                "--auth",
+                "client",
             ],
         ),
     ] {
         let mut terminal = operator_pty::Terminal::start(&root, &arguments);
         let human = terminal
-            .until(0, "Run this setup and share this workspace? [y/N]")
+            .until(0, "Create agent and share workspace? [y/N]:")
             .await;
         assert!(
-            human.contains(&format!("SafeYolo host — agent {name}, workspace")),
+            human.contains(&format!("Agent: {name}")) && human.contains("Shared read/write:"),
             "{human}"
         );
         let after = terminal.mark();
         terminal.send("n\r");
         terminal
-            .until(
-                after,
-                "Setup declined; saved agents and services are unchanged.",
-            )
+            .until(after, "Launch cancelled. No agent was created.")
             .await;
         terminal.wait_success().await;
         assert_eq!(fs::read(root.join("policy.toml")).unwrap(), saved);
@@ -459,9 +830,20 @@ async fn first_use_terminal_launch_uses_readable_names_preserves_explicit_names_
         ],
     ));
     let saved = fs::read(root.join("policy.toml")).unwrap();
-    let refused = cli(&root, &["agent", "launch", project.to_str().unwrap()]);
+    let refused = cli(
+        &root,
+        &[
+            "agent",
+            "launch",
+            project.to_str().unwrap(),
+            "--harness",
+            "claude",
+            "--auth",
+            "client",
+        ],
+    );
     assert!(!refused.status.success());
-    assert!(String::from_utf8_lossy(&refused.stderr).contains("Choose another --name"));
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("--name demo-review"));
     assert_eq!(fs::read(root.join("policy.toml")).unwrap(), saved);
 }
 
@@ -573,7 +955,7 @@ async fn service_capabilities_without_descriptions_do_not_look_unavailable() {
     .unwrap();
     proxy.shutdown().await;
     assert!(human.contains("  reader\n"), "{human}");
-    assert!(human.contains("  writer: Write saved notes\n"), "{human}");
+    assert!(human.contains("  writer  Write saved notes\n"), "{human}");
     assert!(!human.contains("unavailable"), "{human}");
     let machine: Value = serde_json::from_str(&machine).unwrap();
     assert_eq!(machine["definition"], definition);
@@ -641,7 +1023,7 @@ async fn publication_failure_preserves_context_and_recovers_to_real_empty_result
             "{error}"
         );
         assert!(
-            error.contains("--config '") && error.contains(" status"),
+            error.contains("--instance-dir '") && error.contains(" status"),
             "{error}"
         );
         assert!(
@@ -939,19 +1321,14 @@ fn discovery_precedes_instance_access_and_does_not_create_state() {
         );
     }
     let overview = stdout(cli(&absent, &[]));
-    for action in [
-        "agent list",
-        "agent add",
-        "status",
-        "watch",
-        "--instance-dir",
-        "--json",
-    ] {
+    for action in ["agent list", "agent add", "status", "watch"] {
         assert!(
             overview.contains(action),
             "missing discoverable action {action}"
         );
     }
+    let full = stdout(cli(&absent, &["--help"]));
+    assert!(full.contains("--instance-dir") && full.contains("--json"));
     let retired = cli(&absent, &["--root", "/unselected", "status"]);
     assert!(!retired.status.success());
     assert!(!absent.exists());
@@ -971,21 +1348,30 @@ fn scoped_help_keeps_required_syntax_and_reaches_its_owners_without_configuratio
             "instance run --ephemeral",
         ),
         (vec!["coord", "start", "--help"], "--client-port PORT"),
-        (vec!["coord", "stop", "--help"], "coord stop|status"),
+        (vec!["coord", "stop", "--help"], "coord stop"),
         (vec!["coord", "room", "--help"], "coord room create NAME"),
         (vec!["coord", "status", "--help"], "ROOM"),
-        (vec!["signals"], "signals status"),
+        (vec!["signals", "--help"], "signals status"),
         (vec!["codex", "--help"], "codex prefetch DIRECTORY"),
     ] {
         let output = stdout(cli(&absent, &arguments));
         assert!(output.contains(required), "{arguments:?}: {output}");
         assert!(!absent.exists(), "help created state: {arguments:?}");
     }
-    for group in ["approvals", "traffic", "support"] {
+    for (group, required) in [
+        ("approvals", "show|explain|approve|reject ID"),
+        ("traffic", "traffic export ID FORMAT FILE"),
+        ("support", "support verify GRANT TARGET"),
+    ] {
         let output = stdout(cli(&absent, &[group, "--help"]));
-        assert!(output.contains("--help"));
+        assert!(output.contains(required), "{group}: {output}");
         assert!(!output.contains("safeyolo inspect"), "{group}: {output}");
-        assert!(output.lines().count() < 30, "{group}: {output}");
+        assert!(
+            output
+                .lines()
+                .any(|line| line.starts_with("safeyolo ") && line.contains(&format!(" {group} "))),
+            "{group}: {output}"
+        );
     }
     let run = stdout(cli(&absent, &["instance", "run", "--help"]));
     assert!(run.contains("-- COMMAND [ARGUMENTS...]"));
@@ -1012,7 +1398,7 @@ fn forwarded_program_help_reaches_agent_lookup_instead_of_cli_help() {
         assert!(!output.status.success(), "forwarded {flag} was intercepted");
         let error = String::from_utf8(output.stderr).unwrap();
         assert!(
-            error.contains("agent not found: missing-agent"),
+            error.contains("No agent named missing-agent"),
             "{flag}: {error}"
         );
     }
@@ -1024,11 +1410,11 @@ fn incomplete_configuration_and_policy_commands_show_scoped_help_without_state()
     let absent = scratch.path().join("absent instance");
     for (arguments, syntax) in [
         (vec!["config", "check"], "safeyolo config check FILE"),
-        (vec!["config", "misspelled"], "safeyolo config check FILE"),
+        (vec!["config", "misspelled"], "config --help"),
         (vec!["policy", "check"], "check FILE"),
         (vec!["policy", "evaluate"], "evaluate FILE REQUEST"),
         (vec!["policy", "apply"], "apply FILE"),
-        (vec!["policy", "misspelled"], "policy check ./policy.toml"),
+        (vec!["policy", "misspelled"], "policy --help"),
     ] {
         for structured in [false, true] {
             let mut arguments = arguments.clone();
@@ -1036,11 +1422,12 @@ fn incomplete_configuration_and_policy_commands_show_scoped_help_without_state()
                 arguments.insert(0, "--json");
             }
             let output = cli(&absent, &arguments);
-            assert!(!output.status.success(), "{arguments:?}");
+            assert_eq!(output.status.code(), Some(2), "{arguments:?}");
             assert!(output.stdout.is_empty(), "diagnostics belong on stderr");
             let error = String::from_utf8(output.stderr).unwrap();
             assert!(
-                error.contains("unknown or incomplete") && error.contains(syntax),
+                (error.contains("Incomplete") || error.contains("Unknown"))
+                    && error.contains(syntax),
                 "{error}"
             );
             assert!(error.lines().count() < 20, "{error}");
@@ -1060,8 +1447,8 @@ fn factory_preview_has_human_results_and_explicit_full_contracts() {
         root,
         &["factory", "setup", contract.to_str().unwrap(), "--preview"],
     ));
-    assert!(human.contains("Instance:") && human.contains("AUTHENTICATION"));
-    assert!(human.contains("Contract change:") && human.contains("--preview --json"));
+    assert!(human.contains("backlog - proposed setup") && human.contains("Owner: forge"));
+    assert!(human.contains("Reviewer: lens") && human.contains("No changes made."));
     assert!(!human.contains("selected_contract") && !human.contains("contract_text"));
     assert!(human.lines().count() < 90, "{human}");
     let full: Value = serde_json::from_str(&stdout(cli(
@@ -1093,7 +1480,7 @@ fn empty_inventory_and_redirected_status_are_human_and_json_is_explicit() {
     stdout(cli(&root, &["init"]));
     let inventory = stdout(cli(&root, &["agent", "list"]));
     assert!(inventory.contains("No agents configured"));
-    assert!(inventory.contains("agent add NAME FOLDER"));
+    assert!(inventory.contains("agent launch"));
     assert!(!inventory.trim_start().starts_with('{'));
     let report: Value =
         serde_json::from_str(&stdout(cli(&root, &["agent", "list", "--json"]))).unwrap();
@@ -1178,7 +1565,7 @@ fn saved_mount_and_lifecycle_results_keep_the_agent_effect_and_activation() {
 }
 
 #[test]
-fn stopped_agent_recovery_keeps_the_executable_and_selected_config() {
+fn stopped_status_keeps_custom_config_with_conflicting_environment() {
     let scratch = tempfile::tempdir().unwrap();
     let a = scratch.path().join("old instance");
     let b = scratch.path().join("selected 'instance");
@@ -1211,14 +1598,15 @@ fn stopped_agent_recovery_keeps_the_executable_and_selected_config() {
             .output()
             .unwrap(),
     );
-    let resume = output.split("Resume: ").nth(1).unwrap().trim();
-    assert!(resume.ends_with(" agent launch --name work"), "{output}");
-    // Follow the emitted executable/config prefix through the actual shell,
-    // inspecting the same agent before any launch or authentication effect.
-    let inspect = resume.replace(" agent launch --name work", " agent status work --json");
-    let selected: Value = serde_json::from_str(&stdout(
-        Command::new("sh")
-            .args(["-c", &inspect])
+    assert!(
+        output.contains("work - sandbox stopped;") && !output.contains("Resume:"),
+        "{output}"
+    );
+    let report: Value = serde_json::from_str(&stdout(
+        Command::new(executable())
+            .arg("--config")
+            .arg(&selected_config)
+            .args(["agent", "status", "work", "--json"])
             .env("SAFEYOLO_NATIVE_CONFIG_PATH", a.join("config.toml"))
             .env("SAFEYOLO_CONFIG_DIR", &a)
             .env("SAFEYOLO_HOME", &a)
@@ -1228,8 +1616,8 @@ fn stopped_agent_recovery_keeps_the_executable_and_selected_config() {
     .unwrap();
     let old: Value =
         serde_json::from_str(&stdout(cli(&a, &["agent", "status", "work", "--json"]))).unwrap();
-    assert_ne!(selected["agent_id"], old["agent_id"]);
-    assert_eq!(selected["runtime_state"], "stopped");
+    assert_ne!(report["agent_id"], old["agent_id"]);
+    assert_eq!(report["runtime_state"], "stopped");
     assert_eq!(fs::read(a.join("policy.toml")).unwrap(), old_policy);
     assert!(!a.join("data/proxy-process.json").exists());
     assert!(!b.join("data/proxy-process.json").exists());
@@ -1390,7 +1778,7 @@ fn tls_settings_preserve_other_configuration_and_report_activation() {
         &root,
         &["tls", "passthrough", "add", "EXAMPLE.COM:443"],
     ));
-    assert!(output.contains("Restart the proxy"));
+    assert!(output.contains("next proxy start"));
     let list = stdout(cli(&root, &["tls", "passthrough", "list"]));
     assert!(list.contains("example.com:443"));
     let after = fs::read_to_string(root.join("config.toml")).unwrap();
@@ -1426,28 +1814,27 @@ fn saved_policy_remains_useful_when_proxy_is_down_and_storage_listing_creates_no
     let root = scratch.path().join("selected instance");
     stdout(cli(&root, &["init"]));
     let policy = stdout(cli(&root, &["policy", "show"]));
-    assert!(policy.contains("saved_only") && policy.contains("api.openai.com"));
+    assert!(
+        policy.contains("Active: unavailable") && policy.contains("Network: destinations allowed"),
+        "{policy}"
+    );
     let record: Value =
         serde_json::from_str(&stdout(cli(&root, &["policy", "show", "--json"]))).unwrap();
     assert!(record.get("effective").is_none());
     assert!(record["saved"].is_object());
-    let provider = policy
-        .lines()
-        .find(|line| line.starts_with("api.openai.com "))
-        .unwrap();
-    assert!(
-        provider.contains("openai:*") && provider.matches("not set").count() == 3,
-        "{provider}"
-    );
-    assert!(!provider.contains("unavailable"));
+    // Provider match metadata remains available in the full saved record;
+    // ordinary output presents defaults instead of a misleading rule dump.
     assert!(
         record["saved"]["hosts"]["api.openai.com"]
             .get("egress")
             .is_none()
     );
-    assert!(policy.contains("other matching rules and defaults still apply"));
+    assert!(!policy.contains("api.openai.com"));
     let credentials = stdout(cli(&root, &["credentials", "list"]));
-    assert!(credentials.contains("storage is not configured"));
+    assert!(
+        credentials.starts_with("No vault configured.\n"),
+        "{credentials}"
+    );
     assert!(!root.join("data/credentials.enc").exists());
 }
 
@@ -1473,7 +1860,12 @@ fn explicit_authentication_json_reads_state_without_entering_setup() {
         assert_eq!(value["agent"], "work");
         assert_eq!(value["provider_validity"], "unknown");
         assert_eq!(value["local_login"]["state"], "missing");
-        assert!(value["next_action"].as_str().unwrap().contains("--config"));
+        assert!(
+            value["next_action"]
+                .as_str()
+                .unwrap()
+                .contains("--instance-dir")
+        );
         assert!(
             value["next_action"]
                 .as_str()

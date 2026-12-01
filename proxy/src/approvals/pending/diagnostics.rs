@@ -144,7 +144,11 @@ pub(crate) fn submit(
         .ok_or_else(|| invalid("canonical diagnostic approval unavailable"))
 }
 
-pub(super) fn issue(state: &crate::RuntimeState, record: &mut Record) -> Result<()> {
+pub(super) fn issue(
+    state: &crate::RuntimeState,
+    record: &mut Record,
+    expected_selection_revision: Option<&str>,
+) -> Result<()> {
     let mut grant: Grant = serde_json::from_value(
         record
             .result
@@ -153,6 +157,17 @@ pub(super) fn issue(state: &crate::RuntimeState, record: &mut Record) -> Result<
             .clone(),
     )
     .map_err(unavailable)?;
+    // Narrowing and this check share the approval store's decision lock. Bind
+    // consent to the effective selection, including a change after the CLI read.
+    let selection_revision = record
+        .result
+        .get("diagnostic_selection")
+        .map(|_| grant.revision());
+    if selection_revision.as_deref() != expected_selection_revision {
+        return Err(invalid(
+            "diagnostic selection changed; inspect its current complete scope before approving",
+        ));
+    }
     grant.acknowledgment = Some(grant.revision());
     grant.validate().map_err(unavailable)?;
     record.result = json!({"permission_changed":true,"grant":record.approval_id,

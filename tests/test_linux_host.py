@@ -186,19 +186,23 @@ def test_bundled_runtime_access_preview_covers_new_paths_before_consent(native_c
     before_acl = command("getfacl", "-ncp", private).stdout
     result = command(native_cli, "--json", "--instance-dir", root, "host", "prepare",
                      "--package-root", "bundle", "--installed-root", root,
-                     "--write-settings", settings, cwd=parent, input=decision, umask=0o077)
-    preview, _ = result.stderr.split("Allow these host changes?", 1)
-    assert "mapped guest-root UID " in preview
-    assert "adds only missing access" in preview
+                     "--write-settings", settings, cwd=parent, input="d\n" + decision, umask=0o077,
+                     env={**os.environ, "HOME": str(parent / "unrelated home")})
+    preview, details = result.stderr.split("Allow host changes?", 1)
+    assert "Guest-root UID " in preview
+    assert "Directory traversal does not permit listing" in preview
+    assert "ACL changes persist" in preview
+    assert "Other users' effective ACL permissions are preserved" in preview
+    assert "unrelated home" not in preview
     for directory in (root, root / "libexec", root / "libexec/gvisor-bin"):
-        assert f"traverse directory (not list or read files): {directory}" in preview
+        assert str(directory) in preview
+        assert f"Pending traversal: {directory}" in details
     for name in FILES:
-        assert f"read and execute runtime file: {root / 'libexec' / name}" in preview
-    assert "whole named directory" in preview and "ACLs persist until removed" in preview
-    assert "other principals keep their effective permissions" in preview
+        assert f"Pending read/execute: {root / 'libexec' / name}" in details
+    assert f"Traverse: {private}" in details and "Command: setfacl" in details
     if decision != "y\n":
-        assert result.returncode != 0 and "declined" in result.stderr
-        assert "Host changes and attempted operations: none" in result.stderr
+        assert result.returncode == 0 and "Installation cancelled before host changes." in result.stderr
+        assert json.loads(result.stdout) == {"state": "cancelled"}
         assert not root.exists() and not settings.exists()
         assert command("getfacl", "-ncp", private).stdout == before_acl
         return
@@ -206,7 +210,7 @@ def test_bundled_runtime_access_preview_covers_new_paths_before_consent(native_c
     selected = json.loads(result.stdout)["linux"]
     assert selected["runsc"] == str(root / "libexec/runsc")
     assert selected["runsc_origin"] == "bundled"
-    assert f"mapped guest-root UID {selected['uid_base']}" in preview
+    assert f"Guest-root UID {selected['uid_base']}" in preview
     assert not (root / "libexec").exists()
     shutil.copytree(bundle / "libexec", root / "libexec")
     initialized = command(native_cli, "--json", "--instance-dir", root, "init")

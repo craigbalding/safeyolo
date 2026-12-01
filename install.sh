@@ -12,6 +12,18 @@ download_only=
 install_arguments=()
 launch=false
 launch_arguments=()
+# Cancellation is a successful choice, including the local-bundle fast paths.
+# Keep the installer call outside a conditional so errexit still guards writes.
+finish_installation() {
+  local install_status=$?
+  if [[ -n $stage ]] && declare -F cleanup_acquisition >/dev/null; then cleanup_acquisition; fi
+  if declare -F cleanup_install >/dev/null; then cleanup_install; fi
+  if [[ $install_status == 3 ]]; then exit 0; fi
+  exit "$install_status"
+}
+trap finish_installation EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 while (($#)); do
   case "$1" in
     --launch)
@@ -42,7 +54,7 @@ while (($#)); do
       echo 'Trust source: HTTPS from the official github.com/craigbalding/safeyolo release, including its install-safeyolo.sh bootstrap. Same-release SHA256SUMS checks integrity; it is not independent publisher authentication.'
       echo 'Ubuntu AMD64/ARM64 and Apple Silicon macOS use the same download-and-run route. No package manager or build toolchain is needed for host acquisition. Host preparation, runtime and first-agent launch must also be available in the selected release.'
       echo 'Contributor builds and --bundle, --platform-assets, --no-guest-download and --command-dir remain available from the source or unpacked bundle.'
-      echo '--launch runs the installed agent launch operation after installation succeeds. Put installer options first; all arguments after --launch go to agent launch. Workspace defaults to the current directory, harness to Claude. Setup, workspace access, copied authentication and approvals retain their interactive host choices; --yes only accepts host preparation.'
+      echo '--launch runs the installed agent launch operation after installation succeeds. Put installer options first; all arguments after --launch go to agent launch. Workspace defaults to the current directory; the first launch offers Claude Code or Codex. Setup, workspace access, authentication and approvals retain their choices; --yes only accepts host preparation.'
       exit 0;;
     *) echo "Unknown argument: $1" >&2; exit 2;;
   esac
@@ -68,7 +80,7 @@ if [[ -n $release && ! $release =~ ^host-[0-9a-f]{40}$ ]]; then
 fi
 [[ $root == /* ]] || root=$PWD/$root
 install_and_launch() {
-  SAFEYOLO_INSTALL_LAUNCH=$launch "$@" --instance-dir "$root" ${install_arguments[@]+"${install_arguments[@]}"}
+  SAFEYOLO_INSTALL_CALLER=bootstrap SAFEYOLO_INSTALL_LAUNCH=$launch "$@" --instance-dir "$root" ${install_arguments[@]+"${install_arguments[@]}"}
   if $launch; then
     if [[ -n $codex_pid ]]; then
       wait "$codex_pid" || echo 'SafeYolo: early Codex acquisition did not complete; the guest will use its ordinary installer.' >&2
@@ -77,7 +89,6 @@ install_and_launch() {
     if [[ -n $stage && -f $stage/codex/version ]]; then
       # Keep this private handoff until setup consent lets launch move the
       # payload into the new agent home. Cleanup also covers refusal/failure.
-      echo 'SafeYolo: launching the first agent from the installed instance.' >&2
       SAFEYOLO_CODEX_PACKAGE="$stage/codex" "$root/bin/safeyolo" --instance-dir "$root" agent launch ${launch_arguments[@]+"${launch_arguments[@]}"}
       return
     fi
@@ -85,7 +96,6 @@ install_and_launch() {
       rm -rf -- "$stage"
       trap - EXIT
     fi
-    echo 'SafeYolo: launching the first agent from the installed instance.' >&2
     exec "$root/bin/safeyolo" --instance-dir "$root" agent launch ${launch_arguments[@]+"${launch_arguments[@]}"}
   fi
 }
@@ -146,8 +156,8 @@ download() {
     echo "Host download failed: $1. Retry this command; partial files are not installed." >&2; return 1
   fi
 }
+echo 'Downloading SafeYOLO...' >&2
 if [[ -z $release ]]; then
-  echo 'SafeYolo: resolving the official host release.' >&2
   resolved=$(curl --fail --location --show-error --silent --proto '=https' --proto-redir '=https' \
     --output /dev/null --write-out '%{url_effective}' https://github.com/craigbalding/safeyolo/releases/latest) || {
     echo 'Cannot resolve the official host release. Check the connection and retry.' >&2; exit 1
@@ -172,11 +182,7 @@ cleanup_acquisition() {
   find -P "$stage" -type d -exec chmod u+rwx {} \;
   rm -rf -- "$stage"
 }
-trap cleanup_acquisition EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
 base=https://github.com/craigbalding/safeyolo/releases/download/$release
-echo "SafeYolo: acquiring $name from $release." >&2
 download "$base/SHA256SUMS" "$stage/SHA256SUMS"
 expected= count=0 guest_expected= guest_count=0
 while IFS= read -r line || [[ -n $line ]]; do
@@ -197,7 +203,6 @@ if [[ ! -f $archive ]] || [[ $(archive_sha256 "$archive") != "$expected" ]]; the
   # The early CLI has its own verified archive and extraction directory.
   mkdir "$stage/host"
   mkfifo "$stage/host-input"
-  echo 'SafeYolo: downloading and unpacking the host package.' >&2
   # Own every PID: failure or interruption also reaps blocked FIFO readers.
   curl --fail --location --show-error --silent --proto '=https' --proto-redir '=https' \
     --output "$stage/host-input" "$base/$name.tar.gz" &
@@ -223,7 +228,6 @@ if [[ ! -f $archive ]] || [[ $(archive_sha256 "$archive") != "$expected" ]]; the
       echo 'Guest download executable differs from its release. No package was installed.' >&2; exit 1
     }
     start_codex_prefetch "$early/bin/safeyolo"
-    echo 'SafeYolo: downloading the compatible guest while acquiring the host package.' >&2
     guest_arguments=()
     # Consume all help output to avoid a broken pipe; pipefail retains helper failures.
     if "$early/bin/safeyolo" guest download --help | grep -F -- '--prepare' >/dev/null; then
@@ -267,7 +271,6 @@ if [[ ! -f $archive ]] || [[ $(archive_sha256 "$archive") != "$expected" ]]; the
   unpack_pid=$!
   wait "$host_pid" || { echo 'Host download failed. No package was installed; retry this command.' >&2; exit 1; }
   host_pid=
-  echo 'SafeYolo: verifying and unpacking the host package.' >&2
   if [[ -n $copy_pid ]]; then
     wait "$copy_pid" || { echo 'Host archive could not be saved. No package was installed; retry this command.' >&2; exit 1; }
     copy_pid=
@@ -284,8 +287,6 @@ if [[ ! -f $archive ]] || [[ $(archive_sha256 "$archive") != "$expected" ]]; the
   mv "$stage/$name.tar.gz" "$archive"
   package=$stage/host/$name
 else
-  echo 'SafeYolo: reusing the verified host archive.' >&2
-  echo 'SafeYolo: verifying and unpacking the host package.' >&2
   tar -xzf "$archive" -C "$stage"
   package=$stage/$name
 fi
@@ -323,10 +324,10 @@ start_codex_prefetch "$package/bin/safeyolo"
 if [[ -n $guest_pid ]] && grep -q '^install_native() {' "$package/install_native.sh"; then
   install_acquired_package() {
     source "$package/install_native.sh"
-    trap 'cleanup_acquisition; cleanup_install' EXIT
+    trap finish_installation EXIT
     install_native finish_guest_download --bundle "$package" "$@"
     cleanup_install
-    trap cleanup_acquisition EXIT
+    trap finish_installation EXIT
   }
   install_and_launch install_acquired_package --move-bundle
 else

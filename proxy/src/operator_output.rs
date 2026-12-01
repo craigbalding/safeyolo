@@ -38,7 +38,30 @@ pub fn text(value: &Value) -> String {
         Value::Number(value) => value.to_string(),
         _ => return "details available with --json".to_owned(),
     };
-    crate::network_guard::sanitize_with_limit(&text, 240)
+    crate::network_guard::sanitize_with_limit(&text, usize::MAX)
+}
+
+/// A home prefix is presentation only; keep paths outside that home absolute.
+pub fn path(path: &std::path::Path) -> String {
+    let display = std::env::var_os("HOME")
+        .and_then(|home| {
+            path.strip_prefix(home).ok().map(|relative| {
+                if relative.as_os_str().is_empty() {
+                    "~".into()
+                } else {
+                    format!("~/{}", relative.display())
+                }
+            })
+        })
+        .unwrap_or_else(|| path.display().to_string());
+    crate::network_guard::sanitize_with_limit(&display, usize::MAX)
+}
+
+pub fn instance_command(config: &std::path::Path) -> Result<String, Error> {
+    crate::host_platform::with_config(
+        config.to_owned(),
+        crate::host_lifecycle::current_instance_command,
+    )
 }
 
 pub fn field(label: &str, value: &Value) {
@@ -47,8 +70,35 @@ pub fn field(label: &str, value: &Value) {
     }
 }
 
+/// Selected structured evidence, with values preserved as readable fields.
+/// Callers choose the evidence relevant to their command before rendering it.
+pub fn evidence(value: &Value, indent: usize) {
+    let prefix = " ".repeat(indent);
+    match value {
+        Value::Object(fields) => {
+            for (key, value) in fields {
+                let key =
+                    crate::network_guard::sanitize_with_limit(&key.replace('_', " "), usize::MAX);
+                if value.is_object() || value.is_array() {
+                    println!("{prefix}{key}:");
+                    evidence(value, indent + 2);
+                } else {
+                    println!("{prefix}{key}: {}", text(value));
+                }
+            }
+        }
+        Value::Array(values) if values.is_empty() => println!("{prefix}none"),
+        Value::Array(values) => {
+            for value in values {
+                evidence(value, indent);
+            }
+        }
+        _ => println!("{prefix}{}", text(value)),
+    }
+}
+
 pub fn table(headers: &[&str], rows: &[Vec<String>]) {
-    let widths: Vec<_> = headers
+    let mut widths: Vec<_> = headers
         .iter()
         .enumerate()
         .map(|(i, header)| {
@@ -57,22 +107,71 @@ pub fn table(headers: &[&str], rows: &[Vec<String>]) {
                 .map(|cell| cell.chars().count())
                 .max()
                 .unwrap_or(0)
-                .max(header.len())
+                .max(header.chars().count())
         })
         .collect();
+    let mut size = std::mem::MaybeUninit::<libc::winsize>::zeroed();
+    let columns =
+        if unsafe { libc::ioctl(libc::STDOUT_FILENO, libc::TIOCGWINSZ, size.as_mut_ptr()) } == 0 {
+            usize::from(unsafe { size.assume_init() }.ws_col).max(1)
+        } else {
+            100
+        };
+    while widths.iter().sum::<usize>() + widths.len().saturating_sub(1) * 2 > columns {
+        let Some((index, _)) = widths
+            .iter()
+            .enumerate()
+            .filter(|(index, width)| **width > headers[*index].chars().count().max(1))
+            .max_by_key(|(_, width)| **width)
+        else {
+            break;
+        };
+        widths[index] -= 1;
+    }
     let print_row = |row: &[String]| {
-        for (i, cell) in row.iter().enumerate() {
-            if i > 0 {
-                print!("  ");
+        let cells = row
+            .iter()
+            .enumerate()
+            .map(|(index, cell)| {
+                let chars = cell.chars().collect::<Vec<_>>();
+                if chars.is_empty() {
+                    vec![String::new()]
+                } else {
+                    chars
+                        .chunks(widths[index].max(1))
+                        .map(|part| part.iter().collect::<String>())
+                        .collect::<Vec<_>>()
+                }
+            })
+            .collect::<Vec<_>>();
+        for line in 0..cells.iter().map(Vec::len).max().unwrap_or(0) {
+            let last = cells
+                .iter()
+                .rposition(|cell| cell.get(line).is_some_and(|text| !text.is_empty()))
+                .unwrap_or(0);
+            for (index, cell) in cells.iter().enumerate().take(last + 1) {
+                if index > 0 {
+                    print!("  ");
+                }
+                let text = cell.get(line).map(String::as_str).unwrap_or("");
+                print!(
+                    "{text}{}",
+                    " ".repeat(if index == last {
+                        0
+                    } else {
+                        widths[index].saturating_sub(text.chars().count())
+                    })
+                );
             }
-            print!(
-                "{cell}{}",
-                " ".repeat(widths[i].saturating_sub(cell.chars().count()))
-            );
+            println!();
         }
-        println!();
     };
-    print_row(&headers.iter().map(|v| (*v).to_owned()).collect::<Vec<_>>());
+    print_row(
+        &headers
+            .iter()
+            .map(|value| (*value).to_owned())
+            .collect::<Vec<_>>(),
+    );
     for row in rows {
         print_row(row);
     }
@@ -106,30 +205,65 @@ pub fn policy(value: &Value) -> Result<(), Error> {
     if json_requested() {
         return json(value);
     }
-    if value["policy_file"].is_null() {
-        field("Policy", &value["sources"]["policy"]);
-    }
-    for (label, key) in [
-        ("Policy", "policy_file"),
-        ("Status", "status"),
-        ("Saved matches active", "saved_matches_active"),
-        ("Recovery", "repair"),
-        ("Active policy observation", "active_error"),
-        ("Decision", "decision"),
-        ("Reason", "reason"),
-    ] {
-        field(label, &value[key]);
-    }
-    if !value["result"].is_null() {
-        field("Decision", &value["result"]["decision"]);
-        field("Reason", &value["result"]["reason"]);
-    }
-    let policy = value.get("effective").or_else(|| value.get("saved"));
-    if let Some(policy) = policy {
-        field("Request budget", &policy["budget"]);
+    let source = value.get("effective").or_else(|| value.get("saved"));
+    if let Some(policy) = source {
+        let selected = value["policy_file"]
+            .as_str()
+            .or(value["sources"]["policy"].as_str())
+            .unwrap_or("unavailable");
+        let active = if value["saved_matches_active"] == true {
+            "same revision in the running proxy"
+        } else if value["status"] == "saved_differs" {
+            "running proxy has a different revision"
+        } else {
+            "unavailable"
+        };
+        println!(
+            "{}",
+            crate::cli_spec::template(
+                "policy",
+                "show",
+                &[
+                    ("path", &path(std::path::Path::new(selected))),
+                    ("active", active)
+                ]
+            )
+        );
+        if policy["hosts"]["*"]["egress"] == "allow" {
+            println!(
+                "{}",
+                crate::cli_spec::template("policy", "network_default", &[])
+            );
+        } else {
+            field("Default network rule", &policy["hosts"]["*"]["egress"]);
+        }
+        if policy["hosts"]["*"]["unknown_creds"] == "prompt" {
+            println!(
+                "{}",
+                crate::cli_spec::template("policy", "credentials_default", &[])
+            );
+        } else {
+            field(
+                "Unknown credentials",
+                &policy["hosts"]["*"]["unknown_creds"],
+            );
+        }
+        for control in ["network", "credentials"] {
+            if policy["controls"][control]["enabled"] == false
+                || policy["controls"][control]["action"]
+                    .as_str()
+                    .is_some_and(|action| action != "block")
+            {
+                println!("{} control:", control);
+                evidence(&policy["controls"][control], 2);
+            }
+        }
+        let defaults =
+            crate::policy::parse_toml_document(include_str!("../config/native/policy.toml"))?;
         if let Some(hosts) = policy["hosts"].as_object() {
             let rows = hosts
                 .iter()
+                .filter(|(host, rule)| defaults["hosts"][*host] != **rule)
                 .map(|(host, rule)| {
                     let setting = |key| rule.get(key).map(text).unwrap_or_else(|| "not set".into());
                     vec![
@@ -144,28 +278,43 @@ pub fn policy(value: &Value) -> Result<(), Error> {
                     ]
                 })
                 .collect::<Vec<_>>();
-            table(
-                &[
-                    "HOST",
-                    "EGRESS",
-                    "CREDENTIALS ALLOWED",
-                    "UNKNOWN CREDENTIALS",
-                    "RATE",
-                ],
-                &rows,
-            );
-            println!(
-                "Not set: this host row adds no setting; other matching rules and defaults still apply."
-            );
+            if !rows.is_empty() {
+                table(
+                    &[
+                        "HOST",
+                        "EGRESS",
+                        "CREDENTIALS ALLOWED",
+                        "UNKNOWN CREDENTIALS",
+                        "RATE",
+                    ],
+                    &rows,
+                );
+            }
         }
-        if let Some(agents) = policy["agents"].as_object() {
-            println!(
-                "Agent overrides: {}",
-                agents.keys().cloned().collect::<Vec<_>>().join(", ")
-            );
+        for section in ["lists", "agents", "host_catalogues"] {
+            if policy[section]
+                .as_object()
+                .is_some_and(|items| !items.is_empty())
+            {
+                println!("{}:", section.replace('_', " "));
+                evidence(&policy[section], 2);
+            }
+        }
+    } else {
+        for (label, key) in [
+            ("Policy", "policy_file"),
+            ("Status", "status"),
+            ("Recovery", "repair"),
+            ("Decision", "decision"),
+            ("Reason", "reason"),
+        ] {
+            field(label, &value[key]);
+        }
+        if !value["result"].is_null() {
+            field("Decision", &value["result"]["decision"]);
+            field("Reason", &value["result"]["reason"]);
         }
     }
-    println!("Use --json for the complete policy record.");
     Ok(())
 }
 
@@ -198,6 +347,19 @@ pub fn coord(value: &Value) -> Result<(), Error> {
     if json_requested() {
         return json(value);
     }
+    if let Some(created) = value["created"].as_bool()
+        && value["room_name"].is_string()
+    {
+        println!(
+            "{}",
+            crate::cli_spec::template(
+                "coord",
+                if created { "created" } else { "exists" },
+                &[("room", &text(&value["room_name"]))]
+            )
+        );
+        return Ok(());
+    }
     if let Some(advertised) = value["advertised"].as_bool() {
         println!(
             "{} advertisement {}.",
@@ -215,18 +377,36 @@ pub fn coord(value: &Value) -> Result<(), Error> {
             field(label, &value[key]);
         }
     } else if let Some(permissions) = value["permissions"].as_array() {
-        field("Room", value.get("room_name").unwrap_or(&value["room_id"]));
-        field("Agent", value.get("agent").unwrap_or(&value["agent_id"]));
-        if permissions.is_empty() {
-            println!("Room membership revoked.");
-        } else {
-            println!(
-                "Granted room permissions: {}",
-                permissions.iter().map(text).collect::<Vec<_>>().join(", ")
-            );
-        }
-        field("Operation", &value["operation_id"]);
-        println!("Use --json for the complete membership receipt.");
+        let names = ["receive", "send", "page_operator"]
+            .into_iter()
+            .filter(|name| permissions.iter().any(|value| value == *name))
+            .collect::<Vec<_>>()
+            .join(", ");
+        println!(
+            "{}",
+            crate::cli_spec::template(
+                "coord",
+                if value["revoked"] == true {
+                    "revoked"
+                } else if value["changed"] == false {
+                    "unchanged"
+                } else {
+                    "granted"
+                },
+                &[
+                    (
+                        "room",
+                        &text(value.get("room_name").unwrap_or(&value["room_id"]))
+                    ),
+                    (
+                        "agent",
+                        &text(value.get("agent").unwrap_or(&value["agent_id"]))
+                    ),
+                    ("permissions", &names)
+                ]
+            )
+        );
+        return Ok(());
     } else if let Some(items) = value["items"].as_array() {
         if items.is_empty() {
             println!("No records in this selection.");
@@ -269,7 +449,7 @@ pub fn coord(value: &Value) -> Result<(), Error> {
         if rooms.is_empty() {
             println!("No rooms configured. Create one: safeyolo coord room create NAME");
         } else {
-            rows(rooms, &[("ROOM", "room_name"), ("ID", "room_id")]);
+            rows(rooms, &[("ROOM", "room_name"), ("MEMBERS", "members")]);
         }
     } else if let Some(messages) = value["messages"].as_array() {
         for message in messages {

@@ -1635,6 +1635,7 @@ async fn private_reconsideration_and_explicit_exact_escalation_reuse_the_approva
             &approval_id,
             crate::approvals::network_action::Decision::Approve,
             Some("exact"),
+            None,
         )
     })
     .await

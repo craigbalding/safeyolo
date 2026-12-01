@@ -602,7 +602,9 @@ pub(super) async fn run(root: &Path, arguments: &[OsString]) -> Result<(), Error
     // The same lock serializes existing guest-only upgrades and complete pairs.
     let _lock = crate::host_platform::lock_host_state(&root.join("guest-install.lock"))?;
     if status_requested {
-        show_status(&status(&root)?)?;
+        let mut current = status(&root)?;
+        current["observed"] = guided::observations(&root).await;
+        show_status(&current)?;
         return Ok(());
     }
     if rollback_requested {
@@ -798,6 +800,69 @@ pub(super) fn show_status(value: &Value) -> Result<(), Error> {
     use crate::operator_output::{field, text};
     if crate::operator_output::json_requested() {
         return crate::operator_output::json(value);
+    }
+    if value["outcome"] == "preview_only" {
+        println!("{}", crate::cli_spec::template("upgrade", "preview", &[]));
+        return Ok(());
+    }
+    if value["current"].is_object() && value["observed"].is_object() {
+        let release = value["current"]["host"]["source_commit"]
+            .as_str()
+            .map(|commit| format!("host-{commit}"))
+            .unwrap_or_else(|| "unknown".into());
+        let proxy = &value["observed"]["proxy"];
+        let running = if proxy["state"] == "running" && proxy["matches_selected_host"] == true {
+            "selected host".to_owned()
+        } else if proxy["state"] == "running" {
+            format!("host-{}", text(&proxy["host"]["source_commit"]))
+        } else {
+            text(&proxy["state"])
+        };
+        println!(
+            "{}",
+            crate::cli_spec::template(
+                "upgrade",
+                "status",
+                &[("release", &release), ("proxy", &running)]
+            )
+        );
+        if let Some(agents) = value["observed"]["agents"].as_array() {
+            let current = agents
+                .iter()
+                .filter(|agent| {
+                    agent["runtime"]["runtime_state"] == "running"
+                        && agent["running_inputs"]["matches_selected_inputs"] == true
+                })
+                .count();
+            println!(
+                "{}",
+                crate::cli_spec::template(
+                    "upgrade",
+                    "current_agents",
+                    &[("count", &current.to_string())]
+                )
+            );
+            for agent in agents.iter().filter(|agent| {
+                agent["runtime"]["runtime_state"] != "stopped"
+                    && agent["running_inputs"]["matches_selected_inputs"] != true
+            }) {
+                println!(
+                    "{}",
+                    crate::cli_spec::template(
+                        "upgrade",
+                        "other_agent",
+                        &[
+                            ("name", &text(&agent["name"])),
+                            ("state", &text(&agent["runtime"]["runtime_state"])),
+                            ("inputs", &text(&agent["running_inputs"]["state"]))
+                        ]
+                    )
+                );
+            }
+        } else {
+            field("Agent observations", &value["observed"]["agents"]);
+        }
+        return Ok(());
     }
     field("Instance", &value["root"]);
     field("State", &value["state"]);

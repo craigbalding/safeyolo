@@ -507,10 +507,22 @@ pub async fn command(root: &Path, args: &[String]) -> Result<(), Error> {
             let _lock = crate::approvals::lock_policy(&root.join("policy.toml"))?;
             temp.persist(root.join("signals.toml"))?;
             fs::File::open(root)?.sync_all()?;
-            println!(
-                "Saved signal sources and rules for {}. The running proxy activates them on its next policy-control pass.",
-                root.display()
-            );
+            if crate::operator_output::json_requested() {
+                crate::operator_output::json(&json!({"saved":true,"activation":"pending"}))?;
+            } else {
+                println!(
+                    "{}",
+                    crate::cli_spec::template(
+                        "signals",
+                        if crate::host_commands::proxy_live() {
+                            "saved"
+                        } else {
+                            "saved_stopped"
+                        },
+                        &[]
+                    )
+                );
+            }
         }
         [show] if show == "status" => show_status(&status(root)?)?,
         [assess, rule] if assess == "assess" => {
@@ -518,9 +530,12 @@ pub async fn command(root: &Path, args: &[String]) -> Result<(), Error> {
             let config = configuration(root)?;
             let selected = config.rules.get(rule).ok_or("unknown signal rule")?;
             if selected.guest_inventory.is_none() {
-                return Err(
-                    "rule has no adopted guest_inventory collection; see docs/signals.md".into(),
-                );
+                return Err(crate::cli_spec::template(
+                    "signals",
+                    "invalid_rule",
+                    &[("rule", rule)],
+                )
+                .into());
             }
             let request =
                 json!({"request_id":uuid::Uuid::new_v4().to_string(),"requested_at":now()});
@@ -531,7 +546,18 @@ pub async fn command(root: &Path, args: &[String]) -> Result<(), Error> {
                 crate::operator_output::json(&value)?;
             } else {
                 println!(
-                    "Assessment requested for {rule}. Read signals status after the next control pass; no stopped agent was started and completion is not yet observed."
+                    "{}",
+                    crate::cli_spec::template(
+                        "signals",
+                        "requested",
+                        &[
+                            ("rule", rule),
+                            (
+                                "command",
+                                &crate::host_lifecycle::current_instance_command()?
+                            )
+                        ]
+                    )
                 );
             }
         }
@@ -540,6 +566,7 @@ pub async fn command(root: &Path, args: &[String]) -> Result<(), Error> {
         }
         [generate, key] if generate == "keygen-update" => control_updates::keygen(Path::new(key))?,
         [publish, source, key, file] if publish == "publish" => {
+            let source_name = source.clone();
             let config = configuration(root)?;
             let source = config.sources.get(source).ok_or("unknown source")?;
             let bytes = fs::read(file)?;
@@ -580,8 +607,12 @@ pub async fn command(root: &Path, args: &[String]) -> Result<(), Error> {
                 )?;
             } else {
                 println!(
-                    "Broker accepted signal revision {} at KV revision {revision}. Response execution is unverified; inspect signals status.",
-                    update.revision
+                    "{}",
+                    crate::cli_spec::template(
+                        "signals",
+                        "published",
+                        &[("source", &source_name), ("key", key)]
+                    )
                 );
             }
         }
@@ -730,25 +761,78 @@ fn show_status(value: &Value) -> Result<(), Error> {
     if crate::operator_output::json_requested() {
         return crate::operator_output::json(value);
     }
-    crate::operator_output::field("Instance", &value["root"]);
+    use crate::{cli_spec, operator_output::table};
     if let Some(sources) = value["sources"].as_object() {
         if sources.is_empty() {
-            println!("No signal sources configured.");
+            println!("{}", cli_spec::template("signals", "empty", &[]));
+            return Ok(());
         }
-        for (name, source) in sources {
+        let rows = sources
+            .iter()
+            .map(|(name, source)| {
+                let records = source["accepted"].as_array();
+                let at = records
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|record| record["evidence"]["observed_at"].as_u64())
+                    .max()
+                    .map(|at| {
+                        i64::try_from(at)
+                            .ok()
+                            .and_then(|at| time::OffsetDateTime::from_unix_timestamp(at).ok())
+                            .and_then(|at| {
+                                at.format(&time::format_description::well_known::Rfc3339)
+                                    .ok()
+                            })
+                            .unwrap_or_else(|| at.to_string())
+                    })
+                    .unwrap_or_else(|| "unavailable".into());
+                let health = cli_spec::template(
+                    "signals",
+                    if source["health"].is_null() {
+                        "health_unknown"
+                    } else {
+                        "health_recorded"
+                    },
+                    &[],
+                );
+                vec![
+                    crate::network_guard::sanitize(name),
+                    records
+                        .map_or_else(|| "unavailable".into(), |records| records.len().to_string()),
+                    cli_spec::template(
+                        "signals",
+                        "source_evidence",
+                        &[("at", &at), ("health", &health)],
+                    ),
+                ]
+            })
+            .collect::<Vec<_>>();
+        table(&["SOURCE", "RECORDS", "EVIDENCE"], &rows);
+    }
+    for response in value["responses"].as_array().into_iter().flatten() {
+        if !response["assessment_request"]["request_id"].is_null() {
             println!(
-                "{name}: {} accepted records; {}",
-                source["accepted"].as_array().map_or(0, Vec::len),
-                if source["health"].is_null() {
-                    "source health unavailable"
-                } else {
-                    "recorded source health; inspect --json for freshness"
-                }
+                "{}",
+                cli_spec::template(
+                    "signals",
+                    if response["assessment_pending"] == true {
+                        "request_pending"
+                    } else {
+                        "request_complete"
+                    },
+                    &[
+                        ("rule", response["rule"].as_str().unwrap_or("unavailable")),
+                        (
+                            "at",
+                            &crate::operator_output::text(
+                                &response["recorded_collection"]["observed_at"]
+                            )
+                        )
+                    ]
+                )
             );
         }
     }
-    println!(
-        "Reading status does not collect guest state. Responses and control updates retain recorded evidence; use --json for full records and freshness."
-    );
     Ok(())
 }

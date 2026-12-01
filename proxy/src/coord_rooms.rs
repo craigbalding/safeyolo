@@ -909,8 +909,8 @@ pub(crate) async fn create_named_room(
         })
         .optional()?
     {
-        if prepared_id == Some(existing.as_str()) {
-            return Ok(json!({"room_id":existing,"room_name":name}));
+        if prepared_id.is_none() || prepared_id == Some(existing.as_str()) {
+            return Ok(json!({"room_id":existing,"room_name":name,"created":false}));
         }
         return Err("room already exists".into());
     }
@@ -965,7 +965,7 @@ pub(crate) async fn create_named_room(
         })?;
         return Err(error);
     }
-    Ok(json!({"room_id":id,"room_name":name}))
+    Ok(json!({"room_id":id,"room_name":name,"created":true}))
 }
 
 pub fn grant(
@@ -1073,6 +1073,8 @@ pub async fn run(config: &Path, arguments: &[String]) -> Result<(), Error> {
         .await?;
         if json || crate::operator_output::json_requested() {
             print!("{}", crate::coord_operator::signals::json_text(&state)?);
+        } else if kind == "status" {
+            print!("{}", room_status::summary(&state));
         } else {
             print!("{}", room_status::render(&state));
         }
@@ -1151,10 +1153,10 @@ pub async fn run(config: &Path, arguments: &[String]) -> Result<(), Error> {
             bootstrap(root)?;
             let connection = open(root)?;
             let mut statement =
-                connection.prepare("SELECT room_id,name FROM rooms ORDER BY created_at,room_id")?;
+                connection.prepare("SELECT r.room_id,r.name,(SELECT COUNT(*) FROM (SELECT m.principal_kind,m.principal_id FROM memberships m WHERE m.room_id=r.room_id AND m.revoked_at IS NULL GROUP BY m.principal_kind,m.principal_id)) FROM rooms r ORDER BY r.name")?;
             let rows = statement
                 .query_map([], |r| {
-                    Ok(json!({"room_id":r.get::<_,String>(0)?,"room_name":r.get::<_,String>(1)?}))
+                    Ok(json!({"room_id":r.get::<_,String>(0)?,"room_name":r.get::<_,String>(1)?,"members":r.get::<_,i64>(2)?}))
                 })?
                 .collect::<Result<Vec<_>, _>>()?;
             json!({"rooms":rows})

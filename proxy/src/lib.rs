@@ -34,6 +34,7 @@ pub mod credential_guard;
 mod credential_hmac;
 pub mod credential_injection;
 pub mod credential_resolver;
+pub mod credential_source;
 mod credential_text;
 pub mod credentials;
 pub mod demo;

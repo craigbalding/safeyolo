@@ -1439,8 +1439,17 @@ pub(crate) fn resolve(
     id: &str,
     decision: super::network_action::Decision,
     option: Option<&str>,
+    expected_selection_revision: Option<&str>,
 ) -> Result<Option<(u16, Value)>> {
-    resolve_as(state, writer, id, decision, option, None)
+    resolve_as(
+        state,
+        writer,
+        id,
+        decision,
+        option,
+        expected_selection_revision,
+        None,
+    )
 }
 
 pub(crate) fn resolve_as(
@@ -1449,6 +1458,7 @@ pub(crate) fn resolve_as(
     id: &str,
     decision: super::network_action::Decision,
     option: Option<&str>,
+    expected_selection_revision: Option<&str>,
     reviewer: Option<(&crate::peer_support::Caller, &str)>,
 ) -> Result<Option<(u16, Value)>> {
     match lookup(writer, id)? {
@@ -1535,7 +1545,7 @@ pub(crate) fn resolve_as(
             return Ok(());
         }
         if record.authority.action["kind"] == "diagnostic_disclosure" {
-            diagnostics::issue(state, record)?;
+            diagnostics::issue(state, record, expected_selection_revision)?;
             changed = true;
             return Ok(());
         }

@@ -164,12 +164,13 @@ pub(super) async fn run(root: &Path, arguments: &[OsString]) -> Result<(), Error
         let _store_lock = crate::host_platform::lock_host_state(&store.join("acquire.lock"))?;
         upgrade(&root, &package, &registry_client()?, &store, index).await?
     };
-    eprintln!(
-        "Selected guest {} {} for the next sandbox boot. Running guests are unchanged.",
-        selected.version, selected.archive.digest
-    );
     if crate::operator_output::json_requested() {
         crate::operator_output::json(&serde_json::to_value(&selected)?)?;
+    } else {
+        println!(
+            "{}",
+            crate::cli_spec::template("guest", "selected", &[("tag", &selected.version)])
+        );
     }
     Ok(())
 }
