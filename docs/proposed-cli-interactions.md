@@ -16,13 +16,10 @@ The starting native source is
 [53495b17bfdf863a978249ff3fa606ebbba2a581](https://github.com/craigbalding/safeyolo/commit/53495b17bfdf863a978249ff3fa606ebbba2a581) for status/configuration. Python
 supplies useful interactions, not an architecture or a Rich dependency.
 
-**Input gap:** the available #1706 body and its five comments, through
-[7254517583](https://github.com/craigbalding/safeyolo/issues/1706#issuecomment-7254517583),
-contain no 1 December feedback. The direction to incorporate feedback added
-there today therefore needs its exact comment or attachment location. This
-proposal incorporates the available #1706 requirements. The source reference is
-being clarified separately; it does not hold drafting or leave choices open.
-#1706/#1777 human acceptance and runtime holds remain in place.
+The feedback source is #1716, through observation 25 and its clarifications.
+This document covers the supported human CLI. It does not specify responses
+from a coding model or extend the separate #1706/#1777 work. Their human
+acceptance and runtime holds remain in place.
 
 ## Reading the transcripts
 
@@ -31,8 +28,8 @@ The examples use an ordinary Linux account `sam`, a project
 same interactions with its native runtime checks. Windows host tasks use their
 native executor; the SafeYOLO issuing CLI remains on its supported host.
 Commands shown at `$` run on the operator host unless a block says otherwise.
-`guest$` is inside the sandbox. `Operator:` and `Agent:` denote the existing
-coding-client conversation, not new CLI commands.
+`guest$` is inside the sandbox. Native coding-client output is identified as a
+handoff, not invented by SafeYOLO.
 
 Text in square brackets describing a keypress or handoff is a review annotation,
 not printed output. `[hidden input]` means the operator enters a value with echo
@@ -49,8 +46,6 @@ Only these narrow substitutions vary in the displayed examples:
 | `{{URL}}` | The URL returned for the particular publication; scheme, host, port and path must be preserved. |
 | `{{UNLOCK_CODE}}` | The separately generated publication unlock code, shown only to the operator. |
 | `{{APPROVAL_ID}}` / `{{OPTION_ID}}` | The exact current identifiers returned by the approval owner for the reviewed request and option. Used only in explicit automation examples or requested details. |
-| `{{PUBLIC_REQUEST}}` | The original generated base64 public enrolment request, carried by the trusted bootstrap owner. It contains no signing secret. |
-| `{{ORIGINAL_REQUEST}}` / `{{JOB_ID}}` | The original retained host-operation request/job identifier, obtained from that operation's receipt; never invented by the operator. |
 | `{{UTC}}` | An observed timestamp rendered as `YYYY-MM-DD HH:MM:SS UTC`. |
 
 Other example names, ports, counts, states and messages are literal scenario
@@ -349,23 +344,326 @@ and moves implementation exceptions into scoped help. The source reference is
 not blanket acceptance of its wording, order or behavior. All other terminal
 sequences in this document remain proposed.
 
-`--help` is the deliberate full reference, scoped to its exact group or leaf.
-Top-level `--help` adds the current configure, TLS, mount, traffic, resources,
-inspect, diagnose, observations, approvals, support, Coord, Factory, guest, job,
-lab, demo, instance and helpers groups with one-line purposes. It includes the
-instance precedence stated in section 1, `--version`, explicit JSON, and the
-ordinary-account/root override rule. It does not concatenate their manuals.
-Each group's bare overview lists its actions with the same layout as above;
-full help lists all of that group's supported signatures and relevant effects.
-Leaf help contains only that leaf's arguments, options, effect and example.
-For example `tls ca --help` cannot append passthrough or upstream configuration.
+### Full help and scoped discovery
 
-The command-family rows in section 13 fix the action lists and their journey
-owners. No action is removed from full help. Hidden launcher/entrypoint plumbing
-stays in `helpers --help`; `cli spec|reference|rust` retain explicit authoring
-output. Normal incomplete arguments identify the exact missing operand, as in
-`agent start` above. Unknown options identify their spelling and the leaf help;
-they do not print the whole family manual. No parser inference chooses a target.
+The full top-level view is still navigation. It does not concatenate the
+subsystem manuals. Its complete proposed output is:
+
+```text
+$ safeyolo --help
+SafeYOLO - run coding agents with controlled access
+Usage: safeyolo [--instance-dir PATH | --config FILE] [--json] COMMAND
+
+Start here
+  agent list             List agents
+  agent add NAME FOLDER  Set up and start an agent for a project
+  agent start NAME       Start a saved agent
+  status                 Show this instance's state
+  watch                  Review access requests
+
+Manage and recover
+  agent                  Start, stop, attach and configure agents
+  start / stop           Control the host proxy and managed Coord
+  doctor                 Check host and proxy health
+  logs                   Read retained audit events
+  resources              Inspect measured resource use
+  inspect                Explore an agent's access and evidence
+  diagnose               Check policy and audit availability
+  observations           Read current runtime counters
+  upgrade                Review a component upgrade
+
+Configure access
+  configure              Set up connections, support and delegated approvals
+  credentials            Manage host credentials and the vault
+  services               Inspect and authorize scoped service access
+  policy                 Inspect, validate and activate policy
+  tls                    Inspect certificates and TLS settings
+  mount                  Protect host paths from writable extra mounts
+  approvals              Inspect requests and delegated decision access
+
+Advanced
+  init                   Create a fresh instance configuration and identity
+  config                 Validate an instance configuration
+  traffic                Inspect retained connection evidence
+  support                Inspect scoped support access and operations
+  coord                  Rooms, messages, native work and signals
+  signals                Manage host evidence sources and adopted responses
+  factory                Set up and run supervised agent roles
+  guest                  Acquire and select guest images and kernel assets
+  job                    Validate, run and schedule bounded jobs
+  lab / demo             Run owned lab and demonstration instances
+  instance               Run and clean temporary instances
+  cli                    Print the CLI specification, reference or Rust definitions
+  helpers                Packaging, client and transport tools
+
+Options
+  --instance-dir PATH    Select an instance directory
+  --config FILE          Select its TOML configuration instead
+  --json                 Select the command's complete structured result
+  --version              Show executable version and source identity
+  --help, -h             Show help for the selected command
+  --dangerously-allow-root  Override the ordinary-account refusal for this invocation
+
+Explicit instance selection overrides SAFEYOLO_NATIVE_CONFIG_PATH,
+SAFEYOLO_CONFIG_DIR, SAFEYOLO_HOME, the installed executable's instance,
+then ~/.safeyolo. Conflicting explicit selectors are refused.
+Use an ordinary host account. Instance creation and proxy startup refuse root
+unless explicitly overridden by --dangerously-allow-root or
+SAFEYOLO_DANGEROUSLY_ALLOW_ROOT=1.
+Human output remains the default when redirected. Help starts no services.
+
+Examples
+  safeyolo agent add demo . --harness codex
+  safeyolo agent start demo
+  safeyolo status --json
+
+Use safeyolo COMMAND for its overview; COMMAND --help for options and examples.
+$
+```
+
+Bare service, policy and TLS discovery use the same aligned inventory pattern
+as bare `agent`, with these literal screens:
+
+```text
+$ safeyolo services
+Services - inspect and authorize scoped access
+
+  list                     List accepted service definitions
+  show NAME                Show a service and its capabilities
+  authorize AGENT SERVICE  Grant a selected capability
+  authorized AGENT         Inspect an agent's service access
+  revoke AGENT SERVICE     Remove that agent's service access
+
+Advanced
+  bind                     Approve contract values for a capability
+  approvals                List pending credential permissions
+  approve                  Grant a risky route's offered lifetime
+  grants                   List risky-route grants
+  revoke-grant ID          Revoke a risky-route grant
+  generate FILE            Generate a definition or host projections offline
+  check FILE               Validate a definition or host package offline
+  assess-host              Assess selected host authority offline
+
+More commands and options: safeyolo services --help
+$ safeyolo policy
+Policy - inspect, validate and activate access rules
+
+  show                     Inspect saved versus effective policy
+  check FILE               Validate a policy without activating it
+  evaluate FILE REQUEST    Evaluate a request description offline
+  apply FILE               Validate and activate a policy
+  capabilities             Show supported policy controls
+
+Advanced
+  assess REQUEST_ID FILE   Assess a candidate against a retained snapshot
+  restore APPROVAL_ID      Prepare a snapshot restore for review
+  feeds                    Inspect and manage destination feeds
+
+More commands and options: safeyolo policy --help
+$ safeyolo tls
+TLS - certificates, upstream trust and passthrough
+
+  ca                       Inspect this instance's public CA
+  upstream                 Show or select an additional upstream CA bundle
+  passthrough              List, add or remove passthrough destinations
+
+More commands and options: safeyolo tls --help
+$
+```
+
+Explicit group help supplies all supported signatures for that group, followed
+by its relevant effects and an example. The full proposed views for these
+groups are:
+
+```text
+$ safeyolo services --help
+Services - inspect and authorize scoped access
+Usage: safeyolo services COMMAND
+
+  list
+  show NAME
+  authorize AGENT SERVICE --capability NAME [--credential NAME] [--account NAME]
+            [--host HOST] [--allow-host-network]
+  authorized AGENT
+  revoke AGENT SERVICE
+  bind AGENT SERVICE CAPABILITY --bindings FILE
+  approvals
+  approve AGENT SERVICE METHOD PATH [--lifetime once|session|remembered]
+  grants
+  revoke-grant ID
+  generate OPENAPI_OR_HOST_PACKAGE_FILE
+  check DEFINITION_OR_HOST_PACKAGE_FILE
+  check HOST_PACKAGE_FILE GENERATED_PROJECTIONS_FILE
+  assess-host TARGET_CONFIG_JSON ISSUER_ID GRANT_ID
+              [--proposed-grant FILE] [--known-effects FILE]
+
+list/show read the running gateway's accepted catalogue.
+authorize selects a capability, account and credential; credential-free services
+omit --credential. --host maps the selected destination.
+--allow-host-network explicitly permits host-wide network access.
+Service authorization, credential permission, contract binding and risky-route
+grants are separate. revoke keeps the stored credential for other uses.
+generate/check/assess-host are offline; they activate nothing and grant no access.
+generate emits its requested document on stdout.
+--json selects complete structured results where supported; it never prompts.
+
+Example: safeyolo services authorize demo notes --capability read-notes --credential notes-key
+Use safeyolo services COMMAND --help for that command's options and effects.
+$ safeyolo policy --help
+Policy - inspect, validate and activate access rules
+Usage: safeyolo policy COMMAND
+
+  show [--json]
+  check FILE
+  evaluate FILE REQUEST_JSON [--json]
+  apply FILE [--json]
+  capabilities [--json]
+  assess SNAPSHOT_REQUEST_ID FILE [--json]
+  restore APPROVAL_ID --operation-id req-ID [--json]
+  feeds example|configure|status|refresh|rollback
+
+show distinguishes saved and effective policy; unavailable active state stays
+unknown. check/evaluate are offline and spend no quota. apply activates validated
+policy. assess uses a retained snapshot; restore prepares a separate decision.
+Feeds keep their accepted snapshot until a successful refresh or selected rollback.
+
+Example: safeyolo policy check ./policy.toml
+Feed syntax: safeyolo policy feeds --help
+Use safeyolo policy COMMAND --help for that command's options and effects.
+$ safeyolo tls --help
+TLS - certificates, upstream trust and passthrough
+Usage: safeyolo tls COMMAND
+
+  ca [--pem] [--json]
+  upstream [FILE | --clear] [--json]
+  passthrough list [--json]
+  passthrough add HOST[:PORT] [--json]
+  passthrough remove HOST[:PORT] [--json]
+
+ca reads the selected CA; --pem exports its public certificate only.
+upstream adds trust to packaged public roots; --clear removes only that addition.
+Passthrough keeps TLS end to end. HTTP credential and route checks are unavailable
+on that traffic; network controls remain.
+Settings changes apply at the next proxy start. Existing connections are unchanged.
+
+Example: safeyolo tls upstream ./company-ca.pem
+Use safeyolo tls COMMAND --help for that command's options and effects.
+$
+```
+
+For the previously reported credentials-family manual dump, the deliberate full
+reference is separate from the short bare overview:
+
+```text
+$ safeyolo credentials --help
+Credentials - manage host credentials
+Usage: safeyolo credentials COMMAND
+
+  list [--passphrase-file FILE]
+  add [NAME] [--type bearer|api_key|oauth2]
+      [--value-file FILE | --value-env NAME | --stdin]
+  import-client [NAME] [--client codex|claude] [--auth-file FILE] [--expires-at TIME]
+  init [--storage local|passphrase] [--passphrase-file FILE]
+  unlock [--passphrase-file FILE]
+  lock
+  remove NAME [--passphrase-file FILE]
+
+Advanced
+  import-codex NAME --agent AGENT --auth-file FILE [--scope persistent|run]
+               [--expires-at TIME]
+  reference NAME --provider onepassword --reference op://VAULT/ITEM/FIELD
+            [--type bearer|api_key]
+  provider --executable /absolute/host/path/to/op
+  approve FINGERPRINT --destination HOST
+  refresh-host-task BINDING
+
+Store writes accept --storage local|passphrase and --passphrase-file FILE.
+Storage is created at the first valid write. An existing store keeps its type.
+Passphrase storage needs explicit unlock after proxy restart; CLI operations need
+its passphrase again. 1Password references store metadata locally and resolve
+values on the host. A subscription import is distinct from adding a bearer/API key.
+Incomplete scripted input is refused; terminal guides show only available sources.
+
+Examples
+  safeyolo credentials add notes-key
+  safeyolo credentials import-client
+
+OAuth renewal options: safeyolo credentials add --type oauth2 --help
+Use safeyolo credentials COMMAND --help for that command's options and effects.
+$
+```
+
+Leaf help contains the selected leaf's complete options, effect and example,
+without appending unrelated group prose. The credential-add leaf shown earlier
+and these examples fix the ordinary and advanced scoped-help pattern:
+
+```text
+$ safeyolo tls ca --help
+Inspect this instance's public certificate authority (CA).
+Usage: safeyolo tls ca [--pem] [--json]
+
+  --pem   Export the public certificate in PEM format
+  --json  Show certificate metadata as JSON
+
+The private key is never exported. No setting changes and no service starts.
+Example: safeyolo tls ca --pem > ./safeyolo-ca.pem
+$ safeyolo services authorize --help
+Grant an agent one service capability through the running gateway.
+Usage: safeyolo services authorize AGENT SERVICE --capability NAME
+           [--credential NAME] [--account NAME] [--host HOST] [--allow-host-network]
+           [--json]
+
+  --capability NAME    Select a capability from services show SERVICE
+  --credential NAME    Select a stored credential; omit for credential-free services
+  --account NAME       Select the account used by this capability
+  --host HOST          Map the service destination
+  --allow-host-network  Explicitly permit host-wide network access
+  --json               Return the complete result
+
+Credential policy and risky-route controls still apply.
+Example: safeyolo services authorize demo notes --capability read-notes --credential notes-key
+$ safeyolo credentials add --type oauth2 --help
+Store an OAuth 2.0 access token and its host-held renewal inputs.
+Usage: safeyolo credentials add NAME --type oauth2 --value-file FILE
+           --refresh-token-file FILE --token-url URL [--client-id ID]
+           [--client-secret-file FILE] [--expires-at TIME]
+           [--storage local|passphrase] [--passphrase-file FILE]
+
+  --value-file FILE          Read the access token from a private file
+  --refresh-token-file FILE  Read the refresh token from a private file
+  --token-url URL            Use this provider token endpoint for renewal
+  --client-id ID             Select the provider's client identifier
+  --client-secret-file FILE  Read a required client secret from a private file
+  --expires-at TIME          Record the current token's expiry
+  --storage MODE            Select storage on the first write
+  --passphrase-file FILE    Unlock passphrase storage for this operation
+
+Obtain these values through the provider's supported authorization workflow.
+This command does not acquire a coding-agent subscription login.
+Example: safeyolo credentials add notes-login --type oauth2 --value-file ./access-token --refresh-token-file ./refresh-token --token-url https://notes.example.test/oauth/token
+$
+```
+
+The full signatures retain their current parser owners. No action is removed
+from full help. Hidden launcher/entrypoint plumbing stays in `helpers --help`;
+`cli spec|reference|rust` retain explicit authoring output. Normal incomplete
+arguments name the missing operand. Unknown options identify their spelling and
+the exact leaf help, without printing the family manual:
+
+```text
+$ safeyolo services authorize demo
+Missing service name.
+Usage: safeyolo services authorize AGENT SERVICE --capability NAME
+$ safeyolo tls ca --certificate
+Unknown option for tls ca: --certificate.
+Options: safeyolo tls ca --help
+$
+```
+
+Help is read-only and identical before installation, with stopped services and
+with redirected input. `--json` does not turn a help screen into a data operation.
+A complete explicit mutation keeps its existing authority checks; an incomplete
+scripted one returns usage error 2 without prompting or starting services.
 
 ## 3. Launch, choose a harness and reach the client
 
@@ -425,25 +723,49 @@ configured provider access uses existing setup authorization. Unrelated or
 unclassified connector credentials remain a separate decision in section 6.
 
 On a new Codex selection, replace only `Claude Code`/`Claude` by `Codex` in these
-screens. Its supported source inspection also distinguishes an existing
-agent-local login from a found host login. With an existing guest login:
+screens. Its supported source inspection distinguishes an existing agent-local
+login from a found host login. During an explicit authentication review, this
+scenario has an existing guest login and valid saved authorization:
 
 ```text
 Codex login
   1  Keep this agent's saved login (account identity unavailable)
-  2  Import the supported host login for sam@example.test
-  3  Start without importing a login
+  2  Continue with normal approvals using the saved login
   q  Cancel
+Host import unavailable: this agent already has login state.
 Choice [1]:
 [continue with the retained login; no reset, copy or new authorization]
 ```
 
-Option 2 is absent if replacement would overwrite retained authentication.
-Instead, show `Host import unavailable: this agent already has login state.`
-`3` means no import; it must never be labelled a forced fresh sign-in. A file's
-safe account metadata is not proof the provider will accept it. When neither
-source exists, do not show phantom file choices: start Codex's own supported
-guest sign-in only after the explicit sandbox-custody choice.
+`1` reuses the saved authorization. `2` performs no import or new adoption;
+existing policy and ordinary approvals govern its requests. Neither choice
+resets authentication. If the login lacks authorization, its first option is
+instead `1  Review authorization for this agent's saved login`; selecting it
+opens the concrete adoption review in section 4 before granting anything.
+Ordinary relaunch reuses a valid saved choice without this menu. The copy owner
+refuses to overwrite an existing `auth.json`, including unsupported retained state.
+
+In the separate host-only scenario, the stopped agent has no login, and a
+supported readable host login exists:
+
+```text
+Codex login
+  1  Copy the supported host login for sam@example.test into this agent
+  2  Start without importing a login
+  q  Cancel
+The copied login will be readable by the agent. The host file stays unchanged.
+Choice [1]: 1
+[copy, then the existing login-adoption review if authorization is missing]
+```
+
+Copying does not itself grant provider access. A copy failure prints
+`Codex login was not copied. Saved agent kept; inspect: safeyolo agent auth demo`.
+If agent login state appears before copying, print `Host import refused: this
+agent now has login state. Review: safeyolo agent auth demo` and preserve both
+files. `2` means no import; it must never be labelled a forced fresh sign-in.
+A file's safe account metadata is not proof the provider will accept it.
+When neither source exists, start Codex's own supported guest sign-in only
+after the explicit sandbox-custody choice, as below.
 
 For observation 23, a separate `codex-demo` fixture has neither an agent login
 nor a supported host login. Client-held custody was explicitly selected. Its
@@ -1640,225 +1962,101 @@ proxy socket. If a provider definition/mapping is absent, show that prerequisite
 and let its existing configuration owner prepare it. Do not invent a universal
 share command or ask the operator to install graphics for direct HTTP access.
 
-## 8. Commission and continue useful host work
+## 8. Inspect host packages and retained task access
 
-These are proposed human interactions for #1706, using the existing
-`safeyolo-commission` workflow, host-operation helper, trusted target bootstrap,
-vault and policy-review owners. No new task system or enrolment command is
-introduced. This example starts with an issuing SafeYOLO instance and a new,
-unenrolled Linux target `buildbox`, ordinary account `sam`. Its existing trusted
-administrator can provide bubblewrap and delegated cgroup v2 memory/pids scope.
-That OS preparation is a prerequisite, not a hidden fixture or power granted
-to the constrained issuing agent.
+These are existing operator CLI operations. This section does not prescribe
+an agent conversation, a new commissioning journey or a model response.
+The host operator already has the selected package and private target
+configuration from their existing trusted setup. Offline inspection neither
+enrols a target nor invokes a task.
 
-### Discover once and ask only what is missing
+### Validate a package and inspect its authority
 
-In the operator's current coding-client conversation:
+In this scenario, `./host-read.json` is a maintained host-operation package
+named `host-read`. Its projections are generated on the operator host:
 
 ```text
-Operator: Run a small log-summary web service on buildbox. I want to open it from
-          my tailnet laptop and keep the result so we can revise it tomorrow.
-Agent: I found buildbox / sam and the issuing instance. The native executor is
-       available; this target is not enrolled. No task access is active.
-
-       Two choices are missing:
-       1. Data: use a copied sample under ~/log-summary, or select other files?
-       2. Limits: one hour, 1 GiB RAM and 1 GiB files for this trial?
-Operator: Use a copied sample, those limits, and keep the service for the hour.
-Agent: Plan: prepare first trust, review the concrete authority, build the small
-       service, test from the laptop, then retain its files and result.
-       Tailnet access is the intent. Binding, authentication and observed reach
-       will be reported separately. No listener or task has started.
+$ safeyolo services generate ./host-read.json > ./host-read-projections.json
+$ safeyolo services check ./host-read.json ./host-read-projections.json
+Host projections match package host-read. No adoption or access changed.
+$
 ```
 
-Known target/account, issuing instance, selected agent and prior choices do not
-become another questionnaire. If discovery fails, replace “not enrolled” by
-`Target setup is unknown: discovery failed.` and the exact missing read/owner;
-do not claim a new target or redo enrolment. An accepted complete brief requires
-no questions. No required model stack, isolated-account policy, application
-catalogue or loopback default is imposed.
+`generate` deliberately emits its requested generated document on stdout,
+including when redirected. It prints no success narration into that payload.
+The one-file check reports `Host package valid: host-read (1 operation).
+No access granted; executable behavior unverified.` for this
+single-operation package. A mismatch reports `Host projections do not match
+package host-read. Regenerate: safeyolo services generate ./host-read.json` and
+exits 1; neither file is replaced by the check.
 
-The agent prepares all schemas, task code, scope selections and bindings. It
-does not ask the operator to choose internal files, construct JSON, transfer
-signing secrets or type opaque identifiers. Existing trusted installation/transfer
-access performs first trust when authorized. If a first bootstrap really needs
-the target operator, the handoff is one complete generated action:
+The private `./buildbox.json` configuration records issuer `issuer-demo` and
+its existing `read-project` grant. The selected grant permits reading
+`/home/sam/projects/demo` on target `buildbox`; the operation has no write or
+network authority. Its assessment is derived from that configuration and
+known effects, not a coding model's description:
 
 ```text
-Agent: On buildbox as sam, in the prepared delegated cgroup, run this generated
-       command. It prepares private target identity/control files and returns
-       enrolment; it runs no task program. No target signing key goes to this agent.
-
-       /home/sam/bin/safeyolo-host-executor enrol --request-base64 '{{PUBLIC_REQUEST}}' --directory /home/sam/.local/share/safeyolo/log-summary-control --serve
-
-       Keep the executor running. The trusted transfer route returns its public
-       enrolment receipt to this issuing instance automatically.
+$ safeyolo services assess-host ./buildbox.json issuer-demo read-project
+Host authority - buildbox / read-project
+  Source: ./buildbox.json; offline configuration
+  Files: read /home/sam/projects/demo; no writes
+  Network: none
+  Persistent effects: none declared; no retained effect history supplied
+  Unresolved effects: none reported for the selected operation
+Assessment only. Current target state and executable behavior were not verified.
+$ safeyolo services assess-host ./buildbox.json issuer-demo missing
+Cannot assess missing: selected issuer grant is unavailable.
+Inspect the grant in ./buildbox.json; no target operation was attempted.
+$
 ```
 
-`{{PUBLIC_REQUEST}}` expands in the supplied command; the operator never builds
-or retypes it. If the route cannot return the receipt automatically, name that
-specific trusted transfer action; do not hide manual work. If native prerequisites
-are absent, the trusted installer provides the exact package/delegation action
-for this target before this command. No generic sudo instruction is substituted,
-and no target or factory is actually enrolled by this proposal.
-
-### One concrete authority review
-
-The existing setup owner submits the exact candidate. The operator uses watch
-in the same issuing instance. This scenario's material authority is deliberately
-shown without internal field paths or the full policy object:
+The same display accepts the existing `--proposed-grant FILE` and
+`--known-effects FILE` inputs. For this scenario, a proposed grant adds write
+access to `/home/sam/projects/demo/output`; its literal additional rows are:
 
 ```text
-$ safeyolo watch
-log-summary -> buildbox / sam
-Prepared setup; no task access active.
-
-System-derived authority
-  Files: read/write ~/log-summary only; native control and keys excluded
-  Code: this agent may revise and run task code within that file scope
-  Execution: child processes allowed within the adopted Linux boundary
-  Network: broader TCP authority; selected endpoints are not address isolation
-  Service: candidate tailnet-interface listener, port 18446 or 18448
-  Limits: 1 hour; 1 GiB memory; 1 GiB files; retained output bounded by the grant
-  Persistence: executor/control files retained; service ends at its admitted deadline
-  Credentials: signing key in the issuing host vault; none disclosed to task code
-  Disclosure: selected sample and service results; app authentication not yet verified
-  Reach: binding not yet active; laptop reach not observed
-
-Agent interpretation (untrusted)
-  Summarize the copied sample for the operator's tailnet laptop.
-
-  a  Apply this authority
-  d  Refuse
-  l  Later
-  e  Exact changes and enforcement detail
-Choice [l]: a
-[read back canonical adoption and effective access; quietly monitor]
+  Proposed files: read/write /home/sam/projects/demo/output
+  Persistence: written files remain after job cleanup, expiry and cancellation
+  File storage: no quota enforced by this grant
 ```
 
-The displayed paths, code class, process/network authority, budgets, deadline
-and persistence come from the concrete grant and recorded target-enforcement
-report. They are not promises inferred from the agent's purpose. For narrower
-supported authority, display that actual boundary. For broader authority, expose
-it without relabelling a selected address/port as confinement. Material UDP,
-privilege, memory, process-tree or restart limitations must appear if selected;
-no Linux guarantee is copied to macOS or Windows by wording alone.
+A supplied retained effect is labelled `Recorded effect: wrote
+/home/sam/projects/demo/output/summary.txt at {{UTC}}; current state unverified`.
+Without that input the assessment must not claim the file exists or was
+removed. Stdout/stderr retention limits, memory limits and execution deadlines,
+when present in the selected operation, retain their separate meanings.
+A retained-output byte limit never becomes a file-storage quota. Full
+structured assessment remains available with explicit `--json`; no target
+signing key or credential is displayed. The existing policy review in section 6
+handles a separately requested authority change.
 
-`e` presents the exact candidate diff and the existing deterministic
-`enforcement_and_effects` assessment, including uncharacterised code, known
-privilege/persistence, application authentication and unobserved reach. It must
-not expand a megabyte-scale full record automatically. A stale revision offers
-re-review as in section 6. A refusal prints `Setup not adopted. Prepared files
-and target enrolment are retained; no task access was granted.` Deferral leaves
-the request pending. Approval text, a notification or an agent's “approved”
-statement does not replace canonical adoption.
+### Refresh an existing task credential
 
-### Actual work, collision, useful result and continuation
-
-The existing helper retains mechanical request/revision identities. Within the
-accepted code class, ordinary preparation, staging, revisions and calls acquire
-no repeated approval merely because hashes, keys or bindings changed:
+Here the saved binding `buildbox-read` is already enrolled and adopted. Only
+its credential needs refresh; the existing grant is valid:
 
 ```text
-Agent: Setup adopted. The original target binding is active.
-       Port 18446 is occupied. I inspected only the two authorized candidates;
-       18448 was available at observation. No existing listener was stopped.
-       I will use 18448 under the accepted plan.
-Agent: The service is running at http://100.64.0.20:18448.
-       Bound: buildbox's selected tailnet address, port 18448.
-       HTTP check: ready. Application authentication: none in this trial.
-       Laptop reach: not yet observed.
-Operator: The laptop opens it and shows the sample summary.
-Agent: Completed the trial. Summary and changes are retained in ~/log-summary.
-       The service remains running until 12:00 UTC under the admitted deadline.
-       Revocation stops new admissions; it does not undo files already written.
+$ safeyolo credentials refresh-host-task buildbox-read
+Host task credential ready for buildbox-read until {{UTC}}.
+$
 ```
 
-The actual selected function/audience drives endpoint discovery. A collision
-does not authorize an arbitrary port, interface, public listener or killing the
-occupant. Bind observation is not a reservation or application readiness. An
-available endpoint followed by a failed service bind reports that failure and
-tries only another already-authorized candidate. The report distinguishes
-intended audience, actual bind, application check and audience observation.
-If a broader listener is deliberately authorized, do not replace it with an
-automatic loopback rule or a fixed risk ranking.
-
-On return tomorrow, the agent reads retained context, original setup and results,
-then checks current authority/target identity:
+The original signing key, target and enrolment are retained. The expiry stays
+within the adopted grant, authority freshness and maximum credential age. No
+target work starts and no grant is renewed. For an expired grant, the result is:
 
 ```text
-Operator: Continue the log-summary service and group results by hour.
-Agent: The saved setup and previous summary are present. Yesterday's one-hour
-       grant expired. No new target work is authorized.
-       I can prepare the same bounded authority for review, retaining the files.
+$ safeyolo credentials refresh-host-task buildbox-read
+Cannot refresh buildbox-read: its adopted grant has expired.
+Saved binding and results kept. Review access with the existing policy owner.
+$
 ```
 
-With a still-valid standing grant explicitly covering the same agent/task and
-eligible new run, the alternative is:
-
-```text
-Agent: Same target and task; the standing grant covers this run and revision.
-       I retained the original setup and results. I will revise the grouping
-       within that authority.
-```
-
-No repeated confirmation, identity export or escaped binding reconstruction is
-requested. Expired, revoked, wrong-identity or changed-scope authority cannot be
-inherited by name. When the task credential alone expired but the adopted grant
-and authority freshness remain valid, the existing trusted credential owner uses
-`credentials refresh-host-task` for the retained binding; it does not re-enrol
-or renew an expired grant. A changed issuer/target identity is shown explicitly.
-
-### Partial setup and lost replies
-
-```text
-Agent: Target enrolment is saved. The policy submission reply was lost.
-       I am reading the original submission before doing anything again.
-Agent: Original submission found: still pending. No task started.
-       Review it on the issuing host: safeyolo watch
-```
-
-If the original read is unavailable:
-
-```text
-Agent: Setup outcome remains unknown. Prepared source and target enrolment are kept.
-       The issuing policy owner must inspect the original submission.
-       I have not submitted another setup or invoked a task.
-```
-
-Preparation recovery uses `setup-status --original-request-id` on the existing
-host-operation helper; submitted recovery also uses `--submitted`. A lost
-adoption reply reads the original adoption before invocation. A lost invocation
-reads its original job/receipt and output; it never blindly invokes again:
-
-```text
-Agent: The run reply was lost. Its original job completed and wrote the summary.
-       I recovered that result; the job was not repeated.
-```
-
-If a job is still running, say so and retain its deadline/cancellation control.
-If only retained output is available, label it retained, with observation time;
-do not claim a current listener. An unavailable result is not successful-empty.
-The human report names completed preparation, uncertain effects and the exact
-inspection owner, without asking the operator to manufacture operation IDs.
-
-### Stop, revoke and keep results
-
-```text
-Operator: Stop the trial and keep the summary.
-Agent: The admitted service job is stopped. The summary and project files remain.
-       The standing grant still permits its covered task until expiry.
-Operator: Revoke that task's future access too.
-Agent: Future access revoked through the policy owner. Completed changes remain.
-```
-
-Cancellation/revocation use the existing job and issuer/target policy controls.
-If cancellation cannot establish complete process cleanup on the selected
-platform, replace the first claim with `Cancellation requested; complete process
-cleanup is unverified.` plus its retained recovery owner. Revocation/expiry do
-not undo completed changes or prove admitted jobs were stopped. “Keep running”
-never implies an infinite deadline or an unattended schedule that was not selected.
-No new stop/revoke command, renewal mechanism or target authority is invented.
+An unavailable owner instead prints `Could not refresh buildbox-read: proxy
+unavailable. Saved binding kept. Inspect: safeyolo status` and exits 1. No
+credential or enrolment is recreated to conceal that failure. Noninteractive
+calls use the same explicit binding and never prompt for a replacement target.
 
 ## 9. Inspect and change access without losing its scope
 
@@ -1956,9 +2154,8 @@ that host-wide network effect rather than calling it agent-only network access.
 Successful empty reads use `No services available.` / `No service access for demo.`
 and `No pending service requests.` respectively. Failed catalogue reads say
 `Service catalogue unavailable: proxy unavailable.` They never imply zero services.
-Offline `generate`/`check` identify the input, validation outcome and generated
-output. They activate nothing. `assess-host` uses the private deterministic
-assessment shown in section 8 and does not grant host access.
+Offline `generate`/`check` and `assess-host` use the package and assessment
+interactions in section 8. They activate nothing and grant no host access.
 
 ### TLS and mount protection
 
@@ -2039,22 +2236,176 @@ prepared proposal is re-rendered before `a` can apply it. Blank/EOF/`q` leaves
 the pending edit unapplied, retaining earlier completed steps and a same-command
 resume instruction. No effect is retried merely because the display timed out.
 
-`configure approvals NAME` uses the same interaction with actual delegated
-reviewer, target/request classes, scopes/lifetimes and expiry. It explicitly
-states that sharing reads does not delegate decisions. `revoke-approvals` reports
-future decision authority removed; it does not undo grants already applied.
-`approvals delegation check|preview|apply|revoke` and support
-`preview|apply|revoke|report` retain complete explicit proposal-file interfaces.
+#### Delegate approval decisions
 
-`configure connection` offers observed existing instances/brokers before asking
-for missing endpoint, participants or protection. Its review names listener,
-authentication, data disclosure and persistence. An exported handoff is described
-as private when it includes a scoped broker credential. Broker private keys
-remain on their owner. Output separates saved, active local and pending remote
-steps. A lost remote reply is inspected through that original acknowledgement
-before another apply; an unavailable remote observation remains unknown.
+The owner has local agents `lens` and `demo`, no existing `docs-review`
+delegation, and no other deciding authority for this example. This flow grants
+bounded decision authority. Sharing a diagnostic read alone cannot do that.
 
-For the known local-broker verification branch:
+```text
+$ safeyolo configure approvals docs-review
+Approval delegation: docs-review - this instance
+Current: none
+Reviewers' instance
+  1  This instance
+  f  Select a trusted public identity file or instance directory
+  q  Cancel
+Instance [1]:
+  1  lens
+  2  demo
+Reviewers (each can decide alone) [numbers, or q]: 1
+Beneficiaries on this instance [numbers, or q]: 2
+Approval scope
+  n  Network destination
+  c  Credential from a pending request
+  s  Service authorization
+  g  Gateway route
+  r  Other supported pending request
+  q  Cancel
+Scope [n]:
+Destination host or supported pattern: notes.example.test
+Destination ports [443]:
+Network actions [request,connect]:
+Add another scope? [y/N]:
+Delegation lifetime [standing]: 1h
+Issued-permission lifetime [run]:
+Approval delegation: docs-review
+  Before: none
+  Reviewer: lens on this instance; can decide alone
+  Beneficiary: demo on this instance
+  Scope: HTTP requests and TCP connections to notes.example.test:443
+  HTTP paths and methods: all
+  Deciding authority expires: {{UTC}}
+  Issued network permission: demo's current verified run
+  Other authority in this review: none found
+  a  Apply and acknowledge these authority findings
+  d  Details
+  q  Cancel
+Choice [q]: a
+Approval delegation docs-review active.
+$ safeyolo approvals delegations
+NAME         REVIEWER  BENEFICIARY  SCOPE                         EXPIRES
+docs-review  lens      demo         notes.example.test:443        {{UTC}}
+$
+```
+
+The existing preview/acknowledgment, expected revision, authority-composition
+and apply owners bind this decision. The overview's agent numbers remain tied
+to the displayed durable identities. A change to a binding or definition
+requires another review before apply. Deciding-authority expiry, each issued
+permission's lifetime and a pending request's expiry are distinct. A standing
+lifetime uses the literal review row `Deciding authority: standing until changed
+or revoked`; the run/seconds prompt accepts `run` or positive seconds. Explicit
+seconds render `Issued permission: at most 3600 seconds from each decision`
+for input `3600`, with the permission's own finite restrictions retained.
+
+For remote reviewers, `f` asks `Trusted public identity file or instance
+directory:`. In this example the operator enters
+`/home/sam/identities/review-host.json`, received through an authenticated
+administrative channel. It contains reviewer `lens` from `review-host`.
+The selection displays `Reviewer: lens on review-host` and asks
+`Local display name [lens]:`. Its decision view uses that same owner and says
+`Route available; current remote deciding access still requires this delegation`.
+If the route cannot be inspected, show `Remote access: unverified` with its
+actual authority finding; never turn that into proof of working decisions.
+The public file is not a signing credential or proof of its sender.
+
+The remaining supported scope choices have these exact prompts. Each returns
+to `Add another scope? [y/N]:`, then the lifetime and complete review above.
+Example values are fixed to this instance's installed `notes` service, `demo`
+beneficiary and current pending records:
+
+| Choice | Prompt sequence and example input | Literal scope rows in the review |
+|---|---|---|
+| `c` | Display `1  demo -> notes.example.test:443; credential permission pending`; ask `Request number [1/q]: 1` | `Scope: the displayed request's exact credential fingerprints to notes.example.test; all ports, methods and paths` and `Selecting this scope leaves the request pending.` |
+| `s` | `Service: notes`; `Capability: read-notes`; `Account: default`; `Credential name: notes-key`; `Resource paths, comma-separated: /notes/team` | `Scope: notes / read-notes; account default; credential notes-key; resources /notes/team` |
+| `g` | `Service: notes`; `Capability: edit-notes`; `Binding ID [none]:`; `HTTP method [GET]: DELETE`; `Request path [/]: /notes/team`; `Gateway decisions [once]:` | `Scope: DELETE /notes/team through notes / edit-notes; no contract binding` and `Gateway risk decisions: one use` |
+| `r` | Display `1  demo -> room team; receive requested`; ask `Request number [1/q]: 1` | `Scope: demo's displayed room team identity and receive permission only` and `Selecting this scope leaves the request pending.` |
+
+A pending-record selection rereads the canonical request before adopting its
+scope. For absent or changed records, the complete result is respectively
+`No matching pending beneficiary requests. No delegation applied; return when
+the intended request is pending.` or `Request changed. No delegation applied;
+rerun safeyolo configure approvals docs-review to select its current scope.`
+An unsupported request says `This request has no supported delegation scope.
+No delegation applied; use safeyolo approvals to inspect it.` No generic scope
+or broad credential permission is substituted.
+
+The details action displays the complete selected before/after record, exact
+scope, reviewers' owning instances, beneficiary identities, revision and
+current authority findings. It then repeats `Choice [q]:` for the same preview.
+For an existing delegation, display its current rows first and ask `Keep these
+scopes? [Y/n]:`; `n` goes to the scope menu. The final review shows both before
+and after. No unchanged choice widens a scope.
+
+Cancellation before apply prints `No delegation change applied. Saved authority
+kept. Resume: safeyolo configure approvals docs-review`. For a stale apply:
+
+```text
+Choice [q]: a
+Delegation changed during review. No change applied.
+Current docs-review: lens -> demo; HTTP requests to notes.example.test:443.
+Prepare a new preview for the same requested identities and powers? [y/N]: y
+Approval delegation: docs-review
+  Before: lens -> demo; HTTP requests to notes.example.test:443
+  After: lens -> demo; HTTP requests and TCP connections to notes.example.test:443
+  HTTP paths and methods: all
+  Deciding authority expires: {{UTC}}
+  Issued network permission: demo's current verified run
+  Other authority in this review: none found
+  a  Apply and acknowledge these authority findings
+  d  Details
+  q  Cancel
+Choice [q]:
+```
+
+In this scenario another edit created an HTTP-only delegation while the first
+preview was open. The new review retains the requested identities and powers;
+`a` from the old review is not carried forward. After a lost apply reply:
+
+```text
+Apply outcome unknown. The decision was not repeated.
+Inspect current authority: safeyolo approvals delegations
+```
+
+The existing canonical named record, revision and audit settle whether the
+apply completed before another edit. This also supplies the shared stale,
+cancel and uncertain-result treatment for support configuration.
+Revocation is a distinct, concrete decision:
+
+```text
+$ safeyolo configure revoke-approvals docs-review
+Revoke approval delegation docs-review?
+  Reviewer: lens -> beneficiary demo
+  Scope: notes.example.test:443; HTTP requests and TCP connections
+  Removes future decisions through this delegation.
+  Previously issued permissions and completed effects remain.
+  Independent operator permissions, other delegations and service grants remain.
+Revoke? [y/N]: y
+Approval delegation docs-review revoked.
+$
+```
+
+Blank/`n`/`q` prints `Delegation docs-review kept.` An absent record prints
+`Approval delegation docs-review is not configured.` A concurrent change is
+reread and reviewed before any new revoke. No audit-delivery failure is reported
+as a failed revocation when the canonical change succeeded; instead print
+`Delegation docs-review revoked; audit delivery pending.`
+The explicit proposal-file `approvals delegation check|preview|apply|revoke`
+and support `preview|apply|revoke|report` interfaces keep their existing owners.
+
+#### Prepare a directional connection
+
+This example uses independently initialized instances: `workstation` is the
+source, `buildbox` is the destination. On buildbox, the ordinary `sam` account
+owns `~/.safeyolo`, whose existing broker and monitor ports are 4222/8222.
+The example host owns address 192.0.2.20 and the name
+`coord.buildbox.example.test`. The source's public identity file was received
+through an authenticated administrative channel. The connection handoff must
+use that same trusted channel; filenames do not authenticate identities.
+No participant obtains room, support or approval access merely by connecting.
+
+The common entry screen and successful local-read branch are:
 
 ```text
 $ safeyolo configure connection
@@ -2071,20 +2422,217 @@ Operation authority and peer readiness are separate checks.
 $
 ```
 
-For an unavailable broker read, replace the connected result with
-`Local broker unavailable. Saved connection retained.` and
-`Inspect: safeyolo coord status`. The guided `broker` branch collects only
-missing listener/protection, addressed source, selected participants, credential
-lifetime and output destination. Its final review prints the concrete listener,
-transport verification, recipient, permissions and expiry once, followed by
-`Apply [y/N/d: details]:`. `d` shows its exact prepared values, `n`/blank cancels
-the pending apply, and `y` invokes the existing owner. The `import` branch verifies
-the addressed source and signer before presenting that same concrete review.
-The activation branch lists the actual owned proxy/Coord disruption and chosen
-ports before `Restart this owner's services? [y/N]:`. Completed saved steps
-survive cancellation or failed activation; both affected running states are
-read back before reporting active. No agent or remote owner is stopped by name
-inference.
+For an unavailable broker read the result is `Local broker unavailable. Saved
+connection retained.` followed by `Inspect: safeyolo coord status`, exit 1.
+A named saved route uses its selected endpoint and owner instead of `local`.
+It never changes either end of the connection while inspecting it.
+
+On buildbox, the fresh TLS broker branch starts from that same entry menu;
+selecting `broker` produces:
+
+```text
+Connection action [verify]: broker
+Destination: buildbox - ~/.safeyolo
+Source instance
+  f  Select a trusted public identity file or instance directory
+  q  Cancel
+Source [f/q]: f
+Source identity: /home/sam/identities/workstation.json
+Source: workstation; public identity from the selected file
+Use this trusted source identity? [y/N]: y
+Endpoint protection
+  t  TLS - dedicated broker certificate and trusted CA
+  n  Tailscale - this host's existing enrolled node
+  l  Loopback - same-host sources only
+  q  Cancel
+Protection [t]:
+Broker listen IP [127.0.0.1]: 192.0.2.20
+Broker certificate names/IPs: coord.buildbox.example.test,192.0.2.20
+Local broker TLS name [coord.buildbox.example.test]:
+TLS material [generate/renew/import/reuse; default generate]:
+Dedicated CA lifetime in days [3650]:
+Broker certificate lifetime in days [365]:
+Broker client port [4222]:
+Source-visible broker URL [tls://192.0.2.20:4222]: tls://coord.buildbox.example.test:4222
+Connection review
+  Direction: workstation -> buildbox; no reverse route
+  Listener before: loopback default
+  Listener after: 192.0.2.20:4222 (TLS)
+  Source endpoint: tls://coord.buildbox.example.test:4222
+  Protection: certificate names, key, expiry and dedicated CA validated
+  CA fingerprint: {{DIGEST}}
+  CA trust changed: no prior selected CA
+  Peer credential: scoped to workstation; no automatic expiry
+  Permissions added: broker authentication only; no room, support or approval grant
+  Private keys: retained on buildbox; not included in the handoff
+  Activation: restart buildbox's proxy and Coord; requests/feeds may be interrupted
+  a  Save configuration and trust
+  d  Exact values and certificate details
+  q  Cancel
+Choice [q]: a
+Broker configuration and source trust saved. Activation still required.
+Private handoff directory: /home/sam/handoffs/workstation-buildbox
+Private handoff saved: ~/handoffs/workstation-buildbox
+Contains the scoped broker credential and public CA; keep it private.
+On workstation: safeyolo configure connection, then import.
+On buildbox: safeyolo configure connection, then activate with ports 4222/8222.
+$
+```
+
+The source selection first lists any known existing instances with their owning
+root/identity source; selecting one uses the same identity review as `f`.
+If it resolves to buildbox itself, refuse with `Select a different initialized
+source instance. No broker configuration or trust applied.`
+`d` displays the exact selected durable identities and roots, certificate
+names/paths/validity, listener, source URL and trust/credential changes, then
+returns to the same `Choice [q]:`. It never displays a private key or token.
+Blank/`q` before apply prints `No broker configuration or trust applied.
+Generated material kept on buildbox. Resume: safeyolo configure connection`.
+Preparation may create private TLS material and a scoped peer credential before
+this decision. Cancellation does not claim to erase those files. Their retained
+paths appear in deliberate details and interruption recovery for reuse.
+
+The other protection choices use the identical connection review, with these
+exact prompt and row substitutions; no free-form description is deferred:
+
+| Choice | Prompts and fixed scenario inputs | Replacement review rows |
+|---|---|---|
+| `n` | Display `Tailscale node: buildbox (100.64.0.20)` from current status; `Broker listen IP [100.64.0.20]:`; `Broker client port [4222]:`; `Source-visible broker URL [nats://100.64.0.20:4222]:` | `Listener after: 100.64.0.20:4222 (Tailscale)`; `Source endpoint: nats://100.64.0.20:4222`; `Protection: current assigned address and stable Tailscale node verified; tailnet policy unchanged`; omit CA rows |
+| `l` | `Broker listen IP [127.0.0.1]:`; `Broker client port [4222]:`; `Source-visible broker URL [nats://127.0.0.1:4222]:` | `Listener after: 127.0.0.1:4222 (loopback)`; `Source endpoint: nats://127.0.0.1:4222`; `Protection: same-host loopback only; unsuitable for a remote workstation`; omit CA rows |
+
+The loopback example requires a separately initialized source on the same host.
+The review discloses that limit; a loopback URL on a remote workstation reaches
+that workstation, not buildbox. Endpoint validation checks a literal loopback
+address, not the physical location of an identity file's owner.
+Unavailable Tailscale status prints `Tailscale identity unavailable. No broker
+configuration or trust applied. Inspect the host's Tailscale connection, then
+resume: safeyolo configure connection`. It does not choose TLS or enrol a node.
+
+On an existing TLS configuration, the material prompt defaults to `reuse`.
+`generate` uses the two lifetime prompts above; `renew` asks `Current dedicated
+CA private key PEM:` and `Broker certificate lifetime in days [365]:` while
+retaining its CA; `import` asks `Broker certificate chain PEM:`, `Broker private
+key PEM:` and `Trusted broker CA PEM:`. `reuse` asks for no new key material.
+All four validate expiry, names, key matching and separation from the
+interception CA. A bad input reports `Broker TLS validation failed: certificate
+name does not match coord.buildbox.example.test. No broker configuration or
+trust applied. Correct the selected certificate, then resume: safeyolo configure
+connection` for that scenario, exit 1.
+
+An existing source credential is reused unless the operator answers `y` to
+`Rotate workstation's broker credential? Existing support/approval grants will
+need an explicit new grant. [y/N]:`. With rotation, the review replaces its
+credential row by `Peer credential: rotated; old grants remain invalid until
+explicitly granted again`. A changed CA shows `CA trust changed: yes; other
+source routes need this CA before reconnecting`. The existing validation,
+trust-rotation acknowledgment and apply owners enforce those changes.
+
+An existing handoff output directory is refused without overwriting it:
+`Handoff directory already exists: ~/handoffs/workstation-buildbox. Broker
+configuration and trust are saved; choose a new handoff directory on resume.`
+If trust saving fails after configuration saving, print `Broker configuration
+saved; source trust failed. No source handoff completed. Inspect saved steps:
+safeyolo configure connection, then verify`. If export fails after trust was
+saved, print `Broker configuration and source trust saved; handoff export failed.
+Source route remains pending. Resume: safeyolo configure connection`.
+Neither result restarts services or declares a cross-host connection active.
+
+#### Import and activate the connection
+
+On workstation, the operator has privately transferred the complete handoff to
+`~/handoffs/workstation-buildbox`. Selecting `import` from the entry menu gives:
+
+```text
+Connection action [verify]: import
+Private handoff directory: /home/sam/handoffs/workstation-buildbox
+Handoff addressed to: workstation - this instance
+Destination: buildbox
+Use only a handoff received through your trusted administrative channel.
+Saved home route name [primary]: buildbox
+Connection review
+  Source: workstation - ~/.safeyolo
+  Route buildbox before: none
+  Destination: buildbox - ~/.safeyolo on buildbox
+  Endpoint: tls://coord.buildbox.example.test:4222
+  Protection: dedicated broker CA, fingerprint {{DIGEST}}
+  CA trust rotation: no prior selected CA
+  Credential: scoped broker credential, retained privately on workstation
+  Activation: next request; no local listener or reverse route added
+  Permissions added: no room, support or approval grant
+  Route removal, trust revocation and grant revocation are separate operations.
+  a  Install this destination and trust
+  d  Exact values and certificate details
+  q  Cancel
+Choice [q]: a
+Route buildbox saved; ready for the next request.
+Broker authentication: unavailable (destination activation pending).
+On buildbox: safeyolo configure connection, then activate.
+$
+```
+
+`d` displays the same retained exact source/destination identities, roots,
+endpoint, public CA and credential file path as the broker review, without
+secrets. Blank/`q` prints `Route buildbox not changed. Private handoff kept.
+Resume: safeyolo configure connection`. The addressed durable instance is
+validated before any route install. A wrong-address file reports `Handoff is
+not addressed to this instance. No route installed. Obtain this source's handoff
+through the trusted administrative channel.` A malformed/unreadable file says
+`Could not read the connection handoff. No route installed; check
+~/handoffs/workstation-buildbox/connection.json and its private credential file.`
+Neither error guesses a replacement destination or copies another owner's keys.
+
+For an existing route, the same review shows its concrete prior owner/endpoint.
+A CA change adds the broker branch's CA-rotation warning before apply. The
+imported protection rows are exactly those selected in the broker table.
+A lost route-install reply prints `Route installation outcome unknown. Private
+handoff kept. Inspect route buildbox: safeyolo configure connection, then verify`.
+The original saved route/acknowledgment is inspected before another apply;
+absence of a reply is not permission to create another route.
+
+On buildbox, `activate` then uses the saved destination settings:
+
+```text
+Connection action [verify]: activate
+Broker client port [4222]:
+Loopback monitor port [8222]:
+Activate buildbox's saved connection?
+  Stop and restart only buildbox's owned proxy and Coord.
+  Client port: 4222; loopback monitor: 8222.
+  Running guests remain; requests and feeds may be interrupted.
+  Saved steps remain if a later activation step fails.
+Restart this owner's services? [y/N]: y
+Buildbox proxy and Coord active with the saved connection.
+Broker authentication: verified.
+Operation authority and peer readiness are separate checks.
+$
+```
+
+Blank/`n`/`q` prints `Activation cancelled. Saved connection kept; running services
+unchanged.` Zero/equal ports print `Client and monitor ports must be distinct
+and nonzero. No services stopped.` If proxy stop fails, print `Activation stopped:
+proxy stop failed; Coord was not changed. Inspect: safeyolo status`. If Coord
+starts but proxy startup fails, print `Coord active on 4222/8222; proxy startup
+failed. Inspect: safeyolo status`. If the final read is unavailable, print
+`Activation state unknown. Saved connection kept. Inspect: safeyolo coord status`;
+never claim active from saved settings or a lost restart reply.
+
+On workstation, the post-activation read uses `verify`, then route `buildbox`:
+
+```text
+Connection action [verify]: verify
+Route [local]: buildbox
+Route buildbox: configured; effective on the next request
+Endpoint protection: verified TLS
+Broker authentication: verified
+Destination identity and request/reply: verified buildbox
+Notification delivery: unverified
+Operation authority and peer readiness are separate checks.
+$
+```
+
+Successful transport/request-reply checks do not prove retained event delivery,
+operation permission or model progress. Each unavailable observation remains
+explicitly `unavailable`; an untested property remains `unverified`.
 
 `configure identity FILE` reports a public identity export. `configure
 command-centre` opens the selected owner's current connection view;
@@ -2525,6 +3073,76 @@ An invalid contract names its exact bad field and says `No snapshot approved.`
 Noninteractive `--yes` selects only the existing snapshot approval; it does not
 confirm fresh identities or supply missing authentication.
 
+### Host signal evidence
+
+This host evidence interface is separate from Coord attention signals. Its
+configuration is already authored by the operator; receipt of evidence alone
+does not confer effect authority. Bare discovery and explicit reference are:
+
+```text
+$ safeyolo signals
+Signals - host evidence sources and adopted responses
+
+  status                   Inspect retained evidence and response results
+  configure FILE           Save selected sources and response rules
+  assess RULE              Request an adopted guest-inventory assessment
+  publish SOURCE KEY FILE  Publish a validated evidence update
+
+Advanced
+  keygen-update FILE       Create a private publisher signing key
+  sign-update BUNDLE KEY OUTPUT  Sign an immutable native check/challenge bundle
+
+More commands and options: safeyolo signals --help
+$ safeyolo signals --help
+Signals - host evidence sources and adopted responses
+Usage: safeyolo signals COMMAND
+
+  status [--json]
+  configure FILE
+  assess RULE [--json]
+  publish SOURCE KEY FILE [--json]
+  keygen-update PRIVATE_KEY.der
+  sign-update BUNDLE.json PRIVATE_KEY.der SIGNED.json
+
+The running proxy activates saved rules on its next control pass.
+Without a proxy, no automatic response runs. assess does not start stopped agents.
+publish uses the selected host-held broker credential and its publication ACLs.
+A signed bundle is neither executed nor adopted by signing it.
+Source credentials, endpoints and publisher private keys stay outside guests.
+
+Example: safeyolo signals status
+$
+```
+
+In the empty-instance scenario, `signals status` prints `No signal sources
+configured.` In this separate configured scenario, the selected source is
+`maintenance` and the adopted guest-inventory rule is `packages`:
+
+```text
+$ safeyolo signals configure ./signals.toml
+Signal sources and rules saved; activation pending the proxy's next control pass.
+$ safeyolo signals assess packages
+Assessment requested for packages. Completion is not yet observed.
+No stopped agent was started. Inspect: safeyolo signals status
+$ safeyolo signals status
+SOURCE       RECORDS  EVIDENCE
+maintenance  1        Recorded at {{UTC}}; source health unavailable
+packages: assessment requested; completion not observed
+$ safeyolo signals publish maintenance packages ./evidence.json
+Published maintenance / packages. Response completion is unverified.
+$
+```
+
+A stopped proxy replaces the configure result by `Signal sources and rules saved;
+proxy stopped, automatic responses inactive.` Status never refreshes guest state
+just by reading it. Failed/unknown source health stays distinct from a successful
+empty inventory. An invalid rule says `Cannot request packages: no adopted guest
+inventory collection. No assessment requested.` A publication conflict says
+`Update conflicts with the current source identity, revision or evidence time.
+No update published.` The original source/key/revision is inspected before any
+retry after an unknown publication outcome. Signing tools retain their requested
+public-key/bundle output format; they do not print secret material.
+
 ### Labs, demonstrations and temporary instances
 
 Bare `lab`, `demo` and `upgrade` keep their useful guided behavior. They do not
@@ -2641,7 +3259,7 @@ terminal sequence, including handoff/exit, cancellation, delayed decisions,
 new arrivals, stale state and uncertain effects. The normal packaged
 first-run/connector acceptance keeps its actual platform, client and credential
 limits. This draft authorizes no model request, package/release, target enrolment,
-grant renewal, held runtime work or claim that #1706's human criteria passed.
+grant renewal, held runtime work or human acceptance of an implemented CLI.
 
 ## 13. One coverage and feedback index
 
@@ -2665,7 +3283,7 @@ tests written or run for this proposal.
 | Ground truth / ordinary surface | Concrete proposed interaction | Existing source and contract owner |
 |---|---|---|
 | #1716 whole-CLI outcome and [whole-CLI direction](https://github.com/craigbalding/safeyolo/issues/1716#issuecomment-7287782406); P/A `cli.py` registrations | Sections [1](#1-install-and-carry-the-selected-instance)–[11](#11-maintain-the-instance-and-use-deliberate-advanced-tools), including empty/error/script paths and the command-family rows here | Spec, `bin/safeyolo/help.rs`, Human/Host/PTY |
-| No args, help, full/scoped help, invalid/missing operands, JSON; retired `--root` | Sections [1](#1-install-and-carry-the-selected-instance)–[2](#2-discover-actions-without-reading-a-manual); preserve `--instance-dir`, complete explicit JSON, grouped agent overview | P `cli.py`; current `bin/safeyolo.rs`, help, `operator_output.rs`; Spec/Human |
+| No args, help, full/scoped help, invalid/missing operands, JSON; retired `--root` | Sections [1](#1-install-and-carry-the-selected-instance)–[2](#2-discover-actions-without-reading-a-manual), including [literal full/group/leaf help](#full-help-and-scoped-discovery); preserve `--instance-dir`, complete explicit JSON and the grouped agent overview | P `cli.py`; current `bin/safeyolo.rs`, help, `operator_output.rs`; Spec/Human |
 | [01 installer brevity](https://github.com/craigbalding/safeyolo/issues/1716#issuecomment-7304025525), original consent and normal-Return defect | Section [1](#1-install-and-carry-the-selected-instance) exact host changes/details/default/invalid/cancel and rootless preparation | `scripts/install_native.sh`, `install.sh`, `proxy/src/linux_host/prepare.rs`, Human/Host |
 | [02 short correct handoff](https://github.com/craigbalding/safeyolo/issues/1716#issuecomment-7304097000), reopened custom-instance selection | Section [1](#1-install-and-carry-the-selected-instance) default, environment-selected and conflicting executable/instance | Installer, `host_lifecycle::current_instance_command`, `bin/safeyolo.rs`; Human |
 | [03 harness choice](https://github.com/craigbalding/safeyolo/issues/1716#issuecomment-7304135516) | Section [3](#3-launch-choose-a-harness-and-reach-the-client) new Claude/Codex choice, saved reuse; no unsupported guided Pi claim | P agent/lifecycle; `host_launch.rs`, `host_boot.rs`; Spec/Human/Host |
@@ -2674,7 +3292,7 @@ tests written or run for this proposal.
 | [07 compatible entries](https://github.com/craigbalding/safeyolo/issues/1716#issuecomment-7304387218) and [state clarification](https://github.com/craigbalding/safeyolo/issues/1716#issuecomment-7304452427) | Section [4](#4-host-credentials-storage-and-supported-authentication) absent/empty/locked/unavailable/populated screens and real import prerequisite | P `commands/vault.py`; credential storage/import owners; Human/credentials tests |
 | [08 quiet helpers](https://github.com/craigbalding/safeyolo/issues/1716#issuecomment-7304430898) | Common terminal rule; sections 1/3/5/11 quiet handoffs and visible failure | `host_launch.rs`, `host_boot.rs`, installer, launchers; Human/Host/PTY |
 | [09 interruption](https://github.com/craigbalding/safeyolo/issues/1716#issuecomment-7304480358) | Section [3](#3-launch-choose-a-harness-and-reach-the-client) incomplete-auth retained-state/resume transcript; section 4 partial import/authorization | `host_launch.rs`, `host_client_auth.rs`; Human |
-| [10 credential discovery](https://github.com/craigbalding/safeyolo/issues/1716#issuecomment-7304562776) | Section [2](#2-discover-actions-without-reading-a-manual) bare credentials, scoped add help, vault correction | P vault; native help/credential commands; Spec/Human |
+| [10 credential discovery](https://github.com/craigbalding/safeyolo/issues/1716#issuecomment-7304562776) | Section [2](#2-discover-actions-without-reading-a-manual) bare credentials, [full and scoped help](#full-help-and-scoped-discovery), vault correction | P vault; native help/credential commands; Spec/Human |
 | [11 storage choices](https://github.com/craigbalding/safeyolo/issues/1716#issuecomment-7304612802), [key detail](https://github.com/craigbalding/safeyolo/issues/1716#issuecomment-7304661819), [op quit](https://github.com/craigbalding/safeyolo/issues/1716#issuecomment-7304679219) | Section [4](#4-host-credentials-storage-and-supported-authentication) local/passphrase consequences, hidden input, 1Password absent/installed/unusable/usable and resume | `credentials.rs`, credential commands/external provider; Human/credentials tests |
 | [12 empty/missing/scoped help](https://github.com/craigbalding/safeyolo/issues/1716#issuecomment-7304720201), [Python comparison](https://github.com/craigbalding/safeyolo/issues/1716#issuecomment-7304776720) | Sections [2](#2-discover-actions-without-reading-a-manual)/[4](#4-host-credentials-storage-and-supported-authentication) old-current comparison, direct add/import, prompted missing name | P vault; Spec/help/credential commands; Human |
 | [13 credential purpose](https://github.com/craigbalding/safeyolo/issues/1716#issuecomment-7304802219) | Section [4](#4-host-credentials-storage-and-supported-authentication) explicit key/token/subscription kind before hidden value; name conveys no provider identity | `Credential`, import-client/import-codex, external references; Human/credentials tests |
@@ -2696,20 +3314,16 @@ tests written or run for this proposal.
 | Original direct HTTP sharing, own guest versus desktop versus gateway | Section [7](#7-open-an-app-through-the-right-access-path) localhost/SSH/tailnet, audience/port/expiry/scoped stop, failed and uncertain publication | A `agent.py`/preview; `proxy/src/desktop_present/web.rs`, desktop and gateway owners; existing web-publication/host tests |
 | Original [umask/related triage](https://github.com/craigbalding/safeyolo/issues/1716#issuecomment-7165019470), [delayed Codex decision](https://github.com/craigbalding/safeyolo/issues/1716#issuecomment-7166598490), [stop/relaunch output](https://github.com/craigbalding/safeyolo/issues/1716#issuecomment-7166710769) | Sections [3](#3-launch-choose-a-harness-and-reach-the-client)/[5](#5-agent-identity-lists-control-and-recovery)/[6](#6-review-requests-directly-and-return-to-monitoring)/[11](#11-maintain-the-instance-and-use-deliberate-advanced-tools): secure fresh state/refusal, concise stop, retained-login reuse, delayed-decision recovery; custom-port/CPU limits stay truthful, GUI build stamping is separate | Existing host-state, login, approval, resource and Coord owners; Human/Host/PTY after approval |
 | Original default provider access, Codex source choice and delayed-login recovery | Sections [3](#3-launch-choose-a-harness-and-reach-the-client)/[4](#4-host-credentials-storage-and-supported-authentication)/[6](#6-review-requests-directly-and-return-to-monitoring) explicit supported sources, current-state authorization, no generic replay, preserved personal-login deferral | `host_client_auth`, `coding_client`, subscription owners, Codex routing; existing coding-client/proxy contracts |
-| Credential init/list/add/import-client/import-codex/reference/provider/approve/unlock/lock/remove/refresh-host-task | Sections [4](#4-host-credentials-storage-and-supported-authentication)/[6](#6-review-requests-directly-and-return-to-monitoring)/[8](#8-commission-and-continue-useful-host-work)/[9](#9-inspect-and-change-access-without-losing-its-scope): each distinct storage, source, adoption, authorization and removal purpose | Credential commands, vault/external/subscription owners; Human/credentials/native operator contracts |
-| Services list/show/authorize/authorized/revoke/bind/approvals/approve/grants/revoke-grant/generate/check/assess-host | Sections [6](#6-review-requests-directly-and-return-to-monitoring)/[7](#7-open-an-app-through-the-right-access-path)/[8](#8-commission-and-continue-useful-host-work)/[9](#9-inspect-and-change-access-without-losing-its-scope): catalogue, selected access, binding and separate risk lifetimes | Service catalogue/gateway/effect owners; native operator/service contract tests |
+| Credential init/list/add/import-client/import-codex/reference/provider/approve/unlock/lock/remove/refresh-host-task | Sections [4](#4-host-credentials-storage-and-supported-authentication)/[6](#6-review-requests-directly-and-return-to-monitoring)/[8](#8-inspect-host-packages-and-retained-task-access)/[9](#9-inspect-and-change-access-without-losing-its-scope): each distinct storage, source, adoption, authorization and removal purpose | Credential commands, vault/external/subscription owners; Human/credentials/native operator contracts |
+| Services list/show/authorize/authorized/revoke/bind/approvals/approve/grants/revoke-grant/generate/check/assess-host | Sections [6](#6-review-requests-directly-and-return-to-monitoring)/[7](#7-open-an-app-through-the-right-access-path)/[8](#8-inspect-host-packages-and-retained-task-access)/[9](#9-inspect-and-change-access-without-losing-its-scope): catalogue, selected access, binding and separate risk lifetimes | Service catalogue/gateway/effect owners; native operator/service contract tests |
 | Policy show/check/evaluate/apply/capabilities/assess/restore/feeds; config check; TLS CA/upstream/passthrough; protected mounts | Section [9](#9-inspect-and-change-access-without-losing-its-scope); saved/effective state, restart and retained-age consequences | P policy/cert/proxy/mount; native policy/feeds/TLS/mount owners; Human/Host |
-| Configure identity/command-centre/connection/support/approvals/revocations | Section [9](#9-inspect-and-change-access-without-losing-its-scope) exact effect/credential custody, private handoff, stale/cancel/partial activation | `operator_commands/configure.rs` and connection owner; native operator/diagnostic-disclosure tests |
+| Configure identity/command-centre/connection/support/approvals/revocations | Section [9](#9-inspect-and-change-access-without-losing-its-scope): literal [delegation](#delegate-approval-decisions), [broker](#prepare-a-directional-connection) and [import/activation](#import-and-activate-the-connection); exact effect/custody, private handoff, stale/cancel/partial activation | `operator_commands/configure.rs` and `operator_commands/configure/connection.rs`; native operator/diagnostic-disclosure tests |
 | Support grants/verify/notices/result/receipts/receipt/recover/preview/apply/revoke/report; approval delegations/share/narrow-diagnostics; helper decisions | Sections [6](#6-review-requests-directly-and-return-to-monitoring)/[9](#9-inspect-and-change-access-without-losing-its-scope): scoped inspection versus administration/delegation, canonical original-result recovery and disclosure | Support/delegation/disclosure owners; native operator/diagnostic-disclosure tests |
 | Logs/list/request/connection; resources/stream; traffic/list/show/body/websocket/message/export; observations/details; diagnose/inspect | Section [10](#10-diagnose-what-happened-and-inspect-retained-evidence) requested evidence, provenance, read failures, loss and complete structured modes | P logs/doctor; operator, NSM/flow/measurement owners; Human/native operator observation tests |
 | Start/stop/status/doctor, guest acquisition/upgrade/rollback/kernel-assets, host upgrade | Sections [1](#1-install-and-carry-the-selected-instance)/[10](#10-diagnose-what-happened-and-inspect-retained-evidence)/[11](#11-maintain-the-instance-and-use-deliberate-advanced-tools): selected versus running state, honest diagnostics and partial upgrade recovery | P lifecycle/doctor; host/guest/component/upgrade owners; Human/Host/upgrade tests |
 | Coord lifecycle/room/membership/send/chat/history/work/signal/brief/state/inventory/federation/adapters; Factory setup/check/approve/prepare/login/run/doctor/stop/send/history/release | Section [11](#11-maintain-the-instance-and-use-deliberate-advanced-tools) current bounded observations, canonical mutations and retained checkpoints | P Coord and current `coord_rooms`/supervisor/Factory owners; existing Coord/Factory tests |
+| Host signals configure/status/assess/publish/keygen-update/sign-update | Section [11](#host-signal-evidence): discovery, explicit reference, saved/active response rules, retained freshness and publication versus effect | `signals.rs`, signal response/control-update owners and existing native signal tests |
 | Job run/validate/schedule, lab/demo, instance run/cleanup/asset-digest | Section [11](#11-maintain-the-instance-and-use-deliberate-advanced-tools) selected effects, actual outcomes, retained unknown cleanup and explicit full help | Existing job/lab/demo/instance owners and native tests |
 | Old bootstrap/init/build/check/mode/policies/proxy/cert/setup/tmux/command-centre | Sections [1](#1-install-and-carry-the-selected-instance)/[2](#2-discover-actions-without-reading-a-manual)/[5](#5-agent-identity-lists-control-and-recovery)/[9](#9-inspect-and-change-access-without-losing-its-scope)/[11](#11-maintain-the-instance-and-use-deliberate-advanced-tools): public install/init; packaged build helpers; config/policy checks; policy/TLS; agent launch/config/attach; configure command-centre. Obsolete Python runtime modes do not return. | P/A registrations; current help/dispatch and helpers; Human/Host |
 | Helper/automation surfaces: host preparation, host-package, codex package import/prefetch, guest-command stage, ssh-proxy, test-context, cli spec/reference/rust, guest-side launcher/entrypoint | Deliberate helpers/leaf help in section 2; retain current exact explicit output, validation and exits; suppress their routine chatter only when called by a human parent journey | Existing helper parsers/callers and format-specific tests; no new user workflow |
-| #1706 requirements 1–2: discover/brief once, constrained preparation and first trust | Section [8](#8-commission-and-continue-useful-host-work) first conversation and complete trusted bootstrap; known context reused, OS prerequisite explicit | Current commissioning skill/discovery; `host_setup`, host-operation helper and executor enrolment owners; existing host-task workflow tests |
-| #1706 requirement 3: understandable authority, intent/audience/exposure and current-state review | Section [8](#8-commission-and-continue-useful-host-work) one concrete watch authority view; section 6 stable decisions and exact details | Existing policy-change/effect/endpoint-inspection owners; native operator PTY/host-task tests |
-| #1706 requirement 4: same-task resume/rebind versus expiry/revocation/changed identity or scope | Section [8](#8-commission-and-continue-useful-host-work) return/continue and expired-grant alternatives; credential refresh is distinct from grant renewal | Existing binding/catalogue/run-refresh/credential owners; host-task lifecycle tests |
-| #1706 requirements 5–6 and open human criteria 1/4/7: partial/lost replies, useful results, accurate stop/revoke, effort | Section [8](#8-commission-and-continue-useful-host-work) original-effect inspection, retained results, admitted deadlines and actual unknowns; no runtime/effort acceptance asserted | Existing host-operation receipts/jobs/output, policy owners and commissioning evidence |
-| #1706 five available comments and [release-only deferral](https://github.com/craigbalding/safeyolo/issues/1706#issuecomment-7254517583); missing claimed new feedback | Opening input gap and section 12; preserve accepted technical proof and paused human/runtime boundary | Existing issue/native review owners; exact missing feedback location still needed |
 | [Selected assignment](https://github.com/craigbalding/safeyolo/issues/1716#issuecomment-7305297784), operator clarifications 18290–18292 | This single proposed artifact; command alignment retained, full interactions before implementation, one operator review | Existing native Factory publication/exact-output review; no duplicate lifecycle |
