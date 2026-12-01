@@ -85,6 +85,14 @@ stopped coding agent can start a new launch without rebooting. Command exit
 leaves the sandbox available for diagnosis; `agent stop NAME` stops it.
 Attaching and disconnecting never stop the coding agent.
 
+With default tmux bindings, Ctrl-b then d disconnects the SafeYOLO viewer.
+If you attached from an existing tmux session, press Ctrl-b twice then d
+instead. The first two key presses send a prefix to SafeYOLO's inner server;
+the final d detaches that viewer and preserves your outer session. During
+`agent launch`, this returns to the host controls for approvals. If you
+changed tmux bindings, use your outer session's send-prefix binding followed
+by the inner session's detach binding.
+
 Command Centre uses `agent shell --persistent` for both local and remote
 sandbox shells. Host tmux is required; the command reports a missing dependency
 instead of falling back to an unprotected shell. Persistent shells use a

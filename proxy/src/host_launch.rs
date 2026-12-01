@@ -21,7 +21,8 @@ then starts the installed services and opens the agent terminal. Choose host-vau
 agent, select a trusted subscription login to authorize before startup, or keep normal
 login/approvals. The first import asks for credential storage. Passphrase storage
 requires explicit unlock; installation asks no storage question. If the agent has no login, launch also copies the selected host file.
-In tmux, press Ctrl-b then d to return here for approvals.
+With default tmux bindings, press Ctrl-b then d to return here for approvals.
+If you launched from an existing tmux session, press Ctrl-b twice then d instead.
 Numbered requests use the existing inspect/approve/reject operations. Network approval is
 agent-specific and reusable; credential approval offers current-run or instance-wide lifetimes.
 Repeat launch keeps the same agent, home and workspace. Quit preserves the current sandbox state.
@@ -684,7 +685,7 @@ pub(crate) async fn run(args: &[String]) -> Result<i32, Error> {
         }
     }
     println!(
-        "Starting or resuming {harness}. First use may download tools; sign in if {client} asks. In tmux, Ctrl-b then d returns to trusted SafeYolo approvals in this terminal."
+        "Starting or resuming {harness}. First use may download tools; sign in if {client} asks. With default tmux bindings, Ctrl-b then d returns to trusted SafeYolo approvals in this terminal. If you launched from an existing tmux session, press Ctrl-b twice then d instead."
     );
     start(&agent)
         .await

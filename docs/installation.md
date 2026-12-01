@@ -315,7 +315,10 @@ Declining authentication copy uses Claude's supported `/login` route, without
 proving a fresh sign-in here. Claude's own tool prompts are disabled;
 SafeYOLO's policy still applies.
 
-The same-terminal host controls remain available after Ctrl-b then d in tmux.
+With default tmux bindings, Ctrl-b then d returns to the same-terminal host
+controls. If you launched from an existing tmux session, press Ctrl-b twice
+then d instead. This sends the detach command to SafeYOLO's inner tmux server
+and keeps your outer session attached.
 Use `a`, choose a displayed request number, read its effect and enter `approve`,
 `reject`, or Enter to leave it unchanged. Enter backs out of request review;
 Enter at the host controls returns to Claude. `q` exits the client and retains

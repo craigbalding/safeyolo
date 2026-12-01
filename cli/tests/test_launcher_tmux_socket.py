@@ -4,6 +4,7 @@ import importlib.util
 import os
 import pty
 import select
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -157,3 +158,67 @@ def test_missing_server_has_actionable_error_without_fallback(servers):
     assert result.returncode != 0
     assert f"Cannot reach agent pane %0 on tmux server {sockets[0]}" in result.stderr
     assert "WRONG-SERVER" in tmux(sockets[1], "capture-pane", "-p", "-t", "%0").stdout
+
+
+@pytest.mark.parametrize("nested", [False, True])
+def test_detach_keys_return_to_controls_and_preserve_outer_viewer(servers, native_agent, nested):
+    advice = subprocess.run([str(native_agent["cli"]), "agent", "launch", "--help"],
+                            capture_output=True, text=True, check=True).stdout
+    advice = " ".join(advice.split())
+    assert "Ctrl-b then d" in advice
+    assert "existing tmux session, press Ctrl-b twice then d instead" in advice
+    record, sockets = servers
+    env = viewer_environment(record, sockets, other_server=False)
+    command = shlex.join([record["launcher"]["script"], "attach"])
+    command += "; printf '\\nHOST-CONTROLS\\n'; read -r line"
+    if nested:
+        arguments = ["env", *(f"{key}={env[key]}" for key in (
+            "SAFEYOLO_CONFIG_DIR", "SAFEYOLO_AGENT_NAME", "SAFEYOLO_LAUNCH_ID",
+            "SAFEYOLO_TMUX_SESSION", "SAFEYOLO_LAUNCH_PANE", "SAFEYOLO_TMUX_SOCKET", "TERM")),
+                     "bash", "-c", command]
+        tmux(sockets[1], "new-session", "-d", "-s", "controls", shlex.join(arguments))
+        arguments = ["tmux", "-S", str(sockets[1]), "attach-session", "-t", "controls"]
+    else:
+        arguments = ["bash", "-c", command]
+    master, slave = pty.openpty()
+    viewer = subprocess.Popen(arguments, stdin=slave, stdout=slave, stderr=slave,
+                              env=env, start_new_session=True)
+    os.close(slave)
+    output = bytearray()
+    try:
+        deadline = time.monotonic() + 5
+        while b"AGENT-READY" not in output and time.monotonic() < deadline:
+            probe.read_terminal(master, output)
+        assert b"AGENT-READY" in output, output
+        # Observe each prefix before the next key, as separate human presses.
+        # A burst can trigger tmux's assume-paste-time heuristic.
+        def prefix_ready(socket):
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                if tmux(socket, "list-clients", "-F", "#{client_key_table}").stdout.strip() == "prefix":
+                    return
+                probe.read_terminal(master, output)
+            pytest.fail(f"tmux prefix was not received: {output!r}")
+
+        os.write(master, b"\x02")
+        if nested:
+            prefix_ready(sockets[1])
+            os.write(master, b"\x02")
+        prefix_ready(sockets[0])
+        os.write(master, b"d")
+        deadline = time.monotonic() + 5
+        while b"HOST-CONTROLS" not in output and time.monotonic() < deadline:
+            probe.read_terminal(master, output)
+            if viewer.poll() is not None:
+                break
+        assert b"HOST-CONTROLS" in output, output
+        assert viewer.poll() is None, "the operator's outer viewer must stay attached"
+        assert tmux(sockets[0], "list-clients", "-F", "#{client_pid}").stdout.strip() == ""
+        assert tmux(sockets[0], "show-options", "-p", "-v", "-t", "%0",
+                    "@safeyolo_launch_id").stdout.strip() == record["launch_id"]
+        if nested:
+            assert tmux(sockets[1], "list-clients", "-F", "#{client_pid}").stdout.strip() == str(viewer.pid)
+    finally:
+        viewer.terminate()
+        probe.wait_terminal_exit(viewer, master, output, timeout=5)
+        os.close(master)
