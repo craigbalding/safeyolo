@@ -1786,6 +1786,15 @@ impl std::fmt::Display for DecisionUnconfirmed {
 }
 impl std::error::Error for DecisionUnconfirmed {}
 
+fn same_approval_review(current: &Value, reviewed: &Value) -> bool {
+    ["approval_id", "request_id", "authority_digest", "action"]
+        .iter()
+        .all(|field| current[*field] == reviewed[*field])
+        && ["diagnostic_selection", "selection_revision"]
+            .iter()
+            .all(|field| current["result"][*field] == reviewed["result"][*field])
+}
+
 async fn resolve_preview(
     root: &Path,
     inspected: &Value,
@@ -1820,10 +1829,7 @@ async fn resolve_preview(
     }
     // The authority digest binds fixed option scopes. Their current availability
     // can change independently; the host resolver checks the selected option.
-    if ["approval_id", "request_id", "authority_digest", "action"]
-        .iter()
-        .any(|field| preview[*field] != inspected[*field])
-    {
+    if !same_approval_review(&preview, inspected) {
         preview["status"] = json!("stale");
         preview["effect"] = json!(
             "Request identity, scope or options changed. Inspect the pending requests again before deciding."
@@ -1834,6 +1840,9 @@ async fn resolve_preview(
     }
     let path = format!("/admin/approvals/{}", encoded(id));
     let mut input = json!({"decision":decision});
+    if inspected["action"]["kind"] == "diagnostic_disclosure" {
+        input["expected_selection_revision"] = inspected["result"]["selection_revision"].clone();
+    }
     if let Some(option) = option {
         input["option"] = json!(option);
     }
@@ -1855,6 +1864,10 @@ async fn resolve_preview(
             // One canonical read, never a replay of an uncertain mutation.
             match approval(root, id, agent).await {
                 Ok(value) if matches!(value["status"].as_str(), Some("approved" | "rejected")) => Ok(value),
+                Ok(mut value) if value["status"] == "pending" && !same_approval_review(&value, inspected) => {
+                    value["status"] = json!("stale");
+                    Ok(value)
+                }
                 _ => Err(DecisionUnconfirmed(format!("decision not confirmed: {error}; read approvals show before deciding again. Direct policy controls remain available")).into()),
             }
         }

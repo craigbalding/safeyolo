@@ -338,6 +338,7 @@ async fn configured_task_action_rejects_prior_findings_and_required_check_bypass
             &approval_id,
             crate::approvals::network_action::Decision::Approve,
             Some("exact"),
+            None,
         )
     })
     .await

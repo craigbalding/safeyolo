@@ -70,13 +70,20 @@ async fn explained_unchanged(fixture: &Fixture, id: &str, option: Option<&str>) 
     let database =
         rusqlite::Connection::open(fixture.root.path().join("data/approvals.sqlite3")).unwrap();
     let stored = || {
-        database
+        let encoded: String = database
             .query_row(
                 "SELECT record FROM approvals WHERE approval_id=?1",
                 [before["approval_id"].as_str().unwrap()],
-                |row| row.get::<_, String>(0),
+                |row| row.get(0),
             )
-            .unwrap()
+            .unwrap();
+        let mut record: Value = serde_json::from_str(&encoded).unwrap();
+        // result_page materializes terminal delivery expiry independently of
+        // explanation. Compare every authority, decision and other row field.
+        if let Some(delivery) = record["result_delivery"].as_object_mut() {
+            delivery.remove("expires_at");
+        }
+        record
     };
     let record = stored();
     let mut args = vec!["approvals", "explain", id, "--json"];
@@ -97,7 +104,7 @@ async fn explained_unchanged(fixture: &Fixture, id: &str, option: Option<&str>) 
     let mut after = success(fixture.root.path(), &["approvals", "show", id, "--json"]).await;
     let mut before = before;
     // The result publisher can populate expiry after a terminal decision.
-    // Keep every authority field and the stored row comparison above exact.
+    // Keep the projection consistent with the stored authority comparison.
     for view in [&mut before, &mut after] {
         if let Some(delivery) = view["result_delivery"].as_object_mut() {
             delivery.remove("expires_at");

@@ -4192,12 +4192,16 @@
       "selected": "Guest {tag} selected for the next sandbox boot.\nRunning guests are unchanged."
     },
     "installer": {
-      "access": "Linux sandbox access\n  Guest-root UID {uid}: traverse {home} and runtime parent directories.\n  Runtime files in {runtime}: read and execute the selected gVisor payload.\n  Directory traversal does not permit listing or reading other home files.\n  ACL changes persist. Other users' effective ACL permissions are preserved.\n  Host proxy: your account. Guest preparation: no host sudo.",
+      "access": "Linux sandbox access\n{acl_changes}  Directory traversal does not permit listing or reading other home files.\n  ACL changes persist. Other users' effective ACL permissions are preserved.\n  Host proxy: your account. Guest preparation: no host sudo.",
       "choices": "d  Exact paths and commands\ny  Apply these changes\nn  Cancel",
       "prompt": "Allow host changes? [y/N]: ",
       "invalid": "Enter y, n or d.",
       "cancelled": "Installation cancelled before host changes.",
-      "installed": "Installed SafeYOLO in {root}.\nFrom your project directory: {command} agent launch\nInspect state: {command} status"
+      "installed": "Installed SafeYOLO in {root}.\nFrom your project directory: {command} agent launch\nInspect state: {command} status",
+      "traversal": "  Guest-root UID {uid}: traverse {directories}.\n",
+      "runtime": "  Runtime files in {runtime_paths}: read and execute the selected gVisor payload.\n",
+      "access_unavailable": "Final mapped IDs and exact ACL commands will be shown after the required tools and ranges are available, before those commands run.",
+      "uid": "  Guest-root UID {uid}\n"
     },
     "instance": {
       "status": "Instance: {root}\nProxy: {proxy}\nAgents: {sandboxes} running sandbox; {coding_agents} running coding agents",
@@ -5660,7 +5664,10 @@
     "destination_root": "The trusted handoff destination owner's recorded root.",
     "identity": "Actual authenticated destination identity/request-reply observation, or unavailable.",
     "default_hint": "The displayed case-marked default among the actual y/n choices.",
-    "credential_count": "Number of distinct credential fingerprints in this selected canonical request; not the number of failed requests."
+    "credential_count": "Number of distinct credential fingerprints in this selected canonical request; not the number of failed requests.",
+    "acl_changes": "Runtime ACL rows rendered from the selected existing changes and pending payload paths; empty plans have no ACL summary.",
+    "directories": "Only actual directory traversal paths in the selected runtime ACL plan.",
+    "runtime_paths": "Only parent directories of selected runtime files in the runtime ACL plan."
   },
   "scenario_bindings": {
     "operator_home": "/home/sam",

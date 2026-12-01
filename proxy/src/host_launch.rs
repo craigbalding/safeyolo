@@ -927,7 +927,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[tokio::test]
     async fn launch_wait_reuses_start_observation_and_refreshes_pending_commands() {
-        use serde_json::json;
+        use serde_json::{Value, json};
         use std::{fs, process::Command};
 
         const TEST: &str = "host_launch::tests::launch_wait_reuses_start_observation_and_refreshes_pending_commands";

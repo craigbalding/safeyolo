@@ -516,7 +516,7 @@ async fn delegated<B: Body<Data = Bytes> + Unpin>(
                 return Ok((200,view));
             }
             let decision=if input.decision=="approve" {crate::approvals::network_action::Decision::Approve} else {crate::approvals::network_action::Decision::Reject};
-            let (status,value)=pending::resolve_as(&state,&writer,&id,decision,Some(&input.option),Some((&reviewer,&input.delegation)))?.ok_or_else(||crate::approvals::invalid("approval unavailable"))?;
+            let (status,value)=pending::resolve_as(&state,&writer,&id,decision,Some(&input.option),None,Some((&reviewer,&input.delegation)))?.ok_or_else(||crate::approvals::invalid("approval unavailable"))?;
             // Never return the operator projection, which can contain secret
             // URL path values. Project only explicit nonsecret desktop facts.
             let mut view=json!({"approval_id":value["approval_id"],"status":value["status"],"option":value["option"],"authority_digest":value["authority_digest"],"audit_status":value["audit_status"],"activation_status":value["activation_status"],"grant_active":value["grant_active"]});

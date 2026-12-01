@@ -475,11 +475,15 @@ async fn submit(f: &Fixture, value: Value) -> Value {
     response.json()
 }
 async fn approve(f: &Fixture, id: &str) -> Value {
+    let reviewed = f
+        .admin("GET", &format!("/admin/approvals/{id}"), None)
+        .await
+        .json();
     let response = f
         .admin(
             "POST",
             &format!("/admin/approvals/{id}"),
-            Some(json!({"decision":"approve","option":"diagnostics"})),
+            Some(json!({"decision":"approve","option":"diagnostics", "expected_selection_revision":reviewed["result"]["selection_revision"]})),
         )
         .await;
     assert_eq!(response.status, 200, "{}", response.json());
@@ -565,6 +569,105 @@ async fn diagnostic_primary_review_shows_selected_scope_and_details_never_denies
             .await
             .json()["status"],
         "rejected"
+    );
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn diagnostic_changed_selection_requires_fresh_terminal_review_and_revision() {
+    let f = Fixture::new().await;
+    let _runs = runs(&f);
+    fs::write(
+        f.root.path().join("config.toml"),
+        format!(
+            "admin_port={}\nadmin_api_token_file='admin_token'\npolicy_file='policy.toml'\n",
+            f.admin
+        ),
+    )
+    .unwrap();
+    let selected = request(
+        "changed-diagnostic-selection",
+        true,
+        vec!["worker", "helper"],
+    );
+    let pending = submit(&f, selected.clone()).await;
+    let id = pending["approval_id"].as_str().unwrap();
+    let worker = f.admin("POST", &format!("/admin/approvals/{id}/diagnostic-selection"), Some(json!({
+        "expected_authority_digest":pending["authority_digest"], "expected_selection_revision":null,
+        "subject_ids":[WORKER_ID], "scope":selected["scope"], "expires_at":null,
+    }))).await;
+    assert_eq!(worker.status, 200, "{}", worker.json());
+    let mut terminal = operator_pty::Terminal::start(f.root.path(), &["watch", "--no-follow"]);
+    let primary = terminal.until(0, "Choice [l]:").await;
+    assert!(primary.contains("Subjects: worker"), "{primary}");
+    assert!(!primary.contains("Subjects: helper"), "{primary}");
+    let helper = f
+        .admin(
+            "POST",
+            &format!("/admin/approvals/{id}/diagnostic-selection"),
+            Some(json!({
+                "expected_authority_digest":pending["authority_digest"],
+                "expected_selection_revision":worker.json()["result"]["selection_revision"],
+                "subject_ids":[HELPER_ID], "scope":selected["scope"], "expires_at":null,
+            })),
+        )
+        .await;
+    assert_eq!(helper.status, 200, "{}", helper.json());
+    // The owner also refuses a narrowing between a caller's read and decision,
+    // and a caller cannot bypass that check by omitting the reviewed revision.
+    for revision in [
+        Value::Null,
+        worker.json()["result"]["selection_revision"].clone(),
+    ] {
+        let stale = f.admin("POST", &format!("/admin/approvals/{id}"), Some(json!({
+            "decision":"approve", "option":"diagnostics", "expected_selection_revision":revision,
+        }))).await;
+        assert_eq!(stale.status, 409, "{}", stale.json());
+        assert!(
+            stale.json()["error"]
+                .as_str()
+                .unwrap()
+                .contains("selection changed")
+        );
+    }
+    let after = terminal.mark();
+    terminal.send("a\r");
+    terminal.until(after, "No decision was applied.").await;
+    assert_eq!(
+        f.admin("GET", &format!("/admin/approvals/{id}"), None)
+            .await
+            .json()["status"],
+        "pending"
+    );
+    assert_eq!(
+        query(&f, json!({"operation_id":"stale-view-read", "grant":id}))
+            .await
+            .status,
+        403
+    );
+    let after = terminal.mark();
+    terminal.send("r\r");
+    let refreshed = terminal.until(after, "Choice [l]:").await;
+    assert!(
+        refreshed[after..].contains("Subjects: helper"),
+        "{refreshed}"
+    );
+    terminal.send("a\r");
+    terminal.wait_success().await;
+    let approved = f
+        .admin("GET", &format!("/admin/approvals/{id}"), None)
+        .await
+        .json();
+    assert_eq!(approved["status"], "approved", "{approved}");
+    assert_eq!(
+        approved["result"]["disclosure"]["targets"],
+        json!([{"name":"helper","agent_id":HELPER_ID}])
+    );
+    assert_eq!(
+        query(&f, json!({"operation_id":"fresh-view-read", "grant":id}))
+            .await
+            .status,
+        200
     );
     f.stop().await;
 }

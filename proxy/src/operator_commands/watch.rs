@@ -655,15 +655,8 @@ fn review(
                         }
                         Ok(current)
                             if current["status"] != "pending"
-                                || [
-                                    "approval_id",
-                                    "request_id",
-                                    "authority_digest",
-                                    "action",
-                                    "options",
-                                ]
-                                .iter()
-                                .any(|key| current[*key] != view[*key]) =>
+                                || !same_approval_review(&current, &view)
+                                || current["options"] != view["options"] =>
                         {
                             needs_review = true;
                             println!("{}", message("stale", &[("number", &number.to_string())]));
