@@ -445,7 +445,13 @@ def native_instance(directory, source=DENY, *, services=False, parent_proxy=None
                 capture_output=True, text=True, timeout=15,
             )
             assert installation.returncode == 0, installation.stderr
-            assert "commit=" in installation.stdout and f"profile={profile}" in installation.stdout
+            # Bundle verification has its own human receipt. Read identity
+            # from the installed executable for both source and bundle inputs.
+            identity = subprocess.run(
+                [str(root / "bin/safeyolo"), "--version"],
+                check=True, capture_output=True, text=True, timeout=10,
+            )
+            assert "commit=" in identity.stdout and f"profile={profile}" in identity.stdout
             assert (root / "bin/tmux").is_file() and not (root / ".venv").exists()
             assert (root / "bin/watch-backlog-factory").stat().st_mode & 0o111
         assert set(HOST_BINARIES).issubset(path.name for path in (root / "bin").iterdir())
@@ -521,6 +527,7 @@ def native_instance(directory, source=DENY, *, services=False, parent_proxy=None
             for binary in ("runsc", "containerd-shim-runsc-v1"):
                 (root / "libexec" / binary).unlink(missing_ok=True)
             shutil.rmtree(root / "libexec/gvisor-bin", ignore_errors=True)
+            shutil.rmtree(root / "lib", ignore_errors=True)
         for binary in GUEST_BINARIES:
             (root / "assets/guest" / binary).unlink(missing_ok=True)
 

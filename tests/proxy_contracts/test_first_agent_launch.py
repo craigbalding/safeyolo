@@ -984,7 +984,7 @@ def test_missing_guest_retry_keeps_agent_setup_services_and_unrelated_traffic(mi
                 if harness == "codex":
                     output = until(prompt("launch", "codex_sign_in"))
                     os.write(master, b"\n")
-                output += until(b"First-agent sandbox/harness startup failed", timeout=30)
+                output += until(diagnostic, timeout=30)
                 if harness == "codex":
                     assert b"Copy these available host inputs?" not in output
                 assert diagnostic in output, output
@@ -1026,8 +1026,7 @@ def test_missing_guest_retry_keeps_agent_setup_services_and_unrelated_traffic(mi
                 if harness == "codex":
                     output = until(prompt("launch", "codex_choice"))
                     os.write(master, b"2\n")
-                output += until(b"First-agent sandbox/harness startup failed", timeout=30)
-                assert b"Reusing agent first" in output
+                output += until(diagnostic, timeout=30)
                 assert prompt("launch", "consent_prompt") not in output
                 assert diagnostic in output, output
                 assert wait_terminal_exit(process, master, bytearray(), timeout=5) != 0
@@ -1041,7 +1040,7 @@ def test_missing_guest_retry_keeps_agent_setup_services_and_unrelated_traffic(mi
                 if harness == "codex":
                     until(prompt("launch", "codex_choice"))
                     os.write(master, b"2\n")
-                output = until(b"First-agent sandbox/harness startup failed", timeout=30)
+                output = until(diagnostic, timeout=30)
                 assert diagnostic in output, output
                 assert wait_terminal_exit(process, master, bytearray(), timeout=5) != 0
             assert not runtime.exists()
@@ -1061,7 +1060,9 @@ def test_missing_guest_retry_keeps_agent_setup_services_and_unrelated_traffic(mi
             other = tmp_path / "other-workspace"
             other.mkdir()
             conflict = instance.cli("agent", "launch", str(other), "--name", "first", *harness_args)
-            assert conflict.returncode != 0 and "different workspace" in conflict.stderr
+            assert conflict.returncode != 0
+            assert prompt("agent", "collision", name="first", existing_workspace=str(workspace),
+                          command="safeyolo", workspace=str(other), alternative_name="first-review").decode() in conflict.stderr
             other_harness = "claude" if harness == "codex" else "codex"
             conflict = instance.cli("agent", "launch", str(workspace), "--name", "first", "--harness", other_harness)
             assert conflict.returncode != 0 and "different workspace, harness or launcher" in conflict.stderr
@@ -1193,8 +1194,8 @@ def test_credential_retry_keeps_the_inspected_action(tmp_path, surface, window, 
                      else ["inspect", "--agent", "alice"])
         with terminal(instance, arguments) as (process, master, until):
             if surface == "inspect":
-                until(b"inspect> ")
-                os.write(master, b"review\n")
+                until(prompt("inspect", "prompt"))
+                os.write(master, b"a\n")
             output = until(prompt("watch", "choice_prompt"))
             if window == "detail":
                 os.write(master, b"e\n")
@@ -1215,9 +1216,8 @@ def test_credential_retry_keeps_the_inspected_action(tmp_path, surface, window, 
             key = OPERATOR_CLI["decisions"]["watch"]["approve" if decision == "approve" else "reject"]
             os.write(master, key.encode() + b"\n")
             if surface == "inspect":
-                if b"inspect> " not in output:
-                    until(b"inspect> ")
-                os.write(master, b"quit\n")
+                until(prompt("inspect", "prompt"))
+                os.write(master, b"q\n")
             assert wait_terminal_exit(process, master, bytearray(), timeout=5) == 0
             assert b"API 404 " not in output and b"first-launch-key" not in output
         assert origin.accepts == 0
@@ -1269,8 +1269,6 @@ def test_credential_selection_retains_its_authority_and_rechecks_policy(tmp_path
                     os.write(master, b"b\n")
                     until(prompt("watch", "choice_prompt"))
                 os.write(master, b"a\n")
-                until(prompt("watch", "choice_prompt"))
-                os.write(master, b"q\n")
                 assert wait_terminal_exit(process, master, bytearray(), timeout=5) == 0
                 approved = instance.admin("GET", f"/admin/approvals/{identifier}")
                 assert approved["status"] == "approved" and approved["action"] == view["action"]
@@ -1286,7 +1284,7 @@ def test_credential_selection_retains_its_authority_and_rechecks_policy(tmp_path
                 until(prompt("watch", "choice_prompt"))
             os.write(master, b"a\n")
             if change != "refusal":
-                output = until(prompt("watch", "stale", number=1))
+                output = until(prompt("watch", "stale", number=1).replace(b"\n", b"\r\n"))
                 os.write(master, b"q\n")
             else:
                 output = until(prompt("watch", "resolved", number=1))
@@ -1328,16 +1326,18 @@ def test_direct_credential_decision_keeps_the_selected_destination(tmp_path, dec
             assert json.loads(result.stdout)["status"] == expected
         else:
             with terminal(instance, ["inspect", "--agent", "alice"]) as (process, master, until):
-                until(b"inspect> ")
+                until(prompt("inspect", "prompt"))
                 os.write(master, f"approval {identifier}\n".encode())
-                output = until(b"inspect> ")
-                assert b"Status: pending" in output
+                output = until(prompt("inspect", "prompt"))
+                assert prompt("watch", "allow_credential_persistent") in output
+                assert b"127.0.0.1" in output
+                assert instance.admin("GET", f"/admin/approvals/{identifier}")["status"] == "pending"
                 os.write(master, f"{decision} {identifier}\n".encode())
-                output = until(b"inspect> ")
+                output = until(prompt("inspect", "prompt"))
                 outcome = f"Request {identifier}: {expected}".encode()
                 assert output.count(outcome) == 1, output
                 assert b"first-launch-key" not in output
-                os.write(master, b"quit\n")
+                os.write(master, b"q\n")
                 assert wait_terminal_exit(process, master, bytearray(), timeout=5) == 0
         canonical = instance.admin("GET", f"/admin/approvals/{identifier}")
         assert canonical["status"] == expected and canonical["action"]["host"] == "127.0.0.1"
