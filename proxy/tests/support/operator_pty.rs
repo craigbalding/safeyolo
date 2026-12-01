@@ -119,6 +119,8 @@ impl Terminal {
         })
     }
 
+    // Watch controls quit explicitly; launch controls only wait for their exit.
+    #[allow(dead_code)]
     pub(crate) async fn finish(&mut self) {
         self.send("q\n");
         self.wait_success().await;
