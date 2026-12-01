@@ -494,11 +494,14 @@ def test_doctor_rejects_failed_or_paused_command_with_a_healthy_runtime(tmp_path
             instance.environment.update({key: os.environ[key] for key in ("FAKE_RUN_ID", "SAFEYOLO_RUNSC_ROOT")})
             generation = json.loads(context.read_text())["generation"]
             command = "echo fixture-runtime-failed >&2; exit 77" if command_failure else "exec sleep 60"
+            # Doctor needs a real failed command, not five command attempts and
+            # their 3.75 seconds of backoff inside its five-second state wait.
+            previous_failures = 4 if command_failure else 0
             state_path.write_text(json.dumps({
                 "schema_version": 1, "name": agent, "generation": generation,
                 "supervision_id": "paused-command", "runtime_owner": "guest-pid1",
                 "state": "starting", "started_at": 1, "command": command,
-                "restart_count": 0, "consecutive_failures": 0,
+                "restart_count": previous_failures, "consecutive_failures": previous_failures,
             }))
             (home.parent / "current-launch.json").write_text(json.dumps({
                 "agent_id": roles(instance)[agent]["agent_id"], "name": agent,
@@ -558,6 +561,8 @@ esac
                         if command_failure:
                             failed = wait_state(lambda state: state["state"] == "failed")
                             assert supervisor.wait(timeout=5) == 1
+                            assert failed["consecutive_failures"] == 5
+                            assert failed["restart_count"] == 5
                             assert failed["last_exit_code"] == 77
                             assert "fixture-runtime-failed" in failed["last_stderr"]
                             rejected = diagnose()
