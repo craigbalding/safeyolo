@@ -306,12 +306,13 @@ Python environment and matching native CLI/proxy executables. Set
 The contract fixture checks their source and profile identities. Run:
 
 ```sh
-uv run --frozen pytest -q tests/proxy_contracts/test_native_policy_feeds.py
+uv run --frozen pytest -q tests/proxy_contracts/test_native_policy_feeds.py -k policy_setup_
 ```
 
-This command invokes no Cargo. It exercises activation, refusal, terminal
-review/cancellation, stale evidence, refresh, restart, rollback, interruption
-and selected policy-directory behavior. The captured-policy assessment stays
+This command invokes no Cargo. It selects the three starter-policy journeys
+for activation, refusal, stale evidence and terminal review/cancellation.
+For a maintained-feed edit, select its affected test or omit `-k policy_setup_`
+to cover refresh, restart, rollback, interruption and policy-directory behavior. The captured-policy assessment stays
 in `proxy/tests/native_policy_feeds.rs` because it checks the private snapshot
 rather than an external journey. The installed policy CI lane runs both the
 existing first-launch contracts and these feed journeys.
