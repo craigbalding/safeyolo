@@ -958,7 +958,8 @@ def test_missing_guest_retry_keeps_agent_setup_services_and_unrelated_traffic(mi
                 diagnostic = f"missing agent boot input: {share / missing_input}".encode()
         else:
             diagnostic = f"installed rootfs tree is missing: {instance.root / 'share/rootfs-tree'}".encode()
-        instance.environment.update(HOME=str(host_home), PATH=f"{instance.root / 'bin'}:/usr/bin:/bin",
+        instance.environment.update(HOME=str(host_home), CODEX_HOME=str(host_home / ".codex"),
+                                    PATH=f"{instance.root / 'bin'}:/usr/bin:/bin",
                                     TERM="xterm-256color", SAFEYOLO_NATS_TEST_INSTANCE=f"launch-{tmp_path.name}")
         arguments = ["coord", "start"]
         if binary := os.environ.get("SAFEYOLO_COORD_NATS_BINARY"):
