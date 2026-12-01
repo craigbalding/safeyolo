@@ -96,7 +96,7 @@ pub(crate) fn explain(
             "The credential guard required approval to send the recorded credential fingerprints to this destination.",
             vec![
                 "No network permission or service capability.",
-                "No permission for other credential fingerprints or destinations. This permission is shared across agents, not limited to the requester.",
+                "No permission for other credential fingerprints or destinations. The selected lifetime determines whether this covers one worker run or all agents in the instance.",
             ],
             "cls.approval_credguard",
         ),
@@ -159,7 +159,11 @@ pub(crate) fn explain(
     if option.is_some() && record.authority.selected_option(option).is_none() {
         return Err(invalid("select one of this approval's fixed options"));
     }
-    let selected = record.authority.selected_option(option);
+    let selected = if kind == "credential_allow" && option.is_none() {
+        None
+    } else {
+        record.authority.selected_option(option)
+    };
     if kind == "credential_allow" && selected.is_some_and(|option| option.id == "run") {
         non_grants[1] = "No permission for other workers, reviewers, credential fingerprints or destinations. This leaves shared baseline credential approval unchanged.";
     }
@@ -302,6 +306,13 @@ pub(crate) fn explain(
     }
     if kind == "credential_allow" {
         facts["credential_fingerprints"] = action["credentials"].clone();
+        facts["credential_observations"] = action["credential_observations"].clone();
+        facts["credential_classification_limit"] = json!(
+            "The recorded type is a detector classification, not a verified account, credential origin or connector intent. An unknown type does not establish a provider or distinguish API key from OAuth."
+        );
+        facts["refusal_effect"] = json!(
+            "Refusal leaves this request blocked. The client may lose the requested operation or need a retry. A later approval does not replay an ended request."
+        );
     }
     if matches!(kind, "service_authorize" | "contract_binding") {
         facts["request_source"] = json!(
@@ -415,7 +426,7 @@ pub(crate) fn explain(
         "interpretation":"The effects describe the offered approval, not a recommendation to approve. An explanation grants no permission and does not establish the agent's intent.",
         "evidence":{"source":"canonical pending approval recorded at enforcement",
             "graph":if matches!(kind,"coord_access" | "coord_collaboration") { "accept-safeyolo" } else { "triage-approval-required" },"node":graph_node,
-            "details_command":format!("safeyolo approvals show {} --json", record.approval_id)}});
+            "details_command":format!("safeyolo --instance-dir {} approvals show {} --json", crate::host_lifecycle::shell_quote(&policy.identity_root().unwrap_or(std::path::Path::new(".")).to_string_lossy()), record.approval_id)}});
     if view["status"] != "pending" {
         result["current_policy"] = json!(
             "This approval is no longer pending. The effects describe its recorded options, not an available new grant. Inspect current state before deciding."

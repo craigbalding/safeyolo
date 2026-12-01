@@ -29,14 +29,14 @@ pub(crate) fn safe(path: &Path, directory: bool, mode: Option<u32>) -> Result<bo
         || mode.is_some_and(|mode| metadata.permissions().mode() & 0o7777 != mode)
         || (mode.is_none() && metadata.permissions().mode() & 0o022 != 0)
     {
-        return Err(format!("unsafe agent-local path: {}", path.display()).into());
+        return Err(format!("unsafe agent-local path: {} (owner UID {}, mode {:04o}); expected your UID {}, {}. Inspect this path's ownership and permissions before retrying; existing state was preserved", path.display(), metadata.uid(), metadata.permissions().mode() & 0o7777, unsafe { libc::getuid() }, mode.map(|mode| format!("mode {mode:04o}")).unwrap_or_else(|| "no group/other write permission".into())).into());
     }
     Ok(true)
 }
 pub(crate) fn directory(path: &Path) -> Result<(), Error> {
     if !safe(path, true, None)? {
-        fs::create_dir(path)?;
-        fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
+        use std::os::unix::fs::DirBuilderExt;
+        fs::DirBuilder::new().mode(0o700).create(path)?;
     }
     Ok(())
 }
@@ -427,7 +427,10 @@ fn stage_claude_state(home: &Path, operator_home: Option<&Path>) -> Result<(), E
     match fs::symlink_metadata(&claude) {
         Ok(metadata) if !metadata.is_dir() => return Err("unsafe Claude directory".into()),
         Ok(_) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => fs::create_dir(&claude)?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            use std::os::unix::fs::DirBuilderExt;
+            fs::DirBuilder::new().mode(0o700).create(&claude)?;
+        }
         Err(error) => return Err(error.into()),
     }
     let config_path = home.join(".claude.json");

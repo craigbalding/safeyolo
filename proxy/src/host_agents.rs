@@ -302,6 +302,36 @@ impl RemovalPolicy {
         list_from(&self.path)
     }
 
+    /// Rename the saved definition and its identity-bound policy references.
+    /// The caller holds the stopped agent's setup lock and moves its state.
+    pub(crate) fn rename_definition(
+        &self,
+        selected: &Agent,
+        name: &str,
+        apply: bool,
+    ) -> Result<Agent, Error> {
+        refresh_from(&self.agents()?, selected)?;
+        let mut document = read_document(&self.path)?;
+        let original = validate_document(&self.path, &document)?;
+        let agents = document["agents"]
+            .as_table_like_mut()
+            .ok_or("agents table is missing")?;
+        if agents.contains_key(name) {
+            return Err(
+                format!("agent name {name} is already configured; choose an unused name").into(),
+            );
+        }
+        let definition = agents.remove(&selected.name).ok_or("agent not found")?;
+        agents.insert(name, definition);
+        rename_policy_references(&mut document, &original, selected, name, &self.path)?;
+        let agent = Agent::from_item(name.into(), &document["agents"][name])?;
+        validate_document(&self.path, &document)?;
+        if apply {
+            save_document(&self.path, &document)?;
+        }
+        Ok(agent)
+    }
+
     /// The caller also holds the selected agent's setup lock.
     pub(crate) fn remove_definition(&self, selected: &Agent, apply: bool) -> Result<(), Error> {
         refresh_from(&self.agents()?, selected)?;
@@ -316,6 +346,158 @@ impl RemovalPolicy {
         }
         Ok(())
     }
+}
+
+/// A host-owned rename changes names and paths, never grant scopes or lifetimes.
+fn rename_policy_references(
+    document: &mut DocumentMut,
+    original: &crate::policy::Policy,
+    selected: &Agent,
+    name: &str,
+    path: &Path,
+) -> Result<(), Error> {
+    let matches = |current: &str, id: &str| current == selected.name && id == selected.id;
+    for (key, mut grant) in original.support_grants() {
+        let before = grant.revision();
+        if grant.support_instance_id.is_none()
+            && matches(&grant.support.name, &grant.support.agent_id)
+        {
+            grant.support.name = name.into();
+        }
+        for target in &mut grant.targets {
+            if matches(&target.name, &target.agent_id) {
+                target.name = name.into();
+            }
+        }
+        if grant.revision() != before {
+            grant.acknowledgment = Some(grant.revision());
+            document["support_grants"][&key] = value(serde_json::to_string(&grant)?);
+        }
+    }
+    let mut delegation_revisions = std::collections::BTreeMap::new();
+    for (key, original) in original.delegations() {
+        let mut grant = original.clone();
+        for reviewer in &mut grant.reviewers {
+            if reviewer.instance_id.is_none() && matches(&reviewer.name, &reviewer.agent_id) {
+                reviewer.name = name.into();
+            }
+        }
+        for beneficiary in &mut grant.beneficiaries {
+            if matches(&beneficiary.name, &beneficiary.agent_id) {
+                beneficiary.name = name.into();
+            }
+        }
+        for scope in &mut grant.scopes {
+            if let crate::policy::delegation::Scope::DesktopPresent { run, .. } = scope {
+                if matches(&run.agent, &run.agent_id) {
+                    run.agent = name.into();
+                }
+            }
+        }
+        if grant.revision() != original.revision() {
+            grant.acknowledgment = Some(grant.revision());
+            document["approval_delegations"][key] = value(serde_json::to_string(&grant)?);
+        }
+        delegation_revisions.insert(key, grant.revision());
+    }
+    let root = crate::host_platform::config_dir().join("agents");
+    let old_path = root.join(&selected.name).to_string_lossy().into_owned();
+    let new_path = root.join(name).to_string_lossy().into_owned();
+    let relocate = |text: &str| {
+        text.strip_prefix(&old_path)
+            .filter(|tail| tail.is_empty() || tail.starts_with('/') || tail.starts_with(':'))
+            .map(|tail| format!("{new_path}{tail}"))
+    };
+    for (_, agent) in document["agents"]
+        .as_table_like_mut()
+        .ok_or("agents table is missing")?
+        .iter_mut()
+    {
+        for field in [
+            "folder",
+            "host_script",
+            "rootfs_overlay",
+            "vmcore_directory",
+        ] {
+            if let Some(replacement) = agent.get(field).and_then(Item::as_str).and_then(&relocate) {
+                agent[field] = value(replacement);
+            }
+        }
+        for field in ["mounts", "user_default_args"] {
+            if agent.get(field).is_none() {
+                continue;
+            }
+            if let Some(values) = agent[field].as_array_mut() {
+                for item in values.iter_mut() {
+                    if let Some(replacement) = item.as_str().and_then(&relocate) {
+                        *item = toml_edit::Value::from(replacement);
+                    }
+                }
+            }
+        }
+    }
+    let mut issued = Vec::new();
+    for agent in list_from(path)? {
+        let new_name = if agent.id == selected.id {
+            name
+        } else {
+            &agent.name
+        };
+        for kind in [
+            "network_grants",
+            "credential_grants",
+            "service_grants",
+            "binding_grants",
+            "coord_grants",
+            "desktop_grants",
+        ] {
+            for mut grant in original.issued_access(&agent.name, kind) {
+                let was_current = grant.source_applicable(original);
+                if grant.reviewer.instance_id.is_none()
+                    && matches(&grant.reviewer.name, &grant.reviewer.agent_id)
+                {
+                    grant.reviewer.name = name.into();
+                }
+                if matches(&grant.beneficiary.agent, &grant.beneficiary.agent_id) {
+                    grant.beneficiary.agent = name.into();
+                }
+                if grant.action["agent_id"] == selected.id && grant.action["agent"] == selected.name
+                {
+                    grant.action["agent"] = json!(name);
+                }
+                if grant.action["run"]["agent_id"] == selected.id
+                    && grant.action["run"]["agent"] == selected.name
+                {
+                    grant.action["run"]["agent"] = json!(name);
+                }
+                if was_current {
+                    if let Some(revision) = delegation_revisions.get(&grant.delegation) {
+                        grant.delegation_revision = revision.clone();
+                    }
+                }
+                // Move identity-bound records before validating their new table owner.
+                document["agents"][new_name][kind][&grant.approval_id] =
+                    value(serde_json::to_string(&grant)?);
+                issued.push((new_name.to_owned(), kind, was_current, grant));
+            }
+        }
+    }
+    let current = validate_document(path, document)?;
+    for (new_name, kind, was_current, mut grant) in issued {
+        if was_current {
+            grant.policy_revision = crate::approvals::pending::revision(&current, &grant.action)
+                .ok_or("renamed grant policy revision is unavailable")?;
+        } else if grant.source_applicable(&current) {
+            // Renaming back must not revive an older, invalidated source binding.
+            grant.policy_revision = crate::approvals::pending::digest(&json!({
+                "inactive_before_rename":grant.policy_revision,"agent_id":selected.id,
+                "previous_name":selected.name,"name":name
+            }));
+        }
+        document["agents"][&new_name][kind][&grant.approval_id] =
+            value(serde_json::to_string(&grant)?);
+    }
+    Ok(())
 }
 
 /// Inventory only the local owners already available to this host command.
@@ -819,6 +1001,105 @@ mod tests {
             assert!(result["error"].as_str().unwrap().contains("delegation local"));
             assert_eq!(std::fs::read(&path).unwrap(), original);
             assert_eq!(std::fs::read(&run).unwrap(), b"unverified runtime must be preserved");
+        }).await;
+    }
+
+    #[tokio::test]
+    async fn first_use_rename_preserves_acknowledged_delegation_identity_scope_and_expiry() {
+        let root = tempfile::tempdir().unwrap();
+        crate::host_platform::in_instance(root.path().to_owned(), async {
+            let options = [("folder".into(), root.path().to_string_lossy().into_owned())];
+            let alice = configure("alice", &options, true, None).await.unwrap();
+            let bob = configure("bob", &options, true, None).await.unwrap();
+            let mut delegation: crate::policy::delegation::Delegation = serde_json::from_value(json!({
+                "reviewers":[{"name":bob.name,"agent_id":bob.id}],
+                "beneficiaries":[{"name":alice.name,"agent_id":alice.id}],
+                "scopes":[{"type":"network_egress","host":"example.com","ports":[443],"all_ports":false,"actions":["request"]}],
+                "expires_at":"2027-01-01T00:00:00Z","grant_seconds":120,"gateway_once":true,"acknowledgment":null
+            })).unwrap();
+            delegation.acknowledgment = Some(delegation.revision());
+            let path = policy_path().unwrap();
+            let mut document = read_document(&path).unwrap();
+            document["approval_delegations"]["local"] = value(serde_json::to_string(&delegation).unwrap());
+            let mut support: crate::policy::support::Grant = serde_json::from_value(json!({
+                "instance_id":"test-instance","support":{"name":bob.name,"agent_id":bob.id},
+                "targets":[{"name":alice.name,"agent_id":alice.id}],"guest_admin":false,
+                "guest_logs":[],"lifecycle":[],"expires_at":"2027-01-01T00:00:00Z","acknowledgment":null
+            })).unwrap();
+            support.acknowledgment = Some(support.revision());
+            document["support_grants"]["support"] = value(serde_json::to_string(&support).unwrap());
+            save_document(&path, &document).unwrap();
+            let policy = crate::policy::Policy::from_native_path(&path).unwrap();
+            let run = json!({"agent":alice.name,"agent_id":alice.id,"run_id":"0123456789abcdef0123456789abcdef"});
+            let action = json!({"kind":"network_allow","agent":alice.name,"agent_id":alice.id,"run":run,"host":"example.com","port":443,"network_action":"request"});
+            let issued = crate::policy::delegation::IssuedAccess {
+                delegation:"local".into(),delegation_revision:delegation.revision(),
+                reviewer:delegation.reviewers[0].clone(),beneficiary:serde_json::from_value(run).unwrap(),
+                approval_id:"apr-0123456789abcdef0123456789abcdef".into(),
+                policy_revision:crate::approvals::pending::revision(&policy,&action).unwrap(),
+                action,expires_at:Some("2027-01-01T00:00:00Z".into()),option:"run".into(),
+            };
+            assert!(issued.source_applicable(&policy));
+            document["agents"]["alice"]["network_grants"][&issued.approval_id] = value(serde_json::to_string(&issued).unwrap());
+            let mut stale = issued.clone();
+            stale.approval_id = "apr-1123456789abcdef0123456789abcdef".into();
+            stale.policy_revision = "f".repeat(64);
+            assert!(!stale.source_applicable(&policy));
+            document["agents"]["alice"]["network_grants"][&stale.approval_id] = value(serde_json::to_string(&stale).unwrap());
+            save_document(&path,&document).unwrap();
+            let owner = RemovalPolicy::acquire().await.unwrap();
+            let renamed = owner.rename_definition(&alice, "readable", true).unwrap();
+            let policy = crate::policy::Policy::from_native_path(&path).unwrap();
+            let current = &policy.delegations()["local"];
+            assert_eq!(current.beneficiaries[0].name, "readable");
+            assert_eq!(current.beneficiaries[0].agent_id, alice.id);
+            assert_eq!(json!(current.scopes), json!(delegation.scopes));
+            assert_eq!(current.expires_at, delegation.expires_at);
+            assert_eq!(current.grant_seconds, delegation.grant_seconds);
+            assert_eq!(current.acknowledgment.as_deref(), Some(current.revision().as_str()));
+            assert_eq!(policy.evidence_agent_id("readable"), Some(alice.id.as_str()));
+            assert!(policy.evidence_agent_id("alice").is_none());
+            let current_support = policy.support_grants().remove("support").unwrap();
+            assert_eq!(current_support.targets[0].name,"readable");
+            assert_eq!(current_support.targets[0].agent_id,alice.id);
+            assert_eq!(current_support.expires_at,support.expires_at);
+            assert_eq!(current_support.guest_admin,support.guest_admin);
+            assert!(current_support.active());
+            let grants = policy.issued_access("readable","network_grants");
+            let current_issued = grants.iter().find(|grant|grant.approval_id==issued.approval_id).unwrap();
+            assert!(current_issued.source_applicable(&policy));
+            assert_eq!(current_issued.beneficiary.agent,"readable");
+            assert_eq!(current_issued.beneficiary.run_id,issued.beneficiary.run_id);
+            assert_eq!(current_issued.expires_at,issued.expires_at);
+            assert_eq!(current_issued.action["host"],issued.action["host"]);
+            let retained_stale = grants.iter().find(|grant|grant.approval_id==stale.approval_id).unwrap();
+            assert!(!retained_stale.source_applicable(&policy));
+            assert_eq!(retained_stale.expires_at,stale.expires_at);
+            // A stale grant can retain the original name's policy/delegation
+            // revisions. Returning to that name must not make it current again.
+            let mut older = issued.clone();
+            older.approval_id = stale.approval_id.clone();
+            older.beneficiary.agent = "readable".into();
+            older.action["agent"] = json!("readable");
+            older.action["run"]["agent"] = json!("readable");
+            assert!(!older.source_applicable(&policy));
+            let mut document = read_document(&path).unwrap();
+            document["agents"]["readable"]["network_grants"][&older.approval_id] = value(serde_json::to_string(&older).unwrap());
+            save_document(&path,&document).unwrap();
+            let restored = owner.rename_definition(&renamed,"alice",true).unwrap();
+            let restored_policy = crate::policy::Policy::from_native_path(&path).unwrap();
+            let restored_grants = restored_policy.issued_access("alice","network_grants");
+            let inactive = restored_grants.iter().find(|grant|grant.approval_id==older.approval_id).unwrap();
+            assert!(!inactive.source_applicable(&restored_policy));
+            assert_eq!(inactive.expires_at,issued.expires_at);
+            // Invalid acknowledgments cannot be converted into new authority by rename.
+            let mut document = read_document(&path).unwrap();
+            delegation.acknowledgment = None;
+            document["approval_delegations"]["local"] = value(serde_json::to_string(&delegation).unwrap());
+            let invalid = document.to_string();
+            std::fs::write(&path,&invalid).unwrap();
+            assert!(owner.rename_definition(&restored,"another",true).is_err());
+            assert_eq!(std::fs::read_to_string(&path).unwrap(),invalid);
         }).await;
     }
 

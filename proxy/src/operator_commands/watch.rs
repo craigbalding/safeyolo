@@ -155,14 +155,7 @@ fn review(
             safe(text(&view["authority"]["method"])),
             view["authority"]["port"]
         );
-        if let Some(credentials) = view["action"]["credentials"].as_array() {
-            for credential in credentials {
-                println!(
-                    "Credential identity: {} (fingerprint, not a provider/account claim)",
-                    safe(text(credential))
-                );
-            }
-        }
+        show_credential_detection(&view["action"]);
         println!(
             "Permission covers all ports, methods and paths at this host. Network and service controls remain."
         );

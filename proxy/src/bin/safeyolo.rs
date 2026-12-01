@@ -277,6 +277,19 @@ fn take_global_flags(arguments: &mut Vec<OsString>) {
     }
 }
 
+fn installed_instance(executable: &Path) -> Option<PathBuf> {
+    executable
+        .ancestors()
+        .skip(1)
+        .find(|directory| {
+            directory.join("bin/safeyolo").is_file()
+                && (directory.join("config.toml").is_file()
+                    || directory.join("data/instance_id").is_file()
+                    || directory.join("data").is_dir() && directory.join("package-info").is_file())
+        })
+        .map(Path::to_path_buf)
+}
+
 async fn run() -> Result<(), Error> {
     let mut arguments: Vec<OsString> = std::env::args_os().skip(1).collect();
     take_global_flags(&mut arguments);
@@ -320,6 +333,11 @@ async fn run() -> Result<(), Error> {
         std::env::var_os("SAFEYOLO_CONFIG_DIR")
             .or_else(|| std::env::var_os("SAFEYOLO_HOME"))
             .map(PathBuf::from)
+            .or_else(|| {
+                std::env::current_exe()
+                    .ok()
+                    .and_then(|path| installed_instance(&path))
+            })
             .or_else(|| {
                 upgrade_command
                     .then(|| {

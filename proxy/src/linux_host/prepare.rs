@@ -1262,7 +1262,7 @@ fn prepare(root: &Path, args: &[String], applied: &mut Vec<String>) -> Result<Se
             eprint!("Allow these host changes? [y/N] ");
             io::stderr().flush()?;
             let mut answer = String::new();
-            io::stdin().read_line(&mut answer)?;
+            crate::terminal_input::read_line(&mut answer)?;
             if !matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes") {
                 return Err("host preparation was declined; no host changes were applied. Run the installer again when ready".into());
             }

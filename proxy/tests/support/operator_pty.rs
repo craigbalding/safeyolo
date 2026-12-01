@@ -121,9 +121,13 @@ impl Terminal {
 
     pub(crate) async fn finish(&mut self) {
         self.send("q\n");
+        self.wait_success().await;
+    }
+
+    pub(crate) async fn wait_success(&mut self) {
         let status = tokio::time::timeout(Duration::from_secs(5), self.child.wait())
             .await
-            .unwrap_or_else(|_| panic!("terminal did not detach: {}", self.output()))
+            .unwrap_or_else(|_| panic!("terminal did not exit: {}", self.output()))
             .unwrap();
         assert!(
             status.success(),

@@ -16,8 +16,8 @@ That example creates `work` and opens its guest shell. A shell is sufficient
 for the access example below; no model login is required.
 
 Open a second terminal on the same host, under the same account. The installed
-command uses `$HOME/.safeyolo` automatically. These examples use that default
-installation. For another instance, use the
+command selects its own installed instance. These examples use the default
+installation at `$HOME/.safeyolo`. For another instance, use the
 [custom-instance reference](installation.md#other-installation-paths) and the
 matching file paths. Do not reinstall over existing state.
 
@@ -40,6 +40,14 @@ later or `--sandbox-only` to start only the sandbox. From any directory,
 ordered agent checks. `agent remove NAME` previews removal and asks for
 confirmation in a terminal. Use `--keep-home` to preserve the agent's private
 home, and `--yes` for explicitly confirmed automation.
+
+New launches use a readable workspace basename by default. `--name` keeps an
+explicitly selected name; a conflicting saved binding requires another name.
+An approved Factory snapshot binds role names; its owner must update that
+binding before renaming. Agents with saved Lab intent retain their Lab name;
+this command does not rename Labs. To rename an ordinary saved agent, stop it first, then use
+`agent rename NAME NEW_NAME`. This keeps its durable identity, home and policy
+grants.
 
 Human output is the default, including when redirected. Select `--json` for
 complete structured records. `safeyolo` and bare command groups show navigable
