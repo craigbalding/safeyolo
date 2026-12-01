@@ -1178,7 +1178,7 @@ Metadata lives in [`controls.toml`](../tests/blackbox/controls.toml). The [assur
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-native-managed-state-py).
 - [tests/test_host_sudo.py](../tests/test_host_sudo.py#L41) — Host command disclosure; controlled subprocess adapter. Evidence: Controlled command/consent executor; not installed sudo proof.
   Exact identities: [source inventory](#witness-tests-test-host-sudo-py).
-- [tests/test_public_installer.py::test_guest_cache_is_prepared_during_host_extraction_without_early_activation](../tests/test_public_installer.py#L886) — Public bootstrap composition; Linux ordinary account with guest sudo. Evidence: Owned registry, controlled host package and held rootless guest validation; no guest-preparation sudo or early activation; no public release acquisition.
+- [tests/test_public_installer.py::test_guest_cache_is_prepared_during_host_extraction_without_early_activation](../tests/test_public_installer.py#L884) — Public bootstrap composition; Linux ordinary account with guest sudo. Evidence: Owned registry, controlled host package and held rootless guest validation; no guest-preparation sudo or early activation; no public release acquisition.
   Exact identities: [source inventory](#witness-tests-test-public-installer-py-test-guest-cache-is-prepared-during-host-extraction-without-early-activation).
 
 ### BB-35 — Native target identity
@@ -1399,7 +1399,7 @@ Metadata lives in [`controls.toml`](../tests/blackbox/controls.toml). The [assur
 
 - [tests/proxy_contracts/test_codex_approval_fallback.py::test_codex_routing_wait_timeout_leaves_approval_pending_without_replay](../tests/proxy_contracts/test_codex_approval_fallback.py#L202) — Native process; Linux/macOS; host identity. Evidence: Owned HTTP origins; real native executable.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-codex-approval-fallback-py-test-codex-routing-wait-timeout-leaves-approval-pending-without-replay).
-- [proxy/tests/native_operator_cli.rs](../proxy/tests/native_operator_cli.rs#L172) — Native operator CLI approvals. Evidence: Real native executable; pending gateway approval survives restart without replay; network approval leaves the origin untouched until one explicit retry.
+- [proxy/tests/native_operator_cli.rs](../proxy/tests/native_operator_cli.rs#L178) — Native operator CLI approvals. Evidence: Real native executable; pending gateway approval survives restart without replay; network approval leaves the origin untouched until one explicit retry.
   Exact identities: [source inventory](#witness-proxy-tests-native-operator-cli-rs).
 
 ## Exact witness identities and maintained selection
@@ -2767,7 +2767,7 @@ Selection: phase `sudo-disclosure` (host); [test-addons](../.github/workflows/ci
 
 Selection: phase `sudo-disclosure` (host); [test-addons](../.github/workflows/ci.yml) (conditional CI; condition `${{ !cancelled() && (needs.guest-inputs.result == 'success' || needs.guest-inputs.result == 'skipped') }}; step github.event_name != 'schedule' && github.event_name != 'workflow_dispatch'`); [test-addons](../.github/workflows/ci.yml) (conditional CI; condition `${{ !cancelled() && (needs.guest-inputs.result == 'success' || needs.guest-inputs.result == 'skipped') }}; step github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'`).
 
-- [`tests/test_public_installer.py::test_guest_cache_is_prepared_during_host_extraction_without_early_activation`](../tests/test_public_installer.py#L886)
+- [`tests/test_public_installer.py::test_guest_cache_is_prepared_during_host_extraction_without_early_activation`](../tests/test_public_installer.py#L884)
 
 <a id="witness-tests-test-hyperlight-adoption-py"></a>
 ### [`tests/test_hyperlight_adoption.py`](../tests/test_hyperlight_adoption.py)
@@ -3774,37 +3774,37 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 
 Selection: [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
 
-- [`cargo test --manifest-path proxy/Cargo.toml --test native_operator_cli requesting_context_rejects_forged_authority_and_contains_terminal_spoofing -- --exact`](../proxy/tests/native_operator_cli.rs#L172)
-- [`cargo test --manifest-path proxy/Cargo.toml --test native_operator_cli context_timeout_offline_and_changed_identity_leave_decisions_available -- --exact`](../proxy/tests/native_operator_cli.rs#L399)
-- [`cargo test --manifest-path proxy/Cargo.toml --test native_operator_cli context_storage_and_audit_failure_do_not_resolve_or_block_the_approval -- --exact`](../proxy/tests/native_operator_cli.rs#L501)
+- [`cargo test --manifest-path proxy/Cargo.toml --test native_operator_cli requesting_context_rejects_forged_authority_and_contains_terminal_spoofing -- --exact`](../proxy/tests/native_operator_cli.rs#L178)
+- [`cargo test --manifest-path proxy/Cargo.toml --test native_operator_cli context_timeout_offline_and_changed_identity_leave_decisions_available -- --exact`](../proxy/tests/native_operator_cli.rs#L405)
+- [`cargo test --manifest-path proxy/Cargo.toml --test native_operator_cli context_storage_and_audit_failure_do_not_resolve_or_block_the_approval -- --exact`](../proxy/tests/native_operator_cli.rs#L507)
 Selection: ignored by default.
 
-- [`cargo test --manifest-path proxy/Cargo.toml --test native_operator_cli requesting_context_uses_real_coord_attention_and_the_authenticated_reply -- --exact --ignored`](../proxy/tests/native_operator_cli.rs#L558) — `#[ignore = "requires the reviewed NATS binary; run the focused approval context witness"]`
+- [`cargo test --manifest-path proxy/Cargo.toml --test native_operator_cli requesting_context_uses_real_coord_attention_and_the_authenticated_reply -- --exact --ignored`](../proxy/tests/native_operator_cli.rs#L564) — `#[ignore = "requires the reviewed NATS binary; run the focused approval context witness"]`
 Selection: [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
 
-- [`cargo test --manifest-path proxy/Cargo.toml --test native_operator_cli docker_file_access_approval_shows_the_enforced_source_and_write_bounds -- --exact`](../proxy/tests/native_operator_cli.rs#L710)
-- [`cargo test --manifest-path proxy/Cargo.toml --test native_operator_cli pending_gateway_approval_uses_existing_grants_and_survives_restart_without_replay -- --exact`](../proxy/tests/native_operator_cli.rs#L773)
-- [`cargo test --manifest-path proxy/Cargo.toml --test native_operator_cli pending_network_approval_survives_inspection_and_resolves_through_native_cli -- --exact`](../proxy/tests/native_operator_cli.rs#L1097)
-- [`cargo test --manifest-path proxy/Cargo.toml --test native_operator_cli guided_credential_scope_selects_the_canonical_pending_request -- --exact`](../proxy/tests/native_operator_cli.rs#L1246)
+- [`cargo test --manifest-path proxy/Cargo.toml --test native_operator_cli docker_file_access_approval_shows_the_enforced_source_and_write_bounds -- --exact`](../proxy/tests/native_operator_cli.rs#L716)
+- [`cargo test --manifest-path proxy/Cargo.toml --test native_operator_cli pending_gateway_approval_uses_existing_grants_and_survives_restart_without_replay -- --exact`](../proxy/tests/native_operator_cli.rs#L779)
+- [`cargo test --manifest-path proxy/Cargo.toml --test native_operator_cli pending_network_approval_survives_inspection_and_resolves_through_native_cli -- --exact`](../proxy/tests/native_operator_cli.rs#L1103)
+- [`cargo test --manifest-path proxy/Cargo.toml --test native_operator_cli guided_credential_scope_selects_the_canonical_pending_request -- --exact`](../proxy/tests/native_operator_cli.rs#L1252)
 - [`cargo test --manifest-path proxy/Cargo.toml --test native_operator_cli pending_credential_approval_binds_the_whole_request_and_preserves_shared_policy -- --exact`](../proxy/tests/native_operator_cli.rs#L1323)
-- [`cargo test --manifest-path proxy/Cargo.toml --test native_operator_cli missing_pending_authority_fails_closed_and_does_not_block_existing_network_access -- --exact`](../proxy/tests/native_operator_cli.rs#L1566)
-- [`cargo test --manifest-path proxy/Cargo.toml --test native_operator_cli pending_gateway_approval_expires_with_its_bound_vault_credential -- --exact`](../proxy/tests/native_operator_cli.rs#L1665)
-- [`cargo test --manifest-path proxy/Cargo.toml --test native_operator_cli pending_gateway_credential_replacement_has_the_same_agent_and_operator_status -- --exact`](../proxy/tests/native_operator_cli.rs#L1790)
-- [`cargo test --manifest-path proxy/Cargo.toml --test native_operator_cli subscription_metadata_replacement_supersedes_pending_gateway_options_and_routes -- --exact`](../proxy/tests/native_operator_cli.rs#L1940)
-- [`cargo test --manifest-path proxy/Cargo.toml --test native_operator_cli pending_contract_binding_uses_the_fixed_values_and_existing_gateway_enforcement -- --exact`](../proxy/tests/native_operator_cli.rs#L2142)
-- [`cargo test --manifest-path proxy/Cargo.toml --test native_operator_cli explicit_config_keeps_operator_reads_on_the_selected_instance -- --exact`](../proxy/tests/native_operator_cli.rs#L2301)
-- [`cargo test --manifest-path proxy/Cargo.toml --test native_operator_cli native_helper_reads_prepares_and_human_resolves_without_evidence_copying -- --exact`](../proxy/tests/native_operator_cli.rs#L2333)
-- [`cargo test --manifest-path proxy/Cargo.toml --test native_operator_cli selected_native_traffic_ignores_other_viewers_and_consumes_all_seven_exports -- --exact`](../proxy/tests/native_operator_cli.rs#L2564)
-- [`cargo test --manifest-path proxy/Cargo.toml --test native_operator_cli pruned_selection_keeps_prior_export_and_local_diagnosis_survives_api_stop -- --exact`](../proxy/tests/native_operator_cli.rs#L2699)
-- [`cargo test --manifest-path proxy/Cargo.toml --test native_operator_cli lost_resolution_reply_reads_canonical_outcome_without_reposting -- --exact`](../proxy/tests/native_operator_cli.rs#L2741)
-- [`cargo test --manifest-path proxy/Cargo.toml --test native_operator_cli lost_resolution_reply_keeps_pending_result_unconfirmed_without_reposting -- --exact`](../proxy/tests/native_operator_cli.rs#L2754)
-- [`cargo test --manifest-path proxy/Cargo.toml --test native_operator_cli pseudo_terminal_retains_workflow_target_through_navigation_and_unavailability -- --exact`](../proxy/tests/native_operator_cli.rs#L2845)
-- [`cargo test --manifest-path proxy/Cargo.toml --test native_operator_cli unavailable_model_does_not_block_manual_resolution_or_grant_permission -- --exact`](../proxy/tests/native_operator_cli.rs#L2938)
-- [`cargo test --manifest-path proxy/Cargo.toml --test native_operator_cli native_selection_opens_one_existing_websocket_transcript -- --exact`](../proxy/tests/native_operator_cli.rs#L3007)
-- [`cargo test --manifest-path proxy/Cargo.toml --test native_operator_cli trusted_explanation_without_tracing_preserves_pending_authority_then_allows_decision -- --exact`](../proxy/tests/native_operator_cli.rs#L3121)
-- [`cargo test --manifest-path proxy/Cargo.toml --test native_operator_cli interactive_explain_keeps_the_selected_request_open_for_the_same_decision -- --exact`](../proxy/tests/native_operator_cli.rs#L3258)
-- [`cargo test --manifest-path proxy/Cargo.toml --test native_operator_cli failed_explanation_audit_reports_unavailable_without_changing_authority -- --exact`](../proxy/tests/native_operator_cli.rs#L3320)
-- [`cargo test --manifest-path proxy/Cargo.toml --test native_operator_cli service_explanation_requires_an_offered_credential_and_keeps_upstream_values_private -- --exact`](../proxy/tests/native_operator_cli.rs#L3367)
+- [`cargo test --manifest-path proxy/Cargo.toml --test native_operator_cli missing_pending_authority_fails_closed_and_does_not_block_existing_network_access -- --exact`](../proxy/tests/native_operator_cli.rs#L1569)
+- [`cargo test --manifest-path proxy/Cargo.toml --test native_operator_cli pending_gateway_approval_expires_with_its_bound_vault_credential -- --exact`](../proxy/tests/native_operator_cli.rs#L1668)
+- [`cargo test --manifest-path proxy/Cargo.toml --test native_operator_cli pending_gateway_credential_replacement_has_the_same_agent_and_operator_status -- --exact`](../proxy/tests/native_operator_cli.rs#L1793)
+- [`cargo test --manifest-path proxy/Cargo.toml --test native_operator_cli subscription_metadata_replacement_supersedes_pending_gateway_options_and_routes -- --exact`](../proxy/tests/native_operator_cli.rs#L1943)
+- [`cargo test --manifest-path proxy/Cargo.toml --test native_operator_cli pending_contract_binding_uses_the_fixed_values_and_existing_gateway_enforcement -- --exact`](../proxy/tests/native_operator_cli.rs#L2145)
+- [`cargo test --manifest-path proxy/Cargo.toml --test native_operator_cli explicit_config_keeps_operator_reads_on_the_selected_instance -- --exact`](../proxy/tests/native_operator_cli.rs#L2304)
+- [`cargo test --manifest-path proxy/Cargo.toml --test native_operator_cli native_helper_reads_prepares_and_human_resolves_without_evidence_copying -- --exact`](../proxy/tests/native_operator_cli.rs#L2336)
+- [`cargo test --manifest-path proxy/Cargo.toml --test native_operator_cli selected_native_traffic_ignores_other_viewers_and_consumes_all_seven_exports -- --exact`](../proxy/tests/native_operator_cli.rs#L2580)
+- [`cargo test --manifest-path proxy/Cargo.toml --test native_operator_cli pruned_selection_keeps_prior_export_and_local_diagnosis_survives_api_stop -- --exact`](../proxy/tests/native_operator_cli.rs#L2715)
+- [`cargo test --manifest-path proxy/Cargo.toml --test native_operator_cli lost_resolution_reply_reads_canonical_outcome_without_reposting -- --exact`](../proxy/tests/native_operator_cli.rs#L2757)
+- [`cargo test --manifest-path proxy/Cargo.toml --test native_operator_cli lost_resolution_reply_keeps_pending_result_unconfirmed_without_reposting -- --exact`](../proxy/tests/native_operator_cli.rs#L2770)
+- [`cargo test --manifest-path proxy/Cargo.toml --test native_operator_cli pseudo_terminal_retains_workflow_target_through_navigation_and_unavailability -- --exact`](../proxy/tests/native_operator_cli.rs#L2861)
+- [`cargo test --manifest-path proxy/Cargo.toml --test native_operator_cli unavailable_model_does_not_block_manual_resolution_or_grant_permission -- --exact`](../proxy/tests/native_operator_cli.rs#L2957)
+- [`cargo test --manifest-path proxy/Cargo.toml --test native_operator_cli native_selection_opens_one_existing_websocket_transcript -- --exact`](../proxy/tests/native_operator_cli.rs#L3026)
+- [`cargo test --manifest-path proxy/Cargo.toml --test native_operator_cli trusted_explanation_without_tracing_preserves_pending_authority_then_allows_decision -- --exact`](../proxy/tests/native_operator_cli.rs#L3140)
+- [`cargo test --manifest-path proxy/Cargo.toml --test native_operator_cli interactive_explain_keeps_the_selected_request_open_for_the_same_decision -- --exact`](../proxy/tests/native_operator_cli.rs#L3277)
+- [`cargo test --manifest-path proxy/Cargo.toml --test native_operator_cli failed_explanation_audit_reports_unavailable_without_changing_authority -- --exact`](../proxy/tests/native_operator_cli.rs#L3332)
+- [`cargo test --manifest-path proxy/Cargo.toml --test native_operator_cli service_explanation_requires_an_offered_credential_and_keeps_upstream_values_private -- --exact`](../proxy/tests/native_operator_cli.rs#L3379)
 
 ## Explicitly outside this control catalogue
 

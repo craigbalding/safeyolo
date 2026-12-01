@@ -12,6 +12,7 @@ use crate::{Config, Error};
 pub struct Settings {
     pub linux: Option<crate::linux_host::Settings>,
     pub onepassword_executable: Option<PathBuf>,
+    pub preferred_credential_source: Option<CredentialSource>,
     pub protected_host_directories: Vec<PathBuf>,
     pub capture: Capture,
     pub trace: Trace,
@@ -22,6 +23,13 @@ pub struct Settings {
     pub desktop: Desktop,
     pub command_centre: CommandCentre,
     pub web: Web,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CredentialSource {
+    Local,
+    Onepassword,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -249,6 +257,7 @@ pub(crate) fn from_source(path: &Path, source: &str) -> Result<Config, Error> {
         "command_centre",
         "web",
         "onepassword_executable",
+        "preferred_credential_source",
         "protected_host_directories",
         "linux",
     ] {
@@ -468,6 +477,22 @@ pub(crate) async fn set_agent_launcher(
     }
     publish_host_settings(&config, &document)?;
     Ok(host_settings()?.agent_launcher)
+}
+
+/// A source preference is configuration, never a secret or an access grant.
+pub async fn set_credential_source(config: &Path, source: CredentialSource) -> Result<(), Error> {
+    let lock = config
+        .parent()
+        .ok_or("configuration has no directory")?
+        .join("data/native-listeners.lock");
+    let _lock =
+        tokio::task::spawn_blocking(move || crate::host_platform::lock_host_state(&lock)).await??;
+    let mut document: toml_edit::DocumentMut = std::fs::read_to_string(config)?.parse()?;
+    document["preferred_credential_source"] = toml_edit::value(match source {
+        CredentialSource::Local => "local",
+        CredentialSource::Onepassword => "onepassword",
+    });
+    publish_host_settings(config, &document)
 }
 
 fn publish_host_settings(config: &Path, document: &toml_edit::DocumentMut) -> Result<(), Error> {

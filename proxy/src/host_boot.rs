@@ -194,7 +194,7 @@ pub(crate) async fn setup(
     )
     .canonicalize()?;
     validate_script_for_agent(agent, script.to_str().ok_or("invalid host script path")?)?;
-    let mut command = tokio::process::Command::new(script);
+    let mut command = tokio::process::Command::new(&script);
     command
         .stdout(std::process::Stdio::from(std::io::stderr()))
         .env("SAFEYOLO_AGENT_NAME", &agent.name)
@@ -235,7 +235,36 @@ pub(crate) async fn setup(
                 if preparing { "1" } else { "0" },
             );
     }
-    let result = command.status().await?;
+    let shipped = ["claude-host-setup.sh", "codex-host-setup.sh"]
+        .iter()
+        .any(|name| {
+            root.join("assets/contrib")
+                .join(name)
+                .canonicalize()
+                .is_ok_and(|candidate| candidate == script)
+        });
+    let result = if shipped {
+        // The parent already presented host setup and workspace consent.
+        // Retain failed helper diagnostics; successful plumbing is not a screen.
+        let output = command
+            .stdin(std::process::Stdio::inherit())
+            .output()
+            .await?;
+        if !output.status.success() {
+            return Err(format!(
+                "Host setup failed ({}): {}. Saved state retained.",
+                output.status,
+                crate::network_guard::sanitize_with_limit(
+                    &String::from_utf8_lossy(&output.stderr),
+                    usize::MAX
+                )
+            )
+            .into());
+        }
+        output.status
+    } else {
+        command.status().await?
+    };
     if !result.success() {
         return Err(format!(
             "host setup script failed ({result}); saved configuration is unchanged"
@@ -985,6 +1014,7 @@ mod package_tests {
             folder: Some(root.display().to_string()),
             launcher: None,
             host_script: None,
+            authentication: None,
             memory_mb: None,
             kfence_sample_interval_ms: None,
             vmcore: false,

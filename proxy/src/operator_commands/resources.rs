@@ -46,6 +46,78 @@ pub(super) fn show_disclosure_categories(grant: &Value) {
         println!("  {meaning}");
     }
 }
+pub(super) fn summary(value: &Value) {
+    use crate::{cli_spec, operator_output::text};
+    let host = &value["host_context"];
+    let memory = host["host_total_bytes"]
+        .as_u64()
+        .zip(host["host_available_bytes"].as_u64())
+        .map(|(total, available)| {
+            cli_spec::template(
+                "resources",
+                "memory",
+                &[
+                    ("used", &size(&json!(total.saturating_sub(available)))),
+                    ("total", &size(&json!(total))),
+                ],
+            )
+        })
+        .unwrap_or_else(|| "unavailable".into());
+    let cpu = value["last_observed_interval"]["host_cpu_percent"]
+        .as_f64()
+        .map(|value| format!("{value:.0}% observed"))
+        .or_else(|| {
+            value["last_observed_interval"]["proxy_cpu_percent_one_core"]
+                .as_f64()
+                .map(|value| {
+                    cli_spec::template("resources", "cpu_proxy", &[("cpu", &format!("{value:.0}"))])
+                })
+        })
+        .unwrap_or_else(|| "unavailable".into());
+    let storage = if value["storage"]["available_bytes"].is_u64() {
+        cli_spec::template(
+            "resources",
+            "available",
+            &[("value", &size(&value["storage"]["available_bytes"]))],
+        )
+    } else {
+        "unavailable".into()
+    };
+    let queued = value["queued_work"]
+        .as_u64()
+        .map(|count| cli_spec::template("resources", "observed", &[("value", &count.to_string())]))
+        .unwrap_or_else(|| "unavailable".into());
+    println!(
+        "{}",
+        cli_spec::template(
+            "resources",
+            "summary",
+            &[
+                ("memory", &memory),
+                ("cpu", &cpu),
+                ("storage", &storage),
+                ("queued", &queued)
+            ]
+        )
+    );
+    println!(
+        "{}",
+        cli_spec::template(
+            "resources",
+            "sample",
+            &[
+                ("source", "selected proxy's native host sampler"),
+                ("sampled_at", &text(&value["sampled_at"]))
+            ]
+        )
+    );
+    if let Some(scope) = host["boundary"].as_str() {
+        println!(
+            "{}",
+            cli_spec::template("resources", "boundary", &[("scope", scope)])
+        );
+    }
+}
 pub(super) fn show(value: &Value) {
     use crate::operator_output::field;
     println!("Resource diagnosis for the selected instance");

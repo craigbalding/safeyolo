@@ -90,6 +90,42 @@ async fn prompt(
         .trim()
         .to_owned())
 }
+fn human(state: &str) -> String {
+    crate::cli_spec::template("demo", state, &[])
+}
+async fn choice(
+    input: &mut mpsc::Receiver<std::io::Result<String>>,
+    state: &str,
+) -> Result<Option<String>, Error> {
+    let decision = crate::cli_spec::decision("demo", state);
+    loop {
+        let answer = prompt(
+            input,
+            &human(decision["prompt"].as_str().expect("compiled prompt")),
+        )
+        .await?;
+        if matches!(answer.as_str(), "q" | "cancel") {
+            return Ok(None);
+        }
+        let answer = if answer.is_empty() {
+            decision["default"].as_str().unwrap_or("").to_owned()
+        } else {
+            answer
+        };
+        if decision["keys"]
+            .as_array()
+            .expect("compiled keys")
+            .iter()
+            .any(|key| key.as_str() == Some(&answer))
+        {
+            return Ok(Some(answer));
+        }
+        eprintln!(
+            "{}",
+            decision["invalid"].as_str().expect("compiled reminder")
+        );
+    }
+}
 fn quote(text: &str) -> String {
     format!("'{}'", text.replace('\'', "'\\''"))
 }
@@ -431,9 +467,7 @@ impl Demo {
         }
         let home = directory.join("home");
         crate::coord_setup::copy_codex_login(&home, source)?;
-        println!(
-            "Existing Codex login staged privately in the Demo guest. Login status is checked before the task."
-        );
+
         Ok(())
     }
     async fn fixture_permission(&mut self, fixture: &Fixture) -> Result<(), Error> {
@@ -580,10 +614,6 @@ impl Demo {
                 host_commands::stop_proxy().await?;
             }
         }
-        println!(
-            "Demo cleanup: guest stopped; fixture permission removed; files {}.",
-            if self.keep { "retained" } else { "removed" }
-        );
         if self.keep {
             println!(
                 "Retained workspace: {}\nRetained guest: {}",
@@ -838,15 +868,6 @@ async fn session(
     input: &mut mpsc::Receiver<std::io::Result<String>>,
 ) -> Result<(), Error> {
     let name = &demo.agent.name;
-    if prompt(
-        input,
-        "Runtime is ready. Enter to build the tiny app, or cancel: ",
-    )
-    .await?
-        == "cancel"
-    {
-        return Err("Demo cancelled after runtime creation".into());
-    }
     if !guest_status(name, &format!("{GUEST_CODEX} --version")).await? {
         return Err("Codex setup failed after runtime creation; no model task started".into());
     }
@@ -930,35 +951,15 @@ async fn session(
         if approval_id.is_none()
             && let Some((id, view)) = fixture.pending_approval(&demo.agent).await?
         {
-            println!(
-                "Observation: SafeYolo requires approval; the fixture has received zero requests."
-            );
-            operator_commands::show_approval(&view)?;
-            println!("Demo removes this fixture permission during cleanup.");
-            match operator_commands::flow(&host_platform::config_dir(), &id, Some(name)).await {
-                Ok(flow) if flow["status"].as_u64().is_some() => println!(
-                    "Observation: traffic request {} returned HTTP {}.",
-                    safe(&id),
-                    flow["status"]
-                ),
-                Ok(_) => println!(
-                    "The saved traffic response is not available yet; the canonical approval is pending."
-                ),
-                Err(error) => println!(
-                    "Traffic detail is unavailable: {}. The canonical approval remains pending.",
-                    safe(&error.to_string())
-                ),
-            }
+            let _ = view; // Only the fixture's exact canonical pending request is used below.
+            println!("{}", human("pending"));
             approval_id = Some(id);
         }
         if let Some(id) = &approval_id
             && !approved
         {
-            match prompt(input, "Type approve, reject, evidence, or cancel: ")
-                .await?
-                .as_str()
-            {
-                "approve" => {
+            match choice(input, "approval").await?.as_deref().unwrap_or("q") {
+                "a" => {
                     let view = operator_commands::resolve(
                         &host_platform::config_dir(),
                         id,
@@ -972,15 +973,8 @@ async fn session(
                         );
                     }
                     approved = true;
-                    println!(
-                        "Permission effect: this Demo agent can reuse access to {} until cleanup removes its fixture permission.",
-                        fixture.destination()
-                    );
-                    println!(
-                        "Observation: normal operator approval confirmed. Waiting for the real app and fixture delivery."
-                    );
                 }
-                "reject" => {
+                "d" => {
                     operator_commands::resolve(
                         &host_platform::config_dir(),
                         id,
@@ -990,7 +984,7 @@ async fn session(
                     .await?;
                     return Err("Demo fixture request rejected by the operator".into());
                 }
-                "evidence" => {
+                "e" => {
                     operator_commands::run(
                         &host_platform::config_path(),
                         &[
@@ -1005,8 +999,8 @@ async fn session(
                     )
                     .await?;
                 }
-                "cancel" => return Err("Demo cancelled".into()),
-                _ => println!("Enter an explicit decision or open evidence."),
+                "q" => return Err(human("cancelled").into()),
+                _ => unreachable!("compiled Demo decision"),
             }
         }
         if approved
@@ -1015,20 +1009,10 @@ async fn session(
             && app_matches(&app, fixture)
         {
             app_code(&demo.workspace)?;
-            println!(
-                "Observation: the running guest app returned {} tasks totaling {} minutes.\nObservation: the owned fixture received {} requests; the app's fixture marker matches.\nInterpretation: the app's real JSON request continued after normal approval.",
-                app["count"],
-                app["total_minutes"],
-                fixture.delivered()?.len()
-            );
-            // Observe the model command's actual outcome as supporting evidence.
-            // The app response and origin delivery establish the useful result.
-            if let Some(status) = exit {
-                println!("Codex command exit: {status}");
-            }
+            println!("{}", human("result"));
             let choice = loop {
-                let choice = prompt(input, "Result is ready. Type evidence for full app/fixture records, preview for the app's desktop, Enter to finish, or cancel: ").await?;
-                if choice == "evidence" {
+                let choice = choice(input, "result").await?.unwrap_or_else(|| "q".into());
+                if choice == "e" {
                     println!(
                         "App evidence: {}\nFixture evidence: {}",
                         serde_json::to_string_pretty(&app)?,
@@ -1038,10 +1022,10 @@ async fn session(
                     break choice;
                 }
             };
-            if choice == "cancel" {
+            if choice == "q" {
                 return Err("Demo cancelled after the app result".into());
             }
-            if choice == "preview" {
+            if choice == "p" {
                 preview(demo, input).await?;
                 if prompt(
                     input,
@@ -1077,19 +1061,24 @@ pub async fn run(config: &Path, args: &[String]) -> Result<(), Error> {
         .map_err(|error| format!("Demo needs an installed SafeYolo instance: {error}"))?;
     host_platform::in_config(config, async {
         let mut input = input();
-        println!("Build a tiny web app that summarizes JSON from an owned service.");
-        if !options.task && !matches!(prompt(&mut input, "Choose 1 for the tiny web-app task, or cancel [1]: ").await?.as_str(), "" | "1" | "tiny-web-app") { return Err("Demo cancelled before setup".into()); }
-        println!("Cleanup: stop the Demo guest and remove its fixture permission; {} disposable files. Reused guest authentication and prior workspace settings remain.", if options.keep {"retain"} else {"remove"});
+        if !options.task {
+            println!("{}", human("entry"));
+            if choice(&mut input, "task").await?.is_none() { println!("{}", human("cancelled")); return Ok(()); }
+        }
         if !options.task && options.agent.is_none() && options.auth_file.is_none() {
             let codex_home = std::env::var_os("CODEX_HOME").map(PathBuf::from)
                 .or_else(|| std::env::var_os("HOME").map(|path| PathBuf::from(path).join(".codex")));
-            if let Some(auth) = codex_home.map(|path| path.join("auth.json"))
-                && auth.try_exists()?
-                && prompt(&mut input, "Reuse this host's configured Codex login in the disposable Demo guest? [y/N] ").await? == "y"
-            {
-                options.auth_file = Some(auth);
+            let auth = codex_home.map(|path| path.join("auth.json"));
+            if let Some(auth) = auth.filter(|path| crate::subscription_login::inspect(path, crate::subscription_login::Client::Codex)["state"] == "found") {
+                println!("{}", human("copy"));
+                if choice(&mut input, "copy").await?.as_deref() == Some("y") { options.auth_file = Some(auth); }
+                else { println!("{}", human("login_missing")); if choice(&mut input, "login").await?.is_none() { return Ok(()); } }
+            } else {
+                println!("{}", human("login_missing"));
+                if choice(&mut input, "login").await?.is_none() { return Ok(()); }
             }
         }
+        println!("{}", human(if options.keep { "cleanup_keep" } else { "cleanup" }));
         let mut interrupt = signal(SignalKind::interrupt())?;
         let mut terminate = signal(SignalKind::terminate())?;
         let mut demo = Demo::prepare(&options).await?;

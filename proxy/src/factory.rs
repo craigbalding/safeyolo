@@ -824,10 +824,16 @@ async fn stop_roles(snapshot: &Snapshot) -> Result<(), Error> {
     if !errors.is_empty() {
         return Err(errors.join("; ").into());
     }
-    println!(
-        "Stopped Factory {} roles; approved contract, identities, checkpoints and room history retained",
-        snapshot.name
-    );
+    if crate::operator_output::json_requested() {
+        crate::operator_output::json(
+            &json!({"factory":snapshot.name,"state":"stopped","identities_retained":true,"checkpoints_retained":true,"messages_retained":true}),
+        )?;
+    } else {
+        println!(
+            "{}",
+            crate::cli_spec::template("factory", "stopped", &[("factory", &snapshot.name)])
+        );
+    }
     Ok(())
 }
 async fn login(snapshot: &Snapshot, name: &str) -> Result<(), Error> {
@@ -1047,8 +1053,8 @@ pub async fn run(config: &Path, args: &[String]) -> Result<(), Error> {
                         for (role_name,role) in &snapshot.roles { staged(&root,&snapshot,role_name,role)?; }
                     } else { prepare_roles(&root,&snapshot,&path,&choices,true,false).await?; }
                     let report=start_roles(&root,&snapshot,confirm_fresh_identity).await?;
-                    show_report(&report)?;
-                    if !crate::operator_output::json_requested() { println!("Started Factory {name}; observed all approved roles ready"); }
+                    if crate::operator_output::json_requested() { show_report(&report)?; }
+                    else { println!("{}", crate::cli_spec::template("factory", "running", &[("factory", name)])); }
                 }
                 Ok(())
             }
@@ -1102,6 +1108,26 @@ mod tests;
 fn show_report(report: &Value) -> Result<(), Error> {
     if crate::operator_output::json_requested() {
         return crate::operator_output::json(report);
+    }
+    if report["status"] == "ready" {
+        println!(
+            "{}",
+            crate::cli_spec::template(
+                "factory",
+                "ready",
+                &[("factory", &crate::operator_output::text(&report["factory"]))]
+            )
+        );
+        for check in report["checks"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|check| check["status"] == "WARN")
+        {
+            crate::operator_output::field("  Observation", &check["error"]);
+            crate::operator_output::field("  Next action", &check["recovery"]);
+        }
+        return Ok(());
     }
     crate::operator_output::field("Factory", &report["factory"]);
     crate::operator_output::field("Status", &report["status"]);

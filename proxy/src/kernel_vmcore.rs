@@ -286,6 +286,7 @@ mod tests {
             folder: None,
             launcher: None,
             host_script: None,
+            authentication: None,
             memory_mb: Some(4),
             kfence_sample_interval_ms: None,
             vmcore: false,

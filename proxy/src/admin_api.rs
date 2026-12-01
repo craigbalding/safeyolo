@@ -1271,6 +1271,26 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
             },
         );
     }
+    if *method == Method::GET && path == "/admin/credentials/provider" {
+        let Some(state) = task_state else {
+            return Ok(response(
+                StatusCode::SERVICE_UNAVAILABLE,
+                json!({"error":"runtime is unavailable"}),
+            ));
+        };
+        let executable = state
+            .read()
+            .map_err(|_| Error::ServiceMutation)?
+            .config
+            .native_settings
+            .as_ref()
+            .and_then(|settings| settings.onepassword_executable.clone());
+        let readiness = crate::credential_resolver::readiness(executable.as_deref()).await;
+        return Ok(response(
+            StatusCode::OK,
+            json!({"provider":"onepassword", "readiness":readiness}),
+        ));
+    }
     if *method == Method::GET && path == "/admin/credentials/status" {
         let Some(state) = task_state else {
             return Ok(response(

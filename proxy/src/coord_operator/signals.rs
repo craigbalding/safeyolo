@@ -203,6 +203,14 @@ pub(super) async fn watch(config: &Path, args: &[String]) -> Result<(), Error> {
         && !no_interactive
         && std::io::stdin().is_terminal()
         && std::io::stdout().is_terminal();
+    if !interactive && !json && !no_interactive && !once && !no_follow {
+        return Err(crate::cli_spec::UsageError(crate::cli_spec::template(
+            "watch",
+            "nonterminal",
+            &[],
+        ))
+        .into());
+    }
     if no_follow && !once {
         if interactive {
             return crate::operator_commands::watch_approvals(config, no_color, true).await;
@@ -217,6 +225,17 @@ pub(super) async fn watch(config: &Path, args: &[String]) -> Result<(), Error> {
     }
     if once {
         let signals = refresh_signals(config, json, &mut BTreeMap::new(), &mut print_update).await;
+        if !json {
+            let approvals = approval_snapshot(config).await?;
+            if approvals.is_empty() {
+                println!("{}", crate::cli_spec::template("watch", "empty", &[]));
+            } else {
+                for approval in approvals.values() {
+                    crate::operator_commands::show_approval(approval)?;
+                }
+            }
+            return signals;
+        }
         let approvals =
             refresh_approvals(config, json, &mut BTreeMap::new(), &mut print_update).await;
         std::io::stdout().flush()?;

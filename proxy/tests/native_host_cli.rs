@@ -475,6 +475,114 @@ fn host_events_preserve_configured_audit_rotation_and_retention() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn foreground_exit_stops_only_its_successful_owned_run_and_retains_saved_files() {
+    use owned_run::OwnedRun;
+
+    for (code, keep_running) in [(0, false), (0, true), (9, false)] {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("instance");
+        initialize(&root);
+        let created = value(cli(
+            &root,
+            &[
+                "agent",
+                "create",
+                "alice",
+                "--workspace",
+                temp.path().to_str().unwrap(),
+                "--command",
+                "true",
+            ],
+        ));
+        let mut config: toml_edit::DocumentMut = fs::read_to_string(root.join("config.toml"))
+            .unwrap()
+            .parse()
+            .unwrap();
+        config["admin_port"] = toml_edit::value(0);
+        fs::write(root.join("config.toml"), config.to_string()).unwrap();
+        let config_path = root.join("config.toml");
+        let _proxy = StopOnDrop(&config_path);
+        let home = root.join("agents/alice/home");
+        fs::create_dir_all(&home).unwrap();
+        fs::set_permissions(&home, fs::Permissions::from_mode(0o700)).unwrap();
+        fs::write(home.join("session"), "retained login fixture").unwrap();
+        let mut run = OwnedRun::start(&root);
+        let runtime = root.join("agents/alice/runtime.json");
+        let mut record: Value = serde_json::from_slice(&fs::read(&runtime).unwrap()).unwrap();
+        record["agent_id"] = created["configuration"]["id"].clone();
+        record["state"] = "running".into();
+        fs::write(&runtime, serde_json::to_vec(&record).unwrap()).unwrap();
+        // The native entrypoint runs against a controlled transport. Namespace,
+        // run and process ownership checks, launch records and stop are real.
+        owned_run::install_runtime(
+            &root,
+            &format!(
+                r#"#!/bin/bash
+case "$3" in
+  state)
+    state=running
+    [ ! -e '{root}/stopped' ] || state=stopped
+    printf '{{"id":"%s","status":"%s"}}\n' "$4" "$state";;
+  exec)
+    case "${{@: -1}}" in
+      *'observe check') printf stopped;;
+      *'observe exec'*) exit {code};;
+      *) exit 2;;
+    esac;;
+  kill|delete) /usr/bin/touch '{root}/stopped';;
+  *) exit 2;;
+esac
+"#,
+                root = root.display()
+            ),
+        );
+        let mut command = Command::new(env!("CARGO_BIN_EXE_safeyolo"));
+        command
+            .env(safeyolo_proxy::host_root::ENVIRONMENT, "1")
+            .arg("--instance-dir")
+            .arg(&root)
+            .args(["agent", "start", "alice", "--foreground"])
+            .env(
+                "PATH",
+                format!("{}:/usr/bin:/bin", root.join("bin").display()),
+            )
+            .env_remove("SAFEYOLO_RUNSC_ROOT");
+        if keep_running {
+            command.arg("--keep-running");
+        }
+        let output = command.output().unwrap();
+        assert_eq!(
+            output.status.code(),
+            Some(code),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let observed = value(cli(&root, &["agent", "status", "alice"]));
+        assert_eq!(observed["exit_code"], code);
+        if code == 0 && !keep_running {
+            run.assert_exited();
+            assert_eq!(observed["runtime_state"], "stopped");
+            assert!(
+                output.stdout.is_empty(),
+                "{}",
+                String::from_utf8_lossy(&output.stdout)
+            );
+        } else {
+            assert!(run.child.try_wait().unwrap().is_none());
+            assert_eq!(observed["runtime_state"], "running");
+            assert!(!root.join("stopped").exists());
+        }
+        assert_eq!(observed["agent_id"], created["configuration"]["id"]);
+        assert_eq!(
+            fs::read_to_string(home.join("session")).unwrap(),
+            "retained login fixture"
+        );
+        assert!(root.join("policy.toml").is_file());
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn holder_stop_pins_the_original_birth_and_run_before_delete() {
     use owned_run::OwnedRun;
 
@@ -4732,8 +4840,9 @@ fn operator_spec_controls_native_agent_journey() {
     assert_eq!(specification["version"], 1);
     let browser_reference = cli(&root, &["cli", "reference"]);
     let browser_reference = String::from_utf8(browser_reference.stdout).unwrap();
-    assert!(browser_reference.contains("agent add codey . --no-run"));
-    assert!(browser_reference.contains("Saved codey for /projects/codey."));
+    assert!(browser_reference.contains("agent add NAME FOLDER"));
+    assert!(browser_reference.contains("Choose a coding agent"));
+    assert!(browser_reference.contains("Stored docs (API key)."));
 
     let mount = format!("{}:/reference:ro", reference.display());
     let created = value(cli(
@@ -4779,42 +4888,16 @@ fn operator_spec_controls_native_agent_journey() {
     ));
     assert_eq!(defaults["host_defaults"]["tmux_session"], "operator");
 
-    let diagnose = cli(&root, &["agent", "diag", "codey"]);
-    assert_eq!(diagnose.status.code(), Some(1));
-    let diagnose: Value = serde_json::from_slice(&diagnose.stdout).unwrap();
-    let ids = diagnose["checks"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter_map(|row| row["id"].as_str())
-        .filter(|id| !matches!(*id, "ssh_banner" | "helper"))
-        .collect::<Vec<_>>();
-    assert_eq!(
-        ids,
-        [
-            "agent_config",
-            "supervisor",
-            "launcher",
-            "agent_map",
-            "attribution",
-            "proxy_socket",
-            "proxy_process",
-            "sandbox",
-            "proxy_transport",
-            "agent_api"
-        ]
-    );
-    let proxy_action = diagnose["checks"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|row| row["id"] == "proxy_process")
-        .unwrap()["next_action"]
+    let diagnose = value(cli(&root, &["agent", "diag", "codey"]));
+    assert_eq!(diagnose["runtime_state"], "stopped");
+    assert_eq!(diagnose["proxy_state"], "unavailable");
+    assert_eq!(diagnose["shell"]["state"], "unavailable");
+    let doctor_command = diagnose["diagnostic_commands"]["doctor"]["command"]
         .as_str()
         .unwrap();
     assert!(
-        proxy_action.contains(root.to_str().unwrap()),
-        "{proxy_action}"
+        doctor_command.contains(root.to_str().unwrap()),
+        "{doctor_command}"
     );
 
     let human = Command::new(env!("CARGO_BIN_EXE_safeyolo"))
@@ -4827,15 +4910,20 @@ fn operator_spec_controls_native_agent_journey() {
         ])
         .output()
         .unwrap();
-    assert_eq!(human.status.code(), Some(1));
+    assert!(human.status.success());
     let human = String::from_utf8(human.stdout).unwrap();
-    assert!(
-        human.contains("Proxy process: Rust proxy not verified running"),
-        "{human}"
-    );
-    assert!(human.contains(proxy_action), "{human}");
-    assert!(human.contains("Summary:"), "{human}");
+    for observed in [
+        "codey - diagnostics",
+        "Sandbox",
+        "stopped",
+        "Proxy",
+        "unavailable",
+        "Shell",
+    ] {
+        assert!(human.contains(observed), "{observed}: {human}");
+    }
     assert!(!human.contains("\"agent_id\""), "{human}");
+    assert!(!root.join("data/proxy-process.json").exists());
 
     let home = root.join("agents/codey/home");
     fs::create_dir_all(&home).unwrap();
@@ -4843,8 +4931,12 @@ fn operator_spec_controls_native_agent_journey() {
     let preview = cli(&root, &["agent", "remove", "codey"]);
     assert_eq!(preview.status.code(), Some(2));
     let preview: Value = serde_json::from_slice(&preview.stdout).unwrap();
-    assert_eq!(preview["home_retained"], true);
+    assert!(preview["error"].as_str().unwrap().contains("--yes"));
     assert!(home.join("private.txt").is_file());
+    assert_eq!(
+        value(cli(&root, &["agent", "list"]))["agents"][0]["agent_id"],
+        saved_id
+    );
     let removed = value(cli(&root, &["agent", "remove", "codey", "--yes"]));
     assert_eq!(removed["definition_removed"], true);
     assert_eq!(removed["home_retained"], false);

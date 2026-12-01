@@ -13,6 +13,8 @@ mod coord;
 #[path = "support/shared_approvals.rs"]
 #[allow(dead_code)]
 mod fixture;
+#[path = "support/operator_pty.rs"]
+mod operator_pty;
 mod test_owned_endpoint;
 use fixture::{Fixture, HELPER_ID, WORKER_ID};
 const PEER_ID: &str = "ag-33333333333333333333333333333333";
@@ -496,6 +498,75 @@ fn runs(f: &Fixture) -> Vec<controlled_runs::Backend> {
     .iter()
     .map(|(name, id)| controlled_runs::agent_run(f.root.path(), name, id, RUN))
     .collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn diagnostic_primary_review_shows_selected_scope_and_details_never_denies() {
+    let f = Fixture::new().await;
+    let _runs = runs(&f);
+    fs::write(
+        f.root.path().join("config.toml"),
+        format!(
+            "admin_port={}\nadmin_api_token_file='admin_token'\npolicy_file='policy.toml'\n",
+            f.admin
+        ),
+    )
+    .unwrap();
+    let mut selected = request("primary-diagnostic-scope", true, vec!["worker"]);
+    selected["scope"]["runtime"] = json!(true);
+    selected["scope"]["history"]["since"] = json!("2026-01-01T00:00:00Z");
+    let pending = submit(&f, selected.clone()).await;
+    let id = pending["approval_id"].as_str().unwrap();
+    let mut terminal = operator_pty::Terminal::start(f.root.path(), &["watch", "--no-follow"]);
+    let primary = terminal.until(0, "Choice [l]:").await;
+    for expected in [
+        "Subjects: worker",
+        "Evidence sources: retained audit events; current runtime observations",
+        "Historical range: 2026-01-01T00:00:00Z to ",
+        "Access lifetime: until revoked",
+        "Snapshot: one bounded fixed collection",
+        "  d  Deny",
+        "  e  Details",
+    ] {
+        assert!(primary.contains(expected), "{expected}: {primary}");
+    }
+    terminal.send("e\r");
+    terminal.until(0, "Details [b]:").await;
+    let view = f
+        .admin("GET", &format!("/admin/approvals/{id}"), None)
+        .await;
+    assert_eq!(view.json()["status"], "pending");
+    let after = terminal.mark();
+    terminal.send("b\r");
+    terminal.until(after, "Choice [l]:").await;
+    terminal.send("d\r");
+    terminal.until(after, "Denied.").await;
+    terminal.wait_success().await;
+    assert_eq!(
+        f.admin("GET", &format!("/admin/approvals/{id}"), None)
+            .await
+            .json()["status"],
+        "rejected"
+    );
+    assert_eq!(
+        query(
+            &f,
+            json!({"operation_id":"denied-primary-read","grant":id,"limit":200})
+        )
+        .await
+        .status,
+        403
+    );
+    selected["operation_id"] = json!("explicit-new-diagnostic-request");
+    let requested = submit(&f, selected).await;
+    assert_ne!(requested["approval_id"], id);
+    assert_eq!(
+        f.admin("GET", &format!("/admin/approvals/{id}"), None)
+            .await
+            .json()["status"],
+        "rejected"
+    );
+    f.stop().await;
 }
 
 #[test]

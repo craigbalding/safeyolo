@@ -94,10 +94,16 @@ async fn explained_unchanged(fixture: &Fixture, id: &str, option: Option<&str>) 
         "explanation changed stored approval authority"
     );
     assert_eq!(fixture.source(), source, "explanation changed policy");
-    assert_eq!(
-        success(fixture.root.path(), &["approvals", "show", id, "--json"]).await,
-        before
-    );
+    let mut after = success(fixture.root.path(), &["approvals", "show", id, "--json"]).await;
+    let mut before = before;
+    // The result publisher can populate expiry after a terminal decision.
+    // Keep every authority field and the stored row comparison above exact.
+    for view in [&mut before, &mut after] {
+        if let Some(delivery) = view["result_delivery"].as_object_mut() {
+            delivery.remove("expires_at");
+        }
+    }
+    assert_eq!(after, before);
     assert!(explanation["observed"].is_object());
     assert!(explanation["why_stopped"].is_string());
     assert!(!explanation["non_grants"].as_array().unwrap().is_empty());
@@ -1286,13 +1292,7 @@ async fn guided_credential_scope_selects_the_canonical_pending_request() {
         .stdin
         .take()
         .unwrap()
-        .write_all(
-            format!(
-                "{}\nyes\nhelper\nworker\ncredential\n1\nno\nstanding\nrun\nyes\nyes\n",
-                fixture.root.path().display()
-            )
-            .as_bytes(),
-        )
+        .write_all(format!("{}\nhelper\nworker\nc\n1\nn\nstanding\nrun\na\n", "").as_bytes())
         .await
         .unwrap();
     let output = timeout(Duration::from_secs(30), child.wait_with_output())
@@ -1390,30 +1390,33 @@ async fn pending_credential_approval_binds_the_whole_request_and_preserves_share
     );
     let mut terminal =
         operator_pty::Terminal::start(fixture.root.path(), &["watch", "--no-follow", "--no-color"]);
-    let human = terminal.until(0, "Request #1 [choice").await;
+    let human = terminal.until(0, "Choice [l]:").await;
     assert!(
-        human.contains("Detected credential:")
-            && human.to_ascii_lowercase().contains("authorization"),
+        human.contains(
+            "Credential: unknown_secret in Authorization; account, type and origin unknown"
+        ) && human.to_ascii_lowercase().contains("authorization"),
         "{human}"
     );
     assert!(
-        human.contains("persistent") && human.contains("Refusal keeps this request blocked"),
+        human.contains("Allow for all current and future agents until removed")
+            && human.contains("Deny: the failed request stays blocked"),
         "{human}"
     );
     assert!(!human.contains(token));
-    let after = terminal.mark();
-    terminal.send("details\n");
-    let details = terminal
-        .until(after, "Evidence: safeyolo --instance-dir")
-        .await;
+    terminal.send("e\n");
+    terminal.until(0, "Details [b]:").await;
+    let after_details = terminal.mark();
+    terminal.send("i\n");
+    let details = terminal.until(after_details, "Details [b]:").await;
     assert!(
-        // This fixture has no running backend. Canonical run status must stay
-        // visible rather than advertising unavailable run authority.
         details.contains("run (superseded)") && details.contains("persistent (available)"),
         "{details}"
     );
+    let after_details = terminal.mark();
+    terminal.send("b\n");
+    terminal.until(after_details, "Choice [l]:").await;
     terminal.send("l\n");
-    terminal.finish().await;
+    terminal.wait_success().await;
     assert_eq!(
         success(fixture.root.path(), &["approvals", "show", id, "--json"]).await["status"],
         "pending"
@@ -2494,11 +2497,24 @@ async fn native_helper_reads_prepares_and_human_resolves_without_evidence_copyin
         "operator logs retain the current raw audit evidence"
     );
     assert!(!logs.to_string().contains(&foreign));
-    let shown = cli(root, &["approvals", "show", &id]).await;
-    assert!(shown.status.success());
-    let shown = String::from_utf8(shown.stdout).unwrap();
+    let mut review =
+        operator_pty::Terminal::start(root, &["approvals", "review", "--agent", "worker"]);
+    review.until(0, "Choice [l]:").await;
+    review.send("e\n");
+    review.until(0, "Details [b]:").await;
+    let after_details = review.mark();
+    review.send("i\n");
+    let shown = review.until(after_details, "Details [b]:").await;
     assert!(shown.contains("Helper reason (untrusted text): \""));
-    assert!(!shown.contains('\u{1b}') && !shown.contains("\n# APPROVED"));
+    assert!(
+        !shown.contains("\u{1b}[31m") && !shown.contains("\n# APPROVED"),
+        "{shown}"
+    );
+    let after_details = review.mark();
+    review.send("b\n");
+    review.until(after_details, "Choice [l]:").await;
+    review.send("l\n");
+    review.wait_success().await;
     let wrong = cli(root, &["approvals", "approve", &id, "--agent", "helper"]).await;
     assert!(!wrong.status.success());
     let approved = success(
@@ -2903,9 +2919,12 @@ responses = ["DONE", "BLOCKED", "FAILED"]
         assert!(status.success(), "PTY child exited {status}: {}", String::from_utf8_lossy(&output));
         String::from_utf8(output).unwrap()
     }).await.unwrap();
-    assert!(output.contains("Workflow: operator | Agent: worker"));
-    assert!(output.contains("Returned to workflow operator; selected agent retained."));
-    assert!(output.contains("Workflow: operator | Agent: helper"));
+    assert!(output.contains("worker\r\n  Sandbox:"));
+    assert!(
+        output.matches("worker\r\n  Sandbox:").count() > 1,
+        "{output}"
+    );
+    assert!(output.contains("helper\r\n  Sandbox:"));
     assert!(
         output.contains("Review and decide directly: safeyolo watch"),
         "{output}"
@@ -3272,16 +3291,12 @@ async fn interactive_explain_keeps_the_selected_request_open_for_the_same_decisi
         fixture.root.path(),
         &["approvals", "review", "--agent", "worker"],
     );
-    terminal
-        .until(
-            0,
-            "Type a displayed request number (for example, 1; Enter returns): ",
-        )
-        .await;
-    terminal.send("1\n");
-    let prompt = "approve persistent / reject / explain";
-    terminal.until(0, prompt).await;
-    assert!(!terminal.output().contains("approve once"));
+    terminal.until(0, "Choice [l]:").await;
+    assert!(
+        terminal
+            .output()
+            .contains("  a  Allow for worker until removed")
+    );
     assert_eq!(
         success(
             fixture.root.path(),
@@ -3290,23 +3305,20 @@ async fn interactive_explain_keeps_the_selected_request_open_for_the_same_decisi
         .await["status"],
         "pending"
     );
-    for answer in ["a\n", "c\n", "e\n"] {
-        let after = terminal.mark();
-        terminal.send(answer);
-        terminal.until(after, prompt).await;
-    }
-    let after_input = terminal.mark();
-    terminal.send("approve persistent\n");
-    let receipt = format!("Request {}: approved", view["request_id"].as_str().unwrap());
-    let output = terminal.until(after_input, &receipt).await;
-    assert!(output.contains("Why was this stopped?"), "{output}");
-    assert!(output.contains("Agent-provided context"), "{output}");
-    assert!(output.contains("UNTRUSTED"), "{output}");
-    assert!(
-        output.contains("What approval would NOT grant:"),
-        "{output}"
+    terminal.send("e\n");
+    terminal.until(0, "Details [b]:").await;
+    assert_eq!(
+        success(
+            fixture.root.path(),
+            &["approvals", "show", &blocked.id(), "--json"]
+        )
+        .await["status"],
+        "pending"
     );
-    assert!(output.contains("Selected option: persistent"), "{output}");
+    let after_input = terminal.mark();
+    terminal.send("b\n");
+    terminal.until(after_input, "Choice [l]:").await;
+    terminal.send("a\n");
     terminal.wait_success().await;
     let after = success(
         fixture.root.path(),

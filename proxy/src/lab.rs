@@ -386,9 +386,28 @@ async fn run_inner(options: Options) -> Result<i32, Error> {
             agent
         } else {
             let objective =
-                options.objective.clone().map(Ok).unwrap_or_else(|| {
-                    prompt("What do you want to build, test, or understand? ")
-                })?;
+                if let Some(objective) = options.objective.clone() {
+                    objective
+                } else {
+                    loop {
+                        let value = match crate::terminal_input::prompt(
+                            &crate::cli_spec::template("lab", "objective_prompt", &[]),
+                        )? {
+                            Some(value) if value != "q" => value,
+                            _ => {
+                                println!("{}", crate::cli_spec::template("lab", "cancelled", &[]));
+                                return Ok(0);
+                            }
+                        };
+                        if !value.trim().is_empty() {
+                            break value;
+                        }
+                        eprintln!(
+                            "{}",
+                            crate::cli_spec::template("lab", "objective_invalid", &[])
+                        );
+                    }
+                };
             let objective = objective.trim();
             if objective.chars().count() > 4096 {
                 return Err(
@@ -397,6 +416,35 @@ async fn run_inner(options: Options) -> Result<i32, Error> {
             }
             if objective.is_empty() {
                 return Err("the Lab objective cannot be empty".into());
+            }
+            // Check the installed inputs before recording a new Lab or agent.
+            let nested_assets = options
+                .nested
+                .as_ref()
+                .map(|path| path.canonicalize())
+                .transpose()?
+                .or_else(|| {
+                    (cfg!(target_os = "linux")
+                        && root.join("bin/safeyolo").is_file()
+                        && root.join("bin/safeyolo-proxy").is_file())
+                    .then(|| root.clone())
+                });
+            if !root.join("assets/guest/safeyolo-coord").is_file()
+                || ["safeyolo", "safeyolo-lab-controller"].iter().any(|name| {
+                    !root
+                        .join("assets/skills")
+                        .join(name)
+                        .join("SKILL.md")
+                        .is_file()
+                })
+                || (cfg!(target_os = "linux")
+                    && nested_assets.as_ref().is_none_or(|inputs| {
+                        ["safeyolo", "safeyolo-proxy"]
+                            .iter()
+                            .any(|name| !inputs.join("bin").join(name).is_file())
+                    }))
+            {
+                return Err(crate::cli_spec::template("lab", "inputs_unavailable", &[]).into());
             }
             let workspace = crate::host_boot::workspace(
                 &options
@@ -424,34 +472,33 @@ async fn run_inner(options: Options) -> Result<i32, Error> {
                 return Err("Lab name has retained files; choose another --agent".into());
             }
             println!(
-                "Lab objective: {}\nAgent: {name}\nWorkspace: {}\nExiting retains the Lab and its evidence. Teardown stops only its owned session and guest.",
-                safe(objective),
-                safe(&workspace.to_string_lossy())
+                "{}",
+                crate::cli_spec::template(
+                    "lab",
+                    "creation",
+                    &[
+                        ("name", &name),
+                        ("workspace", &crate::operator_output::path(&workspace))
+                    ]
+                )
             );
             if !options.yes
-                && !matches!(
-                    prompt("Create this Lab? [y/N] ")?.as_str(),
-                    "y" | "Y" | "yes"
-                )
+                && crate::terminal_input::choice(
+                    &crate::cli_spec::template("lab", "create_prompt", &[]),
+                    &["y", "n"],
+                    Some("n"),
+                    "Enter y or n.",
+                )?
+                .as_deref()
+                    != Some("y")
             {
-                println!("Lab creation cancelled; no agent was changed.");
+                println!("{}", crate::cli_spec::template("lab", "cancelled", &[]));
                 return Ok(0);
             }
             let mut settings = vec![("folder".into(), workspace.to_string_lossy().into_owned())];
             if options.allow_unowned {
                 settings.push(("dangerously_allow_unowned".into(), "true".into()));
             }
-            let nested_assets = options
-                .nested
-                .as_ref()
-                .map(|path| path.canonicalize())
-                .transpose()?
-                .or_else(|| {
-                    (cfg!(target_os = "linux")
-                        && root.join("bin/safeyolo").is_file()
-                        && root.join("bin/safeyolo-proxy").is_file())
-                    .then(|| root.clone())
-                });
             let agent = host_agents::configure(&name, &settings, true, None).await?;
             save(&Lab {
                 schema: 1,
@@ -477,25 +524,28 @@ async fn run_inner(options: Options) -> Result<i32, Error> {
         if crate::operator_output::json_requested() {
             crate::operator_output::json(&json!({"lab":lab,"runtime":runtime,"guest":guest}))?;
         } else {
+            let state = if runtime["runtime_state"] == "stopped" {
+                "stopped"
+            } else if guest["controller_alive"] == true {
+                "running"
+            } else if guest["session_exists"] == true {
+                "not alive"
+            } else if runtime["exec"] == true {
+                "not started"
+            } else {
+                "unknown"
+            };
             println!(
-                "Lab {name}: runtime {}; controller {}.",
-                crate::operator_output::text(&runtime["runtime_state"]),
-                crate::operator_output::text(&guest["session_exists"])
-            );
-            println!(
-                "Objective: {}. Resume: safeyolo lab --agent {name}",
-                safe(&lab.objective)
+                "{}",
+                crate::cli_spec::template("lab", "status", &[("name", name), ("state", state)])
             );
         }
         return Ok(0);
     }
     if options.action.as_deref() == Some("--teardown") && runtime["runtime_state"] == "stopped" {
         println!(
-            "Lab guest is stopped. No live session was inspected or removed. Workspace and evidence remain at {}.",
-            root.join("agents")
-                .join(name)
-                .join("home/.safeyolo/lab-evidence")
-                .display()
+            "{}",
+            crate::cli_spec::template("lab", "stopped", &[("name", name)])
         );
         return Ok(0);
     }
@@ -584,14 +634,22 @@ async fn run_inner(options: Options) -> Result<i32, Error> {
             if !text.lines().any(|line| line == "status=complete") {
                 return Err("Lab teardown evidence capture is unverified".into());
             }
-            println!("{}", safe(&evidence));
-        } else {
-            println!("No live Lab session was present; no session was removed.");
         }
         if !options.keep {
             host_lifecycle::stop(&selected, None).await?;
         }
-        println!("Workspace, authentication and experiment evidence were retained.");
+        println!(
+            "{}",
+            crate::cli_spec::template(
+                "lab",
+                if options.keep {
+                    "session_removed"
+                } else {
+                    "stopped"
+                },
+                &[("name", name)]
+            )
+        );
         return Ok(0);
     }
     if guest["session_exists"] == true {
@@ -601,9 +659,15 @@ async fn run_inner(options: Options) -> Result<i32, Error> {
                 return Err("owned Lab controller did not recover; inspect lab --status".into());
             }
         } else if guest["controller_alive"] != true {
-            return Err(
-                "owned Lab controller is not alive; run lab --recover to restart it".into(),
-            );
+            return Err(crate::cli_spec::template(
+                "lab",
+                "recovery",
+                &[
+                    ("name", name),
+                    ("command", &host_lifecycle::current_instance_command()?),
+                ],
+            )
+            .into());
         }
     } else {
         // --version uses the maintained Codex command's ordinary install path,
@@ -633,10 +697,6 @@ async fn run_inner(options: Options) -> Result<i32, Error> {
             }
         }
     }
-    println!(
-        "Lab: {name}\nObjective: {}\nEvidence: /home/agent/.safeyolo/lab-evidence\nExit the viewer with Ctrl-a d. Reattach with safeyolo lab --agent {name}.",
-        safe(&lab.objective)
-    );
     let command = if guest["session_exists"] == true {
         GUEST_LAB.to_owned()
     } else {

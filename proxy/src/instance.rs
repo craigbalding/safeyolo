@@ -282,6 +282,7 @@ fn scoped(command: &mut Command, root: &Path) -> Result<(), Error> {
         command.env(name, path);
     }
     command.env("SAFEYOLO_NATS_TEST_INSTANCE", "ephemeral");
+    command.env("SAFEYOLO_TEMPORARY_INSTANCE", "1");
     let mut paths = vec![root.join("bin")];
     paths.extend(std::env::split_paths(
         &std::env::var_os("PATH").unwrap_or_default(),
@@ -652,7 +653,6 @@ pub async fn run(source: &Path, args: &[OsString]) -> Result<i32, Error> {
     stage(&root, &runtime, reuse.as_deref())?;
     // From publication of identity onward, cleanup errors retain evidence.
     let _retained = directory.keep();
-    eprintln!("Ephemeral SafeYolo instance: {}", root.display());
     let mut selected = Command::new(&argv[0]);
     selected
         .args(&argv[1..])

@@ -9,7 +9,7 @@ use std::{
 
 use hyper::Method;
 use safeyolo_proxy::{
-    Error,
+    Error, cli_spec,
     credentials::{self, Credential, ExternalReference, Secret},
     native_config,
 };
@@ -72,7 +72,28 @@ fn login_input(path: &Path) -> Result<std::fs::File, Error> {
 }
 
 fn read_value(fields: &BTreeMap<&str, &str>) -> Result<Secret, Error> {
-    read_secret(fields, "Credential value: ")
+    let kind = if fields.get("--type") == Some(&"api_key") {
+        "api_key_prompt"
+    } else {
+        "bearer_prompt"
+    };
+    loop {
+        let value = read_secret(fields, &cli_spec::template("credentials", kind, &[]))?;
+        if !value.expose_secret().is_empty() {
+            return Ok(value);
+        }
+        if !std::io::stdin().is_terminal() {
+            return Err("credential value is empty".into());
+        }
+        eprintln!(
+            "{} is empty. Enter a value, or press Ctrl-C to cancel.",
+            if kind == "api_key_prompt" {
+                "API key"
+            } else {
+                "Bearer token"
+            }
+        );
+    }
 }
 
 fn read_secret(fields: &BTreeMap<&str, &str>, prompt: &str) -> Result<Secret, Error> {
@@ -110,7 +131,7 @@ fn read_secret(fields: &BTreeMap<&str, &str>, prompt: &str) -> Result<Secret, Er
         eprint!("{prompt}");
         std::io::stderr().flush()?;
         if safeyolo_proxy::terminal_input::read_line(&mut value)? == 0 {
-            return Err("secret input cancelled".into());
+            return Err(safeyolo_proxy::terminal_input::Cancelled.into());
         }
     } else {
         std::io::stdin().read_to_string(&mut value)?;
@@ -123,14 +144,31 @@ fn passphrase(fields: &BTreeMap<&str, &str>, creating: bool) -> Result<Secret, E
     let value = if let Some(path) = fields.get("--passphrase-file") {
         file_secret(path)?
     } else if std::io::stdin().is_terminal() {
-        let value = read_secret(&BTreeMap::new(), "Storage passphrase: ")?;
-        if creating {
-            let confirmation = read_secret(&BTreeMap::new(), "Confirm storage passphrase: ")?;
-            if value.expose_secret() != confirmation.expose_secret() {
-                return Err("passphrases do not match; storage was not created".into());
+        loop {
+            let value = read_secret(
+                &BTreeMap::new(),
+                &cli_spec::template(
+                    "credentials",
+                    if creating {
+                        "new_passphrase"
+                    } else {
+                        "passphrase"
+                    },
+                    &[],
+                ),
+            )?;
+            if !creating {
+                break value;
             }
+            let confirmation = read_secret(
+                &BTreeMap::new(),
+                &cli_spec::template("credentials", "repeat_passphrase", &[]),
+            )?;
+            if value.expose_secret() == confirmation.expose_secret() {
+                break value;
+            }
+            eprintln!("{}", cli_spec::template("credentials", "mismatch", &[]));
         }
-        value
     } else {
         return Err("passphrase storage is locked; use --passphrase-file FILE or run this command in a terminal".into());
     };
@@ -163,21 +201,40 @@ fn open_storage(
     let selected = match existing.or(requested) {
         Some(storage) => storage,
         None if !writing => return Ok(None),
-        None if std::io::stdin().is_terminal() => loop {
-            eprintln!("Local storage keeps an encryption key on this host and is available after proxy restart. Passphrase storage needs an explicit credentials unlock after every proxy restart; each CLI read/write asks again. Neither choice signs a coding client in or adds credentials. 1Password references remain in 1Password; only their reference metadata uses this store.");
-            eprint!("Choose credential storage [local / passphrase / q: cancel]: ");
-            std::io::stderr().flush()?;
-            let mut answer = String::new();
-            if safeyolo_proxy::terminal_input::read_line(&mut answer)? == 0 || answer.trim() == "q" {
-                return Err("credential storage selection cancelled".into());
+        None if std::io::stdin().is_terminal()
+            && !safeyolo_proxy::operator_output::json_requested() =>
+        {
+            eprintln!("{}", cli_spec::template("credentials", "storage", &[]));
+            loop {
+                let answer = cli_spec::choose("credentials", "storage", &[], None)?;
+                match answer.as_deref() {
+                    Some("1") => break Storage::Local,
+                    Some("2") => break Storage::Passphrase,
+                    Some("d") => eprintln!(
+                        "{}",
+                        cli_spec::template(
+                            "credentials",
+                            "storage_details",
+                            &[(
+                                "key_path",
+                                &safeyolo_proxy::operator_output::path(
+                                    &data_dir.join("credentials.key")
+                                )
+                            )]
+                        )
+                    ),
+                    _ => return Err(safeyolo_proxy::terminal_input::Cancelled.into()),
+                }
             }
-            match answer.trim() {
-                "local" => break Storage::Local,
-                "passphrase" => break Storage::Passphrase,
-                _ => eprintln!("Enter local, passphrase or q."),
-            }
-        },
-        None => return Err("credential storage is not selected; repeat the write with --storage local or --storage passphrase, or use a terminal".into()),
+        }
+        None => {
+            return Err(cli_spec::UsageError(cli_spec::template(
+                "credentials",
+                "storage_required",
+                &[],
+            ))
+            .into());
+        }
     };
     match selected {
         Storage::Local => {
@@ -192,13 +249,50 @@ fn open_storage(
             Ok(vault.map(|vault| (vault, None)))
         }
         Storage::Passphrase => {
-            let passphrase = passphrase(fields, existing.is_none())?;
-            let vault = if existing.is_none() {
-                credentials::create_passphrase(data_dir, &passphrase)?
-            } else {
-                credentials::Vault::unlock_existing(data_dir.join("credentials.enc"), &passphrase)?
-            };
-            Ok(Some((vault, Some(passphrase))))
+            if existing.is_some()
+                && std::io::stdin().is_terminal()
+                && !fields.contains_key("--passphrase-file")
+            {
+                eprintln!("{}", cli_spec::template("credentials", "locked", &[]));
+            }
+            loop {
+                let passphrase = passphrase(fields, existing.is_none())?;
+                let vault = if existing.is_none() {
+                    credentials::create_passphrase(data_dir, &passphrase)
+                } else {
+                    credentials::Vault::unlock_existing(
+                        data_dir.join("credentials.enc"),
+                        &passphrase,
+                    )
+                };
+                match vault {
+                    Ok(vault) => return Ok(Some((vault, Some(passphrase)))),
+                    Err(error)
+                        if error.kind == credentials::ErrorKind::Authentication
+                            && std::io::stdin().is_terminal()
+                            && !fields.contains_key("--passphrase-file") =>
+                    {
+                        eprintln!(
+                            "{}",
+                            cli_spec::template("credentials", "incorrect_passphrase", &[])
+                        );
+                        if safeyolo_proxy::terminal_input::prompt(&cli_spec::template(
+                            "credentials",
+                            "retry_passphrase",
+                            &[],
+                        ))?
+                        .is_none_or(|answer| answer.eq_ignore_ascii_case("q"))
+                        {
+                            eprintln!(
+                                "{}",
+                                cli_spec::template("credentials", "remains_locked", &[])
+                            );
+                            return Err(safeyolo_proxy::terminal_input::Cancelled.into());
+                        }
+                    }
+                    Err(error) => return Err(error.into()),
+                }
+            }
         }
     }
 }
@@ -256,6 +350,38 @@ impl Drop for TerminalEcho {
 }
 
 pub async fn credentials(config_path: &Path, arguments: &[String]) -> Result<(), Error> {
+    let result = async {
+        let Some(arguments) = guidance::complete(config_path, arguments).await? else {
+            return Ok(());
+        };
+        credentials_inner(config_path, &arguments).await
+    }
+    .await;
+    match result {
+        Err(error)
+            if error
+                .downcast_ref::<safeyolo_proxy::terminal_input::Cancelled>()
+                .is_some() =>
+        {
+            eprintln!("{}", guidance::text("cancelled", &[]));
+            Ok(())
+        }
+        Err(error)
+            if error
+                .downcast_ref::<std::io::Error>()
+                .is_some_and(|error| error.kind() == std::io::ErrorKind::Interrupted) =>
+        {
+            eprintln!("{}", guidance::text("cancelled", &[]));
+            Err(error)
+        }
+        result => result,
+    }
+}
+
+#[path = "credential_guidance.rs"]
+mod guidance;
+
+async fn credentials_inner(config_path: &Path, arguments: &[String]) -> Result<(), Error> {
     let selected_arguments = safeyolo_proxy::operator_output::without_json(arguments);
     let arguments = selected_arguments.as_slice();
     if arguments.is_empty() || arguments == ["--help"] {
@@ -294,9 +420,11 @@ pub async fn credentials(config_path: &Path, arguments: &[String]) -> Result<(),
         })();
         let _ = std::fs::remove_file(&temporary);
         result?;
-        message(
-            "Host 1Password executable configured. Restart the proxy to activate it.".to_owned(),
-        );
+        message(cli_spec::template(
+            "credentials",
+            "provider_saved",
+            &[("path", executable)],
+        ));
         return Ok(());
     }
     if let [command, fingerprint, rest @ ..] = arguments
@@ -315,7 +443,7 @@ pub async fn credentials(config_path: &Path, arguments: &[String]) -> Result<(),
             Duration::from_secs(5),
         )
         .await?;
-        show_services(&response)?;
+        show_services(&response, &[])?;
         return Ok(());
     }
     if let [command, binding] = arguments
@@ -351,12 +479,17 @@ pub async fn credentials(config_path: &Path, arguments: &[String]) -> Result<(),
     {
         let fields = options(rest)?;
         validate_options(&fields, &["--storage", "--passphrase-file"])?;
-        let (_, passphrase) =
+        let (vault, passphrase) =
             open_storage(data_dir, &fields, true)?.ok_or("credential storage unavailable")?;
         unlock_proxy_after_storage_write(config_path, &config, passphrase.as_ref()).await?;
-        message(format!(
-            "Credential storage is ready for {}. Existing credentials are preserved. Storage alone does not sign a client in; resume the import or operation that needs storage.",
-            config_path.parent().unwrap_or(Path::new(".")).display()
+        message(cli_spec::template(
+            "credentials",
+            if vault.metadata()?.is_empty() {
+                "ready_empty"
+            } else {
+                "ready"
+            },
+            &[],
         ));
         return Ok(());
     }
@@ -391,8 +524,20 @@ pub async fn credentials(config_path: &Path, arguments: &[String]) -> Result<(),
             record.is_expired(time::OffsetDateTime::now_utc())?;
         }
         store_credential(config_path, &config, data_dir, &fields, record).await?;
-        message(format!(
-            "Host subscription stored: {name}. Authorize its service separately; keep the provider login outside agent mounts. The gateway renews its vault copy. The selected host file stays unchanged; a client using that old refresh token may need to sign in again."
+        message(cli_spec::template(
+            "credentials",
+            "stored",
+            &[
+                ("name", name),
+                (
+                    "kind",
+                    if client == Client::Claude {
+                        "Claude subscription"
+                    } else {
+                        "Codex subscription"
+                    },
+                ),
+            ],
         ));
         return Ok(());
     }
@@ -413,9 +558,7 @@ pub async fn credentials(config_path: &Path, arguments: &[String]) -> Result<(),
         }
         if command == "unlock" {
             unlock_proxy(config_path, &passphrase(&fields, false)?).await?;
-            message(
-                "Credential storage unlocked for this proxy process. Restart or credentials lock requires another explicit unlock.",
-            );
+            message(cli_spec::template("credentials", "unlocked", &[]));
         } else {
             super::admin(
                 config_path,
@@ -425,7 +568,7 @@ pub async fn credentials(config_path: &Path, arguments: &[String]) -> Result<(),
                 Duration::from_secs(5),
             )
             .await?;
-            message("Credential storage locked.".to_owned());
+            message(cli_spec::template("credentials", "proxy_locked", &[]));
         }
         return Ok(());
     }
@@ -469,6 +612,7 @@ pub async fn credentials(config_path: &Path, arguments: &[String]) -> Result<(),
             ),
             _ => return Err("scope must be persistent or run".into()),
         };
+        let run_scoped = run_id.is_some();
         use std::os::unix::fs::OpenOptionsExt;
         let path = Path::new(path)
             .canonicalize()
@@ -496,8 +640,19 @@ pub async fn credentials(config_path: &Path, arguments: &[String]) -> Result<(),
             return Err("Codex authorization expiry is invalid or already expired".into());
         }
         store_credential(config_path, &config, data_dir, &fields, record).await?;
-        message(format!(
-            "Codex login authorized for {agent}; remove credential {name} to revoke it. Existing credential and network rules still apply."
+        message(guidance::text(
+            if run_scoped {
+                "adopt_run"
+            } else {
+                "adopt_persistent"
+            },
+            &[
+                ("name", agent),
+                (
+                    "expiry",
+                    fields.get("--expires-at").copied().unwrap_or("none"),
+                ),
+            ],
         ));
         return Ok(());
     }
@@ -516,19 +671,43 @@ pub async fn credentials(config_path: &Path, arguments: &[String]) -> Result<(),
                 safeyolo_proxy::operator_output::json(&metadata)?;
             } else if absent {
                 println!(
-                    "Credential storage is not configured for this instance. The first credentials add or import selects storage; listing creates nothing."
+                    "{}",
+                    guidance::text("absent", &[("command", &guidance::command(config_path))])
                 );
             } else if let Some(rows) = metadata.as_array() {
                 if rows.is_empty() {
-                    println!("No stored credentials. Store or import one with credentials --help.");
+                    println!(
+                        "{}",
+                        guidance::text("empty", &[("command", &guidance::command(config_path))])
+                    );
                 } else {
+                    let mut rows = rows.clone();
+                    rows.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
+                    for row in &mut rows {
+                        row["kind"] = match row["subscription_client"].as_str() {
+                            Some("claude") => "Claude subscription",
+                            Some("codex") => "Codex subscription",
+                            _ => match row["type"].as_str() {
+                                Some("api_key") => "API key",
+                                Some("oauth2") => "OAuth 2.0",
+                                _ => "Bearer token",
+                            },
+                        }
+                        .into();
+                        row["source"] =
+                            if let Some(reference) = row["reference"]["reference"].as_str() {
+                                format!(
+                                    "1Password: {}",
+                                    reference.trim_start_matches("op://").replace('/', " / ")
+                                )
+                            } else {
+                                "Local vault".into()
+                            }
+                            .into();
+                    }
                     safeyolo_proxy::operator_output::rows(
-                        rows,
-                        &[
-                            ("NAME", "name"),
-                            ("TYPE", "type"),
-                            ("EXPIRES", "expires_at"),
-                        ],
+                        &rows,
+                        &[("NAME", "name"), ("KIND", "kind"), ("SOURCE", "source")],
                     );
                 }
             }
@@ -537,12 +716,14 @@ pub async fn credentials(config_path: &Path, arguments: &[String]) -> Result<(),
             let fields = options(rest)?;
             validate_options(&fields, &["--passphrase-file"])?;
             let Some((vault, _)) = open_storage(data_dir, &fields, false)? else {
-                return Err("credential not found".into());
+                message(guidance::text("not_found", &[("name", name)]));
+                return Ok(());
             };
             if !vault.remove(name)? {
-                return Err("credential not found".into());
+                message(guidance::text("not_found", &[("name", name)]));
+                return Ok(());
             }
-            message(format!("Credential removed: {name}"));
+            message(guidance::text("removed", &[("name", name)]));
         }
         [command, name, rest @ ..] if matches!(command.as_str(), "add" | "reference") => {
             let fields = options(rest)?;
@@ -573,6 +754,12 @@ pub async fn credentials(config_path: &Path, arguments: &[String]) -> Result<(),
             let kind = *fields.get("--type").unwrap_or(&"bearer");
             if !matches!(kind, "bearer" | "api_key" | "oauth2") {
                 return Err("type must be bearer, api_key, or oauth2".into());
+            }
+            if kind == "oauth2"
+                && (!fields.contains_key("--refresh-token-file")
+                    || !fields.contains_key("--token-url"))
+            {
+                return Err(cli_spec::UsageError(guidance::text("oauth_required", &[])).into());
             }
             if name.is_empty() {
                 return Err("credential name is required".into());
@@ -611,7 +798,24 @@ pub async fn credentials(config_path: &Path, arguments: &[String]) -> Result<(),
             record.expires_at = fields.get("--expires-at").map(|value| value.to_string());
             record.is_expired(time::OffsetDateTime::now_utc())?;
             store_credential(config_path, &config, data_dir, &fields, record).await?;
-            message(format!("Credential stored: {name} (type={kind})"));
+            message(guidance::text(
+                "stored",
+                &[
+                    ("name", name),
+                    (
+                        "kind",
+                        if command == "reference" {
+                            "1Password reference"
+                        } else if kind == "api_key" {
+                            "API key"
+                        } else if kind == "oauth2" {
+                            "OAuth 2.0"
+                        } else {
+                            "Bearer token"
+                        },
+                    ),
+                ],
+            ));
         }
         _ => return Err("invalid credentials command; see credentials --help".into()),
     }
@@ -640,8 +844,20 @@ pub async fn services(config: &Path, arguments: &[String]) -> Result<(), Error> 
                 proposed.as_deref(),
                 history.as_deref(),
                 safeyolo_proxy::host_execution::now(),
-            )?;
-            println!("{}", serde_json::to_string_pretty(&result)?);
+            )
+            .map_err(|error| -> Error {
+                if error.to_string() == "selected issuer grant is unavailable" {
+                    cli_spec::template("host", "missing", &[("grant", grant), ("source", target)])
+                        .into()
+                } else {
+                    error
+                }
+            })?;
+            if safeyolo_proxy::operator_output::json_requested() {
+                safeyolo_proxy::operator_output::json(&result)?;
+            } else {
+                show_host_assessment(&result, target, grant)?;
+            }
             return Ok(());
         }
         [command, path] if command == "generate" => {
@@ -692,7 +908,7 @@ pub async fn services(config: &Path, arguments: &[String]) -> Result<(), Error> 
                         .find(|service| service["definition"]["name"] == *name)
                 })
                 .ok_or("service is not loaded in the running catalogue")?;
-            show_services(service)?;
+            show_services(service, arguments)?;
             return Ok(());
         }
         [command, agent] if command == "authorized" => (
@@ -799,7 +1015,7 @@ pub async fn services(config: &Path, arguments: &[String]) -> Result<(), Error> 
         _ => return Err("invalid services command; see services --help".into()),
     };
     let response = super::admin(config, &path, method, body, Duration::from_secs(5)).await?;
-    show_services(&response)?;
+    show_services(&response, arguments)?;
     Ok(())
 }
 
@@ -824,47 +1040,206 @@ fn message(message: impl std::fmt::Display) {
     }
 }
 
-fn show_services(value: &Value) -> Result<(), Error> {
+fn show_services(value: &Value, arguments: &[String]) -> Result<(), Error> {
     use safeyolo_proxy::operator_output::{field, json, json_requested, rows, text};
     if json_requested() {
         return json(value);
     }
-    if let Some(services) = value["services"].as_array() {
+    let action = arguments.first().map(String::as_str).unwrap_or("");
+    if action == "authorize" {
+        let fields = options(&arguments[3..])?;
+        let credential = fields
+            .get("--credential")
+            .map(|name| format!(" with {name}"))
+            .unwrap_or_default();
+        let host = fields
+            .get("--host")
+            .map(|host| format!(" at {host}"))
+            .unwrap_or_default();
+        println!(
+            "{}",
+            cli_spec::template(
+                "services",
+                "authorized",
+                &[
+                    ("agent", &arguments[1]),
+                    ("service", &arguments[2]),
+                    (
+                        "capability",
+                        fields.get("--capability").ok_or("capability unavailable")?
+                    ),
+                    ("credential", &credential),
+                    ("host", &host)
+                ]
+            )
+        );
+        if fields.contains_key("--allow-host-network") {
+            println!("{}", cli_spec::template("services", "host_network", &[]));
+        }
+    } else if action == "revoke" {
+        println!(
+            "{}",
+            cli_spec::template(
+                "services",
+                "revoked",
+                &[("agent", &arguments[1]), ("service", &arguments[2])]
+            )
+        );
+    } else if let Some(services) = value["services"].as_array() {
         if services.is_empty() {
-            println!("No services loaded in the running catalogue.");
+            println!("{}", cli_spec::template("services", "empty", &[]));
         } else {
-            let entries: Vec<_> = services
-                .iter()
-                .map(|service| service.get("definition").unwrap_or(service).clone())
-                .collect();
-            rows(&entries, &[("SERVICE", "name"), ("HOST", "default_host")]);
-            println!("Inspect capabilities: safeyolo services show NAME");
+            let entries = services.iter().map(|service| {
+                let definition = service.get("definition").unwrap_or(service);
+                json!({"name":definition["name"], "capabilities":definition["capabilities"].as_object().map(|values| values.keys().cloned().collect::<Vec<_>>().join(", ")),
+                    "source":if service["source"].as_str().is_some_and(|source| source.contains("builtin-services")) {"Bundled definition"} else {"Operator definition"}})
+            }).collect::<Vec<_>>();
+            rows(
+                &entries,
+                &[
+                    ("SERVICE", "name"),
+                    ("CAPABILITIES", "capabilities"),
+                    ("SOURCE", "source"),
+                ],
+            );
         }
     } else if let Some(services) = value["services"].as_object() {
+        let agent = value["agent"]
+            .as_str()
+            .or_else(|| arguments.get(1).map(String::as_str))
+            .unwrap_or("selected agent");
         if services.is_empty() {
-            println!("No service access configured for this agent.");
-        }
-        for (name, grant) in services {
             println!(
-                "{}: capability {}, credential {}, host {}",
-                name,
-                text(&grant["capability"]),
-                text(&grant["credential"]),
-                text(&grant["host"])
+                "{}",
+                cli_spec::template("services", "no_access", &[("agent", agent)])
+            );
+        } else {
+            let entries = services.iter().map(|(name, grant)| json!({"service":name,"capability":grant["capability"],
+                "credential":grant["credential"].as_str().unwrap_or("none"), "account":grant["account"].as_str().unwrap_or("default"),
+                "destination":grant["host"]})).collect::<Vec<_>>();
+            let credential_free = entries.iter().all(|entry| entry["credential"] == "none");
+            rows(
+                &entries,
+                if credential_free {
+                    &[
+                        ("SERVICE", "service"),
+                        ("CAPABILITY", "capability"),
+                        ("DESTINATION", "destination"),
+                    ][..]
+                } else {
+                    &[
+                        ("SERVICE", "service"),
+                        ("CAPABILITY", "capability"),
+                        ("CREDENTIAL", "credential"),
+                        ("ACCOUNT", "account"),
+                    ][..]
+                },
             );
         }
     } else if let Some(definition) = value.get("definition") {
-        field("Service", &definition["name"]);
-        field("Host", &definition["default_host"]);
-        field("Description", &definition["description"]);
+        let name = text(&definition["name"]);
+        if let Some(description) = definition["description"]
+            .as_str()
+            .filter(|description| !description.is_empty())
+        {
+            println!(
+                "{}",
+                cli_spec::template(
+                    "services",
+                    "description",
+                    &[
+                        ("service", &name),
+                        ("description", &text(&json!(description)))
+                    ]
+                )
+            );
+        } else {
+            println!("{name}");
+        }
+        if let Some(provider) = value["provider"].as_str() {
+            if let Some(source) = value["source"].as_str() {
+                println!(
+                    "{}",
+                    cli_spec::template(
+                        "services",
+                        "source",
+                        &[(
+                            "source",
+                            &safeyolo_proxy::operator_output::path(Path::new(source))
+                        )]
+                    )
+                );
+            }
+            println!(
+                "{}",
+                cli_spec::template(
+                    "services",
+                    "provider",
+                    &[
+                        ("destination", &text(&definition["default_host"])),
+                        ("provider", &text(&json!(provider)))
+                    ]
+                )
+            );
+        } else {
+            field("Host", &definition["default_host"]);
+        }
         if let Some(capabilities) = definition["capabilities"].as_object() {
             for (name, capability) in capabilities {
-                print!("  {}", text(&json!(name)));
-                if !capability["description"].is_null() {
-                    print!(": {}", text(&capability["description"]));
+                if value["provider"].is_string() {
+                    for route in capability["routes"].as_array().into_iter().flatten() {
+                        let methods = route["methods"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .map(text)
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        println!(
+                            "{}",
+                            cli_spec::template(
+                                "services",
+                                "provider_capability",
+                                &[
+                                    ("capability", &text(&json!(name))),
+                                    ("methods", &methods),
+                                    ("path", &text(&route["path"]))
+                                ]
+                            )
+                        );
+                    }
+                } else if let Some(description) = capability["description"].as_str() {
+                    println!(
+                        "{}",
+                        cli_spec::template(
+                            "services",
+                            "capability",
+                            &[
+                                ("capability", &text(&json!(name))),
+                                ("description", &text(&json!(description)))
+                            ]
+                        )
+                    );
+                } else {
+                    println!("  {}", text(&json!(name)));
                 }
-                println!();
             }
+        }
+        for route in definition["risky_routes"].as_array().into_iter().flatten() {
+            let label = route["name"]
+                .as_str()
+                .or(route["description"].as_str())
+                .or(route["path"].as_str())
+                .or(route["group"].as_str())
+                .unwrap_or("selected route group");
+            println!(
+                "{}",
+                cli_spec::template(
+                    "services",
+                    "risky_route",
+                    &[("route", &text(&json!(label)))]
+                )
+            );
         }
     } else {
         for (label, key) in [
@@ -878,6 +1253,179 @@ fn show_services(value: &Value) -> Result<(), Error> {
             field(label, &value[key]);
         }
     }
-    println!("Use --json for complete access, bindings and catalogue details.");
+    Ok(())
+}
+
+fn show_host_assessment(value: &Value, source: &str, grant: &str) -> Result<(), Error> {
+    use safeyolo_proxy::operator_output::{path, text};
+    println!(
+        "{}",
+        cli_spec::template(
+            "host",
+            "assessment",
+            &[
+                ("target", &text(&value["target_id"])),
+                ("grant", grant),
+                ("source", &path(Path::new(source)))
+            ]
+        )
+    );
+    let effective = &value["effective_authority"];
+    if let Some(operations) = effective["native_authority"]["execution_ceilings"].as_object() {
+        for (name, execution) in operations {
+            if operations.len() > 1 {
+                println!("  Operation: {}", text(&json!(name)));
+            }
+            let paths = |key| {
+                execution["filesystem"][key]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(text)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
+            let read = paths("read");
+            let write = paths("write");
+            let files = format!(
+                "{}{}",
+                if read.is_empty() {
+                    "no reads".into()
+                } else {
+                    format!("read {read}")
+                },
+                if write.is_empty() {
+                    "; no writes".into()
+                } else {
+                    format!("; read/write {write}")
+                }
+            );
+            println!(
+                "{}",
+                cli_spec::template("host", "files", &[("files", &files)])
+            );
+            if execution["network"].as_object().is_some_and(|network| {
+                network
+                    .values()
+                    .all(|value| value.is_null() || value.as_array().is_some_and(Vec::is_empty))
+            }) {
+                println!("{}", cli_spec::template("host", "network_none", &[]));
+            } else {
+                println!("  Network ceiling:");
+                safeyolo_proxy::operator_output::evidence(&execution["network"], 4);
+            }
+            for key in ["broader", "delegated_services"] {
+                if execution[key]
+                    .as_array()
+                    .is_some_and(|items| !items.is_empty())
+                {
+                    println!("  {}:", key.replace('_', " "));
+                    safeyolo_proxy::operator_output::evidence(&execution[key], 4);
+                }
+            }
+        }
+    }
+    let effects = |key: &str| {
+        effective["model"]["direct"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .flat_map(|direct| direct[key].as_array().into_iter().flatten())
+            .map(text)
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let persistent = effects("persistent_effects");
+    let unresolved = effects("unresolved_effects");
+    let history = effective["known_persistent_effects"].as_array();
+    println!(
+        "{}",
+        cli_spec::template(
+            "host",
+            if history.is_none_or(Vec::is_empty) {
+                "no_history"
+            } else {
+                "persistent"
+            },
+            &[(
+                "effects",
+                if persistent.is_empty() {
+                    "none declared"
+                } else {
+                    &persistent
+                }
+            )]
+        )
+    );
+    println!(
+        "{}",
+        cli_spec::template(
+            "host",
+            "unresolved",
+            &[(
+                "effects",
+                if unresolved.is_empty() {
+                    "none reported for the selected operation"
+                } else {
+                    &unresolved
+                }
+            )]
+        )
+    );
+    for effect in history.into_iter().flatten() {
+        println!(
+            "{}",
+            cli_spec::template(
+                "host",
+                "recorded_effect",
+                &[
+                    (
+                        "effects",
+                        &format!(
+                            "{}; scopes {}",
+                            effect["effects"]
+                                .as_array()
+                                .into_iter()
+                                .flatten()
+                                .map(text)
+                                .collect::<Vec<_>>()
+                                .join(", "),
+                            serde_json::to_string(&effect["scopes"])?
+                        )
+                    ),
+                    ("at", &text(&effect["observed_at"]))
+                ]
+            )
+        );
+    }
+    if let Some(operations) =
+        value["full_proposed_authority"]["native_authority"]["execution_ceilings"].as_object()
+    {
+        for execution in operations.values() {
+            let writes = execution["filesystem"]["write"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(text)
+                .collect::<Vec<_>>();
+            for write in &writes {
+                println!(
+                    "{}",
+                    cli_spec::template(
+                        "host",
+                        "proposed_files",
+                        &[("files", &format!("read/write {write}"))]
+                    )
+                );
+            }
+            if !writes.is_empty() {
+                println!("{}", cli_spec::template("host", "persistence", &[]));
+                println!("{}", cli_spec::template("host", "file_quota", &[]));
+            }
+        }
+    }
+    println!("{}", cli_spec::template("host", "assessment_limit", &[]));
     Ok(())
 }

@@ -1528,6 +1528,11 @@ fn show_credential_detection(action: &Value) {
 }
 
 pub(crate) fn show_approval(view: &Value) -> Result<(), Error> {
+    print!("{}", watch::primary(view));
+    Ok(())
+}
+
+fn show_approval_details(view: &Value) -> Result<(), Error> {
     println!(
         "Instance configuration: {}",
         safe(&host_platform::config_path().display().to_string())
@@ -1772,6 +1777,15 @@ async fn resolve_with_option(
     Ok(resolved)
 }
 
+#[derive(Debug)]
+struct DecisionUnconfirmed(String);
+impl std::fmt::Display for DecisionUnconfirmed {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+impl std::error::Error for DecisionUnconfirmed {}
+
 async fn resolve_preview(
     root: &Path,
     inspected: &Value,
@@ -1841,7 +1855,7 @@ async fn resolve_preview(
             // One canonical read, never a replay of an uncertain mutation.
             match approval(root, id, agent).await {
                 Ok(value) if matches!(value["status"].as_str(), Some("approved" | "rejected")) => Ok(value),
-                _ => Err(format!("decision not confirmed: {error}; read approvals show before deciding again. Direct policy controls remain available").into()),
+                _ => Err(DecisionUnconfirmed(format!("decision not confirmed: {error}; read approvals show before deciding again. Direct policy controls remain available")).into()),
             }
         }
     }
@@ -1896,193 +1910,12 @@ pub(crate) async fn pending(root: &Path, agent: Option<&str>) -> Result<Value, E
     Ok(value)
 }
 
-fn approval_decision_commands(view: &Value) -> String {
-    let mut commands: Vec<_> = view["options"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|option| option["status"] == "available")
-        .filter_map(|option| option["id"].as_str())
-        .map(|id| format!("approve {}", safe(id)))
-        .collect();
-    commands.push("reject".into());
-    commands.join(" / ")
-}
-
-#[cfg(test)]
-#[test]
-fn decision_commands_show_current_offered_options_including_single_actions() {
-    for (options, commands) in [
-        (
-            json!([{"id":"once","status":"available"}]),
-            "approve once / reject",
-        ),
-        (
-            json!([{"id":"persistent","status":"available"},{"id":"run","status":"available"}]),
-            "approve persistent / approve run / reject",
-        ),
-        (
-            json!([{"id":"persistent","status":"available"},{"id":"run","status":"superseded"},{"id":"session","status":"expired"}]),
-            "approve persistent / reject",
-        ),
-        (json!([]), "reject"),
-    ] {
-        assert_eq!(
-            approval_decision_commands(&json!({"options":options})),
-            commands
-        );
-    }
-    let escaped = approval_decision_commands(
-        &json!({"options":[{"id":"credential-\u{1b}[31m","status":"available"}]}),
-    );
-    assert!(!escaped.contains('\u{1b}'), "{escaped:?}");
-}
-
-/// Select canonical requests without copying a request ID or fingerprint.
-/// The guest terminal has returned before this host-owned interaction begins.
-pub(crate) async fn review_pending(root: &Path, agent: &str) -> Result<(), Error> {
+/// Review this agent's requests through the same terminal and resolver as watch.
+pub(crate) async fn review_pending(_root: &Path, agent: &str) -> Result<(), Error> {
     if !std::io::stdin().is_terminal() {
         return Err("approval review requires a host terminal; direct approvals show/approve/reject remain available".into());
     }
-    loop {
-        let listed = pending(root, Some(agent)).await?;
-        let entries = listed["approvals"]
-            .as_array()
-            .ok_or("pending approvals unavailable")?;
-        if entries.is_empty() {
-            println!("No pending requests for {}.", safe(agent));
-            return Ok(());
-        }
-        println!("SafeYolo host — pending requests for {}", safe(agent));
-        for (index, entry) in entries.iter().enumerate() {
-            println!("{}: {}", index + 1, safe(text(&entry["summary"])));
-            show_request_history(entry)?;
-        }
-        let Some(answer) = crate::host_launch::input(
-            "Type a displayed request number (for example, 1; Enter returns): ",
-        )?
-        else {
-            return Ok(());
-        };
-        if answer.is_empty() {
-            return Ok(());
-        }
-        let Some(entry) = answer
-            .parse::<usize>()
-            .ok()
-            .and_then(|number| number.checked_sub(1))
-            .and_then(|index| entries.get(index))
-        else {
-            println!("Choose a displayed request number.");
-            continue;
-        };
-        let id = entry
-            .get("approval_id")
-            .unwrap_or(&entry["request_id"])
-            .as_str()
-            .ok_or("request ID unavailable")?;
-        let view = match approval(root, id, Some(agent)).await {
-            Ok(view) => view,
-            Err(error) => {
-                let refreshed = pending(root, Some(agent)).await?;
-                if !refreshed["approvals"]
-                    .as_array()
-                    .ok_or("pending approvals unavailable")?
-                    .iter()
-                    .any(|entry| entry["request_id"] == id)
-                {
-                    println!(
-                        "Request is no longer pending. Inspect the refreshed requests before deciding."
-                    );
-                    continue;
-                }
-                return Err(error);
-            }
-        };
-        if !entry["action"].is_null() && entry["action"] != view["action"] {
-            println!("Request scope changed. Inspect the refreshed requests before deciding.");
-            continue;
-        }
-        show_approval(&view)?;
-        if view["status"] != "pending" {
-            continue;
-        }
-        let mut selected_option: Option<String> = None;
-        loop {
-            let prompt = format!(
-                "{} / explain [OPTION] (e) / ask agent (a) / context (c) / Enter to leave unchanged: ",
-                approval_decision_commands(&view)
-            );
-            let Some(answer) = crate::host_launch::input(&prompt)? else {
-                return Ok(());
-            };
-            let parts: Vec<_> = answer.split_whitespace().collect();
-            let (decision, option) = match parts.as_slice() {
-                [] => {
-                    println!("Request unchanged.");
-                    break;
-                }
-                ["reject"] => ("reject", None),
-                [decision @ ("ask" | "a" | "context" | "c")] => (*decision, None),
-                [decision @ ("approve" | "explain" | "e")] => (*decision, selected_option.clone()),
-                [decision @ ("approve" | "explain" | "e"), option] => {
-                    (*decision, Some((*option).into()))
-                }
-                _ => {
-                    println!(
-                        "Choose approve, reject, explain, ask or context, with an offered option when needed."
-                    );
-                    continue;
-                }
-            };
-            if matches!(decision, "ask" | "a" | "context" | "c") {
-                match approval_context(root, id, Some(agent), matches!(decision, "ask" | "a")).await
-                {
-                    Ok(context) => show_context(&context)?,
-                    Err(error) => eprintln!(
-                        "Agent context unavailable: {}. Approve/reject remains available.",
-                        safe(&error.to_string())
-                    ),
-                }
-                continue;
-            }
-            if matches!(decision, "explain" | "e") {
-                match explain(root, id, Some(agent), option.as_deref()).await {
-                    Ok(explanation) => {
-                        show_explanation(&explanation)?;
-                        selected_option = explanation["selected_option"]["id"]
-                            .as_str()
-                            .map(str::to_owned);
-                        if explanation["status"] != "pending" {
-                            break;
-                        }
-                    }
-                    Err(error) => {
-                        eprintln!("Explanation unavailable: {}", safe(&error.to_string()))
-                    }
-                }
-                continue;
-            }
-            let option = if decision == "approve"
-                && option.is_none()
-                && view["action"]["kind"] == "service_authorize"
-                && view["options"]
-                    .as_array()
-                    .is_some_and(|options| options.len() > 1)
-            {
-                crate::host_launch::input("Option ID (Enter leaves pending): ")?
-            } else {
-                option
-            };
-            if option.as_deref() == Some("") {
-                continue;
-            }
-            show_approval_outcome(
-                &resolve_preview(root, &view, decision, Some(agent), option.as_deref()).await?,
-            )?;
-            break;
-        }
-    }
+    watch::run_scoped(&host_platform::config_path(), Some(agent.to_owned()), true).await
 }
 
 async fn flows(root: &Path, options: &Options) -> Result<Value, Error> {
@@ -2826,11 +2659,6 @@ async fn inspect(root: &Path, options: &Options) -> Result<(), Error> {
     if agents.is_empty() {
         return Err("no configured agents in this workflow".into());
     }
-    let instance = std::fs::read_to_string(
-        native_config::read(&host_platform::config_path())?
-            .data_dir()
-            .join("instance_id"),
-    )?;
     let mut selected = options.agent.clone();
     if selected
         .as_ref()
@@ -2838,30 +2666,59 @@ async fn inspect(root: &Path, options: &Options) -> Result<(), Error> {
     {
         return Err("selected agent is not in this workflow".into());
     }
-    let workflow = options.factory.as_deref().unwrap_or("instance agents");
     loop {
-        println!(
-            "\nInstance: {} | Workflow: {} | Agent: {}",
-            safe(instance.trim()),
-            safe(workflow),
-            selected
-                .as_deref()
-                .map(safe)
-                .unwrap_or_else(|| "select once".into())
-        );
-        if selected.is_none() {
-            for agent in &agents {
-                println!(
-                    "{} ({})",
-                    safe(text(&agent["name"])),
-                    safe(text(&agent["agent_id"]))
+        let mut retry = false;
+        let mut observed = Value::Null;
+        if let Some(name) = selected.as_deref() {
+            let agent = crate::host_agents::list()?
+                .into_iter()
+                .find(|agent| agent.name == name)
+                .ok_or("Selected agent is no longer configured.")?;
+            observed = crate::host_lifecycle::runtime(&agent).await?;
+            retry = observed["runtime_state"] == "running"
+                && matches!(
+                    observed["agent_state"].as_str(),
+                    Some("stopped" | "failed" | "exited")
                 );
+            let pending = pending(root, Some(name))
+                .await
+                .ok()
+                .and_then(|value| {
+                    value["approvals"]
+                        .as_array()
+                        .map(|items| items.len().to_string())
+                })
+                .unwrap_or_else(|| "unavailable".into());
+            println!(
+                "{}",
+                crate::cli_spec::template(
+                    "inspect",
+                    "menu",
+                    &[
+                        ("name", name),
+                        (
+                            "sandbox",
+                            &crate::operator_output::text(&observed["runtime_state"])
+                        ),
+                        (
+                            "agent_state",
+                            &crate::operator_output::text(&observed["agent_state"])
+                        ),
+                        ("pending", &pending)
+                    ]
+                )
+            );
+            if retry {
+                println!("{}", crate::cli_spec::template("inspect", "retry", &[]));
             }
+            print!("{}", crate::cli_spec::template("inspect", "prompt", &[]));
+        } else {
+            println!("{}", crate::cli_spec::template("inspect", "choose", &[]));
+            for (index, agent) in agents.iter().enumerate() {
+                println!("  {}  {}", index + 1, safe(text(&agent["name"])));
+            }
+            print!("{}", crate::cli_spec::template("inspect", "selection", &[]));
         }
-        println!(
-            "select NAME | state | diagnose (policy/audit; no traffic probes) | diagnostics (agent runtime/control probes) | doctor (host/pipeline probes) | traffic [FILTER] | show ID | body ID SIDE | websocket ID | message ID NUMBER [--offset BYTES] | export ID FORMAT FILE | pending | approval ID | explain ID [--option ID] | ask ID | context ID | review | share ID HELPER | approve ID | reject ID | verify GRANT TARGET [HOME] | notices [HOME] | receipts | receipt ID | recover ID | logs | attach | back | quit"
-        );
-        print!("inspect> ");
         std::io::stdout().flush()?;
         let mut input = String::new();
         if crate::terminal_input::read_line(&mut input)? == 0 {
@@ -2875,17 +2732,32 @@ async fn inspect(root: &Path, options: &Options) -> Result<(), Error> {
             break;
         }
         if command == "back" {
-            println!("Returned to workflow {workflow}; selected agent retained.");
+            selected = None;
             continue;
         }
-        if command == "select" {
-            if agents.iter().any(|agent| agent["name"] == rest) {
-                selected = Some(rest.into());
+        if command == "select" || selected.is_none() {
+            let choice = if command == "select" { rest } else { command };
+            if let Some(agent) = choice
+                .parse::<usize>()
+                .ok()
+                .and_then(|index| index.checked_sub(1))
+                .and_then(|index| agents.get(index))
+                .or_else(|| agents.iter().find(|agent| agent["name"] == choice))
+            {
+                selected = agent["name"].as_str().map(str::to_owned);
             } else {
                 eprintln!("Agent is unavailable in this workflow.");
             }
             continue;
         }
+        let command = match command {
+            "a" => "review",
+            "d" => "diagnostics",
+            "l" => "logs",
+            "t" => "traffic",
+            "r" if retry => "retry",
+            other => other,
+        };
         let Some(name) = selected.as_deref() else {
             eprintln!("Select an agent once.");
             continue;
@@ -2897,6 +2769,13 @@ async fn inspect(root: &Path, options: &Options) -> Result<(), Error> {
                 ..Options::default()
             };
             match command {
+                "retry" => {
+                    let agent = crate::host_agents::list()?.into_iter().find(|agent| agent.name == name).ok_or("Selected agent is no longer configured.")?;
+                    let current = crate::host_lifecycle::runtime(&agent).await?;
+                    if current["run_id"] != observed["run_id"] || current["launch_id"] != observed["launch_id"] || current["agent_state"] != observed["agent_state"] { return Err("Agent state changed. No retry started; review its current state.".into()); }
+                    let result = Box::pin(crate::host_commands::run(host_platform::config_path(), &["agent".into(), "start".into(), name.into(), "--background".into()])).await?;
+                    if result == 0 { Ok(()) } else { Err("The coding harness did not report a successful start; inspect its current state before retrying.".into()) }
+                }
                 "state" => crate::host_commands::print(&state(root, name).await?),
                 "diagnostics" => {
                     let current = crate::host_agents::list()?;
@@ -2974,14 +2853,6 @@ async fn inspect(root: &Path, options: &Options) -> Result<(), Error> {
             eprintln!("Unavailable: {}", safe(&error.to_string()));
         }
     }
-    println!(
-        "Returned to workflow {}; Agent: {}",
-        safe(workflow),
-        selected
-            .as_deref()
-            .map(safe)
-            .unwrap_or_else(|| "none".into())
-    );
     Ok(())
 }
 
@@ -3035,14 +2906,18 @@ async fn run_inner(root: &Path, args: &[String]) -> Result<(), Error> {
             options.deep || stream.is_some(),
             options.offset
         );
-        if let Some(stream) = stream {
+        if let Some(stream) = &stream {
             path.push_str(&format!("&stream={}", encoded(&stream)));
         }
         let value = admin(root, &path, Method::GET, Value::Null).await?;
         if options.json {
             return print_json(&value);
         }
-        resources::show(&value);
+        if options.deep || stream.is_some() {
+            resources::show(&value);
+        } else {
+            resources::summary(&value);
+        }
         return Ok(());
     }
     if args[0] == "support" && support::handles(&options) {

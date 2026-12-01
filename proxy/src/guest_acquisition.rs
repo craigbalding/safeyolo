@@ -284,6 +284,16 @@ struct GuestSelection {
     previous: Option<Box<GuestSelection>>,
 }
 
+fn upgrade_progress() -> bool {
+    let words = std::env::args_os()
+        .skip(1)
+        .take_while(|word| word != "--")
+        .collect::<Vec<_>>();
+    words
+        .windows(2)
+        .any(|pair| pair[0] == "guest" && pair[1] == "upgrade")
+}
+
 async fn blob(
     client: &Client,
     reference: &Reference,
@@ -324,6 +334,12 @@ async fn blob(
         return Ok(input);
     }
     let temporary = tempfile::NamedTempFile::new_in(&directory)?;
+    let progress = upgrade_progress();
+    let interactive_progress = progress && std::io::IsTerminal::is_terminal(&std::io::stderr());
+    let mut last_progress = std::time::Instant::now();
+    if progress && !interactive_progress {
+        eprintln!("{}", crate::cli_spec::template("guest", "downloading", &[]));
+    }
     // Batch network chunks instead of scheduling a blocking file write for each one.
     let mut output = tokio::io::BufWriter::with_capacity(
         1024 * 1024,
@@ -367,6 +383,21 @@ async fn blob(
         size = size
             .checked_add(bytes.len() as u64)
             .ok_or("guest content size overflow")?;
+        if interactive_progress
+            && (last_progress.elapsed() >= Duration::from_millis(200) || size == descriptor.size)
+        {
+            let bytes = format!(
+                "{} MiB / {} MiB",
+                size / (1024 * 1024),
+                descriptor.size / (1024 * 1024)
+            );
+            eprint!(
+                "\r{}",
+                crate::cli_spec::template("guest", "progress", &[("bytes", &bytes)])
+            );
+            std::io::Write::flush(&mut std::io::stderr())?;
+            last_progress = std::time::Instant::now();
+        }
         if size > descriptor.size {
             return Err("guest descriptor size mismatch".into());
         }
@@ -396,6 +427,12 @@ async fn blob(
         }
     }
     descriptor.check_size(size)?;
+    if interactive_progress {
+        eprintln!();
+    }
+    if progress {
+        eprintln!("{}", crate::cli_spec::template("guest", "verifying", &[]));
+    }
     if let Some(timing) = timing.as_deref_mut() {
         timing.compressed_flush.start();
     }
@@ -553,6 +590,9 @@ async fn acquire(
     if assets.try_exists()? {
         archive::validate_assets(&assets, package.platform, mapping)?;
     } else {
+        if upgrade_progress() {
+            eprintln!("{}", crate::cli_spec::template("guest", "preparing", &[]));
+        }
         let input = input.ok_or("retained guest inputs disappeared during acquisition")?;
         let destination = assets.clone();
         let platform = package.platform;

@@ -169,6 +169,8 @@ def _native_cli_surface() -> dict[str, set[str]]:
                 for path in paths:
                     surface[path].update(flags)
     specification = json.loads((REPO_ROOT / "proxy/operator-cli.json").read_text())
+    global_options = specification["outputs"]["help"]["--help"].split("\nOptions\n", 1)[1].split("\n\n", 1)[0]
+    surface[""].update(re.findall(r"--?[a-z][a-z0-9-]*", global_options))
     for command in specification["commands"]:
         flags = {form for forms, _operand, _purpose in command["options"] for form in forms}
         flags.add("--json")

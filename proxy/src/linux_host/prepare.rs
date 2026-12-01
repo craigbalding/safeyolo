@@ -1193,10 +1193,29 @@ fn prepare(root: &Path, args: &[String], applied: &mut Vec<String>) -> Result<Se
         changes.push("allow the selected sandbox-root GID to read and write /dev/kvm; repair a selected root UID denial if required, while preserving other ACL permissions".into());
     }
     if !changes.is_empty() {
+        let uid = planned_mapping
+            .map(|mapping| mapping.uid_base.to_string())
+            .unwrap_or_else(|| "not allocated yet".into());
+        let runtime_parent = destination.parent().unwrap_or(root);
         eprintln!(
-            "SafeYolo needs these host changes:\n  {}",
-            changes.join("\n  ")
+            "{}",
+            crate::cli_spec::template(
+                "installer",
+                "access",
+                &[
+                    ("uid", &uid),
+                    (
+                        "home",
+                        &crate::operator_output::path(Path::new(
+                            &std::env::var_os("HOME").unwrap_or_default()
+                        ))
+                    ),
+                    ("runtime", &crate::operator_output::path(runtime_parent))
+                ]
+            )
         );
+        // Missing packages, delegation and AppArmor remain separate actual
+        // changes, disclosed before the same decision with their privilege.
         for (command, purpose) in &package_commands {
             crate::host_sudo::preview(command, purpose)?;
         }
@@ -1209,65 +1228,75 @@ fn prepare(root: &Path, args: &[String], applied: &mut Vec<String>) -> Result<Se
         if entry_setup_needed {
             crate::host_sudo::preview(&namespace_profile, &namespace_profile_purpose)?;
         }
-        if let Some(mapping) = planned_mapping.filter(|_| command_path("getfacl").is_some()) {
-            for change in runtime_access_changes(&destination, mapping)? {
-                crate::host_sudo::preview(
-                    &access_command(&change),
-                    &access_purpose(&change.0, &format!("UID {}", mapping.uid_base)),
-                )?;
-            }
-            if kvm && let Some(change) = kvm_access_change(Path::new("/dev/kvm"), mapping)? {
-                crate::host_sudo::preview(
-                    &access_command(&change),
-                    &access_purpose(
-                        &change.0,
-                        &format!(
-                            "mapped root GID {} (UID {})",
-                            mapping.gid_base, mapping.uid_base
-                        ),
-                    ),
-                )?;
-            }
-        } else if access_needed || kvm {
+        if kvm {
             eprintln!(
-                "Final ACL commands and mapped IDs will be shown after the required host tools or ID ranges are available, before those commands run."
+                "Mapped guest root also needs the selected /dev/kvm access; exact ACLs are available in details."
             );
         }
-        if !pending_runtime_paths.is_empty() {
-            let identity = planned_mapping
-                .map(|mapping| format!("mapped guest-root UID {}", mapping.uid_base))
-                .unwrap_or_else(|| "the selected mapped guest-root UID".into());
-            eprintln!(
-                "After creating the following runtime paths, installation checks access for {identity} and adds only missing access:"
-            );
-            for (path, file) in &pending_runtime_paths {
-                eprintln!(
-                    "  {}: {}",
-                    if *file {
-                        "read and execute runtime file"
-                    } else {
-                        "traverse directory (not list or read files)"
-                    },
-                    path.display()
-                );
-            }
-            eprintln!(
-                "A directory ACL covers the whole named directory. These ACLs persist until removed; other principals keep their effective permissions. Exact ACL commands are shown when the paths exist, before they run."
-            );
-        }
-        eprintln!(
-            "The host proxy and launcher run as {owner}. Guest extraction, ownership mapping and failed-stage cleanup use delegated user namespaces without host sudo. Only the host commands shown above need the displayed privileges."
-        );
         if !yes {
-            eprint!("Allow these host changes? [y/N] ");
-            io::stderr().flush()?;
-            let mut answer = String::new();
-            crate::terminal_input::read_line(&mut answer)?;
-            if !matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes") {
-                return Err("host preparation was declined; no host changes were applied. Run the installer again when ready".into());
+            eprintln!("{}", crate::cli_spec::template("installer", "choices", &[]));
+            loop {
+                let choice = crate::cli_spec::choose("installer", "consent", &[], None)?;
+                match choice.as_deref() {
+                    Some("y") => break,
+                    Some("d") => {
+                        eprintln!("UID {uid}");
+                        if let Some(mapping) =
+                            planned_mapping.filter(|_| command_path("getfacl").is_some())
+                        {
+                            for change in runtime_access_changes(&destination, mapping)? {
+                                eprintln!(
+                                    "  {}: {}",
+                                    if change.0.is_file() {
+                                        "Read/execute"
+                                    } else {
+                                        "Traverse"
+                                    },
+                                    change.0.display()
+                                );
+                                eprintln!(
+                                    "Command: {}",
+                                    crate::host_sudo::display(&access_command(&change))
+                                );
+                            }
+                            if kvm
+                                && let Some(change) =
+                                    kvm_access_change(Path::new("/dev/kvm"), mapping)?
+                            {
+                                crate::host_sudo::preview(
+                                    &access_command(&change),
+                                    &access_purpose(
+                                        &change.0,
+                                        &format!("UID {}", mapping.uid_base),
+                                    ),
+                                )?;
+                            }
+                        }
+                        for (path, file) in &pending_runtime_paths {
+                            eprintln!(
+                                "  Pending {}: {}",
+                                if *file { "read/execute" } else { "traversal" },
+                                path.display()
+                            );
+                        }
+                        if planned_mapping.is_none() || command_path("getfacl").is_none() {
+                            eprintln!(
+                                "Final mapped IDs and exact ACL commands will be shown after the required tools and ranges are available, before those commands run."
+                            );
+                        }
+                    }
+                    _ => {
+                        eprintln!(
+                            "{}",
+                            crate::cli_spec::template("installer", "cancelled", &[])
+                        );
+                        return Err(crate::terminal_input::Cancelled.into());
+                    }
+                }
             }
         }
     }
+
     for (mut command, purpose) in package_commands {
         execute(&mut command, purpose, applied)?;
     }
@@ -1441,7 +1470,17 @@ pub(super) fn run(root: &Path, args: &[String]) -> Result<(), Error> {
                 show_prepared(&settings, &applied)?;
                 Ok(())
             })();
-            result.map_err(|error|format!("{error}\nHost changes and attempted operations: {}. Completed changes remain; retry reuses valid prerequisites",if applied.is_empty(){"none".into()}else{applied.join("; ")}).into())
+            match result {
+                Err(error) if error.downcast_ref::<crate::terminal_input::Cancelled>().is_some() => {
+                    if crate::operator_output::json_requested() { crate::operator_output::json(&json!({"state":"cancelled"}))?; }
+                    Ok(())
+                }
+                Err(error) if error.downcast_ref::<io::Error>().is_some_and(|error| error.kind() == io::ErrorKind::Interrupted) => {
+                    eprintln!("{}", crate::cli_spec::template("installer", "cancelled", &[]));
+                    Err(error)
+                }
+                result => result.map_err(|error|format!("{error}\nHost changes and attempted operations: {}. Completed changes remain; retry reuses valid prerequisites",if applied.is_empty(){"none".into()}else{applied.join("; ")}).into()),
+            }
         }
         _ => Err(format!("use host prepare\n{}", linux_host::HELP).into()),
     }

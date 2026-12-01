@@ -63,6 +63,11 @@ pub(super) fn change(
         params![room_id,kind,principal], |row| Ok((row.get(0)?,row.get(1)?)),
     ).optional()?;
     let changed_at = now();
+    let changed = if revoke {
+        active.is_some()
+    } else {
+        active.as_ref().map(|(saved, _)| saved.as_str()) != Some(permissions.join(",").as_str())
+    };
     let mut generation = active.as_ref().map(|(_, generation)| *generation);
     if revoke {
         transaction.execute(
@@ -84,7 +89,8 @@ pub(super) fn change(
         generation = Some(next);
     }
     let mut result = json!({"room_id":room_id,"agent_id":principal,"permissions":permissions,
-        "operation_id":operation_id,"membership_granted_at":generation,"changed_at":changed_at});
+        "operation_id":operation_id,"membership_granted_at":generation,"changed_at":changed_at,
+        "changed":changed,"revoked":revoke});
     if let Some(name) = display_name {
         result["display_name"] = json!(name);
     }

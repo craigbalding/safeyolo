@@ -82,5 +82,27 @@ pub(super) fn assess(package: &Package, permissions: &[Permission]) -> Result<Va
         "default_host":"","capabilities":{},"effect_model":model
     }))?;
     let model: &effects::EffectModel = service.effect_model.as_ref().unwrap();
-    Ok(json!({"model_revision":model_revision,"model":model.assess(&service,permissions)?}))
+    let execution_ceilings = permissions
+        .iter()
+        .filter_map(|permission| {
+            package
+                .operations
+                .get(&permission.operation)
+                .map(|operation| {
+                    (
+                        permission.operation.clone(),
+                        json!({
+                            "filesystem":operation.execution.filesystem,
+                            "network":operation.execution.network,
+                            "broader":operation.execution.broader,
+                            "resources":operation.execution.resources,
+                            "delegated_services":operation.execution.delegated_services
+                        }),
+                    )
+                })
+        })
+        .collect::<BTreeMap<_, _>>();
+    Ok(
+        json!({"model_revision":model_revision,"model":model.assess(&service,permissions)?,"execution_ceilings":execution_ceilings}),
+    )
 }

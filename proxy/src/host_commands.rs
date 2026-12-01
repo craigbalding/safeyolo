@@ -20,9 +20,6 @@ pub fn handles(args: &[String]) -> bool {
     })
 }
 
-pub const AGENT_LAUNCH_HELP: &str = crate::host_launch::HELP;
-pub const AGENT_AUTH_HELP: &str = crate::host_client_auth::HELP;
-
 pub async fn run(config: PathBuf, args: &[String]) -> Result<i32, Error> {
     let arguments = crate::operator_output::without_json(args);
     let args = arguments.as_slice();
@@ -78,23 +75,16 @@ pub(crate) fn print(value: &Value) -> Result<(), Error> {
     }
     if value["renamed"] == true {
         println!(
-            "Renamed agent {} to {}. Its identity, persistent home and policy grants are retained.",
-            text(&value["previous_name"]),
-            text(&value["name"])
+            "{}",
+            crate::cli_spec::template(
+                "agent",
+                "renamed",
+                &[
+                    ("previous_name", &text(&value["previous_name"])),
+                    ("name", &text(&value["name"]))
+                ]
+            )
         );
-        if value["already_completed"] == true {
-            println!(
-                "The saved rename was already complete. Inspect current state: {} agent status {}",
-                host_lifecycle::current_instance_command()?,
-                host_lifecycle::shell_quote(value["name"].as_str().unwrap_or_default())
-            );
-        } else {
-            println!(
-                "The agent is stopped. Resume: {} agent launch --name {}",
-                host_lifecycle::current_instance_command()?,
-                host_lifecycle::shell_quote(value["name"].as_str().unwrap_or_default())
-            );
-        }
     } else if let Some(probe) = value.get("guest_probe") {
         field("Instance", &json!(host_platform::config_dir()));
         println!(
@@ -163,8 +153,84 @@ pub(crate) fn print(value: &Value) -> Result<(), Error> {
         }
         println!("Use --json for the full lifecycle configuration and receipt.");
     } else if let Some(agents) = value["agents"].as_array() {
-        field("Instance", &value["root"]);
-        field("Proxy", &value["proxy_state"]);
+        if value.get("proxy_state").is_some() {
+            if std::env::var_os("SAFEYOLO_TEMPORARY_INSTANCE").is_some() {
+                println!(
+                    "{}",
+                    crate::cli_spec::template(
+                        "instance",
+                        "temporary",
+                        &[
+                            (
+                                "proxy",
+                                if value["proxy_state"] == "running" {
+                                    "ready"
+                                } else if value["proxy_state"] == "stopped" {
+                                    "not started"
+                                } else {
+                                    "unknown"
+                                }
+                            ),
+                            (
+                                "agents",
+                                &if agents.is_empty() {
+                                    "none configured".into()
+                                } else {
+                                    format!("{} configured", agents.len())
+                                }
+                            )
+                        ]
+                    )
+                );
+                return Ok(());
+            }
+            println!(
+                "{}",
+                crate::cli_spec::template(
+                    "instance",
+                    "status",
+                    &[
+                        (
+                            "root",
+                            &crate::operator_output::path(Path::new(
+                                value["root"].as_str().unwrap_or(".")
+                            ))
+                        ),
+                        (
+                            "proxy",
+                            if value["proxy_state"] == "running" {
+                                "ready"
+                            } else {
+                                "not verified running"
+                            }
+                        ),
+                        (
+                            "sandboxes",
+                            &agents
+                                .iter()
+                                .filter(|agent| agent["runtime_state"] == "running")
+                                .count()
+                                .to_string()
+                        ),
+                        (
+                            "coding_agents",
+                            &agents
+                                .iter()
+                                .filter(|agent| agent["agent_state"] == "running")
+                                .count()
+                                .to_string()
+                        )
+                    ]
+                )
+            );
+            if value["proxy_state"] != "running" {
+                println!(
+                    "Inspect: {} doctor",
+                    host_lifecycle::current_instance_command()?
+                );
+            }
+            return Ok(());
+        }
         if agents.is_empty() {
             println!(
                 "{}",
@@ -175,12 +241,24 @@ pub(crate) fn print(value: &Value) -> Result<(), Error> {
                 )
             );
         } else {
-            println!("{}", crate::cli_spec::template("list", "title", &[]));
             let mut inventory = agents.clone();
+            inventory.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
             for entry in &mut inventory {
-                entry["launcher_label"] = operator_agent::launcher_label(&entry["launcher"]).into();
-                if entry["host_script"].is_null() {
-                    entry["host_script"] = "".into();
+                entry["harness"] = match entry["host_script"]
+                    .as_str()
+                    .and_then(|script| Path::new(script).file_name())
+                    .and_then(|name| name.to_str())
+                {
+                    Some("claude-host-setup.sh") => "Claude".into(),
+                    Some("codex-host-setup.sh") => "Codex".into(),
+                    _ => operator_agent::launcher_label(&entry["launcher"]).into(),
+                };
+                if let Some(workspace) = entry
+                    .pointer("/next_start_configuration/workspace")
+                    .and_then(Value::as_str)
+                {
+                    entry["next_start_configuration"]["workspace"] =
+                        crate::operator_output::path(Path::new(workspace)).into();
                 }
             }
             let columns = crate::cli_spec::output("list")["columns"]
@@ -209,35 +287,132 @@ pub(crate) fn print(value: &Value) -> Result<(), Error> {
                     text(&json!(error))
                 );
             }
-            let command = host_lifecycle::current_instance_command()?;
-            println!(
-                "Inspect an agent: {command} agent status NAME\nDiagnose uncertain state: {command} agent diag NAME"
-            );
-        }
-        if value["proxy_state"] == "unavailable" {
-            println!(
-                "Proxy is not verified running. Use doctor to inspect prerequisites, then start when ready."
-            );
         }
     } else if value.get("runtime_state").is_some() {
-        println!(
-            "Agent {}: runtime {}; coding agent {}; terminal {}.",
-            text(&value["name"]),
-            text(&value["runtime_state"]),
-            text(&value["agent_state"]),
+        let name = text(&value["name"]);
+        let diagnostics = value.get("diagnostic_commands").is_some();
+        let agent_state = if value["agent_state"] == "exited" && value["exit_code"].is_number() {
+            format!("exited ({})", value["exit_code"])
+        } else {
+            text(&value["agent_state"])
+        };
+        let terminal = if value["terminal_state"] == "absent" && value["agent_state"] == "exited" {
+            "exited".into()
+        } else {
             text(&value["terminal_state"])
-        );
-        field("Guest control", &value["control_state"]);
-        if value.get("diagnostic_commands").is_some() {
-            field("Proxy", &value["proxy_state"]);
-            field("Shell access", &value["shell"]["state"]);
-            field("Shell transport", &value["shell"]["transport"]);
-            field("Shell evidence", &value["shell"]["evidence"]);
-            field("Shell failure", &value["shell"]["error"]);
-            field("Shell recovery", &value["shell"]["next_action"]);
-            if let Some(error) = value["private_control"]["error"].as_str() {
-                field("Private control failure", &json!(error));
+        };
+        if diagnostics {
+            println!(
+                "{}",
+                crate::cli_spec::template("agent", "diagnostics", &[("name", &name)])
+            );
+            let observed = [
+                (
+                    "Sandbox",
+                    text(&value["runtime_state"]),
+                    if value["runtime_state"] == "unknown" {
+                        "runtime_unknown"
+                    } else {
+                        "runtime_observed"
+                    },
+                ),
+                (
+                    "Guest control",
+                    text(&value["control_state"]),
+                    if value["control_state"] == "ready" {
+                        "control_ready"
+                    } else {
+                        "control_unavailable"
+                    },
+                ),
+                (
+                    "Coding agent",
+                    text(&value["agent_state"]),
+                    if value["agent_state"] == "unknown" {
+                        "agent_unknown"
+                    } else {
+                        "agent_observed"
+                    },
+                ),
+                (
+                    "Terminal",
+                    terminal.clone(),
+                    if value["terminal_state"] == "running" {
+                        "terminal_observed"
+                    } else {
+                        "terminal_unavailable"
+                    },
+                ),
+                (
+                    "Proxy",
+                    if value["proxy_state"] == "running" {
+                        "ready".into()
+                    } else {
+                        text(&value["proxy_state"])
+                    },
+                    "proxy_observed",
+                ),
+                (
+                    "Shell",
+                    if value["shell"]["state"] == "ready" {
+                        "available".into()
+                    } else {
+                        text(&value["shell"]["state"])
+                    },
+                    "shell_observed",
+                ),
+            ];
+            for (label, state, reason) in observed {
+                let evidence = if reason == "shell_observed" && cfg!(target_os = "macos") {
+                    value["shell"]["evidence"]
+                        .as_str()
+                        .unwrap_or("Private-control/shell transport observation unavailable")
+                        .to_owned()
+                } else {
+                    crate::cli_spec::template("diagnostic", reason, &[])
+                };
+                let evidence = evidence.replace('\n', &format!("\n{}", " ".repeat(30)));
+                println!("  {label:<14}{state:<14}{evidence}");
             }
+            if value["runtime_state"] == "unknown" {
+                println!(
+                    "{}",
+                    crate::cli_spec::template(
+                        "diagnostic",
+                        "unknown",
+                        &[
+                            ("command", &host_lifecycle::current_instance_command()?),
+                            ("name", &name)
+                        ]
+                    )
+                );
+            }
+            if let Some(dump) = value.get("hang_dump") {
+                field("Hang dump", &dump["reason"]);
+            }
+        } else {
+            println!(
+                "{}",
+                crate::cli_spec::template(
+                    "agent",
+                    "status",
+                    &[
+                        ("name", &name),
+                        ("sandbox", &text(&value["runtime_state"])),
+                        ("agent", &agent_state),
+                        ("terminal", &terminal)
+                    ]
+                )
+            );
+            println!(
+                "{}",
+                crate::cli_spec::template(
+                    "agent",
+                    "control",
+                    &[("state", &text(&value["control_state"]))]
+                )
+            );
+            return Ok(());
         }
         if let Some(capture) = value.get("vmcore")
             && (capture["selected"]["enabled"] == true
@@ -264,7 +439,13 @@ pub(crate) fn print(value: &Value) -> Result<(), Error> {
                 );
             }
         }
-        if let Some(kfence) = value.get("kfence") {
+        if let Some(kfence) = value.get("kfence")
+            && (kfence["selected_sample_interval_ms"].is_number()
+                || matches!(
+                    kfence["state"].as_str(),
+                    Some("ready" | "not_ready" | "stale")
+                ))
+        {
             field(
                 "KFENCE running state",
                 &json!(text(&kfence["state"]).replace('_', " ")),
@@ -290,20 +471,6 @@ pub(crate) fn print(value: &Value) -> Result<(), Error> {
         }
         field("Runtime observation", &value["runtime_error"]);
         field("Coding-agent observation", &value["error"]);
-        if value["runtime_state"] == "stopped" && value["error"].is_null() {
-            if let Some(code) = value["exit_code"].as_i64() {
-                println!(
-                    "Previous coding process exited with code {code}; the runtime is now stopped."
-                );
-            }
-            println!(
-                "Home and workspace retained. Resume: {} agent launch --name {}",
-                host_lifecycle::current_instance_command()?,
-                host_lifecycle::shell_quote(value["name"].as_str().unwrap_or_default())
-            );
-        } else {
-            field("Next action", &value["next_action"]);
-        }
     } else if value["retirement_state"].is_string() {
         field("Instance", &value["root"]);
         field("Agent", &value["agent"]);
@@ -396,11 +563,18 @@ pub(crate) fn print(value: &Value) -> Result<(), Error> {
             }
         }
     } else if value.get("proxy_state").is_some() {
-        field("Instance", &value["root"]);
-        field("Proxy", &value["proxy_state"]);
-        if value["agents"] == "unchanged" {
-            println!("Agent runtimes remain intact.");
-        }
+        let state = if value["proxy_state"] == "stopped" {
+            if value["agents"] == "stopped" {
+                "all_stopped"
+            } else {
+                "stopped"
+            }
+        } else if value["already_ready"] == true {
+            "already_ready"
+        } else {
+            "ready"
+        };
+        println!("{}", crate::cli_spec::template("instance", state, &[]));
     } else {
         for (label, key) in [
             ("Outcome", "status"),
@@ -428,7 +602,20 @@ fn agent(name: &str) -> Result<host_agents::Agent, Error> {
     let selected = agents
         .iter()
         .find(|agent| agent.name == name)
-        .ok_or_else(|| format!("agent not found: {name}. Run agent list to see saved agents."))?;
+        .ok_or_else(|| {
+            crate::cli_spec::template(
+                "agent",
+                "not_found",
+                &[
+                    ("name", name),
+                    (
+                        "command",
+                        &host_lifecycle::current_instance_command()
+                            .unwrap_or_else(|_| "safeyolo".into()),
+                    ),
+                ],
+            )
+        })?;
     host_agents::by_id(&agents, &selected.id)?;
     Ok(selected.clone())
 }
@@ -470,16 +657,15 @@ pub(crate) async fn start_proxy() -> Result<Option<Value>, Error> {
     let _lock =
         tokio::task::spawn_blocking(move || host_platform::lock_host_state(&lock_path)).await??;
     if proxy_live() {
+        if !crate::native_config::read(&host_platform::config_path())?
+            .readiness_file
+            .is_file()
+        {
+            return Err("The owned proxy is running but readiness is unavailable. Inspect this instance with doctor before retrying start.".into());
+        }
         // Status describes reuse; start performs the ownership/readiness checks.
-        let previous = crate::coord_rooms::status(&root).await.ok();
         match crate::coord_rooms::start(&root, None, None, None).await {
-            Ok(current) => {
-                if previous.is_some_and(|status| status["process"] == current) {
-                    eprintln!("Coord ready: existing managed NATS is healthy.");
-                } else {
-                    eprintln!("Coord restored: managed NATS is ready.");
-                }
-            }
+            Ok(_) => {}
             Err(error) => eprintln!(
                 "Coord unavailable: {error}. The running proxy is unchanged; run coord status and repair its prerequisite before retrying start."
             ),
@@ -809,6 +995,7 @@ fn start_arguments(extra: &[String]) -> Result<(&str, Option<&[String]>, bool), 
                 };
             }
             "--detach" => detached = true,
+            "--keep-running" => {}
             "--dangerously-allow-unowned" => allow_unowned = true,
             _ => return Err(format!("unexpected start argument: {option}").into()),
         }
@@ -818,6 +1005,18 @@ fn start_arguments(extra: &[String]) -> Result<(&str, Option<&[String]>, bool), 
     }
     if operation == "sandbox-start" && arguments.is_some() {
         return Err("--sandbox-only does not launch coding-agent arguments".into());
+    }
+    if extra
+        .iter()
+        .take_while(|argument| *argument != "--")
+        .any(|argument| argument == "--keep-running")
+        && operation != "start-foreground"
+    {
+        return Err(crate::cli_spec::UsageError(
+            "--keep-running applies to --foreground. Background launches keep their own lifecycle."
+                .into(),
+        )
+        .into());
     }
     Ok((operation, arguments, allow_unowned))
 }
@@ -901,7 +1100,22 @@ async fn run_named_lifecycle(
         let id = observed["launch_id"]
             .as_str()
             .ok_or("no foreground launch was prepared")?;
-        return host_lifecycle::run_entrypoint(&agent.name, id).await;
+        host_lifecycle::set_interactive_exit(
+            agent,
+            &observed,
+            !extra
+                .iter()
+                .take_while(|argument| *argument != "--")
+                .any(|argument| argument == "--keep-running"),
+        )?;
+        // The prepared launch predates its running sandbox observation.
+        let selected = host_lifecycle::runtime(agent).await?;
+        let code = host_lifecycle::run_entrypoint(&agent.name, id).await?;
+        return host_lifecycle::finish_interactive(agent, &selected, code).await;
+    }
+    if operation == "start-foreground" && observed["attachable"] == true {
+        let code = host_lifecycle::attach(agent).await?;
+        return host_lifecycle::finish_interactive(agent, &observed, code).await;
     }
     print(&observed)?;
     Ok(0)
@@ -954,13 +1168,24 @@ async fn run_inner(args: &[String]) -> Result<i32, Error> {
             return host_lifecycle::run_entrypoint(name, id).await;
         }
         [command] if command == "start" => {
+            let already_ready = proxy_live();
             start_proxy().await?;
-            print(&json!({"proxy_state":"running","root":root}))?;
+            print(&json!({"proxy_state":"running","already_ready":already_ready,"root":root}))?;
         }
         [command, flag] if command == "stop" && flag == "--all" => {
             let mut reports = Vec::new();
             for agent in host_agents::list()? {
-                reports.push(host_lifecycle::stop(&agent, None).await?);
+                let result = host_lifecycle::stop(&agent, None).await?;
+                if result["runtime_state"] != "stopped" {
+                    return Err(format!(
+                        "Sandbox {} was not verified stopped. Inspect: {} agent diag {}",
+                        agent.name,
+                        host_lifecycle::current_instance_command()?,
+                        agent.name
+                    )
+                    .into());
+                }
+                reports.push(result);
             }
             stop_proxy().await?;
             print(
@@ -1143,7 +1368,12 @@ async fn run_inner(args: &[String]) -> Result<i32, Error> {
                 "start"|"stop"|"status"|"cleanup"=>{
                     return run_named_lifecycle(&agent, operation, extra).await;
                 },
-                "attach"=>{if !extra.is_empty(){return Err("unexpected attach argument".into());}return host_lifecycle::attach(&agent).await;},
+                "attach"=>{
+                    if !extra.is_empty(){return Err(crate::cli_spec::UsageError("Attach accepts the agent name only. Use agent attach --help.".into()).into());}
+                    let selected = host_lifecycle::runtime(&agent).await?;
+                    let code = host_lifecycle::attach(&agent).await?;
+                    return host_lifecycle::finish_interactive(&agent, &selected, code).await;
+                },
                 "shell"=>{
                     let command=match extra {[]=>"exec /bin/bash -l",[flag,command]if flag=="-c"||flag=="--command"=>command,_=>return Err("shell accepts -c COMMAND".into())};
                     if persistent {return host_lifecycle::persistent_shell(&agent,command,"sy-shell").await;}
@@ -1311,6 +1541,7 @@ mod tests {
             folder: None,
             launcher: None,
             host_script: None,
+            authentication: None,
             memory_mb: None,
             kfence_sample_interval_ms: None,
             vmcore: false,

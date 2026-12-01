@@ -43,7 +43,7 @@ pub(crate) async fn report(path: &Path) -> Value {
                 &mut checks,
                 "Configuration",
                 "pass",
-                path.display(),
+                crate::cli_spec::template("doctor", "configuration_loaded", &[]),
                 "",
                 Value::Null,
             );
@@ -54,9 +54,26 @@ pub(crate) async fn report(path: &Path) -> Value {
                 &mut checks,
                 "Configuration",
                 "fail",
-                format!("{}: {error}", path.display()),
-                &format!(
-                    "Restore the selected configuration, or run {command} init for a new instance."
+                if !path.exists() {
+                    crate::cli_spec::template(
+                        "doctor",
+                        "configuration_missing",
+                        &[("path", &crate::operator_output::path(path))],
+                    )
+                } else {
+                    format!("{}: {error}", crate::operator_output::path(path))
+                },
+                &crate::cli_spec::template(
+                    "doctor",
+                    if !path.exists() {
+                        "install_missing"
+                    } else {
+                        "configuration_repair"
+                    },
+                    &[(
+                        "path",
+                        &crate::operator_output::path(if !path.exists() { root } else { path }),
+                    )],
                 ),
                 Value::Null,
             );
@@ -78,7 +95,7 @@ pub(crate) async fn report(path: &Path) -> Value {
                 &mut checks,
                 "Saved policy",
                 "pass",
-                "Valid native policy",
+                crate::cli_spec::template("doctor", "policy_valid", &[]),
                 "",
                 Value::Null,
             ),
@@ -107,7 +124,7 @@ pub(crate) async fn report(path: &Path) -> Value {
                 &mut checks,
                 "TLS certificate",
                 "pass",
-                "CA certificate and private key can be loaded",
+                crate::cli_spec::template("doctor", "certificate_ready", &[]),
                 "",
                 Value::Null,
             ),
@@ -162,7 +179,7 @@ pub(crate) async fn report(path: &Path) -> Value {
                 &mut checks,
                 "Upstream CA trust",
                 "pass",
-                "Packaged public roots; no additional CA selected",
+                crate::cli_spec::template("doctor", "packaged_roots", &[]),
                 "",
                 Value::Null,
             );
@@ -193,7 +210,7 @@ pub(crate) async fn report(path: &Path) -> Value {
                 &mut checks,
                 "Local API tokens",
                 "pass",
-                "Private token files are readable; contents withheld",
+                crate::cli_spec::template("doctor", "tokens_ready", &[]),
                 "",
                 Value::Null,
             ),
@@ -240,14 +257,11 @@ pub(crate) async fn report(path: &Path) -> Value {
         #[cfg(target_os = "macos")]
         checks.extend(macos_runtime_checks(root, &command).await);
         match crate::guest_acquisition::inspect_boot_inputs(root) {
-            Ok(inputs) => check(
+            Ok(_inputs) => check(
                 &mut checks,
                 "Guest inputs",
                 "pass",
-                format!(
-                    "Selected guest inputs and mapped ownership validated at {}",
-                    inputs.display()
-                ),
+                crate::cli_spec::template("doctor", "guest_ready", &[]),
                 "",
                 Value::Null,
             ),
@@ -936,23 +950,47 @@ fn storage_checks(config: &crate::Config) -> Vec<Value> {
 }
 
 pub(crate) fn show(report: &Value) {
-    use crate::operator_output::{field, text};
-    field("Instance", &report["root"]);
+    use crate::{
+        cli_spec,
+        operator_output::{path, text},
+    };
+    println!(
+        "{}",
+        cli_spec::template(
+            "doctor",
+            "instance",
+            &[(
+                "path",
+                &path(std::path::Path::new(report["root"].as_str().unwrap_or(".")))
+            )]
+        )
+    );
     if let Some(checks) = report["checks"].as_array() {
         for check in checks {
+            let status = text(&check["status"]).to_uppercase();
             println!(
-                "{:<7} {:<30} {}",
-                text(&check["status"]).to_uppercase(),
-                text(&check["name"]),
-                text(&check["message"])
+                "{}",
+                cli_spec::template(
+                    "doctor",
+                    "row",
+                    &[
+                        ("status", &status),
+                        ("check", &format!("{:<30}", text(&check["name"]))),
+                        ("message", &text(&check["message"]))
+                    ]
+                )
             );
             if check["status"] != "pass" && check["status"] != "skip" && check["next_action"] != ""
             {
                 println!(
-                    "        {}",
-                    crate::network_guard::sanitize_with_limit(
-                        check["next_action"].as_str().unwrap_or_default(),
-                        usize::MAX
+                    "{}",
+                    cli_spec::template(
+                        "doctor",
+                        "guidance",
+                        &[
+                            ("indent", &" ".repeat(status.len() + 2)),
+                            ("next", &text(&check["next_action"]))
+                        ]
                     )
                 );
             }
@@ -960,13 +998,19 @@ pub(crate) fn show(report: &Value) {
     }
     let counts = &report["counts"];
     println!(
-        "\n{} passed, {} warnings, {} failed, {} skipped, {} unknown. Overall: {}.",
-        counts["pass"],
-        counts["warn"],
-        counts["fail"],
-        counts["skip"],
-        counts["unknown"],
-        text(&report["verdict"])
+        "{}",
+        cli_spec::template(
+            "doctor",
+            "summary",
+            &[
+                ("passed", &text(&counts["pass"])),
+                ("warnings", &text(&counts["warn"])),
+                ("failed", &text(&counts["fail"])),
+                ("skipped", &text(&counts["skip"])),
+                ("unknown", &text(&counts["unknown"])),
+                ("verdict", &text(&report["verdict"]))
+            ]
+        )
     );
 }
 

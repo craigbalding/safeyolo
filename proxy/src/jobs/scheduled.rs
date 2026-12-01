@@ -639,41 +639,28 @@ pub(crate) async fn command(config_path: &Path, args: &[String]) -> Result<i32, 
         if crate::operator_output::json_requested() {
             crate::operator_output::json(&result)?;
         } else {
-            println!("Job schedule {} — {}", crate::network_guard::sanitize(name), root.display());
-            if operation == "status" {
-                let saved = &result["saved_configuration"];
-                println!("Schedule: {}; timezone: {}; paused: {}",
-                    crate::network_guard::sanitize(saved["schedule"].as_str().unwrap_or("unknown")),
-                    crate::network_guard::sanitize(saved["timezone"].as_str().unwrap_or("not selected")), saved["paused"]);
-                println!("Broker: {}", result["schedule_status"]["state"].as_str().unwrap_or("unknown"));
-                if let Some(error) = result["schedule_status"]["error"].as_str() {
-                    println!("Schedule unavailable: {}", crate::network_guard::sanitize(error));
-                }
-                println!("Next occurrence: {}", result["next_occurrence"]["at"].as_str()
-                    .or(result["next_occurrence"]["state"].as_str()).unwrap_or("unknown"));
-                let run = &result["last_run"];
-                if run.is_null() { println!("Last run: none recorded"); }
-                else {
-                    println!("Last run: occurrence {}; {}", run["occurrence"]["sequence"], run["state"].as_str().unwrap_or("unknown"));
-                    let outcome = &run["result"]["outcome"];
-                    match outcome["kind"].as_str() {
-                        Some("exit") => println!("Outcome: exited with code {}", outcome["code"]),
-                        Some(kind) => println!("Outcome: {}", crate::network_guard::sanitize(kind)),
-                        None => println!("Outcome: unavailable"),
-                    }
-                    if let Some(error) = run["observation_error"].as_str().or(run["result"]["observation_error"].as_str()) {
-                        println!("Observation error: {}", crate::network_guard::sanitize(error));
-                    }
-                    for delivery in run["deliveries"].as_array().into_iter().flatten() {
-                        let destination = &delivery["destination"];
-                        println!("{} {}: {}{}", if destination["room"].is_string() {"Room"} else {"File"},
-                            crate::network_guard::sanitize(destination["room"].as_str().or(destination["file"].as_str()).unwrap_or("unknown")),
-                            delivery["state"].as_str().unwrap_or("unknown"),
-                            delivery["error"].as_str().map(|e| format!(" — {}", crate::network_guard::sanitize(e))).unwrap_or_default());
-                    }
-                }
-                println!("{}", result["automatic_execution"].as_str().unwrap_or_default());
-            } else { println!("{}", result["activation"].as_str().unwrap_or_default()); }
+            use crate::{cli_spec, operator_output::{field, text}};
+            let observed = if operation == "status" { result.clone() } else { status(&root, name, &serde_json::from_value(result["saved_configuration"].clone())?)? };
+            let state = observed["schedule_status"]["state"].as_str().unwrap_or("unknown");
+            if operation == "pause" && state == "paused" {
+                println!("{}", cli_spec::template("job", "schedule_paused", &[("name", name)]));
+            } else if operation == "pause" {
+                println!("{}", cli_spec::template("job", "pause_pending", &[("name", name), ("state", state)]));
+            } else {
+                println!("{}", cli_spec::template("job", if state == "adopted" { "schedule" } else { "schedule_pending" }, &[("name", name), ("state", state), ("next", &text(observed["next_occurrence"].get("at").unwrap_or(&observed["next_occurrence"]["state"])))]));
+            }
+            field("Schedule unavailable", &observed["schedule_status"]["error"]);
+            let run = &observed["last_run"];
+            if run.is_null() { println!("{}", cli_spec::template("job", "last_run_none", &[])); }
+            else {
+                let outcome = &run["result"]["outcome"];
+                let outcome = match outcome["kind"].as_str() { Some("exit") => format!("exit {}", text(&outcome["code"])), Some("signal") => format!("signal {}", text(&outcome["number"])), Some(value) => value.into(), None => "outcome unknown".into() };
+                let deliveries = run["deliveries"].as_array();
+                let delivery = if deliveries.is_some_and(|items| !items.is_empty() && items.iter().all(|delivery| delivery["state"] == "delivered")) { "delivered" } else if deliveries.is_none_or(Vec::is_empty) { "not requested" } else { "not fully delivered" };
+                println!("{}", cli_spec::template("job", "last_run", &[("state", &text(&run["state"])), ("outcome", &outcome), ("delivery", delivery)]));
+                field("Observation error", run.get("observation_error").unwrap_or(&run["result"]["observation_error"]));
+                for delivery in deliveries.into_iter().flatten().filter(|delivery| delivery["state"] != "delivered" && delivery["state"] != "skipped") { field("Delivery error", &delivery["error"]); }
+            }
         }
         Ok(0)
     }).await
