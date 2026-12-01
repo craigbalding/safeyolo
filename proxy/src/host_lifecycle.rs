@@ -722,12 +722,11 @@ async fn attach_pane(record: &Value) -> Result<i32, Error> {
         .map(|(socket, _)| socket);
     if let Some(invoking_socket) = own_socket.filter(|current| *current != socket)
         && let Ok(invoking_pane) = std::env::var("TMUX_PANE")
+        && let Err(error) = name_terminal(invoking_socket, &invoking_pane, name, false).await
     {
-        if let Err(error) = name_terminal(invoking_socket, &invoking_pane, name, false).await {
-            eprintln!(
-                "Agent {name}: invoking window title was not updated: {error}. Continuing attachment."
-            );
-        }
+        eprintln!(
+            "Agent {name}: invoking window title was not updated: {error}. Continuing attachment."
+        );
     }
     let mut command = tmux_command();
     command.args(["-S", socket]);

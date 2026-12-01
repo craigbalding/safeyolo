@@ -388,10 +388,10 @@ fn rename_policy_references(
             }
         }
         for scope in &mut grant.scopes {
-            if let crate::policy::delegation::Scope::DesktopPresent { run, .. } = scope {
-                if matches(&run.agent, &run.agent_id) {
-                    run.agent = name.into();
-                }
+            if let crate::policy::delegation::Scope::DesktopPresent { run, .. } = scope
+                && matches(&run.agent, &run.agent_id)
+            {
+                run.agent = name.into();
             }
         }
         if grant.revision() != original.revision() {
@@ -470,10 +470,8 @@ fn rename_policy_references(
                 {
                     grant.action["run"]["agent"] = json!(name);
                 }
-                if was_current {
-                    if let Some(revision) = delegation_revisions.get(&grant.delegation) {
-                        grant.delegation_revision = revision.clone();
-                    }
+                if was_current && let Some(revision) = delegation_revisions.get(&grant.delegation) {
+                    grant.delegation_revision = revision.clone();
                 }
                 // Move identity-bound records before validating their new table owner.
                 document["agents"][new_name][kind][&grant.approval_id] =
