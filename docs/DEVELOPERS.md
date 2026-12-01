@@ -283,6 +283,50 @@ fall back to Python. Source `install.sh` and the unpacked bundle use the same
 [installer](installation.md#install-and-start). Builds remain separate
 from an operator's ordinary install/start journey.
 
+### Focused content and policy checks
+
+From the repository root, use Rust 1.94.0 and the existing compatible debug
+Cargo target. Keep the compiler, profile, flags and dependency cache stable.
+The inspection component owns the scanner, lossless header text, secret owner,
+HTTP decoding and temporary-buffer counters. Its private tests run without
+compiling the proxy or its unrelated unit tests:
+
+```sh
+CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 scripts/cargo_with_space.sh test --locked --manifest-path proxy/inspection/Cargo.toml
+```
+
+The proxy workspace includes this component in ordinary Cargo test discovery.
+The Python oracle cases retain their explicit environment requirements and
+ignored status. Transport, policy, identity, resource reporting and private
+proxy lifecycle checks remain with the proxy.
+
+For a policy-setup or maintained-feed journey edit, use the frozen development
+Python environment and matching native CLI/proxy executables. Set
+`SAFEYOLO_NATIVE_CLI` and `SAFEYOLO_NATIVE_PROXY_BINARY` to those executables.
+The contract fixture checks their source and profile identities. Run:
+
+```sh
+uv run --frozen pytest -q tests/proxy_contracts/test_native_policy_feeds.py
+```
+
+This command invokes no Cargo. It exercises activation, refusal, terminal
+review/cancellation, stale evidence, refresh, restart, rollback, interruption
+and selected policy-directory behavior. The captured-policy assessment stays
+in `proxy/tests/native_policy_feeds.rs` because it checks the private snapshot
+rather than an external journey. The installed policy CI lane runs both the
+existing first-launch contracts and these feed journeys.
+
+After a production edit, build only the executables required for the selected
+journey, then use those matching outputs:
+
+```sh
+CARGO_PROFILE_DEV_DEBUG=0 scripts/cargo_with_space.sh build --locked --manifest-path proxy/Cargo.toml --bin safeyolo --bin safeyolo-proxy
+```
+
+Record the actual source, toolchain, target, profile, flags, cache and elapsed
+time in the ordinary review handoff. Full platform and release qualification
+remain at the coherent candidate boundary.
+
 ### Cargo disk-space guard and target retirement
 
 Use `scripts/cargo_with_space.sh` for factory Rust builds and tests on shared

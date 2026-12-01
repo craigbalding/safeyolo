@@ -216,7 +216,7 @@ jobs:
             BASE=HEAD~1
           fi
           git diff --name-only "$BASE" HEAD > "$RUNNER_TEMP/changed-paths"
-          if grep -Eq '^(proxy/|host-executor/|jobs/|scripts/build_hyperlight_jobs\.py$|tests/proxy_contracts/test_(native_policy_cli|first_agent_launch)\.py$|tests/test_proxy_rust_coord_fixture\.py$|scripts/(cargo_with_space|rust_cache_command)\.sh$|\.github/workflows/(proxy-rust|guest-test-inputs|ci)\.yml$)' "$RUNNER_TEMP/changed-paths"; then
+          if grep -Eq '^(proxy/|host-executor/|jobs/|scripts/build_hyperlight_jobs\.py$|tests/proxy_contracts/test_(native_policy_cli|native_policy_feeds|first_agent_launch)\.py$|tests/test_proxy_rust_coord_fixture\.py$|scripts/(cargo_with_space|rust_cache_command)\.sh$|\.github/workflows/(proxy-rust|guest-test-inputs|ci)\.yml$)' "$RUNNER_TEMP/changed-paths"; then
             echo 'rust=true' >> "$GITHUB_OUTPUT"
           elif [ "$?" -ne 1 ]; then
             echo 'ERROR: changed-path matcher failed' >&2
@@ -535,6 +535,7 @@ jobs:
         run: |
           scripts/cargo_with_space.sh build --release --manifest-path proxy/Cargo.toml --locked --bin safeyolo --bin safeyolo-coord --bin safeyolo-proxy
           uv run --frozen pytest -v tests/proxy_contracts/test_native_policy_cli.py \
+            tests/proxy_contracts/test_native_policy_feeds.py \
             tests/proxy_contracts/test_first_agent_launch.py \
             cli/tests/test_host_setup_scripts.py::test_claude_host_state_choice_controls_auth_preferences_and_extensions \
             cli/tests/test_host_setup_scripts.py::test_claude_setup_does_not_write_through_guest_created_host_links \

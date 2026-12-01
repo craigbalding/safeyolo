@@ -30,16 +30,23 @@ fn main() {
         PathBuf::from("operator_cli_codegen.rs"),
         PathBuf::from("../scripts/rust_build_identity.rs"),
         PathBuf::from("../host-executor/Cargo.toml"),
+        PathBuf::from("inspection/Cargo.toml"),
     ];
     sources(Path::new("src"), &mut paths);
     sources(Path::new("vendor"), &mut paths);
     // Host package/schema types and their validators also back installed
     // capability discovery. Their changes must stale prior definition inputs.
     sources(Path::new("../host-executor/src"), &mut paths);
+    sources(Path::new("inspection/src"), &mut paths);
+    for name in ["names.txt", "unicode.json"] {
+        paths.push(PathBuf::from("inspection/data/inspection").join(name));
+    }
     paths.sort();
     let mut hash = Sha256::new();
     println!("cargo:rerun-if-changed=src");
     println!("cargo:rerun-if-changed=vendor");
+    println!("cargo:rerun-if-changed=inspection/src");
+    println!("cargo:rerun-if-changed=inspection/data");
     println!("cargo:rerun-if-changed=../host-executor/src");
     for path in paths {
         println!("cargo:rerun-if-changed={}", path.display());

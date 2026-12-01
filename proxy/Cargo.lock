@@ -2631,15 +2631,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "safeyolo-inspection"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "brotli-decompressor",
+ "bzip2",
+ "encoding_rs",
+ "fancy-regex",
+ "flate2",
+ "percent-encoding",
+ "regex",
+ "serde",
+ "serde_json",
+ "zeroize",
+ "zstd",
+]
+
+[[package]]
 name = "safeyolo-proxy"
 version = "0.1.0"
 dependencies = [
  "async-nats",
  "base64 0.23.1",
- "brotli-decompressor",
  "bytes",
- "bzip2",
- "encoding_rs",
  "fancy-regex",
  "fernet",
  "flate2",
@@ -2666,6 +2681,7 @@ dependencies = [
  "rustls-native-certs",
  "rustyline",
  "safeyolo-host-executor",
+ "safeyolo-inspection",
  "schemars",
  "serde",
  "serde_json",

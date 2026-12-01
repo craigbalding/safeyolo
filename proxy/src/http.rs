@@ -4509,7 +4509,7 @@ where
             field_value,
         )))
         .map_err(|_| crate::credential_guard::Error::InvalidHeaderEncoding)?;
-        let headers = injected.as_guard_headers();
+        let headers = crate::credential_text::guard_headers(&injected);
         let outcome = match guard.enforce_gateway_header(
             crate::credential_guard::Pdp::Ready(policy),
             crate::credential_guard::Request {

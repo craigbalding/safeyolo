@@ -1,4 +1,4 @@
-use safeyolo_proxy::inspection::{
+use crate::{
     Direction, ErrorKind, MAX_URL_SCAN_BYTES, MessageType, Options, Outcome, Scanner, SkipReason,
     UrlInput, compatibility_gaps,
 };
@@ -897,7 +897,7 @@ fn python_builtin_catalogue_order_and_detection_differential() {
         "import json; from safeyolo.detection.patterns import BUILTIN_PATTERN_SETS; print(json.dumps(BUILTIN_PATTERN_SETS))",
         &Value::Null,
     );
-    let source = include_str!("../src/inspection.rs");
+    let source = include_str!("../../src/inspection.rs");
     let snapshot = source
         .split("const BUILTINS: &str = r###\"")
         .nth(1)

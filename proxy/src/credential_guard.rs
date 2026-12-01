@@ -452,7 +452,7 @@ impl CredentialGuard {
         }
         let adapted = crate::credential_text::Headers::from_ordered(fields)
             .map_err(|_| Error::InvalidHeaderEncoding)?;
-        let headers = adapted.as_guard_headers();
+        let headers = crate::credential_text::guard_headers(&adapted);
         self.enforce(
             pdp,
             Request {

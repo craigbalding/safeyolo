@@ -1431,11 +1431,18 @@ owner = "proxy/src/policy/checks/execution.rs"
 paths = ["proxy/tests/native_policy_feeds.rs"]
 controls = ["BB-30"]
 kind = "cargo"
-scope = "Native CLI/proxy in an installed layout; owned feed server; no guest"
-adapter = "Real acquisition, refresh and request decisions with retained snapshot provenance and independent destination contact observations"
+scope = "Captured private policy snapshot and feed assessment; owned source; no guest"
+adapter = "Retained adoption scope, expiry and assessment identity without reloading the removed accepted snapshot"
 target = "native_policy_feeds"
 module = ""
 owner = "proxy/tests/native_policy_feeds.rs"
+
+[[witnesses]]
+paths = ["tests/proxy_contracts/test_native_policy_feeds.py"]
+controls = ["BB-30"]
+kind = "pytest"
+scope = "Native CLI/proxy in an installed layout; owned feed server; no guest"
+adapter = "Real acquisition, refresh and request decisions with retained snapshot provenance and independent destination contact observations"
 
 [[witnesses]]
 paths = ["proxy/src/coord_rooms/work/automatic_tests.rs"]

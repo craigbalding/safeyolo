@@ -1038,8 +1038,10 @@ Metadata lives in [`controls.toml`](../tests/blackbox/controls.toml). The [assur
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-native-policy-cli-py).
 - [tests/proxy_contracts/test_service_effect_assessment.py](../tests/proxy_contracts/test_service_effect_assessment.py#L36) — Native process; Linux/macOS; host identity. Evidence: Owned HTTP origins; real native executable.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-service-effect-assessment-py).
-- [proxy/tests/native_policy_feeds.rs](../proxy/tests/native_policy_feeds.rs#L295) — Native CLI/proxy in an installed layout; owned feed server; no guest. Evidence: Real acquisition, refresh and request decisions with retained snapshot provenance and independent destination contact observations.
+- [proxy/tests/native_policy_feeds.rs](../proxy/tests/native_policy_feeds.rs#L213) — Captured private policy snapshot and feed assessment; owned source; no guest. Evidence: Retained adoption scope, expiry and assessment identity without reloading the removed accepted snapshot.
   Exact identities: [source inventory](#witness-proxy-tests-native-policy-feeds-rs).
+- [tests/proxy_contracts/test_native_policy_feeds.py](../tests/proxy_contracts/test_native_policy_feeds.py#L183) — Native CLI/proxy in an installed layout; owned feed server; no guest. Evidence: Real acquisition, refresh and request decisions with retained snapshot provenance and independent destination contact observations.
+  Exact identities: [source inventory](#witness-tests-proxy-contracts-test-native-policy-feeds-py).
 
 ### BB-31 — Hyperlight capabilities
 
@@ -3467,18 +3469,24 @@ Selection: manual native phase `named-checks` (named execution receipt; ignored 
 
 Selection: manual native phase `managed-feeds` (named execution receipt; ignored cases remain incomplete); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
 
-- [`cargo test --manifest-path proxy/Cargo.toml --test native_policy_feeds policy_setup_activates_selected_network_and_content_through_the_real_proxy -- --exact`](../proxy/tests/native_policy_feeds.rs#L295)
-- [`cargo test --manifest-path proxy/Cargo.toml --test native_policy_feeds policy_setup_preview_unattended_and_failed_acquisition_preserve_policy -- --exact`](../proxy/tests/native_policy_feeds.rs#L414)
-- [`cargo test --manifest-path proxy/Cargo.toml --test native_policy_feeds policy_setup_terminal_reviews_cancels_and_applies_the_same_choices -- --exact`](../proxy/tests/native_policy_feeds.rs#L487)
-- [`cargo test --manifest-path proxy/Cargo.toml --test native_policy_feeds assessment_keeps_adopted_feed_scope_and_expiry_without_reloading_its_path -- --exact`](../proxy/tests/native_policy_feeds.rs#L577)
-- [`cargo test --manifest-path proxy/Cargo.toml --test native_policy_feeds installed_refresh_preserves_literal_initial_and_redirect_endpoints -- --exact`](../proxy/tests/native_policy_feeds.rs#L623)
-- [`cargo test --manifest-path proxy/Cargo.toml --test native_policy_feeds installed_refresh_after_rollback_recovers_unchanged_provider_membership -- --exact`](../proxy/tests/native_policy_feeds.rs#L672)
-- [`cargo test --manifest-path proxy/Cargo.toml --test native_policy_feeds installed_setup_refresh_retention_expiry_restart_rollback_and_recovery -- --exact`](../proxy/tests/native_policy_feeds.rs#L800)
-- [`cargo test --manifest-path proxy/Cargo.toml --test native_policy_feeds installed_download_validation_and_adopted_redirect_boundaries -- --exact`](../proxy/tests/native_policy_feeds.rs#L934)
-- [`cargo test --manifest-path proxy/Cargo.toml --test native_policy_feeds installed_first_start_failure_recovers_automatically_without_approvals -- --exact`](../proxy/tests/native_policy_feeds.rs#L1066)
-- [`cargo test --manifest-path proxy/Cargo.toml --test native_policy_feeds installed_named_feed_only_fallback_refresh_preview_restart_and_rollback -- --exact`](../proxy/tests/native_policy_feeds.rs#L1095)
-- [`cargo test --manifest-path proxy/Cargo.toml --test native_policy_feeds pending_acquisition_rechecks_source_adoption_and_retains_interrupted_schedule -- --exact`](../proxy/tests/native_policy_feeds.rs#L1319)
-- [`cargo test --manifest-path proxy/Cargo.toml --test native_policy_feeds feed_setup_and_candidate_check_keep_the_selected_policy_directory -- --exact`](../proxy/tests/native_policy_feeds.rs#L1419)
+- [`cargo test --manifest-path proxy/Cargo.toml --test native_policy_feeds assessment_keeps_adopted_feed_scope_and_expiry_without_reloading_its_path -- --exact`](../proxy/tests/native_policy_feeds.rs#L213)
+
+<a id="witness-tests-proxy-contracts-test-native-policy-feeds-py"></a>
+### [`tests/proxy_contracts/test_native_policy_feeds.py`](../tests/proxy_contracts/test_native_policy_feeds.py)
+
+Selection: phase `proxy` (host); [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+
+- [`tests/proxy_contracts/test_native_policy_feeds.py::test_policy_setup_activates_selected_network_and_content_through_the_real_proxy`](../tests/proxy_contracts/test_native_policy_feeds.py#L183)
+- [`tests/proxy_contracts/test_native_policy_feeds.py::test_policy_setup_preview_unattended_and_failed_acquisition_preserve_policy`](../tests/proxy_contracts/test_native_policy_feeds.py#L217)
+- [`tests/proxy_contracts/test_native_policy_feeds.py::test_policy_setup_terminal_reviews_cancels_and_applies_the_same_choices`](../tests/proxy_contracts/test_native_policy_feeds.py#L240)
+- [`tests/proxy_contracts/test_native_policy_feeds.py::test_installed_refresh_preserves_literal_initial_and_redirect_endpoints`](../tests/proxy_contracts/test_native_policy_feeds.py#L298)
+- [`tests/proxy_contracts/test_native_policy_feeds.py::test_installed_refresh_after_rollback_recovers_unchanged_provider_membership`](../tests/proxy_contracts/test_native_policy_feeds.py#L313)
+- [`tests/proxy_contracts/test_native_policy_feeds.py::test_installed_setup_refresh_retention_expiry_restart_rollback_and_recovery`](../tests/proxy_contracts/test_native_policy_feeds.py#L368)
+- [`tests/proxy_contracts/test_native_policy_feeds.py::test_installed_download_validation_and_adopted_redirect_boundaries`](../tests/proxy_contracts/test_native_policy_feeds.py#L421)
+- [`tests/proxy_contracts/test_native_policy_feeds.py::test_installed_first_start_failure_recovers_automatically_without_approvals`](../tests/proxy_contracts/test_native_policy_feeds.py#L465)
+- [`tests/proxy_contracts/test_native_policy_feeds.py::test_installed_named_feed_only_fallback_refresh_preview_restart_and_rollback`](../tests/proxy_contracts/test_native_policy_feeds.py#L480)
+- [`tests/proxy_contracts/test_native_policy_feeds.py::test_pending_acquisition_rechecks_source_adoption_and_retains_interrupted_schedule`](../tests/proxy_contracts/test_native_policy_feeds.py#L576)
+- [`tests/proxy_contracts/test_native_policy_feeds.py::test_feed_setup_and_candidate_check_keep_the_selected_policy_directory`](../tests/proxy_contracts/test_native_policy_feeds.py#L622)
 
 <a id="witness-proxy-src-coord-rooms-work-automatic-tests-rs"></a>
 ### [`proxy/src/coord_rooms/work/automatic_tests.rs`](../proxy/src/coord_rooms/work/automatic_tests.rs)

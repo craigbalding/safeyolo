@@ -13,7 +13,6 @@ use indexmap::IndexMap;
 use serde_json::{Map, Value, json};
 use zeroize::{Zeroize, Zeroizing};
 
-mod codec_tables;
 pub(crate) mod export;
 mod filter;
 mod resources;

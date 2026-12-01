@@ -1,0 +1,20 @@
+//! Complete-message content inspection and lossless HTTP decoding.
+//! Transport, policy, identity and evidence publication belong to the caller.
+mod inspection;
+pub use inspection::*;
+mod codec_tables;
+pub mod credential_text;
+pub mod http_content;
+pub mod resources;
+pub mod secret;
+pub mod text;
+
+#[cfg(test)]
+#[path = "../tests/unit/http_content_buffer_tests.rs"]
+mod http_content_buffer_tests;
+#[cfg(test)]
+#[path = "../tests/unit/http_content_tests.rs"]
+mod http_content_tests;
+#[cfg(test)]
+#[path = "../tests/unit/inspection_tests.rs"]
+mod inspection_tests;
