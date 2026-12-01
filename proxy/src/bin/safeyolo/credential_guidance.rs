@@ -304,12 +304,11 @@ pub(super) async fn complete(
     if !matches!(operation, "add" | "reference") {
         return Ok(Some(args));
     }
-    if let Some(kind) = argument(&args, "--type") {
-        if !matches!(kind.as_str(), "api_key" | "bearer" | "oauth2")
-            || operation == "reference" && kind == "oauth2"
-        {
-            return Err(cli_spec::UsageError("Select api_key or bearer; OAuth renewal uses credentials add with its required renewal inputs.".into()).into());
-        }
+    if let Some(kind) = argument(&args, "--type")
+        && (!matches!(kind.as_str(), "api_key" | "bearer" | "oauth2")
+            || operation == "reference" && kind == "oauth2")
+    {
+        return Err(cli_spec::UsageError("Select api_key or bearer; OAuth renewal uses credentials add with its required renewal inputs.".into()).into());
     }
     let local_reference = if operation == "reference" {
         match reference(config, &mut args).await? {

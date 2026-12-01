@@ -4351,12 +4351,20 @@ fn native_demo_preserves_a_shared_proxy_when_guest_prerequisites_fail() {
     assert!(
         String::from_utf8(failed.stdout)
             .unwrap()
-            .contains("Demo cleanup: guest stopped")
+            .contains(&safeyolo_proxy::cli_spec::template("demo", "cleanup", &[]))
     );
     assert_eq!(fs::read(&process).unwrap(), record);
     let status = value(cli(&root, &["status"]));
     assert_eq!(status["proxy_state"], "running");
     assert!(status["agents"].as_array().unwrap().is_empty());
+    assert!(fs::read_dir(root.join("agents")).unwrap().next().is_none());
+    assert!(fs::read_dir(root.join("data")).unwrap().all(|entry| {
+        !entry
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .starts_with("demo-")
+    }));
 }
 
 #[test]
@@ -4366,15 +4374,10 @@ fn native_demo_is_discoverable_and_early_cancellation_preserves_workspace() {
     let help = cli(root.path(), &["demo", "--help"]);
     assert!(help.status.success());
     let help = String::from_utf8(help.stdout).unwrap();
-    for required in [
-        "tiny-web-app",
-        "--workspace",
-        "--agent",
-        "--keep",
-        "device login",
-    ] {
-        assert!(help.contains(required));
-    }
+    assert_eq!(
+        help,
+        safeyolo_proxy::cli_spec::help(&["demo".into(), "--help".into()]).unwrap()
+    );
     assert!(
         String::from_utf8(cli(root.path(), &["--help"]).stdout)
             .unwrap()
@@ -4393,11 +4396,20 @@ fn native_demo_is_discoverable_and_early_cancellation_preserves_workspace() {
         .unwrap();
     cancel.stdin.take().unwrap().write_all(b"cancel\n").unwrap();
     let cancelled = cancel.wait_with_output().unwrap();
-    assert!(!cancelled.status.success());
+    assert!(cancelled.status.success());
     assert!(
-        String::from_utf8(cancelled.stderr)
+        String::from_utf8(cancelled.stdout)
             .unwrap()
-            .contains("cancelled before setup")
+            .ends_with(&format!(
+                "{}\n",
+                safeyolo_proxy::cli_spec::template("demo", "cancelled", &[])
+            ))
+    );
+    assert!(
+        value(cli(root.path(), &["agent", "list"]))["agents"]
+            .as_array()
+            .unwrap()
+            .is_empty()
     );
     let workspace = root.path().join("existing-work");
     fs::create_dir(&workspace).unwrap();
@@ -4813,7 +4825,7 @@ fn operator_clear_mounts_updates_saved_agent_and_preserves_other_configuration()
         assert_eq!(&changed["saved_settings"]["id"], saved_id);
         assert_eq!(
             changed["saved_settings"]["folder"],
-            project.to_str().unwrap()
+            project.canonicalize().unwrap().to_str().unwrap()
         );
         assert_eq!(changed["saved_settings"]["memory_mb"], 6144);
         let mut saved: toml_edit::DocumentMut =
@@ -4830,8 +4842,10 @@ fn operator_spec_controls_native_agent_journey() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path().join("selected instance");
     let project = directory.path().join("codey project");
+    let project_alias = directory.path().join("project alias");
     let reference = directory.path().join("references");
     fs::create_dir(&project).unwrap();
+    symlink(&project, &project_alias).unwrap();
     fs::create_dir(&reference).unwrap();
     fs::write(project.join("keep.txt"), "project file").unwrap();
     initialize(&root);
@@ -4851,14 +4865,17 @@ fn operator_spec_controls_native_agent_journey() {
             "agent",
             "add",
             "codey",
-            project.to_str().unwrap(),
+            project_alias.to_str().unwrap(),
             "--no-run",
             "-m",
             &mount,
         ],
     ));
     assert_eq!(created["state"], "saved");
-    assert_eq!(created["agent"]["folder"], project.to_str().unwrap());
+    assert_eq!(
+        created["agent"]["folder"],
+        project.canonicalize().unwrap().to_str().unwrap()
+    );
     let saved_id = created["agent"]["id"].as_str().unwrap();
     assert!(!root.join("data/proxy-process.json").exists());
     assert_eq!(

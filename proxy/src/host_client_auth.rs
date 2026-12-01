@@ -736,7 +736,7 @@ pub(crate) async fn run(arguments: &[String]) -> Result<i32, Error> {
         if mode == saved && mode == "client" {
             Ok(())
         } else {
-            guide(&agent, &mode).await?;
+            guide(&agent, mode).await?;
             if mode == "client" && client == "codex" {
                 crate::host_launch::select_codex_login(&agent).await?;
             }

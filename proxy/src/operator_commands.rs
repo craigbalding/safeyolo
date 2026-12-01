@@ -2920,7 +2920,7 @@ async fn run_inner(root: &Path, args: &[String]) -> Result<(), Error> {
             options.offset
         );
         if let Some(stream) = &stream {
-            path.push_str(&format!("&stream={}", encoded(&stream)));
+            path.push_str(&format!("&stream={}", encoded(stream)));
         }
         let value = admin(root, &path, Method::GET, Value::Null).await?;
         if options.json {

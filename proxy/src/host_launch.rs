@@ -608,17 +608,16 @@ pub(crate) async fn run(args: &[String]) -> Result<i32, Error> {
             if host_lifecycle::runtime(&agent)
                 .await
                 .is_ok_and(|observed| observed["runtime_state"] == "stopped")
+                && let Ok(command) = host_lifecycle::current_instance_command()
             {
-                if let Ok(command) = host_lifecycle::current_instance_command() {
-                    eprintln!(
-                        "{}",
-                        crate::cli_spec::template(
-                            "launch",
-                            "incomplete",
-                            &[("name", &agent.name), ("command", &command)]
-                        )
-                    );
-                }
+                eprintln!(
+                    "{}",
+                    crate::cli_spec::template(
+                        "launch",
+                        "incomplete",
+                        &[("name", &agent.name), ("command", &command)]
+                    )
+                );
             }
         } else if matches!(saved, Ok(None)) {
             eprintln!(
@@ -884,18 +883,19 @@ async fn run_inner(args: &[String]) -> Result<i32, Error> {
     host_commands::start_proxy()
         .await
         .map_err(|error| phase("services", error))?;
-    if host_vault && let Some(selection) = host_selection {
-        if !host_client_auth::authorize_selected(&agent, selection, false).await? {
-            println!(
-                "{}",
-                cli_spec::template(
-                    "launch",
-                    "incomplete",
-                    &[("name", &name), ("command", &command)]
-                )
-            );
-            return Ok(0);
-        }
+    if host_vault
+        && let Some(selection) = host_selection
+        && !host_client_auth::authorize_selected(&agent, selection, false).await?
+    {
+        println!(
+            "{}",
+            cli_spec::template(
+                "launch",
+                "incomplete",
+                &[("name", &name), ("command", &command)]
+            )
+        );
+        return Ok(0);
     }
     if host_vault {
         host_client_auth::ready(&agent).await?;
