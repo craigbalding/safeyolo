@@ -157,6 +157,18 @@ const ENDPOINT: &str = "http://feeds.test/private-test-key/list?token=synthetic-
 const FIRST: &[u8] = b"a.test\nb.test\nc.test\nd.test\n";
 const SECOND: &[u8] = b"b.test\nc.test\nd.test\ne.test\n";
 
+fn cli_executable() -> PathBuf {
+    std::env::var_os("SAFEYOLO_NATIVE_CLI")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| env!("CARGO_BIN_EXE_safeyolo").into())
+}
+
+fn proxy_executable() -> PathBuf {
+    std::env::var_os("SAFEYOLO_NATIVE_PROXY_BINARY")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| env!("CARGO_BIN_EXE_safeyolo-proxy").into())
+}
+
 struct Instance {
     root: PathBuf,
     proxy: String,
@@ -170,12 +182,8 @@ impl Instance {
         let output = instance.cli(&["init"]);
         successful(&output);
         fs::create_dir_all(root.join("bin")).unwrap();
-        symlink(env!("CARGO_BIN_EXE_safeyolo"), root.join("bin/safeyolo")).unwrap();
-        symlink(
-            env!("CARGO_BIN_EXE_safeyolo-proxy"),
-            root.join("bin/safeyolo-proxy"),
-        )
-        .unwrap();
+        symlink(cli_executable(), root.join("bin/safeyolo")).unwrap();
+        symlink(proxy_executable(), root.join("bin/safeyolo-proxy")).unwrap();
         fs::write(root.join("config.toml"),format!("admin_port=0\nflow_store_enabled=false\nparent_proxy={}\n[[listeners]]\nagent_id='alice'\nsocket_path='traffic.sock'\n",json!(origin.address))).unwrap();
         instance
     }
@@ -183,7 +191,7 @@ impl Instance {
         let executable = if self.root.join("bin/safeyolo").exists() {
             self.root.join("bin/safeyolo")
         } else {
-            PathBuf::from(env!("CARGO_BIN_EXE_safeyolo"))
+            cli_executable()
         };
         let mut command = Command::new(executable);
         command

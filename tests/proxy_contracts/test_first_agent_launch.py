@@ -122,6 +122,9 @@ def test_launch_refusal_has_no_setup_service_or_agent_effect(tmp_path, choice, h
     # This control stops before staging. No guest or provider input is used.
     initialized = subprocess.run([str(binary), "--dangerously-allow-root", "--instance-dir", str(root), "init"], capture_output=True, text=True, timeout=15)
     assert initialized.returncode == 0, initialized.stderr
+    # These controls select an existing policy before exercising auth/workspace choices.
+    policy_path = root / "policy.toml"
+    policy_path.write_text(policy_path.read_text() + "\n# Explicit operator policy for this control.\n")
     (root / "bin").mkdir()
     (root / "bin/safeyolo").symlink_to(binary.resolve())
     scripts = root / "assets/contrib"
@@ -165,6 +168,9 @@ def codex_login_launch(tmp_path, _binary_cache):
     initialized = subprocess.run([str(binary), "--dangerously-allow-root", "--instance-dir", str(root), "init"],
                                  capture_output=True, text=True, timeout=15)
     assert initialized.returncode == 0, initialized.stderr
+    # These controls select an existing policy before exercising auth/workspace choices.
+    policy_path = root / "policy.toml"
+    policy_path.write_text(policy_path.read_text() + "\n# Explicit operator policy for this control.\n")
     (root / "bin").mkdir()
     (root / "bin/safeyolo").symlink_to(binary)
     scripts = root / "assets/contrib"
@@ -1079,6 +1085,9 @@ def test_unsupported_launch_harness_is_rejected_before_instance_mutation(tmp_pat
     initialized = subprocess.run([str(artifacts / "safeyolo"), "--dangerously-allow-root", "--instance-dir", str(root), "init"],
                                  capture_output=True, text=True, timeout=15)
     assert initialized.returncode == 0, initialized.stderr
+    # These controls select an existing policy before exercising auth/workspace choices.
+    policy_path = root / "policy.toml"
+    policy_path.write_text(policy_path.read_text() + "\n# Explicit operator policy for this control.\n")
     saved = {name: (root / name).read_bytes() for name in ("policy.toml", "config.toml")}
     result = subprocess.run([str(artifacts / "safeyolo"), "--instance-dir", str(root), "agent", "launch", "--harness", "unknown"],
                             capture_output=True, text=True, timeout=15)
