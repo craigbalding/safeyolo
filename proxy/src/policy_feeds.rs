@@ -87,7 +87,7 @@ struct Configuration {
     sources: BTreeMap<String, Source>,
 }
 
-fn source_name(name: &str) -> Result<(), Error> {
+pub(crate) fn source_name(name: &str) -> Result<(), Error> {
     if name.is_empty()
         || name.len() > 80
         || !name
@@ -469,6 +469,107 @@ pub async fn command(root: &Path, args: &[String]) -> Result<(), Error> {
         _ => return Err("see policy feeds --help".into()),
     }
     Ok(())
+}
+
+/// Describe the selected source without exposing its private endpoint.
+pub(crate) fn first_use_source(root: &Path, name: &str) -> Result<Value, Error> {
+    source_name(name)?;
+    let example = match name {
+        "hagezi" => Some(include_str!("../config/policy-feeds/hagezi.toml")),
+        "stevenblack" => Some(include_str!("../config/policy-feeds/stevenblack.toml")),
+        _ => None,
+    };
+    let bundled = example.map(parse_configuration).transpose()?;
+    let current = configuration(root)?;
+    let source = current
+        .sources
+        .get(name)
+        .or_else(|| bundled.as_ref().and_then(|config| config.sources.get(name)))
+        .ok_or("Configure the selected source with policy feeds configure FILE first.")?;
+    let kind = if bundled
+        .as_ref()
+        .and_then(|config| config.sources.get(name))
+        .is_some_and(|expected| expected.identity() == source.identity())
+    {
+        name
+    } else {
+        "custom"
+    };
+    Ok(
+        json!({"kind":kind,"format":source.format,"scope":source.scope,"configuration_digest":source.adoption_identity(),
+        "on_unavailable":source.on_unavailable,"on_stale":source.on_stale,
+        "max_age_seconds":source.max_age_seconds,
+        "retained":status(root)?["sources"][name]}),
+    )
+}
+
+/// Add a bundled source without replacing unrelated private feed definitions.
+/// Acquisition and validation remain owned by the normal refresh path.
+pub(crate) async fn prepare_first_use(
+    root: &Path,
+    name: &str,
+    expected: &str,
+) -> Result<Value, Error> {
+    source_name(name)?;
+    {
+        let _lock = crate::approvals::lock_policy(&root.join("policy.toml"))?;
+        if first_use_source(root, name)?["configuration_digest"] != expected {
+            return Err(crate::cli_spec::template("policy_setup", "source_changed", &[]).into());
+        }
+        let current = configuration(root)?;
+        if !current.sources.contains_key(name) {
+            let example = match name {
+                "hagezi" => include_str!("../config/policy-feeds/hagezi.toml"),
+                "stevenblack" => include_str!("../config/policy-feeds/stevenblack.toml"),
+                _ => {
+                    return Err(
+                        "Configure the selected source with policy feeds configure FILE first."
+                            .into(),
+                    );
+                }
+            };
+            let path = root.join("policy-feeds.toml");
+            let mut source = if path.try_exists()? {
+                Zeroizing::new(fs::read_to_string(&path)?)
+            } else {
+                Zeroizing::new(String::new())
+            };
+            let (mut document, integers) = crate::policy::parse_toml_for_edit(&source)?;
+            if !document.contains_key("sources") {
+                document["sources"] = toml_edit::Item::Table(toml_edit::Table::new());
+            }
+            let example: toml_edit::DocumentMut = example.parse()?;
+            let definition = example["sources"][name]
+                .as_table()
+                .ok_or("bundled source is not a table")?
+                .clone()
+                .into_inline_table();
+            document["sources"]
+                .as_table_like_mut()
+                .ok_or("sources must be a table")?
+                .insert(name, toml_edit::value(definition));
+            *source = crate::policy::restore_large_toml_integers(&document.to_string(), &integers);
+            parse_configuration(&source)?;
+            let mut temp = tempfile::NamedTempFile::new_in(root)?;
+            use std::io::Write;
+            temp.write_all(source.as_bytes())?;
+            temp.as_file().sync_all()?;
+            temp.persist(path)?;
+            fs::File::open(root)?.sync_all()?;
+        }
+    }
+    // Keep an accepted, still-usable snapshot after a failed refresh, exactly
+    // as ordinary policy feeds do. Never call missing or stale data protective.
+    let refreshed = refresh_due(root, Some(name)).await;
+    let status = status(root)?;
+    let selected = &status["sources"][name];
+    if selected["snapshot"].is_object()
+        && (selected["stale"] == false || selected["on_stale"] == "retain")
+    {
+        return Ok(selected.clone());
+    }
+    refreshed?;
+    Err("Selected feed is unavailable or stale. Source configuration and retry state are retained; policy choices were not applied. Use policy feeds status, then policy feeds refresh NAME or choose another network policy with policy setup.".into())
 }
 pub fn status(root: &Path) -> Result<Value, Error> {
     let mut sources = serde_json::Map::new();

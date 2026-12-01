@@ -471,7 +471,7 @@ fn refresh_checks(root: &Path, proxy: &crate::Proxy) {
     let changed = source.replace("adopted-1", "adopted-2");
     assert_ne!(source, changed);
     fs::write(root.join("policy.toml"), &changed).unwrap();
-    crate::apply_native_policy(&proxy.runtime, &changed).unwrap();
+    crate::apply_native_policy(&proxy.runtime, &changed, None, None).unwrap();
 }
 
 fn adopt_prerequisite(root: &Path, proxy: &crate::Proxy, provider: &Provider, retry: bool) {
@@ -491,7 +491,7 @@ fn adopt_prerequisite(root: &Path, proxy: &crate::Proxy, provider: &Provider, re
     );
     assert_ne!(changed, source);
     fs::write(root.join("policy.toml"), &changed).unwrap();
-    crate::apply_native_policy(&proxy.runtime, &changed).unwrap();
+    crate::apply_native_policy(&proxy.runtime, &changed, None, None).unwrap();
 }
 
 fn prerequisite_value(root: &Path) -> Value {
@@ -1706,7 +1706,7 @@ async fn automatic_pending_admission_revalidates_revocation_without_holding_coor
         );
         assert_ne!(source, revoked);
         if revoke_policy {
-            crate::apply_native_policy(&proxy.runtime, &revoked).unwrap();
+            crate::apply_native_policy(&proxy.runtime, &revoked, None, None).unwrap();
         }
         provider.release.notify_one();
         assert!(pending.await.unwrap().is_err());
@@ -2008,7 +2008,7 @@ async fn automatic_action_failure_is_uncertain_and_cannot_undo_the_completed_tra
     bindings.push(reused);
     let selected: checks::Checks = serde_json::from_value(selected).unwrap();
     let changed = format!("{}\n{base}", toml::to_string(&selected).unwrap());
-    crate::apply_native_policy(&proxy.runtime, &changed).unwrap();
+    crate::apply_native_policy(&proxy.runtime, &changed, None, None).unwrap();
     let mut continuation = input(&work, "continue");
     continuation["reason"] =
         json!("Current admission selection changed; retain earlier action uncertainty");
@@ -2198,7 +2198,7 @@ async fn automatic_service_request_rule_prevents_the_authorized_effect() {
         "{}\n{base}\n[agents.alice.services.fixture]\ncapability='invoke'\n",
         toml::to_string(&named).unwrap()
     );
-    crate::apply_native_policy(&proxy.runtime, &source).unwrap();
+    crate::apply_native_policy(&proxy.runtime, &source, None, None).unwrap();
     let token = proxy
         .runtime
         .read()
@@ -2226,7 +2226,7 @@ async fn automatic_service_request_rule_prevents_the_authorized_effect() {
         "{}\n{base}\n[agents.alice.services.fixture]\ncapability='invoke'\n",
         toml::to_string(&named).unwrap()
     );
-    crate::apply_native_policy(&proxy.runtime, &source).unwrap();
+    crate::apply_native_policy(&proxy.runtime, &source, None, None).unwrap();
     let (status, reply) = post(
         root.path(),
         &format!("http://127.0.0.1:{port}/effect"),
@@ -2247,7 +2247,7 @@ async fn automatic_cli_reads_new_verifiers_and_identifies_recorded_offline_statu
     let source = fs::read_to_string(root.path().join("policy.toml")).unwrap();
     let mut without_bindings: toml_edit::DocumentMut = source.parse().unwrap();
     without_bindings.as_table_mut().remove("work_bindings");
-    crate::apply_native_policy(&proxy.runtime, &without_bindings.to_string()).unwrap();
+    crate::apply_native_policy(&proxy.runtime, &without_bindings.to_string(), None, None).unwrap();
     let work = submit(
         &proxy,
         root.path(),
@@ -2314,7 +2314,7 @@ async fn automatic_cli_reads_new_verifiers_and_identifies_recorded_offline_statu
         "accepted"
     );
 
-    crate::apply_native_policy(&proxy.runtime, &source).unwrap();
+    crate::apply_native_policy(&proxy.runtime, &source, None, None).unwrap();
     let live = crate::native_client::admin(
         &root.path().join("config.toml"),
         &format!("/admin/coord/rooms/owned/work?work_id={id}"),
@@ -2467,7 +2467,7 @@ async fn automatic_current_authority_read_invalidates_a_previously_accepted_find
     let source = fs::read_to_string(root.path().join("policy.toml")).unwrap();
     let changed = source.replace("adopted-1", "adopted-2");
     assert_ne!(source, changed);
-    crate::apply_native_policy(&proxy.runtime, &changed).unwrap();
+    crate::apply_native_policy(&proxy.runtime, &changed, None, None).unwrap();
     let work = crate::native_client::admin(
         &root.path().join("config.toml"),
         &url,
@@ -2489,7 +2489,7 @@ async fn automatic_current_authority_read_invalidates_a_previously_accepted_find
     let mut removed: toml_edit::DocumentMut = changed.parse().unwrap();
     removed.as_table_mut().remove("work_bindings");
     let removed = removed.to_string();
-    crate::apply_native_policy(&proxy.runtime, &removed).unwrap();
+    crate::apply_native_policy(&proxy.runtime, &removed, None, None).unwrap();
     // Current operator selection controls enforcement; an old binding is not permanent policy.
     // Its cancellation still needs the live authority, not merely a changed saved file.
     let before = current_value(root.path(), id);
@@ -2527,7 +2527,7 @@ async fn automatic_current_authority_read_invalidates_a_previously_accepted_find
     assert_eq!(work["acceptance_status"]["state"], "accepted");
     assert_eq!(work["automatic"][0]["state"], "cancelled");
     // Adding a selected verifier later must also make current acceptance pending.
-    crate::apply_native_policy(&proxy.runtime, &source).unwrap();
+    crate::apply_native_policy(&proxy.runtime, &source, None, None).unwrap();
     let work = crate::native_client::admin(
         &root.path().join("config.toml"),
         &url,

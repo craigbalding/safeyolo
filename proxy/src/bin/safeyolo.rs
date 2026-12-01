@@ -603,6 +603,11 @@ async fn run() -> Result<(), Error> {
             };
             safeyolo_proxy::policy_feeds::command(&directory, rest).await
         }
+        [policy, setup, rest @ ..] if policy == "policy" && setup == "setup" => {
+            safeyolo_proxy::policy_setup::command(&config, rest)
+                .await
+                .map(|_| ())
+        }
         [policy, command, path] if policy == "policy" && command == "check" => {
             check(Path::new(path), &policy_directory(&config)?)
         }

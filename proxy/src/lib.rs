@@ -120,6 +120,7 @@ mod peer_support;
 pub mod policy;
 pub mod policy_feeds;
 mod policy_runtime;
+pub mod policy_setup;
 mod prompt_injection;
 mod provider_stream;
 mod python_json;
@@ -1016,8 +1017,19 @@ fn prepare_policy_runtime(previous: &Runtime, policy: policy::Policy) -> Result<
 
 /// Reuse the durable transaction and its rollback callback. The file lock is
 /// acquired before the runtime lock, as in expiry and service mutations.
-pub(crate) fn apply_native_policy(state: &RuntimeState, source: &str) -> Result<Value, Error> {
-    edit_native_policy(state, false, |_| {
+pub(crate) fn apply_native_policy(
+    state: &RuntimeState,
+    source: &str,
+    expected_source: Option<&str>,
+    expected_feed: Option<(&str, &str)>,
+) -> Result<Value, Error> {
+    edit_native_policy(state, false, |saved| {
+        if expected_source.is_some_and(|expected| expected != saved) {
+            return Err(approvals::ApprovalError {
+                kind: approvals::ErrorKind::Invalid,
+                message: "Saved policy changed during review. Run policy setup again to review the current policy.".into(),
+            });
+        }
         let current = state.read().map_err(|_| approvals::ApprovalError {
             kind: approvals::ErrorKind::Activation,
             message: "runtime unavailable".into(),
@@ -1030,6 +1042,18 @@ pub(crate) fn apply_native_policy(state: &RuntimeState, source: &str) -> Result<
                 kind: approvals::ErrorKind::Activation,
                 message: "policy unavailable".into(),
             })?;
+        if let Some((name, digest)) = expected_feed {
+            let selected =
+                policy_feeds::first_use_source(path.parent().unwrap_or(Path::new(".")), name)
+                    .map_err(|error| approvals::invalid(error.to_string()))?;
+            if selected["configuration_digest"] != digest {
+                return Err(approvals::invalid(cli_spec::template(
+                    "policy_setup",
+                    "source_changed",
+                    &[],
+                )));
+            }
+        }
         current
             .policy
             .as_ref()

@@ -746,6 +746,12 @@ async fn run_inner(args: &[String]) -> Result<i32, Error> {
         return Err(cli_spec::UsageError("Agent setup needs a terminal for workspace consent. Use complete agent create/start commands for automation.".into()).into());
     }
     let command = host_lifecycle::current_instance_command()?;
+    // Installation remains noninteractive. A fresh public launch makes the
+    // instance-wide policy choice before agent setup or ordinary traffic.
+    let first_policy = create && crate::policy_setup::fresh(&host_platform::config_path())?;
+    if first_policy && !crate::policy_setup::command(&host_platform::config_path(), &[]).await? {
+        return Ok(0);
+    }
     let saved_host_binding = existing
         .as_ref()
         .map(|agent| host_client_auth::saved_host_binding(agent, harness))
@@ -901,6 +907,21 @@ async fn run_inner(args: &[String]) -> Result<i32, Error> {
         host_client_auth::ready(&agent).await?;
     }
     let previous = host_lifecycle::runtime(&agent).await?;
+    // Reconcile activation on the first attempt and after interrupted setup,
+    // using the existing launch record rather than a second setup-state file.
+    if first_policy || previous["launch_id"].is_null() {
+        let policy = crate::native_client::admin(
+            &host_platform::config_path(),
+            "/admin/policy/baseline",
+            hyper::Method::GET,
+            serde_json::Value::Null,
+            Duration::from_secs(5),
+        )
+        .await?;
+        if policy["status"] != "active" || policy["saved_matches_active"] != true {
+            return Err(crate::cli_spec::template("policy_setup", "apply_uncertain", &[]).into());
+        }
+    }
     let started = start(&agent);
     tokio::pin!(started);
     tokio::select! {

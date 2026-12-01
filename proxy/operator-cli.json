@@ -3842,6 +3842,59 @@
       "options": [],
       "example": "",
       "effects": "Saved policy and active policy are distinct. Read-only validation and evaluation activate nothing."
+    },
+    {
+      "path": "policy setup",
+      "args": "",
+      "purpose": "Choose or revisit network and content policy.",
+      "route": "native",
+      "aliases": [],
+      "options": [
+        [
+          [
+            "--network"
+          ],
+          "recommended|allowlist|unrestricted|keep",
+          "Select destination policy."
+        ],
+        [
+          [
+            "--content"
+          ],
+          "none|secrets|secrets-pii|custom|keep",
+          "Select additional content checks."
+        ],
+        [
+          [
+            "--feed"
+          ],
+          "NAME",
+          "Use HaGeZi, StevenBlack, or an already configured source."
+        ],
+        [
+          [
+            "--patterns"
+          ],
+          "FILE",
+          "Review native scan_patterns or literal keywords from a private TOML file."
+        ],
+        [
+          [
+            "--preview"
+          ],
+          null,
+          "Show the proposed policy without saving or acquiring a list."
+        ],
+        [
+          [
+            "--apply"
+          ],
+          null,
+          "Apply explicit choices without prompting."
+        ]
+      ],
+      "example": "policy setup",
+      "effects": "Choices affect this instance. Existing custom rules, credentials and budgets remain. Interactive use shows a review before applying. Automation supplies both choices and --apply or --preview. Recommended access uses the maintained HaGeZi threat list; --feed stevenblack selects its adware/malware list. Custom sources use policy feeds configure FILE, then --feed NAME. DNS remains unchanged. Use policy show to verify running activation."
     }
   ],
   "outputs": {
@@ -3986,7 +4039,7 @@
       "services": "Services - inspect and authorize scoped access\n\n  list                     List accepted service definitions\n  show NAME                Show a service and its capabilities\n  authorize AGENT SERVICE  Grant a selected capability\n  authorized AGENT         Inspect an agent's service access\n  revoke AGENT SERVICE     Remove that agent's service access\n\nAdvanced\n  bind                     Approve contract values for a capability\n  approvals                List pending credential permissions\n  approve                  Grant a risky route's offered lifetime\n  grants                   List risky-route grants\n  revoke-grant ID          Revoke a risky-route grant\n  generate FILE            Generate a definition or host projections offline\n  check FILE               Validate a definition or host package offline\n  assess-host              Assess selected host authority offline\n\nMore commands and options: safeyolo services --help\n",
       "services --help": "Services - inspect and authorize scoped access\nUsage: safeyolo services COMMAND\n\n  list\n  show NAME\n  authorize AGENT SERVICE --capability NAME [--credential NAME] [--account NAME]\n            [--host HOST] [--allow-host-network]\n  authorized AGENT\n  revoke AGENT SERVICE\n  bind AGENT SERVICE CAPABILITY --bindings FILE\n  approvals\n  approve AGENT SERVICE METHOD PATH [--lifetime once|session|remembered]\n  grants\n  revoke-grant ID\n  generate OPENAPI_OR_HOST_PACKAGE_FILE\n  check DEFINITION_OR_HOST_PACKAGE_FILE\n  check HOST_PACKAGE_FILE GENERATED_PROJECTIONS_FILE\n  assess-host TARGET_CONFIG_JSON ISSUER_ID GRANT_ID\n              [--proposed-grant FILE] [--known-effects FILE]\n\nlist/show read the running gateway's accepted catalogue.\nauthorize selects a capability, account and credential; credential-free services\nomit --credential. --host maps the selected destination.\n--allow-host-network explicitly permits host-wide network access.\nService authorization, credential permission, contract binding and risky-route\ngrants are separate. revoke keeps the stored credential for other uses.\ngenerate/check/assess-host are offline; they activate nothing and grant no access.\ngenerate emits its requested document on stdout.\n--json selects complete structured results where supported; it never prompts.\n\nExample: safeyolo services authorize demo notes --capability read-notes --credential notes-key\nUse safeyolo services COMMAND --help for that command's options and effects.\n",
       "services authorize --help": "Grant an agent one service capability through the running gateway.\nUsage: safeyolo services authorize AGENT SERVICE --capability NAME\n           [--credential NAME] [--account NAME] [--host HOST] [--allow-host-network]\n           [--json]\n\n  --capability NAME    Select a capability from services show SERVICE\n  --credential NAME    Select a stored credential; omit for credential-free services\n  --account NAME       Select the account used by this capability\n  --host HOST          Map the service destination\n  --allow-host-network  Explicitly permit host-wide network access\n  --json               Return the complete result\n\nCredential policy and risky-route controls still apply.\nExample: safeyolo services authorize demo notes --capability read-notes --credential notes-key\n",
-      "policy": "Policy - inspect, validate and activate access rules\n\n  show                     Inspect saved versus effective policy\n  check FILE               Validate a policy without activating it\n  evaluate FILE REQUEST    Evaluate a request description offline\n  apply FILE               Validate and activate a policy\n  capabilities             Show supported policy controls\n\nAdvanced\n  assess REQUEST_ID FILE   Assess a candidate against a retained snapshot\n  restore APPROVAL_ID      Prepare a snapshot restore for review\n  feeds                    Inspect and manage destination feeds\n\nMore commands and options: safeyolo policy --help\n",
+      "policy": "Policy - inspect, validate and activate access rules\n\n  show                     Inspect saved versus effective policy\n  check FILE               Validate a policy without activating it\n  evaluate FILE REQUEST    Evaluate a request description offline\n  apply FILE               Validate and activate a policy\n  capabilities             Show supported policy controls\n\nAdvanced\n  assess REQUEST_ID FILE   Assess a candidate against a retained snapshot\n  restore APPROVAL_ID      Prepare a snapshot restore for review\n  feeds                    Inspect and manage destination feeds\n\nMore commands and options: safeyolo policy --help\n\n  setup                    Review/change network and content choices\n",
       "policy --help": "Policy - inspect, validate and activate access rules\nUsage: safeyolo policy COMMAND\n\n  show [--json]\n  check FILE\n  evaluate FILE REQUEST_JSON [--json]\n  apply FILE [--json]\n  capabilities [--json]\n  assess SNAPSHOT_REQUEST_ID FILE [--json]\n  restore APPROVAL_ID --operation-id req-ID [--json]\n  feeds example|configure|status|refresh|rollback\n\nshow distinguishes saved and effective policy; unavailable active state stays\nunknown. check/evaluate are offline and spend no quota. apply activates validated\npolicy. assess uses a retained snapshot; restore prepares a separate decision.\nFeeds keep their accepted snapshot until a successful refresh or selected rollback.\n\nExample: safeyolo policy check ./policy.toml\nFeed syntax: safeyolo policy feeds --help\nUse safeyolo policy COMMAND --help for that command's options and effects.\n",
       "tls": "TLS - certificates, upstream trust and passthrough\n\n  ca                       Inspect this instance's public CA\n  upstream                 Show or select an additional upstream CA bundle\n  passthrough              List, add or remove passthrough destinations\n\nMore commands and options: safeyolo tls --help\n",
       "tls --help": "TLS - certificates, upstream trust and passthrough\nUsage: safeyolo tls COMMAND\n\n  ca [--pem] [--json]\n  upstream [FILE | --clear] [--json]\n  passthrough list [--json]\n  passthrough add HOST[:PORT] [--json]\n  passthrough remove HOST[:PORT] [--json]\n\nca reads the selected CA; --pem exports its public certificate only.\nupstream adds trust to packaged public roots; --clear removes only that addition.\nPassthrough keeps TLS end to end. HTTP credential and route checks are unavailable\non that traffic; network controls remain.\nSettings changes apply at the next proxy start. Existing connections are unchanged.\n\nExample: safeyolo tls upstream ./company-ca.pem\nUse safeyolo tls COMMAND --help for that command's options and effects.\n",
@@ -4558,6 +4611,63 @@
       "proxy_start_failed": "Coord active on {client_port}/{monitor_port}; proxy startup failed. Inspect: {command} status",
       "tls_material_prompt": "TLS material [generate/renew/import/reuse; default {default}]: ",
       "cancelled_step": "Connection change cancelled. Completed saved steps and prepared files are retained.\nResume: {command} configure connection"
+    },
+    "policy_setup": {
+      "usage": "Use policy setup --help. Supply --network and --content with --apply or --preview for automation.",
+      "nonterminal": "Policy choices need a terminal, or explicit --network and --content with --apply or --preview. Installation and init do not ask questions. Unrestricted destinations are never selected by skipping this review.",
+      "current": "Policy choices for {root}\nSaved default destinations: {current_egress}; first-use source: {current_source}; built-in patterns: {current_sets}.\nThis review changes instance-wide defaults. Existing host and agent rules keep their precedence. Live activation is verified only after applying.",
+      "network": "Where may agents connect?\n  1  Recommended: internet access with HaGeZi threat blocking\n     Blocks listed threat domains and descendants. Unlisted sites are not necessarily safe.\n  2  Only approved destinations: SafeYOLO development starter 2026-12-01\n     Exact package-registry and coding-service hosts; other destinations are denied.\n     A permitted registry does not make its packages trustworthy.\n  3  Unrestricted destinations: no first-use destination exclusions\n     Credential controls and other existing rules still apply.\n  k  Keep a policy you have already supplied\n  q  Cancel\nOther lists: --feed stevenblack adds adware/malware exclusions; custom sources use policy feeds configure FILE, then --feed NAME. No advertising or content-category list is silently selected.\nDNS stays unchanged; protective DNS needs a separate routing integration.",
+      "network_prompt": "Network choice [1/2/3/k/q]: ",
+      "network_invalid": "Choose recommended, allowlist, unrestricted or keep; use policy setup --help.",
+      "fresh_choice": "The fresh policy has no selected threat exclusions. Choose recommended, allowlist or explicitly unrestricted. No policy changes were applied.",
+      "content": "What additional content should SafeYOLO check?\n  1  No additional built-in patterns; retain existing custom rules\n  2  Secret formats: block selected key/private-key patterns\n  3  Secret formats plus personal information (PII) detection: PII matches are logged, not blocked\n  4  Review a custom keyword/pattern file\n  k  Keep current checks\n  q  Cancel\nRules inspect supported HTTP and WebSocket text in both directions. Secret rules also inspect selected URLs/headers; PII and literal keywords inspect bodies. Coverage is limited; false positives are possible. Streamed or unsupported text is not a clean scan. Credential-header protection is separate and stays unchanged. Selecting blocking checks also enables enforcement of existing custom blocking rules.",
+      "content_prompt": "Content choice [1/2/3/4/k/q]: ",
+      "content_invalid": "Choose none, secrets, secrets-pii, custom or keep; use policy setup --help.",
+      "pattern_prompt": "Private TOML pattern file (q cancels): ",
+      "pattern_file": "Use a private TOML file with keywords = [\"literal text\"] and/or [[scan_patterns]] rules. Supply --patterns FILE with --content custom. No private examples need to leave this host.",
+      "pattern_invalid": "A custom rule was skipped or did not compile. Correct the pattern file, then review it again. No policy changes were applied.",
+      "pattern_collision": "A custom rule name already exists with different content. Use a distinct name or review the change through policy check/apply. Existing rules were preserved.",
+      "custom_collision": "An existing first-use list/rule contains custom changes. Review those changes through policy check/apply; setup did not replace them.",
+      "custom_review": "Custom rules to review (names, expressions, directions, scopes and actions):",
+      "review": "Review policy for {root}\nScope: this instance; existing host rules and {existing_rule_count} agent-specific policies retain precedence.\nDestination choice: {network_choice}; selected maintained source: {feed_name}.\nContent choice: {content_choice}. PII stays log-only; credential protection stays separate.\nUnknown credentials: {credential_choice}; wildcard request rate/minute: {rate_value}; instance request budget: {budget_value}. Values shown as unavailable are inherited or absent; inspect full policy for details.\nA selected list is acquired and validated on Apply. Missing or stale selected data cannot become a protected result. DNS is unchanged.\nCustom rules and unrelated settings remain. Details shows the exact proposed policy, including starter destinations and custom checks.",
+      "apply_prompt": "Apply these choices [a apply/d details/p preview only/q cancel]: ",
+      "cancelled": "Policy choices were not applied. Return with policy setup.",
+      "active": "Policy choices are active for this instance. Review/change: {command} policy setup",
+      "saved": "Policy choices saved; live activation is unverified. Start this instance, then inspect {command} policy show. Review/change: {command} policy setup",
+      "feed_failed": "Selected list acquisition failed. Feed configuration/retry state may be saved; policy choices were not applied. Inspect policy feeds status, retry with policy feeds refresh NAME, or change the selection with policy setup.",
+      "apply_uncertain": "Policy activation was not confirmed. Inspect policy show for saved/active state before applying again. Completed feed acquisition is retained; no automatic retry was made.",
+      "admin_unavailable": "The proxy is running but its policy state is unavailable. Policy choices were not saved. Restore the Admin API, then inspect policy show and repeat policy setup.",
+      "changed": "Saved policy changed during review. Policy choices were not applied. Run policy setup again to review the current policy.",
+      "discovery": "Review/change network and content policy: {command} policy setup",
+      "control_state": "Credential guard: {credential_enabled}; configured action: {credential_action}.\nBuilt-in pattern sets: {effective_sets}; custom patterns: {custom_pattern_count}.",
+      "source_state": "List: {source_kind}; matching: {source_scope}.\nBefore Apply: {source_freshness}. Maximum evidence age: {source_age} seconds; when stale: {source_stale}.",
+      "active_feed_unavailable": "Policy choices were applied, but selected threat evidence is unavailable or stale. The feed failure policy governs traffic. Inspect policy show and policy feeds status; refresh or change the source with policy setup. No protected result is claimed.",
+      "retained_stale": "Selected source evidence is stale. Its explicit retain policy keeps the last accepted members; this is not fresh threat protection. Inspect policy feeds status to refresh or policy setup to change it.",
+      "network_recommended": "internet access with selected list exclusions",
+      "network_allowlist": "only development-starter destinations",
+      "network_unrestricted": "unrestricted destinations; other custom rules remain",
+      "network_keep": "retain current destination policy",
+      "content_none": "no additional built-in patterns; custom rules remain",
+      "content_secrets": "selected secret-format checks",
+      "content_secrets-pii": "secret-format checks and log-only personal information detection",
+      "content_custom": "reviewed custom keywords/patterns",
+      "content_keep": "retain current content checks",
+      "source_hagezi": "HaGeZi TIF Mini, threat-oriented exclusions",
+      "source_stevenblack": "StevenBlack, adware/malware exclusions",
+      "source_custom": "operator-configured source; coverage is operator-defined",
+      "scope_domain_suffix": "listed domains and their subdomains",
+      "scope_hostname": "exact hostnames",
+      "stale_deny": "deny governed network requests",
+      "stale_retain": "retain the last accepted members",
+      "source_missing": "not acquired; Apply must acquire and validate the list",
+      "source_current": "accepted snapshot is current",
+      "source_expired": "accepted snapshot is stale",
+      "source_unknown": "freshness unavailable",
+      "feed_option": "--feed selects a source for --network recommended. Choose recommended or omit --feed; no policy choices were applied.",
+      "patterns_option": "--patterns needs --content custom. Choose custom to review that file; no policy choices were applied.",
+      "source_changed": "Selected source changed during review. Policy choices were not applied. Run policy setup again to review the current source, scope and freshness policy.",
+      "source_none": "none selected",
+      "preparing": "Preparing the selected policy and lists. The result will say whether activation was verified."
     }
   },
   "decisions": {
@@ -4899,6 +5009,41 @@
         "default": "generate",
         "prompt": "tls_material_prompt",
         "invalid": "Choose generate, renew, import, reuse or q."
+      }
+    },
+    "policy_setup": {
+      "network": {
+        "prompt": "network_prompt",
+        "keys": [
+          "1",
+          "2",
+          "3",
+          "k"
+        ],
+        "default": null,
+        "invalid": "Choose 1, 2, 3, k or q."
+      },
+      "content": {
+        "prompt": "content_prompt",
+        "keys": [
+          "1",
+          "2",
+          "3",
+          "4",
+          "k"
+        ],
+        "default": null,
+        "invalid": "Choose 1, 2, 3, 4, k or q."
+      },
+      "apply": {
+        "prompt": "apply_prompt",
+        "keys": [
+          "a",
+          "d",
+          "p"
+        ],
+        "default": null,
+        "invalid": "Choose a, d, p or q."
       }
     }
   },
@@ -5667,7 +5812,26 @@
     "credential_count": "Number of distinct credential fingerprints in this selected canonical request; not the number of failed requests.",
     "acl_changes": "Runtime ACL rows rendered from the selected existing changes and pending payload paths; empty plans have no ACL summary.",
     "directories": "Only actual directory traversal paths in the selected runtime ACL plan.",
-    "runtime_paths": "Only parent directories of selected runtime files in the runtime ACL plan."
+    "runtime_paths": "Only parent directories of selected runtime files in the runtime ACL plan.",
+    "network_choice": "Explicit network selection validated by policy_setup; no unrestricted default.",
+    "content_choice": "Explicit content selection validated by policy_setup.",
+    "feed_name": "Selected private feed configuration name; endpoints and provider keys are not rendered.",
+    "budget_value": "Current policy budget; other named budgets remain visible in progressive policy detail.",
+    "rate_value": "Current wildcard rate; existing specific host and agent limits retain precedence.",
+    "credential_choice": "Current wildcard unknown_creds action; separate credential controls remain unchanged.",
+    "existing_rule_count": "Number of existing agent policy tables in the proposed source.",
+    "current_egress": "Saved wildcard egress action, not an observation of live activation.",
+    "current_sets": "Saved builtin_sets; an omitted array uses the scanner default.",
+    "credential_enabled": "Current selected policy control or maintained-source configuration/retained status, read by policy_setup; no live activation inferred.",
+    "credential_action": "Current selected policy control or maintained-source configuration/retained status, read by policy_setup; no live activation inferred.",
+    "source_kind": "Current selected policy control or maintained-source configuration/retained status, read by policy_setup; no live activation inferred.",
+    "source_scope": "Current selected policy control or maintained-source configuration/retained status, read by policy_setup; no live activation inferred.",
+    "source_age": "Current selected policy control or maintained-source configuration/retained status, read by policy_setup; no live activation inferred.",
+    "source_stale": "Current selected policy control or maintained-source configuration/retained status, read by policy_setup; no live activation inferred.",
+    "current_source": "Saved or proposed native policy settings read by policy_setup; omitted builtin_sets means the existing empty default.",
+    "effective_sets": "Saved or proposed native policy settings read by policy_setup; omitted builtin_sets means the existing empty default.",
+    "custom_pattern_count": "Saved or proposed native policy settings read by policy_setup; omitted builtin_sets means the existing empty default.",
+    "source_freshness": "Whether the selected source has a retained accepted snapshot, with current/stale/unavailable freshness from policy_feeds.status; no activation inferred."
   },
   "scenario_bindings": {
     "operator_home": "/home/sam",
