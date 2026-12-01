@@ -1441,6 +1441,60 @@ observed response origin when known; an unknown origin stays unknown. A delayed
 Codex decision does not mean its old login request remains in flight. Preserve
 saved login and inspect actual task effects before a supported client retry.
 
+For observation 24, native Codex's device-code flow and subsequent workspace
+routing are separate states. The observed timeout is not evidence that no login
+was saved. The proposed recovery preserves the existing agent/home and directs
+the operator straight to the pending decision:
+
+```text
+[native Codex device-code sign-in in codex-demo]
+workspace routing discovery timed out
+[deliberate detach; no automatic sandbox stop]
+$ safeyolo watch
+codex-demo -> chatgpt.com
+Observed: GET, HTTPS port 443; 2 blocked requests; request path unavailable
+Credential: unknown_secret in Authorization; account, type and origin unknown
+Permission: this exact credential to this host, all ports, methods and paths.
+  a  Allow for codex-demo's current run
+  p  Allow for all current and future agents until removed
+  d  Deny this request
+  l  Later
+  e  Details
+  q  Quit
+Choice [l]: p
+[verify the exact decision applied; quietly monitor]
+q
+$ safeyolo agent stop codex-demo
+codex-demo stopped.
+$ safeyolo agent launch --name codex-demo
+[inspect/reuse the retained login; resume Codex without another device-code flow]
+```
+
+The stop/relaunch commands are the proposed recovery, not a reconstruction of
+unrecorded commands in Craig's session. Before suggesting another sign-in, launch
+inspects the retained login. A found login is reused; provider validity remains
+unknown until its request succeeds. If the read is unavailable, report that
+uncertainty without deleting the file or treating it as missing. If no login was
+saved, offer the explicit native guest sign-in from section 3.
+
+Different exact fingerprints can require distinct decisions. A later request
+does not prove that the same fingerprint was blocked again. Requested details
+compare canonical safe identities, current run and decision/HTTP timing; they do
+not display secret values or infer a credential type from `unknown_secret`.
+The normal `p` key works for the displayed persistent option. An approval does
+not initiate a new Codex login, prove provider sign-in success or replay a failed
+request. If another decision is pending, show that actual request with the same
+short interaction rather than repeatedly instructing device-code sign-in.
+
+The operator reported that relaunching the existing agent after the approvals
+worked without further device-code authentication. That supports the recovery;
+the timeout and repeated-approval causes remain unconfirmed. This document does
+not invent a root cause or broaden credential permission to avoid investigation.
+Later installed first-use acceptance must include the actual fresh device-code,
+delayed-decision and retained-login recovery path and the ordinary successful
+path. It must aim to reach routing readiness without needing the recovery
+relaunch. No personal login or new live model request is used to draft this text.
+
 The same watch sequence presents service capability, contract binding,
 risky-route, policy-change/snapshot, diagnostic-disclosure, Coord and operator
 actions. Their summary contains the actual target and offered effect instead
@@ -2359,6 +2413,16 @@ authority and exact-output review retain their existing semantics.
 $ safeyolo coord room list
 ROOM     MEMBERS
 project  2
+$ safeyolo coord room create demo
+Created room demo.
+$ safeyolo coord room create demo
+Room demo already exists. No change.
+$ safeyolo coord grant demo coordinator
+Granted coordinator access to demo (receive, send, page_operator).
+$ safeyolo coord grant demo coordinator
+coordinator already has this access to demo. No change.
+$ safeyolo coord revoke demo coordinator
+Revoked coordinator's access to demo.
 $ safeyolo coord status project
 project - current room observations
 Members: 2
@@ -2386,6 +2450,16 @@ to a human or accepted as work. Chat reuses the selected room; EOF exits it.
 History labels canonical senders/sequences and bounded retention. Failed reads
 do not report no messages. Grant/revoke report the exact room permissions and
 durable agent, without implying target host authority.
+
+Coord room/membership success ends at its explicit action sentence. It appends
+no operation identifier or unsolicited JSON/help instruction. Complete receipts
+remain in explicit JSON. Failure names the actual action/cause, for example
+`Could not grant coordinator access to demo: agent identity unavailable. No
+membership changed.` An uncertain creation says `Room-creation outcome unknown.
+Inspect: safeyolo coord room list`; an uncertain grant says `Membership outcome
+unknown. Inspect: safeyolo coord status demo`. The original operation is retained
+for reconciliation. Neither a missing reply nor an already-exists result starts
+another mutation automatically.
 
 `factory setup FILE` previews the exact selected contract and affected roles,
 then uses its existing snapshot approval, preparation, role-local authentication
@@ -2592,6 +2666,8 @@ tests written or run for this proposal.
 | [18 normal exit](https://github.com/craigbalding/safeyolo/issues/1716#issuecomment-7305404944) | Section [5](#5-agent-identity-lists-control-and-recovery) normal zero exit → shell, explicit detach/reattach, visible failed exit | `host_launch.rs`, `host_lifecycle.rs`, guest launcher scripts; Host/PTY |
 | [21 ordinary exit stops sandbox](https://github.com/craigbalding/safeyolo/issues/1716#issuecomment-7306177159), superseding 18's earlier keep-running default | Section [5](#5-agent-identity-lists-control-and-recovery): verified A Python history, ordinary exit/cessation/restart, explicit keep-running, persistent ownership, detach/lost connection and refused/failed stop | A `agent_lifecycle.py:491`; P native delegation at `agent_lifecycle.py:279`; existing host lifecycle/launch owners; Spec/Host/PTY after approval |
 | [22 long guest-upgrade progress](https://github.com/craigbalding/safeyolo/issues/1716#issuecomment-7306236879) | Section [11](#11-maintain-the-instance-and-use-deliberate-advanced-tools): measured download, verification/preparation, redirected/JSON progress, failure/interruption and next-boot completion | Existing guest acquisition/download timing/archive/selection owners; Spec/Human/guest-upgrade tests after approval |
+| [24 device-code routing timeout](https://github.com/craigbalding/safeyolo/issues/1716#issuecomment-7306420832), [distinct unknown-secret approvals](https://github.com/craigbalding/safeyolo/issues/1716#issuecomment-7306467930), [relaunch recovery](https://github.com/craigbalding/safeyolo/issues/1716#issuecomment-7306490034) | Sections [3](#3-launch-choose-a-harness-and-reach-the-client)/[6](#6-review-requests-directly-and-return-to-monitoring): provider sign-in versus routing, usable persistent key, exact-fingerprint decisions, retained-login inspection and recovery without needless reauthentication; cause remains unconfirmed | Existing Codex login, routing, approval and lifecycle owners; Spec/Human/Host/PTY after approval |
+| [25 Coord success clarity](https://github.com/craigbalding/safeyolo/issues/1716#issuecomment-7306526697) | Section [11](#11-maintain-the-instance-and-use-deliberate-advanced-tools): created/granted/revoked versus already-exists/no-change/failure/uncertain; complete receipts stay explicit | Existing `coord_rooms`/membership/room-status renderers and native Coord contracts; Spec after approval |
 | [23 empty Codex login](https://github.com/craigbalding/safeyolo/issues/1716#issuecomment-7306353887) | Section [3](#3-launch-choose-a-harness-and-reach-the-client): neither login exists, Enter starts native guest sign-in; cancel/EOF retain state; explicit file-copy source stays in deliberate auth guidance | Existing `host_launch::select_codex_login` and guest-login copy/adoption owners; Spec/Human/Host/PTY after approval |
 | [19 good agent overview](https://github.com/craigbalding/safeyolo/issues/1716#issuecomment-7305429374), [20 list only](https://github.com/craigbalding/safeyolo/issues/1716#issuecomment-7305493130) | Sections [2](#2-discover-actions-without-reading-a-manual)/[5](#5-agent-identity-lists-control-and-recovery) preserve overview; populated compact harness/state table ends immediately | P agent inventory; Spec and `host_commands.rs`; Human |
 | Human names, collision/rename, hostname/tmux; reopened secure-home defect | Section [5](#5-agent-identity-lists-control-and-recovery) identity-preserving rename/refusal, names and terminal identity; section 3 first setup | P/D agent/lifecycle; `host_agents`, `host_launch`, OCI boot/home and tmux owners; Human/Host |
