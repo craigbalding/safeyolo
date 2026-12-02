@@ -41,15 +41,21 @@ class ComponentScopeTests(unittest.TestCase):
     def test_component_production_and_inputs_stay_in_analysis_scope(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            paths = ["proxy/src/lib.rs", "cli/src/safeyolo/launcher.py",
-                     "proxy/inspection/src/inspection.rs", "proxy/inspection/tests/unit/inspection_tests.rs",
-                     "proxy/inspection/Cargo.toml", "proxy/inspection/data/inspection/unicode.json"]
+            sources = ["proxy/src/lib.rs", "cli/src/safeyolo/launcher.py",
+                       "proxy/inspection/src/inspection.rs", "proxy/operator-cli/src/lib.rs",
+                       "proxy/operator-cli/src/cli_spec.rs", "proxy/operator-cli/src/terminal_input.rs"]
+            tests = ["proxy/inspection/tests/unit/inspection_tests.rs", "proxy/operator-cli/tests/terminal_input.rs",
+                     "proxy/operator-cli/src/terminal_input_tests.rs"]
+            inputs = ["proxy/inspection/Cargo.toml", "proxy/inspection/data/inspection/unicode.json",
+                      "proxy/operator-cli/Cargo.toml", "proxy/operator-cli/build.rs",
+                      "proxy/operator-cli.json", "proxy/operator_cli_codegen.rs"]
+            paths = sources + tests + inputs
             for name in paths:
                 path = root / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text("")
-            self.assertEqual(source_paths(root), set(paths[:3]))
-            self.assertEqual(input_paths(root), set(paths[4:]))
+            self.assertEqual(source_paths(root), set(sources))
+            self.assertEqual(input_paths(root), set(inputs))
 
 
 class DriftControls(unittest.TestCase):
@@ -127,12 +133,16 @@ class DriftControls(unittest.TestCase):
         symbol = next(item for item in credential["symbols"] if item.endswith("::expose_secret"))
         source = "proxy/inspection/src/secret.rs"
         self.write(self.candidate, source, (ROOT / source).read_text())
+        terminal = "proxy/operator-cli/src/terminal_input.rs"
+        self.write(self.candidate, terminal, (ROOT / terminal).read_text())
         self.write(self.trusted, "docs/assurance-map.toml", MAP.replace("symbols = [", f"symbols = [{json.dumps(symbol)}, "))
         self.write(self.candidate, "proxy/inspection/src/new_helper.rs", 'fn dial() { TcpStream::connect("other.test:443"); }')
         current = analyze(self.trusted, self.candidate)
         self.assertIn(symbol, current["mapped_functions"])
         self.assertEqual(current["stale_symbols"], [])
         self.assertTrue(any(item["rule"] == "rust-network" and item["path"] == "proxy/inspection/src/new_helper.rs"
+                            for item in current["operations"]))
+        self.assertTrue(any(item["rule"] == "rust-process-ffi" and item["path"] == terminal
                             for item in current["operations"]))
 
     def test_qualified_rust_operations_in_new_helpers(self) -> None:

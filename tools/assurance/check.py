@@ -39,6 +39,10 @@ CONTROL_DIRS = ("tools/assurance", ".github/workflows")
 INPUT_FILES = (
     "proxy/Cargo.toml",
     "proxy/inspection/Cargo.toml",
+    "proxy/operator-cli/Cargo.toml",
+    "proxy/operator-cli/build.rs",
+    "proxy/operator-cli.json",
+    "proxy/operator_cli_codegen.rs",
     "proxy/Cargo.lock",
     "proxy/build.rs",
     "proxy/rust-toolchain.toml",
@@ -51,7 +55,7 @@ INPUT_FILES = (
     "cli/src/safeyolo/guest-proxy-forwarder.sh",
 )
 INPUT_DIRS = ("proxy/vendor", "proxy/data", "proxy/inspection/data", "proxy/.cargo", "vm/Sources")
-SOURCE_DIRS = ("proxy/src", "proxy/inspection/src", "cli/src/safeyolo", "pdp")
+SOURCE_DIRS = ("proxy/src", "proxy/inspection/src", "proxy/operator-cli/src", "cli/src/safeyolo", "pdp")
 
 
 class AnalysisError(Exception):
@@ -92,7 +96,7 @@ def source_paths(root: Path) -> set[str]:
     selected = set()
     for path in paths:
         parts = Path(path).parts
-        if path.startswith(("proxy/src/", "proxy/inspection/src/")):
+        if path.startswith(("proxy/src/", "proxy/inspection/src/", "proxy/operator-cli/src/")):
             if (not path.endswith(".rs") or any(part == "tests" or part.endswith("_tests") for part in parts)
                     or path.endswith(("tests.rs", "_tests.rs", "test_owned_endpoint.rs"))):
                 continue
