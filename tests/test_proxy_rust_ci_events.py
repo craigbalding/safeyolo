@@ -295,7 +295,7 @@ def test_linux_input_retention_requires_successful_producers_after_test_failure(
     assert not job.get("continue-on-error")
 
 
-@pytest.mark.parametrize("failure", [None, "identity", "symbol", "line", "lookup", "panic"])
+@pytest.mark.parametrize("failure", [None, "identity", "profile", "symbol", "line", "lookup", "panic", "rebuilt"])
 def test_production_diagnostics_check_the_retained_executable_and_panic(tmp_path, failure):
     steps = rust_workflow()["jobs"]["focused-pr"]["steps"]
     check = next(step for step in steps if step.get("name") == "Verify production proxy diagnostics")
@@ -307,15 +307,22 @@ def test_production_diagnostics_check_the_retained_executable_and_panic(tmp_path
         (tmp_path / directory).mkdir(parents=True)
     revision = "a" * 40
     selected = "b" * 40 if failure == "identity" else revision
+    profile = "debug" if failure == "profile" else "production"
     programs = {
+        "proxy/target/release/safeyolo": "exit 0\n",
+        "proxy/target/release/safeyolo-coord": "exit 0\n",
         "proxy/target/release/safeyolo-proxy":
-            f"printf 'safeyolo-proxy 0.1.0 commit={selected} profile=production\\n'\n",
+            f"printf 'safeyolo-proxy 0.1.0 commit={selected} profile={profile}\\n'\n",
         "commands/nm": "printf '00000001 t safeyolo_proxy::" +
             ("other" if failure == "symbol" else "main") + "\\n'\n",
         "commands/addr2line": "exit 42\n" if failure == "lookup" else
             "printf '" + ("??:0" if failure == "line" else "/source/proxy/src/main.rs:11") + "\\n'\n",
         "scripts/cargo_with_space.sh":
-            'printf "%s\\n" "$*" > cargo-call\n' + ("exit 43\n" if failure == "panic" else ""),
+            'touch cargo-call\nexit 99\n',
+        "commands/cargo": 'touch cargo-call\nexit 99\n',
+        "commands/python3": 'printf "%s\\n" "$*" > python-call\n' +
+            ("exit 43\n" if failure == "panic" else
+             "printf '\\n' >> proxy/target/release/safeyolo-proxy\n" if failure == "rebuilt" else ""),
     }
     for name, body in programs.items():
         path = tmp_path / name
@@ -327,12 +334,11 @@ def test_production_diagnostics_check_the_retained_executable_and_panic(tmp_path
                  SAFEYOLO_BUILD_REVISION=revision, BASH_ENV=os.devnull), timeout=10,
     )
     assert (result.returncode == 0) == (failure is None), result.stderr
-    if failure in (None, "panic"):
-        assert (tmp_path / "cargo-call").read_text().strip() == (
-            "test --release --manifest-path proxy/Cargo.toml --locked --test version"
-        )
+    assert not (tmp_path / "cargo-call").exists()
+    if failure in (None, "panic", "rebuilt"):
+        assert (tmp_path / "python-call").read_text().strip() == "tests/test_rust_build_identity.py"
     else:
-        assert not (tmp_path / "cargo-call").exists()
+        assert not (tmp_path / "python-call").exists()
 
 
 @pytest.mark.parametrize("failure", [None, "compiler", "missing", "ambiguous", "entry"])
@@ -574,6 +580,9 @@ def test_full_matrix_is_overnight_or_explicit_and_uses_the_exact_head() -> None:
     steps = {step.get("name"): step for step in job["steps"]}
     assert steps["Test the Rust proxy"]["timeout-minutes"] == (
         "${{ matrix.os == 'macos-latest' && 20 || 15 }}"
+    )
+    assert steps["Check build identity and panic backtraces"]["run"] == (
+        "python3 tests/test_rust_build_identity.py"
     )
     assert steps["Stop the native Coord fixture"]["if"] == "always()"
     peer = steps["Provide the macOS owned HTTP peer addresses"]
