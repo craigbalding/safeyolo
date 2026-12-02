@@ -288,12 +288,11 @@ jobs:
           getsubids "$USER"
           getsubids -g "$USER"
 
-      - name: Install patched runtime build dependencies
+      - name: Check space for patched runtime
         if: needs.native-changes.outputs.rust == 'true'
         run: |
           df -Pk "$RUNNER_TEMP"
           test "$(df -Pk "$RUNNER_TEMP" | awk 'NR == 2 {print $4}')" -ge 10485760
-          sudo -n apt-get install -y -qq --no-install-recommends crossbuild-essential-arm64 clang libbpf-dev
 
       - name: Prepare the pinned NATS test binary
         if: needs.native-changes.outputs.rust == 'true'
@@ -337,6 +336,11 @@ jobs:
         with:
           path: ${{ runner.temp }}/runsc-cache/safeyolo/gvisor/release-20261109.0-safeyolo.1/*/linux-amd64/runtime
           key: runsc-runtime-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/acquire_runsc.sh', 'scripts/build_runsc.sh', 'scripts/native_package.sh', 'scripts/gvisor/portforward.patch', 'scripts/gvisor/host-uds-paths.patch') }}
+
+      - name: Install patched runtime build dependencies
+        if: needs.native-changes.outputs.rust == 'true' && steps.runsc_cache.outputs.cache-hit != 'true'
+        run: |
+          sudo -n apt-get install -y -qq --no-install-recommends crossbuild-essential-arm64 clang libbpf-dev
 
       - name: Prepare the complete patched gVisor runtime
         id: runsc_inputs

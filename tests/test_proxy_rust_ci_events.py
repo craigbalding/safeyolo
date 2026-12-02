@@ -31,7 +31,7 @@ def test_quick_acquisition_finishes_before_any_cargo_compilation():
                          if "cargo_with_space.sh" in step.get("run", ""))
     for name in (
         "Install uv", "Install the native CLI test environment", "Install preview test system dependency",
-        "Install patched runtime build dependencies", "Prepare the pinned NATS test binary",
+        "Check space for patched runtime", "Install patched runtime build dependencies", "Prepare the pinned NATS test binary",
         "Install the pinned Codex execpolicy test consumer", "Prepare the complete patched gVisor runtime",
         "Install Linux guest build tools",
     ):
@@ -50,6 +50,59 @@ def test_quick_acquisition_finishes_before_any_cargo_compilation():
         "SAFEYOLO_NATS_TEST_INSTANCE": "quick-inputs",
         "SAFEYOLO_COORD_DATA_DIR": "${{ runner.temp }}/nats-inputs",
     }
+
+
+@pytest.mark.parametrize("rust,hit,available_kib,install_status,expected_status,installed", [
+    ("true", "true", 10485760, 0, 0, False),
+    ("true", "false", 10485760, 0, 0, True),
+    ("true", "", 10485760, 0, 0, True),
+    ("false", "", 10485760, 0, 0, False),
+    ("true", "true", 10485759, 0, 1, False),
+    ("true", "false", 10485759, 0, 1, False),
+    ("true", "false", 10485760, 37, 37, True),
+])
+def test_quick_runtime_restores_before_cold_dependencies_and_keeps_disk_guard(
+    tmp_path, rust, hit, available_kib, install_status, expected_status, installed,
+):
+    steps = rust_workflow()["jobs"]["focused-pr"]["steps"]
+    guard = next(step for step in steps if step.get("name") == "Check space for patched runtime")
+    restore = next(step for step in steps if step.get("id") == "runsc_cache")
+    install = next(step for step in steps if step.get("name") == "Install patched runtime build dependencies")
+    prepare = next(step for step in steps if step.get("id") == "runsc_inputs")
+    assert steps.index(guard) < steps.index(restore) < steps.index(install) < steps.index(prepare)
+    assert guard["if"] == restore["if"] == prepare["if"]
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    (tools / "df").write_text(
+        '#!/bin/sh\nprintf "Filesystem 1024-blocks Used Available Capacity Mounted\\n'
+        'fixture 30000000 0 %s 0%% /fixture\\n" "$AVAILABLE_KIB"\n',
+    )
+    (tools / "sudo").write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$INSTALL_CALLS"\nexit "$INSTALL_STATUS"\n')
+    for tool in tools.iterdir():
+        tool.chmod(0o755)
+    commands = []
+    for step in (guard, install):
+        condition = step["if"].replace("needs.native-changes.outputs.rust", shlex.quote(rust))
+        condition = condition.replace("steps.runsc_cache.outputs.cache-hit", shlex.quote(hit))
+        commands.append(f"if [[ {condition} ]]; then\n{step['run']}\nfi")
+    calls = tmp_path / "install-calls"
+    admitted = tmp_path / "runtime-preparation-admitted"
+    # Match the default Actions shell: Bash -e, without implicit pipefail.
+    result = subprocess.run(
+        ["bash", "-e", "-c", "\n".join(commands) + f"\ntouch {shlex.quote(str(admitted))}"],
+        capture_output=True, text=True,
+        env=dict(os.environ, BASH_ENV=os.devnull, PATH=f"{tools}:{os.environ['PATH']}",
+                 RUNNER_TEMP=str(tmp_path), AVAILABLE_KIB=str(available_kib),
+                 INSTALL_CALLS=str(calls), INSTALL_STATUS=str(install_status)),
+    )
+    assert result.returncode == expected_status, result.stderr
+    assert admitted.exists() == (expected_status == 0)
+    assert calls.exists() == installed
+    if installed:
+        assert shlex.split(calls.read_text()) == [
+            "-n", "apt-get", "install", "-y", "-qq", "--no-install-recommends",
+            "crossbuild-essential-arm64", "clang", "libbpf-dev",
+        ]
 
 
 @pytest.mark.parametrize("failure", [False, True])
@@ -1129,6 +1182,8 @@ def test_pr_change_selection_runs_the_matching_platform_checks(tmp_path, path, e
         condition = prerequisite.get("if", "true")
         for key in ("rust", "guest", "dispatch"):
             condition = condition.replace(f"needs.native-changes.outputs.{key}", shlex.quote(actual.get(key, "")))
+        # A first run has no restored runtime, so it needs the cold-build tools.
+        condition = condition.replace("steps.runsc_cache.outputs.cache-hit", "''")
         # These string comparisons and disjunctions share Actions' truth table.
         admission = subprocess.run(["bash", "-e", "-c", f"[[ {condition} ]]"],
                                    capture_output=True, text=True, env=dict(os.environ, BASH_ENV=os.devnull))
