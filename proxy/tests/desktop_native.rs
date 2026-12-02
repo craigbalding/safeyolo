@@ -36,6 +36,8 @@ use owned_run::OwnedRun;
 mod delegation;
 #[path = "desktop_native/injected_requester.rs"]
 mod injected_requester;
+#[path = "support/operator_pty.rs"]
+mod operator_pty;
 #[path = "desktop_native/web.rs"]
 mod web;
 
@@ -642,7 +644,7 @@ async fn check_interrupted_desktop_action() {
                 .contains("inspect the preview")
         );
     }
-    for operation in ["show", "approve"] {
+    for operation in ["show", "approve", "approve"] {
         let output = tokio::process::Command::new(env!("CARGO_BIN_EXE_safeyolo"))
             .arg("--instance-dir")
             .arg(root.path())
@@ -661,6 +663,21 @@ async fn check_interrupted_desktop_action() {
             "{text}"
         );
     }
+    let output = tokio::process::Command::new(env!("CARGO_BIN_EXE_safeyolo"))
+        .arg("--instance-dir")
+        .arg(root.path())
+        .args(["approvals", "show", &id, "--agent", "alice", "--json"])
+        .output()
+        .await
+        .unwrap();
+    assert!(output.status.success());
+    let shown: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(shown["status"], "approved");
+    assert_eq!(shown["result"]["status"], "outcome_unknown");
+    assert_eq!(
+        shown["result"]["diagnostic"]["code"],
+        "preview_execution_interrupted"
+    );
     assert_eq!(
         saved_record(),
         saved,
@@ -976,6 +993,22 @@ async fn check_typed_desktop_action() {
         String::from_utf8_lossy(&rendered.stderr)
     );
     let rendered = String::from_utf8(rendered.stdout).unwrap();
+    assert!(rendered.contains("Effect:") && rendered.contains("Choice [l]:"));
+    assert!(!rendered.contains("approval already granted"));
+    let mut terminal =
+        operator_pty::Terminal::start(root.path(), &["watch", "--no-follow", "--no-color"]);
+    terminal.until(0, "Choice [l]:").await;
+    terminal.send("e\n");
+    terminal.until(0, "Details [b]:").await;
+    let detail_start = terminal.mark();
+    terminal.send("i\n");
+    let details = terminal.until(detail_start, "Equivalent requests: 3").await;
+    // The terminal adds its own control sequences. Inspect the renderer's
+    // quoted reason line, not the editor's prompts, for injected controls.
+    let rendered = details[detail_start..]
+        .lines()
+        .find(|line| line.starts_with("Agent-provided reason (untrusted text):"))
+        .unwrap();
     assert!(
         rendered.contains("Agent-provided reason (untrusted text): \""),
         "{rendered}"
@@ -990,7 +1023,9 @@ async fn check_typed_desktop_action() {
             && !rendered.contains('\u{202e}')
             && !rendered.contains('\u{2028}')
     );
-    assert!(rendered.contains("Equivalent requests: 3"));
+    assert!(details[detail_start..].contains("Equivalent requests: 3"));
+    terminal.send("b\n");
+    terminal.finish().await;
     let mut changed = input.clone();
     changed["parameters"]["ttl_seconds"] = json!(4);
     let changed = action_request(root.path(), "POST", "/operator-actions", changed, "alice").await;

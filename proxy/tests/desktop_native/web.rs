@@ -140,13 +140,18 @@ async fn check() {
         String::from_utf8_lossy(&preview.stderr)
     );
     let preview = String::from_utf8(preview.stdout).unwrap();
-    assert!(preview.contains("Publish agent web port"), "{preview}");
     assert!(
-        preview.contains("Guest port: 3000") && preview.contains("Audience: local"),
+        preview.contains("HTTP port 3000") && preview.contains("host-local audience"),
         "{preview}"
     );
     assert!(
-        preview.contains("Preview lifetime: 3 seconds") && preview.contains("No desktop starts"),
+        preview.contains("at most 3 seconds") && preview.contains("No desktop starts"),
+        "{preview}"
+    );
+    assert!(
+        preview.contains("gated preview")
+            && preview.contains("independent publications and unrelated Serve mappings remain")
+            && preview.contains("Network, credentials and service permissions stay unchanged"),
         "{preview}"
     );
     assert!(

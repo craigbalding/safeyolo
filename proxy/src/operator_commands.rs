@@ -1528,6 +1528,9 @@ fn show_credential_detection(action: &Value) {
 }
 
 pub(crate) fn show_approval(view: &Value) -> Result<(), Error> {
+    if matches!(view["status"].as_str(), Some("approved" | "rejected")) {
+        return show_approval_outcome(view);
+    }
     print!("{}", watch::primary(view));
     Ok(())
 }
