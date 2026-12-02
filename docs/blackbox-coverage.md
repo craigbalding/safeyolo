@@ -229,6 +229,8 @@ Metadata lives in [`controls.toml`](../tests/blackbox/controls.toml). The [assur
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-agent-egress-scope-py).
 - [tests/proxy_contracts/test_agent_api_test_context.py](../tests/proxy_contracts/test_agent_api_test_context.py#L175) — Native process; Linux/macOS; host identity. Evidence: Owned HTTP origins; real native executable.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-agent-api-test-context-py).
+- [tests/proxy_contracts/test_native_desktop_approvals.py](../tests/proxy_contracts/test_native_desktop_approvals.py#L204) — Native Linux CLI/proxy processes and real owned namespaces; no installed guest or graphical presentation. Evidence: Controlled guest commands and opener; real PTY, authority, expiry and interrupted-outcome observations.
+  Exact identities: [source inventory](#witness-tests-proxy-contracts-test-native-desktop-approvals-py).
 - [tests/blackbox/isolation/test_agent_api_scope.py](../tests/blackbox/isolation/test_agent_api_scope.py#L84) — Guest; gVisor systrap/KVM or VZ; ordinary user. Evidence: Real Agent API; no host Admin credential.
   Exact identities: [source inventory](#witness-tests-blackbox-isolation-test-agent-api-scope-py).
 - [tests/blackbox/host/native/test_installed_native.py](../tests/blackbox/host/native/test_installed_native.py#L38) — Installed host proxy; Linux/macOS; host identity. Evidence: Real selected native executable and owned origin.
@@ -693,6 +695,8 @@ Metadata lives in [`controls.toml`](../tests/blackbox/controls.toml). The [assur
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-guard-approval-audit-py).
 - [tests/proxy_contracts/test_control_updates.py](../tests/proxy_contracts/test_control_updates.py#L111) — Native signals process; optional prepared Linux sandbox jobs. Evidence: Signed native candidates, owned NATS and controlled route requests; real isolated checks require the selected installed host.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-control-updates-py).
+- [tests/proxy_contracts/test_native_desktop_approvals.py](../tests/proxy_contracts/test_native_desktop_approvals.py#L204) — Native Linux CLI/proxy processes and real owned namespaces; no installed guest or graphical presentation. Evidence: Controlled guest commands and opener; real PTY, authority, expiry and interrupted-outcome observations.
+  Exact identities: [source inventory](#witness-tests-proxy-contracts-test-native-desktop-approvals-py).
 - [tests/blackbox/installed_access.py::main](../tests/blackbox/installed_access.py#L704) — Installed driver; actual backend and identities recorded in its own report. Evidence: Real installed process/guest where the driver boots one; owned endpoints; no assertion that manual execution recurs.
   Selection: default `systrap` section `access`; [systrap](../.github/workflows/blackbox.yml) (scheduled/manual; default `systrap` sections); [retained](../.github/workflows/installed-arm64.yml) (conditional CI; default `systrap` sections); default `vz` section `access`.
 - [tests/blackbox/installed_shared_approvals.py::main](../tests/blackbox/installed_shared_approvals.py#L1468) — Installed driver; actual backend and identities recorded in its own report. Evidence: Real installed process/guest where the driver boots one; owned endpoints; no assertion that manual execution recurs.
@@ -718,7 +722,7 @@ Metadata lives in [`controls.toml`](../tests/blackbox/controls.toml). The [assur
 
 **Current existence:** resolved witnesses listed below; no current run inferred.
 
-- [tests/proxy_contracts/test_gateway_provider.py](../tests/proxy_contracts/test_gateway_provider.py#L60) — Native process; Linux/macOS; host identity. Evidence: Owned HTTP origins; real native executable.
+- [tests/proxy_contracts/test_gateway_provider.py](../tests/proxy_contracts/test_gateway_provider.py#L61) — Native process; Linux/macOS; host identity. Evidence: Owned HTTP origins; real native executable.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-gateway-provider-py).
 - [tests/proxy_contracts/test_native_provider_recovery.py](../tests/proxy_contracts/test_native_provider_recovery.py#L109) — Native process; Linux/macOS; host identity. Evidence: Owned HTTP origins; real native executable.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-native-provider-recovery-py).
@@ -783,6 +787,8 @@ Metadata lives in [`controls.toml`](../tests/blackbox/controls.toml). The [assur
 
 - [tests/proxy_contracts/test_desktop_waiting_page.py](../tests/proxy_contracts/test_desktop_waiting_page.py#L128) — Native process; Linux/macOS; host identity. Evidence: Owned HTTP origins; real native executable.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-desktop-waiting-page-py).
+- [tests/proxy_contracts/test_native_desktop_approvals.py](../tests/proxy_contracts/test_native_desktop_approvals.py#L204) — Native Linux CLI/proxy processes and real owned namespaces; no installed guest or graphical presentation. Evidence: Controlled guest commands and opener; real PTY, authority, expiry and interrupted-outcome observations.
+  Exact identities: [source inventory](#witness-tests-proxy-contracts-test-native-desktop-approvals-py).
 - [tests/blackbox/installed_access.py::main](../tests/blackbox/installed_access.py#L704) — Installed driver; actual backend and identities recorded in its own report. Evidence: Real installed process/guest where the driver boots one; owned endpoints; no assertion that manual execution recurs.
   Selection: default `systrap` section `access`; [systrap](../.github/workflows/blackbox.yml) (scheduled/manual; default `systrap` sections); [retained](../.github/workflows/installed-arm64.yml) (conditional CI; default `systrap` sections); default `vz` section `access`.
 
@@ -2283,11 +2289,11 @@ Selection: phase `proxy` (host); [focused-pr](../.github/workflows/proxy-rust.ym
 
 Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
 
-- [`tests/proxy_contracts/test_gateway_provider.py::test_native_service_tokens_reach_gateway_with_credential_guard_enabled`](../tests/proxy_contracts/test_gateway_provider.py#L60)
-- [`tests/proxy_contracts/test_gateway_provider.py::test_native_unmapped_gateway_token_cannot_reach_parent`](../tests/proxy_contracts/test_gateway_provider.py#L165)
-- [`tests/proxy_contracts/test_gateway_provider.py::test_provider_subordinate_bases_select_owned_ranges`](../tests/proxy_contracts/test_gateway_provider.py#L213)
-- [`tests/proxy_contracts/test_gateway_provider.py::test_provider_subordinate_bases_require_a_complete_owned_range`](../tests/proxy_contracts/test_gateway_provider.py#L223)
-- [`tests/proxy_contracts/test_gateway_provider.py::test_gateway_routes_only_authorized_calls_to_provider_stream`](../tests/proxy_contracts/test_gateway_provider.py#L295)
+- [`tests/proxy_contracts/test_gateway_provider.py::test_native_service_tokens_reach_gateway_with_credential_guard_enabled`](../tests/proxy_contracts/test_gateway_provider.py#L61)
+- [`tests/proxy_contracts/test_gateway_provider.py::test_native_unmapped_gateway_token_cannot_reach_parent`](../tests/proxy_contracts/test_gateway_provider.py#L166)
+- [`tests/proxy_contracts/test_gateway_provider.py::test_provider_subordinate_bases_select_owned_ranges`](../tests/proxy_contracts/test_gateway_provider.py#L190)
+- [`tests/proxy_contracts/test_gateway_provider.py::test_provider_subordinate_bases_require_a_complete_owned_range`](../tests/proxy_contracts/test_gateway_provider.py#L200)
+- [`tests/proxy_contracts/test_gateway_provider.py::test_gateway_routes_only_authorized_calls_to_provider_stream`](../tests/proxy_contracts/test_gateway_provider.py#L231)
 
 <a id="witness-tests-proxy-contracts-test-native-provider-recovery-py"></a>
 ### [`tests/proxy_contracts/test_native_provider_recovery.py`](../tests/proxy_contracts/test_native_provider_recovery.py)
@@ -2308,6 +2314,14 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 - [`tests/proxy_contracts/test_desktop_waiting_page.py::test_unknown_inspection_stale_results_and_deliberate_close`](../tests/proxy_contracts/test_desktop_waiting_page.py#L249)
 - [`tests/proxy_contracts/test_desktop_waiting_page.py::test_viewer_failures_reach_a_bounded_stage_and_leave_diagnostics`](../tests/proxy_contracts/test_desktop_waiting_page.py#L285)
 - [`tests/proxy_contracts/test_desktop_waiting_page.py::test_unusable_origin_observation_is_distinct_from_no_response`](../tests/proxy_contracts/test_desktop_waiting_page.py#L300)
+
+<a id="witness-tests-proxy-contracts-test-native-desktop-approvals-py"></a>
+### [`tests/proxy_contracts/test_native_desktop_approvals.py`](../tests/proxy_contracts/test_native_desktop_approvals.py)
+
+Selection: phase `proxy` (host); [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+
+- [`tests/proxy_contracts/test_native_desktop_approvals.py::test_typed_desktop_action_binds_approval_and_keeps_preview_access_with_operator`](../tests/proxy_contracts/test_native_desktop_approvals.py#L204)
+- [`tests/proxy_contracts/test_native_desktop_approvals.py::test_interrupted_desktop_action_reports_unknown_without_replaying`](../tests/proxy_contracts/test_native_desktop_approvals.py#L371)
 
 <a id="witness-tests-proxy-contracts-test-native-coord-operator-py"></a>
 ### [`tests/proxy_contracts/test_native_coord_operator.py`](../tests/proxy_contracts/test_native_coord_operator.py)

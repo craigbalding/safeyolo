@@ -66,13 +66,14 @@ missing tool, unparsed file or reduced extraction scope cannot produce a clean
 result. The output is JSON and a Markdown delta. A finding means review is
 needed; it does not prove a vulnerability.
 
-The checker selects Rust source in `proxy/src`, Python source under
-`cli/src/safeyolo`, and `pdp` if present. Those Python directories are scanner
-inputs, not evidence of a shipped Python CLI. See the
+The checker selects Rust source in `proxy/src` and `proxy/inspection/src`,
+Python source under `cli/src/safeyolo`, and `pdp` if present. Those Python
+directories are scanner inputs, not evidence of a shipped Python CLI. See the
 [dependency boundaries](security-verification.md#dependency-trust).
 The checker also covers the Cargo manifest and lockfile, vendored patches,
-embedded proxy data, Rust toolchain, Python lock, installer, Linux rootfs
-builder, guest forwarder and Swift VM helper sources. Its `INPUT_FILES`,
+embedded proxy and inspection data, the inspection component manifest, Rust
+toolchain, Python lock, installer, Linux rootfs builder, guest forwarder and
+Swift VM helper sources. Its `INPUT_FILES`,
 `INPUT_DIRS` and `SOURCE_DIRS` define the exact scope. A new `proxy/build.rs`
 is an input change. Changed vendored source and Swift helper source are
 reported through file digests; those digests do not establish code correctness.

@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -117,6 +118,22 @@ class DriftControls(unittest.TestCase):
         report = self.report()
         self.assertEqual(report["status"], "drift")
         self.assertTrue(any(item["rule"] == "rust-network" and item["symbol"] == "helper" for item in report["operations_added"]))
+
+    def test_component_operations_and_active_secret_boundary_are_parsed(self) -> None:
+        # Use the product's actual moved secret source and map entry. A stale
+        # facade pointer must fail even when source-path discovery still works.
+        document = tomllib.loads((ROOT / "docs/assurance-map.toml").read_text())
+        credential = next(item for item in document["decisions"] if item["id"] == "credentials")
+        symbol = next(item for item in credential["symbols"] if item.endswith("::expose_secret"))
+        source = "proxy/inspection/src/secret.rs"
+        self.write(self.candidate, source, (ROOT / source).read_text())
+        self.write(self.trusted, "docs/assurance-map.toml", MAP.replace("symbols = [", f"symbols = [{json.dumps(symbol)}, "))
+        self.write(self.candidate, "proxy/inspection/src/new_helper.rs", 'fn dial() { TcpStream::connect("other.test:443"); }')
+        current = analyze(self.trusted, self.candidate)
+        self.assertIn(symbol, current["mapped_functions"])
+        self.assertEqual(current["stale_symbols"], [])
+        self.assertTrue(any(item["rule"] == "rust-network" and item["path"] == "proxy/inspection/src/new_helper.rs"
+                            for item in current["operations"]))
 
     def test_qualified_rust_operations_in_new_helpers(self) -> None:
         calls = {

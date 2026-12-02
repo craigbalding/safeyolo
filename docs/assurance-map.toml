@@ -627,7 +627,7 @@ failure = "Missing required binding, denied risk grant or failed injection stops
 tests = ["proxy/tests/credential_guard.rs", "proxy/tests/gateway_workflow.rs", "tests/proxy_contracts/test_gateway_scope.py", "tests/proxy_contracts/test_guard_approval_audit.py", "tests/blackbox/installed_access.py", "tests/blackbox/installed_state_transition.py"]
 symbols = [
   "proxy/src/credentials.rs::unlock",
-  "proxy/src/credentials.rs::expose_secret",
+  "proxy/inspection/src/secret.rs::Secret::expose_secret",
   "proxy/src/credential_injection.rs::prepare",
   "proxy/src/credential_injection.rs::apply",
   "proxy/src/credential_guard.rs::enforce_ordered",

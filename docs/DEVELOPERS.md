@@ -317,6 +317,20 @@ in `proxy/tests/native_policy_feeds.rs` because it checks the private snapshot
 rather than an external journey. The installed policy CI lane runs both the
 existing first-launch contracts and these feed journeys.
 
+For approval/desktop caller edits on Linux, use the same matching native pair:
+
+```sh
+uv run --frozen pytest -q tests/proxy_contracts/test_native_desktop_approvals.py
+```
+
+These process and pseudoterminal contracts cover request history, untrusted
+detail, authority, rejection, expiry, failure and interrupted decisions without
+Rust compilation. They use the existing controlled guest commands and real
+owned namespaces; they do not prove graphical presentation or an installed
+guest. The installed policy CI lane discovers these checks once. Private
+desktop lifecycle, delegation and publication transport witnesses remain in
+`proxy/tests/desktop_native.rs` and its modules.
+
 After a production edit, build only the executables required for the selected
 journey, then use those matching outputs:
 

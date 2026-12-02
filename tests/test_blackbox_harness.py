@@ -2290,7 +2290,7 @@ def test_selected_rust_runner_requires_native_policy_provenance(tmp_path, monkey
     monkeypatch.setenv("SAFEYOLO_RUST_PROXY", str(binary))
 
     @contextmanager
-    def fake_child_process(command, directory, env):
+    def fake_child_process(command, directory, env, *, process_group=False):
         assert command[0] == str(binary)
         yield object()
 
