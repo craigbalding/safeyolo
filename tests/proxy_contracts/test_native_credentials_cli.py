@@ -591,6 +591,10 @@ def test_credential_cancellation_restores_terminal_and_discards_pending_writes(t
             output.extend(until(b"Storage [1/2/d/q]:"))
             os.write(master, b"q\r\n")
         else:
+            deadline = time.monotonic() + 5
+            while termios.tcgetattr(master)[3] & (termios.ICANON | termios.ISIG):
+                assert process.poll() is None and time.monotonic() < deadline, output
+                time.sleep(0.005)
             os.write(master, b"\x03")
         code = wait_terminal_exit(process, master, output, timeout=5)
         assert code == (0 if stage == "pending_storage" else 130), output
