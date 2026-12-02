@@ -8,7 +8,10 @@ pub(super) const BOB: &str = "ag-22222222222222222222222222222222";
 #[test]
 fn delegated_desktop_preserves_independent_sources_and_disconnects_revoked_viewers() {
     let _environment = DESKTOP_TEST_ENV.lock().unwrap_or_else(|e| e.into_inner());
-    tokio::runtime::Builder::new_current_thread()
+    // Match the proxy's runtime: synchronous host probes must not starve the
+    // preview and result-delivery tasks during the one-second authority.
+    tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
         .enable_all()
         .build()
         .unwrap()
@@ -18,7 +21,8 @@ fn delegated_desktop_preserves_independent_sources_and_disconnects_revoked_viewe
 #[test]
 fn delegated_desktop_result_reference_recovers_interrupted_decision() {
     let _environment = DESKTOP_TEST_ENV.lock().unwrap_or_else(|e| e.into_inner());
-    tokio::runtime::Builder::new_current_thread()
+    tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
         .enable_all()
         .build()
         .unwrap()
