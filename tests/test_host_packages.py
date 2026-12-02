@@ -728,6 +728,10 @@ def executable(path, identity, guest_exit=None, guest_assets=None):
 
 @pytest.fixture
 def package_inputs(tmp_path, request, monkeypatch):
+    return prepare_package_inputs(tmp_path, monkeypatch, variant=getattr(request, "param", None))
+
+
+def prepare_package_inputs(tmp_path, monkeypatch, *, variant=None):
     if os.uname().sysname != "Linux":
         pytest.skip("controlled ELF producer fixture runs on Linux; macOS uses actual Tart artifacts")
     source = tmp_path / "source"
@@ -758,7 +762,7 @@ def package_inputs(tmp_path, request, monkeypatch):
     for name in ("tmux-common", "tmux-window", "tmux-pane"):
         (assets / "launchers" / f"{name}.sh").write_text("#!/bin/sh\nexit 0\n")
     skill = assets / "agent_context/skills/safeyolo"
-    if getattr(request, "param", None) == "shipped-skill":
+    if variant == "shipped-skill":
         shutil.copytree(REPO / "cli/src/safeyolo/agent_context/skills/safeyolo", skill, dirs_exist_ok=True)
     else:
         (skill / "scripts/__pycache__").mkdir(parents=True)
@@ -792,7 +796,7 @@ def package_inputs(tmp_path, request, monkeypatch):
     prepared = tmp_path / "prepared-guest"
     (prepared / "rootfs-tree").mkdir(parents=True)
     (prepared / "cache-paths.txt").write_text("/var/cache/apt\n")
-    profile = "production" if getattr(request, "param", None) == "production" else "debug"
+    profile = "production" if variant == "production" else "debug"
     for name in ("safeyolo", "safeyolo-proxy", "safeyolo-coord"):
         executable(host / name, f"{name} 0.1.0 commit={revision} profile={profile}",
                    guest_assets=str(prepared) if name == "safeyolo" else None)

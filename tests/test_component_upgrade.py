@@ -89,6 +89,22 @@ def host_pair(package_inputs, tmp_path, monkeypatch):
     return first, second
 
 
+@pytest.fixture(scope="module")
+def shell_bundle_template(tmp_path_factory):
+    directory = tmp_path_factory.mktemp("shell-verifier-package")
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        inputs = packages.prepare_package_inputs(directory, monkeypatch)
+        return build_bundle(inputs, directory)
+
+
+@pytest.fixture
+def shell_bundle(tmp_path, shell_bundle_template):
+    # Each control can change its bundle without affecting another case.
+    bundle = tmp_path / "bundle"
+    shutil.copytree(shell_bundle_template, bundle, symlinks=True)
+    return bundle
+
+
 def previous_runsc(bundle, version="release-20261005.0-safeyolo.2"):
     """Use the exact preceding bundled pin with controlled executable identities."""
     metadata = bundle / "package-info"
@@ -403,8 +419,8 @@ def test_rollback_checks_retained_coord_before_selection(
     "release-20261109.0-safeyolo.1", "release-20261005.0-safeyolo.2", "release-20261005.0-safeyolo.1",
 ])
 @pytest.mark.parametrize("mode", ["", "--installed", "--current-host"])
-def test_shell_verifier_distinguishes_installed_and_target_runsc_pins(host_pair, version, mode):
-    bundle, _target = host_pair
+def test_shell_verifier_distinguishes_installed_and_target_runsc_pins(shell_bundle, version, mode):
+    bundle = shell_bundle
     if version != "release-20261109.0-safeyolo.1":
         previous_runsc(bundle, version)
     result = packages.run(
@@ -423,8 +439,8 @@ def test_shell_verifier_distinguishes_installed_and_target_runsc_pins(host_pair,
     ("release-20261005.0-safeyolo.1", "--current-host"),
 ])
 @pytest.mark.parametrize("fault", ["checksum", "runtime", "source", "origin", "missing", "unlisted"])
-def test_shell_installed_previous_runtime_keeps_integrity_checks(host_pair, fault, version, mode):
-    bundle, _target = host_pair
+def test_shell_installed_previous_runtime_keeps_integrity_checks(shell_bundle, fault, version, mode):
+    bundle = shell_bundle
     previous_runsc(bundle, version)
     if fault == "checksum":
         with (bundle / "libexec/gvisor-bin/gvisor_sentry").open("ab") as stream:
