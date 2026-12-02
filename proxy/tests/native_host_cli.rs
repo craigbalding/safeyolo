@@ -536,17 +536,24 @@ esac
                 root = root.display()
             ),
         );
-        let mut command = Command::new(env!("CARGO_BIN_EXE_safeyolo"));
-        command
-            .env(safeyolo_proxy::host_root::ENVIRONMENT, "1")
-            .arg("--instance-dir")
-            .arg(&root)
-            .args(["agent", "start", "alice", "--foreground"])
-            .env(
-                "PATH",
-                format!("{}:/usr/bin:/bin", root.join("bin").display()),
-            )
-            .env_remove("SAFEYOLO_RUNSC_ROOT");
+        // Both lifecycle and observation use this fixture's namespace wrapper.
+        // Plain nsenter resets supplementary groups, refused by the fixture's
+        // rootless setgroups=deny mapping. Its wrapper preserves host credentials.
+        let fixture_command = || {
+            let mut command = Command::new(env!("CARGO_BIN_EXE_safeyolo"));
+            command
+                .env(safeyolo_proxy::host_root::ENVIRONMENT, "1")
+                .arg("--instance-dir")
+                .arg(&root)
+                .env(
+                    "PATH",
+                    format!("{}:/usr/bin:/bin", root.join("bin").display()),
+                )
+                .env_remove("SAFEYOLO_RUNSC_ROOT");
+            command
+        };
+        let mut command = fixture_command();
+        command.args(["agent", "start", "alice", "--foreground"]);
         if keep_running {
             command.arg("--keep-running");
         }
@@ -557,7 +564,17 @@ esac
             "{}",
             String::from_utf8_lossy(&output.stderr)
         );
-        let observed = value(cli(&root, &["agent", "status", "alice"]));
+        let observed = value(
+            fixture_command()
+                .args(["--json", "agent", "status", "alice"])
+                .output()
+                .unwrap(),
+        );
+        eprintln!(
+            "foreground fixture: code={code}, keep_running={keep_running}, status={observed}, owned_run={:?}, selected_runsc={}",
+            fs::read_to_string(&runtime),
+            root.join("libexec/runsc").display()
+        );
         assert_eq!(observed["exit_code"], code);
         if code == 0 && !keep_running {
             run.assert_exited();
@@ -569,7 +586,10 @@ esac
             );
         } else {
             assert!(run.child.try_wait().unwrap().is_none());
-            assert_eq!(observed["runtime_state"], "running");
+            assert_eq!(
+                observed["runtime_state"], "running",
+                "code={code}, keep_running={keep_running}, status={observed}"
+            );
             assert!(!root.join("stopped").exists());
         }
         assert_eq!(observed["agent_id"], created["configuration"]["id"]);
