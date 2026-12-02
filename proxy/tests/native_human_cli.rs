@@ -190,6 +190,7 @@ async fn approved_key_entry_sequence_keeps_secret_bytes_and_commits_only_after_s
     );
 }
 
+#[cfg(not(target_os = "linux"))]
 #[test]
 fn long_project_cells_wrap_under_their_column_without_losing_the_path() {
     let scratch = tempfile::tempdir().unwrap();
@@ -386,6 +387,7 @@ async fn credential_hidden_q_is_a_value_and_cancellation_discards_pending_writes
     assert!(!fresh.join("data/credentials.enc").exists());
 }
 
+#[cfg(not(target_os = "linux"))]
 #[test]
 fn first_use_diagnostics_show_shell_evidence_and_preserve_uncertain_state() {
     let scratch = tempfile::tempdir().unwrap();
@@ -1300,6 +1302,7 @@ fn doctor_observes_helper_capability_identity_and_executable_terminal_without_st
     assert!(human.contains("Virtualization helper identity") && human.contains("Overall:"));
 }
 
+#[cfg(not(target_os = "linux"))]
 #[test]
 fn discovery_precedes_instance_access_and_does_not_create_state() {
     let scratch = tempfile::tempdir().unwrap();
@@ -1337,6 +1340,7 @@ fn discovery_precedes_instance_access_and_does_not_create_state() {
     assert!(!absent.exists());
 }
 
+#[cfg(not(target_os = "linux"))]
 #[test]
 fn scoped_help_keeps_required_syntax_and_reaches_its_owners_without_configuration() {
     let scratch = tempfile::tempdir().unwrap();
@@ -1389,6 +1393,7 @@ fn scoped_help_keeps_required_syntax_and_reaches_its_owners_without_configuratio
     assert!(!approvals.contains("Logs connection/request"));
 }
 
+#[cfg(not(target_os = "linux"))]
 #[test]
 fn forwarded_program_help_reaches_agent_lookup_instead_of_cli_help() {
     let scratch = tempfile::tempdir().unwrap();
@@ -1407,6 +1412,7 @@ fn forwarded_program_help_reaches_agent_lookup_instead_of_cli_help() {
     }
 }
 
+#[cfg(not(target_os = "linux"))]
 #[test]
 fn incomplete_configuration_and_policy_commands_show_scoped_help_without_state() {
     let scratch = tempfile::tempdir().unwrap();
@@ -1476,6 +1482,7 @@ fn factory_preview_has_human_results_and_explicit_full_contracts() {
     assert!(!root.join("factories/backlog/approved").exists());
 }
 
+#[cfg(not(target_os = "linux"))]
 #[test]
 fn empty_inventory_and_redirected_status_are_human_and_json_is_explicit() {
     let scratch = tempfile::tempdir().unwrap();
@@ -1567,6 +1574,7 @@ fn saved_mount_and_lifecycle_results_keep_the_agent_effect_and_activation() {
     assert!(!root.join("data/proxy-process.json").exists());
 }
 
+#[cfg(not(target_os = "linux"))]
 #[test]
 fn stopped_status_keeps_custom_config_with_conflicting_environment() {
     let scratch = tempfile::tempdir().unwrap();

@@ -461,6 +461,14 @@ def test_installed_linux_tests_keep_their_failure_after_build_separation(tmp_pat
     diagnostics = next(step for step in steps if step.get("name") == "Retain runtime preparation and installed policy diagnostics")
     native_tests = next(step for step in steps if step.get("name") == "Test native desktop presentation and host entry")
     assert steps.index(tests) < steps.index(diagnostics) < steps.index(native_tests)
+    discovery = next(step for step in steps if step.get("name") == "Test native CLI discovery and stopped status")
+    cli_build = next(step for step in steps if step.get("name") == "Build the native CLI for recovery and Dispatch checks")
+    assert steps.index(cli_build) < steps.index(discovery) < steps.index(tests)
+    assert discovery["if"] == tests["if"]
+    assert discovery["run"].startswith(
+        "uv run --frozen pytest -v tests/proxy_contracts/test_native_policy_cli.py::TestCliDiscovery "
+    )
+    assert "native-discovery.xml" in diagnostics["with"]["path"]
     assert not tests.get("continue-on-error")
     assert "strategy" not in rust_workflow()["jobs"]["focused-pr"]
     commands = tmp_path / "commands"
@@ -498,7 +506,7 @@ def test_installed_linux_tests_keep_their_failure_after_build_separation(tmp_pat
     else:
         assert result.returncode == (23 if failure == "tests" else 0), result.stderr
         assert calls.read_text().splitlines()[0] == (
-            "run --frozen pytest -v tests/proxy_contracts/test_native_policy_cli.py "
+            "run --frozen pytest -v tests/proxy_contracts/test_native_policy_cli.py -k not TestCliDiscovery "
             "tests/proxy_contracts/test_first_agent_launch.py "
             "cli/tests/test_host_setup_scripts.py::test_claude_host_state_choice_controls_auth_preferences_and_extensions "
             "cli/tests/test_host_setup_scripts.py::test_claude_setup_does_not_write_through_guest_created_host_links "

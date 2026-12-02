@@ -1033,6 +1033,22 @@ uv run pytest tests/test_http_integration.py -v   # integration only
 uv run pytest cli/tests/ -v
 ```
 
+For Linux CLI discovery and stopped-agent status, use the existing Python
+contract group from the repository root. First select a directory containing
+`safeyolo` built from the same production sources as the checkout. Set
+`SAFEYOLO_NATIVE_ARTIFACTS` to that directory. The profile defaults to
+`production`; set `SAFEYOLO_BUILD_PROFILE=debug` for a development binary.
+After the Python test environment is prepared, run:
+
+```bash
+uv run --frozen pytest -v tests/proxy_contracts/test_native_policy_cli.py::TestCliDiscovery
+```
+
+The eight cases use temporary instances and require only the selected CLI.
+Editing these tests requires no Rust compilation. The Ubuntu workflow runs
+this group after building the CLI and excludes it from the later installed
+policy group. Other platforms retain the corresponding Rust checks.
+
 **Test credential detection:**
 ```bash
 # Start SafeYolo and add a test agent
