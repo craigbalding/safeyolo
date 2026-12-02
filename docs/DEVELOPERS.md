@@ -300,6 +300,20 @@ The Python oracle cases retain their explicit environment requirements and
 ignored status. Transport, policy, identity, resource reporting and private
 proxy lifecycle checks remain with the proxy.
 
+The operator CLI component owns command specification generation and terminal
+input. Its terminal tests use the public input function from a separate test
+target, so test edits do not enter the product definition digest or compile
+the proxy's unit tests. Run them with the same warm compiler settings:
+
+```sh
+CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 scripts/cargo_with_space.sh test --locked --manifest-path proxy/operator-cli/Cargo.toml
+```
+
+The workspace includes these tests in normal discovery. The CLI and proxy
+retain their existing module paths through re-exports of the component. The
+canonical `proxy/operator-cli.json` and generator still supply the command
+specification, reference and generated Rust outputs.
+
 For a policy-setup or maintained-feed journey edit, use the frozen development
 Python environment and matching native CLI/proxy executables. Set
 `SAFEYOLO_NATIVE_CLI` and `SAFEYOLO_NATIVE_PROXY_BINARY` to those executables.

@@ -3,8 +3,6 @@ use std::path::{Path, PathBuf};
 
 #[path = "../scripts/rust_build_identity.rs"]
 mod build_identity;
-#[path = "operator_cli_codegen.rs"]
-mod operator_cli_codegen;
 
 fn sources(path: &Path, paths: &mut Vec<PathBuf>) {
     for entry in std::fs::read_dir(path).expect("read implementation sources") {
@@ -31,6 +29,8 @@ fn main() {
         PathBuf::from("../scripts/rust_build_identity.rs"),
         PathBuf::from("../host-executor/Cargo.toml"),
         PathBuf::from("inspection/Cargo.toml"),
+        PathBuf::from("operator-cli/Cargo.toml"),
+        PathBuf::from("operator-cli/build.rs"),
     ];
     sources(Path::new("src"), &mut paths);
     sources(Path::new("vendor"), &mut paths);
@@ -38,6 +38,7 @@ fn main() {
     // capability discovery. Their changes must stale prior definition inputs.
     sources(Path::new("../host-executor/src"), &mut paths);
     sources(Path::new("inspection/src"), &mut paths);
+    sources(Path::new("operator-cli/src"), &mut paths);
     for name in ["names.txt", "unicode.json"] {
         paths.push(PathBuf::from("inspection/data/inspection").join(name));
     }
@@ -46,6 +47,7 @@ fn main() {
     println!("cargo:rerun-if-changed=src");
     println!("cargo:rerun-if-changed=vendor");
     println!("cargo:rerun-if-changed=inspection/src");
+    println!("cargo:rerun-if-changed=operator-cli/src");
     println!("cargo:rerun-if-changed=inspection/data");
     println!("cargo:rerun-if-changed=../host-executor/src");
     for path in paths {
@@ -61,6 +63,5 @@ fn main() {
         .map(|byte| format!("{byte:02x}"))
         .collect();
     println!("cargo:rustc-env=SAFEYOLO_DEFINITION_VERSION={version}");
-    operator_cli_codegen::emit();
     build_identity::emit();
 }

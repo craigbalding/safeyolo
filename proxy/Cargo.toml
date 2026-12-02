@@ -11,12 +11,13 @@ license-file = "../LICENSE"
 debug = "line-tables-only"
 
 [workspace]
-members = ["inspection"]
-default-members = [".", "inspection"]
+members = ["inspection", "operator-cli"]
+default-members = [".", "inspection", "operator-cli"]
 resolver = "3"
 
 [dependencies]
 safeyolo-inspection = { path = "inspection" }
+safeyolo-operator-cli = { path = "operator-cli" }
 safeyolo-host-executor = { path = "../host-executor" }
 async-nats = { version = "0.47", default-features = false, features = ["jetstream", "kv", "ring", "nuid", "server_2_10", "server_2_11", "server_2_12"] }
 base64 = "0.23"
@@ -71,7 +72,6 @@ zstd = { version = "=0.14.3", default-features = false }
 russh = { version = "=0.65.1", default-features = false, features = ["ring"] }
 
 [build-dependencies]
-serde_json = { version = "1", features = ["preserve_order"] }
 sha2 = "0.11"
 
 [dev-dependencies]

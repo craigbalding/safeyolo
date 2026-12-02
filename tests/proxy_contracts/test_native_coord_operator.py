@@ -174,6 +174,7 @@ async def stream_control(instance, no_ack=None, *, delete=(), purge=False):
 def terminal(instance, arguments=None, *, cwd=None, command=None, columns=80):
     master, slave = pty.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, columns, 0, 0))
+    original_terminal_settings = termios.tcgetattr(slave)
     process = subprocess.Popen(
         command if command is not None else [
             str(instance.root / "bin/safeyolo"), "--instance-dir", str(instance.root),
@@ -182,6 +183,7 @@ def terminal(instance, arguments=None, *, cwd=None, command=None, columns=80):
         cwd=cwd if cwd is not None else instance.root.parent, env=instance.environment,
         stdin=slave, stdout=slave, stderr=slave, start_new_session=True,
     )
+    process.original_terminal_settings = original_terminal_settings
     os.close(slave)
     buffer = bytearray()
 

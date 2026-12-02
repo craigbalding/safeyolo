@@ -11,6 +11,7 @@ import json
 import os
 import shutil
 import subprocess
+import termios
 import time
 from contextlib import contextmanager
 from pathlib import Path
@@ -566,6 +567,39 @@ def test_init_and_read_only_commands_defer_storage_until_a_valid_secret_write(tm
         command(*arguments, value=LOCAL, valid=False)
         assert not (root / "data/credentials.enc").exists()
         assert (root / "data/credentials.key").read_bytes() == key
+
+
+@pytest.mark.parametrize("stage", ["hidden_input", "pending_storage"])
+def test_credential_cancellation_restores_terminal_and_discards_pending_writes(tmp_path, stage):
+    from tests.proxy_contracts.test_native_coord_operator import terminal, wait_terminal_exit
+    from tests.proxy_contracts.test_native_policy_cli import native_inputs
+
+    binary = (native_inputs()[0] / "safeyolo").resolve()
+    root = tmp_path / "instance"
+    command = [str(binary), "--dangerously-allow-root", "--instance-dir", str(root)]
+    subprocess.run([*command, "init"], check=True, capture_output=True)
+    config = root / "config.toml"
+    settings = tomlkit.parse(config.read_text())
+    settings["preferred_credential_source"] = "local"
+    config.write_text(tomlkit.dumps(settings))
+    before = config.read_bytes()
+    instance = SimpleNamespace(root=root, environment=os.environ.copy())
+    with terminal(instance, command=[*command, "credentials", "add", "pending", "--type", "api_key"]) as (process, master, until):
+        output = bytearray(until(b"API key (input hidden):"))
+        if stage == "pending_storage":
+            os.write(master, LOCAL.encode() + b"\r\n")
+            output.extend(until(b"Storage [1/2/d/q]:"))
+            os.write(master, b"q\r\n")
+        else:
+            os.write(master, b"\x03")
+        code = wait_terminal_exit(process, master, output, timeout=5)
+        assert code == (0 if stage == "pending_storage" else 130), output
+        assert b"Credential operation cancelled. Existing credentials are unchanged." in output
+        assert LOCAL.encode() not in output
+        assert termios.tcgetattr(master) == process.original_terminal_settings
+    assert config.read_bytes() == before
+    assert not (root / "data/credentials.enc").exists()
+    assert not (root / "data/credentials.key").exists()
 
 
 @pytest.mark.parametrize("operation", ["add", "init"])
