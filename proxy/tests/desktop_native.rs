@@ -41,6 +41,10 @@ mod operator_pty;
 #[path = "desktop_native/web.rs"]
 mod web;
 
+fn cli_executable() -> std::ffi::OsString {
+    std::env::var_os("SAFEYOLO_NATIVE_CLI").unwrap_or_else(|| env!("CARGO_BIN_EXE_safeyolo").into())
+}
+
 fn fixture(root: &Path) {
     unsafe {
         std::env::remove_var("SAFEYOLO_TEST_GUEST_PORT");
@@ -368,15 +372,18 @@ impl DesktopProxyProcess {
         fs::write(&source, serde_json::to_vec(config).unwrap()).unwrap();
         let log = fs::File::create(root.join("proxy-process.log")).unwrap();
         let mut proxy = Self(Some(
-            Command::new(env!("CARGO_BIN_EXE_safeyolo-proxy"))
-                .env(safeyolo_proxy::host_root::ENVIRONMENT, "1")
-                .arg("--config")
-                .arg(source)
-                .process_group(0)
-                .stdout(Stdio::from(log.try_clone().unwrap()))
-                .stderr(Stdio::from(log))
-                .spawn()
-                .unwrap(),
+            Command::new(
+                std::env::var_os("SAFEYOLO_NATIVE_PROXY_BINARY")
+                    .unwrap_or_else(|| env!("CARGO_BIN_EXE_safeyolo-proxy").into()),
+            )
+            .env(safeyolo_proxy::host_root::ENVIRONMENT, "1")
+            .arg("--config")
+            .arg(source)
+            .process_group(0)
+            .stdout(Stdio::from(log.try_clone().unwrap()))
+            .stderr(Stdio::from(log))
+            .spawn()
+            .unwrap(),
         ));
         tokio::time::timeout(Duration::from_secs(10), async {
             while !ready.exists() {
@@ -645,7 +652,7 @@ async fn check_interrupted_desktop_action() {
         );
     }
     for operation in ["show", "approve", "approve"] {
-        let output = tokio::process::Command::new(env!("CARGO_BIN_EXE_safeyolo"))
+        let output = tokio::process::Command::new(cli_executable())
             .arg("--instance-dir")
             .arg(root.path())
             .args(["approvals", operation, &id])
@@ -663,7 +670,7 @@ async fn check_interrupted_desktop_action() {
             "{text}"
         );
     }
-    let output = tokio::process::Command::new(env!("CARGO_BIN_EXE_safeyolo"))
+    let output = tokio::process::Command::new(cli_executable())
         .arg("--instance-dir")
         .arg(root.path())
         .args(["approvals", "show", &id, "--agent", "alice", "--json"])
@@ -976,7 +983,7 @@ async fn check_typed_desktop_action() {
         body(&reworded)["request_history"]["equivalent_request_count"],
         3
     );
-    let rendered = tokio::process::Command::new(env!("CARGO_BIN_EXE_safeyolo"))
+    let rendered = tokio::process::Command::new(cli_executable())
         .args([
             "--instance-dir",
             root.path().to_str().unwrap(),
@@ -1007,8 +1014,11 @@ async fn check_typed_desktop_action() {
     // quoted reason line, not the editor's prompts, for injected controls.
     let rendered = details[detail_start..]
         .lines()
-        .find(|line| line.starts_with("Agent-provided reason (untrusted text):"))
-        .unwrap();
+        .find_map(|line| {
+            line.find("Agent-provided reason (untrusted text):")
+                .map(|start| &line[start..])
+        })
+        .unwrap_or_else(|| panic!("retained detail omitted the untrusted reason: {details}"));
     assert!(
         rendered.contains("Agent-provided reason (untrusted text): \""),
         "{rendered}"
@@ -1130,7 +1140,7 @@ async fn check_typed_desktop_action() {
     assert_eq!(body(&rejected)["status"], "rejected");
     assert!(!root.path().join("desktop-ready").exists());
     assert!(!root.path().join("opened").exists());
-    let cli = tokio::process::Command::new(env!("CARGO_BIN_EXE_safeyolo"))
+    let cli = tokio::process::Command::new(cli_executable())
         .args([
             "--instance-dir",
             root.path().to_str().unwrap(),
@@ -2912,7 +2922,7 @@ esac
         format!("admin_port={port}\nadmin_api_token_file='token'\npolicy_file='policy.toml'\n"),
     )
     .unwrap();
-    let cli = tokio::process::Command::new(env!("CARGO_BIN_EXE_safeyolo"))
+    let cli = tokio::process::Command::new(cli_executable())
         .args([
             "--instance-dir",
             root.path().to_str().unwrap(),

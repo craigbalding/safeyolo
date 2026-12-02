@@ -125,8 +125,7 @@ async fn check() {
     assert_eq!(pending["status"], "pending_approval");
     assert!(pending["result"]["url"].is_null());
     let id = pending["approval_id"].as_str().unwrap();
-    let selected_cli = std::env::var_os("SAFEYOLO_NATIVE_CLI")
-        .unwrap_or_else(|| env!("CARGO_BIN_EXE_safeyolo").into());
+    let selected_cli = cli_executable();
     let preview = tokio::process::Command::new(&selected_cli)
         .arg("--instance-dir")
         .arg(root.path())
