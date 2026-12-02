@@ -952,6 +952,36 @@ def test_native_source_fixture_selects_matching_profile_inputs(monkeypatch, prof
     assert guest == REPO / "guest/command/target" / directory
 
 
+@pytest.mark.parametrize("bundle", [False, True], ids=["source", "bundle"])
+def test_local_policy_refusals_select_cli_without_installing(tmp_path, monkeypatch, bundle):
+    from tests.proxy_contracts import test_native_policy_cli as native_policy
+
+    monkeypatch.setenv("SAFEYOLO_NATIVE_ARTIFACTS", str(tmp_path / "host"))
+    monkeypatch.delenv("SAFEYOLO_NATIVE_BUNDLE", raising=False)
+    expected = tmp_path / "host/safeyolo"
+    if bundle:
+        monkeypatch.setenv("SAFEYOLO_NATIVE_BUNDLE", str(tmp_path / "bundle"))
+        expected = tmp_path / "bundle/bin/safeyolo"
+    calls = []
+
+    def invoke(command, **kwargs):
+        assert command[0] == str(expected)
+        calls.append(command)
+        return subprocess.CompletedProcess(command, 1, stderr="unsupported field; missing required context field(s): agent")
+
+    monkeypatch.setattr(native_policy.subprocess, "run", invoke)
+    policy, context = tmp_path / "policy", tmp_path / "context"
+    policy.mkdir()
+    context.mkdir()
+    native_policy.test_native_check_rejects_replaced_policy_fields(policy, '[addons.network_guard]\nenabled=false')
+    native_policy.test_installed_context_invalid_input_keeps_previous_file(
+        context, ["--run", "native"], "missing required context field(s): agent",
+    )
+    assert len(calls) == 2
+    assert not list((policy / "selected-instance").iterdir())
+    assert not list((context / "selected-instance").iterdir())
+
+
 def test_native_product_fixture_refuses_debug_bundle_when_production_is_selected(tmp_path, monkeypatch):
     from tests.proxy_contracts import test_native_policy_cli as native_policy
 

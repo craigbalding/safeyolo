@@ -1358,12 +1358,14 @@ def test_show_distinguishes_saved_list_inputs_from_active_compiled_scope(tmp_pat
 
 @pytest.mark.parametrize("old_field", ['[addons.network_guard]\nenabled = false', 'required = ["network_guard"]'])
 def test_native_check_rejects_replaced_policy_fields(tmp_path, old_field):
+    bundle = os.environ.get("SAFEYOLO_NATIVE_BUNDLE")
+    executable = Path(bundle) / "bin/safeyolo" if bundle else native_inputs()[0] / "safeyolo"
     root = tmp_path / "selected-instance"
     root.mkdir()
     candidate = tmp_path / "old.toml"
     candidate.write_text(old_field)
     result = subprocess.run(
-        [str(native_inputs()[0] / "safeyolo"), "--instance-dir", str(root), "--json", "policy", "check", str(candidate)],
+        [str(executable), "--instance-dir", str(root), "--json", "policy", "check", str(candidate)],
         cwd=tmp_path, capture_output=True, text=True, timeout=15,
     )
     assert result.returncode != 0
@@ -1798,12 +1800,14 @@ def test_installed_context_formatter_atomic_watched_file(tmp_path):
     (["--run", "native", "--agent", "alice", "--field", "role=reader"], "use --role"),
 ])
 def test_installed_context_invalid_input_keeps_previous_file(tmp_path, fields, message):
+    bundle = os.environ.get("SAFEYOLO_NATIVE_BUNDLE")
+    executable = Path(bundle) / "bin/safeyolo" if bundle else native_inputs()[0] / "safeyolo"
     root = tmp_path / "selected-instance"
     root.mkdir()
     destination = tmp_path / "watched-context"
     destination.write_text("run=previous;agent=alice")
     result = subprocess.run(
-        [str(native_inputs()[0] / "safeyolo"), "--instance-dir", str(root), "--json", "test-context", *fields,
+        [str(executable), "--instance-dir", str(root), "--json", "test-context", *fields,
          "--write", str(destination)],
         cwd=tmp_path, capture_output=True, text=True, timeout=15,
     )
