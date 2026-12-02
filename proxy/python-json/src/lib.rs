@@ -6,7 +6,7 @@
 use std::fmt::{self, Write};
 
 use serde_json::Value;
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 /// A byte encoding cannot be represented as a strict Rust Unicode string.
 /// Callers map this content-free error to their existing API error class.
@@ -320,3 +320,23 @@ mod tests;
 #[cfg(test)]
 #[path = "../tests/oracles/byte_codec.rs"]
 mod byte_tests;
+
+pub mod circuit_value;
+pub mod temporal;
+pub mod text;
+
+pub fn wipe_json(value: &mut Value) {
+    match value {
+        Value::String(value) => value.zeroize(),
+        Value::Array(values) => values.iter_mut().for_each(wipe_json),
+        Value::Object(values) => {
+            // Gateway maps can use credentials as keys. Own each key before
+            // wiping it so the map never retains a modified hash key.
+            for (mut key, mut value) in std::mem::take(values) {
+                key.zeroize();
+                wipe_json(&mut value);
+            }
+        }
+        _ => {}
+    }
+}

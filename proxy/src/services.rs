@@ -840,9 +840,9 @@ impl GatewaySnapshot {
         &self.routes
     }
 
-    /// Only the authoritative Policy baseline composer may copy this view. Its
-    /// owner must wipe copied token strings and omit them from diagnostic Debug.
-    pub(crate) fn canonical_gateway(&self) -> &Value {
+    /// Borrow the compiled configuration. A caller copying this view must wipe
+    /// token strings and omit them from diagnostic Debug.
+    pub fn canonical_gateway(&self) -> &Value {
         &self.canonical
     }
     pub(crate) fn canonical_timestamps(&self) -> &TimestampPaths {

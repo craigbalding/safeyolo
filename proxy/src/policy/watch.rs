@@ -45,7 +45,7 @@ impl Policy {
 
     /// A watcher performs all three observations before deciding to reload.
     /// A later observation error can preempt an earlier changed flag.
-    pub(crate) fn baseline_files_changed(&self) -> Result<bool> {
+    pub fn baseline_files_changed(&self) -> Result<bool> {
         let (Some(path), Some(previous)) = (&self.baseline_path, self.file_times) else {
             return Ok(false);
         };
@@ -127,7 +127,7 @@ impl Policy {
 
     /// Post-compile observation is still used by startup after legacy grant
     /// normalization and by the source watcher oracle.
-    pub(crate) fn observe_baseline_files(&mut self, previous: Option<&Policy>) -> Result<()> {
+    pub fn observe_baseline_files(&mut self, previous: Option<&Policy>) -> Result<()> {
         let Some(path) = &self.baseline_path else {
             return Ok(());
         };

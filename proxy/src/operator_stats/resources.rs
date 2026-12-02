@@ -12,24 +12,7 @@ use std::{
 const HISTORY_SAMPLES: usize = 120;
 const SAMPLE_SECONDS: u64 = 5;
 
-pub(crate) fn json_owned_bytes(value: &Value) -> usize {
-    use std::mem::size_of;
-    match value {
-        Value::String(text) => text.capacity(),
-        Value::Array(values) => {
-            values.capacity() * size_of::<Value>()
-                + values.iter().map(json_owned_bytes).sum::<usize>()
-        }
-        Value::Object(values) => {
-            values.len() * size_of::<(String, Value)>()
-                + values
-                    .iter()
-                    .map(|(key, value)| key.capacity() + json_owned_bytes(value))
-                    .sum::<usize>()
-        }
-        _ => 0,
-    }
-}
+pub(crate) use safeyolo_audit_log::json_owned_bytes;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]

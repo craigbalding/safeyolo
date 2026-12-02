@@ -744,7 +744,7 @@ symbols = [
   "proxy/src/lib.rs::monitor_agent_disconnect",
   "proxy/src/credential_hmac.rs::close",
   "proxy/src/audit/writer.rs::close",
-  "proxy/src/circuits.rs::close_snapshot",
+  "proxy/src/circuits/lib.rs::close_snapshot",
   "proxy/src/websocket.rs::StoredBytes::with_bytes",
   "proxy/src/websocket.rs::MessageContent::with_bytes",
   "proxy/src/websocket.rs::with_text",

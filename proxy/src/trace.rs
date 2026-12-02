@@ -431,8 +431,8 @@ impl TraceStore {
     }
 }
 
-fn numeric_error(error: crate::circuits::Error) -> Error {
-    Error(match error.kind() {
+fn numeric_error(error: safeyolo_python_json::circuit_value::Error) -> Error {
+    Error(match crate::circuits::ErrorKind::from(error.kind()) {
         NumericError::Type => ErrorKind::Type,
         NumericError::Overflow => ErrorKind::Overflow,
         _ => ErrorKind::Compatibility,

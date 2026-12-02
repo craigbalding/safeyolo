@@ -233,13 +233,7 @@ struct Presentation {
 static PRESENTATIONS: LazyLock<Mutex<BTreeMap<String, Presentation>>> =
     LazyLock::new(|| Mutex::new(BTreeMap::new()));
 
-pub(crate) fn valid_agent_id(agent_id: &str) -> bool {
-    !agent_id.is_empty()
-        && agent_id.len() <= 128
-        && agent_id
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
-}
+pub(crate) use safeyolo_audit_log::valid_agent_id;
 
 pub(crate) fn available() -> bool {
     cfg!(any(target_os = "linux", target_os = "macos"))

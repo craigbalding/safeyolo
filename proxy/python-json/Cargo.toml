@@ -7,5 +7,10 @@ publish = false
 license-file = "../../LICENSE"
 
 [dependencies]
-serde_json = { version = "1", features = ["preserve_order", "arbitrary_precision"] }
+indexmap = "=2.14.2"
+num-bigint = "0.4"
+serde = { version = "1", features = ["derive"] }
+time = { version = "0.3", features = ["parsing", "formatting"] }
+toml_edit = "0.25"
+serde_json = { version = "1", features = ["preserve_order", "arbitrary_precision", "raw_value"] }
 zeroize = "1"

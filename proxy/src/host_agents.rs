@@ -34,9 +34,9 @@ pub(crate) const CONFIGURATION_FIELDS: &[&str] = &[
 ];
 
 #[derive(Clone, serde::Serialize)]
-pub(crate) struct Agent {
-    pub(crate) name: String,
-    pub(crate) id: String,
+pub struct Agent {
+    pub name: String,
+    pub id: String,
     pub(crate) folder: Option<String>,
     pub(crate) launcher: Option<String>,
     pub(crate) host_script: Option<String>,
@@ -582,7 +582,7 @@ fn reference_result(result: Result<Value, Error>) -> Value {
 
 /// Local operator configuration only. Executables and arguments are never
 /// accepted by the remote lifecycle API.
-pub(crate) async fn configure(
+pub async fn configure(
     name: &str,
     options: &[(String, String)],
     create: bool,

@@ -367,7 +367,7 @@ pub(crate) async fn control(name: &str, mut request: Value) -> Result<Value, Err
 
 /// Backend evidence is separate from the saved host handle. Incomplete or
 /// conflicting evidence must hold start rather than permit a replacement.
-pub(crate) async fn observe(name: &str) -> Value {
+pub async fn observe(name: &str) -> Value {
     match observe_checked(name).await {
         Ok(value) => value,
         Err(error) => json!({"runtime_state":"unknown","control_state":"unknown","run_id":null,

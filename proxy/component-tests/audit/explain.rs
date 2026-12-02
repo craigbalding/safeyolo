@@ -1,5 +1,5 @@
 use super::*;
-use crate::audit::{Event, Kind, Settings, Severity};
+use crate::{Event, Kind, Settings, Severity};
 use std::{ffi::CString, os::unix::ffi::OsStrExt};
 
 const ID: &str = "req-0123456789abcdef0123456789abcdef";

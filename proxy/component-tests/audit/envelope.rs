@@ -58,7 +58,7 @@ fn current_ordinary_families_round_trip_their_owned_fields() {
             ..Default::default()
         });
         let bytes = event.record(OffsetDateTime::UNIX_EPOCH).encode().unwrap();
-        let row = crate::audit::parse_record(&bytes).unwrap();
+        let row = crate::parse_record(&bytes).unwrap();
         assert_eq!(row["schema_version"], 2);
         assert_eq!(row["kind"], kind.as_str());
         assert_eq!(row["request_id"], "request-1");
@@ -71,7 +71,7 @@ fn current_ordinary_families_round_trip_their_owned_fields() {
                 .get("trusted_transport_identity")
                 .is_none()
         );
-        assert!(!crate::audit::nsm::is_scoped(&row));
+        assert!(!crate::nsm::is_scoped(&row));
         for (pointer, value) in [
             ("/kind", serde_json::json!("invented")),
             ("/event", serde_json::json!("other.fixture")),
@@ -88,13 +88,13 @@ fn current_ordinary_families_round_trip_their_owned_fields() {
             let mut invalid = row.clone();
             *invalid.pointer_mut(pointer).unwrap() = value;
             assert!(
-                crate::audit::parse_record(&invalid.to_string()).is_err(),
+                crate::parse_record(&invalid.to_string()).is_err(),
                 "{pointer}"
             );
         }
         let mut extra = row.clone();
         extra["payload"] = serde_json::json!("not an envelope field");
-        assert!(crate::audit::parse_record(&extra.to_string()).is_err());
+        assert!(crate::parse_record(&extra.to_string()).is_err());
         for version in [Value::Null, serde_json::json!(1), serde_json::json!(99)] {
             let mut invalid = row.clone();
             if version.is_null() {
@@ -102,11 +102,11 @@ fn current_ordinary_families_round_trip_their_owned_fields() {
             } else {
                 invalid["schema_version"] = version;
             }
-            assert!(crate::audit::parse_record(&invalid.to_string()).is_err());
+            assert!(crate::parse_record(&invalid.to_string()).is_err());
         }
     }
     for invalid in ["[]", "null", "42", "{}", "not json"] {
-        assert!(crate::audit::parse_record(invalid).is_err());
+        assert!(crate::parse_record(invalid).is_err());
     }
 }
 

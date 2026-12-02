@@ -107,7 +107,7 @@ impl Policy {
     /// Compile only fields consumed by CredentialGuard, using the same ordered
     /// rule owners and shared hash as the sensor view. Unrelated Any settings
     /// cannot make a reload fail through whole-response serialization.
-    pub(crate) fn with_credential_guard_config<T>(
+    pub fn with_credential_guard_config<T>(
         &self,
         consume: impl FnOnce(&Value) -> T,
     ) -> super::Result<T> {
@@ -241,7 +241,7 @@ impl Policy {
 
     /// Clone only the authorized sensor fields. The API response owner must wipe
     /// this transient JSON after rendering; addon settings can contain secrets.
-    pub(crate) fn sensor_config(&self) -> Result<Value, BaselineSerializationError> {
+    pub fn sensor_config(&self) -> Result<Value, BaselineSerializationError> {
         let baseline = self.baseline.as_deref();
         let task = self.task.as_ref().map(|task| task.baseline.as_ref());
         for owner in baseline.into_iter().chain(task) {

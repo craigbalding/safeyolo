@@ -27,7 +27,7 @@ use ring::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use time::OffsetDateTime;
-use zeroize::{Zeroize, Zeroizing};
+use zeroize::Zeroizing;
 
 use crate::policy::{expiry_has_offset, parse_expiry};
 
@@ -1019,21 +1019,7 @@ fn optional(record: &mut Map<String, Value>, key: &str) -> Result<Option<String>
         _ => Err(error(ErrorKind::Format)),
     }
 }
-pub(crate) fn wipe_json(value: &mut Value) {
-    match value {
-        Value::String(value) => value.zeroize(),
-        Value::Array(values) => values.iter_mut().for_each(wipe_json),
-        Value::Object(values) => {
-            // Gateway maps can use credentials as keys. Own each key before
-            // wiping it so the map never retains a modified hash key.
-            for (mut key, mut value) in std::mem::take(values) {
-                key.zeroize();
-                wipe_json(&mut value);
-            }
-        }
-        _ => {}
-    }
-}
+pub(crate) use safeyolo_python_json::wipe_json;
 
 fn encrypt(
     cipher: &Fernet,

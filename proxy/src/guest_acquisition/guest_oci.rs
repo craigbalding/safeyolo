@@ -541,5 +541,5 @@ pub fn validate_platform_config(
 }
 
 #[cfg(test)]
-#[path = "guest_oci/tests.rs"]
+#[path = "../../component-tests/guest_archive/oci.rs"]
 mod tests;

@@ -12,11 +12,7 @@ use serde_json::{Map, Value, json};
 use zeroize::Zeroize;
 
 use super::{Error, ErrorKind, FlowStore, SqlParams, row_map, sql_value};
-use crate::{
-    circuits::CircuitValue,
-    policy::python_whitespace,
-    python_text::{decimal, uppercase},
-};
+use crate::{circuits::CircuitValue, policy::python_whitespace, python_text::uppercase};
 
 /// Validation text is available only for the caller's source-compatible 400.
 /// Diagnostics never display filters, SQL parameters, or stored flow content.
@@ -380,34 +376,7 @@ impl Drop for Normalized {
 
 /// Python int(str), using the existing pinned decimal table. Integer JSON
 /// tokens retain arbitrary precision until SQLite binding (or the source cap).
-pub(crate) fn integer(value: &CircuitValue) -> Option<BigInt> {
-    match value {
-        CircuitValue::Integer(value) => Some(value.clone()),
-        CircuitValue::Other(Value::String(value)) => {
-            let value = value.trim_matches(char::is_whitespace);
-            let negative = value.starts_with('-');
-            let value = value.strip_prefix(['+', '-']).unwrap_or(value);
-            let mut digits = String::new();
-            let mut previous_digit = false;
-            for character in value.chars() {
-                if let Some(digit) = decimal(character) {
-                    digits.push(char::from(b'0' + digit as u8));
-                    previous_digit = true;
-                } else if character == '_' && previous_digit {
-                    previous_digit = false;
-                } else {
-                    return None;
-                }
-            }
-            if !previous_digit || digits.len() > 4300 {
-                return None;
-            }
-            let number: BigInt = digits.parse().ok()?;
-            Some(if negative { -number } else { number })
-        }
-        _ => None,
-    }
-}
+pub(crate) use safeyolo_python_json::circuit_value::integer;
 fn integer_json(value: BigInt) -> Value {
     Value::Number(value.to_string().parse().expect("BigInt is a JSON integer"))
 }

@@ -53,7 +53,7 @@ impl Default for Capture {
     }
 }
 impl Capture {
-    pub(crate) fn store_settings(&self) -> crate::flow_store::Settings {
+    pub fn store_settings(&self) -> crate::flow_store::Settings {
         crate::flow_store::Settings {
             max_request_body_bytes: self.max_request_body_bytes.into(),
             max_response_body_bytes: self.max_response_body_bytes.into(),
@@ -84,7 +84,7 @@ impl Default for Trace {
     }
 }
 impl Trace {
-    pub(crate) fn store_settings(&self) -> crate::trace::Settings {
+    pub fn store_settings(&self) -> crate::trace::Settings {
         crate::trace::Settings {
             ttl_s: self.ttl_s.into(),
             global_max: self.global_max.into(),
@@ -112,7 +112,7 @@ impl Default for Audit {
     }
 }
 impl Audit {
-    pub(crate) fn writer_settings(&self) -> crate::audit::Settings {
+    pub fn writer_settings(&self) -> crate::audit::Settings {
         crate::audit::Settings {
             max_queue: self.queue_max.into(),
             max_bytes: self.max_bytes.into(),
@@ -515,7 +515,7 @@ fn publish_host_settings(config: &Path, document: &toml_edit::DocumentMut) -> Re
 /// Native host readers share the same file and type checks as proxy startup.
 /// Missing configuration uses built-in launcher defaults; malformed input is
 /// an error. No config.yaml or generated document is a fallback source.
-pub(crate) fn host_settings() -> Result<Settings, Error> {
+pub fn host_settings() -> Result<Settings, Error> {
     let path = crate::host_platform::config_path();
     match std::fs::metadata(&path) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Settings::default()),
@@ -526,359 +526,8 @@ pub(crate) fn host_settings() -> Result<Settings, Error> {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+pub use crate::host_platform::{config_dir, config_path, in_config};
 
-    #[tokio::test]
-    async fn host_consumers_keep_the_exact_toml_source_and_distinct_instance_roots() {
-        let a = tempfile::tempdir().unwrap();
-        let b = tempfile::tempdir().unwrap();
-        for (root, selected) in [(a.path(), "tmux-pane"), (b.path(), "supervisor")] {
-            std::fs::write(
-                root.join("config.toml"),
-                "[agent_launcher]\ndefault='tmux-window'\n",
-            )
-            .unwrap();
-            std::fs::write(
-                root.join("selected.toml"),
-                format!("[agent_launcher]\ndefault='{selected}'\n"),
-            )
-            .unwrap();
-        }
-        let check = |root: PathBuf, expected: &'static str| async move {
-            let path = read(&root.join("selected.toml"))
-                .unwrap()
-                .native_config_path
-                .unwrap();
-            crate::host_platform::in_config(path.clone(), async {
-                tokio::task::yield_now().await;
-                assert_eq!(
-                    crate::host_platform::config_dir(),
-                    root.canonicalize().unwrap()
-                );
-                assert_eq!(crate::host_platform::config_path(), path);
-                assert_eq!(
-                    host_settings().unwrap().agent_launcher.default.as_deref(),
-                    Some(expected)
-                );
-            })
-            .await;
-        };
-        tokio::join!(
-            check(a.path().to_owned(), "tmux-pane"),
-            check(b.path().to_owned(), "supervisor")
-        );
-        std::fs::write(
-            a.path().join("selected.toml"),
-            "[agent_launcher]\ndefault=17\n",
-        )
-        .unwrap();
-        crate::host_platform::in_config(a.path().join("selected.toml"), async {
-            assert!(host_settings().is_err());
-        })
-        .await;
-    }
-
-    #[test]
-    fn native_installation_root_comes_only_from_the_configuration_path() {
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("config.toml");
-        std::fs::write(&path, "admin_port=0\n").unwrap();
-        let config = read(&path).unwrap();
-        assert_eq!(
-            config.native_config_dir,
-            Some(directory.path().canonicalize().unwrap())
-        );
-        assert!(
-            serde_json::to_value(&config)
-                .unwrap()
-                .get("native_config_dir")
-                .is_none()
-        );
-        std::fs::write(&path, "native_config_dir='/another/instance'\n").unwrap();
-        assert!(
-            read(&path)
-                .unwrap_err()
-                .to_string()
-                .contains("native_config_dir")
-        );
-    }
-
-    #[test]
-    fn config_aliases_keep_listener_and_runtime_paths_consistent() {
-        let directory = tempfile::tempdir().unwrap();
-        let root = directory.path().join("instance");
-        std::fs::create_dir(&root).unwrap();
-        let path = root.join("config.toml");
-        std::fs::write(
-            &path,
-            "admin_port=0\n[[listeners]]\nagent_id='mobile'\nsocket_path='mobile.sock'\n",
-        )
-        .unwrap();
-        let alias = directory.path().join("config-alias");
-        std::os::unix::fs::symlink(&root, &alias).unwrap();
-        let file_alias = directory.path().join("selected.toml");
-        std::os::unix::fs::symlink(&path, &file_alias).unwrap();
-        let root = root.canonicalize().unwrap();
-        for selected in [path, alias.join("config.toml"), file_alias] {
-            let config = read(&selected).unwrap();
-            assert_eq!(config.native_config_dir, Some(root.clone()));
-            assert_eq!(config.native_config_path, Some(root.join("config.toml")));
-            assert_eq!(config.listeners[0].socket_path, root.join("mobile.sock"));
-            assert_eq!(config.data_dir, Some(root.join("data")));
-            assert_eq!(config.readiness_file, root.join("data/ready.json"));
-        }
-    }
-
-    #[test]
-    fn fresh_loader_keeps_nondefault_settings_and_resolves_runtime_paths() {
-        let directory = tempfile::tempdir().unwrap();
-        let root = directory.path().canonicalize().unwrap();
-        let path = directory.path().join("config.toml");
-        std::fs::write(
-            &path,
-            r#"
-data_dir="state"
-policy_file="permissions.toml"
-admin_port=19090
-admin_api_token_file="state/operator-token"
-readiness_file="state/ready-marker.json"
-audit_log_path="records/security.jsonl"
-event_log="records/diagnostics.jsonl"
-agent_map_file="retired-map.json"
-circuit_state_file="state/circuit-state.json"
-reload_id="owned-reload"
-parent_proxy="http://127.0.0.1:18080"
-parent_proxy_agents=["alice"]
-parent_proxy_hosts=["Auth.Example.Test.", "bücher.example"]
-upstream_ca_file="certs/upstream.pem"
-tls_ca_file="certs/signing.pem"
-gateway_builtin_services_dir="builtin"
-gateway_services_dir="services"
-agent_api_enabled=false
-sse_streaming_enabled=false
-sse_stream_json=true
-flow_store_enabled=false
-flow_store_db_path="records/flows.sqlite3"
-flow_pruner_max=7
-flow_pruner_max_body_bytes=11
-admin_shield_extra_ports="19091"
-ignore_hosts=["example.invalid:443"]
-via_token="owned"
-[[listeners]]
-agent_id="alice"
-socket_path="state/alice.sock"
-source_id="10.0.0.2"
-[collaboration]
-max_participants=3
-max_message_bytes=0
-default_ttl_seconds=17
-[capture]
-max_request_body_bytes=2
-max_response_body_bytes=3
-preview_text_chars=4
-compress_bodies=false
-queue_max=6
-[observations]
-items=17
-bytes=32768
-[trace]
-ttl_s=10
-global_max=11
-per_agent_max=12
-steps_max=13
-details_max_bytes=14
-[audit]
-queue_max=15
-max_bytes=16
-backups=2
-[agent_launcher]
-default="tmux-window"
-tmux_session="owned"
-[desktop]
-size="640x480"
-present_host_port=19590
-[command_centre]
-enabled=true
-events_port=19091
-share="tailnet"
-tailnet_admin_port=19443
-tailnet_events_port=19444
-[web]
-host="localhost"
-port=18081
-tailnet_enabled=true
-tailnet_port=8443
-"#,
-        )
-        .unwrap();
-        // Normal native loading does not inspect these old files.
-        std::fs::create_dir(directory.path().join("addons.yaml")).unwrap();
-        std::fs::write(directory.path().join("config.yaml"), "not: [").unwrap();
-        let config = read(&path).unwrap();
-        assert_eq!(config.data_dir, Some(root.join("state")));
-        assert_eq!(config.policy_file, Some(root.join("permissions.toml")));
-        assert_eq!(
-            config.listeners[0].socket_path,
-            root.join("state/alice.sock")
-        );
-        assert_eq!(config.listeners[0].source_id.as_deref(), Some("10.0.0.2"));
-        assert_eq!(config.admin_port, Some(19090));
-        assert_eq!(
-            config.parent_proxy.as_deref(),
-            Some("http://127.0.0.1:18080")
-        );
-        assert_eq!(config.parent_proxy_agents, ["alice"]);
-        assert_eq!(
-            config.parent_proxy_hosts,
-            ["Auth.Example.Test.", "bücher.example"]
-        );
-        assert_eq!(
-            config.parent().unwrap().unwrap().destination_hosts,
-            ["auth.example.test", "xn--bcher-kva.example"]
-        );
-        for (actual, expected) in [
-            (&config.admin_api_token_file, "state/operator-token"),
-            (&config.audit_log_path, "records/security.jsonl"),
-            (&config.circuit_state_file, "state/circuit-state.json"),
-            (&config.upstream_ca_file, "certs/upstream.pem"),
-            (&config.tls_ca_file, "certs/signing.pem"),
-            (&config.gateway_builtin_services_dir, "builtin"),
-            (&config.gateway_services_dir, "services"),
-        ] {
-            assert_eq!(actual.as_ref().unwrap(), &root.join(expected));
-        }
-        assert_eq!(config.readiness_file, root.join("state/ready-marker.json"));
-        assert!(
-            serde_json::to_value(&config)
-                .unwrap()
-                .get("event_log")
-                .is_none()
-        );
-        assert!(!directory.path().join("records/diagnostics.jsonl").exists());
-        assert!(
-            serde_json::to_value(&config)
-                .unwrap()
-                .get("agent_map_file")
-                .is_none()
-        );
-        assert!(!directory.path().join("retired-map.json").exists());
-        assert_eq!(config.reload_id.as_deref(), Some("owned-reload"));
-        assert!(
-            !config.agent_api_enabled && !config.sse_streaming_enabled && config.sse_stream_json
-        );
-        assert!(!config.flow_store_enabled);
-        assert_eq!(
-            config.flow_store_db_path,
-            root.join("records/flows.sqlite3")
-        );
-        assert_eq!(
-            (config.flow_pruner_max, config.flow_pruner_max_body_bytes),
-            (7, 11)
-        );
-        assert_eq!(config.admin_shield_extra_ports, "19091");
-        assert_eq!(config.ignore_hosts, ["example.invalid:443"]);
-        assert_eq!(config.via_token.as_deref(), Some("owned"));
-        assert_eq!(config.collaboration.max_participants, 3);
-        assert_eq!(config.collaboration.max_message_bytes, 0);
-        assert_eq!(config.collaboration.default_ttl_seconds, 17);
-        let settings = config.native_settings.unwrap();
-        let capture = settings.capture.store_settings();
-        assert_eq!(capture.max_request_body_bytes, 2);
-        assert_eq!(capture.max_response_body_bytes, 3);
-        assert_eq!(capture.preview_text_chars, 4);
-        assert_eq!(
-            capture.compress_bodies,
-            crate::circuits::CircuitValue::Bool(false)
-        );
-        assert_eq!(settings.capture.queue_max, 6);
-        assert_eq!(settings.observations.items, 17);
-        assert_eq!(settings.observations.bytes, 32768);
-        let trace = settings.trace.store_settings();
-        assert_eq!(trace.ttl_s, 10);
-        assert_eq!(trace.global_max, 11.into());
-        assert_eq!(trace.per_agent_max, 12.into());
-        assert_eq!(trace.steps_max, 13.into());
-        assert_eq!(trace.details_max_bytes, 14.into());
-        let audit = settings.audit.writer_settings();
-        assert_eq!(audit.max_queue, 15.into());
-        assert_eq!(audit.max_bytes, 16.into());
-        assert_eq!(audit.backups, 2.into());
-        assert_eq!(
-            settings.agent_launcher.default.as_deref(),
-            Some("tmux-window")
-        );
-        assert_eq!(settings.agent_launcher.tmux_session, "owned");
-        assert_eq!(
-            (
-                settings.desktop.size.as_str(),
-                settings.desktop.present_host_port
-            ),
-            ("640x480", 19590)
-        );
-        assert!(settings.command_centre.enabled && settings.web.tailnet_enabled);
-        assert_eq!(settings.command_centre.events_port, 19091);
-        assert_eq!(settings.command_centre.share, "tailnet");
-        assert_eq!(
-            (
-                settings.command_centre.tailnet_admin_port,
-                settings.command_centre.tailnet_events_port
-            ),
-            (19443, 19444)
-        );
-        assert_eq!(
-            (
-                settings.web.host.as_str(),
-                settings.web.port,
-                settings.web.tailnet_port
-            ),
-            ("localhost", 18081, 8443)
-        );
-        // Retain the existing capture owner's negative slice semantics and
-        // the recorder's nonpositive unbounded queue setting.
-        std::fs::write(
-            &path,
-            "[capture]\nmax_response_body_bytes=-1\npreview_text_chars=-2\nqueue_max=-1\n",
-        )
-        .unwrap();
-        let capture = read(&path).unwrap().native_settings.unwrap().capture;
-        assert_eq!(capture.store_settings().max_response_body_bytes, -1);
-        assert_eq!(capture.store_settings().preview_text_chars, -2);
-        assert_eq!(capture.queue_max, -1);
-    }
-
-    #[test]
-    fn native_configuration_rejects_old_owners_and_wrong_setting_types() {
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("config.toml");
-        for (source, field) in [
-            ("[addons]\n", "addons"),
-            ("[modes]\n", "modes"),
-            ("[proxy]\n", "proxy"),
-            ("network_guard_block=false", "network_guard_block"),
-            ("[capture]\ncompress_bodies='false'", "boolean"),
-            ("[capture]\nqueue_max=1.5", "number"),
-            ("[trace]\nsteps_max=1.2", "number"),
-            ("[command_centre]\nevents_port=70000", "number"),
-            ("[desktop]\nsize=42", "string"),
-            ("[audit]\nunknown=1", "unknown"),
-            ("data_dir=42", "data_dir"),
-            ("[listeners]\nagent_id='alice'", "sequence"),
-            ("parent_proxy_hosts='example.test'", "sequence"),
-            ("parent_proxy_hosts=[42]", "string"),
-            (
-                "parent_proxy_hosts=['*.example.test']",
-                "parent_proxy_hosts",
-            ),
-            (
-                "parent_proxy_hosts=['example.test:443']",
-                "parent_proxy_hosts",
-            ),
-        ] {
-            std::fs::write(&path, source).unwrap();
-            let error = read(&path).unwrap_err().to_string();
-            assert!(error.contains(field), "{source}: {error}");
-        }
-    }
-}
+#[cfg(target_os = "linux")]
+pub use crate::host_platform::runsc_root;
+pub use crate::host_platform::{agent_proxy_listener, in_instance};

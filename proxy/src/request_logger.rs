@@ -21,7 +21,7 @@ use crate::{
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ErrorKind {
+pub enum ErrorKind {
     Type,
     Value,
     Attribute,
@@ -31,7 +31,7 @@ pub(crate) enum ErrorKind {
     Compatibility,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Error(pub(crate) ErrorKind);
+pub struct Error(pub ErrorKind);
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("request logger hook failed")
@@ -41,14 +41,14 @@ impl std::error::Error for Error {}
 
 /// Counters belong to the reached hooks, not successful decoding or disk writes.
 #[derive(Clone, Default)]
-pub(crate) struct Stats {
-    pub(crate) requests_total: BigInt,
-    pub(crate) requests_quieted: BigInt,
-    pub(crate) responses_total: BigInt,
-    pub(crate) blocks_total: BigInt,
+pub struct Stats {
+    pub requests_total: BigInt,
+    pub requests_quieted: BigInt,
+    pub responses_total: BigInt,
+    pub blocks_total: BigInt,
 }
 impl Stats {
-    pub(crate) fn document(&self) -> C {
+    pub fn document(&self) -> C {
         object([
             ("requests_total", self.requests_total.clone().into()),
             ("requests_quieted", self.requests_quieted.clone().into()),
@@ -64,20 +64,20 @@ struct State {
     quiet: quiet::Quiet,
 }
 #[derive(Default)]
-pub(crate) struct RequestLogger {
+pub struct RequestLogger {
     state: Mutex<State>,
 }
 
 /// Stable per-exchange trust snapshot, never constructed from request headers.
 /// Ingress may create it before the request hook for an early response.
-pub(crate) struct Exchange {
+pub struct Exchange {
     attribution: Attribution,
     agent: Option<String>,
     quieted: bool,
-    pub(crate) request_scope: Option<crate::audit::RequestScope>,
+    pub request_scope: Option<crate::audit::RequestScope>,
 }
 impl Exchange {
-    pub(crate) fn new(attribution: Attribution, agent: Option<String>) -> Self {
+    pub fn new(attribution: Attribution, agent: Option<String>) -> Self {
         Self {
             attribution,
             agent,
@@ -85,8 +85,7 @@ impl Exchange {
             request_scope: None,
         }
     }
-    #[cfg(test)]
-    pub(crate) fn quieted(&self) -> bool {
+    pub fn quieted(&self) -> bool {
         self.quieted
     }
 }
@@ -100,31 +99,31 @@ impl Drop for Exchange {
 /// excluding query, fragment and the final segment's semicolon parameters.
 /// `host` is the pretty URL hostname, not necessarily the dial destination.
 #[derive(Clone, Copy)]
-pub(crate) struct PrettyUrl<'a> {
-    pub(crate) host: &'a str,
-    pub(crate) path: &'a str,
+pub struct PrettyUrl<'a> {
+    pub host: &'a str,
+    pub path: &'a str,
 }
-pub(crate) struct Request<'a> {
-    pub(crate) method: &'a str,
-    pub(crate) parsed: Result<PrettyUrl<'a>, Error>,
-    pub(crate) request_id: Option<&'a str>,
-    pub(crate) client: Option<&'a str>,
+pub struct Request<'a> {
+    pub method: &'a str,
+    pub parsed: Result<PrettyUrl<'a>, Error>,
+    pub request_id: Option<&'a str>,
+    pub client: Option<&'a str>,
 }
-pub(crate) struct Response<'a> {
-    pub(crate) status: Option<u16>,
-    pub(crate) start_time: Option<f64>,
-    pub(crate) now: f64,
+pub struct Response<'a> {
+    pub status: Option<u16>,
+    pub start_time: Option<f64>,
+    pub now: f64,
     /// Trusted addon metadata; an upstream X-Blocked-By header is not authority.
-    pub(crate) blocked_by: Option<&'a C>,
-    pub(crate) block_reason: Option<&'a C>,
-    pub(crate) credential_fingerprint: Option<&'a C>,
+    pub blocked_by: Option<&'a C>,
+    pub block_reason: Option<&'a C>,
+    pub credential_fingerprint: Option<&'a C>,
     /// The existing trusted identity owner has detected a late change. This
     /// logger retains its original snapshot; it does not implement IP-map lookup.
-    pub(crate) attribution_quarantined: bool,
+    pub attribution_quarantined: bool,
 }
 
 impl RequestLogger {
-    pub(crate) fn stats(&self) -> Result<Stats, Error> {
+    pub fn stats(&self) -> Result<Stats, Error> {
         Ok(self
             .state
             .lock()
@@ -168,7 +167,7 @@ impl RequestLogger {
         }
         Ok(())
     }
-    pub(crate) fn request(
+    pub fn request(
         &self,
         policy: Option<&Policy>,
         exchange: &mut Exchange,
@@ -214,7 +213,7 @@ impl RequestLogger {
         ]);
         emit(writer, event)
     }
-    pub(crate) fn response(
+    pub fn response(
         &self,
         exchange: &Exchange,
         request: &Request<'_>,

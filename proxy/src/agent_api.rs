@@ -977,7 +977,13 @@ fn circuit_response(
             .stats_document(context.enabled, now, &mut || (context.random)())
     };
     let (rendered, events) = match stats {
-        Ok(stats) => (stats.value.render_json(false), stats.events),
+        Ok(stats) => (
+            stats
+                .value
+                .render_json(false)
+                .map_err(crate::circuits::Error::from),
+            stats.events,
+        ),
         Err(error) => {
             let events = error.events().to_vec();
             (Err(error), events)

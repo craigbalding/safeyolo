@@ -290,8 +290,9 @@ def test_focused_pr_job_covers_fast_positive_and_negative_boundaries() -> None:
         "cli/tests/test_host_setup_scripts.py::test_claude_setup_does_not_write_through_guest_created_host_links",
         "cargo_with_space.sh test --release --locked --test agent_api_audit",
         "cargo_with_space.sh test --release --locked --test gateway_workflow oauth_refresh_reaches_origin_once_and_shared_flight_reuses_token -- --exact",
-        "cargo_with_space.sh test --release --locked --lib native_config::tests",
-        "cargo_with_space.sh test --release --locked --lib policy::native::tests",
+        "cargo_with_space.sh test --release --locked --manifest-path src/audit/Cargo.toml",
+        "cargo_with_space.sh test --release --locked -p safeyolo-circuits -p safeyolo-guest-archive -p safeyolo-boot",
+        "cargo_with_space.sh test --release --locked -p safeyolo-proxy --test native_configuration --test native_boot",
     ):
         assert required in runs
     assert "../scripts/cargo_with_space.sh test --release --locked --lib" not in native["run"].splitlines()
@@ -396,60 +397,43 @@ def test_production_diagnostics_check_the_retained_executable_and_panic(tmp_path
         assert not (tmp_path / "python-call").exists()
 
 
-@pytest.mark.parametrize("failure", [None, "compiler", "missing", "ambiguous", "entry"])
-def test_installed_share_test_staging_refuses_incomplete_compiler_output(tmp_path, failure):
+@pytest.mark.parametrize("failure", [None, "component", "integration"])
+def test_focused_native_boundaries_preserve_component_and_caller_failures(tmp_path, failure):
     steps = rust_workflow()["jobs"]["focused-pr"]["steps"]
-    stage = next(step for step in steps if step.get("id") == "linux_share_test")
-    upload = next(step for step in steps
-                  if step.get("with", {}).get("name") == "linux-share-test-amd64-production")
-    assert upload["if"] == "${{ !cancelled() && steps.linux_share_test.outcome == 'success' }}"
-    assert upload["with"]["path"] == "${{ runner.temp }}/linux-share-test/native-library-test"
-    assert steps.index(stage) < steps.index(upload)
     focused = next(step for step in steps if step.get("name") == "Test focused native boundaries")
-    for artifact in ("linux-host-amd64-production", "linux-guest-amd64-production", "linux-share-test-amd64-production"):
+    runs = "\n".join(step.get("run", "") for step in steps)
+    assert "--lib --no-run" not in runs
+    assert "test --release --locked --lib" not in runs
+    assert not any(step.get("id") == "linux_share_test" for step in steps)
+    assert not any(step.get("with", {}).get("name") == "linux-share-test-amd64-production" for step in steps)
+    for artifact in ("linux-host-amd64-production", "linux-guest-amd64-production"):
         retained = next(step for step in steps if step.get("with", {}).get("name") == artifact)
-        producer = stage if artifact == "linux-share-test-amd64-production" else next(
-            step for step in steps if step.get("id") == "linux_host_inputs"
-        )
+        producer = next(step for step in steps if step.get("id") == "linux_host_inputs")
         assert steps.index(producer) < steps.index(retained) < steps.index(focused)
-    for directory in ("scripts", ".venv/bin", "proxy/target", "runner temp", "commands"):
-        (tmp_path / directory).mkdir(parents=True)
-    (tmp_path / ".venv/bin/python").symlink_to(sys.executable)
-    for name in ("rustc", "cargo"):
-        compiler = tmp_path / "commands" / name
-        compiler.write_text('#!/bin/sh\nprintf "fixture compiler\\n"\n')
-        compiler.chmod(0o755)
-    test_binary = tmp_path / "library test"
-    entry = "other::test" if failure == "entry" else "linux_host::shares::tests::installed_share_operation"
-    test_binary.write_text(f'#!/bin/sh\n[ "$1" = --list ] && [ "$2" = --exact ] || exit 31\nprintf "%s: test\\n" {shlex.quote(entry)}\n')
-    test_binary.chmod(0o755)
-    artifact = {"reason": "compiler-artifact", "target": {"name": "safeyolo_proxy"},
-                "profile": {"test": True}, "executable": str(test_binary)}
-    rows = [{**artifact, "target": {"name": "safeyolo"}}, {**artifact, "executable": None}]
-    if failure != "missing":
-        rows.append(artifact)
-    if failure == "ambiguous":
-        rows.append(artifact)
-    output = tmp_path / "compiler-output.jsonl"
-    output.write_text("".join(json.dumps(row) + "\n" for row in rows))
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "proxy").mkdir()
     cargo = tmp_path / "scripts/cargo_with_space.sh"
-    cargo.write_text('#!/bin/sh\ncat "$FIXTURE_CARGO_OUTPUT"\nexit "$FIXTURE_CARGO_EXIT"\n')
-    cargo.chmod(0o755)
-    result = subprocess.run(
-        ["bash", "-c", stage["run"]], cwd=tmp_path,
-        env=dict(os.environ, BASH_ENV="", RUNNER_TEMP=str(tmp_path / "runner temp"),
-                 PATH=f"{tmp_path / 'commands'}:{os.environ['PATH']}",
-                 FIXTURE_CARGO_OUTPUT=str(output), FIXTURE_CARGO_EXIT="17" if failure == "compiler" else "0"),
-        capture_output=True, text=True,
+    cargo.write_text(
+        '#!/bin/sh\nprintf "%s\n" "$*" >> "$FIXTURE_CALLS"\n'
+        'case "$*" in\n'
+        '  *src/audit/Cargo.toml*) [ "$FIXTURE_FAILURE" != component ] || exit 17 ;;\n'
+        '  *native_configuration*) [ "$FIXTURE_FAILURE" != integration ] || exit 23 ;;\n'
+        'esac\n'
     )
-    retained = tmp_path / "runner temp/linux-share-test/native-library-test"
-    if failure is None:
-        assert result.returncode == 0, result.stderr
-        assert retained.read_bytes() == test_binary.read_bytes()
-        assert os.access(retained, os.X_OK)
-    else:
-        assert result.returncode != 0, result.stdout
-        assert not retained.exists()
+    cargo.chmod(0o755)
+    calls = tmp_path / "calls"
+    result = subprocess.run(
+        ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", focused["run"]],
+        cwd=tmp_path / "proxy", capture_output=True, text=True,
+        env=dict(os.environ, BASH_ENV=os.devnull, FIXTURE_CALLS=str(calls),
+                 FIXTURE_FAILURE=failure or ""), timeout=10,
+    )
+    assert result.returncode == {None: 0, "component": 17, "integration": 23}[failure], result.stderr
+    executed = calls.read_text().splitlines()
+    assert any("agent_api_audit" in line for line in executed)
+    assert any("src/audit/Cargo.toml" in line for line in executed)
+    assert any("native_configuration" in line for line in executed) == (failure != "component")
+    assert any("command_centre_lifecycle" in line for line in executed) == (failure is None)
 
 
 @pytest.mark.parametrize("failure", [None, "build", "tests"])
