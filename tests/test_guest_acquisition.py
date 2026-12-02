@@ -255,7 +255,13 @@ def registry(tmp_path, native_cli):
             return socket.create_connection(server.server_address, timeout=5), False
 
     parent = Parent(None, None, request_handler=RegistryParent)
-    threads = [threading.Thread(target=fixture.serve_forever, daemon=True) for fixture in (server, parent)]
+    # BaseServer.shutdown waits for serve_forever's next poll when idle.
+    threads = [
+        threading.Thread(
+            target=fixture.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True,
+        )
+        for fixture in (server, parent)
+    ]
     for thread in threads:
         thread.start()
     proxy = f"http://127.0.0.1:{parent.server_port}"
