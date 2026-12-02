@@ -6,7 +6,7 @@ use std::{
     net::Ipv4Addr,
     os::unix::fs::{PermissionsExt, symlink},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Command,
     sync::Mutex,
     time::Duration,
 };
