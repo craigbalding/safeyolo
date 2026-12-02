@@ -496,20 +496,22 @@ def test_denied_runtime_permission_reports_changes_and_retry_is_idempotent(nativ
     arguments = ("--instance-dir", parent / "instance", "host", "prepare", "--yes",
                  "--system-runsc", runtime, "--write-settings", settings)
     declined = command(native_cli, "--json", *(arg for arg in arguments if arg != "--yes"), input="n\n")
-    assert declined.returncode != 0 and "declined" in declined.stderr
-    assert "Host changes and attempted operations: none" in declined.stderr and not settings.exists()
+    assert declined.returncode == 0, declined.stderr
+    assert json.loads(declined.stdout) == {"state": "cancelled"}
+    assert "Installation cancelled before host changes." in declined.stderr
+    assert not settings.exists()
     assert not (parent / "instance/host").exists()
     denied = command(native_cli, "--json", *arguments, env={**os.environ, "PATH": f"{tools}:{os.environ['PATH']}"})
     assert denied.returncode != 0 and "fixture sudo denied" in denied.stderr
-    first_change = declined.stderr.split("SafeYolo needs these host changes:\n", 1)[1].splitlines()[0].strip()
-    if first_change.startswith("prepare namespace entry"):
-        assert "attempted load this installation's namespace AppArmor profile" in denied.stderr
-    elif "AppArmor profile" in first_change:
-        assert "attempted load this runtime's AppArmor profile" in denied.stderr
-    else:
-        assert first_change.startswith("allow the selected sandbox-root UID")
-        assert "attempted allow UID" in denied.stderr
-    assert denied.stderr.index("SafeYolo needs these host changes") < denied.stderr.index("fixture sudo denied")
+    # host_sudo::preview prints the actual command, then its concrete purpose.
+    # The failure must name that same first operation, before any settings save.
+    lines = denied.stderr.splitlines()
+    first_command = next(index for index, line in enumerate(lines) if line.startswith("Host command: "))
+    purpose = lines[first_command + 1].strip()
+    assert purpose.startswith(("load this installation's namespace AppArmor profile",
+                               "load this runtime's AppArmor profile", "allow UID"))
+    assert f"attempted {purpose}" in denied.stderr
+    assert denied.stderr.index("Host command: ") < denied.stderr.index("fixture sudo denied")
     assert "Host changes and attempted operations:" in denied.stderr and not settings.exists()
     retry = command(native_cli, "--json", *arguments)
     assert retry.returncode == 0, retry.stderr
@@ -519,7 +521,7 @@ def test_denied_runtime_permission_reports_changes_and_retry_is_idempotent(nativ
     repeated = command(native_cli, "--json", *arguments)
     assert repeated.returncode == 0, repeated.stderr
     assert json.loads(repeated.stdout)["applied"] == []
-    assert "SafeYolo needs these host changes" not in repeated.stderr
+    assert "Host command: " not in repeated.stderr
     assert command("getfacl", "-ncp", private).stdout == before
 
     # Activation also grants access to a newly created private install root.
