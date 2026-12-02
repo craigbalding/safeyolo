@@ -493,6 +493,17 @@ impl Client {
                 Value::Null,
                 60.0,
             ),
+            "read_work_timeline" => (
+                Method::GET,
+                format!(
+                    "{base}/work?work_id={}&timeline=true&after={}&limit={}",
+                    segment(text(args, "work_id")?),
+                    segment(args.get("after").and_then(Value::as_str).unwrap_or("")),
+                    integer(args, "limit", 50)?
+                ),
+                Value::Null,
+                60.0,
+            ),
             "read_work" => (
                 Method::GET,
                 format!(
@@ -974,8 +985,14 @@ pub fn tools() -> Vec<Value> {
     );
     add(
         "read_work",
-        "Read current canonical work with derived review_status and acceptance_status, or an exact immutable work version when version is supplied. acceptance_status explains selected obligations and current/stale/conflicting eligible decisions without vote counts. Check answers, requirements and decision history remain in immutable revisions. Room receive permission is checked on every read. Execution completion, check conclusion and output acceptance are separate facts.",
+        "Read current canonical work with derived review_status and acceptance_status, or an exact immutable work version when version is supplied. acceptance_status explains selected obligations and current/stale/conflicting eligible decisions without vote counts. Check answers, requirements and decision history remain in immutable revisions. Room receive permission is checked on every read. Execution completion, check conclusion and output acceptance are separate facts. A matching authenticated current participant read retains first access for its action without claiming or changing Work versions. Historical reads do not. If optional observation storage fails, the successful Work read includes participant_observation.status=unavailable.",
         json!({"room_name":string,"work_id":string,"version":integer}),
+        &["room_name", "work_id"],
+    );
+    add(
+        "read_work_timeline",
+        "Read the versioned, bounded Work timeline, including related exact-subject checks, immutable delivery receipts and first matching participant access. Current room receive permission is checked on every page. Pass next_after as after. Event IDs agree with the operator timeline read. Cursor pages keep their original observation cutoff; current state is labelled separately. Missing historical access and execution observations remain unknown. Timeline reads never count as participant pickup or claim Work. No raw Work prose, command arguments or private messages are included.",
+        json!({"room_name":string,"work_id":string,"after":string,"limit":integer}),
         &["room_name", "work_id"],
     );
     add(

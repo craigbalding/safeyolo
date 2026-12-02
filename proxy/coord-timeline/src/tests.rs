@@ -1,0 +1,384 @@
+use super::*;
+
+fn fixture(conn: &Connection) {
+    conn.execute_batch(include_str!("../../src/coord_schema.sql"))
+        .unwrap();
+    conn.execute_batch(include_str!("../../src/coord_work_schema.sql"))
+        .unwrap();
+    conn.execute_batch(SCHEMA).unwrap();
+    conn.execute("INSERT INTO instance VALUES('instance-test')", [])
+        .unwrap();
+    conn.execute("INSERT INTO rooms VALUES('room','selected',1)", [])
+        .unwrap();
+    conn.execute("INSERT INTO rooms VALUES('private','private',1)", [])
+        .unwrap();
+}
+
+fn work() -> Value {
+    json!({"room_id":"room","work_id":"work-test","version":1,"claim_generation":0,
+        "target_generation":0,"state":"open","assignee":{"kind":"agent","id":"worker"},
+        "title":"private prompt marker","short_result":"raw command marker"})
+}
+
+fn revision(conn: &Connection, work: &Value, actor: &str, operation: &str, at: i64) {
+    let id = work["work_id"].as_str().unwrap();
+    let room = work["room_id"].as_str().unwrap();
+    let version = work["version"].as_i64().unwrap();
+    let op_id = format!("{id}-{version}");
+    conn.execute(
+        "INSERT INTO coord_work_revisions VALUES(?1,?2,?3,?4,'test','agent',?5,?6,?7)",
+        params![id, room, version, work.to_string(), actor, op_id, at],
+    )
+    .unwrap();
+    conn.execute("INSERT INTO coord_work VALUES(?1,?2,?3,?4,?5) ON CONFLICT(work_id) DO UPDATE SET version=excluded.version,state=excluded.state,document_json=excluded.document_json",params![id,room,version,work["state"].as_str(),work.to_string()]).unwrap();
+    conn.execute(
+        "INSERT INTO coord_operations VALUES('agent',?1,?2,?3,'hash','success',?4,?5)",
+        params![
+            actor,
+            format!("coord.work.{operation}"),
+            op_id,
+            json!({"work":work}).to_string(),
+            at
+        ],
+    )
+    .unwrap();
+}
+
+#[test]
+fn canonical_action_identity_survives_claim_and_changes_on_continuation() {
+    let mut work = work();
+    let original = assignment(&work).unwrap();
+    // Retain the canonical identity already used by current delivery receipts.
+    assert_eq!(
+        original["key"],
+        "action-48fab0464f310e51492165271064caa4cc0babd12e16bc2091f9920a37396d64"
+    );
+    work["state"] = json!("claimed");
+    work["claim_generation"] = json!(1);
+    assert_eq!(assignment(&work).unwrap()["key"], original["key"]);
+    work["claim_generation"] = json!(2);
+    assert_ne!(assignment(&work).unwrap()["key"], original["key"]);
+    work["check"] = json!({"reviewer":{"kind":"agent","id":"worker"},"independent":true,"subject":{"producer":{"kind":"agent","id":"worker"}}});
+    assert!(assignment(&work).is_none());
+}
+
+#[test]
+fn continued_claim_is_selection_until_matching_read_and_survives_restart() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("work.db");
+    let mut work = work();
+    let conn = Connection::open(&path).unwrap();
+    fixture(&conn);
+    revision(&conn, &work, "selector", "create", 100);
+    work["version"] = json!(2);
+    work["claim_generation"] = json!(1);
+    work["state"] = json!("done");
+    revision(&conn, &work, "worker", "complete", 200);
+    work["version"] = json!(3);
+    work["claim_generation"] = json!(2);
+    work["state"] = json!("claimed");
+    work["continuation"] = json!({"previous_work_version":2,"selected_at":300,"claim_generation":2,"participant":{"kind":"agent","id":"worker"}});
+    // Even a participant who selects its own continuation has not read it.
+    revision(&conn, &work, "worker", "continue", 300);
+    let action = assignment(&work).unwrap();
+    let initial = page(
+        &conn,
+        "room",
+        "selected",
+        "work-test",
+        PageOptions {
+            after: "",
+            limit: 50,
+            stale: false,
+        },
+        350,
+        std::slice::from_ref(&action),
+    )
+    .unwrap();
+    assert_eq!(initial["pending"][0]["ready_at"], 300);
+    assert!(initial["pending"][0]["first_participant_access"].is_null());
+    record_access(&conn, "room", &work, &action["participant"], &action, 360).unwrap();
+    drop(conn);
+    let conn = Connection::open(&path).unwrap();
+    record_access(&conn, "room", &work, &action["participant"], &action, 400).unwrap();
+    let result = page(
+        &conn,
+        "room",
+        "selected",
+        "work-test",
+        PageOptions {
+            after: "",
+            limit: 50,
+            stale: false,
+        },
+        500,
+        &[action],
+    )
+    .unwrap();
+    assert_eq!(result["pending"][0]["first_participant_access"]["at"], 360);
+    assert_eq!(result["pending"][0]["ready_to_access_ms"], 60);
+    assert_eq!(result["pending"][0]["observed_execution"], Value::Null);
+    assert_eq!(
+        result["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|e| e["source"] == "access")
+            .count(),
+        1
+    );
+    assert!(!result.to_string().contains("private prompt marker"));
+    assert!(!result.to_string().contains("raw command marker"));
+}
+
+#[test]
+fn paging_is_bounded_and_stable_at_identical_timestamps_and_scope() {
+    let conn = Connection::open_in_memory().unwrap();
+    fixture(&conn);
+    let mut work = work();
+    revision(&conn, &work, "selector", "create", 100);
+    work["version"] = json!(2);
+    work["state"] = json!("claimed");
+    work["claim_generation"] = json!(1);
+    revision(&conn, &work, "worker", "claim", 100);
+    let action = assignment(&work).unwrap();
+    record_access(&conn, "room", &work, &action["participant"], &action, 100).unwrap();
+    let mut private = work.clone();
+    private["room_id"] = json!("private");
+    private["work_id"] = json!("secret-work");
+    private["version"] = json!(1);
+    revision(&conn, &private, "secret-reader", "claim", 100);
+    let all = page(
+        &conn,
+        "room",
+        "selected",
+        "work-test",
+        PageOptions {
+            after: "",
+            limit: 200,
+            stale: false,
+        },
+        200,
+        &[],
+    )
+    .unwrap();
+    let mut events = Vec::new();
+    let mut after = String::new();
+    loop {
+        let result = page(
+            &conn,
+            "room",
+            "selected",
+            "work-test",
+            PageOptions {
+                after: &after,
+                limit: 1,
+                stale: false,
+            },
+            300,
+            &[],
+        )
+        .unwrap();
+        events.extend(
+            result["events"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|e| e["event_id"].clone()),
+        );
+        let Some(next) = result["next_after"].as_str() else {
+            break;
+        };
+        assert_ne!(next, after);
+        after = next.into();
+    }
+    assert_eq!(
+        events,
+        all["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["event_id"].clone())
+            .collect::<Vec<_>>()
+    );
+    assert!(!all.to_string().contains("secret-work"));
+    assert!(
+        page(
+            &conn,
+            "private",
+            "private",
+            "secret-work",
+            PageOptions {
+                after: &after,
+                limit: 1,
+                stale: false
+            },
+            300,
+            &[]
+        )
+        .is_err()
+    );
+    assert!(
+        page(
+            &conn,
+            "room",
+            "selected",
+            "work-test",
+            PageOptions {
+                after: "",
+                limit: 0,
+                stale: false
+            },
+            300,
+            &[]
+        )
+        .is_err()
+    );
+    let stale = page(
+        &conn,
+        "room",
+        "selected",
+        "work-test",
+        PageOptions {
+            after: "",
+            limit: 50,
+            stale: true,
+        },
+        900,
+        &[action],
+    )
+    .unwrap();
+    assert_eq!(stale["observed_at"], 100);
+    assert_eq!(stale["source"]["freshness"], "stale");
+    assert_eq!(stale["pending"][0]["open_age_ms"], 0);
+    assert_eq!(duration(Some(200), Some(100)), Value::Null);
+}
+
+#[test]
+fn missing_ready_boundary_stays_unknown_and_reassignment_ends_the_original_attempt() {
+    let conn = Connection::open_in_memory().unwrap();
+    fixture(&conn);
+    let mut work = work();
+    work["version"] = json!(10);
+    work["state"] = json!("claimed");
+    work["claim_generation"] = json!(4);
+    revision(&conn, &work, "worker", "publish_output", 200);
+    let original = assignment(&work).unwrap();
+    let result = page(
+        &conn,
+        "room",
+        "selected",
+        "work-test",
+        PageOptions {
+            after: "",
+            limit: 50,
+            stale: false,
+        },
+        300,
+        std::slice::from_ref(&original),
+    )
+    .unwrap();
+    assert_eq!(result["pending"][0]["ready_at"], Value::Null);
+    assert_eq!(result["pending"][0]["open_age_ms"], Value::Null);
+    assert_eq!(
+        result["pending"][0]["first_participant_access"]["operation"],
+        "coord.work.publish_output"
+    );
+    assert_eq!(result["coverage"]["root_revisions"]["complete"], false);
+    work["version"] = json!(11);
+    work["claim_generation"] = json!(5);
+    work["assignee"] = json!({"kind":"agent","id":"replacement"});
+    revision(&conn, &work, "selector", "reassign", 400);
+    let replacement = assignment(&work).unwrap();
+    assert_ne!(replacement["key"], original["key"]);
+    let result = page(
+        &conn,
+        "room",
+        "selected",
+        "work-test",
+        PageOptions {
+            after: "",
+            limit: 50,
+            stale: false,
+        },
+        500,
+        &[replacement],
+    )
+    .unwrap();
+    assert_eq!(result["pending"][0]["ready_at"], 400);
+    assert_eq!(
+        result["pending"][0]["first_participant_access"],
+        Value::Null
+    );
+    assert_eq!(
+        result["events"][1]["ended_handoff"]["action"]["key"],
+        original["key"]
+    );
+}
+
+#[test]
+fn stale_cutoff_includes_receipts_and_cannot_be_extended_by_a_cursor() {
+    let conn = Connection::open_in_memory().unwrap();
+    fixture(&conn);
+    let work = work();
+    revision(&conn, &work, "selector", "create", 100);
+    let action = assignment(&work).unwrap();
+    let key = action["key"].as_str().unwrap();
+    let received = json!({"action":{"key":key,"kind":"execute_work","work_id":"work-test",
+        "work_version":1,"claim_generation":0,"target_generation":0,"requires_action":true},"operation_id":key});
+    conn.execute("INSERT INTO coord_operations VALUES('agent','worker','coord.work.receive_action',?1,'hash','success',?2,200)",params![key,received.to_string()]).unwrap();
+    let first = page(
+        &conn,
+        "room",
+        "selected",
+        "work-test",
+        PageOptions {
+            after: "",
+            limit: 1,
+            stale: false,
+        },
+        500,
+        std::slice::from_ref(&action),
+    )
+    .unwrap();
+    let stale = page(
+        &conn,
+        "room",
+        "selected",
+        "work-test",
+        PageOptions {
+            after: first["next_after"].as_str().unwrap(),
+            limit: 1,
+            stale: true,
+        },
+        900,
+        &[action],
+    )
+    .unwrap();
+    assert_eq!(stale["observed_at"], 200);
+    assert_eq!(stale["pending"][0]["action_received_at"], 200);
+    assert_eq!(stale["pending"][0]["open_age_ms"], 100);
+    assert_eq!(
+        stale["pending"][0]["receipt_observer"],
+        json!({"kind":"agent","id":"worker"})
+    );
+    assert!(stale["pending"][0].get("supervisor_received_at").is_none());
+    assert_eq!(stale["events"][0]["source"], "receipt");
+    let oversized_name = "x".repeat(65536);
+    let failure = page(
+        &conn,
+        "room",
+        &oversized_name,
+        "work-test",
+        PageOptions {
+            after: "",
+            limit: 1,
+            stale: false,
+        },
+        900,
+        &[],
+    )
+    .unwrap_err();
+    assert_eq!(failure.0, 503);
+    assert!(failure.1.contains("byte budget"));
+}

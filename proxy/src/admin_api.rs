@@ -1098,11 +1098,25 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
                     json!({"error":"work runtime unavailable"}),
                 ));
             };
-            let Some(encoded) = request
+            let query: std::collections::BTreeMap<_, _> = request
                 .uri()
                 .query()
-                .and_then(|q| q.strip_prefix("work_id="))
-            else {
+                .unwrap_or("")
+                .split('&')
+                .filter_map(|field| field.split_once('='))
+                .collect();
+            let timeline = query.get("timeline") == Some(&"true");
+            let after = services::decode_name(query.get("after").copied().unwrap_or(""))?;
+            let limit = match query.get("limit").copied().unwrap_or("50").parse::<usize>() {
+                Ok(limit) => limit,
+                Err(_) => {
+                    return Ok(response(
+                        StatusCode::BAD_REQUEST,
+                        json!({"error":"invalid timeline limit"}),
+                    ));
+                }
+            };
+            let Some(encoded) = query.get("work_id") else {
                 return Ok(response(
                     StatusCode::BAD_REQUEST,
                     json!({"error":"work_id query required"}),
@@ -1126,13 +1140,28 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
             let result = tokio::task::spawn_blocking(move || {
                 let mut conn = crate::coord_rooms::open(&root)
                     .map_err(|e| crate::coord_rooms::work::WorkError(503, e.to_string()))?;
-                crate::coord_rooms::work::read_with_policy(
-                    &mut conn,
-                    &room,
-                    crate::coord_rooms::work::Actor::Operator,
-                    &id,
-                    policy.as_deref(),
-                )
+                if timeline {
+                    crate::coord_rooms::work::timeline::read(
+                        &mut conn,
+                        &room,
+                        crate::coord_rooms::work::Actor::Operator,
+                        &id,
+                        safeyolo_coord_timeline::PageOptions {
+                            after: &after,
+                            limit,
+                            stale: false,
+                        },
+                        policy.as_deref(),
+                    )
+                } else {
+                    crate::coord_rooms::work::read_with_policy(
+                        &mut conn,
+                        &room,
+                        crate::coord_rooms::work::Actor::Operator,
+                        &id,
+                        policy.as_deref(),
+                    )
+                }
             })
             .await;
             return Ok(match result {

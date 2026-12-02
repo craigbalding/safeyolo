@@ -53,6 +53,7 @@ pub(super) async fn respond(
         "actions",
         "include_received",
         "invocation_id",
+        "timeline",
     ]
     .map(|key| query_parameter(request.path_and_query, key));
     let [
@@ -67,11 +68,32 @@ pub(super) async fn respond(
         Ok(actions),
         Ok(include_received),
         Ok(invocation_id),
+        Ok(timeline),
     ] = fields
     else {
         return response(400, json!({"error":"invalid work query"}));
     };
     let after = after.unwrap_or_default();
+    let timeline = match timeline.as_deref() {
+        None | Some("false") => false,
+        Some("true") if work_id.is_some() && request.method == "GET" => true,
+        _ => return response(400, json!({"error":"timeline=true requires a Work GET"})),
+    };
+    if timeline
+        && [
+            attestations.as_ref(),
+            outputs.as_ref(),
+            reviews.as_ref(),
+            version.as_ref(),
+            actions.as_ref(),
+            include_received.as_ref(),
+            invocation_id.as_ref(),
+        ]
+        .iter()
+        .any(|v| v.is_some())
+    {
+        return response(400, json!({"error":"timeline excludes other work views"}));
+    }
     let actions = match actions.as_deref() {
         None | Some("false") => false,
         Some("true") if work_id.is_some() => true,
@@ -221,6 +243,18 @@ pub(super) async fn respond(
                 invocation_id.as_deref().unwrap(),
             ),
             None => match work_id {
+                Some(id) if timeline => work::timeline::read(
+                    &mut conn,
+                    &room,
+                    actor,
+                    &id,
+                    safeyolo_coord_timeline::PageOptions {
+                        after: &after,
+                        limit,
+                        stale: false,
+                    },
+                    active_policy.as_deref(),
+                ),
                 Some(id) if actions => {
                     work::actions::read(&mut conn, &room, actor, &id, include_received)
                 }
@@ -237,7 +271,35 @@ pub(super) async fn respond(
                     work::attestations::list(&mut conn, &room, actor, &id, &after, limit)
                 }
                 Some(id) => {
-                    work::read_with_policy(&mut conn, &room, actor, &id, active_policy.as_deref())
+                    let mut value = work::read_with_policy(
+                        &mut conn,
+                        &room,
+                        actor,
+                        &id,
+                        active_policy.as_deref(),
+                    )?;
+                    // Telemetry has its own short write, after the successful read.
+                    // A read-only or busy store must not prevent ordinary progress.
+                    let observed = open_db(&db, true)
+                        .map_err(|_| {
+                            work::WorkError(503, "participant observation store unavailable".into())
+                        })
+                        .and_then(|mut writer| {
+                            writer.busy_timeout(std::time::Duration::from_millis(50))?;
+                            work::timeline::observe_read(
+                                &mut writer,
+                                &room,
+                                actor,
+                                &id,
+                                value["version"].as_i64().unwrap(),
+                                &value["acceptance_status"],
+                            )
+                        });
+                    if let Err(error) = observed {
+                        value["participant_observation"] =
+                            json!({"status":"unavailable","detail":error.1});
+                    }
+                    Ok(value)
                 }
                 None => work::list_with_policy(
                     &mut conn,

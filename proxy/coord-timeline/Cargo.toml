@@ -1,0 +1,15 @@
+[package]
+name = "safeyolo-coord-timeline"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.94"
+publish = false
+license-file = "../../LICENSE"
+
+[dependencies]
+ring = "0.17"
+rusqlite = { version = "=0.41.0", default-features = false, features = ["bundled"] }
+serde_json = { version = "1", features = ["preserve_order", "arbitrary_precision", "raw_value"] }
+
+[dev-dependencies]
+tempfile = "3"

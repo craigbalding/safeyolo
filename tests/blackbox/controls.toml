@@ -702,6 +702,13 @@ scope = "Native process; Linux/macOS; host identity"
 adapter = "Owned HTTP origins; real native executable"
 
 [[witnesses]]
+paths = ["tests/proxy_contracts/test_work_timeline.py"]
+controls = ["BB-24"]
+kind = "pytest"
+scope = "Native process; Linux/macOS; host identity"
+adapter = "Authenticated Agent API, MCP and explicit CLI with owned NATS; optional offline canonical Work snapshot"
+
+[[witnesses]]
 paths = ["tests/proxy_contracts/test_native_ingress_observer.py"]
 controls = ["BB-27"]
 kind = "pytest"
