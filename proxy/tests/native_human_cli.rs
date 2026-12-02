@@ -254,9 +254,12 @@ async fn unavailable_reference_source_and_name_cancellation_create_no_store_or_p
     );
     terminal.send("2\n");
     terminal.until(0, "Choice [q]: ").await;
+    let cancellation = terminal.mark();
     terminal.send(" Q \r\n");
-    terminal.until(0, "No source or vault was created.").await;
-    assert!(terminal.output().contains("credentials reference"));
+    terminal
+        .until(cancellation, "No source or vault was created.")
+        .await;
+    terminal.until(cancellation, "credentials reference").await;
     terminal.wait_success().await;
 
     let mut terminal = operator_pty::Terminal::start(scratch.path(), &["credentials", "reference"]);
