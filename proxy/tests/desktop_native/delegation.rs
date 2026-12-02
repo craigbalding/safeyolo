@@ -208,7 +208,22 @@ async fn check(reference_reader: bool) {
     let preview_port = listener.local_addr().unwrap().port();
     drop(listener);
     fs::write(root.path().join("policy.toml"),format!("[agents.alice]\nagent_id='{ID}'\n[agents.bob]\nagent_id='{BOB}'\n[controls.credentials]\nenabled=false\n")).unwrap();
-    fs::write(root.path().join("config.toml"),format!("admin_port=0\nadmin_api_token_file='token'\npolicy_file='policy.toml'\nreadiness_file='ready.json'\naudit_log_path='audit.jsonl'\n[desktop]\nsize='1280x800'\npresent_host_port={preview_port}\n")).unwrap();
+    // Prepare the same mapping that host setup saves before issuing authority.
+    // Namespace probes still validate its ownership and live process mappings;
+    // they need not select the allocation again during the one-second preview.
+    let (uid_base, gid_base) = owned_run::subordinate_bases();
+    let host_uid = unsafe { libc::getuid() };
+    let host_gid = unsafe { libc::getgid() };
+    let runsc = serde_json::to_string(&root.path().join("libexec/runsc")).unwrap();
+    fs::write(
+        root.path().join("config.toml"),
+        format!(
+            "admin_port=0\nadmin_api_token_file='token'\npolicy_file='policy.toml'\nreadiness_file='ready.json'\naudit_log_path='audit.jsonl'\n\
+             [desktop]\nsize='1280x800'\npresent_host_port={preview_port}\n\
+             [linux]\nhost_uid={host_uid}\nhost_gid={host_gid}\nuid_base={uid_base}\ngid_base={gid_base}\nrunsc={runsc}\nrunsc_origin='bundled'\n"
+        ),
+    )
+    .unwrap();
     for (program, source) in [
         (
             "xdpyinfo",
