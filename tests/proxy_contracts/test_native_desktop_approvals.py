@@ -6,7 +6,6 @@ contracts do not prove graphical presentation, installed guests or host access.
 
 from __future__ import annotations
 
-import hashlib
 import http.client
 import json
 import os
@@ -28,7 +27,7 @@ import pytest
 
 from tests.blackbox.native_credentials import native_cli
 from tests.proxy_contracts.harness import child_process, launch_proxy, read_events, request, wait_ready
-from tests.proxy_contracts.owned_run import owned_run
+from tests.proxy_contracts.owned_run import executable, install_runtime, owned_run
 from tests.proxy_contracts.test_native_coord_operator import terminal, wait_terminal_exit
 from tests.proxy_contracts.test_native_policy_cli import AGENT_TOKEN, NativeInstance, native_inputs
 
@@ -37,44 +36,6 @@ ALICE = "ag-11111111111111111111111111111111"
 BOB = "ag-22222222222222222222222222222222"
 POLICY = f"[agents.alice]\nagent_id='{ALICE}'\n[agents.bob]\nagent_id='{BOB}'\n[controls.credentials]\nenabled=false\n"
 pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="Controlled desktop backend uses Linux namespaces")
-
-
-def executable(path, source):
-    path.write_text(source)
-    path.chmod(0o755)
-
-
-def install_runtime(root):
-    """Use the complete checked runtime layout with controlled guest commands."""
-    library = root / "libexec"
-    (library / "gvisor-bin").mkdir(parents=True)
-    script = library / "fixture-runsc.sh"
-    executable(script, (REPO / "tests/fixtures/desktop-runsc.sh").read_text())
-    source = library / "fixture-runsc.c"
-    source.write_text('''#include <stdio.h>
-#include <string.h>
-#include <unistd.h>
-int main(int argc, char **argv) {
-  if (argc == 2 && strcmp(argv[1], "--version") == 0) {
-    puts("runsc version release-20261109.0-safeyolo.1");
-    return 0;
-  }
-  execv(''' + json.dumps(str(script)) + ''', argv);
-  return 127;
-}
-''')
-    subprocess.run(["/usr/bin/cc", str(source), "-o", str(library / "runsc")],
-                   env=dict(os.environ, PATH="/usr/bin:/bin"), check=True, capture_output=True, timeout=15)
-    names = ["runsc", "gvisor-bin/gvisor_sentry", "gvisor-bin/gvisor-sentry-prewarmer",
-             "gvisor-bin/runsc-fd-parking", "gvisor-bin/gvisor-proc-umounter"]
-    sums = []
-    for name in names:
-        path = library / name
-        if name != "runsc":
-            path.hardlink_to(library / "runsc")
-        sums.append(f"{hashlib.sha256(path.read_bytes()).hexdigest()}  ./libexec/{name}\n")
-    (root / "SHA256SUMS").write_text("".join(sums))
-    executable(root / "bin/runsc", "#!/bin/sh\necho 'unrelated PATH runsc executed' >&2\nexit 97\n")
 
 
 class DesktopInstance(NativeInstance):
@@ -148,7 +109,7 @@ def desktop(tmp_path, monkeypatch):
     executable(root / "bin/nsenter", '#!/bin/sh\nexec /usr/bin/nsenter --preserve-credentials "$@"\n')
     executable(root / "bin/xdpyinfo", "#!/bin/sh\nprintf 'dimensions: 1920x1080 pixels\\n'\n")
     executable(root / "bin/xdg-open", '#!/bin/sh\nprintf \'%s\\n\' "$1" >> "$SAFEYOLO_CONFIG_DIR/opened"\n')
-    install_runtime(root)
+    install_runtime(root, (REPO / "tests/fixtures/desktop-runsc.sh").read_text())
     generation = uuid.uuid4().hex
     environment = dict(os.environ, PATH=str(root / "bin"), SAFEYOLO_CONFIG_DIR=str(root),
                        SAFEYOLO_CLI_PYTHON="/no/python/interpreter", TERM="xterm-256color",
@@ -336,6 +297,7 @@ fi
     i.policy.write_text(source.replace(ALICE, "ag-33333333333333333333333333333333"))
     assert i.decide(stale_id, status=409)["status"] == "superseded"
     i.policy.write_text(source)
+    wait_for("restored requester policy did not become active", lambda: i.show()["saved_matches_active"])
     pending_id = i.ask({"ttl_seconds": 23})["approval_id"]
     i.restart()
     assert i.action("GET", f"/operator-actions/{pending_id}")["status"] == "pending_approval"

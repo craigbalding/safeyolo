@@ -17,7 +17,7 @@ import tomlkit
 from tests.blackbox.installed_provider import POLICY as NATIVE_POLICY
 from tests.blackbox.installed_provider import SERVICE as NATIVE_SERVICE
 from tests.proxy_contracts.harness import launch_proxy, request
-from tests.proxy_contracts.owned_run import owned_run
+from tests.proxy_contracts.owned_run import install_runtime, owned_run
 from tests.proxy_contracts.owned_run import subordinate_bases as _subordinate_bases
 from tests.proxy_contracts.test_gateway_redirect import AGENT_API, _origin, _wire
 
@@ -260,6 +260,8 @@ case "$3" in
 esac
 ''')
     runsc.chmod(runsc.stat().st_mode | stat.S_IXUSR)
+    # Namespace commands select the checked bundled runtime, not a PATH fallback.
+    install_runtime(directory, runsc.read_text())
     admin_token = directory / "admin-token"
     admin_token.write_text("fixture-host-delegation-token")
     stopped = directory / "provider-stopped"
@@ -316,8 +318,8 @@ esac
                         assert part, "job delegation closed before token delivery"
                         data.extend(part)
                     return bytes(data)
-                tokens = json.loads(exact(int.from_bytes(exact(8), "big")))
-                token = tokens["proofspot"]
+                session = json.loads(exact(int.from_bytes(exact(8), "big")))
+                token = session["tokens"]["proofspot"]
                 proxy.paths["alice"] = str(delegated)
             url = "http://proofspot.safeyolo.internal:8088/api/v1/allowed?sig=%252F&tag=a&tag=b"
 

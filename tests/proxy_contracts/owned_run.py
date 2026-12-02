@@ -4,6 +4,7 @@ Shared by provider and approval process contracts. Product ownership and process
 checks run unchanged before the controlled guest command executes.
 """
 
+import hashlib
 import json
 import os
 import subprocess
@@ -85,3 +86,41 @@ def owned_run(directory, *, name="proofspot", generation="0123456789abcdef012345
         if backend.poll() is None:
             backend.terminate()
         backend.communicate(timeout=5)
+
+
+def executable(path, source):
+    path.write_text(source)
+    path.chmod(0o755)
+
+
+def install_runtime(root, script_source):
+    """Use the complete checked runtime layout with controlled guest commands."""
+    library = root / "libexec"
+    (library / "gvisor-bin").mkdir(parents=True)
+    script = library / "fixture-runsc.sh"
+    executable(script, script_source)
+    source = library / "fixture-runsc.c"
+    source.write_text('''#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+int main(int argc, char **argv) {
+  if (argc == 2 && strcmp(argv[1], "--version") == 0) {
+    puts("runsc version release-20261109.0-safeyolo.1");
+    return 0;
+  }
+  execv(''' + json.dumps(str(script)) + ''', argv);
+  return 127;
+}
+''')
+    subprocess.run(["/usr/bin/cc", str(source), "-o", str(library / "runsc")],
+                   env=dict(os.environ, PATH="/usr/bin:/bin"), check=True, capture_output=True, timeout=15)
+    names = ["runsc", "gvisor-bin/gvisor_sentry", "gvisor-bin/gvisor-sentry-prewarmer",
+             "gvisor-bin/runsc-fd-parking", "gvisor-bin/gvisor-proc-umounter"]
+    sums = []
+    for name in names:
+        path = library / name
+        if name != "runsc":
+            path.hardlink_to(library / "runsc")
+        sums.append(f"{hashlib.sha256(path.read_bytes()).hexdigest()}  ./libexec/{name}\n")
+    (root / "SHA256SUMS").write_text("".join(sums))
+    executable(root / "bin/runsc", "#!/bin/sh\necho 'unrelated PATH runsc executed' >&2\nexit 97\n")
