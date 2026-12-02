@@ -803,6 +803,10 @@ pub(super) fn show_status(value: &Value) -> Result<(), Error> {
     }
     if value["outcome"] == "preview_only" {
         println!("{}", crate::cli_spec::template("upgrade", "preview", &[]));
+        if value["effect"]["rollback"] == CURRENT_ONLY_ROLLBACK_NOTICE {
+            field("Instance", &value["root"]);
+            println!("{CURRENT_ONLY_ROLLBACK_NOTICE}");
+        }
         return Ok(());
     }
     if value["current"].is_object() && value["observed"].is_object() {
