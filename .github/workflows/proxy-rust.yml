@@ -507,6 +507,12 @@ jobs:
         if: needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.guest == 'true' || needs.native-changes.outputs.dispatch == 'true'
         run: scripts/cargo_with_space.sh build --release --manifest-path proxy/Cargo.toml --locked --bin safeyolo
 
+      - name: Test native CLI discovery and stopped status
+        if: needs.native-changes.outputs.rust == 'true'
+        run: |
+          uv run --frozen pytest -v tests/proxy_contracts/test_native_policy_cli.py::TestCliDiscovery \
+            --basetemp "$RUNNER_TEMP/native-discovery" --junitxml "$RUNNER_TEMP/native-discovery.xml" -o junit_logging=system-out
+
       - name: Validate the Dispatch publication tree
         if: needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.dispatch == 'true'
         run: proxy/target/release/safeyolo dispatch check-site
@@ -544,7 +550,7 @@ jobs:
         run: |
           scripts/cargo_with_space.sh build --release --manifest-path proxy/Cargo.toml --locked --bin safeyolo --bin safeyolo-coord --bin safeyolo-proxy
           SAFEYOLO_NATIVE_BUNDLE="$RUNNER_TEMP/uds-host-package" \
-          uv run --frozen pytest -v tests/proxy_contracts/test_native_policy_cli.py \
+          uv run --frozen pytest -v tests/proxy_contracts/test_native_policy_cli.py -k 'not TestCliDiscovery' \
             tests/proxy_contracts/test_first_agent_launch.py \
             cli/tests/test_host_setup_scripts.py::test_claude_host_state_choice_controls_auth_preferences_and_extensions \
             cli/tests/test_host_setup_scripts.py::test_claude_setup_does_not_write_through_guest_created_host_links \
@@ -570,6 +576,7 @@ jobs:
             ${{ runner.temp }}/uds-host-package/libexec/gvisor-bin/gvisor-sentry-prewarmer
             ${{ runner.temp }}/uds-host-package/libexec/gvisor-bin/runsc-fd-parking
             ${{ runner.temp }}/uds-host-package/libexec/gvisor-bin/gvisor-proc-umounter
+            ${{ runner.temp }}/native-discovery.xml
             ${{ runner.temp }}/native-policy.xml
             ${{ runner.temp }}/native-factory.xml
           retention-days: 7
