@@ -120,6 +120,7 @@ mod peer_support;
 pub mod policy;
 pub mod policy_feeds;
 mod policy_runtime;
+pub mod project;
 mod prompt_injection;
 mod provider_stream;
 mod python_json;

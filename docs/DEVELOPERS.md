@@ -360,6 +360,20 @@ library test executable and unrelated test targets. The normal broader
 this suite. Integration-target selection removes unrelated test compilation;
 it does not guarantee a faster production-edit build.
 
+For project manifest, reference and binding changes, the production resolver
+and its private tests are in `proxy/project`. From the repository root, use:
+
+```sh
+scripts/cargo_with_space.sh test --manifest-path proxy/Cargo.toml --locked -p safeyolo-project
+```
+
+This command does not compile the proxy's unit-test executable. The normal
+workspace defaults also discover these tests. The native loader adapters stay
+with the policy, configuration, service and Factory owners. Their external
+journeys use matching built CLI bytes through
+`tests/proxy_contracts/test_native_project_cli.py`; set `SAFEYOLO_NATIVE_CLI`
+and run that pytest file. Editing those journeys requires no Rust compilation.
+
 For candidate-versus-mutant sensitivity tests, create one scratch source tree
 at the exact candidate commit and reuse it for the complete batch. Reuse one
 Cargo target for that batch. Do not recreate the full source tree or allocate a

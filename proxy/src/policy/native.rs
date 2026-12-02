@@ -452,6 +452,37 @@ impl Policy {
         )
     }
 
+    /// Validate retained project source without capturing deployment feed state.
+    /// The project resolver supplies local lists at private staged paths. Other
+    /// source validation and compilation use the ordinary native owner.
+    pub(crate) fn check_project_source(
+        source: &str,
+        directory: &Path,
+        registry: Option<Arc<crate::services::Registry>>,
+    ) -> Result<Self> {
+        Self::check_project_version(&super::parse_toml_document(source)?)?;
+        Self::native_source_inputs(
+            source,
+            &directory.join("policy.toml"),
+            registry,
+            super::current_time_ms(),
+            None,
+            false,
+        )
+        .map(|(policy, _)| policy)
+    }
+
+    pub(crate) fn check_project_version(document: &Value) -> Result<()> {
+        if let Some(version) = document.get("version")
+            && version.as_str() != Some("2.0")
+        {
+            return Err(invalid(
+                "unsupported native project policy version (expected 2.0)",
+            ));
+        }
+        Ok(())
+    }
+
     /// Read-only checking resolves named list files relative to FILE. Neither
     /// expiry pruning nor a quota evaluation is persisted by this operation.
     pub fn from_native_path(path: &Path) -> Result<Self> {

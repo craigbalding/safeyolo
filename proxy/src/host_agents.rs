@@ -56,6 +56,10 @@ pub(crate) struct Agent {
 
 impl Agent {
     fn from_item(name: String, item: &Item) -> Result<Self, Error> {
+        Self::definition(name, item, true)
+    }
+
+    fn definition(name: String, item: &Item, require_identity: bool) -> Result<Self, Error> {
         let table = item
             .as_table_like()
             .ok_or("agent metadata must be a TOML table")?;
@@ -133,7 +137,11 @@ impl Agent {
         };
         Ok(Self {
             name,
-            id: string("agent_id").ok_or("agent identity is missing")?,
+            id: match string("agent_id") {
+                Some(id) => id,
+                None if !require_identity => String::new(),
+                None => return Err("agent identity is missing".into()),
+            },
             folder: string("folder"),
             launcher: string("launcher"),
             host_script: string("host_script"),
@@ -166,6 +174,25 @@ impl Agent {
                 .transpose()?,
         })
     }
+}
+
+/// Project roles have logical names. Durable identity is assigned by adoption,
+/// while their authored launcher/resource fields use the ordinary validator.
+pub(crate) fn check_project(source: &str) -> Result<(), Error> {
+    let document: DocumentMut = source.parse()?;
+    if let Some(agents) = document.get("agents") {
+        for (name, item) in agents
+            .as_table_like()
+            .ok_or("agents must be a table")?
+            .iter()
+        {
+            if !crate::host_platform::valid_agent_name(name) {
+                return Err("invalid logical agent name".into());
+            }
+            Agent::definition(name.into(), item, false)?;
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn policy_path() -> Result<PathBuf, Error> {

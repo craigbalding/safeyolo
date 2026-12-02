@@ -3842,6 +3842,40 @@
       "options": [],
       "example": "",
       "effects": "Saved policy and active policy are distinct. Read-only validation and evaluation activate nothing."
+    },
+    {
+      "path": "project check",
+      "purpose": "Check portable definitions and local bindings before selecting a deployment.",
+      "args": "[MANIFEST]",
+      "options": [
+        [
+          [
+            "--bindings"
+          ],
+          "FILE",
+          "Select private host source roots and local values."
+        ],
+        [
+          [
+            "--against"
+          ],
+          "CANDIDATE",
+          "Describe changes from a saved resolved candidate."
+        ]
+      ],
+      "aliases": [],
+      "route": "native",
+      "example": "project check --json",
+      "effects": "Read-only. Does not acquire dependencies or change deployment state. Exit 0 means resolved local inputs; 1 means invalid input; 2 means unresolved input. Target authority, credentials and readiness remain unchecked. JSON includes exact retained control bytes and private selections; keep it outside committed source."
+    },
+    {
+      "path": "project schema",
+      "purpose": "Show the portable project manifest JSON schema.",
+      "args": "",
+      "options": [],
+      "aliases": [],
+      "route": "native",
+      "example": "project schema"
     }
   ],
   "outputs": {
