@@ -256,6 +256,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       SAFEYOLO_BUILD_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+      SAFEYOLO_CARGO_SPACE_POLL_SECONDS: '1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -448,7 +449,8 @@ jobs:
         run: |
           set -euo pipefail
           package="$RUNNER_TEMP/uds-host-package"
-          scripts/build_host_packages.sh --directory "$package" --profile production \
+          TIMEFORMAT='native-policy bundle-assembly invocations=1 seconds=%R'
+          time scripts/build_host_packages.sh --directory "$package" --profile production \
             --artifacts "$PWD/proxy/target/release" \
             --guest-artifacts "$PWD/guest/command/target/release" \
             --runtime-artifacts "$(dirname "$(command -v tmux)")"
@@ -541,15 +543,16 @@ jobs:
         if: needs.native-changes.outputs.rust == 'true'
         run: |
           scripts/cargo_with_space.sh build --release --manifest-path proxy/Cargo.toml --locked --bin safeyolo --bin safeyolo-coord --bin safeyolo-proxy
+          SAFEYOLO_NATIVE_BUNDLE="$RUNNER_TEMP/uds-host-package" \
           uv run --frozen pytest -v tests/proxy_contracts/test_native_policy_cli.py \
             tests/proxy_contracts/test_first_agent_launch.py \
             cli/tests/test_host_setup_scripts.py::test_claude_host_state_choice_controls_auth_preferences_and_extensions \
             cli/tests/test_host_setup_scripts.py::test_claude_setup_does_not_write_through_guest_created_host_links \
-            --basetemp "$RUNNER_TEMP/native-policy" --junitxml "$RUNNER_TEMP/native-policy.xml"
+            --basetemp "$RUNNER_TEMP/native-policy" --junitxml "$RUNNER_TEMP/native-policy.xml" -o junit_logging=system-out
           uv run --frozen pytest -q tests/proxy_contracts/test_native_factory_cli.py::test_factory_run_requires_confirmation_before_any_role_starts \
             tests/proxy_contracts/test_native_factory_cli.py::test_installed_prepare_stages_codex_pi_and_retains_state_and_peer_grants \
             tests/proxy_contracts/test_native_factory_cli.py::test_doctor_rejects_failed_or_paused_command_with_a_healthy_runtime \
-            --basetemp "$RUNNER_TEMP/native-factory"
+            --basetemp "$RUNNER_TEMP/native-factory" --junitxml "$RUNNER_TEMP/native-factory.xml" -o junit_logging=system-out
           uv run --frozen pytest -q tests/test_guest_acquisition.py tests/test_guest_upgrade.py tests/test_component_upgrade.py tests/test_linux_host.py --basetemp "$RUNNER_TEMP/guest-selection"
 
       - name: Retain runtime preparation and installed policy diagnostics
@@ -568,6 +571,7 @@ jobs:
             ${{ runner.temp }}/uds-host-package/libexec/gvisor-bin/runsc-fd-parking
             ${{ runner.temp }}/uds-host-package/libexec/gvisor-bin/gvisor-proc-umounter
             ${{ runner.temp }}/native-policy.xml
+            ${{ runner.temp }}/native-factory.xml
           retention-days: 7
           if-no-files-found: ignore
 

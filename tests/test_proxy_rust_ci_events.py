@@ -26,7 +26,9 @@ def rust_workflow() -> dict:
 
 
 def test_quick_acquisition_finishes_before_any_cargo_compilation():
-    steps = rust_workflow()["jobs"]["focused-pr"]["steps"]
+    job = rust_workflow()["jobs"]["focused-pr"]
+    assert job["env"]["SAFEYOLO_CARGO_SPACE_POLL_SECONDS"] == "1"
+    steps = job["steps"]
     first_compile = next(index for index, step in enumerate(steps)
                          if "cargo_with_space.sh" in step.get("run", ""))
     for name in (
@@ -450,7 +452,7 @@ def test_installed_share_test_staging_refuses_incomplete_compiler_output(tmp_pat
         assert not retained.exists()
 
 
-@pytest.mark.parametrize("failure", ["build", "tests"])
+@pytest.mark.parametrize("failure", [None, "build", "tests"])
 def test_installed_linux_tests_keep_their_failure_after_build_separation(tmp_path, failure):
     steps = rust_workflow()["jobs"]["focused-pr"]["steps"]
     build = next(step for step in steps if step.get("id") == "linux_host_inputs")
@@ -460,6 +462,7 @@ def test_installed_linux_tests_keep_their_failure_after_build_separation(tmp_pat
     native_tests = next(step for step in steps if step.get("name") == "Test native desktop presentation and host entry")
     assert steps.index(tests) < steps.index(diagnostics) < steps.index(native_tests)
     assert not tests.get("continue-on-error")
+    assert "strategy" not in rust_workflow()["jobs"]["focused-pr"]
     commands = tmp_path / "commands"
     commands.mkdir()
     scripts = tmp_path / "scripts"
@@ -469,17 +472,23 @@ def test_installed_linux_tests_keep_their_failure_after_build_separation(tmp_pat
     cargo.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$FIXTURE_BUILD_CALLS"\nexit ' + ("29" if failure == "build" else "0") + '\n')
     cargo.chmod(0o755)
     uv = commands / "uv"
-    uv.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$FIXTURE_UV_CALLS"\nexit 23\n')
+    uv.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$FIXTURE_UV_CALLS"\n'
+                  'printf "%s\\n" "${SAFEYOLO_NATIVE_BUNDLE-unset}" >> "$FIXTURE_BUNDLE_CALLS"\n'
+                  + ("exit 23\n" if failure == "tests" else "exit 0\n"))
     uv.chmod(0o755)
     calls = tmp_path / "uv-calls"
+    bundles = tmp_path / "bundle-calls"
     script = tmp_path / "installed-tests.sh"
     script.write_text(tests["run"])
     # Hosted Bash has no sandbox startup file that replaces the fixture PATH.
-    result = subprocess.run(["bash", "-e", str(script)], cwd=tmp_path,
+    environment = dict(os.environ, PATH=f"{commands}:{os.environ['PATH']}",
+                       BASH_ENV=os.devnull, RUNNER_TEMP=str(tmp_path),
+                       FIXTURE_BUILD_CALLS=str(build_calls), FIXTURE_UV_CALLS=str(calls),
+                       FIXTURE_BUNDLE_CALLS=str(bundles))
+    environment.pop("SAFEYOLO_NATIVE_BUNDLE", None)
+    result = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", str(script)], cwd=tmp_path,
                             capture_output=True, text=True,
-                            env=dict(os.environ, PATH=f"{commands}:{os.environ['PATH']}",
-                                     BASH_ENV=os.devnull, RUNNER_TEMP=str(tmp_path),
-                                     FIXTURE_BUILD_CALLS=str(build_calls), FIXTURE_UV_CALLS=str(calls)))
+                            env=environment)
     assert build_calls.read_text().splitlines() == [
         "build --release --manifest-path proxy/Cargo.toml --locked --bin safeyolo --bin safeyolo-coord --bin safeyolo-proxy"
     ]
@@ -487,14 +496,22 @@ def test_installed_linux_tests_keep_their_failure_after_build_separation(tmp_pat
         assert result.returncode == 29, result.stderr
         assert not calls.exists()
     else:
-        assert result.returncode == 23, result.stderr
-        assert calls.read_text().splitlines() == [
+        assert result.returncode == (23 if failure == "tests" else 0), result.stderr
+        assert calls.read_text().splitlines()[0] == (
             "run --frozen pytest -v tests/proxy_contracts/test_native_policy_cli.py "
             "tests/proxy_contracts/test_first_agent_launch.py "
             "cli/tests/test_host_setup_scripts.py::test_claude_host_state_choice_controls_auth_preferences_and_extensions "
             "cli/tests/test_host_setup_scripts.py::test_claude_setup_does_not_write_through_guest_created_host_links "
-            f"--basetemp {tmp_path}/native-policy --junitxml {tmp_path}/native-policy.xml"
-        ]
+            f"--basetemp {tmp_path}/native-policy --junitxml {tmp_path}/native-policy.xml -o junit_logging=system-out"
+        )
+        assert bundles.read_text().splitlines() == [str(tmp_path / "uds-host-package")] + (
+            [] if failure == "tests" else ["unset", "unset"]
+        )
+        if failure is None:
+            assert len(calls.read_text().splitlines()) == 3
+            assert f"{tmp_path}/native-factory.xml -o junit_logging=system-out" in calls.read_text()
+    assert "native-policy.xml" in diagnostics["with"]["path"]
+    assert "native-factory.xml" in diagnostics["with"]["path"]
 
 
 @pytest.mark.parametrize("failure", [None, "build", "fixture"])
