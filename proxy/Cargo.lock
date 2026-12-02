@@ -2631,6 +2631,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "safeyolo-project"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "percent-encoding",
+ "schemars",
+ "serde",
+ "serde_json",
+ "sha2 0.11.0",
+ "tempfile",
+ "toml",
+]
+
+[[package]]
 name = "safeyolo-proxy"
 version = "0.1.0"
 dependencies = [
@@ -2666,6 +2680,7 @@ dependencies = [
  "rustls-native-certs",
  "rustyline",
  "safeyolo-host-executor",
+ "safeyolo-project",
  "schemars",
  "serde",
  "serde_json",

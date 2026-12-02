@@ -180,7 +180,24 @@ pub(crate) async fn management_state(root: &Path, snapshot: &Snapshot) -> Result
 
 fn load_file(path: &Path) -> Result<Snapshot, Error> {
     let path = path.canonicalize()?;
-    let mut raw = crate::policy::parse_toml_document(std::str::from_utf8(&read(&path)?)?)?;
+    definition(std::str::from_utf8(&read(&path)?)?, |source| {
+        Ok(String::from_utf8(read(
+            &path
+                .parent()
+                .ok_or("Factory file has no parent")?
+                .join(source)
+                .canonicalize()?,
+        )?)?)
+    })
+}
+
+/// Compile the same Factory definition from retained project inputs. Only the
+/// caller's input resolver may read contracts; validation never follows paths.
+fn definition(
+    source: &str,
+    mut contract: impl FnMut(&str) -> Result<String, Error>,
+) -> Result<Snapshot, Error> {
+    let mut raw = crate::policy::parse_toml_document(source)?;
     let roles = raw["roles"]
         .as_object_mut()
         .ok_or("Factory roles must be a table")?;
@@ -199,13 +216,7 @@ fn load_file(path: &Path) -> Result<Snapshot, Error> {
             .and_then(Value::as_str)
             .filter(|p| !p.is_empty() && !Path::new(p).is_absolute())
             .ok_or("role contract must be an explicit relative path")?;
-        let text = String::from_utf8(read(
-            &path
-                .parent()
-                .ok_or("Factory file has no parent")?
-                .join(source)
-                .canonicalize()?,
-        )?)?;
+        let text = contract(source)?;
         fields.insert("contract_bytes".into(), json!(text.len()));
         fields.insert(
             "contract_sha256".into(),
@@ -221,6 +232,22 @@ fn load_file(path: &Path) -> Result<Snapshot, Error> {
     }
     snapshot.validate()?;
     Ok(snapshot)
+}
+
+pub(crate) fn check_project(
+    source: &str,
+    contracts: &BTreeMap<String, Vec<u8>>,
+) -> Result<(), Error> {
+    definition(source, |path| {
+        Ok(String::from_utf8(
+            contracts
+                .get(path)
+                .ok_or("Factory contract input is unresolved")?
+                .clone(),
+        )?)
+    })?
+    .id()?;
+    Ok(())
 }
 fn directory(root: &Path, name: &str) -> Result<PathBuf, Error> {
     named(name)?;

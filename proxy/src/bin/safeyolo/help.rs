@@ -82,6 +82,7 @@ pub fn show(arguments: &[OsString]) -> bool {
                 | "instance"
                 | "factory"
                 | "configure"
+                | "project"
         );
     if !explicit && !bare_group {
         return false;
@@ -101,6 +102,9 @@ pub fn show(arguments: &[OsString]) -> bool {
     }
     let path = words.join(" ");
     let reference = match group {
+        "project" => {
+            "safeyolo project check [MANIFEST] [--bindings FILE] [--against CANDIDATE] [--json]\nsafeyolo project schema\n\nCheck available project definitions before selecting a deployment. The default manifest is .safeyolo/project.toml in the current directory. Source paths are relative to the project root (the parent of .safeyolo), or the selected manifest's directory. Private --bindings selects host source roots and local values. External fixed dependencies need explicit content pins. Checks neither fetch inputs nor adopt authority. Exit 0 means resolved local definitions, 1 invalid input, and 2 unresolved input; target-dependent authority and readiness checks remain explicit. JSON includes exact retained control bytes and private selections; keep it outside committed source. --against reads a previously saved candidate object and describes declared changes.\n\nExample: safeyolo project check --json"
+        }
         "agent" if words.get(1).is_some_and(|v| v == "list") => {
             println!(
                 "safeyolo agent list [--json]\nList saved agents and current observations. No agent is started.\nExample: safeyolo agent list"

@@ -1,0 +1,58 @@
+schema = "safeyolo.project/v1"
+
+[[definitions]]
+name = "access"
+kind = "policy"
+path = "policy.toml"
+
+[[definitions]]
+name = "agents"
+kind = "agents"
+path = "agents.toml"
+
+[[definitions]]
+name = "requests"
+kind = "grants"
+path = "requests.toml"
+
+[[definitions]]
+name = "reports"
+kind = "service"
+path = "reports.yaml"
+
+[[definitions]]
+name = "factory"
+kind = "factory"
+path = "factory.toml"
+
+[[definitions]]
+name = "brief"
+kind = "brief"
+path = "brief.md"
+
+[[definitions]]
+name = "configuration"
+kind = "configuration"
+path = "config.toml"
+
+[requirements.checkout]
+kind = "workspace"
+subject = "worker"
+
+[requirements.memory]
+kind = "memory_mb"
+subject = "worker"
+choice = "default"
+value_type = "integer"
+value = 1024
+
+[requirements.repository]
+kind = "parameter"
+choice = "fixed"
+value = "example/repository"
+
+[requirements.api_credential]
+kind = "credential"
+
+[requirements.operator_brief]
+kind = "brief"

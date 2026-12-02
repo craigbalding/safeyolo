@@ -118,6 +118,7 @@ mod operator_events;
 mod operator_stats;
 mod peer_support;
 pub mod policy;
+pub mod project;
 pub mod policy_feeds;
 mod policy_runtime;
 mod prompt_injection;

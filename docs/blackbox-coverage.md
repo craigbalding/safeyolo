@@ -960,6 +960,10 @@ Metadata lives in [`controls.toml`](../tests/blackbox/controls.toml). The [assur
   Exact identities: [source inventory](#witness-tests-test-linux-host-py).
 - [tests/blackbox/installed_storage.py::qualify](../tests/blackbox/installed_storage.py#L99) — Prepared native Linux installation; acquisition or prepared-guest reuse and two systrap boots with root/user persistence. Evidence: Rootless --boot uses the maintained pytest receipt and unavailable host sudo; standalone acquisition keeps its original scope. Both record actual package/guest/maps and owned cleanup; manual selection establishes no recurring cadence.
   Selection: manual; no recurring selector resolved.
+- [tests/proxy_contracts/test_native_project_cli.py](../tests/proxy_contracts/test_native_project_cli.py#L92) — Native Linux/macOS host; no deployment or running proxy. Evidence: Matching native CLI; real files, shared definitions, private selections and terminal output.
+  Exact identities: [source inventory](#witness-tests-proxy-contracts-test-native-project-cli-py).
+- [proxy/project/src/tests.rs](../proxy/project/src/tests.rs#L23) — Production resolver component; Linux/macOS host filesystem. Evidence: Private resolver tests; real selected roots, symlinks, fixed content and local values.
+  Exact identities: [source inventory](#witness-proxy-project-src-tests-rs).
 
 ### BB-29 — Named policy checks
 
@@ -3805,6 +3809,38 @@ Selection: [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; c
 - [`cargo test --manifest-path proxy/Cargo.toml --test native_operator_cli interactive_explain_keeps_the_selected_request_open_for_the_same_decision -- --exact`](../proxy/tests/native_operator_cli.rs#L3284)
 - [`cargo test --manifest-path proxy/Cargo.toml --test native_operator_cli failed_explanation_audit_reports_unavailable_without_changing_authority -- --exact`](../proxy/tests/native_operator_cli.rs#L3339)
 - [`cargo test --manifest-path proxy/Cargo.toml --test native_operator_cli service_explanation_requires_an_offered_credential_and_keeps_upstream_values_private -- --exact`](../proxy/tests/native_operator_cli.rs#L3386)
+
+<a id="witness-tests-proxy-contracts-test-native-project-cli-py"></a>
+### [`tests/proxy_contracts/test_native_project_cli.py`](../tests/proxy_contracts/test_native_project_cli.py)
+
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+
+- [`tests/proxy_contracts/test_native_project_cli.py::test_minimal_no_deployment_uncommitted_source_and_declared_diff`](../tests/proxy_contracts/test_native_project_cli.py#L92)
+- [`tests/proxy_contracts/test_native_project_cli.py::test_full_native_composition_and_local_values`](../tests/proxy_contracts/test_native_project_cli.py#L114)
+- [`tests/proxy_contracts/test_native_project_cli.py::test_shared_factory_pins_include_nested_content_and_refuse_retargeting`](../tests/proxy_contracts/test_native_project_cli.py#L177)
+- [`tests/proxy_contracts/test_native_project_cli.py::test_local_service_choices_bind_actual_definitions_and_required_capabilities`](../tests/proxy_contracts/test_native_project_cli.py#L206)
+- [`tests/proxy_contracts/test_native_project_cli.py::test_native_invalid_inputs_conflicts_and_unresolved_references_stay_distinct`](../tests/proxy_contracts/test_native_project_cli.py#L225)
+- [`tests/proxy_contracts/test_native_project_cli.py::test_live_list_and_recorded_evidence_never_enter_fixed_identity`](../tests/proxy_contracts/test_native_project_cli.py#L245)
+- [`tests/proxy_contracts/test_native_project_cli.py::test_human_terminal_help_schema_and_source_hooks_do_not_create_authority`](../tests/proxy_contracts/test_native_project_cli.py#L260)
+- [`tests/proxy_contracts/test_native_project_cli.py::test_native_helpers_and_job_definitions_are_retained_without_execution`](../tests/proxy_contracts/test_native_project_cli.py#L281)
+- [`tests/proxy_contracts/test_native_project_cli.py::test_existing_agent_requirements_need_target_validation_without_invalidating_source`](../tests/proxy_contracts/test_native_project_cli.py#L299)
+
+<a id="witness-proxy-project-src-tests-rs"></a>
+### [`proxy/project/src/tests.rs`](../proxy/project/src/tests.rs)
+
+Selection: [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+
+- [`cargo test --manifest-path proxy/project/Cargo.toml --lib tests::minimal_and_application_edits_need_neither_git_nor_deployment -- --exact`](../proxy/project/src/tests.rs#L23)
+- [`cargo test --manifest-path proxy/project/Cargo.toml --lib tests::shared_pinned_content_reproduces_without_copying_and_refuses_substitution -- --exact`](../proxy/project/src/tests.rs#L42)
+- [`cargo test --manifest-path proxy/project/Cargo.toml --lib tests::unpinned_external_input_is_retained_and_explicitly_needs_a_source_pin -- --exact`](../proxy/project/src/tests.rs#L77)
+- [`cargo test --manifest-path proxy/project/Cargo.toml --lib tests::imports_detect_cycles_duplicate_names_and_unknown_versions -- --exact`](../proxy/project/src/tests.rs#L99)
+- [`cargo test --manifest-path proxy/project/Cargo.toml --lib tests::private_bindings_change_candidate_but_keep_portable_identity -- --exact`](../proxy/project/src/tests.rs#L121)
+- [`cargo test --manifest-path proxy/project/Cargo.toml --lib tests::symlinks_are_allowed_within_selected_roots_and_never_grant_a_new_root -- --exact`](../proxy/project/src/tests.rs#L157)
+- [`cargo test --manifest-path proxy/project/Cargo.toml --lib tests::schema_rejects_hooks_private_source_values_and_wrong_binding_types -- --exact`](../proxy/project/src/tests.rs#L196)
+- [`cargo test --manifest-path proxy/project/Cargo.toml --lib tests::parent_after_a_symlink_preserves_selected_filesystem_semantics -- --exact`](../proxy/project/src/tests.rs#L217)
+- [`cargo test --manifest-path proxy/project/Cargo.toml --lib tests::symlinked_project_imports_resolve_their_own_nested_source_and_detect_alias_cycles -- --exact`](../proxy/project/src/tests.rs#L245)
+- [`cargo test --manifest-path proxy/project/Cargo.toml --lib tests::file_identities_preserve_non_unicode_bytes_and_literal_percent_names -- --exact`](../proxy/project/src/tests.rs#L287) — `#[cfg(target_os = "linux")]`
+- [`cargo test --manifest-path proxy/project/Cargo.toml --lib tests::fixed_and_local_definitions_have_distinct_file_identity_scopes -- --exact`](../proxy/project/src/tests.rs#L316)
 
 ## Explicitly outside this control catalogue
 

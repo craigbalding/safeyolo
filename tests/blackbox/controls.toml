@@ -1587,3 +1587,21 @@ module = ""
 owner = "proxy/tests/native_operator_cli.rs"
 scope = "Native operator CLI approvals"
 adapter = "Real native executable; pending gateway approval survives restart without replay; network approval leaves the origin untouched until one explicit retry"
+
+[[witnesses]]
+paths = ["tests/proxy_contracts/test_native_project_cli.py"]
+controls = ["BB-28"]
+kind = "pytest"
+scope = "Native Linux/macOS host; no deployment or running proxy"
+adapter = "Matching native CLI; real files, shared definitions, private selections and terminal output"
+
+[[witnesses]]
+paths = ["proxy/project/src/tests.rs"]
+controls = ["BB-28"]
+kind = "cargo"
+manifest = "proxy/project/Cargo.toml"
+target = "lib"
+module = "tests"
+owner = "proxy/project/src/lib.rs"
+scope = "Production resolver component; Linux/macOS host filesystem"
+adapter = "Private resolver tests; real selected roots, symlinks, fixed content and local values"
