@@ -2681,6 +2681,7 @@ dependencies = [
  "rustyline",
  "safeyolo-host-executor",
  "safeyolo-project",
+ "safeyolo-python-json",
  "schemars",
  "serde",
  "serde_json",
@@ -2703,6 +2704,14 @@ dependencies = [
  "yaml-rust2",
  "zeroize",
  "zstd",
+]
+
+[[package]]
+name = "safeyolo-python-json"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "zeroize",
 ]
 
 [[package]]

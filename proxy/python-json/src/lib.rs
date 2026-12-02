@@ -11,12 +11,13 @@ use zeroize::Zeroizing;
 /// A byte encoding cannot be represented as a strict Rust Unicode string.
 /// Callers map this content-free error to their existing API error class.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct JsonEncodingError;
+pub struct JsonEncodingError;
 
 /// Decode JSON bytes using Python's UTF-8/16/32 BOM and byte-order detection.
 /// This preserves the existing OAuth decoder's strict Unicode admission; JSON
 /// syntax and escaped lone-surrogate handling belong to the caller's parser.
-pub(crate) fn decode_json_text(body: &[u8]) -> Result<Zeroizing<String>, JsonEncodingError> {
+/// Invalid byte sequences and surrogate code points return [`JsonEncodingError`].
+pub fn decode_json_text(body: &[u8]) -> Result<Zeroizing<String>, JsonEncodingError> {
     enum Encoding {
         Utf8,
         Utf16(bool),
@@ -101,13 +102,15 @@ impl Write for Length {
     }
 }
 
-pub(crate) fn encoded_len(value: &Value) -> usize {
+/// Count the exact bytes that [`encode`] writes, including ASCII escaping.
+pub fn encoded_len(value: &Value) -> usize {
     let mut length = Length(0);
     write(value, &mut length).expect("JSON response length overflow");
     length.0
 }
 
-pub(crate) fn encode(value: &Value) -> String {
+/// Encode compact JSON with Python's spacing and number presentation.
+pub fn encode(value: &Value) -> String {
     let mut output = String::with_capacity(encoded_len(value));
     write(value, &mut output).expect("String writes cannot fail");
     output
@@ -115,7 +118,7 @@ pub(crate) fn encode(value: &Value) -> String {
 
 /// Python json.dumps(indent=2), used by the separate operator HTTP API.
 /// The caller must retain these authorized bytes in its wiping response owner.
-pub(crate) fn encode_indented(value: &Value) -> String {
+pub fn encode_indented(value: &Value) -> String {
     let mut length = Length(0);
     write_indented(value, 0, &mut length).expect("JSON response length overflow");
     let mut output = String::with_capacity(length.0);
@@ -132,7 +135,7 @@ fn indent(depth: usize, output: &mut impl Write) -> fmt::Result {
 }
 
 /// Render a borrowed operator response wrapper without cloning its policy.
-pub(crate) fn encode_indented_fields(fields: &[(&str, &Value)]) -> String {
+pub fn encode_indented_fields(fields: &[(&str, &Value)]) -> String {
     let mut length = Length(0);
     write_indented_object(fields.iter().copied(), 0, &mut length)
         .expect("JSON response length overflow");
@@ -278,7 +281,8 @@ fn number(value: &serde_json::Number, output: &mut impl Write) -> fmt::Result {
     }
 }
 
-pub(crate) fn write(value: &Value, output: &mut impl Write) -> fmt::Result {
+/// Write Python-compatible compact JSON into the caller's existing buffer.
+pub fn write(value: &Value, output: &mut impl Write) -> fmt::Result {
     match value {
         Value::String(value) => string(value, output),
         Value::Object(fields) => {
@@ -310,101 +314,9 @@ pub(crate) fn write(value: &Value, output: &mut impl Write) -> fmt::Result {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn shared_json_preserves_order_escapes_and_python_number_presentation() {
-        let value: Value = serde_json::from_str(
-            r#"{"é😀\"\n": [true, null, 1e16, 1e-5, 1e-4, 1e15, -0.0, 1.23000, 18446744073709551617]}"#,
-        )
-        .unwrap();
-        let expected = r#"{"\u00e9\ud83d\ude00\"\n": [true, null, 1e+16, 1e-05, 0.0001, 1000000000000000.0, -0.0, 1.23, 18446744073709551617]}"#;
-        assert_eq!(encode(&value), expected);
-        assert_eq!(encoded_len(&value), expected.len());
-        for (raw, expected) in [
-            ("1e999", "Infinity"),
-            ("-1e999", "-Infinity"),
-            ("1e-999", "0.0"),
-            ("-1e-999", "-0.0"),
-            ("4.9406564584124654e-324", "5e-324"),
-        ] {
-            assert_eq!(encode(&serde_json::from_str(raw).unwrap()), expected);
-        }
-    }
-
-    #[test]
-    #[ignore = "requires existing Python environment; set SAFEYOLO_POLICY_PYTHON"]
-    fn json_presentation_matches_python_scalars_and_binary64_samples() {
-        use std::{
-            io::Write as _,
-            process::{Command, Stdio},
-        };
-        let mut bits = vec![0, 1, u64::MAX >> 1, 1_u64 << 63];
-        let mut state = 620_u64;
-        for _ in 0..50_000 {
-            state ^= state << 13;
-            state ^= state >> 7;
-            state ^= state << 17;
-            if f64::from_bits(state).is_finite() {
-                bits.push(state);
-            }
-        }
-        for exponent in -324..=308 {
-            let number: f64 = format!("1e{exponent}").parse().unwrap();
-            for offset in -4_i64..=4 {
-                let Some(sample) = number.to_bits().checked_add_signed(offset) else {
-                    continue;
-                };
-                if f64::from_bits(sample).is_finite() {
-                    bits.push(sample);
-                    bits.push(sample | (1 << 63));
-                }
-            }
-        }
-        bits.retain(|bits| f64::from_bits(*bits).is_finite());
-        let python = std::env::var("SAFEYOLO_POLICY_PYTHON").unwrap_or("python3".into());
-        let mut child = Command::new(python)
-            .args([
-                "-c",
-                r#"
-import json, struct, sys
-bits = json.load(sys.stdin)
-numbers = [json.dumps(struct.unpack('>d', value.to_bytes(8, 'big'))[0]) for value in bits]
-scalars = ''.join(chr(value) for value in range(0x110000) if not 0xd800 <= value <= 0xdfff)
-print(json.dumps({'numbers': numbers, 'scalars': json.dumps(scalars)}))
-"#,
-            ])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
-        child
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(&serde_json::to_vec(&bits).unwrap())
-            .unwrap();
-        let result = child.wait_with_output().unwrap();
-        assert!(result.status.success());
-        let source: Value = serde_json::from_slice(&result.stdout).unwrap();
-        for (bits, expected) in bits.iter().zip(source["numbers"].as_array().unwrap()) {
-            let actual = encode(&json!(f64::from_bits(*bits)));
-            assert_eq!(actual, expected.as_str().unwrap(), "binary64 {bits:016x}");
-        }
-        let scalars: String = (0..=0x10ffff).filter_map(char::from_u32).collect();
-        let scalar_value = Value::String(scalars);
-        let actual = encode(&scalar_value);
-        assert_eq!(actual, source["scalars"].as_str().unwrap());
-        assert_eq!(encoded_len(&scalar_value), actual.len());
-        eprintln!(
-            "Python JSON oracle: {} finite binary64 values and 1,112,064 Unicode scalars",
-            bits.len()
-        );
-    }
-}
+#[path = "../tests/oracles/formatting.rs"]
+mod tests;
 
 #[cfg(test)]
-#[path = "python_json_byte_tests.rs"]
+#[path = "../tests/oracles/byte_codec.rs"]
 mod byte_tests;

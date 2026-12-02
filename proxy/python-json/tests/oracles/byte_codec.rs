@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use zeroize::Zeroizing;
 
 fn fixture() -> Value {
-    serde_json::from_str(include_str!("../tests/python_json_bytes_source.json")).unwrap()
+    serde_json::from_str(include_str!("../python_json_bytes_source.json")).unwrap()
 }
 
 fn compare(row: &Value) {
@@ -50,7 +50,6 @@ fn byte_decoder_matches_frozen_python_encoding_boundaries() {
 }
 
 #[test]
-#[ignore = "actual Python byte-codec oracle; set SAFEYOLO_POLICY_PYTHON"]
 fn byte_decoder_matches_live_python_without_changing_json_admission() {
     use std::{
         io::Write,
@@ -58,8 +57,7 @@ fn byte_decoder_matches_live_python_without_changing_json_admission() {
     };
 
     let fixture = fixture();
-    let python = std::env::var_os("SAFEYOLO_POLICY_PYTHON")
-        .expect("set SAFEYOLO_POLICY_PYTHON to the existing Python executable");
+    let python = std::env::var_os("SAFEYOLO_POLICY_PYTHON").unwrap_or_else(|| "python3".into());
     let mut child = Command::new(python)
         .arg("-c")
         .arg(

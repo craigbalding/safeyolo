@@ -283,6 +283,28 @@ fall back to Python. Source `install.sh` and the unpacked bundle use the same
 [installer](installation.md#install-and-start). Builds remain separate
 from an operator's ordinary install/start journey.
 
+### Focused Python-compatible JSON checks
+
+The proxy and CLI share the production formatter and strict byte decoder in
+`proxy/python-json`. From the repository root, use the existing frozen Python
+test environment and a compatible Cargo target:
+
+```sh
+SAFEYOLO_POLICY_PYTHON="$PWD/.venv/bin/python" \
+  SAFEYOLO_CARGO_SPACE_POLL_SECONDS=1 \
+  scripts/cargo_with_space.sh test --locked --manifest-path proxy/python-json/Cargo.toml
+```
+
+This command runs all four component tests, including the live Python byte and
+numeric oracles. It does not compile the proxy's unit-test executable.
+The component also belongs to the proxy workspace's default test selection.
+After a production edit, check the shipping callers separately:
+
+```sh
+SAFEYOLO_CARGO_SPACE_POLL_SECONDS=1 \
+  scripts/cargo_with_space.sh check --locked --manifest-path proxy/Cargo.toml --bins
+```
+
 ### Cargo disk-space guard and target retirement
 
 Use `scripts/cargo_with_space.sh` for factory Rust builds and tests on shared
