@@ -6,7 +6,7 @@ use std::{
     io::{Read, Write},
     net::TcpStream,
     os::unix::fs::{PermissionsExt, symlink},
-    path::Path,
+    path::{Path, PathBuf},
     process::{Command, Output},
     time::Duration,
 };
@@ -15,8 +15,20 @@ use std::{
 #[path = "support/owned_run.rs"]
 mod owned_run;
 
+fn cli_executable() -> PathBuf {
+    std::env::var_os("SAFEYOLO_NATIVE_CLI")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| env!("CARGO_BIN_EXE_safeyolo").into())
+}
+
+fn proxy_executable() -> PathBuf {
+    std::env::var_os("SAFEYOLO_NATIVE_PROXY_BINARY")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| env!("CARGO_BIN_EXE_safeyolo-proxy").into())
+}
+
 fn cli(root: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_safeyolo"))
+    Command::new(cli_executable())
         .env(safeyolo_proxy::host_root::ENVIRONMENT, "1")
         .arg("--instance-dir")
         .arg(root)
@@ -92,12 +104,8 @@ fn initialize(root: &Path) {
         String::from_utf8_lossy(&output.stderr)
     );
     fs::create_dir(root.join("bin")).unwrap();
-    symlink(env!("CARGO_BIN_EXE_safeyolo"), root.join("bin/safeyolo")).unwrap();
-    symlink(
-        env!("CARGO_BIN_EXE_safeyolo-proxy"),
-        root.join("bin/safeyolo-proxy"),
-    )
-    .unwrap();
+    symlink(cli_executable(), root.join("bin/safeyolo")).unwrap();
+    symlink(proxy_executable(), root.join("bin/safeyolo-proxy")).unwrap();
 }
 
 #[cfg(target_os = "linux")]
@@ -107,7 +115,7 @@ fn runtime_selection_checks_bundled_bytes_with_an_unrelated_runsc_on_path() {
     let root = directory.path().join("instance");
     initialize(&root);
     let inspect = || {
-        let output = Command::new(env!("CARGO_BIN_EXE_safeyolo"))
+        let output = Command::new(cli_executable())
             .args(["--instance-dir", root.to_str().unwrap(), "--json", "doctor"])
             .env("PATH", root.join("bin"))
             .output()
@@ -261,7 +269,7 @@ fn initialization_makes_only_the_public_ca_world_readable() {
     let initialized = Command::new("sh")
         .env(safeyolo_proxy::host_root::ENVIRONMENT, "1")
         .args(["-c", "umask 077; exec \"$@\"", "init-test"])
-        .arg(env!("CARGO_BIN_EXE_safeyolo"))
+        .arg(cli_executable())
         .arg("--instance-dir")
         .arg(&root)
         .arg("init")
@@ -536,7 +544,7 @@ esac
                 root = root.display()
             ),
         );
-        let mut command = Command::new(env!("CARGO_BIN_EXE_safeyolo"));
+        let mut command = Command::new(cli_executable());
         command
             .env(safeyolo_proxy::host_root::ENVIRONMENT, "1")
             .arg("--instance-dir")
@@ -561,7 +569,7 @@ esac
         // just as for the foreground call. The system nsenter changes to the
         // namespace's root identity, which cannot read this private fixture.
         let observed = value(
-            Command::new(env!("CARGO_BIN_EXE_safeyolo"))
+            Command::new(cli_executable())
                 .env(safeyolo_proxy::host_root::ENVIRONMENT, "1")
                 .arg("--instance-dir")
                 .arg(&root)
@@ -657,7 +665,7 @@ esac
             foreign = foreign_root.display()
         );
         owned_run::install_runtime(&root, &script);
-        let output = Command::new(env!("CARGO_BIN_EXE_safeyolo"))
+        let output = Command::new(cli_executable())
             .args([
                 "--instance-dir",
                 root.to_str().unwrap(),
@@ -779,7 +787,7 @@ fn unverified_holders_never_authorize_nsenter_or_signal() {
         let bytes = serde_json::to_vec(&record).unwrap();
         fs::write(&path, &bytes).unwrap();
         fs::write(root.join("agents/alice/userns.pid"), pid.to_string()).unwrap();
-        let output = Command::new(env!("CARGO_BIN_EXE_safeyolo"))
+        let output = Command::new(cli_executable())
             .args([
                 "--instance-dir",
                 root.to_str().unwrap(),
@@ -873,7 +881,7 @@ esac
     fs::write(root.join("mode"), "refused").unwrap();
     let log = root.join("process.log");
     let _stop = StopOnDrop(&config);
-    let mut proxy = Command::new(env!("CARGO_BIN_EXE_safeyolo-proxy"))
+    let mut proxy = Command::new(proxy_executable())
         .env(safeyolo_proxy::host_root::ENVIRONMENT, "1")
         .args(["--config", config.to_str().unwrap()])
         .env("SAFEYOLO_CONFIG_DIR", &root)
@@ -979,7 +987,7 @@ esac
     }
     fs::write(&record, saved).unwrap();
     fs::write(root.join("mode"), "not-ready").unwrap();
-    let stopped = Command::new(env!("CARGO_BIN_EXE_safeyolo"))
+    let stopped = Command::new(cli_executable())
         .args([
             "--instance-dir",
             root.to_str().unwrap(),
@@ -1070,7 +1078,7 @@ esac
         let run = OwnedRun::start(&root);
         let path_env = format!("{}:/usr/bin:/bin", root.join("bin").display());
         let selected_cli = |args: &[&str]| {
-            let mut command = Command::new(env!("CARGO_BIN_EXE_safeyolo"));
+            let mut command = Command::new(cli_executable());
             command
                 .arg("--json")
                 .args(["--instance-dir", root.to_str().unwrap()])
@@ -1118,7 +1126,7 @@ if [ "$4" = entrypoint ] && [ '{pause}' != transport ]; then
 fi
 exec '{binary}' "$@"
 "#,
-                binary = env!("CARGO_BIN_EXE_safeyolo")
+                binary = cli_executable().display()
             ),
         )
         .unwrap();
@@ -1618,7 +1626,7 @@ esac
 struct StopOnDrop<'a>(&'a Path);
 impl Drop for StopOnDrop<'_> {
     fn drop(&mut self) {
-        let _ = Command::new(env!("CARGO_BIN_EXE_safeyolo"))
+        let _ = Command::new(cli_executable())
             .arg("--config")
             .arg(self.0)
             .arg("stop")
@@ -1756,7 +1764,7 @@ fn failed_preboot_start_retires_only_its_run_and_preserves_peer_listeners() {
     let config_path = root.join("config.toml");
     let _stop = StopOnDrop(&config_path);
     value(
-        Command::new(env!("CARGO_BIN_EXE_safeyolo"))
+        Command::new(cli_executable())
             .env(safeyolo_proxy::host_root::ENVIRONMENT, "1")
             .arg("--json")
             .args(["--instance-dir", root.to_str().unwrap(), "start"])
@@ -1869,7 +1877,7 @@ fn failed_preboot_start_retires_only_its_run_and_preserves_peer_listeners() {
     let acl = root.join("bin/setfacl");
     fs::write(&acl, b"#!/bin/sh\nexit 17\n").unwrap();
     fs::set_permissions(&acl, fs::Permissions::from_mode(0o755)).unwrap();
-    let retried = Command::new(env!("CARGO_BIN_EXE_safeyolo"))
+    let retried = Command::new(cli_executable())
         .env(safeyolo_proxy::host_root::ENVIRONMENT, "1")
         .args([
             "--instance-dir",
@@ -1926,7 +1934,7 @@ fn failed_preboot_start_retires_only_its_run_and_preserves_peer_listeners() {
         if fault != "admin-listener" {
             args.push("--sandbox-only");
         }
-        let failed = Command::new(env!("CARGO_BIN_EXE_safeyolo"))
+        let failed = Command::new(cli_executable())
             .env(safeyolo_proxy::host_root::ENVIRONMENT, "1")
             .args(args)
             .env(
@@ -1982,7 +1990,7 @@ fn failed_preboot_start_retires_only_its_run_and_preserves_peer_listeners() {
     // After ACL repair, fail at namespace launch instead. Backend entry cannot
     // prove absence, so preserve the uncertain run and refuse stop and retry.
     fs::write(&acl, b"#!/bin/sh\nexit 0\n").unwrap();
-    let failed = Command::new(env!("CARGO_BIN_EXE_safeyolo"))
+    let failed = Command::new(cli_executable())
         .env(safeyolo_proxy::host_root::ENVIRONMENT, "1")
         .args([
             "--instance-dir",
@@ -2363,7 +2371,7 @@ fn workflow_stop_inherits_the_selected_lock_without_releasing_the_parent_barrier
     let descriptor = lock.as_raw_fd();
     assert_eq!(unsafe { libc::flock(descriptor, libc::LOCK_EX) }, 0);
     let run = |name| {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_safeyolo"));
+        let mut command = Command::new(cli_executable());
         command
             .arg("--json")
             .arg("--instance-dir")
@@ -2693,7 +2701,7 @@ fn runsc_state_without_a_runtime_record_holds_native_and_admin_start() {
     let blocked_parent = root.join("blocked");
     fs::create_dir(&blocked_parent).unwrap();
     fs::set_permissions(&blocked_parent, fs::Permissions::from_mode(0o000)).unwrap();
-    let denied = Command::new(env!("CARGO_BIN_EXE_safeyolo"))
+    let denied = Command::new(cli_executable())
         .arg("--json")
         .arg("--instance-dir")
         .arg(&root)
@@ -3197,7 +3205,7 @@ fn protected_directories_persist_resolved_paths_and_allow_removal() {
     fs::write(&config, format!("# retain this comment\n{initial}")).unwrap();
     fs::set_permissions(&config, fs::Permissions::from_mode(0o640)).unwrap();
     let designated = value(
-        Command::new(env!("CARGO_BIN_EXE_safeyolo"))
+        Command::new(cli_executable())
             .arg("--json")
             .args([
                 "--instance-dir",
@@ -3282,7 +3290,7 @@ fn protected_directory_settings_use_the_selected_config_and_reject_invalid_types
     initialize(&root);
     let selected = root.join("selected.toml");
     fs::write(&selected, "protected_host_directories = ['reference']\n").unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_safeyolo"))
+    let output = Command::new(cli_executable())
         .arg("--json")
         .args(["--config", selected.to_str().unwrap(), "mount", "list"])
         .current_dir(temp.path())
@@ -3293,7 +3301,7 @@ fn protected_directory_settings_use_the_selected_config_and_reject_invalid_types
         serde_json::json!([root.canonicalize().unwrap().join("reference")])
     );
     value(
-        Command::new(env!("CARGO_BIN_EXE_safeyolo"))
+        Command::new(cli_executable())
             .arg("--json")
             .args([
                 "--config",
@@ -3319,7 +3327,7 @@ fn protected_directory_settings_use_the_selected_config_and_reject_invalid_types
             error.contains("config.toml settings") || error.contains("protected_host_directories"),
             "{setting}: {error}"
         );
-        let rejected = Command::new(env!("CARGO_BIN_EXE_safeyolo"))
+        let rejected = Command::new(cli_executable())
             .args([
                 "--config",
                 selected.to_str().unwrap(),
@@ -3340,7 +3348,7 @@ fn protected_directory_settings_use_the_selected_config_and_reject_invalid_types
         symlink(&directory, root.join("alias")).unwrap();
         fs::write(&selected, "protected_host_directories = ['alias']\n").unwrap();
         let saved = fs::read(&selected).unwrap();
-        let listed = Command::new(env!("CARGO_BIN_EXE_safeyolo"))
+        let listed = Command::new(cli_executable())
             .args(["--config", selected.to_str().unwrap(), "mount", "list"])
             .output()
             .unwrap();
@@ -3936,7 +3944,7 @@ fn host_setup_keeps_the_explicit_config_and_failed_setup_does_not_publish() {
     fs::write(&hook, b"#!/bin/sh\nprintf '%s\\n' \"$SAFEYOLO_NATIVE_CONFIG_PATH\" > \"$SAFEYOLO_AGENT_HOME/source\"\nexit 41\n").unwrap();
     fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
     let call = |args: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_safeyolo"))
+        Command::new(cli_executable())
             .env(safeyolo_proxy::host_root::ENVIRONMENT, "1")
             .arg("--json")
             .arg("--config")
@@ -4085,7 +4093,7 @@ fn fresh_proxy_uses_the_explicit_toml_and_keeps_the_other_instance_unchanged() {
     let a_default = fs::read(a.join("config.toml")).unwrap();
     let b_default = fs::read(b.join("config.toml")).unwrap();
     let selected_cli = |args: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_safeyolo"))
+        Command::new(cli_executable())
             .env(safeyolo_proxy::host_root::ENVIRONMENT, "1")
             .arg("--json")
             .env("SAFEYOLO_NATIVE_CONFIG_PATH", &selected)
@@ -4196,7 +4204,7 @@ fn native_tmux_launch_uses_current_environment_on_the_owned_socket() {
     fs::remove_file(root.join("bin/safeyolo")).unwrap();
     fs::write(root.join("bin/safeyolo"), b"#!/bin/sh\nprintf '%s\\n' \"$SAFEYOLO_CONFIG_DIR\" \"${SAFEYOLO_RUNSC_ROOT-unset}\" > \"$SAFEYOLO_CONFIG_DIR/environment-marker\"\nexec sleep 30\n").unwrap();
     fs::set_permissions(root.join("bin/safeyolo"), fs::Permissions::from_mode(0o755)).unwrap();
-    let started = Command::new(env!("CARGO_BIN_EXE_safeyolo"))
+    let started = Command::new(cli_executable())
         .arg("--json")
         .arg("--instance-dir")
         .arg(&root)
@@ -4278,7 +4286,7 @@ fn custom_launchers_can_delegate_to_the_shipped_tmux_presets() {
             }
         }
         let _server = OwnedServer(&socket);
-        let invalid = Command::new(env!("CARGO_BIN_EXE_safeyolo"))
+        let invalid = Command::new(cli_executable())
             .arg("--instance-dir")
             .arg(&root)
             .args(["agent", "launcher-session", "marker", "launch-custom"])
@@ -4294,7 +4302,7 @@ fn custom_launchers_can_delegate_to_the_shipped_tmux_presets() {
             Command::new("bash")
                 .arg(&script)
                 .arg("launch")
-                .env("SAFEYOLO_EXECUTABLE", env!("CARGO_BIN_EXE_safeyolo"))
+                .env("SAFEYOLO_EXECUTABLE", cli_executable())
                 .env("SAFEYOLO_NATIVE_CONFIG_PATH", root.join("config.toml"))
                 .env("SAFEYOLO_CONFIG_DIR", &root)
                 .env("SAFEYOLO_AGENT_NAME", "marker")
@@ -4400,7 +4408,7 @@ fn native_demo_is_discoverable_and_early_cancellation_preserves_workspace() {
             .contains("demo")
     );
     let original = fs::read(root.path().join("policy.toml")).unwrap();
-    let mut cancel = Command::new(env!("CARGO_BIN_EXE_safeyolo"))
+    let mut cancel = Command::new(cli_executable())
         .env(safeyolo_proxy::host_root::ENVIRONMENT, "1")
         .arg("--instance-dir")
         .arg(root.path())
@@ -4657,7 +4665,7 @@ fn retirement_previews_retention_and_preserves_a_concurrent_saved_writer() {
         &script,
         format!(
             "#!/bin/sh\n'{}' --instance-dir '{}' agent configure bob --memory 777 >/dev/null\n",
-            env!("CARGO_BIN_EXE_safeyolo"),
+            cli_executable().display(),
             root.display()
         ),
     )
@@ -4933,7 +4941,7 @@ fn operator_spec_controls_native_agent_journey() {
         "{doctor_command}"
     );
 
-    let human = Command::new(env!("CARGO_BIN_EXE_safeyolo"))
+    let human = Command::new(cli_executable())
         .args([
             "--instance-dir",
             root.to_str().unwrap(),
