@@ -914,6 +914,17 @@ async fn check_typed_desktop_action() {
     // Leave time for the controlled desktop startup before asserting actual
     // expiry. The three-second grant can expire before its host opener runs.
     const PREVIEW_TTL_SECONDS: u64 = 10;
+    async fn until_editor_ready(
+        terminal: &operator_pty::Terminal,
+        after: usize,
+        prompt: &str,
+    ) -> String {
+        let output = terminal.until(after, prompt).await;
+        let prompt_start = after + output[after..].find(prompt).unwrap();
+        // This fixture sets TERM=xterm-256color. The header precedes raw-mode
+        // initialization; bracketed paste is enabled when the editor is ready.
+        terminal.until(prompt_start, "\u{1b}[?2004h").await
+    }
     let root = TempDir::new().unwrap();
     fixture(root.path());
     fs::write(root.path().join("policy.toml"),format!("[agents.alice]\nagent_id='{ID}'\n[agents.bob]\nagent_id='ag-22222222222222222222222222222222'\n[controls.credentials]\nenabled=false\n")).unwrap();
@@ -1007,15 +1018,15 @@ async fn check_typed_desktop_action() {
     assert!(!rendered.contains("approval already granted"));
     let mut terminal =
         operator_pty::Terminal::start(root.path(), &["watch", "--no-follow", "--no-color"]);
-    terminal.until(0, "Choice [l]:").await;
+    until_editor_ready(&terminal, 0, "Choice [l]:").await;
     terminal.send("e\n");
-    terminal.until(0, "Details [b]:").await;
+    until_editor_ready(&terminal, 0, "Details [b]:").await;
     let detail_start = terminal.mark();
     terminal.send("i\n");
     let reason_label = "Agent-provided reason (untrusted text):";
     let partial = terminal.until(detail_start, reason_label).await;
     let reason_start = detail_start + partial[detail_start..].find(reason_label).unwrap();
-    let details = terminal.until(reason_start, "Details [b]:").await;
+    let details = until_editor_ready(&terminal, reason_start, "Details [b]:").await;
     // The terminal adds its own control sequences. Inspect the renderer's
     // quoted reason line, not the editor's prompts, for injected controls.
     let rendered = details[detail_start..]
@@ -1042,7 +1053,7 @@ async fn check_typed_desktop_action() {
     assert!(details[detail_start..].contains("Equivalent requests: 3"));
     let returning = terminal.mark();
     terminal.send("b\n");
-    terminal.until(returning, "Choice [l]:").await;
+    until_editor_ready(&terminal, returning, "Choice [l]:").await;
     terminal.finish().await;
     let mut changed = input.clone();
     changed["parameters"]["ttl_seconds"] = json!(PREVIEW_TTL_SECONDS + 1);
