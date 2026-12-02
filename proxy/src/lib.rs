@@ -123,7 +123,7 @@ mod policy_runtime;
 pub mod project;
 mod prompt_injection;
 mod provider_stream;
-mod python_json;
+use safeyolo_python_json as python_json;
 mod python_text;
 pub mod repo_map;
 mod request_headers;

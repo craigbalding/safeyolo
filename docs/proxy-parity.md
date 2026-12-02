@@ -1565,7 +1565,7 @@ Native API responses omit Debug and general serialization implementations.
 The explicit response encoder writes borrowed strings and keys into one sized
 allocation, retained by a zeroizing Bytes owner until the last body reference
 drops. Hyper and the operating system can make separate transport copies.
-The shared [JSON formatter](../proxy/src/python_json.rs) preserves Python's
+The shared [JSON formatter](../proxy/python-json/src/lib.rs) preserves Python's
 ASCII escaping, spacing, field order and floating-point presentation; exact
 integer values retain their precision.
 

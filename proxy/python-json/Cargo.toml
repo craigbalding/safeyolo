@@ -1,0 +1,11 @@
+[package]
+name = "safeyolo-python-json"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.94"
+publish = false
+license-file = "../../LICENSE"
+
+[dependencies]
+serde_json = { version = "1", features = ["preserve_order", "arbitrary_precision"] }
+zeroize = "1"
