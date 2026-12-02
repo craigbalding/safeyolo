@@ -671,13 +671,14 @@ async fn check(reference_reader: bool) {
         "recreating identical delegation content must not revive an old source"
     );
     let short = ask(root.path(), 1, None).await;
-    assert_eq!(
-        status(&decide(root.path(), &short, "approve", "desktop").await),
-        200
-    );
+    let started = decide(root.path(), &short, "approve", "desktop").await;
+    assert_eq!(status(&started), 200);
+    let started = body(&started);
+    assert_eq!(started["result"]["status"], "started", "{started}");
     tokio::time::sleep(Duration::from_millis(1200)).await;
     viewer_message(&mut independent, "alice").await;
-    assert_eq!(inspect(port, &short).await["result"]["status"], "expired");
+    let expired = inspect(port, &short).await;
+    assert_eq!(expired["result"]["status"], "expired", "{expired}");
     let raced = ask(root.path(), 24, None).await;
     let before = fs::read_to_string(root.path().join("opened"))
         .unwrap()
