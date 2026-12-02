@@ -41,6 +41,10 @@ mod operator_pty;
 #[path = "desktop_native/web.rs"]
 mod web;
 
+fn native_cli() -> std::ffi::OsString {
+    std::env::var_os("SAFEYOLO_NATIVE_CLI").unwrap_or_else(|| env!("CARGO_BIN_EXE_safeyolo").into())
+}
+
 fn fixture(root: &Path) {
     unsafe {
         std::env::remove_var("SAFEYOLO_TEST_GUEST_PORT");
@@ -662,7 +666,7 @@ async fn check_interrupted_desktop_action() {
         );
     }
     for operation in ["show", "approve"] {
-        let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_safeyolo"));
+        let mut command = tokio::process::Command::new(native_cli());
         command
             .arg("--instance-dir")
             .arg(root.path())
@@ -1010,11 +1014,9 @@ async fn check_typed_desktop_action() {
         .lines()
         .next()
         .unwrap();
-    assert!(
-        !reason_line.contains('\u{1b}')
-            && !reason_line.contains('\u{202e}')
-            && !reason_line.contains('\u{2028}')
-    );
+    // The PTY has its own ANSI controls; the untrusted reason must stay data.
+    assert!(!reason_line.contains('\u{1b}'));
+    assert!(!rendered.contains('\u{202e}') && !rendered.contains('\u{2028}'));
     assert!(rendered.contains("Equivalent requests: 3"));
     let mut changed = input.clone();
     changed["parameters"]["ttl_seconds"] = json!(4);
@@ -1120,7 +1122,7 @@ async fn check_typed_desktop_action() {
     assert_eq!(body(&rejected)["status"], "rejected");
     assert!(!root.path().join("desktop-ready").exists());
     assert!(!root.path().join("opened").exists());
-    let cli = tokio::process::Command::new(env!("CARGO_BIN_EXE_safeyolo"))
+    let cli = tokio::process::Command::new(native_cli())
         .args([
             "--instance-dir",
             root.path().to_str().unwrap(),
@@ -2902,7 +2904,7 @@ esac
         format!("admin_port={port}\nadmin_api_token_file='token'\npolicy_file='policy.toml'\n"),
     )
     .unwrap();
-    let cli = tokio::process::Command::new(env!("CARGO_BIN_EXE_safeyolo"))
+    let cli = tokio::process::Command::new(native_cli())
         .args([
             "--instance-dir",
             root.path().to_str().unwrap(),
