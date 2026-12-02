@@ -6,11 +6,16 @@ rust-version = "1.94"
 publish = false
 license-file = "../LICENSE"
 
+[workspace]
+members = ["project"]
+default-members = [".", "project"]
+
 [profile.release.package.safeyolo-proxy]
 # Keep optimized proxy frames useful without rebuilding dependencies with debug info.
 debug = "line-tables-only"
 
 [dependencies]
+safeyolo-project = { path = "project" }
 safeyolo-host-executor = { path = "../host-executor" }
 async-nats = { version = "0.47", default-features = false, features = ["jetstream", "kv", "ring", "nuid", "server_2_10", "server_2_11", "server_2_12"] }
 base64 = "0.23"
@@ -72,8 +77,8 @@ serde_json = { version = "1", features = ["preserve_order"] }
 sha2 = "0.11"
 
 [dev-dependencies]
-tokio = { version = "1", features = ["test-util"] }
 toml = { version = "1.1", features = ["preserve_order"] }
+tokio = { version = "1", features = ["test-util"] }
 
 [[bin]]
 name = "safeyolo-proxy"

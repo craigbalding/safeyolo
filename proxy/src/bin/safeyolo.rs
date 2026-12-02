@@ -456,6 +456,16 @@ async fn run() -> Result<(), Error> {
         return Ok(());
     }
     let mut formal_arguments = safeyolo_proxy::operator_output::without_json(&arguments);
+    if formal_arguments
+        .first()
+        .is_some_and(|argument| argument == "project")
+    {
+        let code = safeyolo_proxy::project::run(&formal_arguments[1..])?;
+        if code != 0 {
+            std::process::exit(code);
+        }
+        return Ok(());
+    }
     if let Some(command) = safeyolo_proxy::cli_spec::find(&formal_arguments)
         && command.route != safeyolo_proxy::cli_spec::Route::Native
     {
