@@ -1037,7 +1037,9 @@ async fn check_typed_desktop_action() {
             && !rendered.contains('\u{2028}')
     );
     assert!(details[detail_start..].contains("Equivalent requests: 3"));
+    let returning = terminal.mark();
     terminal.send("b\n");
+    terminal.until(returning, "Choice [l]:").await;
     terminal.finish().await;
     let mut changed = input.clone();
     changed["parameters"]["ttl_seconds"] = json!(4);
