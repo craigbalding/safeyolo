@@ -303,3 +303,14 @@ def test_existing_agent_requirements_need_target_validation_without_invalidating
     result = project_cli.run("check", "--bindings", str(bindings))
     assert result["candidate"]["selections"]["checkout"]["requirement"]["subject"] == "existing-worker"
     assert any("selected deployment" in check for check in result["candidate"]["target_checks"])
+
+
+def test_human_output_sanitizes_project_control_characters_and_json_retains_source(project_cli, tmp_path):
+    name = "project-\x1b]52;c;untrusted\x07"
+    manifest(tmp_path, requirements=f'[requirements.{json.dumps(name)}]\nkind="parameter"\nchoice="fixed"\nvalue="declared"\n')
+    structured = project_cli.run("check")
+    assert list(structured["candidate"]["selections"]) == [name]
+    human = project_cli.run("check", json_output=False)
+    assert "Project check: resolved" in human
+    assert "\x1b" not in human
+    assert "\x07" not in human

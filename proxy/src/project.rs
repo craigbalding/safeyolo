@@ -474,7 +474,7 @@ pub fn run(args: &[String]) -> Result<i32, Error> {
         println!(
             "Project check: {}\nSource: {}\nDefinition: {}\nCandidate: {}",
             candidate.status(),
-            manifest.display(),
+            crate::operator_output::path(&manifest),
             candidate.definition_id,
             candidate.candidate_id
         );
@@ -507,16 +507,26 @@ pub fn run(args: &[String]) -> Result<i32, Error> {
                             .unwrap_or_else(|| "unresolved".into())
                     })
             };
-            println!("  {name}: {value} ({})", selection.origin);
+            println!(
+                "  {}: {} ({})",
+                crate::operator_output::text(&json!(name)),
+                crate::operator_output::text(&json!(value)),
+                selection.origin
+            );
         }
         for diagnostic in &candidate.diagnostics {
             println!(
                 "{}: {}: {}",
-                diagnostic.state, diagnostic.source, diagnostic.message
+                diagnostic.state,
+                crate::operator_output::text(&json!(diagnostic.source)),
+                crate::operator_output::text(&json!(diagnostic.message))
             );
         }
         for check in &candidate.target_checks {
-            println!("Target check: {check}");
+            println!(
+                "Target check: {}",
+                crate::operator_output::text(&json!(check))
+            );
         }
         if let Some(changes) = changes {
             println!("Declared changes: {changes}");

@@ -3824,6 +3824,7 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 - [`tests/proxy_contracts/test_native_project_cli.py::test_human_terminal_help_schema_and_source_hooks_do_not_create_authority`](../tests/proxy_contracts/test_native_project_cli.py#L260)
 - [`tests/proxy_contracts/test_native_project_cli.py::test_native_helpers_and_job_definitions_are_retained_without_execution`](../tests/proxy_contracts/test_native_project_cli.py#L281)
 - [`tests/proxy_contracts/test_native_project_cli.py::test_existing_agent_requirements_need_target_validation_without_invalidating_source`](../tests/proxy_contracts/test_native_project_cli.py#L299)
+- [`tests/proxy_contracts/test_native_project_cli.py::test_human_output_sanitizes_project_control_characters_and_json_retains_source`](../tests/proxy_contracts/test_native_project_cli.py#L308)
 
 <a id="witness-proxy-project-src-tests-rs"></a>
 ### [`proxy/project/src/tests.rs`](../proxy/project/src/tests.rs)
