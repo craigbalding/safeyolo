@@ -52,32 +52,41 @@ class ComponentScopeTests(unittest.TestCase):
 
 
 class DriftControls(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        temporary = tempfile.TemporaryDirectory(prefix="assurance-baseline-", dir=Path.home() / ".cache")
+        cls.addClassCleanup(temporary.cleanup)
+        cls.baseline_root = Path(temporary.name)
+        cls.write(cls.baseline_root, "proxy/src/lib.rs", BASE_RUST)
+        cls.write(cls.baseline_root, "cli/src/safeyolo/launcher.py", "def launch():\n    return True\n")
+        cls.write(cls.baseline_root, "proxy/Cargo.toml", "[package]\nname = 'example'\n")
+        cls.write(cls.baseline_root, "docs/assurance-map.toml", MAP)
+        checker = cls.baseline_root / "tools/assurance/check.py"
+        checker.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(ROOT / "tools/assurance/check.py", checker)
+        cls.write(cls.baseline_root, ".github/workflows/proxy-assurance.yml", "trusted workflow\n")
+        cls.write(cls.baseline_root, ".github/CODEOWNERS", "trusted owners\n")
+        cls.write(cls.baseline_root, "tools/acceptance/uv.lock", "trusted tool lock\n")
+        destination = cls.baseline_root / "tools/assurance/rules.yml"
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(ROOT / "tools/assurance/rules.yml", destination)
+        with patch.dict(os.environ, {"SAFEYOLO_ASSURANCE_SEMGREP": str(SEMGREP)}):
+            accepted = analyze(cls.baseline_root, cls.baseline_root)
+        cls.write(cls.baseline_root, "tools/assurance/accepted.json", json.dumps(accepted))
+
     def setUp(self) -> None:
         self.temp = tempfile.TemporaryDirectory(prefix="assurance-test-", dir=Path.home() / ".cache")
         self.addCleanup(self.temp.cleanup)
         directory = Path(self.temp.name)
         self.trusted = directory / "trusted"
         self.candidate = directory / "candidate"
-        self.write(self.trusted, "proxy/src/lib.rs", BASE_RUST)
-        self.write(self.trusted, "cli/src/safeyolo/launcher.py", "def launch():\n    return True\n")
-        self.write(self.trusted, "proxy/Cargo.toml", "[package]\nname = 'example'\n")
-        self.write(self.trusted, "docs/assurance-map.toml", MAP)
-        checker = self.trusted / "tools/assurance/check.py"
-        checker.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(ROOT / "tools/assurance/check.py", checker)
-        self.write(self.trusted, ".github/workflows/proxy-assurance.yml", "trusted workflow\n")
-        self.write(self.trusted, ".github/CODEOWNERS", "trusted owners\n")
-        self.write(self.trusted, "tools/acceptance/uv.lock", "trusted tool lock\n")
-        destination = self.trusted / "tools/assurance/rules.yml"
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(ROOT / "tools/assurance/rules.yml", destination)
+        # Extract the identical baseline once; every mutation gets independent files and JSON.
+        shutil.copytree(self.baseline_root, self.trusted)
+        shutil.copytree(self.baseline_root, self.candidate)
+        self.accepted = json.loads((self.trusted / "tools/assurance/accepted.json").read_text(encoding="utf-8"))
         self.environment = patch.dict(os.environ, {"SAFEYOLO_ASSURANCE_SEMGREP": str(SEMGREP)})
         self.environment.start()
         self.addCleanup(self.environment.stop)
-        accepted = analyze(self.trusted, self.trusted)
-        self.write(self.trusted, "tools/assurance/accepted.json", json.dumps(accepted))
-        shutil.copytree(self.trusted, self.candidate)
-        self.accepted = accepted
 
     @staticmethod
     def write(root: Path, name: str, value: str) -> None:
