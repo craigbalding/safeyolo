@@ -557,7 +557,23 @@ esac
             "{}",
             String::from_utf8_lossy(&output.stderr)
         );
-        let observed = value(cli(&root, &["agent", "status", "alice"]));
+        // Keep the controlled namespace entry command selected for status,
+        // just as for the foreground call. The system nsenter changes to the
+        // namespace's root identity, which cannot read this private fixture.
+        let observed = value(
+            Command::new(env!("CARGO_BIN_EXE_safeyolo"))
+                .env(safeyolo_proxy::host_root::ENVIRONMENT, "1")
+                .arg("--instance-dir")
+                .arg(&root)
+                .args(["--json", "agent", "status", "alice"])
+                .env(
+                    "PATH",
+                    format!("{}:/usr/bin:/bin", root.join("bin").display()),
+                )
+                .env_remove("SAFEYOLO_RUNSC_ROOT")
+                .output()
+                .unwrap(),
+        );
         assert_eq!(observed["exit_code"], code);
         if code == 0 && !keep_running {
             run.assert_exited();
@@ -569,7 +585,7 @@ esac
             );
         } else {
             assert!(run.child.try_wait().unwrap().is_none());
-            assert_eq!(observed["runtime_state"], "running");
+            assert_eq!(observed["runtime_state"], "running", "{observed}");
             assert!(!root.join("stopped").exists());
         }
         assert_eq!(observed["agent_id"], created["configuration"]["id"]);
