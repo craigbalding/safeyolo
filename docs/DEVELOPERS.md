@@ -324,6 +324,14 @@ outputs. macOS contract-test compilation and execution select package
 optimization level 1 through the same command-specific Cargo override. Linux
 tests, dependencies and production builds keep their release settings.
 The post-test production build restores the normal optimized executables.
+The focused Ubuntu diagnostics use the proxy from the preceding production
+build to check its revision, production profile and source-line symbols.
+They invoke no Cargo command and verify that the shipping executables stay
+unchanged. Run `python3 tests/test_rust_build_identity.py` for the guest
+build-script identity cases and optimized panic backtrace. This standard-library
+test compiles the guest build script and a small panic fixture directly with
+`rustc`, independently of the proxy package. Both the focused Ubuntu diagnostics
+and the full Linux/macOS Rust lane run it.
 The dependency cache does not supply these workspace executables. Completed Cargo timing
 reports are retained even when a later compilation step fails; an interrupted
 compiler can leave no report for its unfinished command. The verbose job log
