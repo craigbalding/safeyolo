@@ -954,7 +954,7 @@ Metadata lives in [`controls.toml`](../tests/blackbox/controls.toml). The [assur
   Exact identities: [source inventory](#witness-tests-test-guest-acquisition-py).
 - [tests/test_guest_upgrade.py](../tests/test_guest_upgrade.py#L67) — Ordinary native CLI; Linux/macOS; host identity. Evidence: Owned OCI registry/archive fixtures and real native CLI; selected acquisition setup may use guest-only/rootfs helpers.
   Exact identities: [source inventory](#witness-tests-test-guest-upgrade-py).
-- [tests/test_component_upgrade.py](../tests/test_component_upgrade.py#L119) — Ordinary native CLI; Linux/macOS; host identity. Evidence: Owned OCI registry/archive fixtures and real native CLI; selected acquisition setup may use guest-only/rootfs helpers.
+- [tests/test_component_upgrade.py](../tests/test_component_upgrade.py#L128) — Ordinary native CLI; Linux/macOS; host identity. Evidence: Owned OCI registry/archive fixtures and real native CLI; selected acquisition setup may use guest-only/rootfs helpers.
   Exact identities: [source inventory](#witness-tests-test-component-upgrade-py).
 - [tests/test_linux_host.py](../tests/test_linux_host.py#L57) — Ordinary native CLI; Linux/macOS; host identity. Evidence: Owned OCI registry/archive fixtures and real native CLI; selected acquisition setup may use guest-only/rootfs helpers.
   Exact identities: [source inventory](#witness-tests-test-linux-host-py).
@@ -1151,7 +1151,7 @@ Metadata lives in [`controls.toml`](../tests/blackbox/controls.toml). The [assur
   Exact identities: [source inventory](#witness-tests-test-guest-acquisition-py).
 - [tests/test_guest_upgrade.py](../tests/test_guest_upgrade.py#L67) — Ordinary native CLI; Linux/macOS; host identity. Evidence: Owned OCI registry/archive fixtures and real native CLI; selected acquisition setup may use guest-only/rootfs helpers.
   Exact identities: [source inventory](#witness-tests-test-guest-upgrade-py).
-- [tests/test_component_upgrade.py](../tests/test_component_upgrade.py#L119) — Ordinary native CLI; Linux/macOS; host identity. Evidence: Owned OCI registry/archive fixtures and real native CLI; selected acquisition setup may use guest-only/rootfs helpers.
+- [tests/test_component_upgrade.py](../tests/test_component_upgrade.py#L128) — Ordinary native CLI; Linux/macOS; host identity. Evidence: Owned OCI registry/archive fixtures and real native CLI; selected acquisition setup may use guest-only/rootfs helpers.
   Exact identities: [source inventory](#witness-tests-test-component-upgrade-py).
 - [tests/test_linux_host.py](../tests/test_linux_host.py#L57) — Ordinary native CLI; Linux/macOS; host identity. Evidence: Owned OCI registry/archive fixtures and real native CLI; selected acquisition setup may use guest-only/rootfs helpers.
   Exact identities: [source inventory](#witness-tests-test-linux-host-py).
@@ -1652,37 +1652,37 @@ Selection: phase `proxy` (host); phase `policy-recipe` (host); [focused-pr](../.
 Selection: phase `proxy` (host); [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
 
 - [`tests/proxy_contracts/test_native_policy_cli.py::test_candidate_evaluation_uses_time_after_all_evidence_reads`](../tests/proxy_contracts/test_native_policy_cli.py#L223)
-- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_stop_cleanup_accepts_inactive_native_process_record`](../tests/proxy_contracts/test_native_policy_cli.py#L540)
-- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_check_show_apply_and_scoped_enforcement`](../tests/proxy_contracts/test_native_policy_cli.py#L593)
-- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_lab_stages_skills_without_the_optional_python_checker`](../tests/proxy_contracts/test_native_policy_cli.py#L643)
-- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_fixture_removes_executables_after_startup_failure`](../tests/proxy_contracts/test_native_policy_cli.py#L693)
-- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_credential_approval_keeps_destination_scope`](../tests/proxy_contracts/test_native_policy_cli.py#L763)
-- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_custom_credential_negative_controls`](../tests/proxy_contracts/test_native_policy_cli.py#L831)
-- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_unknown_bearers_keep_policy_approval_reload_and_audit`](../tests/proxy_contracts/test_native_policy_cli.py#L864)
-- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_unknown_bearer_websocket_requires_exact_approval`](../tests/proxy_contracts/test_native_policy_cli.py#L1026)
-- [`tests/proxy_contracts/test_native_policy_cli.py::test_rejected_apply_preserves_allowed_denied_saved_live_and_recovers`](../tests/proxy_contracts/test_native_policy_cli.py#L1097)
-- [`tests/proxy_contracts/test_native_policy_cli.py::test_failed_activation_retains_live_generation_when_saved_policy_differs`](../tests/proxy_contracts/test_native_policy_cli.py#L1151)
-- [`tests/proxy_contracts/test_native_policy_cli.py::test_apply_with_service_store_uses_existing_transaction_without_deadlock`](../tests/proxy_contracts/test_native_policy_cli.py#L1195)
-- [`tests/proxy_contracts/test_native_policy_cli.py::test_new_service_capability_is_loaded_before_its_policy_is_applied`](../tests/proxy_contracts/test_native_policy_cli.py#L1223)
-- [`tests/proxy_contracts/test_native_policy_cli.py::test_apply_keeps_checked_list_file_scope_when_saved_under_another_root`](../tests/proxy_contracts/test_native_policy_cli.py#L1279)
-- [`tests/proxy_contracts/test_native_policy_cli.py::test_show_distinguishes_saved_list_inputs_from_active_compiled_scope`](../tests/proxy_contracts/test_native_policy_cli.py#L1299)
-- [`tests/proxy_contracts/test_native_policy_cli.py::test_native_check_rejects_replaced_policy_fields`](../tests/proxy_contracts/test_native_policy_cli.py#L1344)
-- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_config_help_and_named_diagnostics`](../tests/proxy_contracts/test_native_policy_cli.py#L1353)
-- [`tests/proxy_contracts/test_native_policy_cli.py::test_native_listener_update_preserves_other_toml_settings`](../tests/proxy_contracts/test_native_policy_cli.py#L1388)
-- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_unlisted_destination_effects`](../tests/proxy_contracts/test_native_policy_cli.py#L1466)
-- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_agent_override_precedence`](../tests/proxy_contracts/test_native_policy_cli.py#L1480)
-- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_policy_overrides_coexist_with_degraded_host_identity_and_attachment`](../tests/proxy_contracts/test_native_policy_cli.py#L1506)
-- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_exact_host_precedes_wildcard`](../tests/proxy_contracts/test_native_policy_cli.py#L1575)
-- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_port_precedence_and_other_port_fallthrough`](../tests/proxy_contracts/test_native_policy_cli.py#L1585)
-- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_named_list_and_advanced_method_path`](../tests/proxy_contracts/test_native_policy_cli.py#L1594)
-- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_small_request_budget_scope`](../tests/proxy_contracts/test_native_policy_cli.py#L1619)
-- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_connect_budget_leaves_inner_request_budget_unspent`](../tests/proxy_contracts/test_native_policy_cli.py#L1634)
-- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_scanner_block_warn_and_host_exception`](../tests/proxy_contracts/test_native_policy_cli.py#L1670)
-- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_expiring_host_entry_observes_reload_boundary`](../tests/proxy_contracts/test_native_policy_cli.py#L1697)
-- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_configured_circuit_threshold_reset_recovery`](../tests/proxy_contracts/test_native_policy_cli.py#L1714)
-- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_context_formatter_atomic_watched_file`](../tests/proxy_contracts/test_native_policy_cli.py#L1738)
-- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_context_invalid_input_keeps_previous_file`](../tests/proxy_contracts/test_native_policy_cli.py#L1780)
-- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_context_declare_injection_expiry_clear_and_evidence`](../tests/proxy_contracts/test_native_policy_cli.py#L1789)
+- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_stop_cleanup_accepts_inactive_native_process_record`](../tests/proxy_contracts/test_native_policy_cli.py#L556)
+- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_check_show_apply_and_scoped_enforcement`](../tests/proxy_contracts/test_native_policy_cli.py#L609)
+- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_lab_stages_skills_without_the_optional_python_checker`](../tests/proxy_contracts/test_native_policy_cli.py#L659)
+- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_fixture_removes_executables_after_startup_failure`](../tests/proxy_contracts/test_native_policy_cli.py#L709)
+- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_credential_approval_keeps_destination_scope`](../tests/proxy_contracts/test_native_policy_cli.py#L779)
+- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_custom_credential_negative_controls`](../tests/proxy_contracts/test_native_policy_cli.py#L847)
+- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_unknown_bearers_keep_policy_approval_reload_and_audit`](../tests/proxy_contracts/test_native_policy_cli.py#L880)
+- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_unknown_bearer_websocket_requires_exact_approval`](../tests/proxy_contracts/test_native_policy_cli.py#L1042)
+- [`tests/proxy_contracts/test_native_policy_cli.py::test_rejected_apply_preserves_allowed_denied_saved_live_and_recovers`](../tests/proxy_contracts/test_native_policy_cli.py#L1113)
+- [`tests/proxy_contracts/test_native_policy_cli.py::test_failed_activation_retains_live_generation_when_saved_policy_differs`](../tests/proxy_contracts/test_native_policy_cli.py#L1167)
+- [`tests/proxy_contracts/test_native_policy_cli.py::test_apply_with_service_store_uses_existing_transaction_without_deadlock`](../tests/proxy_contracts/test_native_policy_cli.py#L1211)
+- [`tests/proxy_contracts/test_native_policy_cli.py::test_new_service_capability_is_loaded_before_its_policy_is_applied`](../tests/proxy_contracts/test_native_policy_cli.py#L1239)
+- [`tests/proxy_contracts/test_native_policy_cli.py::test_apply_keeps_checked_list_file_scope_when_saved_under_another_root`](../tests/proxy_contracts/test_native_policy_cli.py#L1295)
+- [`tests/proxy_contracts/test_native_policy_cli.py::test_show_distinguishes_saved_list_inputs_from_active_compiled_scope`](../tests/proxy_contracts/test_native_policy_cli.py#L1315)
+- [`tests/proxy_contracts/test_native_policy_cli.py::test_native_check_rejects_replaced_policy_fields`](../tests/proxy_contracts/test_native_policy_cli.py#L1360)
+- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_config_help_and_named_diagnostics`](../tests/proxy_contracts/test_native_policy_cli.py#L1375)
+- [`tests/proxy_contracts/test_native_policy_cli.py::test_native_listener_update_preserves_other_toml_settings`](../tests/proxy_contracts/test_native_policy_cli.py#L1410)
+- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_unlisted_destination_effects`](../tests/proxy_contracts/test_native_policy_cli.py#L1488)
+- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_agent_override_precedence`](../tests/proxy_contracts/test_native_policy_cli.py#L1502)
+- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_policy_overrides_coexist_with_degraded_host_identity_and_attachment`](../tests/proxy_contracts/test_native_policy_cli.py#L1528)
+- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_exact_host_precedes_wildcard`](../tests/proxy_contracts/test_native_policy_cli.py#L1597)
+- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_port_precedence_and_other_port_fallthrough`](../tests/proxy_contracts/test_native_policy_cli.py#L1607)
+- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_named_list_and_advanced_method_path`](../tests/proxy_contracts/test_native_policy_cli.py#L1616)
+- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_small_request_budget_scope`](../tests/proxy_contracts/test_native_policy_cli.py#L1641)
+- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_connect_budget_leaves_inner_request_budget_unspent`](../tests/proxy_contracts/test_native_policy_cli.py#L1656)
+- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_scanner_block_warn_and_host_exception`](../tests/proxy_contracts/test_native_policy_cli.py#L1692)
+- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_expiring_host_entry_observes_reload_boundary`](../tests/proxy_contracts/test_native_policy_cli.py#L1719)
+- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_configured_circuit_threshold_reset_recovery`](../tests/proxy_contracts/test_native_policy_cli.py#L1736)
+- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_context_formatter_atomic_watched_file`](../tests/proxy_contracts/test_native_policy_cli.py#L1760)
+- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_context_invalid_input_keeps_previous_file`](../tests/proxy_contracts/test_native_policy_cli.py#L1802)
+- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_context_declare_injection_expiry_clear_and_evidence`](../tests/proxy_contracts/test_native_policy_cli.py#L1818)
 
 <a id="witness-tests-proxy-contracts-test-service-effect-assessment-py"></a>
 ### [`tests/proxy_contracts/test_service_effect_assessment.py`](../tests/proxy_contracts/test_service_effect_assessment.py)
@@ -2711,30 +2711,31 @@ Selection: [test-addons](../.github/workflows/ci.yml) (conditional CI; condition
 
 Selection: [test-addons](../.github/workflows/ci.yml) (conditional CI; condition `${{ !cancelled() && (needs.guest-inputs.result == 'success' || needs.guest-inputs.result == 'skipped') }}; step github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'`); [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`).
 
-- [`tests/test_component_upgrade.py::test_previous_installed_pair_status_upgrade_and_rollback`](../tests/test_component_upgrade.py#L119)
-- [`tests/test_component_upgrade.py::test_current_only_host_forward_selection_retains_files_without_rollback`](../tests/test_component_upgrade.py#L152)
-- [`tests/test_component_upgrade.py::test_runsc_pin_refusals_preserve_current_and_state`](../tests/test_component_upgrade.py#L212)
-- [`tests/test_component_upgrade.py::test_bad_retained_previous_runtime_cannot_replace_current_on_rollback`](../tests/test_component_upgrade.py#L266)
-- [`tests/test_component_upgrade.py::test_rollback_checks_retained_coord_before_selection`](../tests/test_component_upgrade.py#L291)
-- [`tests/test_component_upgrade.py::test_shell_verifier_distinguishes_installed_and_target_runsc_pins`](../tests/test_component_upgrade.py#L370)
-- [`tests/test_component_upgrade.py::test_shell_installed_previous_runtime_keeps_integrity_checks`](../tests/test_component_upgrade.py#L390)
-- [`tests/test_component_upgrade.py::test_original_installer_layout_upgrades_and_rolls_back_without_rewriting_receipts`](../tests/test_component_upgrade.py#L473)
-- [`tests/test_component_upgrade.py::test_installed_layout_still_refuses_missing_or_changed_payload`](../tests/test_component_upgrade.py#L495)
-- [`tests/test_component_upgrade.py::test_legacy_guest_locations_allow_mapping_specific_upgrade_reuse_and_rollback`](../tests/test_component_upgrade.py#L543)
-- [`tests/test_component_upgrade.py::test_host_only_reuses_guest_and_retains_complete_pair_and_upgrader`](../tests/test_component_upgrade.py#L623)
-- [`tests/test_component_upgrade.py::test_complete_target_pair_and_guest_only_interface_share_retained_inputs`](../tests/test_component_upgrade.py#L665)
-- [`tests/test_component_upgrade.py::test_bad_component_targets_leave_active_pair_and_state_unchanged`](../tests/test_component_upgrade.py#L697)
-- [`tests/test_component_upgrade.py::test_explicit_incompatible_host_and_guest_change_together_and_roll_back`](../tests/test_component_upgrade.py#L744)
-- [`tests/test_component_upgrade.py::test_killed_component_pull_keeps_the_old_pair_and_recovers_on_retry`](../tests/test_component_upgrade.py#L769)
-- [`tests/test_component_upgrade.py::test_interrupted_legacy_import_resumes_without_reinitializing`](../tests/test_component_upgrade.py#L803)
-- [`tests/test_component_upgrade.py::test_explicit_host_release_uses_the_existing_bootstrap_and_verified_cache`](../tests/test_component_upgrade.py#L828)
-- [`tests/test_component_upgrade.py::test_guided_discovery_preview_and_failed_acquisition_reuse_verified_target`](../tests/test_component_upgrade.py#L883)
-- [`tests/test_component_upgrade.py::test_guided_preview_pins_discovered_compatible_guest_and_reports_unknown_discovery`](../tests/test_component_upgrade.py#L931)
-- [`tests/test_component_upgrade.py::test_guided_unavailable_host_discovery_retains_explicit_bundle_path`](../tests/test_component_upgrade.py#L976)
-- [`tests/test_component_upgrade.py::test_guided_activation_failure_reports_selected_pair_and_retained_rollback`](../tests/test_component_upgrade.py#L1009)
-- [`tests/test_component_upgrade.py::test_terminal_upgrade_can_defer_activation_after_choosing_a_release`](../tests/test_component_upgrade.py#L1058)
-- [`tests/test_component_upgrade.py::test_guided_invalid_agent_choice_does_not_select_or_interrupt`](../tests/test_component_upgrade.py#L1090)
-- [`tests/test_component_upgrade.py::test_guided_installed_upgrade_keeps_other_instance_live_and_recovers_failed_start`](../tests/test_component_upgrade.py#L1106)
+- [`tests/test_component_upgrade.py::test_previous_installed_pair_status_upgrade_and_rollback`](../tests/test_component_upgrade.py#L128)
+- [`tests/test_component_upgrade.py::test_current_only_host_forward_selection_retains_files_without_rollback`](../tests/test_component_upgrade.py#L161)
+- [`tests/test_component_upgrade.py::test_current_only_host_human_preview_discloses_rollback_limit`](../tests/test_component_upgrade.py#L208)
+- [`tests/test_component_upgrade.py::test_runsc_pin_refusals_preserve_current_and_state`](../tests/test_component_upgrade.py#L248)
+- [`tests/test_component_upgrade.py::test_bad_retained_previous_runtime_cannot_replace_current_on_rollback`](../tests/test_component_upgrade.py#L302)
+- [`tests/test_component_upgrade.py::test_rollback_checks_retained_coord_before_selection`](../tests/test_component_upgrade.py#L327)
+- [`tests/test_component_upgrade.py::test_shell_verifier_distinguishes_installed_and_target_runsc_pins`](../tests/test_component_upgrade.py#L406)
+- [`tests/test_component_upgrade.py::test_shell_installed_previous_runtime_keeps_integrity_checks`](../tests/test_component_upgrade.py#L426)
+- [`tests/test_component_upgrade.py::test_original_installer_layout_upgrades_and_rolls_back_without_rewriting_receipts`](../tests/test_component_upgrade.py#L537)
+- [`tests/test_component_upgrade.py::test_installed_layout_still_refuses_missing_or_changed_payload`](../tests/test_component_upgrade.py#L559)
+- [`tests/test_component_upgrade.py::test_legacy_guest_locations_allow_mapping_specific_upgrade_reuse_and_rollback`](../tests/test_component_upgrade.py#L607)
+- [`tests/test_component_upgrade.py::test_host_only_reuses_guest_and_retains_complete_pair_and_upgrader`](../tests/test_component_upgrade.py#L687)
+- [`tests/test_component_upgrade.py::test_complete_target_pair_and_guest_only_interface_share_retained_inputs`](../tests/test_component_upgrade.py#L734)
+- [`tests/test_component_upgrade.py::test_bad_component_targets_leave_active_pair_and_state_unchanged`](../tests/test_component_upgrade.py#L766)
+- [`tests/test_component_upgrade.py::test_explicit_incompatible_host_and_guest_change_together_and_roll_back`](../tests/test_component_upgrade.py#L813)
+- [`tests/test_component_upgrade.py::test_killed_component_pull_keeps_the_old_pair_and_recovers_on_retry`](../tests/test_component_upgrade.py#L838)
+- [`tests/test_component_upgrade.py::test_interrupted_legacy_import_resumes_without_reinitializing`](../tests/test_component_upgrade.py#L872)
+- [`tests/test_component_upgrade.py::test_explicit_host_release_uses_the_existing_bootstrap_and_verified_cache`](../tests/test_component_upgrade.py#L897)
+- [`tests/test_component_upgrade.py::test_guided_discovery_preview_and_failed_acquisition_reuse_verified_target`](../tests/test_component_upgrade.py#L952)
+- [`tests/test_component_upgrade.py::test_guided_preview_pins_discovered_compatible_guest_and_reports_unknown_discovery`](../tests/test_component_upgrade.py#L1006)
+- [`tests/test_component_upgrade.py::test_guided_unavailable_host_discovery_retains_explicit_bundle_path`](../tests/test_component_upgrade.py#L1051)
+- [`tests/test_component_upgrade.py::test_guided_activation_failure_reports_selected_pair_and_retained_rollback`](../tests/test_component_upgrade.py#L1084)
+- [`tests/test_component_upgrade.py::test_terminal_upgrade_can_defer_activation_after_choosing_a_release`](../tests/test_component_upgrade.py#L1133)
+- [`tests/test_component_upgrade.py::test_guided_invalid_agent_choice_does_not_select_or_interrupt`](../tests/test_component_upgrade.py#L1161)
+- [`tests/test_component_upgrade.py::test_guided_installed_upgrade_keeps_other_instance_live_and_recovers_failed_start`](../tests/test_component_upgrade.py#L1177)
 
 <a id="witness-tests-test-linux-host-py"></a>
 ### [`tests/test_linux_host.py`](../tests/test_linux_host.py)
@@ -2752,10 +2753,10 @@ Selection: [test-addons](../.github/workflows/ci.yml) (conditional CI; condition
 - [`tests/test_linux_host.py::test_remap_nested_attributes_and_links_preserve_external_target`](../tests/test_linux_host.py#L428)
 - [`tests/test_linux_host.py::test_remap_refuses_live_tree_and_bad_owner_before_changing_files`](../tests/test_linux_host.py#L463)
 - [`tests/test_linux_host.py::test_denied_runtime_permission_reports_changes_and_retry_is_idempotent`](../tests/test_linux_host.py#L483)
-- [`tests/test_linux_host.py::test_doctor_keeps_selected_system_identity_when_runtime_disappears`](../tests/test_linux_host.py#L543)
-- [`tests/test_linux_host.py::test_profile_load_failure_retains_only_its_complete_profile`](../tests/test_linux_host.py#L614)
-- [`tests/test_linux_host.py::test_host_prepare_retries_retained_runtime_profile`](../tests/test_linux_host.py#L643)
-- [`tests/test_linux_host.py::test_scoped_namespace_entry_with_both_apparmor_restrictions`](../tests/test_linux_host.py#L741)
+- [`tests/test_linux_host.py::test_doctor_keeps_selected_system_identity_when_runtime_disappears`](../tests/test_linux_host.py#L545)
+- [`tests/test_linux_host.py::test_profile_load_failure_retains_only_its_complete_profile`](../tests/test_linux_host.py#L616)
+- [`tests/test_linux_host.py::test_host_prepare_retries_retained_runtime_profile`](../tests/test_linux_host.py#L645)
+- [`tests/test_linux_host.py::test_scoped_namespace_entry_with_both_apparmor_restrictions`](../tests/test_linux_host.py#L743)
 
 <a id="witness-tests-test-host-sudo-py"></a>
 ### [`tests/test_host_sudo.py`](../tests/test_host_sudo.py)

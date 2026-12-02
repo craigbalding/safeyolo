@@ -26,7 +26,9 @@ def rust_workflow() -> dict:
 
 
 def test_quick_acquisition_finishes_before_any_cargo_compilation():
-    steps = rust_workflow()["jobs"]["focused-pr"]["steps"]
+    job = rust_workflow()["jobs"]["focused-pr"]
+    assert job["env"]["SAFEYOLO_CARGO_SPACE_POLL_SECONDS"] == "1"
+    steps = job["steps"]
     first_compile = next(index for index, step in enumerate(steps)
                          if "cargo_with_space.sh" in step.get("run", ""))
     for name in (
@@ -348,7 +350,7 @@ def test_linux_input_retention_requires_successful_producers_after_test_failure(
     assert not job.get("continue-on-error")
 
 
-@pytest.mark.parametrize("failure", [None, "identity", "symbol", "line", "lookup", "panic"])
+@pytest.mark.parametrize("failure", [None, "identity", "profile", "symbol", "line", "lookup", "panic", "rebuilt"])
 def test_production_diagnostics_check_the_retained_executable_and_panic(tmp_path, failure):
     steps = rust_workflow()["jobs"]["focused-pr"]["steps"]
     check = next(step for step in steps if step.get("name") == "Verify production proxy diagnostics")
@@ -360,15 +362,22 @@ def test_production_diagnostics_check_the_retained_executable_and_panic(tmp_path
         (tmp_path / directory).mkdir(parents=True)
     revision = "a" * 40
     selected = "b" * 40 if failure == "identity" else revision
+    profile = "debug" if failure == "profile" else "production"
     programs = {
+        "proxy/target/release/safeyolo": "exit 0\n",
+        "proxy/target/release/safeyolo-coord": "exit 0\n",
         "proxy/target/release/safeyolo-proxy":
-            f"printf 'safeyolo-proxy 0.1.0 commit={selected} profile=production\\n'\n",
+            f"printf 'safeyolo-proxy 0.1.0 commit={selected} profile={profile}\\n'\n",
         "commands/nm": "printf '00000001 t safeyolo_proxy::" +
             ("other" if failure == "symbol" else "main") + "\\n'\n",
         "commands/addr2line": "exit 42\n" if failure == "lookup" else
             "printf '" + ("??:0" if failure == "line" else "/source/proxy/src/main.rs:11") + "\\n'\n",
         "scripts/cargo_with_space.sh":
-            'printf "%s\\n" "$*" > cargo-call\n' + ("exit 43\n" if failure == "panic" else ""),
+            'touch cargo-call\nexit 99\n',
+        "commands/cargo": 'touch cargo-call\nexit 99\n',
+        "commands/python3": 'printf "%s\\n" "$*" > python-call\n' +
+            ("exit 43\n" if failure == "panic" else
+             "printf '\\n' >> proxy/target/release/safeyolo-proxy\n" if failure == "rebuilt" else ""),
     }
     for name, body in programs.items():
         path = tmp_path / name
@@ -380,12 +389,11 @@ def test_production_diagnostics_check_the_retained_executable_and_panic(tmp_path
                  SAFEYOLO_BUILD_REVISION=revision, BASH_ENV=os.devnull), timeout=10,
     )
     assert (result.returncode == 0) == (failure is None), result.stderr
-    if failure in (None, "panic"):
-        assert (tmp_path / "cargo-call").read_text().strip() == (
-            "test --release --manifest-path proxy/Cargo.toml --locked --test version"
-        )
+    assert not (tmp_path / "cargo-call").exists()
+    if failure in (None, "panic", "rebuilt"):
+        assert (tmp_path / "python-call").read_text().strip() == "tests/test_rust_build_identity.py"
     else:
-        assert not (tmp_path / "cargo-call").exists()
+        assert not (tmp_path / "python-call").exists()
 
 
 @pytest.mark.parametrize("failure", [None, "compiler", "missing", "ambiguous", "entry"])
@@ -444,7 +452,7 @@ def test_installed_share_test_staging_refuses_incomplete_compiler_output(tmp_pat
         assert not retained.exists()
 
 
-@pytest.mark.parametrize("failure", ["build", "tests"])
+@pytest.mark.parametrize("failure", [None, "build", "tests"])
 def test_installed_linux_tests_keep_their_failure_after_build_separation(tmp_path, failure):
     steps = rust_workflow()["jobs"]["focused-pr"]["steps"]
     build = next(step for step in steps if step.get("id") == "linux_host_inputs")
@@ -454,6 +462,7 @@ def test_installed_linux_tests_keep_their_failure_after_build_separation(tmp_pat
     native_tests = next(step for step in steps if step.get("name") == "Test native desktop presentation and host entry")
     assert steps.index(tests) < steps.index(diagnostics) < steps.index(native_tests)
     assert not tests.get("continue-on-error")
+    assert "strategy" not in rust_workflow()["jobs"]["focused-pr"]
     commands = tmp_path / "commands"
     commands.mkdir()
     scripts = tmp_path / "scripts"
@@ -463,17 +472,23 @@ def test_installed_linux_tests_keep_their_failure_after_build_separation(tmp_pat
     cargo.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$FIXTURE_BUILD_CALLS"\nexit ' + ("29" if failure == "build" else "0") + '\n')
     cargo.chmod(0o755)
     uv = commands / "uv"
-    uv.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$FIXTURE_UV_CALLS"\nexit 23\n')
+    uv.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$FIXTURE_UV_CALLS"\n'
+                  'printf "%s\\n" "${SAFEYOLO_NATIVE_BUNDLE-unset}" >> "$FIXTURE_BUNDLE_CALLS"\n'
+                  + ("exit 23\n" if failure == "tests" else "exit 0\n"))
     uv.chmod(0o755)
     calls = tmp_path / "uv-calls"
+    bundles = tmp_path / "bundle-calls"
     script = tmp_path / "installed-tests.sh"
     script.write_text(tests["run"])
     # Hosted Bash has no sandbox startup file that replaces the fixture PATH.
-    result = subprocess.run(["bash", "-e", str(script)], cwd=tmp_path,
+    environment = dict(os.environ, PATH=f"{commands}:{os.environ['PATH']}",
+                       BASH_ENV=os.devnull, RUNNER_TEMP=str(tmp_path),
+                       FIXTURE_BUILD_CALLS=str(build_calls), FIXTURE_UV_CALLS=str(calls),
+                       FIXTURE_BUNDLE_CALLS=str(bundles))
+    environment.pop("SAFEYOLO_NATIVE_BUNDLE", None)
+    result = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", str(script)], cwd=tmp_path,
                             capture_output=True, text=True,
-                            env=dict(os.environ, PATH=f"{commands}:{os.environ['PATH']}",
-                                     BASH_ENV=os.devnull, RUNNER_TEMP=str(tmp_path),
-                                     FIXTURE_BUILD_CALLS=str(build_calls), FIXTURE_UV_CALLS=str(calls)))
+                            env=environment)
     assert build_calls.read_text().splitlines() == [
         "build --release --manifest-path proxy/Cargo.toml --locked --bin safeyolo --bin safeyolo-coord --bin safeyolo-proxy"
     ]
@@ -481,14 +496,22 @@ def test_installed_linux_tests_keep_their_failure_after_build_separation(tmp_pat
         assert result.returncode == 29, result.stderr
         assert not calls.exists()
     else:
-        assert result.returncode == 23, result.stderr
-        assert calls.read_text().splitlines() == [
+        assert result.returncode == (23 if failure == "tests" else 0), result.stderr
+        assert calls.read_text().splitlines()[0] == (
             "run --frozen pytest -v tests/proxy_contracts/test_native_policy_cli.py "
             "tests/proxy_contracts/test_first_agent_launch.py "
             "cli/tests/test_host_setup_scripts.py::test_claude_host_state_choice_controls_auth_preferences_and_extensions "
             "cli/tests/test_host_setup_scripts.py::test_claude_setup_does_not_write_through_guest_created_host_links "
-            f"--basetemp {tmp_path}/native-policy --junitxml {tmp_path}/native-policy.xml"
-        ]
+            f"--basetemp {tmp_path}/native-policy --junitxml {tmp_path}/native-policy.xml -o junit_logging=system-out"
+        )
+        assert bundles.read_text().splitlines() == [str(tmp_path / "uds-host-package")] + (
+            [] if failure == "tests" else ["unset", "unset"]
+        )
+        if failure is None:
+            assert len(calls.read_text().splitlines()) == 3
+            assert f"{tmp_path}/native-factory.xml -o junit_logging=system-out" in calls.read_text()
+    assert "native-policy.xml" in diagnostics["with"]["path"]
+    assert "native-factory.xml" in diagnostics["with"]["path"]
 
 
 @pytest.mark.parametrize("failure", [None, "build", "fixture"])
@@ -625,6 +648,9 @@ def test_full_matrix_is_overnight_or_explicit_and_uses_the_exact_head() -> None:
     steps = {step.get("name"): step for step in job["steps"]}
     assert steps["Test the Rust proxy"]["timeout-minutes"] == (
         "${{ matrix.os == 'macos-latest' && 20 || 15 }}"
+    )
+    assert steps["Check build identity and panic backtraces"]["run"] == (
+        "python3 tests/test_rust_build_identity.py"
     )
     assert steps["Stop the native Coord fixture"]["if"] == "always()"
     peer = steps["Provide the macOS owned HTTP peer addresses"]

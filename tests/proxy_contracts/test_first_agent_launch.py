@@ -637,8 +637,8 @@ def test_codex_login_refusal_and_failed_selection_create_no_authority(codex_logi
         else:
             if choice == "bad_input":
                 os.write(master, b"not-a-choice\n")
-                until(OPERATOR_CLI["decisions"]["launch"]["codex"]["invalid"].encode())
-                until(prompt("launch", "codex_choice"))
+                output = until(prompt("launch", "codex_choice"))
+                assert OPERATOR_CLI["decisions"]["launch"]["codex"]["invalid"].encode() in output
             os.write(master, b"q\n")
             until(b"Launch cancelled")
         code = wait_terminal_exit(process, master, bytearray(), timeout=5)

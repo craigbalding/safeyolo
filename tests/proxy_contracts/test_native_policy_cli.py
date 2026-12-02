@@ -401,6 +401,8 @@ def native_instance(directory, source=DENY, *, services=False, parent_proxy=None
                     source_fixture=False):
     artifacts, guest_artifacts, profile = native_inputs()
     root = directory / "installed"
+    installation_started = time.monotonic()
+    installation_seconds = readiness_seconds = teardown_started = None
     try:
         bundle = os.environ.get("SAFEYOLO_NATIVE_BUNDLE")
         inputs = ["--bundle", bundle] if bundle else [
@@ -454,6 +456,7 @@ def native_instance(directory, source=DENY, *, services=False, parent_proxy=None
             assert "commit=" in identity.stdout and f"profile={profile}" in identity.stdout
             assert (root / "bin/tmux").is_file() and not (root / ".venv").exists()
             assert (root / "bin/watch-backlog-factory").stat().st_mode & 0o111
+        installation_seconds = time.monotonic() - installation_started
         assert set(HOST_BINARIES).issubset(path.name for path in (root / "bin").iterdir())
         assert (root / "data/admin_token").stat().st_mode & 0o777 == 0o600
         assert (root / "data/agent_token").stat().st_mode & 0o777 == 0o600
@@ -494,6 +497,7 @@ def native_instance(directory, source=DENY, *, services=False, parent_proxy=None
                         "SAFEYOLO_COMMAND_CENTRE_EVENTS_PORT", "SAFEYOLO_COMMAND_CENTRE_TAILNET_ADMIN_PORT",
                         "SAFEYOLO_COMMAND_CENTRE_TAILNET_EVENTS_PORT", "SAFEYOLO_UPSTREAM_PROXY"):
                 environment.pop(key, None)
+            readiness_started = time.monotonic()
             with child_process(
                 [str(root / "bin/safeyolo-proxy"), "--config", str(root / "config.toml")], root, environment,
             ) as process:
@@ -513,7 +517,12 @@ def native_instance(directory, source=DENY, *, services=False, parent_proxy=None
                     assert process.poll() is None, "proxy exited before its process receipt"
                     assert time.monotonic() < deadline, "native process receipt was not published"
                     time.sleep(0.02)
-                yield NativeInstance(root, process, paths, environment)
+                instance = NativeInstance(root, process, paths, environment)
+                readiness_seconds = time.monotonic() - readiness_started
+                try:
+                    yield instance
+                finally:
+                    teardown_started = time.monotonic()
     finally:
         # The process fixture stops the proxy before these owned copies are
         # removed. Cover installation/startup failures too; retain diagnostics
@@ -530,6 +539,13 @@ def native_instance(directory, source=DENY, *, services=False, parent_proxy=None
             shutil.rmtree(root / "lib", ignore_errors=True)
         for binary in GUEST_BINARIES:
             (root / "assets/guest" / binary).unlink(missing_ok=True)
+        # Pytest retains these phase observations in the existing JUnit output.
+        # A failed startup has no measured normal teardown boundary.
+        print("native-instance-timing " + json.dumps({
+            "root": str(root), "input": "source_fixture" if source_fixture else "bundle" if bundle else "source",
+            "installation_seconds": installation_seconds, "readiness_seconds": readiness_seconds,
+            "teardown_seconds": time.monotonic() - teardown_started if teardown_started is not None else None,
+        }))
 
 
 def scoped_policy(port):
@@ -1342,12 +1358,18 @@ def test_show_distinguishes_saved_list_inputs_from_active_compiled_scope(tmp_pat
 
 @pytest.mark.parametrize("old_field", ['[addons.network_guard]\nenabled = false', 'required = ["network_guard"]'])
 def test_native_check_rejects_replaced_policy_fields(tmp_path, old_field):
-    with native_instance(tmp_path) as instance:
-        candidate = tmp_path / "old.toml"
-        candidate.write_text(old_field)
-        result = instance.cli("policy", "check", str(candidate))
-        assert result.returncode != 0
-        assert "unsupported field" in result.stderr
+    bundle = os.environ.get("SAFEYOLO_NATIVE_BUNDLE")
+    executable = Path(bundle) / "bin/safeyolo" if bundle else native_inputs()[0] / "safeyolo"
+    root = tmp_path / "selected-instance"
+    root.mkdir()
+    candidate = tmp_path / "old.toml"
+    candidate.write_text(old_field)
+    result = subprocess.run(
+        [str(executable), "--instance-dir", str(root), "--json", "policy", "check", str(candidate)],
+        cwd=tmp_path, capture_output=True, text=True, timeout=15,
+    )
+    assert result.returncode != 0
+    assert "unsupported field" in result.stderr
 
 
 def test_installed_config_help_and_named_diagnostics(tmp_path):
@@ -1778,12 +1800,19 @@ def test_installed_context_formatter_atomic_watched_file(tmp_path):
     (["--run", "native", "--agent", "alice", "--field", "role=reader"], "use --role"),
 ])
 def test_installed_context_invalid_input_keeps_previous_file(tmp_path, fields, message):
-    with native_instance(tmp_path) as instance:
-        destination = tmp_path / "watched-context"
-        destination.write_text("run=previous;agent=alice")
-        result = instance.cli("test-context", *fields, "--write", str(destination))
-        assert result.returncode != 0 and message in result.stderr
-        assert destination.read_text() == "run=previous;agent=alice"
+    bundle = os.environ.get("SAFEYOLO_NATIVE_BUNDLE")
+    executable = Path(bundle) / "bin/safeyolo" if bundle else native_inputs()[0] / "safeyolo"
+    root = tmp_path / "selected-instance"
+    root.mkdir()
+    destination = tmp_path / "watched-context"
+    destination.write_text("run=previous;agent=alice")
+    result = subprocess.run(
+        [str(executable), "--instance-dir", str(root), "--json", "test-context", *fields,
+         "--write", str(destination)],
+        cwd=tmp_path, capture_output=True, text=True, timeout=15,
+    )
+    assert result.returncode != 0 and message in result.stderr
+    assert destination.read_text() == "run=previous;agent=alice"
 
 
 def test_installed_context_declare_injection_expiry_clear_and_evidence(tmp_path):

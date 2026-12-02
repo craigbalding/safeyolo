@@ -36,8 +36,14 @@ use owned_run::OwnedRun;
 mod delegation;
 #[path = "desktop_native/injected_requester.rs"]
 mod injected_requester;
+#[path = "support/operator_pty.rs"]
+mod operator_pty;
 #[path = "desktop_native/web.rs"]
 mod web;
+
+fn native_cli() -> std::ffi::OsString {
+    std::env::var_os("SAFEYOLO_NATIVE_CLI").unwrap_or_else(|| env!("CARGO_BIN_EXE_safeyolo").into())
+}
 
 fn fixture(root: &Path) {
     unsafe {
@@ -66,7 +72,11 @@ fn fixture(root: &Path) {
     owned_run::install_runtime(
         root,
         r#"#!/bin/sh
-printf 'runsc=%s uid=%s gid=%s userns=%s netns=%s\n' "$0" "$(/usr/bin/id -u)" "$(/usr/bin/id -g)" "$(/usr/bin/readlink /proc/self/ns/user)" "$(/usr/bin/readlink /proc/self/ns/net)" >> "$SAFEYOLO_CONFIG_DIR/desktop-child.trace"
+# Keep namespace diagnostics for the real-desktop probe. Four diagnostic child
+# processes per call can exhaust the controlled tests' one-second authority.
+if [ -n "$SAFEYOLO_DESKTOP_GUEST" ]; then
+    printf 'runsc=%s uid=%s gid=%s userns=%s netns=%s\n' "$0" "$(/usr/bin/id -u)" "$(/usr/bin/id -g)" "$(/usr/bin/readlink /proc/self/ns/user)" "$(/usr/bin/readlink /proc/self/ns/net)" >> "$SAFEYOLO_CONFIG_DIR/desktop-child.trace"
+fi
 printf 'argv <%s>\n' "$@" >> "$SAFEYOLO_CONFIG_DIR/desktop-child.trace"
 trap 'printf "runsc exit=%s\n" "$?" >> "$SAFEYOLO_CONFIG_DIR/desktop-child.trace"' EXIT
 guest_socket=$SAFEYOLO_CONFIG_DIR/guest.sock
@@ -352,6 +362,23 @@ async fn action_request(
         .unwrap()
         .unwrap();
     response
+}
+
+async fn approval_details(root: &Path, id: &str) -> String {
+    let mut review =
+        operator_pty::Terminal::start(root, &["approvals", "review", "--agent", "alice"]);
+    review.until(0, "Choice [l]:").await;
+    review.send("e\n");
+    review.until(0, "Details [b]:").await;
+    let after_details = review.mark();
+    review.send("i\n");
+    let details = review.until(after_details, "Details [b]:").await;
+    assert!(details.contains(&format!("Approval: {id}")), "{details}");
+    let after_details = review.mark();
+    review.send("b\n");
+    review.until(after_details, "Choice [l]:").await;
+    review.finish().await;
+    details
 }
 
 struct DesktopProxyProcess(Option<Child>);
@@ -643,23 +670,38 @@ async fn check_interrupted_desktop_action() {
         );
     }
     for operation in ["show", "approve"] {
-        let output = tokio::process::Command::new(env!("CARGO_BIN_EXE_safeyolo"))
+        let mut command = tokio::process::Command::new(native_cli());
+        command
             .arg("--instance-dir")
             .arg(root.path())
-            .args(["approvals", operation, &id])
-            .output()
-            .await
-            .unwrap();
+            .args(["approvals", operation, &id]);
+        if operation == "show" {
+            command.arg("--json");
+        }
+        let output = command.output().await.unwrap();
         assert!(
             output.status.success(),
             "{}",
             String::from_utf8_lossy(&output.stderr)
         );
-        let text = String::from_utf8(output.stdout).unwrap();
-        assert!(
-            text.contains("outcome_unknown") && text.contains("inspect the preview"),
-            "{text}"
-        );
+        if operation == "show" {
+            let view: Value = serde_json::from_slice(&output.stdout).unwrap();
+            assert_eq!(view["status"], "approved", "{view}");
+            assert_eq!(view["result"]["status"], "outcome_unknown", "{view}");
+            assert!(
+                view["result"]["diagnostic"]["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("inspect the preview"),
+                "{view}"
+            );
+        } else {
+            let text = String::from_utf8(output.stdout).unwrap();
+            assert!(
+                text.contains("outcome_unknown") && text.contains("inspect the preview"),
+                "{text}"
+            );
+        }
     }
     assert_eq!(
         saved_record(),
@@ -959,23 +1001,7 @@ async fn check_typed_desktop_action() {
         body(&reworded)["request_history"]["equivalent_request_count"],
         3
     );
-    let rendered = tokio::process::Command::new(env!("CARGO_BIN_EXE_safeyolo"))
-        .args([
-            "--instance-dir",
-            root.path().to_str().unwrap(),
-            "approvals",
-            "show",
-            &id,
-        ])
-        .output()
-        .await
-        .unwrap();
-    assert!(
-        rendered.status.success(),
-        "{}",
-        String::from_utf8_lossy(&rendered.stderr)
-    );
-    let rendered = String::from_utf8(rendered.stdout).unwrap();
+    let rendered = approval_details(root.path(), &id).await;
     assert!(
         rendered.contains("Agent-provided reason (untrusted text): \""),
         "{rendered}"
@@ -985,11 +1011,16 @@ async fn check_typed_desktop_action() {
             && rendered.contains("\\u2028")
             && rendered.contains("\\u001b")
     );
-    assert!(
-        !rendered.contains('\u{1b}')
-            && !rendered.contains('\u{202e}')
-            && !rendered.contains('\u{2028}')
-    );
+    let reason_line = rendered
+        .split("Agent-provided reason (untrusted text): ")
+        .nth(1)
+        .unwrap()
+        .lines()
+        .next()
+        .unwrap();
+    // The PTY has its own ANSI controls; the untrusted reason must stay data.
+    assert!(!reason_line.contains('\u{1b}'));
+    assert!(!rendered.contains('\u{202e}') && !rendered.contains('\u{2028}'));
     assert!(rendered.contains("Equivalent requests: 3"));
     let mut changed = input.clone();
     changed["parameters"]["ttl_seconds"] = json!(4);
@@ -1095,7 +1126,7 @@ async fn check_typed_desktop_action() {
     assert_eq!(body(&rejected)["status"], "rejected");
     assert!(!root.path().join("desktop-ready").exists());
     assert!(!root.path().join("opened").exists());
-    let cli = tokio::process::Command::new(env!("CARGO_BIN_EXE_safeyolo"))
+    let cli = tokio::process::Command::new(native_cli())
         .args([
             "--instance-dir",
             root.path().to_str().unwrap(),
@@ -2877,7 +2908,7 @@ esac
         format!("admin_port={port}\nadmin_api_token_file='token'\npolicy_file='policy.toml'\n"),
     )
     .unwrap();
-    let cli = tokio::process::Command::new(env!("CARGO_BIN_EXE_safeyolo"))
+    let cli = tokio::process::Command::new(native_cli())
         .args([
             "--instance-dir",
             root.path().to_str().unwrap(),
