@@ -1009,7 +1009,10 @@ async fn check_typed_desktop_action() {
     terminal.until(0, "Details [b]:").await;
     let detail_start = terminal.mark();
     terminal.send("i\n");
-    let details = terminal.until(detail_start, "Equivalent requests: 3").await;
+    let reason_label = "Agent-provided reason (untrusted text):";
+    let partial = terminal.until(detail_start, reason_label).await;
+    let reason_start = detail_start + partial[detail_start..].find(reason_label).unwrap();
+    let details = terminal.until(reason_start, "Details [b]:").await;
     // The terminal adds its own control sequences. Inspect the renderer's
     // quoted reason line, not the editor's prompts, for injected controls.
     let rendered = details[detail_start..]
