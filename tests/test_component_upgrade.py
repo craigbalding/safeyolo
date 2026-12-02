@@ -231,8 +231,7 @@ def test_current_only_host_human_preview_discloses_rollback_limit(
         env=environment, capture_output=True, text=True, timeout=30,
     )
     assert human.returncode == 0, human.stderr
-    # Keep the unresolved explicit-preview disclosure check separate so it
-    # cannot mask forward-selection and rollback refusal coverage above.
+    # The explicit preview must disclose the same recovery limit as the terminal.
     assert "Component rollback to that runtime is unavailable" in human.stdout
     assert str(root) in human.stdout
 
@@ -994,6 +993,13 @@ def test_guided_discovery_preview_and_failed_acquisition_reuse_verified_target(
     assert view["proposed"]["guest"] == original["current"]["guest"]
     assert archive_key not in requests[before:]
     assert all("/v2/" not in path for path in requests[before:])
+    human = subprocess.run(
+        [str(native_cli), "--instance-dir", str(root), "upgrade", "--release",
+         published["tag_name"], "--preview"],
+        env=environment, capture_output=True, text=True, timeout=30,
+    )
+    assert human.returncode == 0, human.stderr
+    assert human.stdout == "Verified upgrade prepared. Selection and running processes are unchanged.\n"
     assert_upgrade_status(native_cli, root, environment, original)
 
 
