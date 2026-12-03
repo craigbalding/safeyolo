@@ -820,7 +820,7 @@ Metadata lives in [`controls.toml`](../tests/blackbox/controls.toml). The [assur
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-work-timeline-py).
 - [tests/proxy_contracts/test_timeline_journey.py](../tests/proxy_contracts/test_timeline_journey.py#L161) — Native process; Linux/macOS; host identity. Evidence: Real native CLI and PTY with frozen synthetic HTTP replies, plus an owned Coord/NATS journey; frozen replies do not witness supervisor scheduling.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-timeline-journey-py).
-- [tests/proxy_contracts/test_factory_monitor.py](../tests/proxy_contracts/test_factory_monitor.py#L40) — Native process; Linux/macOS; host identity. Evidence: Real native CLI and PTY with frozen synthetic HTTP replies, plus an owned Coord/NATS journey; frozen replies do not witness supervisor scheduling.
+- [tests/proxy_contracts/test_factory_monitor.py](../tests/proxy_contracts/test_factory_monitor.py#L43) — Native process; Linux/macOS; host identity. Evidence: Real native CLI and PTY with frozen synthetic HTTP replies, plus an owned Coord/NATS journey; frozen replies do not witness supervisor scheduling.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-factory-monitor-py).
 - [tests/blackbox/installed_access.py::main](../tests/blackbox/installed_access.py#L704) — Installed driver; actual backend and identities recorded in its own report. Evidence: Real installed process/guest where the driver boots one; owned endpoints; no assertion that manual execution recurs.
   Selection: default `systrap` section `access`; [systrap](../.github/workflows/blackbox.yml) (scheduled/manual; default `systrap` sections); [retained](../.github/workflows/installed-arm64.yml) (conditional CI; default `systrap` sections); default `vz` section `access`.
@@ -2513,9 +2513,9 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 
 Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
 
-- [`tests/proxy_contracts/test_factory_monitor.py::test_retained_attempts_and_audience_bytes`](../tests/proxy_contracts/test_factory_monitor.py#L40)
-- [`tests/proxy_contracts/test_factory_monitor.py::test_two_identities_report_effect_and_revocation`](../tests/proxy_contracts/test_factory_monitor.py#L81)
-- [`tests/proxy_contracts/test_factory_monitor.py::test_static_monitor_browser_navigation`](../tests/proxy_contracts/test_factory_monitor.py#L128)
+- [`tests/proxy_contracts/test_factory_monitor.py::test_retained_attempts_and_audience_bytes`](../tests/proxy_contracts/test_factory_monitor.py#L43)
+- [`tests/proxy_contracts/test_factory_monitor.py::test_two_identities_report_effect_and_revocation`](../tests/proxy_contracts/test_factory_monitor.py#L84)
+- [`tests/proxy_contracts/test_factory_monitor.py::test_static_monitor_browser_navigation`](../tests/proxy_contracts/test_factory_monitor.py#L131)
 
 <a id="witness-tests-proxy-contracts-test-native-ingress-observer-py"></a>
 ### [`tests/proxy_contracts/test_native_ingress_observer.py`](../tests/proxy_contracts/test_native_ingress_observer.py)

@@ -9,6 +9,8 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import shutil
+import signal
 import subprocess
 import threading
 from functools import partial
@@ -17,6 +19,7 @@ from pathlib import Path
 from urllib.parse import urlencode
 from urllib.request import urlopen
 
+import pytest
 import websockets
 
 from tests.proxy_contracts import test_timeline_journey as journey
@@ -81,13 +84,13 @@ def test_retained_attempts_and_audience_bytes(frozen, tmp_path):
 def test_two_identities_report_effect_and_revocation(instance):
     # Alice can read the source and report elsewhere. Bob owns one scoped
     # experiment assignment. The recipient has only the disclosure room.
-    cli(instance, 'grant', ROOM, 'alice', 'receive')
     destination = 'monitor-findings'
     cli(instance, 'room', 'create', destination)
     cli(instance, 'grant', destination, 'alice', 'receive', 'send')
     cli(instance, 'grant', destination, 'outsider', 'receive')
     source = cli(instance, 'work', 'create', ROOM, 'Source outcome', '--assignee', json.dumps(ALICE))['work']
     experiment = cli(instance, 'work', 'create', ROOM, 'Compare retained diagnostics attempts', '--assignee', json.dumps(BOB))['work']
+    cli(instance, 'grant', ROOM, 'alice', 'receive')
     before = stored_counts(instance)
     first = api(instance, 'alice', source['work_id'], timeline='true', limit=1)
     assert stored_counts(instance) == before
@@ -127,10 +130,17 @@ def test_two_identities_report_effect_and_revocation(instance):
 
 def test_static_monitor_browser_navigation(frozen, tmp_path):
     selected, _, _ = frozen
-    generated = journey.human(selected, 'factory', 'report', 'backlog', '--evidence', str(EVIDENCE), '--html')
+    chromium = os.environ.get('SAFEYOLO_TEST_CHROMIUM') or shutil.which('chromium')
+    if not chromium:
+        pytest.skip('requires installed Chromium for the static browser journey')
+    audience = tmp_path / 'audience.json'
+    audience.write_text(json.dumps({'schema_version': 1, 'work': [
+        {'room_name': 'backlog', 'work_id': identifier} for identifier in (journey.ROOT, journey.BLOCKER)]}))
+    generated = journey.human(selected, 'factory', 'report', 'backlog', '--evidence', str(EVIDENCE),
+                              '--audience', str(audience), '--html')
     assert generated.returncode == 0, generated.stderr
     delivered = generated.stdout.encode()
-    assert journey.PRIVATE.encode() not in delivered
+    assert all(value.encode() not in delivered for value in (journey.PRIVATE, journey.ROOT, journey.BLOCKER, str(selected.root)))
     artifact = tmp_path / 'factory-report.html'
     artifact.write_bytes(delivered)
     handler = partial(SimpleHTTPRequestHandler, directory=str(tmp_path))
@@ -141,21 +151,25 @@ def test_static_monitor_browser_navigation(frozen, tmp_path):
     profile.mkdir()
     with (tmp_path / 'browser.log').open('w') as log:
         process = subprocess.Popen([
-            '/usr/bin/chromium', '--headless', '--disable-gpu', '--disable-background-networking',
+            chromium, '--headless', '--disable-gpu', '--disable-background-networking',
             '--no-first-run', '--no-default-browser-check', '--remote-debugging-port=0',
-            '--remote-debugging-address=127.0.0.1', f'--proxy-server={os.environ["HTTPS_PROXY"]}',
-            f'--user-data-dir={profile}', 'about:blank'], stdout=log, stderr=log)
+            '--remote-debugging-address=127.0.0.1',
+            *([f'--proxy-server={os.environ["HTTPS_PROXY"]}'] if os.environ.get('HTTPS_PROXY') else []),
+            f'--user-data-dir={profile}', 'about:blank'], stdout=log, stderr=log, start_new_session=True)
         try:
             url = f'http://127.0.0.1:{server.server_port}/factory-report.html'
             with urlopen(url, timeout=5) as response:
                 assert response.read() == delivered
             asyncio.run(inspect_monitor(process, profile, url))
         finally:
-            process.terminate()
+            try:
+                os.killpg(process.pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass  # The owned browser group already exited.
             try:
                 process.wait(timeout=10)
             except subprocess.TimeoutExpired:
-                process.kill()
+                os.killpg(process.pid, signal.SIGKILL)
                 process.wait(timeout=5)
             server.shutdown()
             server.server_close()

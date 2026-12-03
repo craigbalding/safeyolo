@@ -137,6 +137,9 @@ pub(crate) async fn read(
     };
     // Labels and exact publication metadata belong to the owning-host read.
     // Never join them to a different canonical Work version.
+    if value["current"]["title"].is_null() {
+        value["current"]["title"] = Value::Null;
+    }
     let metadata = open(root)
         .and_then(|mut conn| work::read(&mut conn, room, Actor::Operator, id).map_err(Into::into));
     match metadata {
