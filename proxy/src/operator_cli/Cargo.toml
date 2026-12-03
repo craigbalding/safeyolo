@@ -8,6 +8,7 @@ license-file = "../../../LICENSE"
 
 [dependencies]
 safeyolo-audit-log = { path = "../audit" }
+shlex = "2"
 time = { version = "0.3", features = ["formatting"] }
 libc = "0.2"
 zeroize = "1"
