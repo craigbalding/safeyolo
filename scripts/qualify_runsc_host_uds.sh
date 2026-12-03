@@ -79,7 +79,7 @@ for name, path in (("workspace", "/workspace/host.sock"), ("proxy", "/safeyolo/p
 print(json.dumps(results))
 PY
 
-python3 - "$work" <<'PY'
+python3 - "$work" "$script_dir/check_runsc_sentry.py" "$(file_sha256 "$runtime/gvisor-bin/gvisor_sentry")" <<'PY'
 import json
 import sys
 from pathlib import Path
@@ -93,6 +93,13 @@ for case in ("restricted", "unrestricted"):
                     "args": ["/usr/bin/python3", "/workspace/probe.py", case],
                     "env": ["PATH=/usr/bin:/bin"]},
         "root": {"path": "rootfs", "readonly": False},
+        "hooks": {"createRuntime": [{
+            "path": sys.executable,
+            "args": [sys.executable, sys.argv[2], sys.argv[3],
+                     str(work / f"reports/{case}-state.json"),
+                     str(work / f"reports/{case}-sentry-sha256.txt")],
+            "timeout": 10,
+        }]},
         "mounts": [{"destination": "/proc", "type": "proc", "source": "proc"},
                    *[read_only(path) for path in ("/usr", "/lib", "/lib64", "/bin", "/etc") if Path(path).exists()],
                    # The same options SafeYolo uses for the workspace and proxy binds.
@@ -106,23 +113,19 @@ for case in ("restricted", "unrestricted"):
 PY
 
 run_case() {
-  local case=$1 pid actual expected; shift
+  local case=$1 status=0; shift
   cp "$work/bundle/$case.json" "$work/bundle/config.json"
   local runsc=("${privileged[@]}" "$runtime/runsc" --root="$work/state" --platform=systrap --network=sandbox
     --ignore-cgroups=true --host-uds=open --sidecar-usage-policy=STRICT
     --sidecar-release-enforcement-policy=ALWAYS "$@")
   active="host-uds-$case"
-  "${runsc[@]}" create --bundle "$work/bundle" "$active" > "$work/reports/$case.json"
-  "${runsc[@]}" state "$active" > "$work/reports/$case-state.json"
-  pid=$(python3 -c 'import json,sys; print(int(json.load(open(sys.argv[1]))["pid"]))' "$work/reports/$case-state.json")
-  "${privileged[@]}" sha256sum "/proc/$pid/exe" > "$work/reports/$case-sentry-sha256.txt"
-  expected=$(file_sha256 "$runtime/gvisor-bin/gvisor_sentry")
-  read -r actual _ < "$work/reports/$case-sentry-sha256.txt"
-  [[ $actual == "$expected" ]] || { package_error 'running sentry differs from the selected bundle'; exit 1; }
-  "${runsc[@]}" start "$active"
-  "${runsc[@]}" wait "$active" > "$work/reports/$case-wait.json"
+  # Keep the sentry as runsc's child so even an immediate exit retains its status.
+  # The createRuntime hook checks its identity before the probe starts.
+  "${runsc[@]}" run --bundle "$work/bundle" "$active" > "$work/reports/$case.json" || status=$?
+  printf '{"exitStatus":%d}\n' "$status" > "$work/reports/$case-wait.json"
+  (( status == 0 )) || return "$status"
   python3 -c 'import json,sys; assert json.load(open(sys.argv[1]))["exitStatus"] == 0' "$work/reports/$case-wait.json"
-  "${runsc[@]}" delete "$active"
+  "${runsc[@]}" delete --force "$active"
   active=
   cat "$work/reports/$case.json"
 }

@@ -17,6 +17,7 @@ import ssl
 import stat
 import struct
 import subprocess
+import sys
 import tarfile
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -28,6 +29,30 @@ from scripts import build_host_packages as builder
 
 REPO = Path(__file__).resolve().parents[1]
 REVISION = "a" * 40
+
+
+@pytest.mark.parametrize("defect", [None, "hash", "pid"])
+def test_runsc_creation_hook_verifies_live_sentry_before_execution(tmp_path, defect):
+    if not Path("/proc/self/exe").exists():
+        pytest.skip("running sentry verification requires Linux procfs")
+    executable = Path(f"/proc/{os.getpid()}/exe")
+    expected = hashlib.sha256(executable.read_bytes()).hexdigest()
+    if defect == "hash":
+        expected = "0" * 64
+    state = {"id": "qualification", "pid": -1 if defect == "pid" else os.getpid()}
+    state_report, hash_report = tmp_path / "state.json", tmp_path / "sentry-sha256.txt"
+    result = run(
+        sys.executable, str(REPO / "scripts/check_runsc_sentry.py"), expected,
+        str(state_report), str(hash_report), input=json.dumps(state),
+    )
+    assert (result.returncode == 0) == (defect is None), result.stderr
+    assert json.loads(state_report.read_text()) == state
+    if defect == "pid":
+        assert not hash_report.exists()
+    else:
+        assert hash_report.read_text().split()[0] == hashlib.sha256(executable.read_bytes()).hexdigest()
+    if defect == "hash":
+        assert "running sentry differs from the selected bundle" in result.stderr
 
 
 @pytest.fixture
