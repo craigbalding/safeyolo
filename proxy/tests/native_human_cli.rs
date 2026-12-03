@@ -44,10 +44,22 @@ fn approved_help_sequences_are_exact_and_create_no_instance() {
     // excluding the separately labelled historical debug capture (block 8).
     // It is computed from the approved input, never from product output.
     let mut approved = ring::digest::Context::new(&ring::digest::SHA256);
-    for example in spec["examples"].as_array().unwrap() {
+    let examples = spec["examples"].as_array().unwrap();
+    assert_eq!(examples.len(), 103);
+    assert_eq!(
+        examples[100..]
+            .iter()
+            .map(|example| example["id"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        [
+            "timeline-fixed-clock",
+            "factory-report-snapshot",
+            "timeline-event-identity"
+        ]
+    );
+    for example in &examples[..100] {
         approved.update(example["transcript"].as_str().unwrap().as_bytes());
     }
-    assert_eq!(spec["examples"].as_array().unwrap().len(), 100);
     assert_eq!(
         approved
             .finish()

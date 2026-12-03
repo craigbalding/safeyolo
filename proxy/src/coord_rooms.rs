@@ -2,6 +2,7 @@
 //! Agents reach only the Agent API. These mutations have no remote route.
 
 use crate::{Error, coord_supervisor::atomic_write};
+pub(crate) mod timeline_cli;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
 use std::{
@@ -1076,6 +1077,19 @@ pub async fn run(config: &Path, arguments: &[String]) -> Result<(), Error> {
             print!("{}", crate::coord_operator::signals::json_text(&state)?);
         } else if kind == "status" {
             print!("{}", room_status::summary(&state));
+            let command = format!(
+                "safeyolo --instance-dir {} coord work timeline {}",
+                shlex::try_quote(&root.display().to_string())?,
+                shlex::try_quote(room)?
+            );
+            println!(
+                "{}",
+                crate::cli_spec::template(
+                    "timeline_journey",
+                    "discover",
+                    &[("timeline_command", &command)]
+                )
+            );
         } else {
             print!("{}", room_status::render(&state));
         }
@@ -1086,6 +1100,9 @@ pub async fn run(config: &Path, arguments: &[String]) -> Result<(), Error> {
         [kind, options @ ..] if kind == "work" && (options.is_empty() || options == ["--help"]) => {
             println!("{}", work_cli::HELP);
             return Ok(());
+        }
+        [kind, command, arguments @ ..] if kind == "work" && command == "timeline" => {
+            return timeline_cli::run(root, arguments).await;
         }
         [kind, arguments @ ..] if kind == "work" => work_cli::run(root, arguments).await?,
         [kind, options @ ..]
