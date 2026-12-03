@@ -790,7 +790,7 @@ nodes:
         - path: proxy/src/coord_supervisor/guest.rs
           sha256: dddfc7996a1151bd374f68e62c45a25d552776cf5ee366fcfb8d4c33e4deb794
         - path: proxy/src/coord_supervisor/host.rs
-          sha256: 8efecb43e5603881f63de2512017a8e771a6e2e0d9993c40d1a4125adf8fe268
+          sha256: fe033a3d43f161cc659e194fd81d263cb0db657377cc5d39dd70d894b6782336
         - path: proxy/src/coord_supervisor/native.rs
           sha256: bdd8b61df1d75ef6b5723de702cb2480d7d924d2178f899a93a86216b2180f46
         - path: proxy/src/coord_rooms/work/action_tests.rs

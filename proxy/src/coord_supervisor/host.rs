@@ -274,28 +274,32 @@ impl Host {
     }
 }
 
+fn signal_host_process(owned: &Owned, number: i32) -> Result<(), Error> {
+    #[cfg(target_os = "linux")]
+    {
+        process::terminate(owned, number)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        // Same birth-identity check as the existing macOS launch owner.
+        if crate::host_lifecycle::process_token(i64::from(owned.pid)).as_deref()
+            == Some(&owned.token)
+            && unsafe { libc::kill(owned.pid, number) } != 0
+        {
+            return Err(std::io::Error::last_os_error().into());
+        }
+        Ok(())
+    }
+}
+
 /// A transport identity is host-observed. Guest descendants are separately
 /// owned by the guest relay; killing SSH/runsc alone never proves their exit.
 async fn stop_transport(owned: &Owned) -> Result<(), Error> {
     let matches = || {
         crate::host_lifecycle::process_token(i64::from(owned.pid)).as_deref() == Some(&owned.token)
     };
-    let signal = |number| -> Result<(), Error> {
-        #[cfg(target_os = "linux")]
-        {
-            process::terminate(owned, number)
-        }
-        #[cfg(not(target_os = "linux"))]
-        {
-            // Same birth-identity check as the existing macOS launch owner.
-            if matches() && unsafe { libc::kill(owned.pid, number) } != 0 {
-                return Err(std::io::Error::last_os_error().into());
-            }
-            Ok(())
-        }
-    };
     if matches() {
-        signal(libc::SIGTERM)?;
+        signal_host_process(owned, libc::SIGTERM)?;
     }
     let mut deadline = tokio::time::Instant::now() + Duration::from_secs(2);
     let mut killed = false;
@@ -306,7 +310,7 @@ async fn stop_transport(owned: &Owned) -> Result<(), Error> {
                     "guest transport did not stop; its host checkpoint was retained".into(),
                 );
             }
-            signal(libc::SIGKILL)?;
+            signal_host_process(owned, libc::SIGKILL)?;
             killed = true;
             deadline = tokio::time::Instant::now() + Duration::from_secs(1);
         }
@@ -423,6 +427,12 @@ pub(crate) async fn guard(root: &Path, name: &str, record: &Value) -> Result<i32
         let started = tokio::time::Instant::now();
         let mut child = command.spawn()?;
         let pid = i64::from(child.id().ok_or("dispatcher has no PID")?);
+        let dispatcher = Owned {
+            pid: i32::try_from(pid)?,
+            token: crate::host_lifecycle::process_token(pid)
+                .ok_or("dispatcher identity unavailable")?,
+            descendants: BTreeMap::new(),
+        };
         crate::host_lifecycle::update_launch(
             name,
             launch,
@@ -462,11 +472,7 @@ pub(crate) async fn guard(root: &Path, name: &str, record: &Value) -> Result<i32
                 launch,
                 &serde_json::Map::from_iter([("state".into(), json!("stopping"))]),
             )?;
-            if crate::host_lifecycle::process_token(pid).is_some() {
-                unsafe {
-                    libc::kill(pid as i32, libc::SIGTERM);
-                }
-            }
+            signal_host_process(&dispatcher, libc::SIGTERM)?;
             tokio::time::timeout(Duration::from_secs(30), child.wait()).await??;
         }
         let current = crate::guest_commands::read_state(
@@ -546,9 +552,14 @@ pub(crate) async fn stop(name: &str, record: &Value) -> Result<(), Error> {
             && let Some(pid) = record[pid].as_i64()
             && pid != i64::from(std::process::id())
         {
-            unsafe {
-                libc::kill(pid as i32, libc::SIGTERM);
-            }
+            signal_host_process(
+                &Owned {
+                    pid: i32::try_from(pid)?,
+                    token: text(record, token)?.into(),
+                    descendants: BTreeMap::new(),
+                },
+                libc::SIGTERM,
+            )?;
         }
     }
     let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
