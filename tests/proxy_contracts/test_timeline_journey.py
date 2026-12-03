@@ -78,7 +78,7 @@ def frozen(tmp_path):
     approved = selected.cli('factory', 'approve', str(REPO / 'docs/factories/backlog-native/backlog.toml'), '--yes')
     assert approved.returncode == 0, approved.stderr
     snapshot = json.loads(approved.stdout)['snapshot_id']
-    state = {'arrivals': False, 'status': 200, 'requests': [], 'empty': False, 'many': False, 'labels': True, 'broken_work': None, 'access_delay': None}
+    state = {'arrivals': False, 'status': 200, 'requests': [], 'empty': False, 'many': False, 'labels': True, 'broken_work': None, 'access_delay': None, 'new_attempt': False}
 
     class Reply(BaseHTTPRequestHandler):
         def log_message(self, *_):
@@ -102,6 +102,11 @@ def frozen(tmp_path):
                 reply['events'][0]['private_body'] = PRIVATE
                 if query['work_id'][0] != ROOT:
                     reply['pending'] = []
+                elif state['new_attempt']:
+                    reply['current']['claim_generation'] = 2
+                    reply['pending'][0]['action']['claim_generation'] = 2
+                    reply['events'].append(dict(reply['events'][0], claim_generation=2,
+                                                event_id=f'revision:{ROOT}:00000000000000000002'))
                 if reply['pending'] and state['access_delay'] is not None:
                     reply['pending'][0]['ready_to_access_ms'] = state['access_delay']
                     reply['pending'][0]['first_participant_access'] = {'at': CUTOFF - 1380000 + state['access_delay'],
@@ -361,6 +366,7 @@ independent = true
     assert machine.returncode == 0, machine.stderr
     report = json.loads(machine.stdout)
     assert report['factory'] == {'name': 'journey', 'snapshot_id': snapshot}
+    assert report['page']['source']['freshness'] == 'current'
     assert [page['work_id'] for page in report['timelines']] == [identifier]
     assert report['timelines'][0]['current']['title'] == 'Live factory report fixture'
     assert report['timelines'][0]['source']['freshness'] == 'current'
@@ -406,3 +412,24 @@ def test_partial_row_refresh_keeps_the_last_successful_wait(frozen):
     assert value['status'] == 'partial'
     row = next(item for item in value['items'] if item['work_id'] == ROOT)
     assert row['status'] == 'failed' and row['error']['retry']
+
+
+def test_blocker_navigation_stays_with_the_selected_attempt(frozen):
+    selected, state, _ = frozen
+    state['new_attempt'] = True
+    with terminal(selected, arguments=['coord', 'work', 'timeline', 'backlog']) as (process, master, until):
+        until(b'Select a row,')
+        os.write(master, b'1\n')
+        until(b'a GENERATION attempt')
+        os.write(master, b'a 1\n')
+        until(b'a GENERATION attempt')
+        os.write(master, b'b\n')
+        older = until(b'a GENERATION attempt')
+        assert b'no permitted observed blocker' in older
+        assert b'Optional share diagnostic' not in older
+        os.write(master, b'a 2\n')
+        until(b'a GENERATION attempt')
+        os.write(master, b'b\n')
+        assert b'Optional share diagnostic' in until(b'a GENERATION attempt')
+        os.write(master, b'q\n')
+        assert process.wait(timeout=5) == 0

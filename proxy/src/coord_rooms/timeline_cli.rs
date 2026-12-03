@@ -444,7 +444,10 @@ async fn detail(root: &Path, room: &str, id: &str, limit: usize) -> Result<bool,
                     .into_iter()
                     .flatten()
                     .filter(|w| {
-                        w["cause"]["status"] == "observed" && !w["cause"]["source"].is_null()
+                        attempt.is_none_or(|generation| {
+                            w["action"]["claim_generation"].as_i64() == Some(generation)
+                        }) && w["cause"]["status"] == "observed"
+                            && !w["cause"]["source"].is_null()
                     })
                     .find_map(|w| {
                         let b = &w["cause"]["blocking_work"];
