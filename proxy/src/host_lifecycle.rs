@@ -373,7 +373,7 @@ fn write_json(path: &std::path::Path, value: &Value) -> Result<(), Error> {
     Ok(())
 }
 
-fn update_launch(
+pub(super) fn update_launch(
     name: &str,
     launch_id: &str,
     changes: &serde_json::Map<String, Value>,
@@ -503,6 +503,16 @@ async fn run_entrypoint_inner(name: &str, launch_id: &str) -> Result<i32, Error>
     if !run_hook(name, &record, "pre_launch").await {
         return Err("pre-launch hook failed; the coding-agent command was not started".into());
     }
+    if record["supervisor_origin"] == "host" {
+        let result = crate::coord_supervisor::host::guard(
+            &crate::host_platform::config_dir(),
+            name,
+            &record,
+        )
+        .await;
+        run_hook(name, &record, "on_exit").await;
+        return result;
+    }
     let mut interrupt = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
     let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     let mut hangup = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup())?;
@@ -566,7 +576,7 @@ async fn run_entrypoint_inner(name: &str, launch_id: &str) -> Result<i32, Error>
     Ok(code)
 }
 
-async fn run_hook(name: &str, record: &Value, action: &str) -> bool {
+pub(super) async fn run_hook(name: &str, record: &Value, action: &str) -> bool {
     let Some(script) = record.pointer("/launcher/script").and_then(Value::as_str) else {
         return true;
     };
@@ -1207,7 +1217,7 @@ pub fn process_token(pid: i64) -> Option<String> {
     crate::host_platform::macos_process_token(pid)
 }
 
-fn process_matches(record: &Value, pid_key: &str, token_key: &str) -> bool {
+pub(super) fn process_matches(record: &Value, pid_key: &str, token_key: &str) -> bool {
     let Some(pid) = record.get(pid_key).and_then(Value::as_i64) else {
         return false;
     };
@@ -1455,12 +1465,16 @@ pub(crate) async fn runtime(agent: &Agent) -> Result<Value, Error> {
             .and_then(Value::as_str)
             .unwrap_or("unknown");
         if !ready {
-            if matches!(recorded, "launching" | "running" | "stopping" | "finishing")
-                && process_matches(record, "runner_pid", "runner_token")
+            if matches!(
+                recorded,
+                "launching" | "running" | "restarting" | "stopping" | "finishing"
+            ) && process_matches(record, "runner_pid", "runner_token")
             {
                 state = "finishing".to_owned();
             }
-        } else if launcher.get("kind").and_then(Value::as_str) == Some("supervisor") {
+        } else if launcher.get("kind").and_then(Value::as_str) == Some("supervisor")
+            && record["supervisor_origin"] != "host"
+        {
             if recorded == "starting" {
                 state = "starting".to_owned();
             } else {
@@ -1483,14 +1497,20 @@ pub(crate) async fn runtime(agent: &Agent) -> Result<Value, Error> {
             }
         } else {
             state = recorded.to_owned();
-            if matches!(recorded, "launching" | "running" | "stopping" | "finishing")
-                && record.get("runner_pid").is_some()
+            if matches!(
+                recorded,
+                "launching" | "running" | "restarting" | "stopping" | "finishing"
+            ) && record.get("runner_pid").is_some()
                 && !process_matches(record, "runner_pid", "runner_token")
             {
                 state = "exited".to_owned();
                 if error.is_null() {
                     error = "Launch process exited without recording its result".into();
                 }
+            } else if record["supervisor_origin"] == "host"
+                && matches!(recorded, "running" | "restarting")
+            {
+                state = recorded.to_owned();
             } else if recorded == "running"
                 || (recorded == "launching" && record.get("pid").is_some())
             {
@@ -1829,13 +1849,22 @@ pub(super) async fn start_inner(
     let timestamp =
         time::OffsetDateTime::now_utc().format(&time::format_description::well_known::Rfc3339)?;
     let session = tmux_session()?;
-    let record = json!({
+    let host_config = if !debug_command && agent.launcher.as_deref() == Some("supervisor") {
+        crate::factory::host_supervisor_config(&crate::host_platform::config_dir(), &agent.name)?
+    } else { None };
+    let mut record = json!({
         "name":agent.name,"agent_id":agent.id,"launch_id":launch_id,
         "launcher":launcher,"workspace":workspace,"mode":if foreground {"foreground"} else {"background"},
         "command":command,"state":"starting","tmux_session":session,
         "started_at":timestamp,"requester_pid":std::process::id(),
         "requester_token":process_token(std::process::id() as i64)
     });
+    if let Some(config) = host_config {
+        record["supervisor_origin"] = json!("host");
+        record["coord_supervisor_config"] = serde_json::to_value(config)?;
+        record["harness_args"] = json!(agent.user_default_args.iter().filter(|a| a.as_str() != "--confirm-fresh-identity").collect::<Vec<_>>());
+        record["confirm_fresh_identity"] = json!(agent.user_default_args.iter().any(|a| a == "--confirm-fresh-identity"));
+    }
     {
         let _launch_lock = LaunchLock::acquire(&agent.name)?;
         check()?;
@@ -2429,6 +2458,53 @@ async fn invoke_launcher(agent: &Agent, record: &Value) -> Result<(), Error> {
         .ok_or("launch ID is missing")?;
     match kind {
         "supervisor" => {
+            if record["supervisor_origin"] == "host" {
+                validate_host_script(
+                    &crate::host_platform::config_dir()
+                        .join("bin/safeyolo")
+                        .canonicalize()?,
+                )?;
+                validate_host_path(&agent_dir(&agent.name).canonicalize()?)?;
+                let log_path = agent_dir(&agent.name).join("coord-supervisor.log");
+                let log = OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .mode(0o600)
+                    .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+                    .open(log_path)?;
+                if !log.metadata()?.is_file() {
+                    return Err("host supervisor log must be a regular file".into());
+                }
+                let mut command = tokio::process::Command::new(
+                    crate::host_platform::config_dir().join("bin/safeyolo"),
+                );
+                command
+                    .arg("--instance-dir")
+                    .arg(crate::host_platform::config_dir())
+                    .args(["agent", "entrypoint", &agent.name, launch_id])
+                    .stdin(std::process::Stdio::null())
+                    .stdout(log.try_clone()?)
+                    .stderr(log);
+                unsafe {
+                    command.pre_exec(|| {
+                        if libc::setsid() < 0 {
+                            return Err(std::io::Error::last_os_error());
+                        }
+                        Ok(())
+                    });
+                }
+                let child = command.spawn()?;
+                let pid = i64::from(child.id().ok_or("host supervisor has no PID")?);
+                update_launch(
+                    &agent.name,
+                    launch_id,
+                    &serde_json::Map::from_iter([
+                        ("guardian_pid".into(), pid.into()),
+                        ("guardian_token".into(), process_token(pid).into()),
+                    ]),
+                )?;
+                return Ok(());
+            }
             let directory = agent_dir(&agent.name);
             let share = directory.join("config-share");
             let context =
@@ -2464,6 +2540,11 @@ pub(crate) fn validate_host_script(path: &std::path::Path) -> Result<(), Error> 
     if !path.is_file() || path.metadata()?.permissions().mode() & 0o111 == 0 {
         return Err("Host launcher is missing or not executable".into());
     }
+    validate_host_path(path)
+}
+
+/// Apply the existing writable-mount boundary to protected host state too.
+pub(crate) fn validate_host_path(path: &std::path::Path) -> Result<(), Error> {
     for agent in crate::host_agents::list()? {
         let directory = agent_dir(&agent.name);
         let mut writable = vec![
@@ -2516,7 +2597,7 @@ pub(crate) fn validate_host_script(path: &std::path::Path) -> Result<(), Error> 
         for root in writable {
             match root.canonicalize() {
                 Ok(root) if path.starts_with(&root) => {
-                    return Err("Host launcher is inside an agent-writable mount".into());
+                    return Err("Protected host path is inside an agent-writable mount".into());
                 }
                 Ok(_) => {}
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -3064,6 +3145,11 @@ async fn retirement_failure(mut result: Value, agent: &Agent, stage: &str, error
 }
 
 async fn stop_supervisor(name: &str) -> Result<(), Error> {
+    if let Some(record) = read_json(&launch_path(name))?
+        && record["supervisor_origin"] == "host"
+    {
+        return crate::coord_supervisor::host::stop(name, &record).await;
+    }
     let marker = agent_dir(name).join("config-share/command-supervisor-enabled");
     match std::fs::remove_file(marker) {
         Ok(()) => {}

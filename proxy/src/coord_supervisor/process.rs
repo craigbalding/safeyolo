@@ -34,15 +34,9 @@ pub(super) fn lock(path: &Path) -> Result<fs::File, Error> {
     Ok(file)
 }
 
-#[cfg(target_os = "linux")]
-fn token(pid: i32) -> Option<String> {
+pub(super) fn token(pid: i32) -> Option<String> {
     crate::host_lifecycle::process_token(i64::from(pid))
 }
-#[cfg(not(target_os = "linux"))]
-fn token(_pid: i32) -> Option<String> {
-    None
-}
-
 #[cfg(target_os = "linux")]
 fn pid_handle(pid: i32, expected: &str) -> Option<OwnedFd> {
     if pid <= 0 || token(pid).as_deref() != Some(expected) {
@@ -126,7 +120,7 @@ fn snapshot(leader: i32, include_group: bool) -> Result<BTreeMap<i32, String>, E
     Ok(found)
 }
 
-fn capture_descendants(owned: &mut Owned) -> Result<(), Error> {
+pub(super) fn capture_descendants(owned: &mut Owned) -> Result<(), Error> {
     // Only live birth identities need cleanup. Retaining every completed tool
     // child makes a serial invocation exceed the concurrent ownership bound.
     let mut living = BTreeMap::new();
@@ -169,7 +163,7 @@ fn alive(pid: i32, expected: &str) -> Result<bool, Error> {
     }
 }
 
-async fn cleanup(owned: &mut Owned, grace: u64) -> Result<(), Error> {
+pub(super) async fn cleanup(owned: &mut Owned, grace: u64) -> Result<(), Error> {
     capture_descendants(owned)?;
     if alive(owned.pid, &owned.token)? && pid_handle(owned.pid, &owned.token).is_none() {
         return Err("cannot open the owned invocation PID handle; checkpoint retained".into());
@@ -236,7 +230,7 @@ async fn cleanup(owned: &mut Owned, grace: u64) -> Result<(), Error> {
 }
 
 #[cfg(target_os = "linux")]
-fn require_pid_handles() -> Result<(), Error> {
+pub(super) fn require_pid_handles() -> Result<(), Error> {
     let pid = std::process::id() as i32;
     let expected = token(pid).ok_or("supervisor cannot identify itself")?;
     if pid_handle(pid, &expected).is_none() {
@@ -248,7 +242,7 @@ fn require_pid_handles() -> Result<(), Error> {
     Ok(())
 }
 #[cfg(not(target_os = "linux"))]
-fn require_pid_handles() -> Result<(), Error> {
+pub(super) fn require_pid_handles() -> Result<(), Error> {
     Err("model-turn supervision runs inside a Linux guest, including guests on VZ".into())
 }
 
@@ -273,7 +267,20 @@ pub(super) async fn recover(state: &mut State, path: &Path, grace: u64) -> Resul
         }
         state.save(path)?;
     }
+    if let Some(i) = &mut state.invocation
+        && i.observation.finished_at.is_none()
+    {
+        // This is the recovery/cleanup observation. The actual prior exit time
+        // and a spawn lost before the owned-process save remain unknown.
+        i.observation.finished_at = Some(observed_at());
+        i.observation.finish = Some("interrupted".into());
+        state.save(path)?;
+    }
     Ok(())
+}
+
+fn observed_at() -> i64 {
+    (time::OffsetDateTime::now_utc().unix_timestamp_nanos() / 1_000_000) as i64
 }
 
 #[derive(Default)]
@@ -586,9 +593,41 @@ async fn publish_telemetry(client: &Client, room: &str, body: String) {
 // a full buffer drops new telemetry without delaying canonical event handling.
 #[derive(Default)]
 struct Telemetry {
-    pending: Option<tokio::sync::mpsc::Sender<String>>,
+    pending: Option<tokio::sync::mpsc::Sender<Publication>>,
     sender: tokio::task::JoinSet<()>,
     dropped: u64,
+}
+
+enum Publication {
+    Session {
+        room: String,
+        body: String,
+    },
+    Observation {
+        room: String,
+        report: Report,
+        blocker: Option<BlockingInvocation>,
+    },
+}
+
+async fn publish_observation(client: &Client, room: &str, report: &Report) {
+    let body = json!({"action":"observe_supervisor","observation":report});
+    if let Err(error) = client
+        .request(
+            hyper::Method::POST,
+            &format!(
+                "/api/coord/rooms/{}/work",
+                crate::coord_tools::segment(room)
+            ),
+            body,
+            Duration::from_secs(5),
+        )
+        .await
+    {
+        eprintln!(
+            "Coord Work observation unavailable: {error}; execution continues with partial coverage"
+        );
+    }
 }
 
 impl Drop for Telemetry {
@@ -605,14 +644,29 @@ impl Drop for Telemetry {
 impl Telemetry {
     fn start(supervisor: &Supervisor) -> Self {
         let mut telemetry = Self::default();
-        if let Some(room) = &supervisor.config.agent_room {
-            let room = room.clone();
+        if supervisor.config.agent_room.is_some() || supervisor.config.native_work {
             let client = supervisor.client.clone();
-            let (pending, mut receiver) = tokio::sync::mpsc::channel::<String>(64);
+            let host = supervisor.host.clone();
+            let (pending, mut receiver) = tokio::sync::mpsc::channel::<Publication>(64);
             telemetry.pending = Some(pending);
             telemetry.sender.spawn(async move {
-                while let Some(body) = receiver.recv().await {
-                    publish_telemetry(&client, &room, body).await;
+                while let Some(publication) = receiver.recv().await {
+                    match publication {
+                        Publication::Session { room, body } => {
+                            publish_telemetry(&client, &room, body).await
+                        }
+                        Publication::Observation {
+                            room,
+                            report,
+                            blocker,
+                        } => {
+                            if let Some(host) = &host {
+                                host.record(room, report, blocker).await;
+                            } else {
+                                publish_observation(&client, &room, &report).await;
+                            }
+                        }
+                    }
                 }
             });
         }
@@ -621,13 +675,58 @@ impl Telemetry {
 
     fn push(&mut self, supervisor: &Supervisor, event: &Value) {
         if let Some(pending) = &self.pending
+            && let Some(room) = &supervisor.config.agent_room
             && pending
-                .try_send(telemetry_body(&supervisor.config.harness, event))
+                .try_send(Publication::Session {
+                    room: room.clone(),
+                    body: telemetry_body(&supervisor.config.harness, event),
+                })
                 .is_err()
         {
             self.dropped = self.dropped.saturating_add(1);
             if self.dropped == 1 {
                 eprintln!("Coord telemetry buffer full or sender unavailable; new events omitted");
+            }
+        }
+    }
+
+    fn observations(&mut self, supervisor: &Supervisor) {
+        let Some(pending) = &self.pending else {
+            return;
+        };
+        let mut reports = Vec::new();
+        if let Some(i) = &supervisor.state.invocation {
+            let mut rooms = BTreeMap::<String, Vec<Value>>::new();
+            for delivery in &i.actions {
+                rooms
+                    .entry(delivery.room_name.clone())
+                    .or_default()
+                    .push(json!(delivery.action));
+            }
+            for (room, actions) in rooms {
+                reports.push(Publication::Observation {
+                    room,
+                    blocker: None,
+                    report: Report::Invocation {
+                        invocation: i.observation.clone(),
+                        actions,
+                    },
+                });
+            }
+        }
+        if let Some(c) = &supervisor.state.capacity_observation {
+            reports.push(Publication::Observation {
+                room: c.room_name.clone(),
+                blocker: c.blocker.clone(),
+                report: c.report.clone(),
+            });
+        }
+        for report in reports {
+            if pending.try_send(report).is_err() {
+                self.dropped = self.dropped.saturating_add(1);
+                eprintln!(
+                    "Coord Work observation buffer full; checkpoint retained for bounded replay"
+                );
             }
         }
     }
@@ -653,6 +752,12 @@ impl Telemetry {
             );
         }
     }
+}
+
+pub(super) async fn replay_observations(supervisor: &Supervisor) {
+    let mut telemetry = Telemetry::start(supervisor);
+    telemetry.observations(supervisor);
+    telemetry.finish().await;
 }
 
 pub(super) async fn notice(supervisor: &Supervisor, event: &str, detail: &str) {
@@ -694,72 +799,68 @@ fn arguments(supervisor: &Supervisor) -> Vec<OsString> {
     args
 }
 
+async fn harness_command(
+    config: &Config,
+    args: &[OsString],
+    thread: &mut Option<String>,
+    resuming: bool,
+) -> Result<tokio::process::Command, Error> {
+    let program = std::env::var_os(match config.harness.as_str() {
+        "pi" => "SAFEYOLO_PI_BIN",
+        "claude" => "SAFEYOLO_CLAUDE_BIN",
+        _ => "SAFEYOLO_CODEX_BIN",
+    })
+    .unwrap_or_else(|| config.harness.clone().into());
+    let mut command = tokio::process::Command::new(program);
+    if config.harness == "codex" {
+        command.args(crate::coding_client::codex_api_key_arguments(args)?);
+    }
+    if config.harness == "claude" {
+        preflight::claude_arguments(args)?;
+        // Select the session before dispatch so even an interrupted first turn
+        // has a known native recovery operand.
+        let id = thread.get_or_insert_with(|| uuid::Uuid::new_v4().to_string());
+        command
+            .args(args)
+            .args(["--print", "--output-format", "stream-json", "--verbose"])
+            .arg(if resuming { "--resume" } else { "--session-id" })
+            .arg(id);
+    } else if config.harness == "pi" {
+        command.args(["--mode", "json", "--print"]);
+        if let Some(id) = &*thread {
+            command.args(["--session", id]);
+        }
+        command.args(args);
+    } else {
+        command.args(args).arg("exec");
+        if let Some(id) = &*thread {
+            command.args(["resume", "--json", "--skip-git-repo-check", id, "-"]);
+        } else {
+            command
+                .args(["--json", "--cd"])
+                .arg(&config.workspace)
+                .args(["--skip-git-repo-check", "-"]);
+        }
+    }
+    command.current_dir(&config.workspace);
+    if config.harness != "pi" {
+        crate::coding_client::authenticate(command.as_std_mut(), &config.harness).await?;
+    }
+    Ok(command)
+}
+
 pub(super) async fn invoke(
     supervisor: &mut Supervisor,
     rooms: &BTreeMap<String, String>,
 ) -> Result<bool, Error> {
     let pi = supervisor.config.harness == "pi";
     let claude = supervisor.config.harness == "claude";
-    let program = std::env::var_os(match supervisor.config.harness.as_str() {
-        "pi" => "SAFEYOLO_PI_BIN",
-        "claude" => "SAFEYOLO_CLAUDE_BIN",
-        _ => "SAFEYOLO_CODEX_BIN",
-    })
-    .unwrap_or_else(|| supervisor.config.harness.clone().into());
     let resuming = supervisor.state.thread_id.is_some();
     let recovering_uncertainty = supervisor.state.phase == "uncertain";
-    let mut command = tokio::process::Command::new(program);
+    if claude && supervisor.state.thread_id.is_none() {
+        supervisor.state.thread_id = Some(uuid::Uuid::new_v4().to_string());
+    }
     let args = arguments(supervisor);
-    if supervisor.config.harness == "codex" {
-        command.args(crate::coding_client::codex_api_key_arguments(&args)?);
-    }
-    if claude {
-        preflight::claude_arguments(&args)?;
-        // Select the session before dispatch so even an interrupted first turn
-        // has a known native recovery operand.
-        let id = supervisor
-            .state
-            .thread_id
-            .get_or_insert_with(|| uuid::Uuid::new_v4().to_string());
-        command
-            .args(&args)
-            .args(["--print", "--output-format", "stream-json", "--verbose"])
-            .arg(if resuming { "--resume" } else { "--session-id" })
-            .arg(id);
-    } else if pi {
-        command.args(["--mode", "json", "--print"]);
-        if let Some(id) = &supervisor.state.thread_id {
-            command.args(["--session", id]);
-        }
-        command.args(&args);
-    } else {
-        command.args(&args).arg("exec");
-        if let Some(id) = &supervisor.state.thread_id {
-            command.args(["resume", "--json", "--skip-git-repo-check", id, "-"]);
-        } else {
-            command
-                .args(["--json", "--cd"])
-                .arg(&supervisor.config.workspace)
-                .args(["--skip-git-repo-check", "-"]);
-        }
-    }
-    command
-        .current_dir(&supervisor.config.workspace)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    if !pi {
-        crate::coding_client::authenticate(command.as_std_mut(), &supervisor.config.harness)
-            .await?;
-    }
-    unsafe {
-        command.pre_exec(|| {
-            if libc::setsid() < 0 {
-                return Err(std::io::Error::last_os_error());
-            }
-            Ok(())
-        });
-    }
     let prompt = supervisor.prompt(rooms)?;
     let invoked: BTreeSet<_> = supervisor
         .state
@@ -781,10 +882,63 @@ pub(super) async fn invoke(
                 .map(|d| d.action.key.clone()),
         )
         .collect();
+    let mut telemetry = Telemetry::start(supervisor);
+    // Replay the prior checkpoint through the same bounded optional sender,
+    // without waiting for telemetry before the next dispatch.
+    telemetry.observations(supervisor);
     let began = tokio::time::Instant::now();
     let mut deadline = began + Duration::from_secs(supervisor.config.startup_timeout_seconds);
     let hard = deadline + Duration::from_secs(supervisor.config.work_timeout_seconds);
-    let mut child = command.spawn()?;
+    // Retain identity and exact batch before spawn. A crash before the next
+    // checkpoint cannot prove whether spawn occurred; recovery exposes the gap.
+    supervisor.state.invocation = Some(InvocationCheckpoint {
+        host_generation: supervisor.host.as_ref().map(|h| h.generation().to_owned()),
+        guest_prepared: false,
+        observation: Invocation {
+            id: format!("invocation-{}", uuid::Uuid::new_v4().simple()),
+            harness: supervisor.config.harness.clone(),
+            prepared_at: observed_at(),
+            spawned_at: None,
+            startup_at: None,
+            finished_at: None,
+            finish: None,
+            exit_code: None,
+            exit_signal: None,
+        },
+        actions: supervisor.state.native_in_flight.clone(),
+    });
+    supervisor.state.save(&supervisor.state_path)?;
+    let mut child = if let Some(host) = &supervisor.host {
+        host.spawn(
+            &mut supervisor.state,
+            &supervisor.state_path,
+            &args,
+            resuming,
+        )
+        .await?
+    } else {
+        let mut command = harness_command(
+            &supervisor.config,
+            &args,
+            &mut supervisor.state.thread_id,
+            resuming,
+        )
+        .await?;
+        command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        unsafe {
+            command.pre_exec(|| {
+                if libc::setsid() < 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+        command.spawn()?
+    };
+    let spawned_at = observed_at();
     let pid = child.id().ok_or("harness has no PID")? as i32;
     let Some(expected) = token(pid) else {
         child.kill().await?;
@@ -795,11 +949,18 @@ pub(super) async fn invoke(
         token: expected.clone(),
         descendants: BTreeMap::new(),
     });
+    supervisor
+        .state
+        .invocation
+        .as_mut()
+        .unwrap()
+        .observation
+        .spawned_at = Some(spawned_at);
     if let Err(error) = supervisor.state.save(&supervisor.state_path) {
         child.kill().await?;
         return Err(error);
     }
-    let mut telemetry = Telemetry::start(supervisor);
+    telemetry.observations(supervisor);
     telemetry.push(
         supervisor,
         &json!({"type":"safeyolo.supervisor", "event":"start", "detail":"bounded harness invocation started; canonical work checkpointed"}),
@@ -818,7 +979,7 @@ pub(super) async fn invoke(
                 _=tokio::time::sleep_until(deadline)=>{events.failed=true;break;}
                 _=tick.tick()=>{
                     let owned=supervisor.state.owned_process.as_mut().ok_or("lost invocation identity")?;
-                    capture_descendants(owned)?;
+                    if let Some(host)=&supervisor.host { host.verify()?; } else { capture_descendants(owned)?; }
                     supervisor.state.save(&supervisor.state_path)?;
                 }
                 count=stdout.read_until(b'\n',&mut line),if out_open=>{
@@ -827,6 +988,11 @@ pub(super) async fn invoke(
                     match serde_json::from_slice::<Value>(&line) {
                         Ok(event)=>{
                             events.consume(supervisor,&event,&invoked)?;
+                            if events.started && supervisor.state.invocation.as_ref().unwrap().observation.startup_at.is_none() {
+                                supervisor.state.invocation.as_mut().unwrap().observation.startup_at=Some(observed_at());
+                                supervisor.state.save(&supervisor.state_path)?;
+                                telemetry.observations(supervisor);
+                            }
                             if !pi||!matches!(event["type"].as_str(),Some("message_update"|"message_start")){telemetry.push(supervisor,&event);}
                         }
                         Err(_)=>{events.failed=true;eprintln!("harness emitted malformed JSON");}
@@ -849,14 +1015,39 @@ pub(super) async fn invoke(
         .owned_process
         .clone()
         .ok_or("lost owned process checkpoint")?;
-    capture_descendants(&mut owned)?;
+    if supervisor.host.is_none() {
+        capture_descendants(&mut owned)?;
+    }
     supervisor.state.owned_process = Some(owned.clone());
     supervisor.state.save(&supervisor.state_path)?;
-    let cleanup_result = cleanup(&mut owned, supervisor.config.terminate_grace_seconds).await;
+    let exited_before_cleanup = child.try_wait()?.is_some();
+    if let Some(host) = &supervisor.host {
+        host.stop_invocation(&supervisor.state).await?;
+    }
+    let cleanup_result = if supervisor.host.is_some() {
+        Ok(())
+    } else {
+        cleanup(&mut owned, supervisor.config.terminate_grace_seconds).await
+    };
     supervisor.state.owned_process = Some(owned);
     supervisor.state.save(&supervisor.state_path)?;
     cleanup_result?;
-    let exit_success = child.wait().await?.success();
+    let exit_status = child.wait().await?;
+    let exit_success = exit_status.success();
+    let observation = &mut supervisor.state.invocation.as_mut().unwrap().observation;
+    observation.finished_at = Some(observed_at());
+    observation.finish = Some(
+        if exited_before_cleanup {
+            "exit"
+        } else {
+            "interrupted"
+        }
+        .into(),
+    );
+    observation.exit_code = exit_status.code();
+    observation.exit_signal = std::os::unix::process::ExitStatusExt::signal(&exit_status);
+    supervisor.state.save(&supervisor.state_path)?;
+    telemetry.observations(supervisor);
     telemetry.push(
         supervisor,
         &json!({"type":"safeyolo.supervisor", "event":"exit", "detail":"owned harness invocation stopped and cleanup verified"}),
@@ -945,6 +1136,73 @@ pub(super) async fn invoke(
     };
     supervisor.state.save(&supervisor.state_path)?;
     Ok(success)
+}
+
+/// Guest half of a host-owned invocation. This process owns no scheduling state.
+pub async fn harness_exec(args: Vec<OsString>) -> Result<i32, Error> {
+    let home = PathBuf::from(std::env::var_os("HOME").ok_or("HOME is missing")?);
+    let config = Config::load(&home.join(".safeyolo/coord-supervisor.json"))?;
+    let mut thread = std::env::var("SAFEYOLO_HOST_THREAD")
+        .ok()
+        .filter(|s| !s.is_empty());
+    let resuming = std::env::var("SAFEYOLO_HOST_RESUMING").as_deref() == Ok("1");
+    let command = harness_command(&config, &args, &mut thread, resuming).await?;
+    super::guest::execute(command).await
+}
+
+pub(super) fn terminate(owned: &Owned, number: i32) -> Result<(), Error> {
+    if let Some(fd) = pid_handle(owned.pid, &owned.token) {
+        signal(&fd, number);
+    } else if alive(owned.pid, &owned.token)? {
+        return Err("owned process handle is unavailable".into());
+    }
+    Ok(())
+}
+
+pub(super) async fn recover_supervisor(supervisor: &mut Supervisor) -> Result<(), Error> {
+    if let Some(host) = &supervisor.host {
+        if supervisor
+            .state
+            .invocation
+            .as_ref()
+            .is_some_and(|i| i.observation.finished_at.is_none())
+            || supervisor.state.owned_process.is_some()
+        {
+            host.stop_invocation(&supervisor.state).await?;
+        }
+        finish_host_recovery(&mut supervisor.state, &supervisor.state_path)
+    } else {
+        recover(
+            &mut supervisor.state,
+            &supervisor.state_path,
+            supervisor.config.terminate_grace_seconds,
+        )
+        .await
+    }
+}
+
+/// Retain the same interruption/session semantics after host-owned cleanup.
+pub(super) fn finish_host_recovery(state: &mut State, path: &Path) -> Result<(), Error> {
+    let uncertain = state.owned_process.is_some()
+        || state.phase == "running"
+        || state
+            .invocation
+            .as_ref()
+            .is_some_and(|i| i.guest_prepared && i.observation.finished_at.is_none());
+    state.owned_process = None;
+    if uncertain {
+        state.phase = "uncertain".into();
+        if state.harness != "claude" {
+            state.thread_id = None;
+        }
+    }
+    if let Some(i) = &mut state.invocation
+        && i.observation.finished_at.is_none()
+    {
+        i.observation.finished_at = Some(observed_at());
+        i.observation.finish = Some("interrupted".into());
+    }
+    state.save(path)
 }
 
 #[cfg(all(test, target_os = "linux"))]

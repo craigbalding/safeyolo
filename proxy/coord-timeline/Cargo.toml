@@ -7,6 +7,7 @@ publish = false
 license-file = "../../LICENSE"
 
 [dependencies]
+serde = { version = "1", features = ["derive"] }
 ring = "0.17"
 rusqlite = { version = "=0.41.0", default-features = false, features = ["bundled"] }
 serde_json = { version = "1", features = ["preserve_order", "arbitrary_precision", "raw_value"] }

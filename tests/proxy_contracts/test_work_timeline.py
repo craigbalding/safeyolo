@@ -4,8 +4,12 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import shlex
+import signal
 import sqlite3
 import subprocess
+import sys
 import tempfile
 import time
 from contextlib import contextmanager
@@ -15,9 +19,13 @@ from urllib.parse import urlencode
 import pytest
 import tomlkit
 
+from cli.tests import test_codex_coord_supervisor as structured
 from tests.proxy_contracts.harness import child_process, request, wait_ready
+from tests.proxy_contracts.test_gateway_provider import _provider_run, _subordinate_bases
 from tests.proxy_contracts.test_native_coord_operator import terminal
 from tests.proxy_contracts.test_native_policy_cli import AGENT_TOKEN, NativeInstance, native_inputs
+
+coord_fixture = structured.coord_fixture
 
 ROOM = "timeline"
 ALICE = {"kind": "agent", "id": "ag-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}
@@ -128,6 +136,328 @@ def mcp(instance, name, arguments):
     response = json.loads(result.stdout)["result"]
     assert not response["isError"], response
     return response["structuredContent"]
+
+
+@pytest.fixture
+def binary(instance):
+    return instance.root / "bin/safeyolo-coord"
+
+
+def wrapper(instance, fixture, *, paused=False, harness="codex", rooms=(ROOM,)):
+    _coord, env, config, _state, script, capture = fixture
+    env.update(SAFEYOLO_COORD_SOCKET=instance.paths["alice"],
+               SAFEYOLO_COORD_TOKEN_PATH=str(instance.root / "data/agent_token"))
+    settings = json.loads(config.read_text())
+    settings.update(agent_name="alice", rooms=list(rooms), coordinators=["bob"], native_work=True, harness=harness)
+    config.write_text(json.dumps(settings))
+    binary = instance.root / "bin/safeyolo-coord"
+    if harness == "claude":
+        structured.claude_harness(fixture, binary, terminal=False)
+    else:
+        structured.harness_script(script, binary, capture, paused=paused, terminal=False, pi=harness == "pi")
+    return ["--provider", "fixture", "--model", "fixture"] if harness == "pi" else []
+
+
+def report(instance, agent, room, observation, *, expected=200):
+    return instance.agent_api(agent, f"/api/coord/rooms/{room}/work", method="POST",
+                              body={"action": "observe_supervisor", "observation": observation}, status=expected)
+
+
+@contextmanager
+def host_wrapper(instance, fixture, monkeypatch, *, rooms=(ROOM,), paused=False):
+    """Real host launcher/dispatcher and guest cleanup, with controlled runsc.
+
+    The existing owned namespace fixture supplies runtime identity. Only its
+    transport maps guest paths into the isolated harness home; no VM or model
+    execution is claimed by this deterministic boundary test.
+    """
+    wrapper(instance, fixture, rooms=rooms, paused=paused)
+    _coord, env, config, _state, script, capture = fixture
+    if paused:
+        script.write_text(script.read_text().replace("time.sleep(30)\n", '''child=subprocess.Popen([sys.executable,"-c","import signal,time;signal.signal(signal.SIGTERM,signal.SIG_IGN);time.sleep(60)"],start_new_session=True)
+(root/("tool-"+str(os.getpid()))).write_text(str(child.pid))
+time.sleep(30)
+'''))
+    settings = json.loads(config.read_text())
+    settings.update(coordinators=["outsider"], backoff_initial_seconds=5, backoff_max_seconds=5)
+    home = Path(env["HOME"])
+    (home / ".safeyolo").mkdir()
+    (home / ".safeyolo/coord-supervisor.json").write_text(json.dumps(settings))
+    binary = instance.root / "bin/safeyolo-coord"
+    launcher = home / "harness-launcher"
+    launcher.write_text(f'#!/bin/sh\nexec {shlex.quote(str(binary))} harness-exec -- "$@"\n')
+    launcher.chmod(0o755)
+    with _provider_run(instance.root, monkeypatch, name="alice"):
+        env.update({key: os.environ[key] for key in ("FAKE_RUN_ID", "SAFEYOLO_RUNSC_ROOT")})
+        env.update(SAFEYOLO_NATIVE_CONFIG_DIR=str(instance.root), SAFEYOLO_CONFIG_DIR=str(instance.root))
+        env["PATH"] = str(instance.root / "bin") + os.pathsep + env["PATH"]
+        directory = instance.root / "agents/alice"
+        (directory / "proxy").mkdir()
+        (directory / "proxy/proxy.sock").symlink_to(instance.paths["alice"])
+        context = directory / "config-share/host-launch-context.json"
+        generation = json.loads(context.read_text())["generation"]
+        context.write_text(json.dumps({"generation": generation, "agent_id": ALICE["id"]}))
+        runsc = instance.root / "bin/runsc"
+        runsc.write_text(f'''#!{sys.executable}
+import json,os,sys
+if sys.argv[3] == "state":
+    print(json.dumps({{"id":os.environ["FAKE_RUN_ID"],"status":"running"}}))
+elif sys.argv[3] == "exec":
+    # This seam has no guest /etc: retain the fixture HOME and proxy environment.
+    command=sys.argv[-1].split("fi; ",1)[-1].replace("/home/agent/.safeyolo/safeyolo-coord",{str(binary)!r})
+    command=command.replace("/home/agent/.safeyolo-command",{str(launcher)!r})
+    os.execv("/bin/sh",["sh","-c",command])
+else:
+    sys.exit(2)
+''')
+        runsc.chmod(0o755)
+        config_path = instance.root / "config.toml"
+        native = tomlkit.parse(config_path.read_text())
+        uid_base, gid_base = _subordinate_bases()
+        native["linux"] = {"host_uid": os.getuid(), "host_gid": os.getgid(),
+                           "uid_base": uid_base, "gid_base": gid_base,
+                           "runsc": str(runsc), "runsc_origin": "system"}
+        config_path.write_text(tomlkit.dumps(native))
+        record = {"agent_id": ALICE["id"], "name": "alice", "launch_id": "launch-host-fixture",
+                  "launcher": {"kind": "supervisor"}, "state": "starting", "command": "guest harness",
+                  "supervisor_origin": "host", "coord_supervisor_config": settings,
+                  "confirm_fresh_identity": True, "harness_args": []}
+        launch = directory / "current-launch.json"
+        launch.write_text(json.dumps(record))
+        state = directory / "coord-supervisor-state.json"
+        log = directory / "host.log"
+        with log.open("w") as output:
+            process = subprocess.Popen(["/usr/bin/setpriv", "--inh-caps=-all", "--ambient-caps=-all",
+                                        str(instance.root / "bin/safeyolo"), "--instance-dir", str(instance.root),
+                                        "agent", "entrypoint", "alice", record["launch_id"]],
+                                       env=env, stdout=output, stderr=subprocess.STDOUT)
+            try:
+                yield process, state, launch, capture, log
+            finally:
+                if process.poll() is None:
+                    process.terminate()
+                    process.wait(timeout=40)
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="owned Linux transport fixture")
+@pytest.mark.parametrize("private", [False, True])
+def test_host_capacity(instance, coord_fixture, monkeypatch, private):
+    source_room = "host-private" if private else ROOM
+    if private:
+        cli(instance, "room", "create", source_room)
+        cli(instance, "grant", source_room, "alice")
+    cli(instance, "grant", source_room, "outsider")
+    first = cli(instance, "work", "create", source_room, "private-blocker-marker", "--assignee", json.dumps(ALICE),
+                "--operation-id", "host-first")["work"]
+    # Keep fourteen genuine message assignments alongside one native action.
+    # Their unresolved state makes capacity real without fabricating a checkpoint.
+    for index in range(14):
+        instance.agent_api("outsider", f"/api/coord/rooms/{source_room}/send", method="POST",
+                           body={"body":f"TASK target=https://example.test/{index} assignee=alice\n\nRetain assigned work.",
+                                 "notify":["alice"], "operation_id":f"host-task-{index}"})
+    with host_wrapper(instance, coord_fixture, monkeypatch, rooms=(ROOM, source_room) if private else (ROOM,)) as (process, state, _launch, _capture, log):
+        structured.until(lambda: state.is_file() and json.loads(state.read_text()).get("invocation", {}).get("observation", {}).get("finished_at") is not None, timeout=15)
+        original = json.loads(state.read_text())["invocation"]["observation"]
+        assert "CapEff:\t0000000000000000" in Path(f"/proc/{process.pid}/status").read_text()
+        work = create(instance)
+        work = cli(instance, "work", "set-requirements", ROOM, work["work_id"],
+                   "--expected-version", str(work["version"]), "--expected-generation", "0",
+                   "--expected-requirements-version", "0", "--authorities", json.dumps([OPERATOR]),
+                   "--deciders", json.dumps([ALICE]), "--independent", "false", "--reason", "host capacity",
+                   "--operation-id", "host-capacity-policy")["work"]
+        work = mutation(instance, "alice", "claim", work)
+        work = mutation(instance, "alice", "publish_output", work, expected_target_generation=0,
+                        target_ref="opaque:host-capacity", execution_outcome="succeeded", summary="fixture")
+        def decision():
+            assert process.poll() is None, log.read_text()
+            timeline = api(instance, "bob", work["work_id"], timeline="true")
+            return timeline if any(isinstance(p["cause"],dict) and p["cause"]["status"]=="observed" for p in timeline["pending"]) else None
+        structured.until(decision, timeout=15)
+        timeline = decision()
+        delayed = next(p for p in timeline["pending"] if isinstance(p["cause"],dict) and p["cause"]["status"]=="observed")
+        cause = delayed["cause"]
+        assert cause["status"] == "observed" and cause["kind"] == "checkpoint_capacity"
+        assert cause["clock"] == "coord_host_unix_ms"
+        assert cause["at"] >= delayed["ready_at"]
+        assert cause["blocking_invocation_id"] == (None if private else original["id"])
+        assert cause["blocking_work"] == (None if private else {"room_name":ROOM,"work_id":first["work_id"]})
+        if private:
+            assert first["work_id"] not in json.dumps(timeline) and original["id"] not in json.dumps(timeline)
+            instance.agent_api("bob", f"/api/coord/rooms/{source_room}/work?work_id={first['work_id']}&timeline=true", status=404)
+        else:
+            with terminal(instance, ["coord","work","timeline",ROOM]) as (viewer, master, until):
+                menu = until(b"Select a row,")
+                line = next(line for line in menu.splitlines() if b"private-prompt-marker" in line)
+                number = re.match(rb"(\d+)\s+",line).group(1)
+                os.write(master,number+b"\n")
+                detail = until(b"a GENERATION attempt")
+                assert b"checkpoint_capacity" in detail
+                os.write(master,b"b\n")
+                blocker = until(b"a GENERATION attempt")
+                assert first["work_id"].encode() in blocker
+                os.write(master,b"q\n")
+                assert viewer.wait(timeout=10)==0
+        # Replaying the same public event data through the participant route
+        # cannot manufacture another trusted event or change its first receipt.
+        checkpoint = json.loads(state.read_text())["capacity_observation"]["report"]
+        before = [e for e in timeline["events"] if e.get("observation", {}).get("kind")=="checkpoint_capacity" and e["observation"].get("trusted_scheduler")]
+        report(instance,"alice",ROOM,checkpoint)
+        after = api(instance,"bob",work["work_id"],timeline="true")
+        assert [e for e in after["events"] if e.get("observation", {}).get("kind")=="checkpoint_capacity" and e["observation"].get("trusted_scheduler")] == before
+    assert json.loads(state.read_text())["owned_process"] is None
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="owned Linux transport fixture")
+def test_host_restart(instance, coord_fixture, monkeypatch):
+    work = create(instance)
+    with host_wrapper(instance, coord_fixture, monkeypatch, paused=True) as (process,state,launch,capture,log):
+        structured.until(lambda: state.is_file() and json.loads(state.read_text()).get("invocation",{}).get("observation",{}).get("startup_at") is not None, timeout=15)
+        original = json.loads(state.read_text())["invocation"]["observation"]
+        structured.until(lambda: list(capture.glob("tool-*")))
+        tool = int(next(capture.glob("tool-*")).read_text())
+        structured.until(lambda: any(tool == int(pid) for pid in json.loads(
+            (Path(coord_fixture[1]["HOME"]) / ".safeyolo/coord-harness.json").read_text())["child"]["descendants"]))
+        ready = cli(instance,"work","create",ROOM,"arrived while busy","--assignee",json.dumps(ALICE),"--operation-id","host-overlap")["work"]
+        overlap = api(instance,"bob",ready["work_id"],timeline="true")["pending"][0]
+        assert overlap["cause"] == "unknown"
+        assert overlap["overlap"]["invocation_id"] == original["id"]
+        assert overlap["overlap"]["status"] == "observed_interval_overlap"
+        os.kill(json.loads(launch.read_text())["dispatcher_pid"],signal.SIGKILL)
+        structured.until(lambda: len(list(capture.glob("prompt-*"))) == 2, timeout=20)
+        assert structured.live_process_token(tool) is None
+        assert process.poll() is None, log.read_text()
+        history = api(instance,"bob",work["work_id"],timeline="true")
+        interrupted = [e for e in history["events"] if e.get("observation",{}).get("kind")=="interrupted"]
+        assert len(interrupted)==1 and interrupted[0]["observation"]["invocation_id"]==original["id"]
+        assert interrupted[0]["observation"]["origin"]=="protected_host_supervisor"
+        assert json.loads(launch.read_text())["restart_count"]==1
+    assert json.loads(state.read_text())["owned_process"] is None
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="the structured wrapper runs in a Linux guest")
+@pytest.mark.parametrize("harness,boundary", [("codex", "turn.started"), ("pi", "agent_start"), ("claude", "system.init")])
+def test_actual_wrapper_batch_replay_keeps_reports_separate_from_participant_access(instance, coord_fixture, harness, boundary):
+    first = create(instance)
+    second = cli(instance, "work", "create", ROOM, "private second prompt", "--assignee", json.dumps(ALICE),
+                 "--operation-id", "second-batch-work")["work"]
+    args = wrapper(instance, coord_fixture, harness=harness)
+    result = structured.run(instance.root / "bin/safeyolo-coord", coord_fixture, *args)
+    assert result.returncode != 0, "harness completion cannot complete native Work"
+    checkpoint = json.loads(coord_fixture[3].read_text())["invocation"]
+    assert {d["action"]["work_id"] for d in checkpoint["actions"]} == {first["work_id"], second["work_id"]}
+    observations = []
+    for work in (first, second):
+        timeline = api(instance, "bob", work["work_id"], timeline="true")
+        assert timeline["pending"][0]["first_participant_access"] is None
+        assert len(timeline["invocations"]) == 1
+        assert timeline["invocations"][0]["invocation_id"] == checkpoint["observation"]["id"]
+        events = [e for e in timeline["events"] if e["source"] == "supervisor"]
+        assert {e["observation"]["kind"] for e in events} == {"prepared", "spawn", "harness_start", "exit"}
+        assert next(e for e in events if e["observation"]["kind"] == "harness_start")["observation"]["boundary"] == boundary
+        assert all(e["observation"]["trusted_scheduler"] is False for e in events)
+        assert all(e["received_at"] >= e["at"] for e in events)
+        assert cli(instance, "work", "timeline", ROOM, work["work_id"])["events"] == timeline["events"]
+        encoded = json.dumps(timeline)
+        assert "private second prompt" not in encoded and "fixture-thread" not in encoded
+        assert "prompt-" not in encoded and "argv-" not in encoded
+        observations.append(events)
+    assert observations[0][0]["observation"]["invocation_id"] == observations[1][0]["observation"]["invocation_id"]
+    replay = {"kind": "invocation", "invocation": checkpoint["observation"],
+              "actions": [d["action"] for d in checkpoint["actions"]]}
+    before = api(instance, "bob", first["work_id"], timeline="true")
+    report(instance, "alice", ROOM, replay)
+    assert api(instance, "bob", first["work_id"], timeline="true")["events"] == before["events"]
+    report(instance, "bob", ROOM, replay, expected=403)
+    report(instance, "alice", ROOM, {**replay, "origin": "trusted_supervisor"}, expected=400)
+    replay["invocation"]["spawned_at"] += 1
+    report(instance, "alice", ROOM, replay, expected=409)
+    api(instance, "alice", first["work_id"])
+    assert api(instance, "bob", first["work_id"], timeline="true")["pending"][0]["first_participant_access"] is not None
+    assert api(instance, "bob", second["work_id"], timeline="true")["pending"][0]["first_participant_access"] is None
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="the structured wrapper runs in a Linux guest")
+@pytest.mark.parametrize("private_batch", [False, True])
+def test_actual_wrapper_restart_busy_overlap_and_private_batch(instance, coord_fixture, private_batch):
+    private = "private-supervisor"
+    cli(instance, "room", "create", private)
+    cli(instance, "grant", private, "alice")
+    source_room = private if private_batch else ROOM
+    hidden = cli(instance, "work", "create", source_room, "private blocker", "--assignee", json.dumps(ALICE),
+                 "--operation-id", "private-busy-work")["work"]
+    args = wrapper(instance, coord_fixture, paused=True, rooms=(ROOM, private))
+    binary = instance.root / "bin/safeyolo-coord"
+    _coord, env, config, state, _script, capture = coord_fixture
+    command = [str(binary), "supervise", "--config", str(config), "--state", str(state), "--once", "--confirm-fresh-identity", "--", *args]
+    process = subprocess.Popen(command, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        structured.until(lambda: state.is_file() and json.loads(state.read_text()).get("invocation", {}).get("observation", {}).get("startup_at") is not None)
+        original = json.loads(state.read_text())["invocation"]["observation"]
+        ready = create(instance)
+        # A visible ready action reveals no identity from a private running batch.
+        timeline = api(instance, "bob", ready["work_id"], timeline="true")
+        assert timeline["pending"][0]["cause"] == "unknown"
+        if private_batch:
+            assert timeline["pending"][0]["overlap"] is None
+            assert hidden["work_id"] not in json.dumps(timeline) and original["id"] not in json.dumps(timeline)
+            instance.agent_api("bob", f"/api/coord/rooms/{private}/work?work_id={hidden['work_id']}&timeline=true", status=404)
+        else:
+            assert timeline["pending"][0]["overlap"]["invocation_id"] == original["id"]
+            assert timeline["pending"][0]["overlap"]["status"] == "reported_interval_overlap"
+            assert "unverified" in timeline["pending"][0]["overlap"]["clock_alignment"]
+        process.kill()
+        process.communicate(timeout=5)
+    finally:
+        if process.poll() is None:
+            process.terminate()
+            process.communicate(timeout=5)
+    # Recovery uses the preserved owned-process checkpoint. It does not infer a
+    # native terminal result from either the killed process or its replacement.
+    wrapper(instance, coord_fixture, rooms=(ROOM, private))
+    resumed = structured.run(binary, coord_fixture, confirm_fresh_identity=False)
+    assert resumed.returncode != 0
+    saved = json.loads(state.read_text())
+    assert saved["owned_process"] is None
+    assert len(saved["native_in_flight"]) == 2
+    history = api(instance, "alice", hidden["work_id"], room=source_room, timeline="true")
+    interrupted = [e for e in history["events"] if e.get("observation", {}).get("kind") == "interrupted"]
+    assert len(interrupted) == 1 and interrupted[0]["observation"]["invocation_id"] == original["id"]
+    assert len(list(capture.glob("prompt-*"))) == 2
+    # A busy invocation in the same readable room is an overlap, with unknown
+    # cause. Direct reports still cannot promote the scheduling claim.
+    visible = api(instance, "alice", ready["work_id"], timeline="true")
+    assert visible["pending"][0]["cause"] == "unknown"
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="the structured wrapper runs in a Linux guest")
+def test_actual_wrapper_witnesses_specific_capacity_decision(instance, coord_fixture):
+    for index in range(15):
+        cli(instance, "work", "create", ROOM, f"batch {index}", "--assignee", json.dumps(ALICE),
+            "--operation-id", f"capacity-batch-{index}")
+    work = create(instance)
+    work = cli(instance, "work", "set-requirements", ROOM, work["work_id"],
+               "--expected-version", str(work["version"]), "--expected-generation", "0",
+               "--expected-requirements-version", "0", "--authorities", json.dumps([OPERATOR]),
+               "--deciders", json.dumps([ALICE]), "--independent", "false", "--reason", "capacity fixture",
+               "--operation-id", "capacity-requirements")["work"]
+    work = mutation(instance, "alice", "claim", work)
+    work = mutation(instance, "alice", "publish_output", work, expected_target_generation=0,
+                    target_ref="opaque:capacity", execution_outcome="succeeded", summary="fixture")
+    wrapper(instance, coord_fixture)
+    result = structured.run(instance.root / "bin/safeyolo-coord", coord_fixture)
+    assert result.returncode != 0
+    saved = json.loads(coord_fixture[3].read_text())
+    deferred = saved["capacity_observation"]["report"]
+    assert deferred["action"]["work_id"] == work["work_id"]
+    assert len(saved["invocation"]["actions"]) == 16
+    timeline = api(instance, "bob", work["work_id"], timeline="true")
+    decisions = [e for e in timeline["events"] if e.get("observation", {}).get("kind") == "checkpoint_capacity"]
+    assert len(decisions) == 1
+    assert decisions[0]["action"] == deferred["action"]
+    assert decisions[0]["observation"]["cause"] == "reported_decision"
+    assert decisions[0]["observation"]["blocking_invocation_id"] is None
+    assert decisions[0]["observation"]["blocking_work_id"] is None
+    assert decisions[0]["observation"]["trusted_scheduler"] is False
 
 
 @contextmanager

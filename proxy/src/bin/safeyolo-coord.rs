@@ -126,6 +126,20 @@ async fn run() -> Result<(), Error> {
                     .collect::<Result<Vec<_>, _>>()?
             )?)?
         ),
+        [kind, generation, invocation] if kind == "harness-prepare" || kind == "harness-stop" => {
+            let generation = generation.to_str().ok_or("generation must be text")?;
+            let invocation = invocation.to_str().ok_or("invocation must be text")?;
+            if kind == "harness-prepare" {
+                safeyolo_proxy::coord_supervisor::harness_prepare(generation, invocation).await?;
+            } else {
+                safeyolo_proxy::coord_supervisor::harness_stop(generation, invocation).await?;
+            }
+        }
+        [kind, separator, args @ ..] if kind == "harness-exec" && separator == "--" => {
+            std::process::exit(
+                safeyolo_proxy::coord_supervisor::harness_exec(args.to_vec()).await?,
+            );
+        }
         [kind, rest @ ..] if kind == "supervise" => {
             let home = PathBuf::from(std::env::var_os("HOME").ok_or("HOME is missing")?);
             let mut config = home.join(".safeyolo/coord-supervisor.json");
