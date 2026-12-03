@@ -2464,11 +2464,11 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 
 - [`tests/proxy_contracts/test_work_timeline.py::test_actual_wrapper_batch_replay_keeps_reports_separate_from_participant_access`](../tests/proxy_contracts/test_work_timeline.py#L163)
 - [`tests/proxy_contracts/test_work_timeline.py::test_actual_wrapper_restart_busy_overlap_and_private_batch`](../tests/proxy_contracts/test_work_timeline.py#L205)
-- [`tests/proxy_contracts/test_work_timeline.py::test_actual_wrapper_witnesses_specific_capacity_decision`](../tests/proxy_contracts/test_work_timeline.py#L256)
-- [`tests/proxy_contracts/test_work_timeline.py::test_real_handoff_review_restart_and_interface_agreement`](../tests/proxy_contracts/test_work_timeline.py#L297)
-- [`tests/proxy_contracts/test_work_timeline.py::test_paging_rechecks_access_and_failed_telemetry_preserves_work`](../tests/proxy_contracts/test_work_timeline.py#L397)
-- [`tests/proxy_contracts/test_work_timeline.py::test_timeline_uses_current_verification_authority`](../tests/proxy_contracts/test_work_timeline.py#L430)
-- [`tests/proxy_contracts/test_work_timeline.py::test_retained_pr1818_has_original_boundaries_and_honest_gaps`](../tests/proxy_contracts/test_work_timeline.py#L503)
+- [`tests/proxy_contracts/test_work_timeline.py::test_actual_wrapper_witnesses_specific_capacity_decision`](../tests/proxy_contracts/test_work_timeline.py#L257)
+- [`tests/proxy_contracts/test_work_timeline.py::test_real_handoff_review_restart_and_interface_agreement`](../tests/proxy_contracts/test_work_timeline.py#L298)
+- [`tests/proxy_contracts/test_work_timeline.py::test_paging_rechecks_access_and_failed_telemetry_preserves_work`](../tests/proxy_contracts/test_work_timeline.py#L398)
+- [`tests/proxy_contracts/test_work_timeline.py::test_timeline_uses_current_verification_authority`](../tests/proxy_contracts/test_work_timeline.py#L431)
+- [`tests/proxy_contracts/test_work_timeline.py::test_retained_pr1818_has_original_boundaries_and_honest_gaps`](../tests/proxy_contracts/test_work_timeline.py#L504)
 
 <a id="witness-tests-proxy-contracts-test-native-ingress-observer-py"></a>
 ### [`tests/proxy_contracts/test_native_ingress_observer.py`](../tests/proxy_contracts/test_native_ingress_observer.py)

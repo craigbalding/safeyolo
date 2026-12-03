@@ -24,6 +24,16 @@ pub(super) async fn respond(
             return response(400, json!({"error":"JSON body must be an object"}));
         };
         if document.get("action").and_then(Value::as_str) == Some("observe_supervisor") {
+            if runtime_state.is_some_and(|state| {
+                state.read().ok().is_none_or(|runtime| {
+                    runtime
+                        .policy
+                        .as_ref()
+                        .is_none_or(|policy| !client.work_caller_current(policy))
+                })
+            }) {
+                return response(403, json!({"error":"requester run changed"}));
+            }
             document.remove("action");
             let observation = document.remove("observation");
             if !document.is_empty() || observation.is_none() {

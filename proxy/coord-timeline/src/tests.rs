@@ -185,7 +185,7 @@ fn busy_overlap_is_room_scoped_unknown_and_spawn_gap_has_no_duration() {
         .unwrap()
         .unwrap();
     assert_eq!(overlap["cause"], "unknown");
-    assert_eq!(overlap["status"], "overlap_observed");
+    assert_eq!(overlap["status"], "reported_interval_overlap");
     let mut gap = invocation;
     gap.id = format!("invocation-{}", "3".repeat(32));
     gap.spawned_at = None;

@@ -167,8 +167,10 @@ it exposes no batch counts or identities from another room.
 
 A witnessed full-checkpoint branch records the specific deferred action and
 `checkpoint_capacity` reason. The count alone identifies no blocking invocation
-or Work. Attention arriving during a reported invocation can show
-`overlap_observed` within a readable room; its cause remains unknown.
+or Work. Comparing attention readiness with a reported invocation can show
+`reported_interval_overlap` within a readable room. The reporter and Coord
+clocks have no verified alignment. This is a timestamp comparison, not proof
+that the process was active at that instant. Its cause remains unknown.
 
 These records have `origin=authenticated_participant_report` and
 `process_origin=unverified`. The server verifies current room access and each

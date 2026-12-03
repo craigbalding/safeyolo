@@ -269,5 +269,6 @@ pub fn overlap(
         AND COALESCE(MIN(CASE WHEN json_extract(document_json,'$.kind') IN ('exit','interrupted') THEN observed_at END),?4)>=?4
         AND MAX(action_key=?3)=0 ORDER BY MIN(received_at) DESC LIMIT 1",
         params![room,actor,action,ready,cutoff], |r| Ok(json!({"invocation_id":r.get::<_,String>(0)?,
-            "status":"overlap_observed","cause":"unknown","origin":"authenticated_participant_report"}))).optional()
+            "status":"reported_interval_overlap","cause":"unknown","origin":"authenticated_participant_report",
+            "clock_alignment":"reporter clock versus Coord clock; alignment unverified"}))).optional()
 }

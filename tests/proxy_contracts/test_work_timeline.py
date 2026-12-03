@@ -227,7 +227,8 @@ def test_actual_wrapper_restart_busy_overlap_and_private_batch(instance, coord_f
             instance.agent_api("bob", f"/api/coord/rooms/{private}/work?work_id={hidden['work_id']}&timeline=true", status=404)
         else:
             assert timeline["pending"][0]["overlap"]["invocation_id"] == original["id"]
-            assert timeline["pending"][0]["overlap"]["status"] == "overlap_observed"
+            assert timeline["pending"][0]["overlap"]["status"] == "reported_interval_overlap"
+            assert "unverified" in timeline["pending"][0]["overlap"]["clock_alignment"]
         process.kill()
         process.communicate(timeout=5)
     finally:
