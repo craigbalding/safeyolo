@@ -294,19 +294,13 @@ fn python(script: &str, input: &Value) -> Value {
     let mut file = tempfile::NamedTempFile::new().unwrap();
     serde_json::to_writer(file.as_file_mut(), input).unwrap();
     file.flush().unwrap();
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let root = std::env::var("SAFEYOLO_SOURCE_ROOT").expect("set SAFEYOLO_SOURCE_ROOT");
     let result = Command::new(executable)
         .arg("-c")
         .arg(script)
         .arg(file.path())
-        .current_dir(root)
-        .env(
-            "PYTHONPATH",
-            format!(
-                "{0}/cli/src:{0}",
-                std::env::var("SAFEYOLO_SOURCE_ROOT").expect("set SAFEYOLO_SOURCE_ROOT")
-            ),
-        )
+        .current_dir(&root)
+        .env("PYTHONPATH", format!("{root}/cli/src:{root}"))
         .output()
         .unwrap();
     assert!(

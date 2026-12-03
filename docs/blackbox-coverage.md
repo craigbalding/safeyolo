@@ -3657,8 +3657,8 @@ Selection: ignored by default.
 
 - [`cargo test --manifest-path proxy/src/inspection/Cargo.toml --lib host_names_tests::portable_forms_match_actual_python_parsers_and_sensor -- --exact --ignored`](../proxy/component-tests/inspection/host_names.rs#L152) — `#[ignore = "requires historical Python and mitmproxy environment"]`
 - [`cargo test --manifest-path proxy/src/inspection/Cargo.toml --lib host_names_tests::raw_punycode_matches_python_with_explicit_non_scalar_errors -- --exact --ignored`](../proxy/component-tests/inspection/host_names.rs#L217) — `#[ignore = "requires historical Python environment"]`
-- [`cargo test --manifest-path proxy/src/inspection/Cargo.toml --lib host_names_tests::differential_codecs_and_combining_sequences_match_actual_python -- --exact --ignored`](../proxy/component-tests/inspection/host_names.rs#L324) — `#[ignore = "requires historical Python environment"]`
-- [`cargo test --manifest-path proxy/src/inspection/Cargo.toml --lib host_names_tests::nameprep_matches_python_for_every_unicode_scalar -- --exact --ignored`](../proxy/component-tests/inspection/host_names.rs#L434) — `#[ignore = "requires historical Python environment; exhaustive scalar witness"]`
+- [`cargo test --manifest-path proxy/src/inspection/Cargo.toml --lib host_names_tests::differential_codecs_and_combining_sequences_match_actual_python -- --exact --ignored`](../proxy/component-tests/inspection/host_names.rs#L318) — `#[ignore = "requires historical Python environment"]`
+- [`cargo test --manifest-path proxy/src/inspection/Cargo.toml --lib host_names_tests::nameprep_matches_python_for_every_unicode_scalar -- --exact --ignored`](../proxy/component-tests/inspection/host_names.rs#L428) — `#[ignore = "requires historical Python environment; exhaustive scalar witness"]`
 
 <a id="witness-proxy-tests-credentials-rs"></a>
 ### [`proxy/tests/credentials.rs`](../proxy/tests/credentials.rs)
