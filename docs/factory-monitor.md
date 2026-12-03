@@ -23,7 +23,7 @@ The snapshot records its export time and evidence cutoffs. Reopening it does
 not refresh source authority or evidence. Live Work reads, pagination and
 blocker drill-down still use current room authorization. A static recipient
 receives only the selected bytes; receiving a report grants no source access.
-HTML uses no external scripts, fonts or automatic network requests.
+The report contains its scripts and styles and does not fetch source evidence.
 
 ## Retained evidence input
 

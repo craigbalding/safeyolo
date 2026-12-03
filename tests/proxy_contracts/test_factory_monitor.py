@@ -13,6 +13,7 @@ import shutil
 import signal
 import subprocess
 import threading
+from datetime import datetime
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -27,6 +28,7 @@ from tests.proxy_contracts.test_native_coord_operator import agent_send
 from tests.proxy_contracts.test_work_timeline import (
     ALICE,
     BOB,
+    OPERATOR,
     ROOM,
     api,
     cli,
@@ -90,20 +92,38 @@ def test_two_identities_report_effect_and_revocation(instance):
     cli(instance, 'grant', destination, 'outsider', 'receive')
     source = cli(instance, 'work', 'create', ROOM, 'Source outcome', '--assignee', json.dumps(ALICE))['work']
     experiment = cli(instance, 'work', 'create', ROOM, 'Compare retained diagnostics attempts', '--assignee', json.dumps(BOB))['work']
+    source = cli(instance, 'work', 'set-requirements', ROOM, source['work_id'],
+                 '--expected-version', str(source['version']), '--expected-generation', '0',
+                 '--expected-requirements-version', '0', '--authorities', json.dumps([OPERATOR]),
+                 '--deciders', json.dumps([BOB]), '--independent', 'true',
+                 '--reason', 'Keep source acceptance separate from the experiment')['work']
     cli(instance, 'grant', ROOM, 'alice', 'receive')
     before = stored_counts(instance)
     first = api(instance, 'alice', source['work_id'], timeline='true', limit=1)
     assert stored_counts(instance) == before
     assert first['pending'][0]['first_participant_access'] is None
+    assert first['next_after']
+    assert api(instance, 'alice', experiment['work_id'], timeline='true')['work_id'] == experiment['work_id']
     for agent, work in [('alice', source), ('bob', source)]:
         instance.agent_api(agent, f'/api/coord/rooms/{ROOM}/work', method='POST', status=403, body={
             'action': 'claim', 'work_id': work['work_id'], 'expected_version': work['version'],
             'expected_generation': work['claim_generation'], 'operation_id': f'forbidden-{agent}'})
-    finding = 'Historical provider diagnostics wall: 332s to 1s. Runner and provider phases are distinct. Extra CI dispatches: zero.'
+    retained = json.loads(EVIDENCE.read_text())['ci']
+    walls = []
+    for attempt in retained:
+        step = next(s for s in attempt['job']['steps'] if s['name'] == attempt['workload'])
+        walls.append((datetime.fromisoformat(step['completed_at']) -
+                      datetime.fromisoformat(step['started_at'])).total_seconds())
+    assert walls == [332, 1]
+    finding = json.dumps({'origin': 'historical', 'provider_step_wall_seconds': walls,
+                          'attempts': [{k: attempt['job'][k] for k in ('run_id', 'run_attempt', 'id')}
+                                       for attempt in retained], 'extra_ci_dispatches': 0,
+                          'limit': 'Retained comparison. A current next-run comparison still requires its ordinary CI result.'})
     sent = agent_send(instance, finding, room=destination, sender='alice')
     assert sent['sequence'] > 0
     disclosed = instance.agent_api('outsider', f'/api/coord/rooms/{destination}/messages?since=0&limit=10')
-    assert finding in json.dumps(disclosed)
+    messages = [m for m in disclosed['messages'] if m['body'] == finding]
+    assert len(messages) == 1 and messages[0]['sender_agent_id'] == ALICE['id']
     instance.agent_api('outsider', f'/api/coord/rooms/{ROOM}/work?' + urlencode({
         'work_id': source['work_id'], 'timeline': 'true'}), status=404)
     assert api(instance, 'bob', source['work_id'], timeline='true')['current']['version'] == source['version']
@@ -121,11 +141,12 @@ def test_two_identities_report_effect_and_revocation(instance):
     # Revoke Alice independently. Both another page and a Work drill-down
     # recheck access. Bob's grant and the deliberately disclosed report remain.
     cli(instance, 'revoke', ROOM, 'alice')
-    for query in ({'work_id': source['work_id'], 'timeline': 'true'},
-                  {'work_id': source['work_id'], 'timeline': 'true', 'after': first.get('next_after') or '', 'limit': 1}):
+    for query in ({'work_id': experiment['work_id'], 'timeline': 'true'},
+                  {'work_id': source['work_id'], 'timeline': 'true', 'after': first['next_after'], 'limit': 1}):
         instance.agent_api('alice', f'/api/coord/rooms/{ROOM}/work?' + urlencode(query), status=404)
     assert api(instance, 'bob', experiment['work_id'], timeline='true')['current']['state'] == 'done'
-    assert finding in json.dumps(instance.agent_api('outsider', f'/api/coord/rooms/{destination}/messages?since=0&limit=10'))
+    retained_report = instance.agent_api('outsider', f'/api/coord/rooms/{destination}/messages?since=0&limit=10')
+    assert any(m['body'] == finding for m in retained_report['messages'])
 
 
 def test_static_monitor_browser_navigation(frozen, tmp_path):
