@@ -6,7 +6,6 @@ use safeyolo_proxy::{
     linux_host,
 };
 use safeyolo_proxy::{
-    guest_commands::write_json,
     host_commands::{self, configure_agent, process_token, rollback_preboot_start},
     native_config,
 };
@@ -14,6 +13,10 @@ use serde_json::{Value, json};
 use std::path::PathBuf;
 #[cfg(target_os = "linux")]
 use std::{fs, os::unix::fs::PermissionsExt, path::Path};
+fn write_json(path: &std::path::Path, value: &Value) -> Result<(), safeyolo_proxy::Error> {
+    std::fs::create_dir_all(path.parent().unwrap())?;
+    safeyolo_proxy::guest_commands::write_json(path, value)
+}
 fn agent_dir(name: &str) -> PathBuf {
     native_config::config_dir().join("agents").join(name)
 }
