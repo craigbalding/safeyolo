@@ -33,11 +33,30 @@ use owned_run::OwnedRun;
 mod delegation;
 #[path = "desktop_native/injected_requester.rs"]
 mod injected_requester;
+#[path = "support/operator_pty.rs"]
+mod operator_pty;
 #[path = "desktop_native/web.rs"]
 mod web;
 
 fn native_cli() -> std::ffi::OsString {
     std::env::var_os("SAFEYOLO_NATIVE_CLI").unwrap_or_else(|| env!("CARGO_BIN_EXE_safeyolo").into())
+}
+
+async fn approval_details(root: &Path, id: &str) -> String {
+    let mut review =
+        operator_pty::Terminal::start(root, &["approvals", "review", "--agent", "alice"]);
+    review.until(0, "Choice [l]:").await;
+    review.send("e\n");
+    review.until(0, "Details [b]:").await;
+    let after_details = review.mark();
+    review.send("i\n");
+    let details = review.until(after_details, "Details [b]:").await;
+    assert!(details.contains(&format!("Approval: {id}")), "{details}");
+    let after_details = review.mark();
+    review.send("b\n");
+    review.until(after_details, "Choice [l]:").await;
+    review.finish().await;
+    details
 }
 
 fn fixture(root: &Path) {
