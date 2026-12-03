@@ -407,8 +407,16 @@ def test_interrupted_desktop_action_reports_unknown_without_replaying(desktop):
         assert view["status"] == "approved" and view["result"]["status"] == "outcome_unknown"
         assert "inspect the preview" in view["result"]["diagnostic"]["message"]
     for operation in ("show", "approve", "approve"):
-        text = i.human_cli("approvals", operation, identifier)
-        assert "outcome_unknown" in text and "inspect the preview" in text
+        if operation == "show":
+            shown = i.cli("approvals", operation, identifier)
+            assert shown.returncode == 0, (shown.stdout, shown.stderr)
+            view = json.loads(shown.stdout)
+            assert view["status"] == "approved"
+            assert view["result"]["status"] == "outcome_unknown"
+            assert "inspect the preview" in view["result"]["diagnostic"]["message"]
+        else:
+            text = i.human_cli("approvals", operation, identifier)
+            assert "outcome_unknown" in text and "inspect the preview" in text
     shown = json.loads(i.human_cli("approvals", "show", identifier, "--agent", "alice", "--json"))
     assert shown["status"] == "approved" and shown["result"]["status"] == "outcome_unknown"
     assert shown["result"]["diagnostic"]["code"] == "preview_execution_interrupted"
