@@ -79,7 +79,9 @@ following checks read files and activate nothing:
 ```
 
 Replace both repository placeholders and the credential references in the
-fragment. Merge only the selected callers/effects into the instance's authored
+fragment. Replace `download.example.test` and `/EXAMPLE-ARTIFACT-PATH` with the
+already-selected redirect host and path. Keep signed query values private and
+outside the policy. Merge only the selected callers/effects into the instance's authored
 policy through its existing [policy authority](../../../cli/src/safeyolo/agent_context/skills/policy-authoring/SKILL.md).
 The `hosts` form uses `hosts."api.github.com".rules` for the network rules;
 top-level IAM `permissions` are not compiled alongside `hosts`. The fragment
@@ -88,6 +90,16 @@ selected repository's more specific GET rule with a permissive network default,
 while refusing plain API reads outside that selection. Inspect other effective network rules before
 claiming cross-repository refusal. Broader operator-authorized access remains
 an operator choice and prevents that confinement claim.
+
+HTTPS first sends an authority-form `CONNECT host:443`, which has no repository
+path. The analyst's explicit CONNECT rules admit that transport at the API and
+selected download host. The proxy then inspects and evaluates the enclosed
+request separately. Keep TLS inspection enabled and keep both hosts outside
+passthrough or ignored-host selections. The API GET and gateway operation rules
+still enforce the repository and method; the download GET rule enforces the
+selected path. A CONNECT allow does not grant those application requests or
+credential use. Check both CONNECT authorities as well as the GET/refusal
+cases before activating a changed policy.
 
 After the existing authority owner selects adoption for this disposable root,
 copy the reviewed definition into its configured operator service directory:
@@ -170,7 +182,9 @@ cross-host redirect handling drops Authorization. Keep `--location-trusted`
 off and do not reapply the gateway token at the destination. The host-held
 GitHub credential must reach only `api.github.com`. Inspect the actual redirect
 privately and authorize its download host through the existing network owner
-when needed; do not map it to the GitHub service. A signed download URL is
+when needed. Include the same analyst/443 CONNECT admission and a separate GET
+rule for its selected path, as shown in the fragment. Do not map the download
+host to the GitHub service. A signed download URL is
 temporary authority and must remain private. A network refusal holds that
 download, not the completed metadata reads.
 

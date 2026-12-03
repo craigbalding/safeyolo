@@ -8,6 +8,8 @@ definition. No GitHub credential or external provider is used.
 from __future__ import annotations
 
 import json
+import os
+import subprocess
 from pathlib import Path
 
 import httpx
@@ -56,7 +58,8 @@ def _prepare(directory, definition):
 
 def _policy(port, redirect_port):
     source = POLICY.read_text().replace("api.github.com", "127.0.0.1").replace(
-        "EXAMPLE-OWNER", "selected").replace("EXAMPLE-REPOSITORY", "project")
+        "EXAMPLE-OWNER", "selected").replace("EXAMPLE-REPOSITORY", "project").replace(
+        "download.example.test", "127.0.0.2").replace("/EXAMPLE-ARTIFACT-PATH", "/retained.zip")
     document = tomlkit.parse(source)
     host = document["hosts"]["127.0.0.1"]
     host["credentials"] = ["synthetic-gateway-vault:*"]
@@ -68,7 +71,9 @@ def _policy(port, redirect_port):
     # Preserve the shipped permissive network default. The example must
     # contain plain analyst API reads through its own scoped rules.
     document["hosts"]["*"] = {"egress": "allow"}
-    document["hosts"][f"127.0.0.2:{redirect_port}"] = {"egress": "allow"}
+    for rule in document["hosts"]["127.0.0.2"]["rules"]:
+        if "port" in rule["condition"]:
+            rule["condition"]["port"] = redirect_port
     document["agents"]["metadata"] = {"services": {"github": {
         "capability": "read_work", "token": VAULT_NAME,
     }}}
@@ -83,6 +88,45 @@ def _policy(port, redirect_port):
         "allowed_hosts": ["127.0.0.1"], "header_names": ["authorization"],
     }]
     return tomlkit.dumps(document)
+
+
+def test_github_https_transport_and_enclosed_scope(tmp_path):
+    """The shipped example admits both HTTPS authorities, then scopes requests."""
+    source = tomlkit.parse(POLICY.read_text().replace("EXAMPLE-OWNER", "selected").replace(
+        "EXAMPLE-REPOSITORY", "project").replace("/EXAMPLE-ARTIFACT-PATH", "/retained.zip"))
+    source["hosts"]["*"] = {"egress": "deny"}
+    policy = tmp_path / "policy.toml"
+    policy.write_text(tomlkit.dumps(source))
+    original = policy.read_bytes()
+    request_file = tmp_path / "request.json"
+    profile = os.environ.get("SAFEYOLO_BUILD_PROFILE", "production")
+    binaries = Path(os.environ.get("SAFEYOLO_NATIVE_ARTIFACTS", REPO / "proxy/target" / (
+        "release" if profile == "production" else "debug")))
+    selected = {"agent": "ci-analyst", "port": 443, "scheme": "https"}
+    for host, method, path, changes, expected in (
+        ("api.github.com", "CONNECT", "", {}, "allow"),
+        ("download.example.test", "CONNECT", "", {}, "allow"),
+        ("api.github.com", "GET", PREFIX + "/actions/runs/1", {}, "allow"),
+        ("download.example.test", "GET", "/retained.zip?signature=fixture", {}, "allow"),
+        ("other.example.test", "CONNECT", "", {}, "deny"),
+        ("api.github.com", "CONNECT", "", {"port": 444}, "deny"),
+        ("download.example.test", "CONNECT", "", {"agent": "outsider"}, "deny"),
+        ("api.github.com", "GET", "/repos/other/project/actions/runs/1", {}, "deny"),
+        ("api.github.com", "POST", PREFIX + "/actions/runs/1/rerun", {}, "deny"),
+        ("download.example.test", "GET", "/outside.zip", {}, "deny"),
+    ):
+        request_file.write_text(json.dumps({**selected, "host": host, "method": method, "path": path, **changes}))
+        evaluated = subprocess.run([
+            str(binaries / "safeyolo"), "--instance-dir", str(tmp_path / "stopped"), "--json",
+            "policy", "evaluate", str(policy), str(request_file),
+        ], text=True, capture_output=True, timeout=10)
+        assert evaluated.returncode == 0, evaluated.stderr
+        result = json.loads(evaluated.stdout)["result"]
+        assert result["action"] == expected, (host, method, path, changes, result)
+        assert result["destination_contact"] is False
+        assert result["dependency_calls"] == []
+        assert result["live_budgets_consumed"] is False
+    assert policy.read_bytes() == original
 
 
 def _token(proxy, agent, service, capability):
