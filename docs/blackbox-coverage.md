@@ -816,8 +816,10 @@ Metadata lives in [`controls.toml`](../tests/blackbox/controls.toml). The [assur
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-native-harness-attention-py).
 - [tests/proxy_contracts/test_watch_stream_recovery.py](../tests/proxy_contracts/test_watch_stream_recovery.py#L91) — Native process; Linux/macOS; host identity. Evidence: Owned HTTP origins; real native executable.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-watch-stream-recovery-py).
-- [tests/proxy_contracts/test_work_timeline.py](../tests/proxy_contracts/test_work_timeline.py#L143) — Native process; Linux/macOS; host identity. Evidence: Authenticated Agent API, MCP and explicit CLI with owned NATS; optional offline canonical Work snapshot.
+- [tests/proxy_contracts/test_work_timeline.py](../tests/proxy_contracts/test_work_timeline.py#L144) — Native process; Linux/macOS; host identity. Evidence: Authenticated Agent API, MCP and explicit CLI with owned NATS; optional offline canonical Work snapshot.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-work-timeline-py).
+- [tests/proxy_contracts/test_timeline_journey.py](../tests/proxy_contracts/test_timeline_journey.py#L161) — Native process; Linux/macOS; host identity. Evidence: Real native CLI and PTY with frozen synthetic HTTP replies, plus an owned Coord/NATS journey; frozen replies do not witness supervisor scheduling.
+  Exact identities: [source inventory](#witness-tests-proxy-contracts-test-timeline-journey-py).
 - [tests/blackbox/installed_access.py::main](../tests/blackbox/installed_access.py#L704) — Installed driver; actual backend and identities recorded in its own report. Evidence: Real installed process/guest where the driver boots one; owned endpoints; no assertion that manual execution recurs.
   Selection: default `systrap` section `access`; [systrap](../.github/workflows/blackbox.yml) (scheduled/manual; default `systrap` sections); [retained](../.github/workflows/installed-arm64.yml) (conditional CI; default `systrap` sections); default `vz` section `access`.
 - [tests/blackbox/native_authority.py::main](../tests/blackbox/native_authority.py#L149) — Curated Coord cases on Linux or explicitly selected installed host-executor cases on Unix. Evidence: Per-control procedure receipts and exact executed cases with separate test/product/probe identities; process evidence without whole-workflow or Windows acceptance.
@@ -2475,10 +2477,29 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 
 Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
 
-- [`tests/proxy_contracts/test_work_timeline.py::test_real_handoff_review_restart_and_interface_agreement`](../tests/proxy_contracts/test_work_timeline.py#L143)
-- [`tests/proxy_contracts/test_work_timeline.py::test_paging_rechecks_access_and_failed_telemetry_preserves_work`](../tests/proxy_contracts/test_work_timeline.py#L243)
-- [`tests/proxy_contracts/test_work_timeline.py::test_timeline_uses_current_verification_authority`](../tests/proxy_contracts/test_work_timeline.py#L276)
-- [`tests/proxy_contracts/test_work_timeline.py::test_retained_pr1818_has_original_boundaries_and_honest_gaps`](../tests/proxy_contracts/test_work_timeline.py#L349)
+- [`tests/proxy_contracts/test_work_timeline.py::test_real_handoff_review_restart_and_interface_agreement`](../tests/proxy_contracts/test_work_timeline.py#L144)
+- [`tests/proxy_contracts/test_work_timeline.py::test_paging_rechecks_access_and_failed_telemetry_preserves_work`](../tests/proxy_contracts/test_work_timeline.py#L254)
+- [`tests/proxy_contracts/test_work_timeline.py::test_timeline_uses_current_verification_authority`](../tests/proxy_contracts/test_work_timeline.py#L287)
+- [`tests/proxy_contracts/test_work_timeline.py::test_retained_pr1818_has_original_boundaries_and_honest_gaps`](../tests/proxy_contracts/test_work_timeline.py#L360)
+
+<a id="witness-tests-proxy-contracts-test-timeline-journey-py"></a>
+### [`tests/proxy_contracts/test_timeline_journey.py`](../tests/proxy_contracts/test_timeline_journey.py)
+
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+
+- [`tests/proxy_contracts/test_timeline_journey.py::test_frozen_explicit_and_redirected_reads_never_prompt`](../tests/proxy_contracts/test_timeline_journey.py#L161)
+- [`tests/proxy_contracts/test_timeline_journey.py::test_frozen_terminal_selection_blocker_and_refresh_continuity`](../tests/proxy_contracts/test_timeline_journey.py#L182)
+- [`tests/proxy_contracts/test_timeline_journey.py::test_frozen_report_projection_formats_and_generated_reference`](../tests/proxy_contracts/test_timeline_journey.py#L214)
+- [`tests/proxy_contracts/test_timeline_journey.py::test_live_journey_reuses_historical_show_and_freezes_stale_ages`](../tests/proxy_contracts/test_timeline_journey.py#L244)
+- [`tests/proxy_contracts/test_timeline_journey.py::test_frozen_machine_failure_preserves_selected_target`](../tests/proxy_contracts/test_timeline_journey.py#L271)
+- [`tests/proxy_contracts/test_timeline_journey.py::test_fixed_clock_transcript_comes_from_spec`](../tests/proxy_contracts/test_timeline_journey.py#L284)
+- [`tests/proxy_contracts/test_timeline_journey.py::test_terminal_returns_to_filtered_source_page_and_position`](../tests/proxy_contracts/test_timeline_journey.py#L297)
+- [`tests/proxy_contracts/test_timeline_journey.py::test_terminal_keeps_rows_after_200_selectable_and_stable`](../tests/proxy_contracts/test_timeline_journey.py#L319)
+- [`tests/proxy_contracts/test_timeline_journey.py::test_missing_operator_labels_preserves_timeline_evidence`](../tests/proxy_contracts/test_timeline_journey.py#L360)
+- [`tests/proxy_contracts/test_timeline_journey.py::test_live_factory_report_from_retained_selection_has_no_pickup`](../tests/proxy_contracts/test_timeline_journey.py#L372)
+- [`tests/proxy_contracts/test_timeline_journey.py::test_report_includes_observed_access_for_still_pending_action`](../tests/proxy_contracts/test_timeline_journey.py#L429)
+- [`tests/proxy_contracts/test_timeline_journey.py::test_partial_row_refresh_keeps_the_last_successful_wait`](../tests/proxy_contracts/test_timeline_journey.py#L439)
+- [`tests/proxy_contracts/test_timeline_journey.py::test_blocker_navigation_stays_with_the_selected_attempt`](../tests/proxy_contracts/test_timeline_journey.py#L458)
 
 <a id="witness-tests-proxy-contracts-test-native-ingress-observer-py"></a>
 ### [`tests/proxy_contracts/test_native_ingress_observer.py`](../tests/proxy_contracts/test_native_ingress_observer.py)
