@@ -532,7 +532,7 @@ pub fn coord(value: &Value) -> Result<(), Error> {
     Ok(())
 }
 
-fn timeline_time(value: &Value) -> String {
+pub(crate) fn timeline_time(value: &Value) -> String {
     value
         .as_i64()
         .and_then(|at| {
@@ -545,7 +545,7 @@ fn timeline_time(value: &Value) -> String {
         .unwrap_or_else(|| "unknown".into())
 }
 
-fn work_timeline(value: &Value) -> Result<(), Error> {
+pub(crate) fn work_timeline(value: &Value) -> Result<(), Error> {
     println!(
         "{}",
         crate::cli_spec::template("work_timeline", "title", &[])
@@ -671,10 +671,23 @@ fn work_timeline(value: &Value) -> Result<(), Error> {
             )
         );
     }
-    println!(
-        "{}",
-        crate::cli_spec::template("work_timeline", "cause_unknown", &[])
-    );
+    let mut observed = false;
+    for wait in value["pending"].as_array().into_iter().flatten() {
+        let cause = &wait["cause"];
+        if cause["status"] == "observed" && !cause["source"].is_null() {
+            observed = true;
+            println!("Observed cause: {}", text(&cause["kind"]));
+            field("Cause source", &cause["source"]);
+            field("Blocking room", &cause["blocking_work"]["room_name"]);
+            field("Blocking Work", &cause["blocking_work"]["work_id"]);
+        }
+    }
+    if !observed {
+        println!(
+            "{}",
+            crate::cli_spec::template("work_timeline", "cause_unknown", &[])
+        );
+    }
 
     field(
         "Execution observation",

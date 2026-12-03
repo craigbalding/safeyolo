@@ -1116,13 +1116,20 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
                     ));
                 }
             };
-            let Some(encoded) = query.get("work_id") else {
+            let id = query
+                .get("work_id")
+                .map(|encoded| services::decode_name(encoded))
+                .transpose()?;
+            if timeline && id.is_none() {
                 return Ok(response(
                     StatusCode::BAD_REQUEST,
                     json!({"error":"work_id query required"}),
                 ));
-            };
-            let id = services::decode_name(encoded)?;
+            }
+            let filter = query
+                .get("state")
+                .map(|encoded| services::decode_name(encoded))
+                .transpose()?;
             let room = services::decode_name(room)?;
             let (root, policy) = {
                 let active = state.read().map_err(|_| Error::ServiceMutation)?;
@@ -1140,12 +1147,21 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
             let result = tokio::task::spawn_blocking(move || {
                 let mut conn = crate::coord_rooms::open(&root)
                     .map_err(|e| crate::coord_rooms::work::WorkError(503, e.to_string()))?;
-                if timeline {
+                if id.is_none() {
+                    crate::coord_rooms::work::list(
+                        &mut conn,
+                        &room,
+                        crate::coord_rooms::work::Actor::Operator,
+                        &after,
+                        limit,
+                        filter.as_deref(),
+                    )
+                } else if timeline {
                     crate::coord_rooms::work::timeline::read(
                         &mut conn,
                         &room,
                         crate::coord_rooms::work::Actor::Operator,
-                        &id,
+                        id.as_deref().unwrap(),
                         safeyolo_coord_timeline::PageOptions {
                             after: &after,
                             limit,
@@ -1158,7 +1174,7 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
                         &mut conn,
                         &room,
                         crate::coord_rooms::work::Actor::Operator,
-                        &id,
+                        id.as_deref().unwrap(),
                         policy.as_deref(),
                     )
                 }

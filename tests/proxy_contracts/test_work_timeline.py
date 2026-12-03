@@ -8,6 +8,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import time
 from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import urlencode
@@ -322,7 +323,17 @@ def test_real_handoff_review_restart_and_interface_agreement(instance):
     instance.agent_api("alice", f"/api/coord/rooms/{ROOM}/work", method="POST",
                        body={"action": "receive_action", "work_id": identifier, "action_key": action["key"]})
     assert api(instance, "alice", identifier, timeline="true")["pending"][0]["first_participant_access"] is None
-    assert api(instance, "alice", identifier)["version"] == work["version"]
+    # Optional telemetry can report an unavailable writer while Work reads
+    # succeed. Retry that explicit result, never a silently missing observation.
+    for _ in range(10):
+        access = api(instance, "alice", identifier)
+        assert access["version"] == work["version"]
+        if "participant_observation" not in access:
+            break
+        assert access["participant_observation"]["status"] == "unavailable", access["participant_observation"]
+        time.sleep(0.02)
+    else:
+        pytest.fail(f"Participant observation stayed unavailable: {access['participant_observation']}")
     api(instance, "alice", identifier)
     observed = api(instance, "alice", identifier, timeline="true")
     assert observed["pending"][0]["first_participant_access"]["operation"] == "read_work"

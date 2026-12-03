@@ -169,6 +169,8 @@ pub fn reference() -> String {
     }
     let mut html = String::from(
         "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\">\
+         <meta name=\"viewport\" content=\"width=device-width\">\
+         <style>pre{white-space:pre-wrap;overflow-wrap:anywhere}</style>\
          <title>SafeYOLO CLI specification</title><h1>SafeYOLO CLI specification</h1><nav>",
     );
     for command in COMMANDS.iter().filter(|command| !command.hidden) {
