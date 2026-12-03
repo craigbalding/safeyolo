@@ -2514,8 +2514,8 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
 
 - [`tests/proxy_contracts/test_factory_monitor.py::test_retained_attempts_and_audience_bytes`](../tests/proxy_contracts/test_factory_monitor.py#L45)
-- [`tests/proxy_contracts/test_factory_monitor.py::test_two_identities_report_effect_and_revocation`](../tests/proxy_contracts/test_factory_monitor.py#L86)
-- [`tests/proxy_contracts/test_factory_monitor.py::test_static_monitor_browser_navigation`](../tests/proxy_contracts/test_factory_monitor.py#L152)
+- [`tests/proxy_contracts/test_factory_monitor.py::test_two_identities_report_effect_and_revocation`](../tests/proxy_contracts/test_factory_monitor.py#L87)
+- [`tests/proxy_contracts/test_factory_monitor.py::test_static_monitor_browser_navigation`](../tests/proxy_contracts/test_factory_monitor.py#L153)
 
 <a id="witness-tests-proxy-contracts-test-native-ingress-observer-py"></a>
 ### [`tests/proxy_contracts/test_native_ingress_observer.py`](../tests/proxy_contracts/test_native_ingress_observer.py)

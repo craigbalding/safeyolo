@@ -142,3 +142,28 @@ fn shared_process_wall_is_counted_once_and_remains_separate_from_elapsed() {
     let r = build_report(&json!({"timelines":[p]}), &Value::Null, None, 4000).unwrap();
     assert!(r["oldest_wait"].is_null());
 }
+
+#[test]
+fn visible_work_does_not_disclose_unselected_private_attachments() {
+    let mut c = job();
+    c["room_name"] = json!("selected");
+    c["work_id"] = json!("work");
+    c["job"]["name"] = json!("PRIVATE-CI");
+    c["job"]["html_url"] = json!("https://private.example/job/4");
+    let evidence = json!({"schema_version":1,"ci":[c],"integrations":[{"room_name":"selected","work_id":"work","origin":"historical",
+        "pull_request":{"html_url":"https://private.example/pr","head":{"sha":"abc"},"merged":true,"merged_at":"2026-12-02T00:00:00Z","merge_commit_sha":"PRIVATE-MERGE"}}],
+        "investigations":[{"room_name":"selected","work_id":"work","origin":"historical","reference":"https://private.example/investigation","hypothesis":"PRIVATE-HYPOTHESIS","disposition":"needs_disposition"}],
+        "handoffs":[{"room_name":"selected","work_id":"work","source":"https://private.example/handoff","from":"PRIVATE-ACTOR","elapsed_ms":99999}]});
+    let mut audience = json!({"schema_version":1,"work":[{"room_name":"selected","work_id":"work"}],"external_refs":[]});
+    let report = json!({"timelines":[page("work",1)]});
+    let projected = build_report(&report, &evidence, Some(&audience), 3000).unwrap();
+    let bytes = projected.to_string();
+    assert!(!bytes.contains("PRIVATE") && !bytes.contains("private.example"));
+    assert!(projected["ci"].as_array().unwrap().is_empty());
+    assert!(projected["next_investigation"].is_null());
+    assert_eq!(projected["timelines"][0]["integration"]["state"], "unknown");
+    audience["external_refs"] = json!(["https://private.example/job/4"]);
+    let selected = build_report(&report, &evidence, Some(&audience), 3000).unwrap();
+    assert_eq!(selected["ci"][0]["name"], "PRIVATE-CI");
+    assert!(selected["investigations"].as_array().unwrap().is_empty());
+}

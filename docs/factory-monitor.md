@@ -79,7 +79,8 @@ create an audience file that explicitly selects the Work to disclose:
 ```json
 {
   "schema_version": 1,
-  "work": [{"room_name": "backlog", "work_id": "EXACT_SELECTED_WORK_ID"}]
+  "work": [{"room_name": "backlog", "work_id": "EXACT_SELECTED_WORK_ID"}],
+  "external_refs": []
 }
 ```
 
@@ -93,7 +94,10 @@ The projection runs before headline metrics and JSON or HTML serialization.
 It omits unselected Work, private-derived relationships, counters and cursors.
 It replaces internal Work/event references with opaque local links. A withheld
 blocker looks unknown, whether or not a private blocker exists. Selected Work
-titles and deliberately attached public evidence remain disclosed. Inspect
+titles remain disclosed. To include an attachment, add its exact source URL to
+`external_refs`: the job `html_url`, investigation `reference`, pull-request
+`html_url` or historical handoff `source`. An empty list discloses no attachments.
+Selecting Work alone does not disclose linked private evidence or its counts. Inspect
 the delivered bytes as well as the visible page before publishing.
 
 Elapsed assignment-to-integration time, nested check elapsed, accumulated

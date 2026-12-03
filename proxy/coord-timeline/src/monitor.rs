@@ -536,6 +536,14 @@ pub fn build_report(
         .into_iter()
         .flat_map(|a| rows(&a["work"]).map(key))
         .collect();
+    let external: BTreeSet<_> = audience
+        .into_iter()
+        .flat_map(|a| rows(&a["external_refs"]))
+        .filter_map(Value::as_str)
+        .collect();
+    let disclose = |reference: &Value| {
+        audience.is_none() || reference.as_str().is_some_and(|r| external.contains(r))
+    };
     let pages: Vec<_> = rows(&report["timelines"])
         .chain(rows(&report["blockers"]))
         .filter(|page| audience.is_none() || allowed.contains(&key(page)))
@@ -576,6 +584,7 @@ pub fn build_report(
         let selected = |record: &&Value| key(record) == key(page);
         let integrations: Vec<_> = rows(&evidence["integrations"])
             .filter(selected)
+            .filter(|r| disclose(&r["pull_request"]["html_url"]))
             .map(|r| integration(r, &page["current"]["target_ref"]))
             .collect::<Result<_, _>>()?;
         if integrations.len() > 1 {
@@ -590,7 +599,10 @@ pub fn build_report(
             durations(page, time(&projected["integration"]["merged_at"]), shared);
         let local = projected["local_ref"].clone();
         let mut ci = Vec::new();
-        for record in rows(&evidence["ci"]).filter(selected) {
+        for record in rows(&evidence["ci"])
+            .filter(selected)
+            .filter(|r| disclose(&r["job"]["html_url"]))
+        {
             let mut attempt = ci_attempt(record)?;
             attempt["work_ref"] = local.clone();
             attempt["target_ref"] = http_link(&record["target_ref"]);
@@ -609,7 +621,10 @@ pub fn build_report(
             ));
             ci.push(attempt);
         }
-        for record in rows(&evidence["investigations"]).filter(selected) {
+        for record in rows(&evidence["investigations"])
+            .filter(selected)
+            .filter(|r| disclose(&r["reference"]))
+        {
             let mut investigation = fields(
                 record,
                 &[
@@ -665,6 +680,7 @@ pub fn build_report(
         projected["historical_handoffs"] = json!(
             rows(&evidence["handoffs"])
                 .filter(selected)
+                .filter(|r| disclose(&r["source"]))
                 .map(|r| {
                     let mut handoff = fields(
                         r,

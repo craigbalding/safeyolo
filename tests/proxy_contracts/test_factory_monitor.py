@@ -69,6 +69,7 @@ def test_retained_attempts_and_audience_bytes(frozen, tmp_path):
     assert data['audience'] == 'selected_report'
     assert len(data['timelines']) == 1
     assert data['timelines'][0]['pending'][0]['cause'] == 'unknown'
+    assert data['ci'] == [] and data['investigations'] == [] and data['next_investigation'] is None
     for result in (projected, journey.human(selected, *arguments),
                    journey.human(selected, *arguments, '--html')):
         assert result.returncode == 0, result.stderr
@@ -155,7 +156,11 @@ def test_static_monitor_browser_navigation(frozen, tmp_path):
     if not chromium:
         pytest.skip('requires installed Chromium for the static browser journey')
     audience = tmp_path / 'audience.json'
-    audience.write_text(json.dumps({'schema_version': 1, 'work': [
+    attachments = json.loads(EVIDENCE.read_text())
+    external = [c['job']['html_url'] for c in attachments['ci']]
+    external += [i['reference'] for i in attachments['investigations']]
+    external += [h['source'] for h in attachments['handoffs']]
+    audience.write_text(json.dumps({'schema_version': 1, 'external_refs': external, 'work': [
         {'room_name': 'backlog', 'work_id': identifier} for identifier in (journey.ROOT, journey.BLOCKER)]}))
     generated = journey.human(selected, 'factory', 'report', 'backlog', '--evidence', str(EVIDENCE),
                               '--audience', str(audience), '--html')
