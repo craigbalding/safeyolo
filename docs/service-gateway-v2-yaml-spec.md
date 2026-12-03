@@ -190,7 +190,7 @@ unavailable; use the implementation limits below when choosing a contract.
 | `bindings` | Named values with type `string` (default), `enum` with nonempty `options`, `integer`, `boolean`, or `string_list`. String definitions can supply `pattern`; `required_if` can make a value required by other supplied values. |
 | `operations` | Named operations. `requires_enforcement` defaults to `request_shape`; the named tier must be marked `enforced` to be grantable. |
 | `operations[].request` | `method` defaults to GET. `path` selects the operation; `{name}` path parameters use `path_params` constraints. |
-| `request.path_params` | `equals_var` resolves a path parameter from an approved binding. |
+| `request.path_params` | `equals_var` resolves a path parameter from an approved binding. Other template parameters remain variable within the explicitly selected operation. They do not make an operation available before binding. |
 | `request.query.allow` | Query values support `equals_var`, `integer_range`, `required`, `default`, `enum` and scalar `type` checks. Boolean encodings are `true`, `false`, `1` and `0`. `deny_unknown` defaults to true. |
 | `request.body.allow` | Body fields support `equals_var`, `required`, `nullable`, `default`, `enum`, `type`, `integer_range`, nested `object` constraints and array `items`. `object` reuses `allow` and `deny_unknown`; `values` checks each value of a dynamic map. Nonempty POST, PUT and PATCH bodies use JSON objects by default. Opaque bodies cannot have JSON field constraints. |
 | `request.transport` | `require_no_body` defaults to false. Optional `allow_headers` must be a list. With no list, Accept and User-Agent are permitted in addition to implicit transport/auth headers; an empty list does not add them. |
@@ -550,8 +550,13 @@ from authored policy, not from the account label alone.
 
 This extended authoring example illustrates supply-chain, access-control and
 persistence risks. It is not the shipped GitHub grant.
-The shipped [GitHub definition](../cli/src/safeyolo/services/github.yaml) has only
-`read_work` for individual issue and pull-request metadata. The example uses a
+The shipped [GitHub definition](../cli/src/safeyolo/services/github.yaml) keeps
+`read_work` for individual issue and pull-request metadata. Its separate
+`read_actions`, `publish_candidate`, `record_evidence` and `integrate_candidate`
+capabilities require repository bindings. See the
+[native backlog walkthrough](factories/backlog-native/github-access.md) for
+role effects and adoption. Existing `read_work` grants gain no Actions access
+or write permission. The extended example below uses a
 different name so it does not replace that definition by name. Its broad
 capabilities need an explicit operator choice and suitable provider permissions.
 

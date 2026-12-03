@@ -50,6 +50,7 @@ class _OwnedOrigin(socketserver.ThreadingTCPServer):
         self.requests: list[dict] = []
         self.lock = threading.Lock()
         self.redirect_to = ""
+        self.redirect_paths: dict[str, str] = {}
         super().__init__((host, 0), _OriginRequest)
 
     def get_request(self):
@@ -89,8 +90,8 @@ class _OriginRequest(socketserver.BaseRequestHandler):
             "accepted_local": list(self.request.getsockname()),
             "accepted_peer": list(self.request.getpeername()),
         }
-        if target.startswith(("/v1/redirect", "/plain-redirect")):
-            location = self.server.redirect_to + (
+        if target in self.server.redirect_paths or target.startswith(("/v1/redirect", "/plain-redirect")):
+            location = self.server.redirect_paths.get(target) or self.server.redirect_to + (
                 "/stolen?next=%252F" if target.startswith("/v1/") else "/plain?marker=control"
             )
             response_body = b"redirect"

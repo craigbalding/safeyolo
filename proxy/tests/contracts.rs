@@ -51,6 +51,45 @@ fn result_code(result: Result<CanonicalRequest, ContractDenial>) -> Value {
 }
 
 #[test]
+fn dynamic_ids_keep_the_approved_parent_scope_and_complete_wire_template() {
+    let mut document = contract_document(Value::Null);
+    document["capabilities"]["test"]["contract"]["operations"][0]["request"] = json!({
+        "method": "GET", "path": "/repositories/{repository}/runs/{run_id}/jobs",
+        "path_params": {"repository": {"equals_var": "approved"}}
+    });
+    let service = ServiceDefinition::from_value(document.clone()).unwrap();
+    let contract = service.capabilities["test"].contract.as_ref().unwrap();
+    let operation = &contract.operations[0];
+    assert!(!operation.is_prebinding_grantable());
+    assert_eq!(
+        operation.resolved_path(&binding().bound_values).as_deref(),
+        Some("/repositories/chosen/runs/*/jobs")
+    );
+    assert!(operation.resolved_path(&serde_json::Map::new()).is_none());
+    for path in [
+        "/repositories/chosen/runs/17/jobs",
+        "/repositories/chosen/runs/29/jobs",
+    ] {
+        assert!(enforce(&document, &case("GET", path, json!([]), ""), true).is_ok());
+    }
+    for path in [
+        "/repositories/other/runs/17/jobs",
+        "/repositories/chosen/runs/17/secrets",
+        "/repositories/chosen/runs/17/jobs/extra",
+    ] {
+        assert!(enforce(&document, &case("GET", path, json!([]), ""), true).is_err());
+    }
+    assert!(
+        enforce(
+            &document,
+            &case("GET", "/repositories/chosen/runs/17/jobs", json!([]), ""),
+            false
+        )
+        .is_err()
+    );
+}
+
+#[test]
 fn opaque_bodies_keep_request_constraints_without_claiming_json_inspection() {
     let mut document =
         contract_document(json!({"body_format":"opaque","content_types":["application/x-tar"]}));

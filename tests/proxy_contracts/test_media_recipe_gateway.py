@@ -38,7 +38,7 @@ def test_media_dispatch_cannot_change_source_destination_job_or_command(proxy_ba
         "rundeck.example.test", "127.0.0.1").replace("movie-worker", "alice").replace(
         "operator-owned-media-job-credential", VAULT_NAME)
     with _origin("127.0.0.1") as origin:
-        policy += f'\n[hosts."127.0.0.1:{origin.server_address[1]}"]\negress="allow"\n[agents.bob]\n'
+        policy += '\n[agents.bob]\n'
         with launch_proxy(proxy_backend, directory, policy, native_policy=True, agent_api=True,
                           gateway_services_dir=directory / "services",
                           gateway_builtin_services_dir=directory / "builtin",
@@ -46,7 +46,9 @@ def test_media_dispatch_cannot_change_source_destination_job_or_command(proxy_ba
             status, _, raw = request(proxy.paths["alice"], AGENT_API + "/gateway/services",
                                      headers={"Authorization": f"Bearer {AGENT_TOKEN}"})
             assert status == 200, raw
-            token = json.loads(raw)["authorized"]["media-ingestion"]["token"]
+            authorized = json.loads(raw)["authorized"]
+            assert set(authorized) == {"media-ingestion"}
+            token = authorized["media-ingestion"]["token"]
             headers = {"X-Rundeck-Auth-Token": token}
             base = f"http://127.0.0.1:{origin.server_address[1]}"
             status, _, raw = request(proxy.paths["alice"], base + RUN_PATH, method="POST", headers=headers)

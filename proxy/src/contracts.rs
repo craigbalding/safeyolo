@@ -501,11 +501,15 @@ impl ContractOperation {
             if parameter.is_empty() || parameter.contains('{') {
                 return None;
             }
-            let constraint = self.request.path_params.get(parameter)?;
-            if constraint.equals_var.is_empty() {
-                return None;
-            }
-            let value = safe_path_component(values.get(&constraint.equals_var)?)?;
+            // An approved operation can leave an identifier unconstrained while
+            // binding its enclosing repository or other scope. Wire enforcement
+            // still matches the complete template and checks bound parameters.
+            let value = match self.request.path_params.get(parameter) {
+                Some(constraint) if !constraint.equals_var.is_empty() => {
+                    safe_path_component(values.get(&constraint.equals_var)?)?
+                }
+                _ => "*".to_owned(),
+            };
             path.replace_range(start..=end, &value);
             // A literal brace inside an approved value remains unresolved as in Python.
             if value.contains(['{', '}']) {
@@ -676,8 +680,8 @@ pub(crate) fn query_params(query: &str) -> Result<Map<String, Value>, ContractDe
     Ok(parsed)
 }
 
-/// Applies current production request checks. Compiled route permission supplies
-/// agent/service/capability and approved-operation scope before this function runs.
+/// Checks the selected operation, bound values and request shape. Compiled route
+/// permission supplies agent/service/capability scope before this function runs.
 pub fn enforce_request(
     contract: &ContractTemplate,
     binding: Option<&ContractBinding>,
@@ -741,6 +745,9 @@ pub(crate) fn enforce_request_with_timestamps(
     let operation = contract
         .match_operation(request.method, &path)
         .ok_or_else(|| deny(OperationNotGrantable, None))?;
+    if binding.is_some_and(|binding| !binding.grantable_operations.contains(&operation.name)) {
+        return Err(deny(OperationNotGrantable, None));
+    }
     if binding.is_none() && !operation.is_prebinding_grantable() {
         return Err(deny(ContractNotBound, None));
     }

@@ -141,6 +141,78 @@ evidence. Failed media remains private. The existing executor retention policy
 owns cleanup and its selected byte/space bounds; this recipe adds no scheduler
 or store. Do not retain credentials in receipts.
 
+## Verify the selected worker through Service Gateway
+
+A factory that imports media can reuse this named operation without GitHub
+roles, credentials or changes to Coord. Start with the import outcome. Discover
+the selected worker's current service access and the provider credential's job
+scope before preparing a missing part. The definition, policy fragment and
+fixed executor above are the existing composition; do not generate a second
+job interface or accept arbitrary job options.
+
+For a controlled gateway-access walkthrough, reuse the owned fixed-operation
+provider in `tests/proxy_contracts/test_media_recipe_gateway.py`. Expose that
+provider through the disposable instance's gateway to its designated worker.
+Keep its synthetic provider credential on the disposable host. This trial
+needs no media acquisition, library access or requalification of the importer;
+it establishes only the selected service operation and adjacent refusals.
+
+For a controlled trial, use the existing commissioning and policy owners to
+adopt the reviewed definition and merged policy into a disposable instance.
+Inspect current resource use, the selected guest and broader effective access
+first. Replace `REPLACE-OWNED-JOB-ID` in both definition paths and the policy's
+network path. Use the actual host, API version and host-held credential.
+Run `services check`, inspect the accepted catalogue and wait for effective
+policy activation. A host-side job response or valid file is not guest proof.
+The network rule belongs under `hosts.HOST.rules`; the worker needs no
+host-wide allow. Existing broader grants remain visible in the assessment.
+
+In that adopted `movie-worker` guest, Python 3 and curl must be available.
+Set `job_id` to the adopted owned job ID. In a private working directory, the
+following submits that exact fixed import, with no body or query options. It
+keeps the guest token outside process arguments and writes the provider reply
+to `import-execution.json`:
+
+```sh
+python3 - "$job_id" <<'PY'
+import json
+import subprocess
+import sys
+import urllib.request
+from pathlib import Path
+
+request = urllib.request.Request("http://_safeyolo.proxy.internal/gateway/services", headers={
+    "Authorization": "Bearer " + Path("/app/agent_token").read_text().strip(),
+})
+with urllib.request.urlopen(request, timeout=15) as response:
+    access = json.load(response)["authorized"]["media-ingestion"]
+assert access["capability"] == "import_selected_media"
+url = "https://" + access["host"] + "/api/56/job/" + sys.argv[1] + "/run"
+subprocess.run([
+    "curl", "--fail", "--silent", "--show-error", "--request", "POST",
+    "--header", "@-", "--output", "import-execution.json", url,
+], input="X-Rundeck-Auth-Token: " + access["token"] + "\n", text=True, check=True)
+print("Selected import submitted; verify the retained execution and import receipt")
+PY
+```
+
+Through this same guest binding and controlled target, verify that another
+job path, a query such as `argString=unselected-control`, and a JSON options
+body are refused before job submission. Check the provider's execution records
+to establish that refused calls started no job. With the controlled provider,
+retain its observed named operation and refusals; no library result is proved.
+If the operator selects an actual media import, the successful provider reply
+is a job submission. The existing executor owner then follows its execution ID
+to completion and verifies the artifact-bound import receipt and application
+result described above. Preserve a reached failure or uncertain effect before
+retrying. Do not infer success from process state.
+
+The native protocol control in
+`tests/proxy_contracts/test_media_recipe_gateway.py` loads this exact definition
+and observes the selected POST and adjacent refusals against an owned HTTP
+target. It uses no GitHub service or role. Its response is a fixture, not proof
+that the media executor, disposable guest or real library completed an import.
+
 ## Qualification and limits
 
 The focused repository control is `tests/test_media_recipe.py`. It exercises
