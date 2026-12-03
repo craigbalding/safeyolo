@@ -1,9 +1,7 @@
 //! Composite boot checks against the production library and focused components.
 #[cfg(target_os = "linux")]
 use safeyolo_proxy::{
-    guest_commands, guest_oci,
-    host_commands::{Agent, stage_guest_boot as stage},
-    linux_host,
+    guest_commands, guest_oci, host_commands::stage_guest_boot as stage, linux_host,
 };
 use safeyolo_proxy::{
     host_commands::{self, configure_agent, process_token, rollback_preboot_start},
@@ -12,7 +10,7 @@ use safeyolo_proxy::{
 use serde_json::{Value, json};
 use std::path::PathBuf;
 #[cfg(target_os = "linux")]
-use std::{fs, os::unix::fs::PermissionsExt, path::Path};
+use std::{fs, os::unix::fs::PermissionsExt};
 fn write_json(path: &std::path::Path, value: &Value) -> Result<(), safeyolo_proxy::Error> {
     std::fs::create_dir_all(path.parent().unwrap())?;
     safeyolo_proxy::guest_commands::write_json(path, value)
@@ -127,26 +125,15 @@ async fn boot_stages_selected_rootfs_and_caches_together_without_discovery() {
     let path = root.join("share/guest-selection.json");
     safeyolo_proxy::coord_supervisor::atomic_write(&path, &serde_json::to_vec(&g1).unwrap(), 0o600)
         .unwrap();
-    let agent = Agent {
-        name: "alice".into(),
-        id: uuid::Uuid::new_v4().to_string(),
-        folder: Some(root.display().to_string()),
-        launcher: None,
-        host_script: None,
-        authentication: None,
-        memory_mb: None,
-        kfence_sample_interval_ms: None,
-        vmcore: false,
-        vmcore_directory: None,
-        vmcore_memory_mb: None,
-        rootfs_overlay: None,
-        nested_docker: false,
-        user_default_args: vec![],
-        mounts: vec![],
-        dangerously_allow_unowned: false,
-        lifecycle: None,
-    };
     native_config::in_instance(root.to_owned(), async {
+        let agent = configure_agent(
+            "alice",
+            &[("folder".into(), root.display().to_string())],
+            true,
+            None,
+        )
+        .await
+        .unwrap();
         let old_context = stage(&agent, "10.200.0.1", &"1".repeat(32)).await.unwrap();
         let config = root.join("agents/alice/config.json");
         let old_spec: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();

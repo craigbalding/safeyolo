@@ -254,7 +254,7 @@ nodes:
         - path: tests/blackbox/run-tests.sh
           sha256: 61e260170020bddc06ddf7a0ba25656ca9694d7cb2dd8de93ccd22c2934729b3
         - path: proxy/src/host_platform.rs
-          sha256: 879f399df9ec5b01522f849a9f6db04fc3d87fd1a2450cda825efd4191ca67be
+          sha256: f4f3624fe596fadf4ee182f13b14d350ec94c9e85f6f2a605a588dda39da4e71
         - path: proxy/src/host_boot/Cargo.toml
           sha256: cb287be7a8e48897d84b63a549bf4da7248d8bada62c614c4df802c9c6aa9899
         - path: proxy/src/host_boot/lib.rs
@@ -365,7 +365,7 @@ nodes:
         - path: tests/blackbox/run-lane.sh
           sha256: 46c612b62bd3880177bb3d96bd129db59daf28e4fa6dc269a18d06a70c8d8f41
         - path: proxy/src/host_platform.rs
-          sha256: 879f399df9ec5b01522f849a9f6db04fc3d87fd1a2450cda825efd4191ca67be
+          sha256: f4f3624fe596fadf4ee182f13b14d350ec94c9e85f6f2a605a588dda39da4e71
         - path: proxy/src/host_boot/Cargo.toml
           sha256: cb287be7a8e48897d84b63a549bf4da7248d8bada62c614c4df802c9c6aa9899
         - path: proxy/src/host_boot/lib.rs

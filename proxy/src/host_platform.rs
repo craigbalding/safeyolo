@@ -11,7 +11,7 @@ pub(crate) use command_output::wait_guest_command_output_bounded;
 
 #[cfg(target_os = "linux")]
 pub(crate) use safeyolo_boot::is_runsc_boot;
-#[cfg(any(target_os = "macos", test))]
+#[cfg(target_os = "macos")]
 use safeyolo_boot::vz_boot_inputs;
 
 #[cfg(all(test, target_os = "linux"))]
