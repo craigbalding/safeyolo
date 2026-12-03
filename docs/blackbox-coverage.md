@@ -2479,12 +2479,12 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 - [`tests/proxy_contracts/test_timeline_journey.py::test_frozen_report_projection_formats_and_generated_reference`](../tests/proxy_contracts/test_timeline_journey.py#L209)
 - [`tests/proxy_contracts/test_timeline_journey.py::test_live_journey_reuses_historical_show_and_freezes_stale_ages`](../tests/proxy_contracts/test_timeline_journey.py#L239)
 - [`tests/proxy_contracts/test_timeline_journey.py::test_frozen_machine_failure_preserves_selected_target`](../tests/proxy_contracts/test_timeline_journey.py#L266)
-- [`tests/proxy_contracts/test_timeline_journey.py::test_fixed_clock_transcript_comes_from_spec`](../tests/proxy_contracts/test_timeline_journey.py#L278)
-- [`tests/proxy_contracts/test_timeline_journey.py::test_terminal_returns_to_filtered_source_page_and_position`](../tests/proxy_contracts/test_timeline_journey.py#L291)
-- [`tests/proxy_contracts/test_timeline_journey.py::test_missing_operator_labels_preserves_timeline_evidence`](../tests/proxy_contracts/test_timeline_journey.py#L313)
-- [`tests/proxy_contracts/test_timeline_journey.py::test_live_factory_report_from_retained_selection_has_no_pickup`](../tests/proxy_contracts/test_timeline_journey.py#L325)
-- [`tests/proxy_contracts/test_timeline_journey.py::test_report_includes_observed_access_for_still_pending_action`](../tests/proxy_contracts/test_timeline_journey.py#L381)
-- [`tests/proxy_contracts/test_timeline_journey.py::test_partial_row_refresh_keeps_the_last_successful_wait`](../tests/proxy_contracts/test_timeline_journey.py#L391)
+- [`tests/proxy_contracts/test_timeline_journey.py::test_fixed_clock_transcript_comes_from_spec`](../tests/proxy_contracts/test_timeline_journey.py#L279)
+- [`tests/proxy_contracts/test_timeline_journey.py::test_terminal_returns_to_filtered_source_page_and_position`](../tests/proxy_contracts/test_timeline_journey.py#L292)
+- [`tests/proxy_contracts/test_timeline_journey.py::test_missing_operator_labels_preserves_timeline_evidence`](../tests/proxy_contracts/test_timeline_journey.py#L314)
+- [`tests/proxy_contracts/test_timeline_journey.py::test_live_factory_report_from_retained_selection_has_no_pickup`](../tests/proxy_contracts/test_timeline_journey.py#L326)
+- [`tests/proxy_contracts/test_timeline_journey.py::test_report_includes_observed_access_for_still_pending_action`](../tests/proxy_contracts/test_timeline_journey.py#L382)
+- [`tests/proxy_contracts/test_timeline_journey.py::test_partial_row_refresh_keeps_the_last_successful_wait`](../tests/proxy_contracts/test_timeline_journey.py#L392)
 
 <a id="witness-tests-proxy-contracts-test-native-ingress-observer-py"></a>
 ### [`tests/proxy_contracts/test_native_ingress_observer.py`](../tests/proxy_contracts/test_native_ingress_observer.py)

@@ -272,6 +272,7 @@ def test_frozen_machine_failure_preserves_selected_target(frozen, status, expect
     assert value['schema_version'] == 1 and value['ok'] is False
     assert value['status'] == expected
     assert value['room_name'] == 'backlog' and value['work_id'] == ROOT
+    assert value['instance_dir'] == str(selected.root)
     assert value['error']['retry'] and result.stderr
 
 

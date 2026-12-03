@@ -498,7 +498,8 @@ pub(crate) async fn run(root: &Path, args: &[String]) -> Result<(), Error> {
     let mut page = match initial {
         Ok(value) => value,
         Err(error) => {
-            let value = failure(room, id, &error);
+            let mut value = failure(room, id, &error);
+            value["instance_dir"] = json!(root);
             if operator_output::json_requested() {
                 operator_output::json(&value)?;
             } else {
@@ -794,6 +795,8 @@ pub(crate) async fn factory_report(root: &Path, name: &str, args: &[String]) -> 
         Err(error) => {
             if operator_output::json_requested() {
                 let mut value = failure("", None, &error);
+                value["room_name"] = Value::Null;
+                value["instance_dir"] = json!(root);
                 value["kind"] = json!("factory_report");
                 value["factory"] = json!({"name":name});
                 operator_output::json(&value)?;
