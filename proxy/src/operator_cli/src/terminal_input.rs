@@ -24,7 +24,11 @@ impl Drop for Restore {
 
 /// Accept the terminal's Return key and restore the caller's input settings.
 /// Echo is left to the caller so secret prompts can use the same reader.
-pub fn read_line(answer: &mut String) -> io::Result<usize> {
+/// Display the prompt only after cancellation and line input are ready.
+pub fn read_line(
+    answer: &mut String,
+    show_prompt: impl FnOnce() -> io::Result<()>,
+) -> io::Result<usize> {
     if io::stdin().is_terminal() {
         let mut original = std::mem::MaybeUninit::<libc::termios>::uninit();
         if unsafe { libc::tcgetattr(libc::STDIN_FILENO, original.as_mut_ptr()) } != 0 {
@@ -43,6 +47,7 @@ pub fn read_line(answer: &mut String) -> io::Result<usize> {
             return Err(io::Error::last_os_error());
         }
         let _restore = Restore(original);
+        show_prompt()?;
         let echo = original.c_lflag & libc::ECHO != 0;
         static SKIP_LF: AtomicBool = AtomicBool::new(false);
         let mut bytes = zeroize::Zeroizing::new(Vec::new());
@@ -106,14 +111,17 @@ pub fn read_line(answer: &mut String) -> io::Result<usize> {
             }
         }
     }
+    show_prompt()?;
     io::stdin().read_line(answer)
 }
 
 pub fn prompt(prompt: &str) -> io::Result<Option<String>> {
-    eprint!("{prompt}");
-    io::stderr().flush()?;
     let mut answer = String::new();
-    Ok((read_line(&mut answer)? != 0).then(|| answer.trim().to_owned()))
+    Ok((read_line(&mut answer, || {
+        eprint!("{prompt}");
+        io::stderr().flush()
+    })? != 0)
+        .then(|| answer.trim().to_owned()))
 }
 
 /// Interpret displayed keys only. Secret input never uses this function.

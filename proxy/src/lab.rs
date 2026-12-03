@@ -115,10 +115,12 @@ fn compatible(lab: &Lab, agent: &host_agents::Agent) -> bool {
         && !lab.objective.trim().is_empty()
 }
 fn prompt(text: &str) -> Result<String, Error> {
-    print!("{text}");
-    io::stdout().flush()?;
     let mut value = String::new();
-    if crate::terminal_input::read_line(&mut value)? == 0 {
+    if crate::terminal_input::read_line(&mut value, || {
+        print!("{text}");
+        io::stdout().flush()
+    })? == 0
+    {
         return Err("Lab input ended; retained state is unchanged".into());
     }
     Ok(value.trim().to_owned())

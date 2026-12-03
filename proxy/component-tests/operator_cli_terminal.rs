@@ -1,29 +1,63 @@
 use safeyolo_operator_cli::terminal_input::read_line;
 use std::{
     fs::File,
-    io::Write,
+    io::{self, Write},
     os::fd::{AsRawFd, FromRawFd},
     process::{Command, Stdio},
     time::{Duration, Instant},
 };
 
 #[test]
-fn first_use_return_input_child() {
-    if std::env::var_os("SAFEYOLO_TEST_RETURN_INPUT").is_none() {
+fn line_input_child() {
+    let Ok(input) = std::env::var("SAFEYOLO_TEST_RETURN_INPUT") else {
         return;
-    }
+    };
     let mut answer = String::new();
-    read_line(&mut answer).unwrap();
-    assert_eq!(answer, "yes\n");
+    let result = read_line(&mut answer, || {
+        let mut ready = std::mem::MaybeUninit::<libc::termios>::uninit();
+        assert_eq!(unsafe { libc::tcgetattr(0, ready.as_mut_ptr()) }, 0);
+        let ready = unsafe { ready.assume_init() };
+        // A displayed prompt must already accept Ctrl-C as input, rather than
+        // let the terminal discard it as a signal before the reader starts.
+        assert_eq!(ready.c_lflag & (libc::ISIG | libc::ICANON | libc::ECHO), 0);
+        Ok(())
+    });
+    match input.as_str() {
+        "return" => {
+            assert_eq!(result.unwrap(), 4);
+            assert_eq!(answer, "yes\n");
+        }
+        "interrupt" => {
+            assert_eq!(result.unwrap_err().kind(), io::ErrorKind::Interrupted);
+            assert!(answer.is_empty());
+        }
+        "eof" => {
+            assert_eq!(result.unwrap(), 0);
+            assert!(answer.is_empty());
+        }
+        _ => panic!("unknown terminal fixture input"),
+    }
     let mut restored = std::mem::MaybeUninit::<libc::termios>::uninit();
     assert_eq!(unsafe { libc::tcgetattr(0, restored.as_mut_ptr()) }, 0);
     let restored = unsafe { restored.assume_init() };
     assert_eq!(restored.c_iflag & libc::ICRNL, 0);
     assert_eq!(restored.c_lflag & libc::ECHO, 0);
+    assert_eq!(restored.c_lflag & libc::ISIG, libc::ISIG);
+    assert_eq!(restored.c_lflag & libc::ICANON, libc::ICANON);
 }
 
 #[test]
-fn first_use_return_works_without_cr_translation_and_restores_secret_input_mode() {
+fn line_input_is_ready_before_prompt_and_restores_secret_input_mode() {
+    for (input, bytes) in [
+        ("return", &b"yes\r"[..]),
+        ("interrupt", &b"\x03"[..]),
+        ("eof", &b"\x04"[..]),
+    ] {
+        check_line_input(input, bytes);
+    }
+}
+
+fn check_line_input(input: &str, bytes: &[u8]) {
     let (mut master, mut slave) = (-1, -1);
     assert_eq!(
         unsafe {
@@ -52,8 +86,8 @@ fn first_use_return_works_without_cr_translation_and_restores_secret_input_mode(
         0
     );
     let mut child = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "first_use_return_input_child", "--nocapture"])
-        .env("SAFEYOLO_TEST_RETURN_INPUT", "1")
+        .args(["--exact", "line_input_child", "--nocapture"])
+        .env("SAFEYOLO_TEST_RETURN_INPUT", input)
         .stdin(Stdio::from(slave))
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -75,7 +109,7 @@ fn first_use_return_works_without_cr_translation_and_restores_secret_input_mode(
         }
         std::thread::sleep(Duration::from_millis(10));
     }
-    master.write_all(b"yes\r").unwrap();
+    master.write_all(bytes).unwrap();
     let output = child.wait_with_output().unwrap();
     assert!(
         output.status.success(),

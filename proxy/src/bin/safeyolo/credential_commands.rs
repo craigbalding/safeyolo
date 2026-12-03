@@ -128,9 +128,11 @@ fn read_secret(fields: &BTreeMap<&str, &str>, prompt: &str) -> Result<Secret, Er
             return Err("cannot disable terminal echo; use --value-file".into());
         }
         echo = Some(TerminalEcho(original));
-        eprint!("{prompt}");
-        std::io::stderr().flush()?;
-        if safeyolo_proxy::terminal_input::read_line(&mut value)? == 0 {
+        if safeyolo_proxy::terminal_input::read_line(&mut value, || {
+            eprint!("{prompt}");
+            std::io::stderr().flush()
+        })? == 0
+        {
             return Err(safeyolo_proxy::terminal_input::Cancelled.into());
         }
     } else {

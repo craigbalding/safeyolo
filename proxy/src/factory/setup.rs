@@ -365,10 +365,11 @@ pub(super) async fn run(root: &Path, file: &Path, options: &[String]) -> Result<
                     )?,
                 );
             } else if interactive {
-                print!("Workspace for role {name} (agent {}): ", role.agent);
-                std::io::stdout().flush()?;
                 let mut input = String::new();
-                crate::terminal_input::read_line(&mut input)?;
+                crate::terminal_input::read_line(&mut input, || {
+                    print!("Workspace for role {name} (agent {}): ", role.agent);
+                    std::io::stdout().flush()
+                })?;
                 choices.workspaces.insert(
                     name.clone(),
                     host_boot::workspace(Path::new(input.trim()), choices.allow_unowned)?,
@@ -521,10 +522,11 @@ pub(super) async fn run(root: &Path, file: &Path, options: &[String]) -> Result<
             println!(
                 "Use role {name}'s own login, or return and configure its supported external provider. Host and peer logins are not copied."
             );
-            print!("Enter login to authenticate this role, or press Enter to return: ");
-            std::io::stdout().flush()?;
             let mut choice = String::new();
-            crate::terminal_input::read_line(&mut choice)?;
+            crate::terminal_input::read_line(&mut choice, || {
+                print!("Enter login to authenticate this role, or press Enter to return: ");
+                std::io::stdout().flush()
+            })?;
             if choice.trim() == "login" {
                 checked = match login(&snapshot, name).await {
                     Ok(()) => authentication(root, role).await,

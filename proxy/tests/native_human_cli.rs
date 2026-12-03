@@ -397,6 +397,7 @@ async fn credential_hidden_q_is_a_value_and_cancellation_discards_pending_writes
     terminal.send("\u{3}");
     terminal.wait_exit(130).await;
     assert!(!fresh.join("data/credentials.enc").exists());
+    assert!(!fresh.join("data/credentials.key").exists());
 }
 
 #[cfg(not(target_os = "linux"))]
