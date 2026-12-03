@@ -6,6 +6,50 @@
 [hosts."api.github.com"]
 service = "github"
 
+[[hosts."api.github.com".rules]]
+action = "network:request"
+resource = "api.github.com/*"
+effect = "allow"
+
+[hosts."api.github.com".rules.condition]
+agent = "ci-analyst"
+method = "GET"
+port = 443
+path_prefix = "/repos/EXAMPLE-OWNER/EXAMPLE-REPOSITORY/actions/"
+
+[[hosts."api.github.com".rules]]
+action = "network:request"
+resource = "api.github.com/*"
+effect = "allow"
+
+[hosts."api.github.com".rules.condition]
+agent = "forge"
+method = "POST"
+port = 443
+path_prefix = "/repos/EXAMPLE-OWNER/EXAMPLE-REPOSITORY/pulls"
+
+[[hosts."api.github.com".rules]]
+action = "network:request"
+resource = "api.github.com/*"
+effect = "allow"
+
+[hosts."api.github.com".rules.condition]
+agent = "lens"
+method = "POST"
+port = 443
+path_prefix = "/repos/EXAMPLE-OWNER/EXAMPLE-REPOSITORY/issues/"
+
+[[hosts."api.github.com".rules]]
+action = "network:request"
+resource = "api.github.com/*"
+effect = "allow"
+
+[hosts."api.github.com".rules.condition]
+agent = "relay"
+method = "PUT"
+port = 443
+path_prefix = "/repos/EXAMPLE-OWNER/EXAMPLE-REPOSITORY/pulls/"
+
 [agents.ci-analyst.services.github]
 capability = "read_actions"
 token = "github-actions-read"
@@ -15,14 +59,11 @@ account = "agent"
 service = "github"
 capability = "read_actions"
 template = "github.read_actions.v1"
-bound_values = { owner = "EXAMPLE-OWNER", repository = "EXAMPLE-REPOSITORY" }
 grantable_operations = ["read_run", "read_attempt", "list_attempt_jobs", "read_job", "read_job_logs", "read_attempt_logs", "list_run_artifacts", "read_artifact", "download_artifact"]
 
-[[hosts."api.github.com".rules]]
-action = "network:request"
-resource = "api.github.com/*"
-effect = "allow"
-condition = { agent = "ci-analyst", method = "GET", path_prefix = "/repos/EXAMPLE-OWNER/EXAMPLE-REPOSITORY/actions/" }
+[agents.ci-analyst.contract_bindings.bound_values]
+owner = "EXAMPLE-OWNER"
+repository = "EXAMPLE-REPOSITORY"
 
 [agents.forge.services.github]
 capability = "publish_candidate"
@@ -33,14 +74,11 @@ account = "agent"
 service = "github"
 capability = "publish_candidate"
 template = "github.publish_candidate.v1"
-bound_values = { owner = "EXAMPLE-OWNER", repository = "EXAMPLE-REPOSITORY" }
 grantable_operations = ["publish_candidate"]
 
-[[hosts."api.github.com".rules]]
-action = "network:request"
-resource = "api.github.com/*"
-effect = "allow"
-condition = { agent = "forge", method = "POST", path_prefix = "/repos/EXAMPLE-OWNER/EXAMPLE-REPOSITORY/pulls" }
+[agents.forge.contract_bindings.bound_values]
+owner = "EXAMPLE-OWNER"
+repository = "EXAMPLE-REPOSITORY"
 
 [agents.lens.services.github]
 capability = "record_evidence"
@@ -51,14 +89,11 @@ account = "agent"
 service = "github"
 capability = "record_evidence"
 template = "github.record_evidence.v1"
-bound_values = { owner = "EXAMPLE-OWNER", repository = "EXAMPLE-REPOSITORY" }
 grantable_operations = ["record_evidence"]
 
-[[hosts."api.github.com".rules]]
-action = "network:request"
-resource = "api.github.com/*"
-effect = "allow"
-condition = { agent = "lens", method = "POST", path_prefix = "/repos/EXAMPLE-OWNER/EXAMPLE-REPOSITORY/issues/" }
+[agents.lens.contract_bindings.bound_values]
+owner = "EXAMPLE-OWNER"
+repository = "EXAMPLE-REPOSITORY"
 
 [agents.relay.services.github]
 capability = "integrate_candidate"
@@ -69,14 +104,11 @@ account = "agent"
 service = "github"
 capability = "integrate_candidate"
 template = "github.integrate_candidate.v1"
-bound_values = { owner = "EXAMPLE-OWNER", repository = "EXAMPLE-REPOSITORY" }
 grantable_operations = ["integrate_candidate"]
 
-[[hosts."api.github.com".rules]]
-action = "network:request"
-resource = "api.github.com/*"
-effect = "allow"
-condition = { agent = "relay", method = "PUT", path_prefix = "/repos/EXAMPLE-OWNER/EXAMPLE-REPOSITORY/pulls/" }
+[agents.relay.contract_bindings.bound_values]
+owner = "EXAMPLE-OWNER"
+repository = "EXAMPLE-REPOSITORY"
 
 # Authorize each selected stored credential for api.github.com through the
 # existing credential policy. This fragment grants no credential permission.

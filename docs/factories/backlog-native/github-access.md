@@ -190,10 +190,9 @@ and satisfy merge requirements. The gateway does not infer a native acceptance
 decision from a GitHub comment or validate that the supplied SHA was accepted.
 
 The focused control is `tests/proxy_contracts/test_github_factory_access.py`.
-It loads the shipped definitions, runs a real native proxy against owned HTTP
+It loads the shipped definition and policy fragment, runs a real native proxy against owned HTTP
 targets, observes all read paths, every offered write, repository and role
-refusals, unchanged metadata-only access, redirect credential custody and the
-role effects. It changes only the fixture origin and HTTP auth
+refusals, unchanged metadata-only access and redirect credential custody. It changes only the fixture origin and HTTP auth
 transport. This is controlled protocol evidence, not proof of disposable
 sandbox adoption, live GitHub access, actual provider mutations or media import.
 Retain those reached guest/provider results and missing inputs separately in

@@ -11,6 +11,7 @@ import json
 from pathlib import Path
 
 import httpx
+import tomlkit
 import yaml
 
 from tests.blackbox.host.uds_transport import UDSProxyTransport
@@ -28,8 +29,9 @@ from tests.proxy_contracts.test_gateway_redirect import (
 
 REPO = Path(__file__).resolve().parents[2]
 GITHUB = REPO / "cli/src/safeyolo/services/github.yaml"
+POLICY = REPO / "docs/factories/backlog-native/github-policy.example.toml"
 ROLES = {
-    "analyst": "read_actions",
+    "ci-analyst": "read_actions",
     "forge": "publish_candidate",
     "lens": "record_evidence",
     "relay": "integrate_candidate",
@@ -52,58 +54,32 @@ def _prepare(directory, definition):
     store_credential(data, VAULT_NAME, VAULT_CREDENTIAL)
 
 
-def _binding(agent, service, capability, contract, values):
-    operations = [op["name"] for op in contract["operations"]]
-    return f'''
-[[agents.{agent}.contract_bindings]]
-service = "{service}"
-capability = "{capability}"
-template = "{contract['template']}"
-bound_values = {{ {', '.join(f'{key} = {json.dumps(value)}' for key, value in values.items())} }}
-grantable_operations = {json.dumps(operations)}
-'''
-
-
-def _policy(definition, port, roles, *, values, redirect_port=None):
-    service = definition["name"]
-    text = f'''[hosts."127.0.0.1"]
-service = "{service}"
-credentials = ["synthetic-gateway-vault:*"]
-[hosts."*"]
-egress = "deny"
-[[credential_rules]]
-name = "synthetic-gateway-vault"
-patterns = ["{VAULT_CREDENTIAL}"]
-allowed_hosts = ["127.0.0.1"]
-header_names = ["authorization", "x-rundeck-auth-token"]
-'''
-    if redirect_port is not None:
-        text += f'''[hosts."127.0.0.2:{redirect_port}"]
-egress = "allow"
-'''
-    for agent, capability in roles.items():
-        text += f'''[agents.{agent}.services.{service}]
-capability = "{capability}"
-token = "{VAULT_NAME}"
-'''
-        contract = definition["capabilities"][capability].get("contract")
-        if contract:
-            text += _binding(agent, service, capability, contract, values)
-        paths = {
-            "read_actions": [("GET", PREFIX + "/actions/**")],
-            "publish_candidate": [("POST", PREFIX + "/pulls")],
-            "record_evidence": [("POST", PREFIX + "/issues/*/comments")],
-            "integrate_candidate": [("PUT", PREFIX + "/pulls/*/merge")],
-            "read_work": [("GET", PREFIX + "/issues/**"), ("GET", PREFIX + "/pulls/**")],
-        }[capability]
-        for method, path in paths:
-            text += f'''[[hosts."127.0.0.1".rules]]
-action = "network:request"
-resource = "127.0.0.1/*"
-effect = "allow"
-condition = {{ agent = "{agent}", method = "{method}", path_prefix = "{path.split('*', 1)[0]}" }}
-'''
-    return text
+def _policy(port, redirect_port):
+    source = POLICY.read_text().replace("api.github.com", "127.0.0.1").replace(
+        "EXAMPLE-OWNER", "selected").replace("EXAMPLE-REPOSITORY", "project")
+    document = tomlkit.parse(source)
+    host = document["hosts"]["127.0.0.1"]
+    host["credentials"] = ["synthetic-gateway-vault:*"]
+    for rule in host["rules"]:
+        rule["condition"]["port"] = port
+    for agent in document["agents"].values():
+        agent["services"]["github"]["token"] = VAULT_NAME
+    document["hosts"]["*"] = {"egress": "deny"}
+    document["hosts"][f"127.0.0.2:{redirect_port}"] = {"egress": "allow"}
+    document["agents"]["metadata"] = {"services": {"github": {
+        "capability": "read_work", "token": VAULT_NAME,
+    }}}
+    for suffix in ("issues/", "pulls/"):
+        host["rules"].append({
+            "action": "network:request", "resource": "127.0.0.1/*", "effect": "allow",
+            "condition": {"agent": "metadata", "method": "GET", "port": port,
+                          "path_prefix": PREFIX + "/" + suffix},
+        })
+    document["credential_rules"] = [{
+        "name": "synthetic-gateway-vault", "patterns": [VAULT_CREDENTIAL],
+        "allowed_hosts": ["127.0.0.1"], "header_names": ["authorization"],
+    }]
+    return tomlkit.dumps(document)
 
 
 def _token(proxy, agent, service, capability):
@@ -121,13 +97,12 @@ def _token(proxy, agent, service, capability):
 def test_github_repository_read_write_and_redirect_scope(proxy_backend, tmp_path):
     definition = yaml.safe_load(GITHUB.read_text())
     _prepare(tmp_path, definition)
-    values = {"owner": "selected", "repository": "project"}
     with _origin("127.0.0.1") as origin, _origin("127.0.0.2") as download:
         port, download_port = origin.server_address[1], download.server_address[1]
         artifact = PREFIX + "/actions/artifacts/3/zip"
         download_url = f"http://127.0.0.2:{download_port}/retained.zip?signature=fixture"
         origin.redirect_paths[artifact] = download_url
-        policy = _policy(definition, port, ROLES, values=values, redirect_port=download_port)
+        policy = _policy(port, download_port)
         with launch_proxy(
             proxy_backend, tmp_path, policy, native_policy=True, agent_api=True,
             gateway_services_dir=tmp_path / "services",
@@ -149,10 +124,10 @@ def test_github_repository_read_write_and_redirect_scope(proxy_backend, tmp_path
                 PREFIX + "/actions/artifacts/3",
                 artifact,
             ):
-                with httpx.Client(transport=UDSProxyTransport(proxy.paths["analyst"]),
+                with httpx.Client(transport=UDSProxyTransport(proxy.paths["ci-analyst"]),
                                   follow_redirects=True, timeout=5) as client:
                     response = client.get(url + path,
-                                          headers={"Authorization": f"Bearer {tokens['analyst']}"})
+                                          headers={"Authorization": f"Bearer {tokens['ci-analyst']}"})
                 assert response.status_code == 200, response.text
                 if path == artifact:
                     assert [row.status_code for row in response.history] == [302]
@@ -184,13 +159,13 @@ def test_github_repository_read_write_and_redirect_scope(proxy_backend, tmp_path
 
             before = len(origin.requests), len(download.requests)
             refusals = [
-                ("analyst", "GET", "/repos/other/project/actions/runs/1", None),
-                ("analyst", "GET", "/repos/selected/other/actions/runs/1", None),
-                ("analyst", "GET", PREFIX + "/actions/runs/1?unknown=true", None),
-                ("analyst", "POST", PREFIX + "/actions/runs/1/rerun", {}),
-                ("analyst", "POST", PREFIX + "/pulls", writes[0][3]),
-                ("analyst", "POST", PREFIX + "/issues/9/comments", writes[1][3]),
-                ("analyst", "PUT", PREFIX + "/pulls/7/merge", writes[2][3]),
+                ("ci-analyst", "GET", "/repos/other/project/actions/runs/1", None),
+                ("ci-analyst", "GET", "/repos/selected/other/actions/runs/1", None),
+                ("ci-analyst", "GET", PREFIX + "/actions/runs/1?unknown=true", None),
+                ("ci-analyst", "POST", PREFIX + "/actions/runs/1/rerun", {}),
+                ("ci-analyst", "POST", PREFIX + "/pulls", writes[0][3]),
+                ("ci-analyst", "POST", PREFIX + "/issues/9/comments", writes[1][3]),
+                ("ci-analyst", "PUT", PREFIX + "/pulls/7/merge", writes[2][3]),
                 ("metadata", "GET", PREFIX + "/actions/runs/1", None),
                 ("forge", "PUT", PREFIX + "/pulls/7/merge", writes[2][3]),
                 ("lens", "POST", PREFIX + "/pulls", writes[0][3]),
@@ -199,7 +174,7 @@ def test_github_repository_read_write_and_redirect_scope(proxy_backend, tmp_path
                 ("forge", "POST", "/repos/selected/other/pulls", writes[0][3]),
                 ("lens", "POST", "/repos/other/project/issues/9/comments", writes[1][3]),
                 ("relay", "PUT", "/repos/selected/other/pulls/7/merge", writes[2][3]),
-                ("analyst", "GET", "/repos/other/project/actions/runs/1", "plain"),
+                ("ci-analyst", "GET", "/repos/other/project/actions/runs/1", "plain"),
             ]
             for agent, method, path, body in refusals:
                 headers = {} if body == "plain" else {"Authorization": f"Bearer {tokens[agent]}"}
@@ -209,7 +184,7 @@ def test_github_repository_read_write_and_redirect_scope(proxy_backend, tmp_path
                 assert status == 403, (agent, method, path, status, result)
             assert (len(origin.requests), len(download.requests)) == before
             status, _, _ = request(proxy.paths["forge"], url + PREFIX + "/actions/runs/1",
-                                   headers={"Authorization": f"Bearer {tokens['analyst']}"})
+                                   headers={"Authorization": f"Bearer {tokens['ci-analyst']}"})
             assert status == 403
             for record in origin.requests:
                 assert _authorization(_wire(record)) == [f"Bearer {VAULT_CREDENTIAL}".encode()]
@@ -218,7 +193,7 @@ def test_github_repository_read_write_and_redirect_scope(proxy_backend, tmp_path
                 assert VAULT_CREDENTIAL.encode() not in wire
                 assert all(token.encode() not in wire for token in tokens.values())
             # A token issued to the analyst grants no authority at the redirect host.
-            status, _, _ = request(proxy.paths["analyst"], download_url,
-                                   headers={"Authorization": f"Bearer {tokens['analyst']}"})
+            status, _, _ = request(proxy.paths["ci-analyst"], download_url,
+                                   headers={"Authorization": f"Bearer {tokens['ci-analyst']}"})
             assert status == 503
             assert len(download.requests) == before[1]
