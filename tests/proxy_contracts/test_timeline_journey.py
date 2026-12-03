@@ -217,7 +217,7 @@ def test_frozen_report_projection_formats_and_generated_reference(frozen, tmp_pa
     assert machine.returncode == 0, machine.stderr
     report = json.loads(machine.stdout)
     assert report['audience'] == 'operator_only' and report['factory']['snapshot_id'] == snapshot
-    assert [page['work_id'] for page in report['timelines']] == [ROOT]
+    assert [page['work_id'] for page in report['timelines']] == [ROOT, BLOCKER]
     assert report['largest_delay_ms'] == 60000
     assert PRIVATE not in machine.stdout
     artifact = human(selected, 'factory', 'report', 'backlog', '--html')
@@ -225,8 +225,8 @@ def test_frozen_report_projection_formats_and_generated_reference(frozen, tmp_pa
     assert artifact.stdout.startswith('<!doctype html>')
     assert PRIVATE not in artifact.stdout and 'operator only' in artifact.stdout
     assert f'revision:{ROOT}:00000000000000000001' in artifact.stdout
-    assert 'href="#work-0"' in artifact.stdout
-    assert 'Optional share diagnostic' not in artifact.stdout
+    assert f'href="#{report["timelines"][0]["local_ref"]}"' in artifact.stdout
+    assert 'Optional share diagnostic' in artifact.stdout
     refused = selected.cli('factory', 'report', 'backlog', '--html')
     assert refused.returncode == 1 and refused.stdout == ''
     assert 'mutually exclusive' in refused.stderr
