@@ -1499,6 +1499,17 @@ kind = "cargo"
 target = "host_names"
 module = ""
 owner = "proxy/tests/host_names.rs"
+scope = "Decoded host-name handoff to the network guard"
+adapter = "Production codec and guard; no network"
+
+[[witnesses]]
+paths = ["proxy/component-tests/inspection/host_names.rs"]
+controls = ["BB-39"]
+kind = "cargo"
+manifest = "proxy/src/inspection/Cargo.toml"
+target = "lib"
+module = "host_names_tests"
+owner = "proxy/src/inspection/src/lib.rs"
 scope = "Host-name normalization and internationalized-name tables"
 adapter = "Checked-in name tables and witnesses; no network"
 

@@ -4,6 +4,7 @@ mod inspection;
 pub use inspection::*;
 mod codec_tables;
 pub mod credential_text;
+pub mod host_names;
 pub mod http_content;
 pub mod resources;
 pub mod secret;
@@ -18,3 +19,7 @@ mod http_content_tests;
 #[cfg(test)]
 #[path = "../../../component-tests/inspection/unit/inspection_tests.rs"]
 mod inspection_tests;
+
+#[cfg(test)]
+#[path = "../../../component-tests/inspection/host_names.rs"]
+mod host_names_tests;

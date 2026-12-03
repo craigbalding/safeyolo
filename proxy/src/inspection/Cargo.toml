@@ -19,3 +19,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order", "arbitrary_precision", "raw_value"] }
 zeroize = "1"
 zstd = { version = "=0.14.3", default-features = false }
+
+[dev-dependencies]
+ring = "0.17"
+tempfile = "3"
