@@ -135,6 +135,23 @@ pub(crate) async fn read(
             value
         }
     };
+    // Work text stays out of the shared Agent API timeline. The owning
+    // operator can add selected labels through its existing local Work read.
+    if value["current"]["title"].is_null() {
+        let metadata = open(root).and_then(|mut conn| {
+            work::read(&mut conn, room, Actor::Operator, id).map_err(Into::into)
+        });
+        match metadata {
+            Ok(metadata) => {
+                value["current"]["title"] = metadata["title"].clone();
+                value["current"]["external_ref"] = metadata["external_ref"].clone();
+            }
+            Err(error) => {
+                value["current"]["title"] = Value::Null;
+                value["metadata"] = json!({"status":"unavailable","reason":error.to_string()});
+            }
+        }
+    }
     value["instance_dir"] = json!(root);
     value["ok"] = json!(true);
     value["status"] = json!(if value["source"]["freshness"] == "stale" {
@@ -346,6 +363,7 @@ fn show_detail(value: &Value, attempt: Option<i64>) -> Result<(), Error> {
         );
     }
     operator_output::work_timeline(&view)?;
+    operator_output::field("Title source", &value["metadata"]["status"]);
     for event in view["events"].as_array().into_iter().flatten() {
         println!(
             "  {} · {} · {} · Work {} v{}",
@@ -503,6 +521,7 @@ pub(crate) async fn run(root: &Path, args: &[String]) -> Result<(), Error> {
         match input.as_str() {
             "q" | "\u{1b}" => return Ok(()),
             "r" | "n" => {
+                let previous_rows = slots.len();
                 if input == "n" {
                     if offset + 10 < slots.len() {
                         offset += 10;
@@ -526,6 +545,9 @@ pub(crate) async fn run(root: &Path, args: &[String]) -> Result<(), Error> {
                             }
                         }
                         page = next;
+                        if input == "n" && slots.len() > previous_rows {
+                            offset = previous_rows;
+                        }
                     }
                     _ => println!(
                         "Refresh failed; retaining the last successful observation and cutoff."
@@ -577,6 +599,7 @@ fn export_timeline(value: &Value) -> Value {
             "pending_truncated",
             "related_work_truncated",
             "refresh_error",
+            "metadata",
         ],
     );
     result["source"] = fields(

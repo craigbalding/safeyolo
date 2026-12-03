@@ -1034,12 +1034,6 @@ fn confirm(prompt: &str) -> Result<(), Error> {
 pub async fn run(config: &Path, args: &[String]) -> Result<(), Error> {
     let selected_arguments = crate::operator_output::without_json(args);
     let args = selected_arguments.as_slice();
-    if let [kind, name, options @ ..] = args
-        && kind == "report"
-    {
-        let root = config.parent().ok_or("instance root is missing")?;
-        return crate::coord_rooms::timeline_cli::factory_report(root, name, options).await;
-    }
     if args.is_empty() || args == ["--help"] {
         println!("{HELP}");
         return Ok(());
@@ -1053,6 +1047,7 @@ pub async fn run(config: &Path, args: &[String]) -> Result<(), Error> {
     host_platform::in_config(config, async {
         let root = host_platform::config_dir();
         match args {
+            [kind,name,options @ ..] if kind=="report" => crate::coord_rooms::timeline_cli::factory_report(&root,name,options).await,
             [kind,file,options @ ..] if kind=="setup" => setup::run(&root,Path::new(file),options).await,
             [kind,file,rest @ ..] if kind=="check" || kind=="approve" => {
                 if kind=="check" && !rest.is_empty() || kind=="approve" && !rest.is_empty() && rest!=["--yes"] { return Err("usage: factory check FILE | approve FILE [--yes]".into()); }

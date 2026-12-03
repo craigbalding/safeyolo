@@ -78,7 +78,7 @@ def frozen(tmp_path):
     approved = selected.cli('factory', 'approve', str(REPO / 'docs/factories/backlog-native/backlog.toml'), '--yes')
     assert approved.returncode == 0, approved.stderr
     snapshot = json.loads(approved.stdout)['snapshot_id']
-    state = {'arrivals': False, 'status': 200, 'requests': [], 'empty': False}
+    state = {'arrivals': False, 'status': 200, 'requests': [], 'empty': False, 'many': False, 'labels': True}
 
     class Reply(BaseHTTPRequestHandler):
         def log_message(self, *_):
@@ -95,6 +95,8 @@ def frozen(tmp_path):
                 return
             if query.get('timeline') == ['true']:
                 reply = frozen_timeline(query['work_id'][0], snapshot)
+                if not state['labels']:
+                    reply['current'].pop('title')
                 reply['current']['private_body'] = PRIVATE
                 reply['events'][0]['private_body'] = PRIVATE
                 if query['work_id'][0] != ROOT:
@@ -108,9 +110,16 @@ def frozen(tmp_path):
                          'output': {'summary': PRIVATE}},
                         {'work_id': BLOCKER, 'title': 'Optional share diagnostic', 'state': 'done',
                          'factory': {'reference': {'name': 'other', 'snapshot_id': snapshot}}}]
+                if state['many']:
+                    rows.extend(dict(rows[0], work_id=f'work-{129 + i:032x}',
+                                     title=f'Installed policy fixture {i}') for i in range(18))
                 if state['arrivals']:
                     rows.insert(0, dict(rows[0], work_id=NEW, title='New arrival'))
-                reply = {'items': [] if state['empty'] else rows, 'next_after': None, 'observed_at': CUTOFF,
+                after = query.get('after', [''])[0]
+                rows = [row for row in rows if row['work_id'] > after]
+                limit = int(query.get('limit', ['10'])[0])
+                next_after = rows[limit - 1]['work_id'] if len(rows) > limit else None
+                reply = {'items': [] if state['empty'] else rows[:limit], 'next_after': next_after, 'observed_at': CUTOFF,
                          'source': {'recorder': 'frozen-synthetic-coord'}}
             data = json.dumps(reply).encode()
             self.send_response(200)
@@ -272,3 +281,37 @@ def test_fixed_clock_transcript_comes_from_spec(frozen):
         output += until(b'q\r\n')
         assert process.wait(timeout=5) == 0
     assert output.decode().replace('\r\n', '\n') == expected
+
+
+def test_terminal_returns_to_filtered_source_page_and_position(frozen):
+    selected, state, _ = frozen
+    state['many'] = True
+    with terminal(selected, arguments=['coord', 'work', 'timeline', 'backlog']) as (process, master, until):
+        until(b'Select a row,')
+        os.write(master, b'/policy\n')
+        until(b'Select a row,')
+        os.write(master, b'n\n')
+        page = until(b'Select a row,')
+        assert b'position 11' in page
+        os.write(master, b'11\n')
+        selected_work = until(b'a GENERATION attempt')
+        assert f'work-{137:032x}'.encode() in selected_work
+        os.write(master, b'back\n')
+        back = until(b'Select a row,')
+        assert b'Filter: policy' in back and b'position 11' in back
+        os.write(master, b'r\n')
+        assert b'position 11' in until(b'Select a row,')
+        os.write(master, b'q\n')
+        assert process.wait(timeout=5) == 0
+
+
+def test_missing_operator_labels_preserves_timeline_evidence(frozen):
+    selected, state, _ = frozen
+    state['labels'] = False
+    result = selected.cli('coord', 'work', 'timeline', 'backlog', ROOT)
+    assert result.returncode == 0, result.stderr
+    value = json.loads(result.stdout)
+    assert value['work_id'] == ROOT and value['events']
+    assert value['current']['title'] is None
+    assert value['metadata']['status'] == 'unavailable'
+    assert value['status'] == 'partial'
