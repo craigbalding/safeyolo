@@ -2152,6 +2152,21 @@
       "help": "Read retained history.\nUsage: safeyolo factory history NAME [--since SEQUENCE]\n\nsetup guides the selected contract through approval, preparation, role-local authentication and supervised start. --preview shows contract changes and current role observations without changes. Select --preview --json for complete proposed/previous contracts, or type details before approval. --yes approves only the snapshot; it does not confirm fresh identities. Repeat setup to reuse valid staging, identities, workspaces and checkpoints.\ncheck validates the contract. approve selects its immutable content; it does not start roles. Select --json for the complete check or approval receipt; approval prompts stay on stderr.\nprepare provisions declared agents, rooms and staging without starting a model. Each harness needs its own agent-local login.\nrun starts the approved roles and verifies their actual readiness. Missing checkpoints require --confirm-fresh-identity once, only when those roles' configured identities or memberships have never received targeted attention in any configured room. Clearing room messages does not reset attention.\nstop preserves identities, checkpoints and messages; run restarts that same state without confirmation.\ndoctor is read-only and names the failed role or room. send targets the approved operator-input role. Direct agent diagnosis and recovery remain available.\n"
     },
     {
+      "path": "factory report",
+      "args": "NAME [--json|--html] [--after WORK_ID] [--limit N]",
+      "purpose": "Read the retained Factory selection and its permitted Work timelines.",
+      "options": [],
+      "aliases": [],
+      "route": "native",
+      "delegate_help": true,
+      "owner": "proxy/src/coord_rooms/timeline_cli.rs",
+      "interaction": "delegated",
+      "signatures": [
+        "safeyolo factory report NAME [--json|--html] [--after WORK_ID] [--limit N]"
+      ],
+      "help": "Read the retained Factory selection and its permitted Work timelines.\nUsage: safeyolo factory report NAME [--json|--html] [--after WORK_ID] [--limit N]\n\nUse the owning host account and selected instance. Supply the Factory name once. The retained approved snapshot supplies its room and source selection. Human output shows actionable waits, the largest evidenced ready-to-access delay and missing investigation evidence. --json emits one schema_version 1 factory_report. --html emits a self-contained snapshot to stdout. The machine formats are mutually exclusive. Errors use stderr and exit 1; failed HTML generation writes no artifact bytes.\n\nThe export audience is operator_only. The selected projection excludes raw Work bodies, output summaries, contracts, credentials and unrelated Factory records before serialization. Local generation grants no publication authority. Each timeline retains its own source freshness, evidence cutoff, raw event identities, attempts and nullable durations. Missing or partial sources stay visible. A stale retained read freezes ages; a reopened HTML snapshot keeps the original cutoff. Use page.next_after with --after to continue. Default limit is 10; maximum 200. A missing investigation link remains unavailable. Timing does not establish a scheduling cause.\n\nExample: safeyolo factory report backlog --html > factory-report.html\nReference: safeyolo cli reference > safeyolo-cli-reference.html"
+    },
+    {
       "path": "factory release",
       "purpose": "Use the selected factory release operation.",
       "args": "NAME --target URL [--target URL ...] [--room ROOM] [--yes]",
@@ -2836,8 +2851,8 @@
     },
     {
       "path": "coord work timeline",
-      "args": "ROOM WORK_ID [--after CURSOR] [--limit N]",
-      "purpose": "Read attributable Work handoffs and recorded lifecycle events.",
+      "args": "ROOM [WORK_ID] [--after CURSOR] [--limit N] [--state STATE]",
+      "purpose": "Open a room Work timeline, then inspect an exact Work and attempt.",
       "options": [],
       "aliases": [],
       "route": "native",
@@ -2845,9 +2860,9 @@
       "owner": "proxy/src/coord_rooms/work_cli.rs",
       "interaction": "delegated",
       "signatures": [
-        "safeyolo coord work timeline ROOM WORK_ID [--after CURSOR] [--limit N]"
+        "safeyolo coord work timeline ROOM [WORK_ID] [--after CURSOR] [--limit N] [--state STATE]"
       ],
-      "help": "Read attributable Work handoffs and recorded lifecycle events.\nUsage: safeyolo coord work timeline ROOM WORK_ID [--after CURSOR] [--limit N] [--json]\n\nUse the owning host account for the selected instance. The read shows the next participant, open action age, exact attempts, sources and missing coverage. Cause stays unknown without an observed blocker. Access and claimed_at do not prove execution. It does not claim, wake, approve or retry Work.\n\nPages contain at most 200 events and 65536 bytes. Pass next_after as --after to continue at the recorded observation cutoff. Current state is labelled separately. Agents use read_work_timeline with current room receive access on every page. Agent and operator event IDs refer to the same retained records. Historical missing observations stay missing. If the proxy is unavailable, the local read freezes ages at its last retained observation and marks the result stale.\n\nExample: safeyolo coord work timeline backlog WORK_ID --json"
+      "help": "Open a room Work timeline, then inspect an exact Work and attempt.\nUsage: safeyolo coord work timeline ROOM [WORK_ID] [--after CURSOR] [--limit N] [--state STATE] [--json]\n\nUse the owning host account for the selected instance. From coord status ROOM, open this journey with the same room. In a terminal, omit WORK_ID to select a stable numbered row. Type /TEXT to filter, n/p for position, r to refresh, q to leave. Select a row, a GENERATION for an attempt, b for an evidenced blocker, Back or Esc then Enter to return. New arrivals retain existing row identities, filters and position. Only a source-recorded cause supplies a blocker; overlap remains unknown.\n\nAn explicit WORK_ID, redirected stdin or stdout, or --json returns one bounded read without a prompt. --state filters a room list (open, claimed, done, cancelled). --after continues the source page. Limits are 1..200 (default 10 for lists, 50 for an explicit Work); event pages retain the producer's 65536-byte bound. Full event identities, raw millisecond times, claim/output generations, eligible participants, sources, coverage and nullable durations use schema_version 1. Lists have kind work_timeline_list; Work reads retain the shared timeline schema. status distinguishes current, partial, stale and empty. A failed read returns ok=false, status restricted/unavailable/failed, the selected room/Work, error.message and error.retry with exit 1. No failure is an empty success.\n\nIf a live read fails, available local evidence is stale; ages freeze at its retained cutoff. During an interactive refresh, keep the last successful observation and selection. Local reads do not establish current automatic authority. Historical show --version and ordinary show retain full authority and acceptance detail. Timeline reads do not claim, wake, approve or retry Work.\n\nExample: safeyolo coord work timeline backlog\nScript: safeyolo coord work timeline backlog WORK_ID --json"
     },
     {
       "path": "coord work release",
@@ -4622,6 +4637,19 @@
       "empty_events": "No events on this page.",
       "continue": "Continue: {command}",
       "detail": "Full identities, millisecond timestamps and event sources: add --json."
+    },
+    "timeline_journey": {
+      "list_prompt": "Select a row, /TEXT filter, n/p position, r refresh, or q to leave: ",
+      "detail_prompt": "a GENERATION attempt · all attempts · b blocker · n events · r refresh · Back/Esc then Enter · q leave: ",
+      "empty": "No Work on this page.",
+      "unknown_cause": "Cause: unknown; no permitted observed blocker. Overlap does not establish a blocker.",
+      "discover": "Open Work and waits: {timeline_command}",
+      "row": "{timeline_row}  {timeline_title} · execution {timeline_state} · {timeline_interval}"
+    },
+    "factory_report": {
+      "title": "{factory} · Factory report · {report_status}",
+      "audience": "Audience: operator only · snapshot {factory_snapshot}",
+      "delay": "Largest evidenced ready-to-access delay: {report_delay_ms} ms"
     }
   },
   "decisions": {
@@ -5566,6 +5594,24 @@
       "section": "11",
       "line": 3478,
       "transcript": "$ safeyolo demo --help\nRun an owned tiny-web-app demonstration.\nUsage: safeyolo demo [--task tiny-web-app] [--workspace PATH] [--agent NAME]\n                    [--auth-file FILE] [--keep]\nCreates its owned workspace and agent; requires selected coding-client authentication.\nBy default, clean up its owned runtime after the demonstration.\nUse --keep to retain its workspace and result.\n$ safeyolo instance run --ephemeral -- safeyolo status\nInstance: temporary private instance\nProxy: not started\nAgents: none configured\n$\n"
+    },
+    {
+      "id": "timeline-fixed-clock",
+      "section": "Work timeline",
+      "line": 0,
+      "transcript": "$ safeyolo coord work timeline backlog\nbacklog · Work timeline · current\nObservation cutoff: 2026-12-01T11:20:00Z\nFilter:  · position 1\n1  Installed policy fixtures · execution open · lens answer_check · 1380000 ms · cause supervisor_deferred · work-00000000000000000000000000000128\n2  Optional share diagnostic · execution done · no ready action shown · partial\nSelect a row, /TEXT filter, n/p position, r refresh, or q to leave: q\n"
+    },
+    {
+      "id": "factory-report-snapshot",
+      "section": "Factory report",
+      "line": 0,
+      "transcript": "$ safeyolo factory report backlog --html > factory-report.html\n$ safeyolo cli reference > safeyolo-cli-reference.html\n# Both files are local snapshots. The report audience is operator only.\n"
+    },
+    {
+      "id": "timeline-event-identity",
+      "section": "Work timeline",
+      "line": 0,
+      "transcript": "$ safeyolo coord work timeline backlog work-00000000000000000000000000000127 --json\n# Selected fields from the frozen synthetic source; the result also carries coverage and pagination.\n{\"schema_version\":1,\"work_id\":\"work-00000000000000000000000000000127\",\"events\":[{\"event_id\":\"revision:work-00000000000000000000000000000127:00000000000000000001\",\"work_version\":1,\"claim_generation\":1,\"target_generation\":0,\"source\":\"revision\",\"at\":1796120400000}],\"observed_at\":1796124000000}\n"
     }
   ],
   "bindings": {
@@ -5736,7 +5782,17 @@
     "timeline_actor": "Authenticated durable participant ID of the current required Work action.",
     "timeline_action": "Canonical current required action kind; observation does not grant authority.",
     "timeline_operation": "Actual retained participant-read operation or canonical mutation operation.",
-    "timeline_revision": "First retained immutable Work revision; earlier missing revisions are not reconstructed."
+    "timeline_revision": "First retained immutable Work revision; earlier missing revisions are not reconstructed.",
+    "timeline_command": "Explicit timeline command preserving the selected instance path and room.",
+    "timeline_result": "Schema version 1 canonical timeline/list: raw IDs, generations, timestamps, nullable durations, source freshness, coverage and next_after. Failed reads carry selected target, ok=false, status and error with exit 1.",
+    "factory_report": "Schema version 1, kind factory_report, audience operator_only; retained factory name/snapshot, room, minimum timeline cutoff, per-source freshness, page cursor, largest_delay_ms, nullable next_investigation and projected timelines.",
+    "timeline_row": "Stable display reference retained for the exact Work ID during this session.",
+    "timeline_title": "Permitted Work title from the selected room.",
+    "timeline_state": "Canonical execution state, separate from output acceptance.",
+    "timeline_interval": "First ready action, eligible participant and nullable open age from the selected Work timeline; cause requires source evidence.",
+    "report_status": "Factory report read state: current, empty, stale or partial; failed reads return an error and retain the selection.",
+    "factory_snapshot": "Retained approved Factory snapshot digest selecting the report room and Work.",
+    "report_delay_ms": "Largest recorded ready-to-access duration on the selected event pages; null remains unavailable."
   },
   "scenario_bindings": {
     "operator_home": "/home/sam",

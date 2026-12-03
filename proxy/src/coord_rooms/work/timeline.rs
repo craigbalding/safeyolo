@@ -96,6 +96,8 @@ pub(crate) fn read(
     result["current"]["acceptance_status"] = summary;
     result["related_work_truncated"] = json!(count > 200 || pending.len() > 20);
     result["current"]["assignment"] = json!(root.assignee);
+    result["current"]["title"] = json!(root.title);
+    result["current"]["external_ref"] = json!(root.external_ref);
     Ok(result)
 }
 

@@ -1,0 +1,274 @@
+"""Installed timeline navigation with frozen producer replies and real Work controls.
+
+The frozen replies test rendering, not supervisor scheduling or live acceptance.
+The real producer and private historical input remain in test_work_timeline.
+"""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+import pytest
+import tomlkit
+
+from tests.proxy_contracts import test_work_timeline
+from tests.proxy_contracts.test_native_coord_operator import terminal
+from tests.proxy_contracts.test_native_policy_cli import NativeInstance, native_inputs
+from tests.proxy_contracts.test_work_timeline import ROOM, create, mutation
+
+instance = test_work_timeline.instance
+
+REPO = Path(__file__).resolve().parents[2]
+ROOT = 'work-00000000000000000000000000000127'
+BLOCKER = 'work-00000000000000000000000000000128'
+NEW = 'work-00000000000000000000000000000001'
+CUTOFF = 1796124000000  # 2026-12-01 11:20 UTC
+PRIVATE = 'PRIVATE-WORK-BODY-DO-NOT-EXPORT'
+
+
+def frozen_timeline(identifier, snapshot):
+    root = identifier == ROOT
+    event = {'event_id': f'revision:{identifier}:00000000000000000001',
+             'at': CUTOFF - 3600000, 'work_id': identifier, 'work_version': 1,
+             'claim_generation': 1, 'target_generation': 0, 'source': 'revision',
+             'operation': 'coord.work.create', 'actor': {'kind': 'operator', 'id': 'operator'},
+             'boundaries': {'state': 'open'}, 'ended_handoff': {'ready_to_access_ms': 60000}}
+    return {'schema_version': 1, 'room_id': 'rm-fixture', 'room_name': 'backlog',
+            'origin_instance_id': 'sy-fixture', 'work_id': identifier, 'observed_at': CUTOFF,
+            'source': {'recorder': 'frozen-synthetic-coord', 'clock': 'unix_ms', 'precision_ms': 1,
+                       'freshness': 'current'},
+            'current': {'title': 'Installed policy fixtures' if root else 'Optional share diagnostic',
+                        'state': 'open' if root else 'done', 'version': 1, 'claim_generation': 1, 'target_generation': 0,
+                        'factory': {'name': 'backlog', 'snapshot_id': snapshot}, 'read_at': CUTOFF,
+                        'acceptance_status': {'state': 'pending', 'reason': 'no_output'}},
+            'coverage': {'status': 'partial', 'observed_execution': 'unavailable',
+                         'root_revisions': {'complete': True}},
+            'pending': [{'action': {'key': 'action-fixture', 'work_id': identifier,
+                                   'participant': {'kind': 'agent', 'id': 'lens'},
+                                   'kind': 'answer_check', 'claim_generation': 1},
+                         'ready_at': CUTOFF - 1380000, 'open_age_ms': 1380000,
+                         'ready_to_access_ms': None, 'observed_execution': None,
+                         'cause': {'status': 'observed', 'kind': 'supervisor_deferred',
+                                   'source': 'frozen-synthetic-supervisor',
+                                   'blocking_work': {'room_name': 'backlog', 'work_id': BLOCKER}}
+                         if root else 'unknown'}],
+            'events': [event], 'next_after': None, 'private_body': PRIVATE}
+
+
+@pytest.fixture
+def frozen(tmp_path):
+    artifacts = native_inputs()[0]
+    root = tmp_path / 'frozen-instance'
+    environment = dict(os.environ, SAFEYOLO_NATIVE_CONFIG_DIR=str(root))
+    initialized = subprocess.run([str(artifacts / 'safeyolo'), '--instance-dir', str(root),
+                                  '--json', 'init'], capture_output=True, text=True,
+                                 env=environment, timeout=15)
+    assert initialized.returncode == 0, initialized.stderr
+    (root / 'bin').mkdir()
+    (root / 'bin/safeyolo').symlink_to(artifacts / 'safeyolo')
+    # NativeInstance's command helper reads a marker. This fixture has a
+    # frozen HTTP producer, not a running product or a readiness witness.
+    (root / 'data/ready.json').write_text(json.dumps({'admin_port': 9090}))
+    selected = NativeInstance(root, None, {}, environment)
+    approved = selected.cli('factory', 'approve', str(REPO / 'docs/factories/backlog-native/backlog.toml'), '--yes')
+    assert approved.returncode == 0, approved.stderr
+    snapshot = json.loads(approved.stdout)['snapshot_id']
+    state = {'arrivals': False, 'status': 200, 'requests': [], 'empty': False}
+
+    class Reply(BaseHTTPRequestHandler):
+        def log_message(self, *_):
+            pass  # The fixture has no request log; assertions use selected paths.
+
+        def do_GET(self):
+            parsed = urlsplit(self.path)
+            query = parse_qs(parsed.query)
+            state['requests'].append(self.path)
+            if state['status'] != 200:
+                self.send_response(state['status'])
+                self.end_headers()
+                self.wfile.write(b'{"error":"fixture source unavailable"}')
+                return
+            if query.get('timeline') == ['true']:
+                reply = frozen_timeline(query['work_id'][0], snapshot)
+                reply['current']['private_body'] = PRIVATE
+                reply['events'][0]['private_body'] = PRIVATE
+                if query['work_id'][0] != ROOT:
+                    reply['pending'] = []
+                if reply['pending'] and isinstance(reply['pending'][0]['cause'], dict):
+                    reply['pending'][0]['cause']['private_body'] = PRIVATE
+            else:
+                rows = [{'work_id': ROOT, 'title': 'Installed policy fixtures', 'state': 'open',
+                         'version': 1, 'claim_generation': 1, 'target_generation': 0,
+                         'factory': {'reference': {'name': 'backlog', 'snapshot_id': snapshot}},
+                         'output': {'summary': PRIVATE}},
+                        {'work_id': BLOCKER, 'title': 'Optional share diagnostic', 'state': 'done',
+                         'factory': {'reference': {'name': 'other', 'snapshot_id': snapshot}}}]
+                if state['arrivals']:
+                    rows.insert(0, dict(rows[0], work_id=NEW, title='New arrival'))
+                reply = {'items': [] if state['empty'] else rows, 'next_after': None, 'observed_at': CUTOFF,
+                         'source': {'recorder': 'frozen-synthetic-coord'}}
+            data = json.dumps(reply).encode()
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json')
+            self.send_header('Content-Length', str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+    server = ThreadingHTTPServer(('127.0.0.1', 0), Reply)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    document = tomlkit.parse((root / 'config.toml').read_text())
+    document['admin_port'] = server.server_port
+    (root / 'config.toml').write_text(tomlkit.dumps(document))
+    try:
+        yield selected, state, snapshot
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+
+def human(selected, *args, stdin=None):
+    return subprocess.run([str(native_inputs()[0] / 'safeyolo'), '--instance-dir', str(selected.root), *args],
+                          env=selected.environment, capture_output=True, text=True,
+                          input=stdin, timeout=15)
+
+
+def test_frozen_explicit_and_redirected_reads_never_prompt(frozen):
+    selected, state, _ = frozen
+    for stdin in (None, '', 'not a selection\n'):
+        result = human(selected, 'coord', 'work', 'timeline', 'backlog', stdin=stdin)
+        assert result.returncode == 0, result.stderr
+        assert 'Select a row' not in result.stdout
+        assert 'Installed policy fixtures' in result.stdout
+    result = human(selected, 'coord', 'work', 'timeline', 'backlog', ROOT)
+    assert result.returncode == 0, result.stderr
+    assert 'supervisor_deferred' in result.stdout and BLOCKER in result.stdout
+    assert 'Cause: unknown;' not in result.stdout
+    machine = selected.cli('coord', 'work', 'timeline', 'backlog', ROOT)
+    value = json.loads(machine.stdout)
+    assert value['schema_version'] == 1 and value['status'] == 'partial'
+    assert value['pending'][0]['ready_to_access_ms'] is None
+    assert value['events'][0]['event_id'] in result.stdout
+    state['empty'] = True
+    empty = json.loads(selected.cli('coord', 'work', 'timeline', 'backlog').stdout)
+    assert empty['status'] == 'empty' and empty['items'] == []
+
+
+def test_frozen_terminal_selection_blocker_and_refresh_continuity(frozen):
+    selected, state, _ = frozen
+    with terminal(selected, arguments=['coord', 'work', 'timeline', 'backlog']) as (process, master, until):
+        initial = until(b'Select a row,')
+        assert b'1  Installed policy fixtures' in initial
+        os.write(master, b'/policy\n')
+        until(b'Select a row,')
+        state['arrivals'] = True
+        os.write(master, b'r\n')
+        refreshed = until(b'Select a row,')
+        assert b'1  Installed policy fixtures' in refreshed
+        os.write(master, b'1\n')
+        until(b'a GENERATION attempt')
+        os.write(master, b'a 1\n')
+        assert b'Selected attempt: claim generation 1' in until(b'a GENERATION attempt')
+        os.write(master, b'b\n')
+        assert b'Optional share diagnostic' in until(b'a GENERATION attempt')
+        os.write(master, b'back\n')
+        assert b'Selected attempt: claim generation 1' in until(b'a GENERATION attempt')
+        state['status'] = 503
+        os.write(master, b'r\n')
+        retained = until(b'a GENERATION attempt')
+        assert b'Refresh failed' in retained and b'2026-12-01T11:20:00Z' in retained
+        os.write(master, b'back\n')
+        restored = until(b'Select a row,')
+        assert b'Filter: policy' in restored and b'position 1' in restored
+        os.write(master, b'q\n')
+        assert process.wait(timeout=5) == 0
+    assert any(parse_qs(urlsplit(path).query).get('work_id') == [ROOT] for path in state['requests'])
+    assert any(parse_qs(urlsplit(path).query).get('work_id') == [BLOCKER] for path in state['requests'])
+
+
+def test_frozen_report_projection_formats_and_generated_reference(frozen, tmp_path):
+    selected, _, snapshot = frozen
+    machine = selected.cli('factory', 'report', 'backlog')
+    assert machine.returncode == 0, machine.stderr
+    report = json.loads(machine.stdout)
+    assert report['audience'] == 'operator_only' and report['factory']['snapshot_id'] == snapshot
+    assert [page['work_id'] for page in report['timelines']] == [ROOT]
+    assert report['largest_delay_ms'] == 60000
+    assert PRIVATE not in machine.stdout
+    artifact = human(selected, 'factory', 'report', 'backlog', '--html')
+    assert artifact.returncode == 0 and artifact.stderr == ''
+    assert artifact.stdout.startswith('<!doctype html>')
+    assert PRIVATE not in artifact.stdout and 'operator only' in artifact.stdout
+    assert f'revision:{ROOT}:00000000000000000001' in artifact.stdout
+    assert 'href="#work-0"' in artifact.stdout
+    assert 'Optional share diagnostic' not in artifact.stdout
+    refused = selected.cli('factory', 'report', 'backlog', '--html')
+    assert refused.returncode == 1 and refused.stdout == ''
+    assert 'mutually exclusive' in refused.stderr
+    missing = human(selected, 'factory', 'report', 'missing', '--html')
+    assert missing.returncode == 1 and missing.stdout == ''
+    reference = human(selected, 'cli', 'reference')
+    assert reference.returncode == 0
+    assert 'timeline-fixed-clock' in reference.stdout
+    assert 'id="factory-report"' in reference.stdout
+    assert 'ROOM [WORK_ID]' in reference.stdout
+    (tmp_path / 'factory-report.html').write_text(artifact.stdout)
+    (tmp_path / 'cli-reference.html').write_text(reference.stdout)
+
+
+def test_live_journey_reuses_historical_show_and_freezes_stale_ages(instance):
+    work = mutation(instance, 'alice', 'claim', create(instance))
+    identifier = work['work_id']
+    for args in (('work', 'timeline', ROOM), ('work', 'timeline', ROOM, identifier),
+                 ('work', 'show', ROOM, identifier, '--version', '1')):
+        result = instance.cli('coord', *args)
+        assert result.returncode == 0, result.stderr
+        assert json.loads(result.stdout)
+    before = json.loads(instance.cli('coord', 'work', 'timeline', ROOM, identifier).stdout)
+    with terminal(instance, arguments=['coord', 'work', 'timeline', ROOM]) as (process, master, until):
+        until(b'Select a row,')
+        os.write(master, b'1\n')
+        until(b'a GENERATION attempt')
+        os.write(master, b'back\n')
+        until(b'Select a row,')
+        os.write(master, b'q\n')
+        assert process.wait(timeout=5) == 0
+    instance.process.terminate()
+    assert instance.process.wait(timeout=15) == 0
+    stale = json.loads(instance.cli('coord', 'work', 'timeline', ROOM, identifier).stdout)
+    assert stale['status'] == 'stale'
+    again = json.loads(instance.cli('coord', 'work', 'timeline', ROOM, identifier).stdout)
+    assert stale['observed_at'] == again['observed_at'] <= before['observed_at']
+    assert stale['pending'] == again['pending']
+
+
+@pytest.mark.parametrize(('status', 'expected'), [(403, 'restricted'), (404, 'unavailable'), (503, 'failed')])
+def test_frozen_machine_failure_preserves_selected_target(frozen, status, expected):
+    selected, state, _ = frozen
+    state['status'] = status
+    result = selected.cli('coord', 'work', 'timeline', 'backlog', ROOT)
+    assert result.returncode == 1
+    value = json.loads(result.stdout)
+    assert value['schema_version'] == 1 and value['ok'] is False
+    assert value['status'] == expected
+    assert value['room_name'] == 'backlog' and value['work_id'] == ROOT
+    assert value['error']['retry'] and result.stderr
+
+
+def test_fixed_clock_transcript_comes_from_spec(frozen):
+    selected, _, _ = frozen
+    spec = json.loads((REPO / 'proxy/operator-cli.json').read_text())
+    expected = next(e['transcript'] for e in spec['examples'] if e['id'] == 'timeline-fixed-clock')
+    expected = expected.split('\n', 1)[1]
+    with terminal(selected, arguments=['coord', 'work', 'timeline', 'backlog']) as (process, master, until):
+        output = until(b'or q to leave: ')
+        os.write(master, b'q\n')
+        output += until(b'q\r\n')
+        assert process.wait(timeout=5) == 0
+    assert output.decode().replace('\r\n', '\n') == expected
