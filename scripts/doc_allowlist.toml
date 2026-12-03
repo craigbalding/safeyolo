@@ -84,6 +84,7 @@ user_facing_docs = [
     "docs/factories.md",
     "docs/factories/backlog-coordinator.md",
     "docs/factories/backlog-native-adoption.md",
+    "docs/factories/backlog-native/github-access.md",
     "docs/factories/backlog-native/coordinator.md",
     "docs/factories/backlog-native/owner.md",
     "docs/factories/backlog-native/reviewer.md",

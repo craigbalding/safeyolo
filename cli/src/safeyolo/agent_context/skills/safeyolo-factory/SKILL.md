@@ -10,6 +10,13 @@ design and troubleshooting copilot, not a new controller, runner, queue, or
 workflow engine. The factory TOML, role contracts, approved snapshot, Coord
 state, and supervisors remain authoritative.
 
+Start with the repeated outcome and each role's required effects. Discover
+existing service definitions, effective grants, credential owners and provider
+constraints before preparing access. Reuse a sufficient capability contract;
+prepare only its missing part. The [service-selection workflow](references/design.md#select-service-access)
+connects the existing gateway, policy, authoring and commissioning owners.
+A Coord-only factory can skip external service setup.
+
 ## Select the workflow
 
 For executable admission and output checks, use the installed

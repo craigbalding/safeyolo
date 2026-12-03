@@ -501,11 +501,15 @@ impl ContractOperation {
             if parameter.is_empty() || parameter.contains('{') {
                 return None;
             }
-            let constraint = self.request.path_params.get(parameter)?;
-            if constraint.equals_var.is_empty() {
-                return None;
-            }
-            let value = safe_path_component(values.get(&constraint.equals_var)?)?;
+            // An approved operation can leave an identifier unconstrained while
+            // binding its enclosing repository or other scope. Wire enforcement
+            // still matches the complete template and checks bound parameters.
+            let value = match self.request.path_params.get(parameter) {
+                Some(constraint) if !constraint.equals_var.is_empty() => {
+                    safe_path_component(values.get(&constraint.equals_var)?)?
+                }
+                _ => "*".to_owned(),
+            };
             path.replace_range(start..=end, &value);
             // A literal brace inside an approved value remains unresolved as in Python.
             if value.contains(['{', '}']) {

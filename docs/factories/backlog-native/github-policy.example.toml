@@ -1,0 +1,85 @@
+# Optional native-backlog instance fragment, not a complete policy.
+# Replace EXAMPLE-OWNER / EXAMPLE-REPOSITORY and credential references before
+# assessment/adoption. Merge through the selected instance's existing owner.
+# The separate analyst is not another supervised backlog role.
+# Do not retain broader API network rules and claim repository confinement.
+[hosts."api.github.com"]
+service = "github"
+
+[agents.ci-analyst.services.github]
+capability = "read_actions"
+token = "github-actions-read"
+account = "agent"
+
+[[agents.ci-analyst.contract_bindings]]
+service = "github"
+capability = "read_actions"
+template = "github.read_actions.v1"
+bound_values = { owner = "EXAMPLE-OWNER", repository = "EXAMPLE-REPOSITORY" }
+grantable_operations = ["read_run", "read_attempt", "list_attempt_jobs", "read_job", "read_job_logs", "read_attempt_logs", "list_run_artifacts", "read_artifact", "download_artifact"]
+
+[[hosts."api.github.com".rules]]
+action = "network:request"
+resource = "api.github.com/*"
+effect = "allow"
+condition = { agent = "ci-analyst", method = "GET", path_prefix = "/repos/EXAMPLE-OWNER/EXAMPLE-REPOSITORY/actions/" }
+
+[agents.forge.services.github]
+capability = "publish_candidate"
+token = "github-pr-publish"
+account = "agent"
+
+[[agents.forge.contract_bindings]]
+service = "github"
+capability = "publish_candidate"
+template = "github.publish_candidate.v1"
+bound_values = { owner = "EXAMPLE-OWNER", repository = "EXAMPLE-REPOSITORY" }
+grantable_operations = ["publish_candidate"]
+
+[[hosts."api.github.com".rules]]
+action = "network:request"
+resource = "api.github.com/*"
+effect = "allow"
+condition = { agent = "forge", method = "POST", path_prefix = "/repos/EXAMPLE-OWNER/EXAMPLE-REPOSITORY/pulls" }
+
+[agents.lens.services.github]
+capability = "record_evidence"
+token = "github-evidence"
+account = "agent"
+
+[[agents.lens.contract_bindings]]
+service = "github"
+capability = "record_evidence"
+template = "github.record_evidence.v1"
+bound_values = { owner = "EXAMPLE-OWNER", repository = "EXAMPLE-REPOSITORY" }
+grantable_operations = ["record_evidence"]
+
+[[hosts."api.github.com".rules]]
+action = "network:request"
+resource = "api.github.com/*"
+effect = "allow"
+condition = { agent = "lens", method = "POST", path_prefix = "/repos/EXAMPLE-OWNER/EXAMPLE-REPOSITORY/issues/" }
+
+[agents.relay.services.github]
+capability = "integrate_candidate"
+token = "github-integrate"
+account = "agent"
+
+[[agents.relay.contract_bindings]]
+service = "github"
+capability = "integrate_candidate"
+template = "github.integrate_candidate.v1"
+bound_values = { owner = "EXAMPLE-OWNER", repository = "EXAMPLE-REPOSITORY" }
+grantable_operations = ["integrate_candidate"]
+
+[[hosts."api.github.com".rules]]
+action = "network:request"
+resource = "api.github.com/*"
+effect = "allow"
+condition = { agent = "relay", method = "PUT", path_prefix = "/repos/EXAMPLE-OWNER/EXAMPLE-REPOSITORY/pulls/" }
+
+# Authorize each selected stored credential for api.github.com through the
+# existing credential policy. This fragment grants no credential permission.
+# Artifact/log redirects need separate network admission for the observed
+# download host; do not map that host to github or send it the gateway token.
+# Git fetch/push remains on github-git and the existing Git transport.
