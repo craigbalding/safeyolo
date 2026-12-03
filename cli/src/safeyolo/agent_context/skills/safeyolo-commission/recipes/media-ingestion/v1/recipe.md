@@ -150,6 +150,13 @@ scope before preparing a missing part. The definition, policy fragment and
 fixed executor above are the existing composition; do not generate a second
 job interface or accept arbitrary job options.
 
+For a controlled gateway-access walkthrough, reuse the owned fixed-operation
+provider in `tests/proxy_contracts/test_media_recipe_gateway.py`. Expose that
+provider through the disposable instance's gateway to its designated worker.
+Keep its synthetic provider credential on the disposable host. This trial
+needs no media acquisition, library access or requalification of the importer;
+it establishes only the selected service operation and adjacent refusals.
+
 For a controlled trial, use the existing commissioning and policy owners to
 adopt the reviewed definition and merged policy into a disposable instance.
 Inspect current resource use, the selected guest and broader effective access
@@ -192,11 +199,13 @@ PY
 Through this same guest binding and controlled target, verify that another
 job path, a query such as `argString=unselected-control`, and a JSON options
 body are refused before job submission. Check the provider's execution records
-to establish that refused calls started no job. The successful reply is a job
-submission, not completed import. The existing executor owner follows its
-execution ID to completion and verifies the artifact-bound import receipt and
-application result described above. Preserve a reached failure or uncertain
-effect before retrying. Do not infer success from process state.
+to establish that refused calls started no job. With the controlled provider,
+retain its observed named operation and refusals; no library result is proved.
+If the operator selects an actual media import, the successful provider reply
+is a job submission. The existing executor owner then follows its execution ID
+to completion and verifies the artifact-bound import receipt and application
+result described above. Preserve a reached failure or uncertain effect before
+retrying. Do not infer success from process state.
 
 The native protocol control in
 `tests/proxy_contracts/test_media_recipe_gateway.py` loads this exact definition
