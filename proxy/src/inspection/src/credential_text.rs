@@ -270,5 +270,5 @@ impl Headers {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/credential_text_private.rs"]
+#[path = "../../../component-tests/inspection/unit/credential_text_private.rs"]
 mod tests;

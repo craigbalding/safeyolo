@@ -10,11 +10,11 @@ pub mod secret;
 pub mod text;
 
 #[cfg(test)]
-#[path = "../tests/unit/http_content_buffer_tests.rs"]
+#[path = "../../../component-tests/inspection/unit/http_content_buffer_tests.rs"]
 mod http_content_buffer_tests;
 #[cfg(test)]
-#[path = "../tests/unit/http_content_tests.rs"]
+#[path = "../../../component-tests/inspection/unit/http_content_tests.rs"]
 mod http_content_tests;
 #[cfg(test)]
-#[path = "../tests/unit/inspection_tests.rs"]
+#[path = "../../../component-tests/inspection/unit/inspection_tests.rs"]
 mod inspection_tests;

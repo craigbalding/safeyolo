@@ -96,13 +96,13 @@ def main() -> int:
     actual = hashlib.sha256(encoded).hexdigest()
     if actual != EXPECTED_SHA256:
         raise SystemExit(f"generated data hash changed: {actual}")
-    destination = Path(__file__).parents[1] / "inspection/data/inspection/unicode.json"
+    destination = Path(__file__).parents[1] / "data/inspection/unicode.json"
     destination.write_bytes(encoded)
     print(f"wrote {destination} ({len(encoded)} bytes, sha256 {actual})")
 
-    aliases = Path(__file__).parents[1] / "inspection/data/inspection/NameAliases-15.0.0.txt"
+    aliases = Path(__file__).parents[1] / "data/inspection/NameAliases-15.0.0.txt"
     entries = name_entries(aliases)
-    names_destination = Path(__file__).parents[1] / "inspection/data/inspection/names.txt"
+    names_destination = Path(__file__).parents[1] / "data/inspection/names.txt"
     names_destination.write_text(
         "# Python 3.12.14 / Unicode 15.0.0 canonical scalar names and aliases\n"
         "# Names are uppercase ASCII; values are Unicode scalar values in hex.\n"

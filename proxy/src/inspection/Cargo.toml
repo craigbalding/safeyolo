@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.94"
 publish = false
-license-file = "../../LICENSE"
+license-file = "../../../LICENSE"
 
 [dependencies]
 base64 = "0.23"

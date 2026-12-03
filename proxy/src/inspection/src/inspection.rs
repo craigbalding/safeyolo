@@ -417,7 +417,7 @@ struct PythonUnicodeCategories {
 
 fn python_unicode_categories() -> &'static PythonUnicodeCategories {
     static DATA: LazyLock<PythonUnicodeCategories> = LazyLock::new(|| {
-        serde_json::from_str(include_str!("../data/inspection/unicode.json"))
+        serde_json::from_str(include_str!("../../../data/inspection/unicode.json"))
             .expect("validated Python 3.12 Unicode category tables")
     });
     &DATA
@@ -440,7 +440,7 @@ fn python_unicode_name(name: &str) -> Option<char> {
         return None;
     }
     static DATA: LazyLock<Vec<PythonUnicodeName>> = LazyLock::new(|| {
-        include_str!("../data/inspection/names.txt")
+        include_str!("../../../data/inspection/names.txt")
             .lines()
             .filter(|line| !line.is_empty() && !line.starts_with('#'))
             .map(|line| {
@@ -2387,5 +2387,5 @@ const BUILTINS: &str = r###"{
 }"###;
 
 #[cfg(test)]
-#[path = "../tests/unit/inspection_private.rs"]
+#[path = "../../../component-tests/inspection/unit/inspection_private.rs"]
 mod tests;

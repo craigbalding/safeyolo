@@ -25,7 +25,7 @@ from pathlib import Path
 
 from generate_export_big5 import validate_data
 
-OUTPUT = Path(__file__).resolve().parents[1] / "inspection/src/codec_tables.rs"
+OUTPUT = Path(__file__).resolve().parents[1] / "src/inspection/src/codec_tables.rs"
 BIG5_DATA = Path(__file__).with_name("export_big5_corrections.json")
 
 

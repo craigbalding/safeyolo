@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.94"
 publish = false
-license-file = "../../LICENSE"
+license-file = "../../../LICENSE"
 
 [dependencies]
 libc = "0.2"
@@ -13,3 +13,7 @@ serde_json = { version = "1", features = ["preserve_order", "arbitrary_precision
 
 [build-dependencies]
 serde_json = { version = "1", features = ["preserve_order"] }
+
+[[test]]
+name = "terminal_input"
+path = "../../component-tests/operator_cli_terminal.rs"

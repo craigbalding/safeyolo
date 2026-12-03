@@ -108,7 +108,7 @@ fn source_pattern_backslash_parity_matches_python_oracle() {
     let python = env::var_os("SAFEYOLO_POLICY_PYTHON")
         .expect("SAFEYOLO_POLICY_PYTHON must point to the source Python runtime");
     let script = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("tests")
+        .join("../../component-tests/inspection")
         .join("credential_text_source_oracle.py");
     let output = Command::new(python)
         .arg(script)

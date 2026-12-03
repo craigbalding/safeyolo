@@ -921,5 +921,5 @@ fn decode_utf32(body: &[u8], little: bool) -> Result<Zeroizing<String>, TextErro
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/text_private.rs"]
+#[path = "../../../component-tests/inspection/unit/text_private.rs"]
 mod tests;

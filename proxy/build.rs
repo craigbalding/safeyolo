@@ -41,26 +41,14 @@ fn main() {
     paths.push(PathBuf::from("coord-timeline/Cargo.toml"));
     paths.push(PathBuf::from("coord-timeline/src/schema.sql"));
     sources(Path::new("python-json/src"), &mut paths);
-    sources(Path::new("inspection/src"), &mut paths);
-    sources(Path::new("operator-cli/src"), &mut paths);
-    paths.extend(
-        [
-            "inspection/Cargo.toml",
-            "operator-cli/Cargo.toml",
-            "operator-cli/build.rs",
-        ]
-        .map(PathBuf::from),
-    );
     for name in ["names.txt", "unicode.json"] {
-        paths.push(PathBuf::from("inspection/data/inspection").join(name));
+        paths.push(PathBuf::from("data/inspection").join(name));
     }
     paths.sort();
     let mut hash = Sha256::new();
     println!("cargo:rerun-if-changed=src");
     println!("cargo:rerun-if-changed=vendor");
-    println!("cargo:rerun-if-changed=inspection/src");
-    println!("cargo:rerun-if-changed=inspection/data");
-    println!("cargo:rerun-if-changed=operator-cli/src");
+    println!("cargo:rerun-if-changed=data/inspection");
     println!("cargo:rerun-if-changed=../host-executor/src");
     println!("cargo:rerun-if-changed=project/src");
     println!("cargo:rerun-if-changed=python-json/src");

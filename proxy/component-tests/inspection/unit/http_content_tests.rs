@@ -124,7 +124,8 @@ fn full_decode_has_no_streaming_threshold_and_prefix_is_only_retention() {
 fn actual_python_decoder_oracle() {
     let python =
         std::env::var("SAFEYOLO_PYTHON").expect("set SAFEYOLO_PYTHON to the source environment");
-    let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let directory =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../component-tests/inspection");
     let output = std::process::Command::new(python)
         .arg(directory.join("http_content_source.py"))
         .arg(directory.join("http_content_source.json"))
