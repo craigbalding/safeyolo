@@ -3,6 +3,7 @@
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
 
+pub mod monitor;
 pub mod supervisor;
 
 pub const SCHEMA: &str = include_str!("schema.sql");

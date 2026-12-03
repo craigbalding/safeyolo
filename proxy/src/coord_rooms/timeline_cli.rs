@@ -135,21 +135,35 @@ pub(crate) async fn read(
             value
         }
     };
-    // Work text stays out of the shared Agent API timeline. The owning
-    // operator can add selected labels through its existing local Work read.
+    // Labels and exact publication metadata belong to the owning-host read.
+    // Never join them to a different canonical Work version.
     if value["current"]["title"].is_null() {
-        let metadata = open(root).and_then(|mut conn| {
-            work::read(&mut conn, room, Actor::Operator, id).map_err(Into::into)
-        });
-        match metadata {
-            Ok(metadata) => {
+        value["current"]["title"] = Value::Null;
+    }
+    let metadata = open(root)
+        .and_then(|mut conn| work::read(&mut conn, room, Actor::Operator, id).map_err(Into::into));
+    match metadata {
+        Ok(metadata) if metadata["version"] == value["current"]["version"] => {
+            if value["current"]["title"].is_null() {
                 value["current"]["title"] = metadata["title"].clone();
                 value["current"]["external_ref"] = metadata["external_ref"].clone();
             }
-            Err(error) => {
-                value["current"]["title"] = Value::Null;
-                value["metadata"] = json!({"status":"unavailable","reason":error.to_string()});
-            }
+            value["current"]["target_ref"] = metadata["target_ref"].clone();
+            value["current"]["publication"] = fields(
+                &metadata["output"],
+                &[
+                    "work_version",
+                    "claim_generation",
+                    "execution_outcome",
+                    "published_at",
+                ],
+            );
+        }
+        Ok(_) => {
+            value["metadata"] = json!({"status":"unavailable","reason":"Work changed during the metadata read; refresh the same Work"})
+        }
+        Err(error) => {
+            value["metadata"] = json!({"status":"unavailable","reason":error.to_string()})
         }
     }
     value["instance_dir"] = json!(root);
@@ -598,124 +612,6 @@ pub(crate) async fn run(root: &Path, args: &[String]) -> Result<(), Error> {
     }
 }
 
-/// The default audience is the owning operator. There is deliberately no public
-/// export switch without an instance-owned publication selection.
-fn export_timeline(value: &Value) -> Value {
-    let mut result = fields(
-        value,
-        &[
-            "schema_version",
-            "ok",
-            "status",
-            "room_id",
-            "room_name",
-            "origin_instance_id",
-            "work_id",
-            "observed_at",
-            "source",
-            "coverage",
-            "pending",
-            "events",
-            "next_after",
-            "pending_truncated",
-            "related_work_truncated",
-            "refresh_error",
-            "metadata",
-        ],
-    );
-    result["source"] = fields(
-        &value["source"],
-        &["recorder", "clock", "precision_ms", "freshness"],
-    );
-    result["events"] = json!(
-        value["events"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .map(|event| fields(
-                event,
-                &[
-                    "event_id",
-                    "at",
-                    "source",
-                    "work_id",
-                    "work_version",
-                    "claim_generation",
-                    "target_generation",
-                    "actor",
-                    "operation",
-                    "boundaries",
-                    "handoff",
-                    "ended_handoff",
-                    "action",
-                    "observation"
-                ]
-            ))
-            .collect::<Vec<_>>()
-    );
-    result["pending"] = json!(
-        value["pending"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .map(|wait| {
-                let mut projected = fields(
-                    wait,
-                    &[
-                        "action",
-                        "ready_at",
-                        "action_received_at",
-                        "receipt_observer",
-                        "receipt_origin",
-                        "ready_at_source",
-                        "first_participant_access",
-                        "open_age_ms",
-                        "ready_to_receipt_ms",
-                        "ready_to_access_ms",
-                        "observed_execution",
-                        "age_cutoff",
-                    ],
-                );
-                projected["cause"] = if wait["cause"].is_object() {
-                    let mut cause = fields(
-                        &wait["cause"],
-                        &[
-                            "status",
-                            "kind",
-                            "source",
-                            "at",
-                            "clock",
-                            "blocking_invocation_id",
-                        ],
-                    );
-                    cause["blocking_work"] =
-                        fields(&wait["cause"]["blocking_work"], &["room_name", "work_id"]);
-                    cause
-                } else {
-                    wait["cause"].clone()
-                };
-                projected
-            })
-            .collect::<Vec<_>>()
-    );
-    result["current"] = fields(
-        &value["current"],
-        &[
-            "title",
-            "external_ref",
-            "state",
-            "version",
-            "claim_generation",
-            "target_generation",
-            "factory",
-            "assignment",
-            "acceptance_status",
-            "read_at",
-        ],
-    );
-    result
-}
-
 fn cause_label(cause: &Value) -> String {
     if cause["status"] == "observed" && !cause["source"].is_null() {
         format!(
@@ -730,83 +626,52 @@ fn cause_label(cause: &Value) -> String {
     }
 }
 
-fn html_escape(value: &str) -> String {
-    value
-        .replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-        .replace('\'', "&#39;")
-}
-
-fn report_html(report: &Value) -> String {
-    let mut html = format!(
-        "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\"><title>SafeYOLO Factory report</title><style>body{{font:16px system-ui;max-width:76rem;margin:2rem auto;padding:1rem;background:#fafafa;color:#172026}}a{{color:#1255a1}}table{{border-collapse:collapse;width:100%}}td,th{{text-align:left;padding:.6rem;border-bottom:1px solid #ccc}}pre{{white-space:pre-wrap;overflow-wrap:anywhere}}section{{margin:2rem 0}}:target{{outline:2px solid #1255a1}}</style><h1>{} · Factory report</h1><p>Audience: operator only. Local generation grants no publication authority.</p><p>Evidence cutoff: {} · {}. A reopened snapshot keeps this cutoff.</p><p>Snapshot: {}</p><p>Largest evidenced ready-to-access delay: {} ms. Next investigation: unavailable without a recorded investigation link.</p><nav>",
-        html_escape(&text(&report["factory"]["name"])),
-        html_escape(&timeline_time(&report["observed_at"])),
-        html_escape(&text(&report["status"])),
-        html_escape(&text(&report["factory"]["snapshot_id"])),
-        html_escape(&text(&report["largest_delay_ms"]))
-    );
-    for (index, page) in report["timelines"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .enumerate()
-    {
-        html.push_str(&format!(
-            "<a href=\"#work-{index}\">{} </a>",
-            html_escape(&text(&page["current"]["title"]))
-        ));
-    }
-    html.push_str("</nav><h2>Actionable waits</h2><table><tr><th>Work</th><th>Next actor</th><th>Open age (ms)</th><th>Cause</th></tr>");
-    for (index, page) in report["timelines"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .enumerate()
-    {
-        for wait in page["pending"].as_array().into_iter().flatten() {
-            html.push_str(&format!("<tr><td><a href=\"#work-{index}\">{}</a></td><td>{}</td><td>{}</td><td>{}</td></tr>",html_escape(&text(&page["current"]["title"])),html_escape(&text(&wait["action"]["participant"]["id"])),html_escape(&text(&wait["open_age_ms"])),html_escape(&cause_label(&wait["cause"]))));
-        }
-    }
-    html.push_str("</table>");
-    for (index, page) in report["timelines"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .enumerate()
-    {
-        html.push_str(&format!("<section id=\"work-{index}\"><h2>{}</h2><p>{} · {}</p><details><summary>Events, attempts, sources and coverage</summary><pre>{}</pre></details><a href=\"#\">Back to waits</a></section>",html_escape(&text(&page["current"]["title"])),html_escape(&text(&page["work_id"])),html_escape(&text(&page["status"])),html_escape(&serde_json::to_string_pretty(page).expect("JSON Value serializes"))));
-    }
-    html.push_str("<h2>Coverage and pagination</h2><pre>");
-    html.push_str(&html_escape(
-        &serde_json::to_string_pretty(&report["page"]).expect("JSON Value serializes"),
-    ));
-    html.push_str("</pre></html>\n");
-    html
-}
-
 pub(crate) async fn factory_report(root: &Path, name: &str, args: &[String]) -> Result<(), Error> {
     let html = args.iter().any(|a| a == "--html");
     if html && operator_output::json_requested() {
         return Err("--json and --html are mutually exclusive".into());
     }
-    let rest = args
-        .iter()
-        .filter(|a| a.as_str() != "--html")
-        .cloned()
-        .collect::<Vec<_>>();
+    let mut rest = Vec::new();
+    let mut evidence = Value::Null;
+    let mut audience = None;
+    let mut seen = std::collections::BTreeSet::new();
+    let mut arguments = args.iter();
+    while let Some(arg) = arguments.next() {
+        match arg.as_str() {
+            "--html" => {}
+            "--evidence" | "--audience" => {
+                if !seen.insert(arg) {
+                    return Err(format!("duplicate option {arg}").into());
+                }
+                let path = arguments
+                    .next()
+                    .ok_or("report option requires a file path")?;
+                let value: Value = serde_json::from_slice(&std::fs::read(path)?)?;
+                if arg == "--evidence" {
+                    evidence = value;
+                } else {
+                    audience = Some(value);
+                }
+            }
+            _ => rest.push(arg.clone()),
+        }
+    }
     let (positional, options) = options(&rest)?;
     if !positional.is_empty() || args.iter().filter(|a| a.as_str() == "--html").count() > 1 {
         return Err(
             "usage: factory report NAME [--json|--html] [--after WORK_ID] [--limit N]".into(),
         );
     }
-    let report = match read_factory_report(root, name, &options).await {
+    let source_report = match read_factory_report(root, name, &options).await {
         Ok(value) => value,
         Err(error) => {
-            if operator_output::json_requested() {
+            if operator_output::json_requested() && audience.is_some() {
+                operator_output::json(
+                    &json!({"schema_version":1,"kind":"factory_report","ok":false,
+                    "status":"unavailable","audience":"selected_report","exported_at":crate::coord_rooms::now(),
+                    "error":{"message":"Selected source unavailable; no disclosed report was generated."}}),
+                )?;
+            } else if operator_output::json_requested() {
                 let mut value = failure("", None, &error);
                 value["room_name"] = Value::Null;
                 value["instance_dir"] = json!(root);
@@ -817,10 +682,17 @@ pub(crate) async fn factory_report(root: &Path, name: &str, args: &[String]) -> 
             return Err(error);
         }
     };
+    let report = safeyolo_coord_timeline::monitor::build_report(
+        &source_report,
+        &evidence,
+        audience.as_ref(),
+        crate::coord_rooms::now(),
+    )
+    .map_err(|error| -> Error { error.into() })?;
     let status = report["status"].as_str().unwrap_or("partial");
     let snapshot_id = text(&report["factory"]["snapshot_id"]);
     if html {
-        print!("{}", report_html(&report));
+        print!("{}", safeyolo_coord_timeline::monitor::report_html(&report));
     } else if operator_output::json_requested() {
         operator_output::json(&report)?;
     } else {
@@ -829,17 +701,24 @@ pub(crate) async fn factory_report(root: &Path, name: &str, args: &[String]) -> 
             crate::cli_spec::template(
                 "factory_report",
                 "title",
-                &[("factory", name), ("report_status", status)]
+                &[
+                    ("factory", &text(&report["factory"]["name"])),
+                    ("report_status", status)
+                ]
             )
         );
-        println!(
-            "{}",
-            crate::cli_spec::template(
-                "factory_report",
-                "audience",
-                &[("factory_snapshot", &snapshot_id)]
-            )
-        );
+        if report["audience"] == "operator_only" {
+            println!(
+                "{}",
+                crate::cli_spec::template(
+                    "factory_report",
+                    "audience",
+                    &[("factory_snapshot", &snapshot_id)]
+                )
+            );
+        } else {
+            println!("Audience: selected report. This file grants no source access.");
+        }
         println!("Evidence cutoff: {}", timeline_time(&report["observed_at"]));
         println!(
             "{}",
@@ -849,7 +728,35 @@ pub(crate) async fn factory_report(root: &Path, name: &str, args: &[String]) -> 
                 &[("report_delay_ms", &text(&report["largest_delay_ms"]))]
             )
         );
-        println!("Next investigation: unavailable without a recorded investigation link.");
+        println!(
+            "Oldest actionable wait: {} ms",
+            text(&report["oldest_wait"]["elapsed_ms"])
+        );
+        println!(
+            "Next investigation: {}",
+            text(&report["next_investigation"])
+        );
+        println!("Exported: {}", timeline_time(&report["exported_at"]));
+        for investigation in report["investigations"].as_array().into_iter().flatten() {
+            println!(
+                "{} · {} · {} · experiment {} ms · advisory allowance",
+                text(&investigation["hypothesis"]),
+                text(&investigation["owner"]),
+                text(&investigation["disposition"]),
+                text(&investigation["experiment_cost_ms"])
+            );
+        }
+        for attempt in report["ci"].as_array().into_iter().flatten() {
+            println!(
+                "CI run {} attempt {} job {} · {} · provider wall {} ms · {}",
+                text(&attempt["run_id"]),
+                text(&attempt["run_attempt"]),
+                text(&attempt["id"]),
+                text(&attempt["origin"]),
+                text(&attempt["provider_wall_ms"]),
+                text(&attempt["url"])
+            );
+        }
         for page in report["timelines"].as_array().into_iter().flatten() {
             if page["ok"] == false {
                 show_detail(page, None)?;
@@ -866,11 +773,13 @@ pub(crate) async fn factory_report(root: &Path, name: &str, args: &[String]) -> 
                 );
             }
         }
-        println!(
-            "Open waits: safeyolo --instance-dir {} coord work timeline {}",
-            shlex::try_quote(&root.display().to_string())?,
-            shlex::try_quote(&text(&report["room_name"]))?
-        );
+        if report["audience"] == "operator_only" {
+            println!(
+                "Open waits: safeyolo --instance-dir {} coord work timeline {}",
+                shlex::try_quote(&root.display().to_string())?,
+                shlex::try_quote(&text(&report["room_name"]))?
+            );
+        }
         if status == "empty" {
             println!("No Work in this Factory snapshot on this page.");
         }
@@ -899,8 +808,35 @@ async fn read_factory_report(root: &Path, name: &str, options: &Options) -> Resu
     let mut timelines = Vec::new();
     for (id, result) in futures_util::future::join_all(reads).await {
         match result {
-            Ok(value) => timelines.push(export_timeline(&value)),
+            Ok(value) => timelines.push(value),
             Err(error) => timelines.push(failure(&snapshot.room, Some(id), &error)),
+        }
+    }
+    let mut blockers = Vec::new();
+    let mut selected = std::collections::BTreeSet::new();
+    let current: std::collections::BTreeSet<_> = timelines
+        .iter()
+        .filter_map(|t| t["work_id"].as_str())
+        .collect();
+    for timeline in &timelines {
+        for wait in timeline["pending"].as_array().into_iter().flatten() {
+            let cause = &wait["cause"];
+            if cause["status"] != "observed" || cause["source"].is_null() {
+                continue;
+            }
+            let link = &cause["blocking_work"];
+            if let (Some(room), Some(id)) = (link["room_name"].as_str(), link["work_id"].as_str()) {
+                if current.contains(id)
+                    || selected.len() >= options.limit
+                    || !selected.insert((room.to_owned(), id.to_owned()))
+                {
+                    continue;
+                }
+                blockers.push(match read(root, room, id, "", limit).await {
+                    Ok(value) => value,
+                    Err(error) => failure(room, Some(id), &error),
+                });
+            }
         }
     }
     let ended = timelines
@@ -928,6 +864,6 @@ async fn read_factory_report(root: &Path, name: &str, options: &Options) -> Resu
     Ok(
         json!({"schema_version":1,"kind":"factory_report","ok":true,"audience":"operator_only","factory":{"name":name,"snapshot_id":snapshot_id},
         "room_name":snapshot.room,"instance_dir":root,"status":status,"observed_at":cutoff,"page":fields(&page,&["source","next_after","limit","state_filter"]),
-        "largest_delay_ms":largest,"next_investigation":null,"timelines":timelines}),
+        "largest_delay_ms":largest,"next_investigation":null,"timelines":timelines,"blockers":blockers}),
     )
 }

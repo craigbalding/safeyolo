@@ -113,6 +113,8 @@ def frozen(tmp_path):
                                                                      'source': 'frozen-synthetic-coord', 'operation': 'read_work'}
                 if reply['pending'] and isinstance(reply['pending'][0]['cause'], dict):
                     reply['pending'][0]['cause']['private_body'] = PRIVATE
+                if query['work_id'][0] == ROOT:
+                    reply['pending'].extend(state.get('related_pending', []))
             else:
                 rows = [{'work_id': ROOT, 'title': 'Installed policy fixtures', 'state': 'open',
                          'version': 1, 'claim_generation': 1, 'target_generation': 0,
@@ -217,7 +219,7 @@ def test_frozen_report_projection_formats_and_generated_reference(frozen, tmp_pa
     assert machine.returncode == 0, machine.stderr
     report = json.loads(machine.stdout)
     assert report['audience'] == 'operator_only' and report['factory']['snapshot_id'] == snapshot
-    assert [page['work_id'] for page in report['timelines']] == [ROOT]
+    assert [page['work_id'] for page in report['timelines']] == [ROOT, BLOCKER]
     assert report['largest_delay_ms'] == 60000
     assert PRIVATE not in machine.stdout
     artifact = human(selected, 'factory', 'report', 'backlog', '--html')
@@ -225,8 +227,8 @@ def test_frozen_report_projection_formats_and_generated_reference(frozen, tmp_pa
     assert artifact.stdout.startswith('<!doctype html>')
     assert PRIVATE not in artifact.stdout and 'operator only' in artifact.stdout
     assert f'revision:{ROOT}:00000000000000000001' in artifact.stdout
-    assert 'href="#work-0"' in artifact.stdout
-    assert 'Optional share diagnostic' not in artifact.stdout
+    assert f'href="#{report["timelines"][0]["local_ref"]}"' in artifact.stdout
+    assert 'Optional share diagnostic' in artifact.stdout
     refused = selected.cli('factory', 'report', 'backlog', '--html')
     assert refused.returncode == 1 and refused.stdout == ''
     assert 'mutually exclusive' in refused.stderr
@@ -424,6 +426,56 @@ independent = true
     reference = human(instance, 'cli', 'reference')
     assert reference.returncode == 0
     (tmp_path / 'cli-reference.html').write_text(reference.stdout)
+
+    # A canonical Factory publication adds the independent check to the root's
+    # timeline. Selecting the root does not disclose that check's pending facts.
+    work = test_work_timeline.mutation(instance, 'alice', 'claim', work)
+    work = test_work_timeline.mutation(
+        instance, 'alice', 'publish_output', work, expected_target_generation=0,
+        target_ref='opaque:monitor-audience-fixture', execution_outcome='succeeded',
+        summary='Controlled audience projection regression')
+    check_id = work['factory']['current_checks'][0]
+    canonical = api(instance, 'alice', identifier, timeline='true')
+    assert {row['action']['work_id'] for row in canonical['pending']} == {identifier, check_id}
+    audience = tmp_path / 'audience.json'
+    audience.write_text(json.dumps({'schema_version': 1, 'work': [
+        {'room_name': ROOM, 'work_id': identifier}]}))
+    arguments = ('factory', 'report', 'journey', '--audience', str(audience))
+    selected = instance.cli(*arguments)
+    assert selected.returncode == 0, selected.stderr
+    root_only = json.loads(selected.stdout)
+    pending = root_only['timelines'][0]['pending']
+    assert len(pending) == 1 and pending[0]['action']['kind'] == 'execute_work'
+    assert root_only['oldest_wait']['kind'] == 'execute_work'
+
+    work = test_work_timeline.mutation(instance, 'alice', 'complete', work)
+    canonical = api(instance, 'alice', identifier, timeline='true')
+    assert len(canonical['pending']) == 1
+    assert canonical['pending'][0]['action']['kind'] == 'answer_check'
+    owner = instance.cli('factory', 'report', 'journey')
+    assert owner.returncode == 0, owner.stderr
+    assert json.loads(owner.stdout)['oldest_wait']['kind'] == 'answer_check'
+    selected = instance.cli(*arguments)
+    assert selected.returncode == 0, selected.stderr
+    root_only = json.loads(selected.stdout)
+    assert root_only['timelines'][0]['pending'] == []
+    assert root_only['oldest_wait'] is None
+    for rendered in (selected, human(instance, *arguments), human(instance, *arguments, '--html')):
+        assert rendered.returncode == 0, rendered.stderr
+        assert check_id not in rendered.stdout and 'answer_check' not in rendered.stdout
+    (tmp_path / 'root-only-factory-report.html').write_text(human(instance, *arguments, '--html').stdout)
+
+    audience.write_text(json.dumps({'schema_version': 1, 'work': [
+        {'room_name': ROOM, 'work_id': selected_id} for selected_id in (identifier, check_id)]}))
+    selected = instance.cli(*arguments)
+    assert selected.returncode == 0, selected.stderr
+    disclosed = json.loads(selected.stdout)
+    assert len(disclosed['timelines'][0]['pending']) == 1
+    action = disclosed['timelines'][0]['pending'][0]['action']
+    assert action['kind'] == 'answer_check'
+    assert action['work_id'] != disclosed['timelines'][0]['work_id']
+    assert check_id not in selected.stdout
+    assert disclosed['oldest_wait']['kind'] == 'answer_check'
 
 
 def test_report_includes_observed_access_for_still_pending_action(frozen):
