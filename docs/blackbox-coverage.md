@@ -1331,8 +1331,10 @@ Metadata lives in [`controls.toml`](../tests/blackbox/controls.toml). The [assur
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-native-network-policy-py-test-native-policy-raw-decodable-mixed-script-ace).
 - [proxy/tests/network_guard.rs](../proxy/tests/network_guard.rs#L24) — Controlled network-guard decisions. Evidence: Real guard ordering over homoglyph, identity and budget gates; no network.
   Exact identities: [source inventory](#witness-proxy-tests-network-guard-rs).
-- [proxy/tests/host_names.rs](../proxy/tests/host_names.rs#L5) — Host-name normalization and internationalized-name tables. Evidence: Checked-in name tables and witnesses; no network.
+- [proxy/tests/host_names.rs](../proxy/tests/host_names.rs#L1) — Decoded host-name handoff to the network guard. Evidence: Production codec and guard; no network.
   Exact identities: [source inventory](#witness-proxy-tests-host-names-rs).
+- [proxy/component-tests/inspection/host_names.rs](../proxy/component-tests/inspection/host_names.rs#L3) — Host-name normalization and internationalized-name tables. Evidence: Checked-in name tables and witnesses; no network.
+  Exact identities: [source inventory](#witness-proxy-component-tests-inspection-host-names-rs).
 
 ### BB-40 — Credential custody at rest and in records
 
@@ -3639,17 +3641,24 @@ Selection: ignored by default.
 
 Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
 
-- [`cargo test --manifest-path proxy/Cargo.toml --test host_names source_ace_case_and_ascii_fast_paths_remain_explicit -- --exact`](../proxy/tests/host_names.rs#L5)
-- [`cargo test --manifest-path proxy/Cargo.toml --test host_names nameprep_uses_pinned_mapping_normalization_composition_and_bidi -- --exact`](../proxy/tests/host_names.rs#L36)
-- [`cargo test --manifest-path proxy/Cargo.toml --test host_names codec_lengths_dots_invalid_ace_and_idna2003_acceptance_are_not_uts46 -- --exact`](../proxy/tests/host_names.rs#L59)
-- [`cargo test --manifest-path proxy/Cargo.toml --test host_names raw_punycode_inspection_primitive_does_not_add_nameprep_restrictions -- --exact`](../proxy/tests/host_names.rs#L87)
-- [`cargo test --manifest-path proxy/Cargo.toml --test host_names portable_source_form_rows_preserve_separate_policy_presentation -- --exact`](../proxy/tests/host_names.rs#L123)
+- [`cargo test --manifest-path proxy/Cargo.toml --test host_names decoded_punycode_keeps_network_guard_inspection -- --exact`](../proxy/tests/host_names.rs#L1)
+
+<a id="witness-proxy-component-tests-inspection-host-names-rs"></a>
+### [`proxy/component-tests/inspection/host_names.rs`](../proxy/component-tests/inspection/host_names.rs)
+
+Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+
+- [`cargo test --manifest-path proxy/src/inspection/Cargo.toml --lib host_names_tests::source_ace_case_and_ascii_fast_paths_remain_explicit -- --exact`](../proxy/component-tests/inspection/host_names.rs#L3)
+- [`cargo test --manifest-path proxy/src/inspection/Cargo.toml --lib host_names_tests::nameprep_uses_pinned_mapping_normalization_composition_and_bidi -- --exact`](../proxy/component-tests/inspection/host_names.rs#L34)
+- [`cargo test --manifest-path proxy/src/inspection/Cargo.toml --lib host_names_tests::codec_lengths_dots_invalid_ace_and_idna2003_acceptance_are_not_uts46 -- --exact`](../proxy/component-tests/inspection/host_names.rs#L57)
+- [`cargo test --manifest-path proxy/src/inspection/Cargo.toml --lib host_names_tests::raw_punycode_inspection_primitive_does_not_add_nameprep_restrictions -- --exact`](../proxy/component-tests/inspection/host_names.rs#L85)
+- [`cargo test --manifest-path proxy/src/inspection/Cargo.toml --lib host_names_tests::portable_source_form_rows_preserve_separate_policy_presentation -- --exact`](../proxy/component-tests/inspection/host_names.rs#L115)
 Selection: ignored by default.
 
-- [`cargo test --manifest-path proxy/Cargo.toml --test host_names portable_forms_match_actual_python_parsers_and_sensor -- --exact --ignored`](../proxy/tests/host_names.rs#L160) — `#[ignore = "requires historical Python and mitmproxy environment"]`
-- [`cargo test --manifest-path proxy/Cargo.toml --test host_names raw_punycode_matches_python_with_explicit_non_scalar_errors -- --exact --ignored`](../proxy/tests/host_names.rs#L225) — `#[ignore = "requires historical Python environment"]`
-- [`cargo test --manifest-path proxy/Cargo.toml --test host_names differential_codecs_and_combining_sequences_match_actual_python -- --exact --ignored`](../proxy/tests/host_names.rs#L334) — `#[ignore = "requires historical Python environment"]`
-- [`cargo test --manifest-path proxy/Cargo.toml --test host_names nameprep_matches_python_for_every_unicode_scalar -- --exact --ignored`](../proxy/tests/host_names.rs#L444) — `#[ignore = "requires historical Python environment; exhaustive scalar witness"]`
+- [`cargo test --manifest-path proxy/src/inspection/Cargo.toml --lib host_names_tests::portable_forms_match_actual_python_parsers_and_sensor -- --exact --ignored`](../proxy/component-tests/inspection/host_names.rs#L152) — `#[ignore = "requires historical Python and mitmproxy environment"]`
+- [`cargo test --manifest-path proxy/src/inspection/Cargo.toml --lib host_names_tests::raw_punycode_matches_python_with_explicit_non_scalar_errors -- --exact --ignored`](../proxy/component-tests/inspection/host_names.rs#L217) — `#[ignore = "requires historical Python environment"]`
+- [`cargo test --manifest-path proxy/src/inspection/Cargo.toml --lib host_names_tests::differential_codecs_and_combining_sequences_match_actual_python -- --exact --ignored`](../proxy/component-tests/inspection/host_names.rs#L318) — `#[ignore = "requires historical Python environment"]`
+- [`cargo test --manifest-path proxy/src/inspection/Cargo.toml --lib host_names_tests::nameprep_matches_python_for_every_unicode_scalar -- --exact --ignored`](../proxy/component-tests/inspection/host_names.rs#L428) — `#[ignore = "requires historical Python environment; exhaustive scalar witness"]`
 
 <a id="witness-proxy-tests-credentials-rs"></a>
 ### [`proxy/tests/credentials.rs`](../proxy/tests/credentials.rs)
