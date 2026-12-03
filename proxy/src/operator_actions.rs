@@ -140,12 +140,14 @@ pub(crate) async fn request(
     if input.action_id != DESKTOP_PRESENT && !web {
         return Err(invalid("unknown operator action"));
     }
+    let mut web_lifetime = None;
     let desktop_parameters = if web {
         let parameters: desktop_present::web::Parameters =
             serde_json::from_value(input.parameters.clone()).map_err(|_| {
                 invalid("supply guest_port, audience and optional tailnet_port/ttl_seconds")
             })?;
         parameters.validate().map_err(invalid)?;
+        web_lifetime = Some(desktop_present::web::format_ttl(parameters.ttl_seconds));
         input.parameters = json!(parameters);
         None
     } else {
@@ -185,7 +187,7 @@ pub(crate) async fn request(
             "instance_id":desktop_present::instance_id().map_err(|_| invalid("desktop instance unavailable"))?,
             "agent_id":agent.id,"run":run,"parameters":input.parameters,"presentation":route,
             "configuration_revision":revision});
-        let effect = if web { format!("Publish this exact guest run's HTTP port {} to the {} audience for at most {} seconds through a gated preview. No desktop starts. Stop, expiry or a changed run disconnects this publication; independent publications and unrelated Serve mappings remain. Network, credentials and service permissions stay unchanged.", input.parameters["guest_port"], if route == Route::Local {"host-local"} else {"tailnet"}, input.parameters["ttl_seconds"]) } else { format!("Present this exact worker run's managed desktop through the {} path once. {}Add a separate preview authority source for at most {} seconds. Independent preview sources remain. If no valid source remains, refuse future access and disconnect viewers on the next authority check. Browser opening and disclosed content cannot be undone. Network and service permissions stay unchanged.",
+        let effect = if let Some(lifetime) = web_lifetime { format!("Publish this exact guest run's HTTP port {} to the {} audience for at most {lifetime} through a gated preview. No desktop starts. Stop, expiry or a changed run disconnects this publication; independent publications and unrelated Serve mappings remain. Network, credentials and service permissions stay unchanged.", input.parameters["guest_port"], if route == Route::Local {"host-local"} else {"tailnet"}) } else { format!("Present this exact worker run's managed desktop through the {} path once. {}Add a separate preview authority source for at most {} seconds. Independent preview sources remain. If no valid source remains, refuse future access and disconnect viewers on the next authority check. Browser opening and disclosed content cannot be undone. Network and service permissions stay unchanged.",
             if route == Route::Local {"local browser"} else {"configured gated tailnet"},
             if desktop_parameters.as_ref().is_some_and(|p| p.browser_url.is_some()) {"Open the validated URL in its guest browser. "} else {""},
             input.parameters["ttl_seconds"]) };

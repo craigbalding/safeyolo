@@ -194,7 +194,7 @@ async fn check() {
             "--audience",
             "local",
             "--ttl",
-            "60",
+            "4h",
             "--json",
         ])
         .output()
@@ -207,6 +207,7 @@ async fn check() {
     );
     let published: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(published["guest_port"], 3000);
+    assert_eq!(published["ttl_seconds"], 14400);
     assert_eq!(published["agent_id"], ID);
     assert_eq!(published["reused"], true);
     let url: hyper::Uri = published["url"].as_str().unwrap().parse().unwrap();

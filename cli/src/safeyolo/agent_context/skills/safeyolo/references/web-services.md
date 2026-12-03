@@ -146,15 +146,18 @@ returns a clean browser URL and a separate one-time unlock code. Keep the code
 private. Enter it in the browser before using the app's own login. Publication
 retains the selected agent run, port and audience; it starts no desktop and
 grants no network or service access. Ports 8080 and 9090 are reserved SafeYOLO
-plumbing. The default lifetime is 900 seconds; use `--ttl SECONDS` to select
-another positive lifetime in seconds.
+plumbing. The default lifetime is 15 minutes. Use `--ttl 4h`, `--ttl 3d`
+or a positive number of seconds to choose another lifetime.
 Stop with the same agent, port, audience and optional tailnet port. Stop,
 expiry or a changed agent run disconnects only that publication. Unrelated
 publications and Tailscale mappings remain.
 
-From the agent, discover `GET /operator-actions` and request `web.publish`
-through `POST /operator-actions` with parameters such as
-`{"guest_port":3000,"audience":"local","ttl_seconds":900}`. This uses the
+Use the operator's requested duration. If they gave none, ask “How long
+do you need this publication to stay available?” and wait for their answer
+before submitting an approval request. From the agent, discover
+`GET /operator-actions` and submit `web.publish` through
+`POST /operator-actions` with the agreed duration in whole seconds. For a
+three-day publication, use `{"guest_port":3000,"audience":"local","ttl_seconds":259200}`. This uses the
 existing operator-action approval owner and binds the requesting guest's
 current run; no peer-support setup is needed for its own app. Agent responses
 contain the canonical request/result status. The URL and unlock code belong

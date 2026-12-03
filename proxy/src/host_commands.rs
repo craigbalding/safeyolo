@@ -69,7 +69,7 @@ pub fn record_proxy(root: &Path) -> Result<(), Error> {
     )
 }
 
-pub const WEB_HELP: &str = "safeyolo agent publish NAME --port PORT --audience local|tailnet [--tailnet-port PORT] [--ttl SECONDS] [--json]\nsafeyolo agent publications NAME [--json]\nsafeyolo agent unpublish NAME --port PORT --audience local|tailnet [--tailnet-port PORT] [--json]\n\nPublish this running agent's HTTP app without starting a desktop. Local URLs are\nreachable on the SafeYolo host; tailnet URLs use that host's existing Tailscale\nServe authority. Open the URL on your device and enter the separate unlock code.\nApp login and cookies remain the app's responsibility. Publication grants no\nnetwork, credential or peer-support access. Default lifetime: 900 seconds.\nStop and expiry disconnect only this publication and remove its foreground Serve\nmapping. Unrelated mappings remain. The same agent, guest port, audience and\noptional tailnet port select unpublish.\nExample: safeyolo agent publish builder --port 3000 --audience tailnet";
+pub const WEB_HELP: &str = "safeyolo agent publish NAME --port PORT --audience local|tailnet [--tailnet-port PORT] [--ttl DURATION] [--json]\nsafeyolo agent publications NAME [--json]\nsafeyolo agent unpublish NAME --port PORT --audience local|tailnet [--tailnet-port PORT] [--json]\n\nPublish this running agent's HTTP app without starting a desktop. Local URLs are\nreachable on the SafeYolo host; tailnet URLs use that host's existing Tailscale\nServe authority. Open the URL on your device and enter the separate unlock code.\nApp login and cookies remain the app's responsibility. Publication grants no\nnetwork, credential or peer-support access. Default lifetime: 15 minutes.\nUse --ttl 4h or --ttl 3d, or supply whole seconds.\nStop and expiry disconnect only this publication and remove its foreground Serve\nmapping. Unrelated mappings remain. The same agent, guest port, audience and\noptional tailnet port select unpublish.\nExample: safeyolo agent publish builder --port 3000 --audience tailnet --ttl 4h";
 
 pub const AGENT_LIFECYCLE_HELP: &str = host_lifecycle::scheduled::HELP;
 
@@ -1357,7 +1357,12 @@ async fn run_inner(args: &[String]) -> Result<i32, Error> {
                             let flag = extra[index].as_str();
                             let input = extra.get(index + 1).ok_or("publication option requires a value; use agent publish --help")?;
                             let key = match flag {"--port"=>"guest_port", "--audience"=>"audience", "--tailnet-port"=>"tailnet_port", "--ttl"=>"ttl_seconds", _=>return Err("unknown publication option; use agent publish --help".into())};
-                            if key == "audience" { parameters[key] = json!(input); } else { parameters[key] = json!(input.parse::<u32>()?); }
+                            parameters[key] = match key {
+                                "audience" => json!(input),
+                                "ttl_seconds" => json!(crate::desktop_present::web::parse_ttl(input)
+                                    .map_err(|error| crate::cli_spec::UsageError(error.into()))?),
+                                _ => json!(input.parse::<u32>()?),
+                            };
                             index += 2;
                         }
                         let selected: crate::desktop_present::web::Parameters = serde_json::from_value(parameters.clone())
