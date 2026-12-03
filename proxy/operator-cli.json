@@ -5792,7 +5792,8 @@
     "timeline_interval": "First ready action, eligible participant and nullable open age from the selected Work timeline; cause requires source evidence.",
     "report_status": "Factory report read state: current, empty, stale or partial; failed reads return an error and retain the selection.",
     "factory_snapshot": "Retained approved Factory snapshot digest selecting the report room and Work.",
-    "report_delay_ms": "Largest recorded ready-to-access duration on the selected event pages; null remains unavailable."
+    "report_delay_ms": "Largest recorded ready-to-access duration on the selected event pages; null remains unavailable.",
+    "timeline_cause": "pending[].cause is unknown unless an observed cause supplies status=observed, kind, source and a permitted blocking_work {room_name,work_id}. Only that explicit source-recorded relationship enables blocker navigation. Frozen synthetic replies demonstrate the renderer; the scheduling producer is separate."
   },
   "scenario_bindings": {
     "operator_home": "/home/sam",

@@ -809,8 +809,12 @@ pub(crate) async fn factory_report(root: &Path, name: &str, args: &[String]) -> 
         );
         println!("Evidence cutoff: {}", timeline_time(&report["observed_at"]));
         println!(
-            "Largest evidenced ready-to-access delay: {} ms",
-            text(&report["largest_delay_ms"])
+            "{}",
+            crate::cli_spec::template(
+                "factory_report",
+                "delay",
+                &[("report_delay_ms", &text(&report["largest_delay_ms"]))]
+            )
         );
         println!("Next investigation: unavailable without a recorded investigation link.");
         for page in report["timelines"].as_array().into_iter().flatten() {

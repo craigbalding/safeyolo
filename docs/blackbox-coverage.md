@@ -2482,6 +2482,7 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 - [`tests/proxy_contracts/test_timeline_journey.py::test_fixed_clock_transcript_comes_from_spec`](../tests/proxy_contracts/test_timeline_journey.py#L273)
 - [`tests/proxy_contracts/test_timeline_journey.py::test_terminal_returns_to_filtered_source_page_and_position`](../tests/proxy_contracts/test_timeline_journey.py#L286)
 - [`tests/proxy_contracts/test_timeline_journey.py::test_missing_operator_labels_preserves_timeline_evidence`](../tests/proxy_contracts/test_timeline_journey.py#L308)
+- [`tests/proxy_contracts/test_timeline_journey.py::test_live_factory_report_from_retained_selection_has_no_pickup`](../tests/proxy_contracts/test_timeline_journey.py#L320)
 
 <a id="witness-tests-proxy-contracts-test-native-ingress-observer-py"></a>
 ### [`tests/proxy_contracts/test_native_ingress_observer.py`](../tests/proxy_contracts/test_native_ingress_observer.py)

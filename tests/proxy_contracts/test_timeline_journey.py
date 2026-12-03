@@ -19,7 +19,7 @@ import tomlkit
 from tests.proxy_contracts import test_work_timeline
 from tests.proxy_contracts.test_native_coord_operator import terminal
 from tests.proxy_contracts.test_native_policy_cli import NativeInstance, native_inputs
-from tests.proxy_contracts.test_work_timeline import ROOM, create, mutation
+from tests.proxy_contracts.test_work_timeline import ALICE, ROOM, api, create, mutation
 
 instance = test_work_timeline.instance
 
@@ -315,3 +315,59 @@ def test_missing_operator_labels_preserves_timeline_evidence(frozen):
     assert value['current']['title'] is None
     assert value['metadata']['status'] == 'unavailable'
     assert value['status'] == 'partial'
+
+
+def test_live_factory_report_from_retained_selection_has_no_pickup(instance, tmp_path):
+    contract = tmp_path / 'factory.toml'
+    (tmp_path / 'role.md').write_text('Read canonical Work and retain independent review.\n')
+    contract.write_text(f"""schema = 'safeyolo.factory/v1'
+name = 'journey'
+room = '{ROOM}'
+[operator_input]
+to = 'owner'
+types = ['DIRECTION']
+[roles.owner]
+agent = 'alice'
+contract = 'role.md'
+[roles.reviewer]
+agent = 'bob'
+contract = 'role.md'
+[work]
+creators = ['owner']
+authorities = ['owner']
+deciders = ['reviewer']
+independent = true
+[[work.checks]]
+reviewer = 'reviewer'
+criterion = 'Independently inspect the exact output.'
+independent = true
+""")
+    approved = instance.cli('factory', 'approve', str(contract), '--yes')
+    assert approved.returncode == 0, approved.stderr
+    snapshot = json.loads(approved.stdout)['snapshot_id']
+    work = test_work_timeline.cli(instance, 'work', 'create', ROOM, 'Live factory report fixture',
+                                  '--assignee', json.dumps(ALICE),
+                                  '--factory', json.dumps({'name': 'journey', 'snapshot_id': snapshot}))['work']
+    identifier = work['work_id']
+    before = api(instance, 'alice', identifier, timeline='true')
+    assert 'title' not in before['current']
+    machine = instance.cli('factory', 'report', 'journey')
+    assert machine.returncode == 0, machine.stderr
+    report = json.loads(machine.stdout)
+    assert report['factory'] == {'name': 'journey', 'snapshot_id': snapshot}
+    assert [page['work_id'] for page in report['timelines']] == [identifier]
+    assert report['timelines'][0]['current']['title'] == 'Live factory report fixture'
+    assert report['timelines'][0]['source']['freshness'] == 'current'
+    assert report['timelines'][0]['pending'][0]['action']['kind'] == 'execute_work'
+    human_report = human(instance, 'factory', 'report', 'journey')
+    assert human_report.returncode == 0 and ALICE['id'] in human_report.stdout
+    artifact = human(instance, 'factory', 'report', 'journey', '--html')
+    assert artifact.returncode == 0 and artifact.stderr == ''
+    assert identifier in artifact.stdout and 'operator only' in artifact.stdout
+    after = api(instance, 'alice', identifier, timeline='true')
+    assert after['pending'][0]['first_participant_access'] is None
+    assert after['current']['version'] == before['current']['version']
+    (tmp_path / 'live-factory-report.html').write_text(artifact.stdout)
+    reference = human(instance, 'cli', 'reference')
+    assert reference.returncode == 0
+    (tmp_path / 'cli-reference.html').write_text(reference.stdout)
