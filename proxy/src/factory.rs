@@ -494,6 +494,23 @@ async fn prepare_roles(
         host_agents::configure(&role.agent, &fields, existing.is_none(), Some((path, name.as_str(), !require_login))).await.map_err(|error| format!("role {name} agent {} setup failed: {error}; use factory prepare and factory login for agent-local authentication", role.agent))?;
     }
     crate::coord_rooms::start(root, None, None, None).await?;
+    for (name, role) in &snapshot.roles {
+        let config = coord_setup::factory_config(
+            &serde_json::to_value(snapshot)?,
+            &role.agent,
+            name,
+            &role.harness,
+        )?;
+        coord_supervisor::host::retain_checkpoint(root, &role.agent)?;
+        coord_supervisor::atomic_write(
+            &root
+                .join("agents")
+                .join(&role.agent)
+                .join("coord-supervisor-config.json"),
+            &serde_json::to_vec(&config)?,
+            0o600,
+        )?;
+    }
     crate::coord_rooms::ensure_factory_rooms(
         &host_platform::config_path(),
         &snapshot.room,
@@ -501,6 +518,48 @@ async fn prepare_roles(
     )
     .await?;
     Ok(())
+}
+
+/// Only host preparation writes this selection; guest staging is not authority
+/// to select a trusted dispatcher or its configuration.
+pub(crate) fn host_supervisor_config(
+    root: &Path,
+    agent: &str,
+) -> Result<Option<coord_supervisor::Config>, Error> {
+    let path = root
+        .join("agents")
+        .join(agent)
+        .join("coord-supervisor-config.json");
+    if !path.try_exists()? {
+        return Ok(None);
+    }
+    let config = coord_supervisor::Config::load(&path)?;
+    let binding = config
+        .factory
+        .as_ref()
+        .ok_or("host supervisor requires an approved Factory selection")?;
+    let (snapshot, _) = approved(root, &binding.name)?;
+    if snapshot.id()? != binding.snapshot_id {
+        return Err("host supervisor selection differs from the approved snapshot; prepare the selected Factory".into());
+    }
+    let role = snapshot
+        .roles
+        .get(&binding.role)
+        .ok_or("host supervisor role is absent")?;
+    if role.agent != agent {
+        return Err("host supervisor agent differs".into());
+    }
+    let expected = coord_setup::factory_config(
+        &serde_json::to_value(&snapshot)?,
+        agent,
+        &binding.role,
+        &role.harness,
+    )?;
+    if serde_json::to_value(&config)? != serde_json::to_value(&expected)? {
+        return Err("host supervisor configuration differs from the approved snapshot".into());
+    }
+    staged(root, &snapshot, &binding.role, role)?;
+    Ok(Some(expected))
 }
 fn staged(root: &Path, snapshot: &Snapshot, role_name: &str, role: &Role) -> Result<(), Error> {
     let home = home(root, role);
@@ -732,7 +791,7 @@ async fn doctor(root: &Path, snapshot: &Snapshot) -> Result<Value, Error> {
             crate::coord_rooms::factory_access(root, &format!("{}-agent", role.agent), &agent.id)?;
             if runtime["runtime_state"]=="stopped"
                 && matches!(runtime["lifecycle"]["state"].as_str(),Some("dormant"|"paused")) {
-                let path=home(root,role).join(".safeyolo/coord-supervisor-state.json");
+                let path=coord_supervisor::host::state_path(root,&role.agent);
                 let checkpoint=if path.try_exists()? {coord_supervisor::inspect(&path)?}
                     else {
                         let prior:i64=crate::coord_rooms::open(root)?.query_row(
@@ -745,7 +804,7 @@ async fn doctor(root: &Path, snapshot: &Snapshot) -> Result<Value, Error> {
                     "operating_state":runtime["lifecycle"]["state"],"running_ready":false}));
             }
             if runtime["runtime_state"] != "running" || runtime["agent_state"] != "running" || runtime["proxy_attachment"]["state"] != "ready" { return Err(format!("role runtime is not ready: {runtime}").into()); }
-            let state = home(root, role).join(".safeyolo/coord-supervisor-state.json");
+            let state = coord_supervisor::host::state_path(root, &role.agent);
             let checkpoint = coord_supervisor::inspect(&state)?;
             if role.harness == "claude" && checkpoint["phase"] == "uncertain" {
                 return Err("Claude's last turn is uncertain; inspect agent watch and retained native Work before retrying".into());
@@ -790,7 +849,7 @@ async fn start_roles(
         crate::coord_rooms::factory_access(root, &snapshot.room, &agent.id)?;
         crate::coord_rooms::factory_access(root, &format!("{}-agent", role.agent), &agent.id)?;
         coord_supervisor::State::load_for_start(
-            &home(root, role).join(".safeyolo/coord-supervisor-state.json"),
+            &coord_supervisor::host::state_path(root, &role.agent),
             confirm_fresh_identity,
         )
         .map_err(|error| format!("role {name}: {error}; for fresh roles, use factory run {} --confirm-fresh-identity", snapshot.name))?;
@@ -914,10 +973,8 @@ async fn release(
             .iter()
             .find(|agent| agent.name == role.agent)
             .ok_or("required Factory agent is not registered")?;
-        let path = home(root, role).join(".safeyolo/coord-supervisor-state.json");
-        for directory in [home(root, role), home(root, role).join(".safeyolo")] {
-            coord_setup::safe(&directory, true, None)?;
-        }
+        let path = coord_supervisor::host::state_path(root, &role.agent);
+        coord_setup::safe(&root.join("agents").join(&role.agent), true, None)?;
         if !coord_setup::safe(&path, false, None)? {
             continue;
         }

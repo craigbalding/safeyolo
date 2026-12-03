@@ -3,6 +3,8 @@
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
 
+pub mod supervisor;
+
 pub const SCHEMA: &str = include_str!("schema.sql");
 const MAX_BYTES: usize = 64 * 1024;
 
@@ -196,7 +198,11 @@ const FEED: &str = "WITH scope AS (
  SELECT 'access','access:'||a.action_key,a.observed_at,a.work_id,
  json_object('action',json(a.action_json),'version',a.work_version),
  json_extract(a.participant_json,'$.kind'),json_extract(a.participant_json,'$.id'),'read_work'
- FROM coord_work_access a JOIN scope s ON s.work_id=a.work_id WHERE a.room_id=?1)
+ FROM coord_work_access a JOIN scope s ON s.work_id=a.work_id WHERE a.room_id=?1
+ UNION ALL
+ SELECT 'supervisor',o.event_id,o.received_at,o.work_id,o.document_json,
+ 'agent',o.actor_id,'supervisor.report'
+ FROM coord_work_supervisor o JOIN scope s ON s.work_id=o.work_id WHERE o.room_id=?1)
  SELECT source,event_id,at,work_id,document_json,actor_kind,actor_id,operation FROM feed
  WHERE at<=?3 AND (at>?4 OR (at=?4 AND event_id>?5)) ORDER BY at,event_id LIMIT ?6";
 
@@ -254,7 +260,7 @@ pub fn page(
             |r| r.get(0),
         )?;
         let current = decode(&current)?;
-        let last: i64 = conn.query_row("SELECT MAX(at) FROM (SELECT MAX(created_at) at FROM coord_work_revisions WHERE room_id=?1 UNION ALL SELECT MAX(observed_at) FROM coord_work_access WHERE room_id=?1 UNION ALL SELECT MAX(o.created_at) FROM coord_operations o JOIN coord_work w ON w.work_id=json_extract(o.outcome_json,'$.action.work_id') WHERE w.room_id=?1 AND o.operation_type='coord.work.receive_action')", [room], |r|r.get::<_,Option<i64>>(0))?.unwrap_or(0);
+        let last: i64 = conn.query_row("SELECT MAX(at) FROM (SELECT MAX(created_at) at FROM coord_work_revisions WHERE room_id=?1 UNION ALL SELECT MAX(observed_at) FROM coord_work_access WHERE room_id=?1 UNION ALL SELECT MAX(received_at) FROM coord_work_supervisor WHERE room_id=?1 UNION ALL SELECT MAX(o.created_at) FROM coord_operations o JOIN coord_work w ON w.work_id=json_extract(o.outcome_json,'$.action.work_id') WHERE w.room_id=?1 AND o.operation_type='coord.work.receive_action')", [room], |r|r.get::<_,Option<i64>>(0))?.unwrap_or(0);
         let cutoff = cursor["cutoff"]
             .as_i64()
             .unwrap_or(if stale { last } else { now })
@@ -280,6 +286,13 @@ pub fn page(
         }
         result["pending"] = json!(waits);
         result["pending_truncated"] = json!(pending.len() > 20);
+        let mut invocations = supervisor::invocations(conn, room, id, cutoff)?;
+        result["invocations_truncated"] = json!(invocations.len() > 16);
+        invocations.truncate(16);
+        result["invocations"] = json!(invocations);
+        result["coverage"]["supervisor"] = json!(
+            "optional authenticated participant reports; guest executable origin is unverified; missing boundaries remain gaps and reported decisions are not confirmed blockers"
+        );
         let mut query = conn.prepare(FEED)?;
         let rows = query.query_map(
             params![
@@ -335,6 +348,18 @@ pub fn page(
                         item["ended_handoff"]["end_operation"] = json!(operation);
                     }
                 }
+            } else if source == "supervisor" {
+                let observed: i64 = conn.query_row(
+                    "SELECT observed_at FROM coord_work_supervisor WHERE event_id=?1",
+                    [&key],
+                    |r| r.get(0),
+                )?;
+                item["at"] = json!(observed);
+                item["received_at"] = json!(at);
+                item["clock"] = work["clock"].clone();
+                item["observation"] = work.clone();
+                item["action"] = work["action"].clone();
+                item["work_version"] = work["action"]["work_version"].clone();
             } else {
                 item["action"] = work["action"].clone();
                 item["work_version"] = if source == "receipt" {
@@ -475,10 +500,24 @@ fn wait(conn: &Connection, room: &str, action: &Value, cutoff: i64) -> rusqlite:
         );
     }
     let first = access.as_ref().and_then(|a| a["at"].as_i64());
+    let overlap = ready
+        .map(|at| {
+            supervisor::overlap(
+                conn,
+                room,
+                participant["id"].as_str().unwrap_or(""),
+                key,
+                at,
+                cutoff,
+            )
+        })
+        .transpose()?
+        .flatten();
+    let decision = supervisor::decision(conn, room, key, cutoff)?;
     Ok(
-        json!({"action":action,"ready_at":ready,"action_received_at":receipt,"receipt_observer":if receipt.is_some() {participant.clone()} else {Value::Null},"receipt_origin":"authenticated participant route; supervisor/process origin is not recorded","ready_at_source":readiness.map(|(_,source)|source),"first_participant_access":access,
+        json!({"action":action,"ready_at":ready,"action_received_at":receipt,"receipt_observer":if receipt.is_some() {participant.clone()} else {Value::Null},"receipt_origin":"authenticated participant route; supervisor/process origin is not recorded","ready_at_source":readiness.map(|(_,source)|source),"first_participant_access":access,"overlap":overlap,
         "open_age_ms":duration(ready,Some(cutoff)),"ready_to_receipt_ms":duration(ready,receipt),"ready_to_access_ms":duration(ready,first),
-        "cause":"unknown","observed_execution":null,"age_cutoff":cutoff}),
+        "cause":decision.unwrap_or_else(||json!("unknown")),"observed_execution":null,"age_cutoff":cutoff}),
     )
 }
 

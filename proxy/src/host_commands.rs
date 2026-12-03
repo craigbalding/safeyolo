@@ -1169,6 +1169,10 @@ async fn run_inner(args: &[String]) -> Result<i32, Error> {
             result["name"] = json!(name);
             print(&result)?;
         }
+        [kind, operation, name, id] if kind == "agent" && operation == "coord-dispatch" => {
+            crate::coord_supervisor::host::dispatch(&root, name, id).await?;
+            return Ok(0);
+        }
         [kind, operation, name, id] if kind == "agent" && operation == "entrypoint" => {
             return host_lifecycle::run_entrypoint(name, id).await;
         }

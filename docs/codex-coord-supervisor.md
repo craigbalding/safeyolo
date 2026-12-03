@@ -60,8 +60,12 @@ migration or automatic start-from-now operation.
 Each supervised setup uses its normal harness setup first and preserves that
 agent's own subscription login, SafeYOLO instructions, proxy, and TLS
 environment. Codex and Claude use the bundled Coord MCP adapter. Pi uses a small `send` and `read_room` extension. Supervised setups import no host credentials.
-The only changed boundary is the foreground command: the guest runs the common supervisor,
-which runs bounded JSON-mode harness turns.
+Standalone supervised setup runs the common dispatcher in the guest. Factory
+setup runs that dispatcher under the existing host launch owner. The harness
+still runs bounded JSON-mode turns inside its guest, with the same agent-local
+authentication and Linux descendant cleanup. The host launch owner restarts a
+killed dispatcher from its protected checkpoint, after cleaning the prior guest
+invocation. Source installation alone does not restart an existing Factory.
 
 ## Turn contract
 
@@ -336,9 +340,13 @@ Neither delivery nor generation fencing promises exactly-once external execution
 
 ## State and failure bounds
 
-The private state file is
-`~/.safeyolo/coord-supervisor-state.json`. Atomic replacement and a
-single-owner lock protect it across supervisor restarts. It contains only:
+For standalone guest supervision, the state file is
+`~/.safeyolo/coord-supervisor-state.json`. Factory state is in the selected host
+instance's `agents/NAME/coord-supervisor-state.json`, outside writable guest
+mounts. Factory diagnosis, start, setup and release use that same file. Stopped
+preparation moves current progress there without trusting guest observations or
+guest PIDs. Atomic replacement and a single-owner lock protect the checkpoint
+across dispatcher restarts. It contains only:
 
 - one harness session ID;
 - one safe attention cursor;
@@ -347,8 +355,11 @@ single-owner lock protect it across supervisor restarts. It contains only:
 - at most 16 independently correlated outbound handoffs awaiting responses;
 - one current, bounded brief revision and Markdown body per configured room;
 - an optional task-local repair selection and its canonical selecting message;
-- one process-group PID plus at most 64 PID-reuse-safe descendant identities
-  while an invocation is running; and
+- one invocation and its checkpointed action batch, plus the latest capacity
+  decision when one was witnessed;
+- the owned process identity while an invocation is running (the guest cleanup
+  owner separately retains its process group and at most 64 live descendant
+  birth identities); and
 - a bounded consecutive-failure count.
 
 It does not contain harness execution transcripts, provider responses, proxy

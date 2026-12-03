@@ -13,3 +13,23 @@ CREATE TRIGGER IF NOT EXISTS coord_work_access_immutable_update
 BEFORE UPDATE ON coord_work_access BEGIN SELECT RAISE(ABORT, 'work access is immutable'); END;
 CREATE TRIGGER IF NOT EXISTS coord_work_access_immutable_delete
 BEFORE DELETE ON coord_work_access BEGIN SELECT RAISE(ABORT, 'work access is immutable'); END;
+
+-- Optional structured wrapper reports. These never change Work or attention.
+-- One shared invocation can refer to several independently authorized actions.
+CREATE TABLE IF NOT EXISTS coord_work_supervisor (
+    event_id TEXT PRIMARY KEY,
+    invocation_id TEXT,
+    room_id TEXT NOT NULL REFERENCES rooms(room_id),
+    work_id TEXT NOT NULL REFERENCES coord_work(work_id),
+    action_key TEXT NOT NULL,
+    actor_id TEXT NOT NULL,
+    observed_at INTEGER NOT NULL,
+    received_at INTEGER NOT NULL,
+    document_json TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS coord_work_supervisor_work ON coord_work_supervisor(room_id, work_id, received_at);
+CREATE INDEX IF NOT EXISTS coord_work_supervisor_invocation ON coord_work_supervisor(room_id, actor_id, invocation_id);
+CREATE TRIGGER IF NOT EXISTS coord_work_supervisor_immutable_update
+BEFORE UPDATE ON coord_work_supervisor BEGIN SELECT RAISE(ABORT, 'supervisor observation is immutable'); END;
+CREATE TRIGGER IF NOT EXISTS coord_work_supervisor_immutable_delete
+BEFORE DELETE ON coord_work_supervisor BEGIN SELECT RAISE(ABORT, 'supervisor observation is immutable'); END;

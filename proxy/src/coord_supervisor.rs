@@ -1,8 +1,14 @@
 //! Bounded harness turns over canonical Coord attention and local recovery state.
 
+mod guest;
+pub mod host;
 mod native;
 mod preflight;
 mod process;
+pub use guest::{harness_prepare, harness_stop};
+pub use process::harness_exec;
+
+use safeyolo_coord_timeline::supervisor::{Invocation, Report};
 
 use crate::{
     Error,
@@ -388,6 +394,30 @@ pub struct Owned {
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct InvocationCheckpoint {
+    pub observation: Invocation,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) host_generation: Option<String>,
+    #[serde(default)]
+    pub(crate) guest_prepared: bool,
+    pub(crate) actions: Vec<native::Delivery>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CapacityCheckpoint {
+    pub room_name: String,
+    pub report: Report,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) blocker: Option<BlockingInvocation>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct BlockingInvocation {
+    pub id: String,
+    pub work_id: Option<String>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct State {
     pub schema: String,
     pub harness: String,
@@ -403,6 +433,10 @@ pub struct State {
     pub briefs: BTreeMap<String, Value>,
     pub consecutive_failures: u32,
     pub owned_process: Option<Owned>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub invocation: Option<InvocationCheckpoint>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capacity_observation: Option<CapacityCheckpoint>,
     pub repair_selection: Option<Selection>,
     pub phase: String,
 }
@@ -421,6 +455,8 @@ impl Default for State {
             briefs: BTreeMap::new(),
             consecutive_failures: 0,
             owned_process: None,
+            invocation: None,
+            capacity_observation: None,
             repair_selection: None,
             phase: "idle".into(),
         }
@@ -539,6 +575,25 @@ impl State {
                     .any(|(pid, token)| !valid_token(*pid, token)))
         {
             return Err("invalid owned invocation identity".into());
+        }
+        if let Some(i) = &self.invocation {
+            i.observation.validate().map_err(|e| e.1)?;
+            if i.actions.len() > MAX_PENDING
+                || i.actions.iter().any(|d| {
+                    !simple_name(&d.room_name)
+                        || !attention_id(&d.source_attention_id)
+                        || !d.action.key.strip_prefix("action-").is_some_and(hash)
+                        || d.action.work_version < 1
+                })
+            {
+                return Err("invalid invocation action batch".into());
+            }
+        }
+        if let Some(c) = &self.capacity_observation {
+            if !simple_name(&c.room_name) || !matches!(c.report, Report::Capacity { .. }) {
+                return Err("invalid checkpoint capacity observation".into());
+            }
+            c.report.validate().map_err(|e| e.1)?;
         }
         if let Some(r) = &self.repair_selection {
             validate_pending(&r.instruction)?;
@@ -794,6 +849,9 @@ pub struct Supervisor {
     pub client: Client,
     pub harness_args: Vec<OsString>,
     pub initial_preflight_complete: bool,
+    /// Present only in the protected host launch entrypoint. Guest reports
+    /// have no way to select this recorder through the Agent API.
+    pub host: Option<host::Host>,
 }
 impl Supervisor {
     async fn preflight(&mut self) -> Result<BTreeMap<String, String>, Error> {
@@ -801,7 +859,11 @@ impl Supervisor {
             return Err("Agent API is unavailable".into());
         }
         if !self.initial_preflight_complete {
-            preflight::check(&self.config, &self.harness_args).await?;
+            if let Some(host) = &self.host {
+                host.preflight(&self.harness_args).await?;
+            } else {
+                preflight::check(&self.config, &self.harness_args).await?;
+            }
             self.initial_preflight_complete = true;
         }
         let mut ids = BTreeMap::new();
@@ -1449,33 +1511,35 @@ pub async fn run(
         client: Client::default(),
         harness_args: args,
         initial_preflight_complete: false,
+        host: None,
     };
+    run_supervisor(&mut supervisor, once).await
+}
+
+pub(super) async fn run_supervisor(supervisor: &mut Supervisor, once: bool) -> Result<(), Error> {
+    let state_path = supervisor.state_path.clone();
+    let state_path = state_path.as_path();
     // A fresh, idle Factory also needs a readable checkpoint. Saving the
     // existing state does not consume attention or create a task.
     supervisor.state.save(state_path)?;
-    process::notice(
-        &supervisor,
-        "ready",
-        "supervisor started; checkpoint loaded",
-    )
-    .await;
+    process::replay_observations(supervisor).await;
+    process::notice(supervisor, "ready", "supervisor started; checkpoint loaded").await;
     let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     let mut interrupt = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
     loop {
+        if let Some(host) = &supervisor.host {
+            host.verify()?;
+        }
         let result = tokio::select! {
             result=supervisor.cycle()=>Some(result),
             _=terminate.recv()=>None,
             _=interrupt.recv()=>None,
         };
         let Some(result) = result else {
-            process::recover(
-                &mut supervisor.state,
-                state_path,
-                supervisor.config.terminate_grace_seconds,
-            )
-            .await?;
+            process::recover_supervisor(supervisor).await?;
+            process::replay_observations(supervisor).await;
             process::notice(
-                &supervisor,
+                supervisor,
                 "signal",
                 "supervisor stopped; checkpoint retained and owned cleanup verified",
             )
@@ -1497,7 +1561,7 @@ pub async fn run(
                 }
                 eprintln!("Coord supervisor: {error}");
                 process::notice(
-                    &supervisor,
+                    supervisor,
                     "error",
                     "cycle failed; checkpoint retained; see supervisor stderr",
                 )

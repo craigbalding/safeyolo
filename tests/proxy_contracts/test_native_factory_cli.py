@@ -146,7 +146,7 @@ def assert_no_role_launch(instance):
     for name in ("fixture-relay", "fixture-forge", "fixture-lens"):
         directory = instance.root / "agents" / name
         assert not list(directory.glob("runtime*"))
-        assert not (directory / "home/.safeyolo/coord-supervisor-state.json").exists()
+        assert not (directory / "coord-supervisor-state.json").exists()
 
 
 def test_setup_preview_keeps_exact_contract_and_approval_separate(tmp_path, _binary_cache):
@@ -197,11 +197,11 @@ def test_setup_keeps_valid_checkpoint_and_diagnoses_corrupt_checkpoint(tmp_path,
         source = tmp_path / "contract/factory.toml"
         executable = instance.root / "bin/safeyolo-coord"
         if claude:
-            coordinator = instance.root / "agents/fixture-relay/home/.safeyolo/coord-supervisor-state.json"
+            coordinator = instance.root / "agents/fixture-relay/coord-supervisor-state.json"
             initial = subprocess.check_output([str(executable), "read-state", str(coordinator)])
             subprocess.run([str(executable), "write-state", str(coordinator)], input=initial, check=True)
         agent = "fixture-forge" if claude else "fixture-relay"
-        state = instance.root / f"agents/{agent}/home/.safeyolo/coord-supervisor-state.json"
+        state = instance.root / f"agents/{agent}/coord-supervisor-state.json"
         checkpoint = json.loads(subprocess.check_output([str(executable), "read-state", str(state)]))
         if claude:
             checkpoint["harness"] = "claude"
@@ -220,7 +220,7 @@ def test_setup_keeps_valid_checkpoint_and_diagnoses_corrupt_checkpoint(tmp_path,
         assert "diagnostics" in result.stderr
         assert state.read_text() == "{broken checkpoint"
         missing_agent = "fixture-lens" if claude else "fixture-forge"
-        assert not (state.parents[3] / f"{missing_agent}/home/.safeyolo/coord-supervisor-state.json").exists()
+        assert not (state.parents[1] / f"{missing_agent}/coord-supervisor-state.json").exists()
 
 
 def test_setup_approval_and_workspace_requirements_do_not_launch_roles(tmp_path):
@@ -482,7 +482,7 @@ def test_doctor_rejects_failed_or_paused_command_with_a_healthy_runtime(tmp_path
         helper = instance.root / "assets/guest/safeyolo-guest"
         arguments = [str(helper), "--context", str(context), "--state", str(state_path),
                      "--stop", str(stop), "--workspace", str(home)]
-        checkpoint = home / ".safeyolo/coord-supervisor-state.json"
+        checkpoint = home.parent / "coord-supervisor-state.json"
         coord = instance.root / "bin/safeyolo-coord"
         initial = subprocess.check_output([str(coord), "read-state", str(checkpoint)])
         subprocess.run([str(coord), "write-state", str(checkpoint)], input=initial, check=True)
@@ -597,7 +597,7 @@ esac
 
 def test_native_release_preserves_other_work_and_requires_canonical_audit(tmp_path, _binary_cache):
     with prepared(tmp_path, _binary_cache) as (instance, _):
-        path = instance.root / "agents/fixture-forge/home/.safeyolo/coord-supervisor-state.json"
+        path = instance.root / "agents/fixture-forge/coord-supervisor-state.json"
         executable = instance.root / "bin/safeyolo-coord"
         result = subprocess.run([str(executable), "read-state", str(path)], env=instance.environment, capture_output=True, text=True, check=True)
         state = json.loads(result.stdout)
@@ -735,7 +735,7 @@ def test_factory_run_requires_confirmation_before_any_role_starts(tmp_path, _bin
             assert "Started Factory" not in result.stdout
             assert_no_role_launch(instance)
         # A valid earlier role must not start before a later unconfirmed role.
-        checkpoint = instance.root / "agents/fixture-relay/home/.safeyolo/coord-supervisor-state.json"
+        checkpoint = instance.root / "agents/fixture-relay/coord-supervisor-state.json"
         executable = instance.root / "bin/safeyolo-coord"
         state = json.loads(subprocess.check_output([str(executable), "read-state", str(checkpoint)]))
         state["safe_cursor"] = 91
@@ -749,7 +749,7 @@ def test_factory_run_requires_confirmation_before_any_role_starts(tmp_path, _bin
             directory = instance.root / "agents" / name
             assert not list(directory.glob("runtime*"))
             if name != "fixture-relay":
-                assert not (directory / "home/.safeyolo/coord-supervisor-state.json").exists()
+                assert not (directory / "coord-supervisor-state.json").exists()
 
 
 def test_factory_setup_interruption_preserves_prepared_roles():
@@ -784,7 +784,7 @@ def test_factory_setup_interruption_preserves_prepared_roles():
     declared = tomllib.loads(source.read_text())["roles"]
     for role in declared.values():
         home = root / "agents" / role["agent"] / "home"
-        assert not (home / ".safeyolo/coord-supervisor-state.json").exists()
+        assert not (home.parent / "coord-supervisor-state.json").exists()
     resumed = subprocess.run([str(root / "bin/safeyolo"), "--instance-dir", str(root), *arguments[:3]],
                              capture_output=True, text=True, timeout=180)
     (root / "setup-interrupted-resume.log").write_text(resumed.stdout + resumed.stderr)
@@ -976,7 +976,7 @@ def installed_claude_work(root, source, command, role_checks):
     assert "session" in watched.stdout.lower() or "turn" in watched.stdout.lower()
     stopped = subprocess.run([*command, "stop", contract["name"]], capture_output=True, text=True, timeout=180)
     assert stopped.returncode == 0, stopped.stderr
-    checkpoint = root / "agents" / agent / "home/.safeyolo/coord-supervisor-state.json"
+    checkpoint = root / "agents" / agent / "coord-supervisor-state.json"
     saved = json.loads(checkpoint.read_text())
     resumed = subprocess.run([*command, "setup", str(source)], capture_output=True, text=True, timeout=600)
     assert resumed.returncode == 0, (resumed.stdout, resumed.stderr)
@@ -1078,7 +1078,7 @@ def installed_claude_pending_work(root, source, *, session_recovery=False):
     evidence = {"work_id": work_id, "agent_id": identity, "snapshot": snapshot, "created": work}
     result_path.write_text(json.dumps(evidence, indent=2) + "\n")
     home = root / "agents" / agent / "home"
-    checkpoint = home / ".safeyolo/coord-supervisor-state.json"
+    checkpoint = home.parent / "coord-supervisor-state.json"
     retained = home / marker
     with retained.open("x") as output:
         output.write(marker + "\n")
@@ -1221,7 +1221,7 @@ def test_pending_claude_caller_observes_setup_recovery_and_scoped_grants(tmp_pat
     workspace.mkdir()
     home = tmp_path / "agents" / agent / "home"
     (home / ".safeyolo").mkdir(parents=True)
-    checkpoint = home / ".safeyolo/coord-supervisor-state.json"
+    checkpoint = home.parent / "coord-supervisor-state.json"
     (home / ".safeyolo/coord-supervisor.json").write_text(json.dumps({
         "harness": "claude", "factory": {"snapshot_id": snapshot}}))
     approved = tmp_path / "factories/claude-one/approved"

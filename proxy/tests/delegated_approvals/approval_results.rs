@@ -159,6 +159,7 @@ async fn private_results_survive_offline_decisions_and_broker_proxy_requester_re
         client: client(&f, "worker"),
         harness_args: vec![],
         initial_preflight_complete: false,
+        host: None,
     };
     let rooms = std::collections::BTreeMap::new();
     assert_eq!(supervisor.accept_page(&page, &rooms).unwrap(), 2);

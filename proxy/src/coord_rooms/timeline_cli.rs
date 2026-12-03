@@ -677,7 +677,17 @@ fn export_timeline(value: &Value) -> Value {
                     ],
                 );
                 projected["cause"] = if wait["cause"].is_object() {
-                    let mut cause = fields(&wait["cause"], &["status", "kind", "source"]);
+                    let mut cause = fields(
+                        &wait["cause"],
+                        &[
+                            "status",
+                            "kind",
+                            "source",
+                            "at",
+                            "clock",
+                            "blocking_invocation_id",
+                        ],
+                    );
                     cause["blocking_work"] =
                         fields(&wait["cause"]["blocking_work"], &["room_name", "work_id"]);
                     cause
