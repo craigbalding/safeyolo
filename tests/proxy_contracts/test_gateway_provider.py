@@ -10,7 +10,6 @@ import sys
 import time
 import uuid
 from contextlib import ExitStack, contextmanager
-from pathlib import Path
 
 import pytest
 import tomlkit
@@ -18,6 +17,8 @@ import tomlkit
 from tests.blackbox.installed_provider import POLICY as NATIVE_POLICY
 from tests.blackbox.installed_provider import SERVICE as NATIVE_SERVICE
 from tests.proxy_contracts.harness import launch_proxy, request
+from tests.proxy_contracts.owned_run import install_runtime, owned_run
+from tests.proxy_contracts.owned_run import subordinate_bases as _subordinate_bases
 from tests.proxy_contracts.test_gateway_redirect import AGENT_API, _origin, _wire
 
 SERVICE = """\
@@ -178,30 +179,6 @@ def test_native_unmapped_gateway_token_cannot_reach_parent(tmp_path):
         assert parent.accepts == 0
 
 
-def _subordinate_bases():
-    # Use the accepted owned_run.rs selection: prefer 100000 only when owned,
-    # otherwise select the lowest complete allocation for each ID kind.
-    account = subprocess.check_output(["/usr/bin/id", "-un"], text=True, timeout=5).strip()
-
-    def base(group):
-        output = subprocess.check_output(
-            ["/usr/bin/getsubids", *(["-g"] if group else []), account], text=True, timeout=5,
-        )
-        starts = []
-        for line in output.splitlines():
-            try:
-                start, count = map(int, line.split()[2:4])
-            except ValueError:
-                continue  # Match owned_run.rs: ignore rows without a valid allocation.
-            end = start + count
-            if start >= 0 and count >= 65536 and end <= 0xFFFF_FFFF:
-                starts.append(100000 if start <= 100000 and end >= 165536 else start)
-        assert starts, "native fixture requires an owned range of 65536 subordinate IDs"
-        return min(starts, key=lambda start: (start != 100000, start))
-
-    return base(False), base(True)
-
-
 @pytest.mark.parametrize("uid_ranges,gid_ranges,expected", [
     ("0: fixture 165536 65536\n", "0: fixture 231072 65536\n", (165536, 231072)),
     ("0: fixture 10000 65536\n1: fixture 100000 65536\n",
@@ -242,49 +219,8 @@ def _provider_run(directory, monkeypatch, *, name="proofspot"):
     entry = directory / "bin/nsenter"
     entry.write_text('#!/bin/sh\nshift 5\nexec "$@"\n')
     entry.chmod(0o755)
-    uid_base, gid_base = _subordinate_bases()
-    backend = subprocess.Popen(
-        ["/usr/bin/unshare", "--user", "--net", "/bin/bash", "-c",
-         'exec -a runsc-sandbox /bin/sh -c \'read -r finish\' "$@"', "fixture",
-         f"--root={directory / 'run'}", "boot", f"safeyolo-{generation}"],
-        stdin=subprocess.PIPE,
-    )
-    try:
-        proc = Path(f"/proc/{backend.pid}")
-        deadline = time.monotonic() + 3
-        while any((proc / f"ns/{kind}").stat().st_ino == Path(f"/proc/self/ns/{kind}").stat().st_ino
-                  for kind in ("user", "net")):
-            assert backend.poll() is None, "owned provider namespace exited"
-            assert time.monotonic() < deadline, "owned provider namespace did not start"
-            time.sleep(0.01)
-        for kind, identity, base in (("uid", os.getuid(), uid_base), ("gid", os.getgid(), gid_base)):
-            tail = base + 1001
-            if kind == "gid":
-                (proc / "setgroups").write_text("deny")
-            try:
-                (proc / f"{kind}_map").write_text(f"0 {base} 1000\n1000 {identity} 1\n1001 {tail} 64534\n")
-            except PermissionError:
-                # Rootless hosts use the same subordinate-ID helpers as the
-                # maintained native fixture and production sandbox startup.
-                subprocess.run(
-                    [f"/usr/bin/new{kind}map", str(backend.pid),
-                     "0", str(base), "1000", "1000", str(identity), "1", "1001", str(tail), "64534"],
-                    check=True, timeout=5,
-                )
-        ticks = (proc / "stat").read_text().rsplit(")", 1)[1].split()[19]
-        boot = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
-        token = f"linux:{boot}:{backend.pid}:{ticks}"
-        (agent / "config-share/host-launch-context.json").write_text(json.dumps({"generation": generation}))
-        (agent / "runtime.json").write_text(json.dumps({
-            "run_id": generation, "holder_pid": backend.pid, "holder_token": token,
-            "backend_pid": backend.pid, "backend_token": token,
-        }))
-        (agent / "userns.pid").write_text(str(backend.pid))
+    with owned_run(directory, name=name):
         yield
-    finally:
-        if backend.poll() is None:
-            backend.terminate()
-        backend.communicate(timeout=5)
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="Fake runsc provider fixture requires Linux")
@@ -324,6 +260,8 @@ case "$3" in
 esac
 ''')
     runsc.chmod(runsc.stat().st_mode | stat.S_IXUSR)
+    # Namespace commands select the checked bundled runtime, not a PATH fallback.
+    install_runtime(directory, runsc.read_text())
     admin_token = directory / "admin-token"
     admin_token.write_text("fixture-host-delegation-token")
     stopped = directory / "provider-stopped"
@@ -380,8 +318,8 @@ esac
                         assert part, "job delegation closed before token delivery"
                         data.extend(part)
                     return bytes(data)
-                tokens = json.loads(exact(int.from_bytes(exact(8), "big")))
-                token = tokens["proofspot"]
+                session = json.loads(exact(int.from_bytes(exact(8), "big")))
+                token = session["tokens"]["proofspot"]
                 proxy.paths["alice"] = str(delegated)
             url = "http://proofspot.safeyolo.internal:8088/api/v1/allowed?sig=%252F&tag=a&tag=b"
 

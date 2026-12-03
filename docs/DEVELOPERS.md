@@ -283,6 +283,44 @@ fall back to Python. Source `install.sh` and the unpacked bundle use the same
 [installer](installation.md#install-and-start). Builds remain separate
 from an operator's ordinary install/start journey.
 
+### Focused inspection, terminal and maintained-feed checks
+
+From the repository root, use Rust 1.94.0 and the compatible debug target.
+The inspection crate owns scanning, lossless header text, secret ownership,
+HTTP decoding and temporary-buffer counters. The operator CLI crate owns the
+existing command-specification generator and terminal input. Their private
+tests run without compiling the proxy unit-test executable:
+
+```sh
+CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 scripts/cargo_with_space.sh test --locked --manifest-path proxy/src/inspection/Cargo.toml
+CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 scripts/cargo_with_space.sh test --locked --manifest-path proxy/src/operator_cli/Cargo.toml
+```
+
+Both crates participate in normal workspace discovery. Transport, policy,
+identity, privileged runtime and lifecycle checks retain their proxy owners.
+The canonical `proxy/operator-cli.json` and generator still produce the compiled
+command specification and reference. Python oracle checks retain their explicit
+environment requirements and ignored status.
+
+For maintained-feed or approval caller edits, supply matching native CLI/proxy
+executables through `SAFEYOLO_NATIVE_CLI` and `SAFEYOLO_NATIVE_PROXY_BINARY`.
+The existing fixture verifies source/profile identities. These commands invoke
+no Cargo:
+
+```sh
+uv run --frozen pytest -q tests/proxy_contracts/test_native_policy_feeds.py
+uv run --frozen pytest -q tests/proxy_contracts/test_native_desktop_approvals.py
+```
+
+Feed contracts retain refresh, restart, rollback, failure, interrupted acquisition
+and selected policy-directory assertions. The captured-policy assessment remains
+in `proxy/tests/native_policy_feeds.rs` because it checks the private snapshot.
+Approval contracts retain process and namespace ownership, request history,
+untrusted detail, rejection, expiry and interrupted-decision assertions. They
+require Linux with the existing subordinate-ID namespace fixture; they do not
+prove graphical presentation or installed guests. The ordinary installed-policy
+and approval CI steps consume these Python contracts and matching built binaries.
+
 ### Focused Python-compatible JSON checks
 
 The proxy and CLI share the production formatter and strict byte decoder in

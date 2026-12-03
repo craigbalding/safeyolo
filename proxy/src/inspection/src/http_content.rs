@@ -26,7 +26,7 @@ pub const BUFFERED_BODY_THRESHOLD: usize = 10 * 1024 * 1024;
 /// Dropping the owner or switching to streamed content wipes its retained bytes.
 pub struct BufferedContent {
     content: Option<Zeroizing<Vec<u8>>>,
-    resource_work: crate::operator_stats::resources::Work,
+    resource_work: crate::resources::Work,
 }
 
 impl BufferedContent {
@@ -35,7 +35,7 @@ impl BufferedContent {
             || content_length.is_some_and(|length| length > BUFFERED_BODY_THRESHOLD as u64);
         Self {
             content: (!streamed).then(|| Zeroizing::new(Vec::new())),
-            resource_work: crate::operator_stats::resources::HTTP_BUFFER.begin(),
+            resource_work: crate::resources::HTTP_BUFFER.begin(),
         }
     }
 
@@ -68,7 +68,7 @@ impl BufferedContent {
     }
 
     /// Borrow completed encoded content without consuming or copying it.
-    pub(crate) fn content(&self) -> Option<&[u8]> {
+    pub fn content(&self) -> Option<&[u8]> {
         self.content.as_deref().map(Vec::as_slice)
     }
 
@@ -137,7 +137,7 @@ pub fn decode_prefix_with_size(
 }
 
 struct Output {
-    resource_work: crate::operator_stats::resources::Work,
+    resource_work: crate::resources::Work,
     bytes: Zeroizing<Vec<u8>>,
     prefix_len: Option<usize>,
     total_bytes: usize,
@@ -146,7 +146,7 @@ struct Output {
 impl Output {
     fn new(prefix_len: Option<usize>) -> Self {
         Self {
-            resource_work: crate::operator_stats::resources::DECODE.begin(),
+            resource_work: crate::resources::DECODE.begin(),
             bytes: Zeroizing::new(Vec::new()),
             prefix_len,
             total_bytes: 0,

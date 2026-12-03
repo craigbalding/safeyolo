@@ -1452,6 +1452,13 @@ module = ""
 owner = "proxy/tests/native_policy_feeds.rs"
 
 [[witnesses]]
+paths = ["tests/proxy_contracts/test_native_policy_feeds.py"]
+controls = ["BB-30"]
+kind = "pytest"
+scope = "Native CLI/proxy in an installed layout; owned feed server; no guest"
+adapter = "Real acquisition, refresh and request decisions with retained snapshot provenance and independent destination contact observations"
+
+[[witnesses]]
 paths = ["proxy/src/coord_rooms/work/automatic_tests.rs"]
 controls = ["BB-29", "BB-32"]
 kind = "cargo"
@@ -1620,3 +1627,10 @@ module = "tests"
 owner = "proxy/project/src/lib.rs"
 scope = "Production resolver component; Linux/macOS host filesystem"
 adapter = "Private resolver tests; real selected roots, symlinks, fixed content and local values"
+
+[[witnesses]]
+paths = ["tests/proxy_contracts/test_native_desktop_approvals.py"]
+controls = ["BB-05", "BB-19", "BB-23"]
+kind = "pytest"
+scope = "Native Linux CLI/proxy processes and real owned namespaces; no installed guest or graphical presentation"
+adapter = "Controlled guest commands and opener; real PTY, authority, expiry and interrupted-outcome observations"

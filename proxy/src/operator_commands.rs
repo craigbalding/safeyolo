@@ -2682,7 +2682,7 @@ async fn inspect(root: &Path, options: &Options) -> Result<(), Error> {
     loop {
         let mut retry = false;
         let mut observed = Value::Null;
-        if let Some(name) = selected.as_deref() {
+        let prompt = if let Some(name) = selected.as_deref() {
             let agent = crate::host_agents::list()?
                 .into_iter()
                 .find(|agent| agent.name == name)
@@ -2724,17 +2724,20 @@ async fn inspect(root: &Path, options: &Options) -> Result<(), Error> {
             if retry {
                 println!("{}", crate::cli_spec::template("inspect", "retry", &[]));
             }
-            print!("{}", crate::cli_spec::template("inspect", "prompt", &[]));
+            crate::cli_spec::template("inspect", "prompt", &[])
         } else {
             println!("{}", crate::cli_spec::template("inspect", "choose", &[]));
             for (index, agent) in agents.iter().enumerate() {
                 println!("  {}  {}", index + 1, safe(text(&agent["name"])));
             }
-            print!("{}", crate::cli_spec::template("inspect", "selection", &[]));
-        }
-        std::io::stdout().flush()?;
+            crate::cli_spec::template("inspect", "selection", &[])
+        };
         let mut input = String::new();
-        if crate::terminal_input::read_line(&mut input)? == 0 {
+        if crate::terminal_input::read_line(&mut input, || {
+            print!("{prompt}");
+            std::io::stdout().flush()
+        })? == 0
+        {
             break;
         }
         let (command, rest) = input

@@ -417,7 +417,7 @@ struct PythonUnicodeCategories {
 
 fn python_unicode_categories() -> &'static PythonUnicodeCategories {
     static DATA: LazyLock<PythonUnicodeCategories> = LazyLock::new(|| {
-        serde_json::from_str(include_str!("../data/inspection/unicode.json"))
+        serde_json::from_str(include_str!("../../../data/inspection/unicode.json"))
             .expect("validated Python 3.12 Unicode category tables")
     });
     &DATA
@@ -440,7 +440,7 @@ fn python_unicode_name(name: &str) -> Option<char> {
         return None;
     }
     static DATA: LazyLock<Vec<PythonUnicodeName>> = LazyLock::new(|| {
-        include_str!("../data/inspection/names.txt")
+        include_str!("../../../data/inspection/names.txt")
             .lines()
             .filter(|line| !line.is_empty() && !line.starts_with('#'))
             .map(|line| {
@@ -504,7 +504,7 @@ fn python_decimal() -> &'static str {
         LazyLock::new(|| category_class(&python_unicode_categories().decimal));
     &DECIMAL
 }
-pub(crate) enum PatternIssue {
+pub enum PatternIssue {
     Invalid,
     Compatibility,
 }
@@ -518,7 +518,7 @@ const DEEP_PARSE_STACK_BYTES: usize = 8 * 1024 * 1024;
 /// One Python-pattern adapter for the scanner and credential-header detector.
 /// Callers classify invalid rules separately from engine compatibility gaps;
 /// neither path exposes the operator's expression in diagnostic errors.
-pub(crate) fn compile_python_pattern(
+pub fn compile_python_pattern(
     pattern: &str,
     insensitive: bool,
 ) -> std::result::Result<Regex, PatternIssue> {
@@ -1463,7 +1463,7 @@ impl Scanner {
 
     /// A streamed body cannot satisfy a configured blocking request-body rule.
     /// Observation mode and log-only rules retain their existing behavior.
-    pub(crate) fn request_body_unavailable(&self, options: Options) -> Result<Option<Decision>> {
+    pub fn request_body_unavailable(&self, options: Options) -> Result<Option<Decision>> {
         if !options.block_request
             || !self
                 .rules()?
@@ -1480,7 +1480,7 @@ impl Scanner {
     /// Return every matching rule for one request body. The ordinary HTTP
     /// scanner stops at the first match; collaboration messages retain every
     /// finding so nonblocking detections and block rules can be reported together.
-    pub(crate) fn scan_request_body_rules(&self, text: &str) -> Result<Vec<Finding>> {
+    pub fn scan_request_body_rules(&self, text: &str) -> Result<Vec<Finding>> {
         let rules = self.rules()?;
         if rules.is_empty() {
             return Ok(Vec::new());
@@ -1684,7 +1684,7 @@ impl Scanner {
         };
         check_cancelled(cancel)?;
         let content_type = combined_header(headers.text_pairs(), "content-type");
-        let text = crate::traffic_view::export::decode_text(
+        let text = crate::text::decode_text(
             &decoded,
             (!content_type.is_empty()).then_some(content_type.as_str()),
         );
@@ -2387,33 +2387,5 @@ const BUILTINS: &str = r###"{
 }"###;
 
 #[cfg(test)]
-mod tests {
-    use super::compile_python_pattern;
-
-    #[test]
-    fn unicode_name_lowering_preserves_match_offsets() {
-        let expression =
-            match compile_python_pattern(r"prefix-\N{LATIN CAPITAL LETTER A}-suffix", false) {
-                Ok(expression) => expression,
-                Err(_) => panic!("named Unicode pattern should compile"),
-            };
-        let matched = expression
-            .find("xxprefix-A-suffixyy")
-            .unwrap()
-            .expect("named Unicode pattern should match");
-        assert_eq!((matched.start(), matched.end()), (2, 17));
-
-        for open in ["(", "(?:"] {
-            let nested = format!("prefix-{}a{}-suffix", open.repeat(495), ")".repeat(495));
-            let expression = match compile_python_pattern(&nested, false) {
-                Ok(expression) => expression,
-                Err(_) => panic!("depth-495 pattern should compile: {open:?}"),
-            };
-            let matched = expression
-                .find("xxprefix-a-suffixyy")
-                .unwrap()
-                .expect("depth-495 pattern should match");
-            assert_eq!((matched.start(), matched.end()), (2, 17), "{open:?}");
-        }
-    }
-}
+#[path = "../../../component-tests/inspection/unit/inspection_private.rs"]
+mod tests;

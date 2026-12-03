@@ -1,4 +1,4 @@
-use safeyolo_proxy::http_content::{BUFFERED_BODY_THRESHOLD, BufferedContent};
+use crate::http_content::{BUFFERED_BODY_THRESHOLD, BufferedContent};
 
 #[test]
 fn empty_buffered_content_is_distinct_from_absent_streamed_content() {

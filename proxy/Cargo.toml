@@ -7,14 +7,16 @@ publish = false
 license-file = "../LICENSE"
 
 [workspace]
-members = ["project", "python-json", "coord-timeline", "src/audit", "src/circuits", "src/guest_acquisition", "src/host_boot"]
-default-members = [".", "project", "python-json", "coord-timeline", "src/audit", "src/circuits", "src/guest_acquisition", "src/host_boot"]
+members = ["src/inspection", "src/operator_cli", "project", "python-json", "coord-timeline", "src/audit", "src/circuits", "src/guest_acquisition", "src/host_boot"]
+default-members = ["src/inspection", "src/operator_cli", ".", "project", "python-json", "coord-timeline", "src/audit", "src/circuits", "src/guest_acquisition", "src/host_boot"]
 
 [profile.release.package.safeyolo-proxy]
 # Keep optimized proxy frames useful without rebuilding dependencies with debug info.
 debug = "line-tables-only"
 
 [dependencies]
+safeyolo-inspection = { path = "src/inspection" }
+safeyolo-operator-cli = { path = "src/operator_cli" }
 safeyolo-boot = { path = "src/host_boot" }
 safeyolo-guest-archive = { path = "src/guest_acquisition" }
 safeyolo-circuits = { path = "src/circuits" }

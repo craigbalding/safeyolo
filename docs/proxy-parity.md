@@ -1987,7 +1987,7 @@ optional for direct API callers. A synchronous
 submission failure returns the handler's 500 after the declaration mutation,
 without rollback. [Body ownership tests](../proxy/tests/agent_api_declarations.rs),
 [core tests](../proxy/tests/test_context.rs), and
-[content decoder comparisons](../proxy/tests/http_content.rs) cover these
+[content decoder comparisons](../proxy/component-tests/inspection/unit/http_content_tests.rs) cover these
 boundaries. The [native socket regression](../tests/proxy_contracts/test_agent_api_test_context.py)
 checks source reassignment, current TTL across a held POST, mutation audits and
 local containment. The shared decoder extraction also retains OAuth regressions.
@@ -2302,7 +2302,7 @@ The [network guard](../proxy/src/network_guard.rs) returns existing
 warn/block responses and approval/audit intents around the same native policy
 matcher. Its generated [Unicode data](../proxy/data/network_guard/README.md)
 pins the shipped detector and Python 3.12 sanitizer, with an exhaustive scalar
-oracle. The [pattern scanner](../proxy/src/inspection.rs) preserves rule order,
+oracle. The [pattern scanner](../proxy/src/inspection/src/inspection.rs) preserves rule order,
 directional options, bounded URL inspection and complete-message decisions
 within its documented regex compatibility scope. The scanner runs in the
 development HTTP and WS/WSS paths; request URL/header inspection runs
