@@ -445,12 +445,12 @@ def test_installed_linux_tests_keep_their_failure_after_build_separation(tmp_pat
     diagnostics = next(step for step in steps if step.get("name") == "Retain runtime preparation and installed policy diagnostics")
     native_tests = next(step for step in steps if step.get("name") == "Test native desktop presentation and host entry")
     assert steps.index(tests) < steps.index(diagnostics) < steps.index(native_tests)
-    discovery = next(step for step in steps if step.get("name") == "Test native CLI discovery and stopped status")
+    discovery = next(step for step in steps if step.get("name") == "Test native human CLI contracts")
     cli_build = next(step for step in steps if step.get("name") == "Build the native CLI for recovery and Dispatch checks")
     assert steps.index(cli_build) < steps.index(discovery) < steps.index(tests)
     assert discovery["if"] == tests["if"]
     assert discovery["run"].startswith(
-        "uv run --frozen pytest -v tests/proxy_contracts/test_native_policy_cli.py::TestCliDiscovery "
+        "uv run --frozen pytest -v tests/proxy_contracts/test_native_human_cli.py "
     )
     assert "native-discovery.xml" in diagnostics["with"]["path"]
     assert not tests.get("continue-on-error")
@@ -490,7 +490,7 @@ def test_installed_linux_tests_keep_their_failure_after_build_separation(tmp_pat
     else:
         assert result.returncode == (23 if failure == "tests" else 0), result.stderr
         assert calls.read_text().splitlines()[0] == (
-            "run --frozen pytest -v tests/proxy_contracts/test_native_policy_feeds.py tests/proxy_contracts/test_native_policy_cli.py -k not TestCliDiscovery "
+            "run --frozen pytest -v tests/proxy_contracts/test_native_policy_feeds.py tests/proxy_contracts/test_native_policy_cli.py "
             "tests/proxy_contracts/test_first_agent_launch.py "
             "cli/tests/test_host_setup_scripts.py::test_claude_host_state_choice_controls_auth_preferences_and_extensions "
             "cli/tests/test_host_setup_scripts.py::test_claude_setup_does_not_write_through_guest_created_host_links "
@@ -1099,6 +1099,7 @@ def test_linux_build_environment_uses_runner_cpus_and_incremental_compilation(tm
     ("proxy/component-tests/boot.rs", {"rust": "true"}, "available"),
     ("host-executor/src/package.rs", {"rust": "true", "macos": "true"}, "available"),
     ("tests/proxy_contracts/test_native_policy_cli.py", {"rust": "true"}, "available"),
+    ("tests/proxy_contracts/test_native_human_cli.py", {"rust": "true"}, "available"),
     ("tests/proxy_contracts/test_first_agent_launch.py", {"rust": "true"}, "available"),
     ("tests/proxy_contracts/test_readiness.py", {}, "available"),
     ("docs/DEVELOPERS.md", {}, "available"),
@@ -1115,7 +1116,7 @@ def test_linux_build_environment_uses_runner_cpus_and_incremental_compilation(tm
     ("guest/command/src/main.rs", {"guest": "true"}, "available"),
     ("proxy/src/host_platform.rs", {}, "missing"),
     ("proxy/src/host_platform.rs", {}, "failing"),
-], ids=["linux-only", "mac-only", "shared-native", "boot-component", "private-boot-tests", "shared-executor", "native-policy-only", "first-agent-only", "readiness-only",
+], ids=["linux-only", "mac-only", "shared-native", "boot-component", "private-boot-tests", "shared-executor", "native-policy-only", "native-human-only", "first-agent-only", "readiness-only",
         "docs-only", "dispatch-content", "dispatch-workflow",
         "native-profile-workflow", "shared-profile-workflow", "python-profile-workflow", "rust-cache-command",
         "cargo-wrapper-only", "coord-fixture-only", "workflow-controls-only", "blackbox-only", "guest-only",
