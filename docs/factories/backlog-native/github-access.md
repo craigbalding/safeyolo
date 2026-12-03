@@ -83,7 +83,9 @@ fragment. Merge only the selected callers/effects into the instance's authored
 policy through its existing [policy authority](../../../cli/src/safeyolo/agent_context/skills/policy-authoring/SKILL.md).
 The `hosts` form uses `hosts."api.github.com".rules` for the network rules;
 top-level IAM `permissions` are not compiled alongside `hosts`. The fragment
-adds no host-wide network allow. Inspect other effective network rules before
+adds no host-wide network allow. Its analyst-specific API denial permits the
+selected repository's more specific GET rule with a permissive network default,
+while refusing plain API reads outside that selection. Inspect other effective network rules before
 claiming cross-repository refusal. Broader operator-authorized access remains
 an operator choice and prevents that confinement claim.
 

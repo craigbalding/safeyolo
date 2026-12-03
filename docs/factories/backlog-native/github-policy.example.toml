@@ -9,6 +9,12 @@ service = "github"
 [[hosts."api.github.com".rules]]
 action = "network:request"
 resource = "api.github.com/*"
+effect = "deny"
+condition = { agent = "ci-analyst" }
+
+[[hosts."api.github.com".rules]]
+action = "network:request"
+resource = "api.github.com/*"
 effect = "allow"
 
 [hosts."api.github.com".rules.condition]

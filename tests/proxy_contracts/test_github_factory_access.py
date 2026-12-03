@@ -61,10 +61,13 @@ def _policy(port, redirect_port):
     host = document["hosts"]["127.0.0.1"]
     host["credentials"] = ["synthetic-gateway-vault:*"]
     for rule in host["rules"]:
-        rule["condition"]["port"] = port
+        if "port" in rule["condition"]:
+            rule["condition"]["port"] = port
     for agent in document["agents"].values():
         agent["services"]["github"]["token"] = VAULT_NAME
-    document["hosts"]["*"] = {"egress": "deny"}
+    # Preserve the shipped permissive network default. The example must
+    # contain plain analyst API reads through its own scoped rules.
+    document["hosts"]["*"] = {"egress": "allow"}
     document["hosts"][f"127.0.0.2:{redirect_port}"] = {"egress": "allow"}
     document["agents"]["metadata"] = {"services": {"github": {
         "capability": "read_work", "token": VAULT_NAME,
