@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::VecDeque,
+    sync::atomic::Ordering,
     time::{Duration, Instant},
 };
 
@@ -43,7 +44,7 @@ impl Default for Settings {
 }
 
 pub(crate) use safeyolo_inspection::resources::{DECODE, HTTP_BUFFER, Temporary, Work};
-static EXPORT: Temporary = Temporary::new();
+pub(crate) static EXPORT: Temporary = Temporary::new();
 
 #[derive(Default)]
 pub(crate) struct History {
