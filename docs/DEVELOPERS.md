@@ -330,7 +330,7 @@ scripts/cargo_with_space.sh test --locked --manifest-path proxy/Cargo.toml \
 
 OCI acquisition through the registry and installed CLI uses the existing
 Python fixture on Linux, with zstd and its existing namespace authorization
-(guest sudo by default). Build the matching CLI once, then run either case
+(sudo by default). Build the matching CLI once, then run either case
 without compiling Rust again:
 
 ```sh
