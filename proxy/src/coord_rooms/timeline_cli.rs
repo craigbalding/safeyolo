@@ -247,15 +247,16 @@ async fn listing(
                     }
                 }
                 Err(error) => {
-                    item["status"] =
-                        failure(room, item["work_id"].as_str(), &error)["status"].clone();
+                    let failed = failure(room, item["work_id"].as_str(), &error);
+                    item["status"] = failed["status"].clone();
+                    item["error"] = failed["error"].clone();
                 }
             }
         }
     }
     Ok(
         json!({"schema_version":1,"kind":"work_timeline_list","ok":true,
-        "status":if !fresh {"stale"} else if !page["next_after"].is_null() {"partial"} else if items.is_empty() {"empty"} else {"current"},
+        "status":if !fresh {"stale"} else if !page["next_after"].is_null() || items.iter().any(|item| matches!(item["status"].as_str(),Some("failed"|"unavailable"|"restricted"|"stale"))) {"partial"} else if items.is_empty() {"empty"} else {"current"},
         "room_name":room,"instance_dir":root,"source":{"recorder":page["source"]["recorder"].as_str().unwrap_or("owning_host_read"),"clock":"unix_ms","precision_ms":1,"freshness":if fresh {"current"} else {"stale"}},
         "observed_at":if fresh {page["observed_at"].as_i64().map_or_else(||json!(crate::coord_rooms::now()),|at|json!(at))} else {Value::Null},
         "items":items,"state_filter":options.state,"next_after":page["next_after"],"limit":options.limit}),
@@ -294,7 +295,7 @@ fn show_list(page: &Value, slots: &[Value], filter: &str, offset: usize) {
         {
             continue;
         }
-        let interval = match item["pending"].as_array().and_then(|v| v.first()) {
+        let mut interval = match item["pending"].as_array().and_then(|v| v.first()) {
             Some(wait) => format!(
                 "{} {} · {} ms · cause {}",
                 text(&wait["action"]["participant"]["id"]),
@@ -304,6 +305,14 @@ fn show_list(page: &Value, slots: &[Value], filter: &str, offset: usize) {
             ),
             None => format!("no ready action shown · {}", text(&item["status"])),
         };
+        if item["error"].is_object() {
+            interval.push_str(&format!(
+                " · retained; refresh {}",
+                text(&item["error"]["message"])
+            ));
+        } else if item["source"]["freshness"] == "stale" {
+            interval.push_str(" · retained; refresh unavailable");
+        }
         println!(
             "{}",
             crate::cli_spec::template(
@@ -539,7 +548,15 @@ pub(crate) async fn run(root: &Path, args: &[String]) -> Result<(), Error> {
                                 .iter_mut()
                                 .find(|old| old["work_id"] == item["work_id"])
                             {
-                                *old = item.clone();
+                                if matches!(
+                                    item["status"].as_str(),
+                                    Some("failed" | "unavailable" | "restricted" | "stale")
+                                ) {
+                                    old["error"] = item["error"].clone();
+                                    old["source"]["freshness"] = json!("stale");
+                                } else {
+                                    *old = item.clone();
+                                }
                             } else if slots.len() < 200 {
                                 slots.push(item.clone());
                             }
@@ -870,11 +887,15 @@ async fn read_factory_report(root: &Path, name: &str, options: &Options) -> Resu
             Err(error) => timelines.push(failure(&snapshot.room, Some(id), &error)),
         }
     }
-    let largest = timelines
+    let ended = timelines
         .iter()
         .flat_map(|t| t["events"].as_array().into_iter().flatten())
-        .filter_map(|e| e["ended_handoff"]["ready_to_access_ms"].as_i64())
-        .max();
+        .filter_map(|e| e["ended_handoff"]["ready_to_access_ms"].as_i64());
+    let pending = timelines
+        .iter()
+        .flat_map(|t| t["pending"].as_array().into_iter().flatten())
+        .filter_map(|wait| wait["ready_to_access_ms"].as_i64());
+    let largest = ended.chain(pending).max();
     let status = if timelines.iter().any(|t| t["ok"] == false) {
         "partial"
     } else if page["status"] == "stale" || timelines.iter().any(|t| t["status"] == "stale") {

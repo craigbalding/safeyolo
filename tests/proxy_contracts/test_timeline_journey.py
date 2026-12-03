@@ -78,7 +78,7 @@ def frozen(tmp_path):
     approved = selected.cli('factory', 'approve', str(REPO / 'docs/factories/backlog-native/backlog.toml'), '--yes')
     assert approved.returncode == 0, approved.stderr
     snapshot = json.loads(approved.stdout)['snapshot_id']
-    state = {'arrivals': False, 'status': 200, 'requests': [], 'empty': False, 'many': False, 'labels': True}
+    state = {'arrivals': False, 'status': 200, 'requests': [], 'empty': False, 'many': False, 'labels': True, 'broken_work': None, 'access_delay': None}
 
     class Reply(BaseHTTPRequestHandler):
         def log_message(self, *_):
@@ -88,8 +88,9 @@ def frozen(tmp_path):
             parsed = urlsplit(self.path)
             query = parse_qs(parsed.query)
             state['requests'].append(self.path)
-            if state['status'] != 200:
-                self.send_response(state['status'])
+            failed_status = state['status'] if state['status'] != 200 else (503 if query.get('work_id') == [state['broken_work']] else 200)
+            if failed_status != 200:
+                self.send_response(failed_status)
                 self.end_headers()
                 self.wfile.write(b'{"error":"fixture source unavailable"}')
                 return
@@ -101,6 +102,10 @@ def frozen(tmp_path):
                 reply['events'][0]['private_body'] = PRIVATE
                 if query['work_id'][0] != ROOT:
                     reply['pending'] = []
+                if reply['pending'] and state['access_delay'] is not None:
+                    reply['pending'][0]['ready_to_access_ms'] = state['access_delay']
+                    reply['pending'][0]['first_participant_access'] = {'at': CUTOFF - 1380000 + state['access_delay'],
+                                                                     'source': 'frozen-synthetic-coord', 'operation': 'read_work'}
                 if reply['pending'] and isinstance(reply['pending'][0]['cause'], dict):
                     reply['pending'][0]['cause']['private_body'] = PRIVATE
             else:
@@ -371,3 +376,32 @@ independent = true
     reference = human(instance, 'cli', 'reference')
     assert reference.returncode == 0
     (tmp_path / 'cli-reference.html').write_text(reference.stdout)
+
+
+def test_report_includes_observed_access_for_still_pending_action(frozen):
+    selected, state, _ = frozen
+    state['access_delay'] = 90000
+    result = selected.cli('factory', 'report', 'backlog')
+    assert result.returncode == 0, result.stderr
+    report = json.loads(result.stdout)
+    assert report['timelines'][0]['events'][0]['ended_handoff']['ready_to_access_ms'] == 60000
+    assert report['largest_delay_ms'] == 90000
+
+
+def test_partial_row_refresh_keeps_the_last_successful_wait(frozen):
+    selected, state, _ = frozen
+    with terminal(selected, arguments=['coord', 'work', 'timeline', 'backlog']) as (process, master, until):
+        until(b'Select a row,')
+        state['broken_work'] = ROOT
+        os.write(master, b'r\n')
+        retained = until(b'Select a row,')
+        assert b'Work timeline' in retained and b'partial' in retained
+        assert b'1380000 ms' in retained and b'retained; refresh' in retained
+        os.write(master, b'q\n')
+        assert process.wait(timeout=5) == 0
+    failure = selected.cli('coord', 'work', 'timeline', 'backlog')
+    assert failure.returncode == 0
+    value = json.loads(failure.stdout)
+    assert value['status'] == 'partial'
+    row = next(item for item in value['items'] if item['work_id'] == ROOT)
+    assert row['status'] == 'failed' and row['error']['retry']
