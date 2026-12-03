@@ -438,13 +438,7 @@ pub(crate) async fn guard(root: &Path, name: &str, record: &Value) -> Result<i32
             launch,
             &serde_json::Map::from_iter([
                 ("dispatcher_pid".into(), json!(pid)),
-                (
-                    "dispatcher_token".into(),
-                    json!(
-                        crate::host_lifecycle::process_token(pid)
-                            .ok_or("dispatcher identity unavailable")?
-                    ),
-                ),
+                ("dispatcher_token".into(), json!(&dispatcher.token)),
                 ("state".into(), json!("running")),
                 ("restart_count".into(), json!(restarts)),
             ]),

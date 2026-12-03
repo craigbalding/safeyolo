@@ -227,7 +227,8 @@ else:
         state = directory / "coord-supervisor-state.json"
         log = directory / "host.log"
         with log.open("w") as output:
-            process = subprocess.Popen([str(instance.root / "bin/safeyolo"), "--instance-dir", str(instance.root),
+            process = subprocess.Popen(["/usr/bin/setpriv", "--inh-caps=-all", "--ambient-caps=-all",
+                                        str(instance.root / "bin/safeyolo"), "--instance-dir", str(instance.root),
                                         "agent", "entrypoint", "alice", record["launch_id"]],
                                        env=env, stdout=output, stderr=subprocess.STDOUT)
             try:
@@ -257,6 +258,7 @@ def test_host_capacity(instance, coord_fixture, monkeypatch, private):
     with host_wrapper(instance, coord_fixture, monkeypatch, rooms=(ROOM, source_room) if private else (ROOM,)) as (process, state, _launch, _capture, log):
         structured.until(lambda: state.is_file() and json.loads(state.read_text()).get("invocation", {}).get("observation", {}).get("finished_at") is not None, timeout=15)
         original = json.loads(state.read_text())["invocation"]["observation"]
+        assert "CapEff:\t0000000000000000" in Path(f"/proc/{process.pid}/status").read_text()
         work = create(instance)
         work = cli(instance, "work", "set-requirements", ROOM, work["work_id"],
                    "--expected-version", str(work["version"]), "--expected-generation", "0",
