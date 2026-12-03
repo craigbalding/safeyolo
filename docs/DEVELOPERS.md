@@ -329,10 +329,12 @@ scripts/cargo_with_space.sh test --locked --manifest-path proxy/Cargo.toml \
 ```
 
 OCI acquisition through the registry and installed CLI uses the existing
-Python fixture. Build the matching CLI once, then run either case without
-compiling Rust again:
+Python fixture on Linux, with zstd and its existing namespace authorization
+(guest sudo by default). Build the matching CLI once, then run either case
+without compiling Rust again:
 
 ```sh
+scripts/cargo_with_space.sh build --locked --manifest-path proxy/Cargo.toml --bin safeyolo
 SAFEYOLO_NATIVE_CLI="$PWD/proxy/target/debug/safeyolo" \
   uv run --frozen pytest -q tests/test_guest_acquisition.py \
   -k 'acquisition_installs_backend_inputs_and_reuses_selected_digests or partial_and_corrupt_pulls_do_not_publish_blobs_or_trees'
