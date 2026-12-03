@@ -158,26 +158,37 @@ Work. A crash before the spawn checkpoint leaves spawn unobserved. Recovery
 cleanup time does not reconstruct the original exit time.
 
 Timeline `invocations` contains at most 16 selected invocations. Count a shared
-duration once by actor and invocation ID, including across Work reads. The
+duration once by origin, actor and invocation ID, including across Work reads. The
 `invocations_truncated` field identifies omitted invocations. Supervisor events
-use the reporter's Unix-millisecond clock in `at`. `received_at` records the
+use their producer's Unix-millisecond clock in `at`. `received_at` records the
 server receipt. Pagination uses receipt order, so a delayed report can have an
 earlier event time. The projection includes only the selected Work's actions;
 it exposes no batch counts or identities from another room.
 
-A witnessed full-checkpoint branch records the specific deferred action and
-`checkpoint_capacity` reason. The count alone identifies no blocking invocation
-or Work. Comparing attention readiness with a reported invocation can show
+A full-checkpoint branch records the specific deferred action and
+`checkpoint_capacity` reason. Factory dispatch runs in the existing host launch
+owner, with its checkpoint outside agent-writable mounts. Those observations
+have `origin=protected_host_supervisor` and use the same host clock as canonical
+readiness. A witnessed deferral exposes an observed cause, its time and source.
+It names a blocking invocation only when that invocation still owns retained
+pending slots in the readable room. It names blocking Work only when uniquely
+known there. Other rooms' invocation and Work identities remain absent.
+
+Standalone guest supervisors report through the participant route. Comparing
+attention readiness with a reported invocation can show
 `reported_interval_overlap` within a readable room. The reporter and Coord
 clocks have no verified alignment. This is a timestamp comparison, not proof
 that the process was active at that instant. Its cause remains unknown.
 
-These records have `origin=authenticated_participant_report` and
+Participant reports have `origin=authenticated_participant_report` and
 `process_origin=unverified`. The server verifies current room access and each
 action's canonical participant and revision. A guest credential cannot attest
 which guest executable sent a request. Consequently a reported capacity decision
-is `reported_decision`, never a confirmed blocker. Private-room text or a claimed
-origin cannot promote that assertion. Optional reporting failures leave partial
+is `reported_decision`, never a confirmed blocker. A protected host invocation
+overlapping another ready action is `observed_interval_overlap`, with cause
+unknown. Host dispatch observation does not attest the guest harness executable;
+harness startup remains an observation of guest output. Private-room text or a
+claimed origin cannot promote a participant assertion. Optional reporting failures leave partial
 coverage and do not settle Work. The existing supervisor checkpoint retains the
 latest invocation for bounded replay; it is not an unlimited telemetry spool.
 

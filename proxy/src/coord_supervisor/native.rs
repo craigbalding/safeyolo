@@ -95,6 +95,32 @@ impl Supervisor {
                     if !same {
                         candidate.capacity_observation = Some(CapacityCheckpoint {
                             room_name: room.clone(),
+                            // An exact retained invocation still owns these
+                            // pending slots. The count alone supplies no owner.
+                            // A private batch never names a blocker here.
+                            blocker: self
+                                .host
+                                .as_ref()
+                                .and_then(|_| candidate.invocation.as_ref())
+                                .and_then(|i| {
+                                    let works: BTreeSet<_> = i
+                                        .actions
+                                        .iter()
+                                        .filter(|d| {
+                                            d.room_name == *room
+                                                && candidate
+                                                    .native_in_flight
+                                                    .iter()
+                                                    .any(|p| p.action.key == d.action.key)
+                                        })
+                                        .map(|d| d.action.work_id.clone())
+                                        .collect();
+                                    (!works.is_empty()).then(|| BlockingInvocation {
+                                        id: i.observation.id.clone(),
+                                        work_id: (works.len() == 1)
+                                            .then(|| works.into_iter().next().unwrap()),
+                                    })
+                                }),
                             report: Report::Capacity {
                                 action: json!(action),
                                 observed_at: (time::OffsetDateTime::now_utc()

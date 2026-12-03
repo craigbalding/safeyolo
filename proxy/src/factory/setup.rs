@@ -32,7 +32,8 @@ pub(super) fn prepared(
             .args
             .as_ref()
             .is_none_or(|args| args == &agent.user_default_args)
-        && staged(root, snapshot, name, role).is_ok())
+        && staged(root, snapshot, name, role).is_ok()
+        && host_supervisor_config(root, &role.agent).is_ok_and(|config| config.is_some()))
 }
 
 fn command(root: &Path, args: &[&str]) -> String {
@@ -490,7 +491,7 @@ pub(super) async fn run(root: &Path, file: &Path, options: &[String]) -> Result<
             );
         }
         // The retained start guard owns checkpoint validity and freshness.
-        let state = home(root, role).join(".safeyolo/coord-supervisor-state.json");
+        let state = coord_supervisor::host::state_path(root, &role.agent);
         if let Err(error) = coord_supervisor::State::load_for_start(&state, fresh) {
             if interactive && !state.try_exists()? {
                 println!(

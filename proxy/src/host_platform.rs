@@ -1861,7 +1861,11 @@ async fn spawn_macos_guest_command(
             "ControlPath=none",
             "-o",
             &format!("ProxyCommand=nc -U '{socket}'"),
-            if inherit_stdin { "-t" } else { "-T" },
+            if inherit_stdin && !capture {
+                "-t"
+            } else {
+                "-T"
+            },
             "agent@sandbox",
             command,
         ]),
@@ -2402,7 +2406,11 @@ fn guest_command_stdio(command: &mut Command, capture: bool, inherit_stdin: bool
     // description. A guest-side redirect happens too late to protect a caller
     // that owns operator input; disconnect that input before spawning runsc.
     command
-        .stdin(if inherit_stdin {
+        .stdin(if capture && inherit_stdin {
+            // A structured host supervisor owns this pipe; operator stdin
+            // is never donated to runsc in this mode.
+            std::process::Stdio::piped()
+        } else if inherit_stdin {
             std::process::Stdio::inherit()
         } else {
             std::process::Stdio::null()

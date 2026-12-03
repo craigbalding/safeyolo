@@ -146,6 +146,80 @@ fn supervisor_replay_retains_event_and_receipt_and_never_promotes_reported_origi
 }
 
 #[test]
+fn host_decision_has_its_own_origin_clock_and_readable_blocker() {
+    let conn = Connection::open_in_memory().unwrap();
+    fixture(&conn);
+    let work = work();
+    revision(&conn, &work, "selector", "create", 100);
+    let action = assignment(&work).unwrap();
+    let report = supervisor::Report::Invocation {
+        invocation: supervisor::Invocation {
+            id: format!("invocation-{}", "2".repeat(32)),
+            harness: "codex".into(),
+            prepared_at: 101,
+            spawned_at: Some(110),
+            startup_at: None,
+            finished_at: Some(120),
+            finish: Some("exit".into()),
+            exit_code: Some(0),
+            exit_signal: None,
+        },
+        actions: vec![action.clone()],
+    };
+    // A participant can replay the public identifier and invent other times.
+    // Neither the batch nor terminal conflict checks can poison host facts.
+    let mut forged = report.clone();
+    if let supervisor::Report::Invocation { invocation, .. } = &mut forged {
+        invocation.spawned_at = Some(102);
+        invocation.finished_at = Some(103);
+    }
+    supervisor::record(&conn, "room", "worker", &forged, 130).unwrap();
+    supervisor::record_host(&conn, "room", "worker", &report, 140, None).unwrap();
+    supervisor::record_host(&conn, "room", "worker", &report, 150, None).unwrap();
+    let invocations = supervisor::invocations(&conn, "room", "work-test", 200).unwrap();
+    assert_eq!(invocations.len(), 2);
+    let host = invocations
+        .iter()
+        .find(|i| i["origin"] == "protected_host_supervisor")
+        .unwrap();
+    assert_eq!(host["duration_ms"], 10);
+    assert_eq!(host["clock"], "coord_host_unix_ms");
+    let capacity = supervisor::Report::Capacity {
+        action: action.clone(),
+        observed_at: 160,
+        cursor: 4,
+    };
+    supervisor::record(&conn, "room", "worker", &capacity, 161).unwrap();
+    assert!(
+        supervisor::decision(&conn, "room", action["key"].as_str().unwrap(), 200)
+            .unwrap()
+            .is_none()
+    );
+    supervisor::record_host(
+        &conn,
+        "room",
+        "worker",
+        &capacity,
+        162,
+        Some(("known-invocation", Some("known-work"))),
+    )
+    .unwrap();
+    let wait = wait(&conn, "room", &action, 200).unwrap();
+    assert_eq!(wait["cause"]["status"], "observed");
+    assert_eq!(wait["cause"]["at"], 160);
+    assert_eq!(wait["cause"]["blocking_invocation_id"], "known-invocation");
+    assert_eq!(
+        wait["cause"]["blocking_work"],
+        json!({"room_name":"selected","work_id":"known-work"})
+    );
+    assert!(
+        supervisor::decision(&conn, "private", action["key"].as_str().unwrap(), 200)
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
 fn busy_overlap_is_room_scoped_unknown_and_spawn_gap_has_no_duration() {
     let conn = Connection::open_in_memory().unwrap();
     fixture(&conn);

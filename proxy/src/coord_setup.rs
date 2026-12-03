@@ -818,7 +818,10 @@ pub(crate) fn supervised_launcher_source(source: &str, harness: &str) -> Result<
         return Err("cannot locate the harness foreground command".into());
     }
     let confirmation = "supervisor_args=()\nif [ \"${1:-}\" = \"--confirm-fresh-identity\" ]; then\n    supervisor_args+=(--confirm-fresh-identity)\n    shift\nfi\n";
-    Ok(source.replace(anchor, &format!("{confirmation}{replacement}")))
+    let invocation = replacement.replace(" supervise \"${supervisor_args[@]}\"", " harness-exec");
+    let invocation =
+        format!("if [ -n \"${{SAFEYOLO_HOST_INVOCATION:-}}\" ]; then\n{invocation}fi\n");
+    Ok(source.replace(anchor, &format!("{confirmation}{invocation}{replacement}")))
 }
 
 fn argument_text(argument: &std::ffi::OsStr) -> Result<&str, Error> {

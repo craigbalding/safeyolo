@@ -356,7 +356,7 @@ pub fn page(
                 )?;
                 item["at"] = json!(observed);
                 item["received_at"] = json!(at);
-                item["clock"] = json!("reporter_unix_ms");
+                item["clock"] = work["clock"].clone();
                 item["observation"] = work.clone();
                 item["action"] = work["action"].clone();
                 item["work_version"] = work["action"]["work_version"].clone();
@@ -513,10 +513,11 @@ fn wait(conn: &Connection, room: &str, action: &Value, cutoff: i64) -> rusqlite:
         })
         .transpose()?
         .flatten();
+    let decision = supervisor::decision(conn, room, key, cutoff)?;
     Ok(
         json!({"action":action,"ready_at":ready,"action_received_at":receipt,"receipt_observer":if receipt.is_some() {participant.clone()} else {Value::Null},"receipt_origin":"authenticated participant route; supervisor/process origin is not recorded","ready_at_source":readiness.map(|(_,source)|source),"first_participant_access":access,"overlap":overlap,
         "open_age_ms":duration(ready,Some(cutoff)),"ready_to_receipt_ms":duration(ready,receipt),"ready_to_access_ms":duration(ready,first),
-        "cause":"unknown","observed_execution":null,"age_cutoff":cutoff}),
+        "cause":decision.unwrap_or_else(||json!("unknown")),"observed_execution":null,"age_cutoff":cutoff}),
     )
 }
 

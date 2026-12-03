@@ -456,14 +456,14 @@ def test_staged_launcher_carries_confirmation_without_forwarding_it_to_the_model
         process.communicate(timeout=5)
 
 
-def until(predicate):
-    deadline = time.monotonic() + 8
+def until(predicate, timeout=8):
+    deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         result = predicate()
         if result:
             return result
         time.sleep(.025)
-    pytest.fail("native boundary did not arrive within eight seconds")
+    pytest.fail(f"native boundary did not arrive within {timeout} seconds")
 
 
 def test_structured_wait_checkpoints_task_before_terminal(binary, fixture):
@@ -534,6 +534,33 @@ def live_process_token(pid):
         return None
     boot = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
     return f"linux:{boot}:{pid}:{fields[19]}"
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="guest cleanup uses Linux PID handles")
+def test_host_guest_cleanup_fences_restart_and_reused_pids(binary, fixture):
+    _coord, env, config, _state, harness, capture = fixture
+    harness_script(harness,binary,capture,terminal=False)
+    directory = Path(env["HOME"]) / ".safeyolo"
+    directory.mkdir()
+    (directory / "coord-supervisor.json").write_bytes(config.read_bytes())
+    invocation = "invocation-" + "f"*32
+    def control(operation,generation="first"):
+        return subprocess.run([str(binary),operation,generation,invocation],env=env,capture_output=True,text=True,timeout=10)
+    assert control("harness-prepare").returncode==0
+    assert control("harness-stop").returncode==0
+    result = subprocess.run([str(binary),"harness-exec","--"],capture_output=True,text=True,timeout=10,
+                            env=dict(env,SAFEYOLO_HOST_GENERATION="first",SAFEYOLO_HOST_INVOCATION=invocation))
+    assert result.returncode!=0 and "guest harness is stopped" in result.stderr
+    assert not list(capture.iterdir())
+    path = directory / "coord-harness.json"
+    saved = json.loads(path.read_text())
+    saved["owner"]={"pid":os.getpid(),"token":live_process_token(os.getpid()),"descendants":{}}
+    path.write_text(json.dumps(saved))
+    blocked = control("harness-prepare")
+    assert blocked.returncode!=0 and "prior guest harness cleanup is unverified" in blocked.stderr
+    # A new sandbox generation must discard old guest PIDs, not signal them.
+    assert control("harness-prepare","replacement").returncode==0
+    assert json.loads(path.read_text())["owner"] is None
 
 
 @pytest.mark.parametrize("close_stdio", [False, True])

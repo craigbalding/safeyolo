@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import shlex
+import signal
 import sqlite3
 import subprocess
 import sys
@@ -18,6 +21,7 @@ import tomlkit
 
 from cli.tests import test_codex_coord_supervisor as structured
 from tests.proxy_contracts.harness import child_process, request, wait_ready
+from tests.proxy_contracts.test_gateway_provider import _provider_run, _subordinate_bases
 from tests.proxy_contracts.test_native_coord_operator import terminal
 from tests.proxy_contracts.test_native_policy_cli import AGENT_TOKEN, NativeInstance, native_inputs
 
@@ -157,6 +161,175 @@ def wrapper(instance, fixture, *, paused=False, harness="codex", rooms=(ROOM,)):
 def report(instance, agent, room, observation, *, expected=200):
     return instance.agent_api(agent, f"/api/coord/rooms/{room}/work", method="POST",
                               body={"action": "observe_supervisor", "observation": observation}, status=expected)
+
+
+@contextmanager
+def host_wrapper(instance, fixture, monkeypatch, *, rooms=(ROOM,), paused=False):
+    """Real host launcher/dispatcher and guest cleanup, with controlled runsc.
+
+    The existing owned namespace fixture supplies runtime identity. Only its
+    transport maps guest paths into the isolated harness home; no VM or model
+    execution is claimed by this deterministic boundary test.
+    """
+    wrapper(instance, fixture, rooms=rooms, paused=paused)
+    _coord, env, config, _state, script, capture = fixture
+    if paused:
+        script.write_text(script.read_text().replace("time.sleep(30)\n", '''child=subprocess.Popen([sys.executable,"-c","import signal,time;signal.signal(signal.SIGTERM,signal.SIG_IGN);time.sleep(60)"],start_new_session=True)
+(root/("tool-"+str(os.getpid()))).write_text(str(child.pid))
+time.sleep(30)
+'''))
+    settings = json.loads(config.read_text())
+    settings.update(coordinators=["outsider"], backoff_initial_seconds=5, backoff_max_seconds=5)
+    home = Path(env["HOME"])
+    (home / ".safeyolo").mkdir()
+    (home / ".safeyolo/coord-supervisor.json").write_text(json.dumps(settings))
+    binary = instance.root / "bin/safeyolo-coord"
+    launcher = home / "harness-launcher"
+    launcher.write_text(f'#!/bin/sh\nexec {shlex.quote(str(binary))} harness-exec -- "$@"\n')
+    launcher.chmod(0o755)
+    with _provider_run(instance.root, monkeypatch, name="alice"):
+        env.update({key: os.environ[key] for key in ("FAKE_RUN_ID", "SAFEYOLO_RUNSC_ROOT")})
+        env.update(SAFEYOLO_NATIVE_CONFIG_DIR=str(instance.root), SAFEYOLO_CONFIG_DIR=str(instance.root))
+        env["PATH"] = str(instance.root / "bin") + os.pathsep + env["PATH"]
+        directory = instance.root / "agents/alice"
+        (directory / "proxy").mkdir()
+        (directory / "proxy/proxy.sock").symlink_to(instance.paths["alice"])
+        context = directory / "config-share/host-launch-context.json"
+        generation = json.loads(context.read_text())["generation"]
+        context.write_text(json.dumps({"generation": generation, "agent_id": ALICE["id"]}))
+        runsc = instance.root / "bin/runsc"
+        runsc.write_text(f'''#!{sys.executable}
+import json,os,sys
+if sys.argv[3] == "state":
+    print(json.dumps({{"id":os.environ["FAKE_RUN_ID"],"status":"running"}}))
+elif sys.argv[3] == "exec":
+    # This seam has no guest /etc: retain the fixture HOME and proxy environment.
+    command=sys.argv[-1].split("fi; ",1)[-1].replace("/home/agent/.safeyolo/safeyolo-coord",{str(binary)!r})
+    command=command.replace("/home/agent/.safeyolo-command",{str(launcher)!r})
+    os.execv("/bin/sh",["sh","-c",command])
+else:
+    sys.exit(2)
+''')
+        runsc.chmod(0o755)
+        config_path = instance.root / "config.toml"
+        native = tomlkit.parse(config_path.read_text())
+        uid_base, gid_base = _subordinate_bases()
+        native["linux"] = {"host_uid": os.getuid(), "host_gid": os.getgid(),
+                           "uid_base": uid_base, "gid_base": gid_base,
+                           "runsc": str(runsc), "runsc_origin": "system"}
+        config_path.write_text(tomlkit.dumps(native))
+        record = {"agent_id": ALICE["id"], "name": "alice", "launch_id": "launch-host-fixture",
+                  "launcher": {"kind": "supervisor"}, "state": "starting", "command": "guest harness",
+                  "supervisor_origin": "host", "coord_supervisor_config": settings,
+                  "confirm_fresh_identity": True, "harness_args": []}
+        launch = directory / "current-launch.json"
+        launch.write_text(json.dumps(record))
+        state = directory / "coord-supervisor-state.json"
+        log = directory / "host.log"
+        with log.open("w") as output:
+            process = subprocess.Popen([str(instance.root / "bin/safeyolo"), "--instance-dir", str(instance.root),
+                                        "agent", "entrypoint", "alice", record["launch_id"]],
+                                       env=env, stdout=output, stderr=subprocess.STDOUT)
+            try:
+                yield process, state, launch, capture, log
+            finally:
+                if process.poll() is None:
+                    process.terminate()
+                    process.wait(timeout=40)
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="owned Linux transport fixture")
+@pytest.mark.parametrize("private", [False, True])
+def test_host_capacity(instance, coord_fixture, monkeypatch, private):
+    source_room = "host-private" if private else ROOM
+    if private:
+        cli(instance, "room", "create", source_room)
+        cli(instance, "grant", source_room, "alice")
+    cli(instance, "grant", source_room, "outsider")
+    first = cli(instance, "work", "create", source_room, "private-blocker-marker", "--assignee", json.dumps(ALICE),
+                "--operation-id", "host-first")["work"]
+    # Keep fourteen genuine message assignments alongside one native action.
+    # Their unresolved state makes capacity real without fabricating a checkpoint.
+    for index in range(14):
+        instance.agent_api("outsider", f"/api/coord/rooms/{source_room}/send", method="POST",
+                           body={"body":f"TASK target=https://example.test/{index} assignee=alice\n\nRetain assigned work.",
+                                 "notify":["alice"], "operation_id":f"host-task-{index}"})
+    with host_wrapper(instance, coord_fixture, monkeypatch, rooms=(ROOM, source_room) if private else (ROOM,)) as (process, state, _launch, _capture, log):
+        structured.until(lambda: state.is_file() and json.loads(state.read_text()).get("invocation", {}).get("observation", {}).get("finished_at") is not None, timeout=15)
+        original = json.loads(state.read_text())["invocation"]["observation"]
+        work = create(instance)
+        work = cli(instance, "work", "set-requirements", ROOM, work["work_id"],
+                   "--expected-version", str(work["version"]), "--expected-generation", "0",
+                   "--expected-requirements-version", "0", "--authorities", json.dumps([OPERATOR]),
+                   "--deciders", json.dumps([ALICE]), "--independent", "false", "--reason", "host capacity",
+                   "--operation-id", "host-capacity-policy")["work"]
+        work = mutation(instance, "alice", "claim", work)
+        work = mutation(instance, "alice", "publish_output", work, expected_target_generation=0,
+                        target_ref="opaque:host-capacity", execution_outcome="succeeded", summary="fixture")
+        def decision():
+            assert process.poll() is None, log.read_text()
+            timeline = api(instance, "bob", work["work_id"], timeline="true")
+            return timeline if any(isinstance(p["cause"],dict) and p["cause"]["status"]=="observed" for p in timeline["pending"]) else None
+        structured.until(decision, timeout=15)
+        timeline = decision()
+        delayed = next(p for p in timeline["pending"] if isinstance(p["cause"],dict) and p["cause"]["status"]=="observed")
+        cause = delayed["cause"]
+        assert cause["status"] == "observed" and cause["kind"] == "checkpoint_capacity"
+        assert cause["clock"] == "coord_host_unix_ms"
+        assert cause["at"] >= delayed["ready_at"]
+        assert cause["blocking_invocation_id"] == (None if private else original["id"])
+        assert cause["blocking_work"] == (None if private else {"room_name":ROOM,"work_id":first["work_id"]})
+        if private:
+            assert first["work_id"] not in json.dumps(timeline) and original["id"] not in json.dumps(timeline)
+            instance.agent_api("bob", f"/api/coord/rooms/{source_room}/work?work_id={first['work_id']}&timeline=true", status=404)
+        else:
+            with terminal(instance, ["coord","work","timeline",ROOM]) as (viewer, master, until):
+                menu = until(b"Select a row,")
+                line = next(line for line in menu.splitlines() if b"private-prompt-marker" in line)
+                number = re.match(rb"(\d+)\s+",line).group(1)
+                os.write(master,number+b"\n")
+                detail = until(b"a GENERATION attempt")
+                assert b"checkpoint_capacity" in detail
+                os.write(master,b"b\n")
+                blocker = until(b"a GENERATION attempt")
+                assert first["work_id"].encode() in blocker
+                os.write(master,b"q\n")
+                assert viewer.wait(timeout=10)==0
+        # Replaying the same public event data through the participant route
+        # cannot manufacture another trusted event or change its first receipt.
+        checkpoint = json.loads(state.read_text())["capacity_observation"]["report"]
+        before = [e for e in timeline["events"] if e.get("observation", {}).get("kind")=="checkpoint_capacity" and e["observation"].get("trusted_scheduler")]
+        report(instance,"alice",ROOM,checkpoint)
+        after = api(instance,"bob",work["work_id"],timeline="true")
+        assert [e for e in after["events"] if e.get("observation", {}).get("kind")=="checkpoint_capacity" and e["observation"].get("trusted_scheduler")] == before
+    assert json.loads(state.read_text())["owned_process"] is None
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="owned Linux transport fixture")
+def test_host_restart(instance, coord_fixture, monkeypatch):
+    work = create(instance)
+    with host_wrapper(instance, coord_fixture, monkeypatch, paused=True) as (process,state,launch,capture,log):
+        structured.until(lambda: state.is_file() and json.loads(state.read_text()).get("invocation",{}).get("observation",{}).get("startup_at") is not None, timeout=15)
+        original = json.loads(state.read_text())["invocation"]["observation"]
+        structured.until(lambda: list(capture.glob("tool-*")))
+        tool = int(next(capture.glob("tool-*")).read_text())
+        structured.until(lambda: any(tool == int(pid) for pid in json.loads(
+            (Path(coord_fixture[1]["HOME"]) / ".safeyolo/coord-harness.json").read_text())["child"]["descendants"]))
+        ready = cli(instance,"work","create",ROOM,"arrived while busy","--assignee",json.dumps(ALICE),"--operation-id","host-overlap")["work"]
+        overlap = api(instance,"bob",ready["work_id"],timeline="true")["pending"][0]
+        assert overlap["cause"] == "unknown"
+        assert overlap["overlap"]["invocation_id"] == original["id"]
+        assert overlap["overlap"]["status"] == "observed_interval_overlap"
+        os.kill(json.loads(launch.read_text())["dispatcher_pid"],signal.SIGKILL)
+        structured.until(lambda: len(list(capture.glob("prompt-*"))) == 2, timeout=20)
+        assert structured.live_process_token(tool) is None
+        assert process.poll() is None, log.read_text()
+        history = api(instance,"bob",work["work_id"],timeline="true")
+        interrupted = [e for e in history["events"] if e.get("observation",{}).get("kind")=="interrupted"]
+        assert len(interrupted)==1 and interrupted[0]["observation"]["invocation_id"]==original["id"]
+        assert interrupted[0]["observation"]["origin"]=="protected_host_supervisor"
+        assert json.loads(launch.read_text())["restart_count"]==1
+    assert json.loads(state.read_text())["owned_process"] is None
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="the structured wrapper runs in a Linux guest")

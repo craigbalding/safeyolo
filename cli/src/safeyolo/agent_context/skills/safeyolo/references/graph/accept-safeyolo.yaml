@@ -254,7 +254,7 @@ nodes:
         - path: tests/blackbox/run-tests.sh
           sha256: 61e260170020bddc06ddf7a0ba25656ca9694d7cb2dd8de93ccd22c2934729b3
         - path: proxy/src/host_platform.rs
-          sha256: f4f3624fe596fadf4ee182f13b14d350ec94c9e85f6f2a605a588dda39da4e71
+          sha256: 1e111e33c1eac59ea7c377da5e8d086bf7b040c1e3738695a351954174e67fbe
         - path: proxy/src/host_boot/Cargo.toml
           sha256: cb287be7a8e48897d84b63a549bf4da7248d8bada62c614c4df802c9c6aa9899
         - path: proxy/src/host_boot/lib.rs
@@ -365,7 +365,7 @@ nodes:
         - path: tests/blackbox/run-lane.sh
           sha256: 46c612b62bd3880177bb3d96bd129db59daf28e4fa6dc269a18d06a70c8d8f41
         - path: proxy/src/host_platform.rs
-          sha256: f4f3624fe596fadf4ee182f13b14d350ec94c9e85f6f2a605a588dda39da4e71
+          sha256: 1e111e33c1eac59ea7c377da5e8d086bf7b040c1e3738695a351954174e67fbe
         - path: proxy/src/host_boot/Cargo.toml
           sha256: cb287be7a8e48897d84b63a549bf4da7248d8bada62c614c4df802c9c6aa9899
         - path: proxy/src/host_boot/lib.rs
@@ -784,11 +784,15 @@ nodes:
         - path: proxy/tests/native_coord/supervision.rs
           sha256: c5ab9187ce88810f8bc8bdc067cfbe6f0e95e63b64d66a1f8cd2c3b908dfeb82
         - path: proxy/src/coord_supervisor/process.rs
-          sha256: bd09c2a9204a7053e16a82f28af86e9f9b52d4760f2437a1261bc6ac25bffbbe
+          sha256: fd1f2bbdd289a6d21d268a464482aff1720e1599866f305c96b4083afe3f1b78
         - path: proxy/src/coord_supervisor.rs
-          sha256: aedd305f101bb03184962838adb7092bf13c7a9d5f8f95e5cd2d58cf938a7b8f
+          sha256: 6beccf8129fd5400852aa0a4dfa312b0d8422a421d859622d4a32be427b1d665
+        - path: proxy/src/coord_supervisor/guest.rs
+          sha256: dddfc7996a1151bd374f68e62c45a25d552776cf5ee366fcfb8d4c33e4deb794
+        - path: proxy/src/coord_supervisor/host.rs
+          sha256: 8efecb43e5603881f63de2512017a8e771a6e2e0d9993c40d1a4125adf8fe268
         - path: proxy/src/coord_supervisor/native.rs
-          sha256: 08b118be47bf1ad897550f92046eb41bc99670c9fe614d749277a5fedd8451d9
+          sha256: bdd8b61df1d75ef6b5723de702cb2480d7d924d2178f899a93a86216b2180f46
         - path: proxy/src/coord_rooms/work/action_tests.rs
           sha256: 61ab87df995c5c5b8360cb1d0bf48208f785bbd9e3f335adec7cc56b89c64454
         - path: proxy/src/coord_rooms/work/actions.rs
@@ -830,7 +834,7 @@ nodes:
         - path: proxy/src/coord_rooms/work_cli.rs
           sha256: b0ed33cb19d098c250193e24e7df4fcd6c27deeb16ca688f6252bc8100dc3d1c
         - path: proxy/src/coord_rooms/timeline_cli.rs
-          sha256: de0b8940d1ab83db0d4d66550b784e71594c6787d6b85d687788b99a8cea7c31
+          sha256: a7a49aa5971907470c6c3b02a6c874d95939f4ba89db384395eeb493ca6608da
         - path: proxy/src/agent_api/coord/work.rs
           sha256: 542bcebf3f9b74cbe05255e4be26e9ffa7f92271d604092b6532eff71c2ec312
         - path: proxy/src/coord_work_schema.sql
@@ -889,11 +893,11 @@ nodes:
       obtain_from: "the exact operator-approved trusted-base SafeYolo Git object"
       sources:
         - path: cli/tests/test_codex_coord_supervisor.py
-          sha256: ee443f189bad74508bf1217a895ab516576b522eea1c44a3f3443951e4470112
+          sha256: e94eaef4a30e3b0db82e54687be717590be4efbd3acec1a4ea30e9db57f305d6
         - path: cli/tests/test_agent_command_supervisor.py
           sha256: 241bf2aba99b2d5bb155773d239a9b15fe8a851306cf5b9297ae312e66f05fad
         - path: tests/proxy_contracts/test_native_factory_cli.py
-          sha256: 34aa81f239c45fbc118f23dc74685ff5244705e25b6ff118d470fc803291530e
+          sha256: dab331865dab620f02d3cbbb5d6a8cb40202084b96ddfce6e2002f0888b08902
       setup: "Use the trusted base's locked Python test environment and warm native production artifacts. Set SAFEYOLO_GUEST_ARTIFACTS to the verified guest artifact directory. Source fixtures start no guest or model; the optional launch case requires a separately owned installed Ubuntu host."
       verify: "sha256sum cli/tests/test_codex_coord_supervisor.py cli/tests/test_agent_command_supervisor.py tests/proxy_contracts/test_native_factory_cli.py"
       run: "uv run pytest -q cli/tests/test_codex_coord_supervisor.py cli/tests/test_agent_command_supervisor.py tests/proxy_contracts/test_native_factory_cli.py"
