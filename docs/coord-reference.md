@@ -149,6 +149,36 @@ Events identify the Work revision, actor, action or exact output/check reference
 clock and precision. Raw Work prose, opaque artifact URLs, command arguments and
 private messages are omitted. Use the authorized Work read for its full content.
 
+The structured supervisor checkpoints one invocation ID and its native action
+batch before spawn. Its optional reports retain preparation, verified local
+spawn, the first observed harness startup event, and exit or recovery cleanup.
+Codex startup means `turn.started`; Pi means `agent_start`; Claude means
+`system.init`. These boundaries do not establish participant access or complete
+Work. A crash before the spawn checkpoint leaves spawn unobserved. Recovery
+cleanup time does not reconstruct the original exit time.
+
+Timeline `invocations` contains at most 16 selected invocations. Count a shared
+duration once by actor and invocation ID, including across Work reads. The
+`invocations_truncated` field identifies omitted invocations. Supervisor events
+use the reporter's Unix-millisecond clock in `at`. `received_at` records the
+server receipt. Pagination uses receipt order, so a delayed report can have an
+earlier event time. The projection includes only the selected Work's actions;
+it exposes no batch counts or identities from another room.
+
+A witnessed full-checkpoint branch records the specific deferred action and
+`checkpoint_capacity` reason. The count alone identifies no blocking invocation
+or Work. Attention arriving during a reported invocation can show
+`overlap_observed` within a readable room; its cause remains unknown.
+
+These records have `origin=authenticated_participant_report` and
+`process_origin=unverified`. The server verifies current room access and each
+action's canonical participant and revision. A guest credential cannot attest
+which guest executable sent a request. Consequently a reported capacity decision
+is `reported_decision`, never a confirmed blocker. Private-room text or a claimed
+origin cannot promote that assertion. Optional reporting failures leave partial
+coverage and do not settle Work. The existing supervisor checkpoint retains the
+latest invocation for bounded replay; it is not an unlimited telemetry spool.
+
 Only a direct current Work read by a matching authenticated participant records
 the first retained read for that action. Canonical participant mutations can
 establish earlier access. Continuation selection, historical reads, operator

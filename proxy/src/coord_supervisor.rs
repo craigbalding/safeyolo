@@ -4,6 +4,8 @@ mod native;
 mod preflight;
 mod process;
 
+use safeyolo_coord_timeline::supervisor::{Invocation, Report};
+
 use crate::{
     Error,
     coord_tools::{Client, attention_id, target_url, text},
@@ -388,6 +390,18 @@ pub struct Owned {
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct InvocationCheckpoint {
+    pub observation: Invocation,
+    pub(crate) actions: Vec<native::Delivery>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CapacityCheckpoint {
+    pub room_name: String,
+    pub report: Report,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct State {
     pub schema: String,
     pub harness: String,
@@ -403,6 +417,10 @@ pub struct State {
     pub briefs: BTreeMap<String, Value>,
     pub consecutive_failures: u32,
     pub owned_process: Option<Owned>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub invocation: Option<InvocationCheckpoint>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capacity_observation: Option<CapacityCheckpoint>,
     pub repair_selection: Option<Selection>,
     pub phase: String,
 }
@@ -421,6 +439,8 @@ impl Default for State {
             briefs: BTreeMap::new(),
             consecutive_failures: 0,
             owned_process: None,
+            invocation: None,
+            capacity_observation: None,
             repair_selection: None,
             phase: "idle".into(),
         }
@@ -539,6 +559,25 @@ impl State {
                     .any(|(pid, token)| !valid_token(*pid, token)))
         {
             return Err("invalid owned invocation identity".into());
+        }
+        if let Some(i) = &self.invocation {
+            i.observation.validate().map_err(|e| e.1)?;
+            if i.actions.len() > MAX_PENDING
+                || i.actions.iter().any(|d| {
+                    !simple_name(&d.room_name)
+                        || !attention_id(&d.source_attention_id)
+                        || !d.action.key.strip_prefix("action-").is_some_and(hash)
+                        || d.action.work_version < 1
+                })
+            {
+                return Err("invalid invocation action batch".into());
+            }
+        }
+        if let Some(c) = &self.capacity_observation {
+            if !simple_name(&c.room_name) || !matches!(c.report, Report::Capacity { .. }) {
+                return Err("invalid checkpoint capacity observation".into());
+            }
+            c.report.validate().map_err(|e| e.1)?;
         }
         if let Some(r) = &self.repair_selection {
             validate_pending(&r.instruction)?;
@@ -1453,6 +1492,7 @@ pub async fn run(
     // A fresh, idle Factory also needs a readable checkpoint. Saving the
     // existing state does not consume attention or create a task.
     supervisor.state.save(state_path)?;
+    process::replay_observations(&supervisor).await;
     process::notice(
         &supervisor,
         "ready",
@@ -1474,6 +1514,7 @@ pub async fn run(
                 supervisor.config.terminate_grace_seconds,
             )
             .await?;
+            process::replay_observations(&supervisor).await;
             process::notice(
                 &supervisor,
                 "signal",

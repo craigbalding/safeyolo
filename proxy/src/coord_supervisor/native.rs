@@ -88,6 +88,23 @@ impl Supervisor {
                     // Keep the source cursor until the rest can be checkpointed.
                     // Already staged receipts exclude just this batch on retry.
                     complete = false;
+                    let same = candidate.capacity_observation.as_ref().is_some_and(|c| {
+                        matches!(&c.report, Report::Capacity {action:old,cursor,..}
+                            if old["key"] == action.key && *cursor == candidate.safe_cursor)
+                    });
+                    if !same {
+                        candidate.capacity_observation = Some(CapacityCheckpoint {
+                            room_name: room.clone(),
+                            report: Report::Capacity {
+                                action: json!(action),
+                                observed_at: (time::OffsetDateTime::now_utc()
+                                    .unix_timestamp_nanos()
+                                    / 1_000_000)
+                                    as i64,
+                                cursor: candidate.safe_cursor,
+                            },
+                        });
+                    }
                     break;
                 }
                 candidate.native_in_flight.push(Delivery {

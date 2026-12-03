@@ -63,6 +63,154 @@ fn canonical_action_identity_survives_claim_and_changes_on_continuation() {
 }
 
 #[test]
+fn supervisor_replay_retains_event_and_receipt_and_never_promotes_reported_origin() {
+    let conn = Connection::open_in_memory().unwrap();
+    fixture(&conn);
+    let work = work();
+    revision(&conn, &work, "selector", "create", 100);
+    let action = assignment(&work).unwrap();
+    let invocation = supervisor::Invocation {
+        id: format!("invocation-{}", "1".repeat(32)),
+        harness: "codex".into(),
+        prepared_at: 150,
+        spawned_at: Some(160),
+        startup_at: Some(180),
+        finished_at: Some(250),
+        finish: Some("exit".into()),
+        exit_code: Some(0),
+        exit_signal: None,
+    };
+    let report = supervisor::Report::Invocation {
+        invocation: invocation.clone(),
+        actions: vec![action.clone()],
+    };
+    supervisor::record(&conn, "room", "worker", &report, 300).unwrap();
+    supervisor::record(&conn, "room", "worker", &report, 400).unwrap();
+    assert_eq!(
+        conn.query_row(
+            "SELECT COUNT(*),MAX(received_at) FROM coord_work_supervisor",
+            [],
+            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))
+        )
+        .unwrap(),
+        (4, 300)
+    );
+    let page = page(
+        &conn,
+        "room",
+        "selected",
+        "work-test",
+        PageOptions {
+            after: "",
+            limit: 50,
+            stale: false,
+        },
+        500,
+        &[],
+    )
+    .unwrap();
+    assert_eq!(page["invocations"].as_array().unwrap().len(), 1);
+    assert_eq!(page["invocations"][0]["duration_ms"], 90);
+    let prepared = page["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["observation"]["kind"] == "prepared")
+        .unwrap();
+    assert_eq!(prepared["at"], 150);
+    assert_eq!(prepared["received_at"], 300);
+    for event in page["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["source"] == "supervisor")
+    {
+        assert_eq!(
+            event["observation"]["origin"],
+            "authenticated_participant_report"
+        );
+        assert_eq!(event["observation"]["trusted_scheduler"], false);
+    }
+    let mut changed = invocation;
+    changed.spawned_at = Some(161);
+    let report = supervisor::Report::Invocation {
+        invocation: changed,
+        actions: vec![action],
+    };
+    assert_eq!(
+        supervisor::record(&conn, "room", "worker", &report, 600)
+            .unwrap_err()
+            .0,
+        409
+    );
+}
+
+#[test]
+fn busy_overlap_is_room_scoped_unknown_and_spawn_gap_has_no_duration() {
+    let conn = Connection::open_in_memory().unwrap();
+    fixture(&conn);
+    let work = work();
+    revision(&conn, &work, "selector", "create", 100);
+    let mut private = work.clone();
+    private["room_id"] = json!("private");
+    private["work_id"] = json!("private-work");
+    revision(&conn, &private, "selector", "create", 100);
+    let invocation = supervisor::Invocation {
+        id: format!("invocation-{}", "2".repeat(32)),
+        harness: "pi".into(),
+        prepared_at: 110,
+        spawned_at: Some(120),
+        startup_at: None,
+        finished_at: Some(200),
+        finish: Some("interrupted".into()),
+        exit_code: None,
+        exit_signal: None,
+    };
+    let report = supervisor::Report::Invocation {
+        invocation: invocation.clone(),
+        actions: vec![assignment(&private).unwrap()],
+    };
+    supervisor::record(&conn, "private", "worker", &report, 210).unwrap();
+    assert!(
+        supervisor::overlap(&conn, "room", "worker", "other", 150, 300)
+            .unwrap()
+            .is_none()
+    );
+    let report = supervisor::Report::Invocation {
+        invocation: invocation.clone(),
+        actions: vec![assignment(&work).unwrap()],
+    };
+    supervisor::record(&conn, "room", "worker", &report, 210).unwrap();
+    let overlap = supervisor::overlap(&conn, "room", "worker", "other", 150, 300)
+        .unwrap()
+        .unwrap();
+    assert_eq!(overlap["cause"], "unknown");
+    assert_eq!(overlap["status"], "overlap_observed");
+    let mut gap = invocation;
+    gap.id = format!("invocation-{}", "3".repeat(32));
+    gap.spawned_at = None;
+    supervisor::record(
+        &conn,
+        "room",
+        "worker",
+        &supervisor::Report::Invocation {
+            invocation: gap,
+            actions: vec![assignment(&work).unwrap()],
+        },
+        220,
+    )
+    .unwrap();
+    let invocations = supervisor::invocations(&conn, "room", "work-test", 300).unwrap();
+    assert!(invocations[0]["duration_ms"].is_null());
+    assert!(
+        invocations[0]["coverage"]
+            .as_str()
+            .unwrap()
+            .contains("spawn unobserved")
+    );
+}
+
+#[test]
 fn continued_claim_is_selection_until_matching_read_and_survives_restart() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("work.db");

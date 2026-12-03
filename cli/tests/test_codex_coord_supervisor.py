@@ -53,6 +53,7 @@ class CoordFixture:
         self.telemetry = []
         self.telemetry_release = None
         self.telemetry_status = 200
+        self.observations = []
         owner = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -106,6 +107,11 @@ class CoordFixture:
                 if path.endswith("/work") and args["action"] == "receive_action":
                     owner.received_actions.add(args["action_key"])
                     return self.reply(200, {"operation_id": args["action_key"]})
+                if path.endswith("/work") and args["action"] == "observe_supervisor":
+                    owner.observations.append(args["observation"])
+                    if owner.telemetry_status != 200:
+                        return self.reply(owner.telemetry_status, {"error": "observation unavailable"})
+                    return self.reply(200, {"status": "recorded", "origin": "authenticated_participant_report"})
                 if path.endswith("/send"):
                     if path == "/api/coord/rooms/forge%2Dagent/send":
                         event = json.loads(args["body"])

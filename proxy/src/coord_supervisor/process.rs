@@ -273,7 +273,20 @@ pub(super) async fn recover(state: &mut State, path: &Path, grace: u64) -> Resul
         }
         state.save(path)?;
     }
+    if let Some(i) = &mut state.invocation
+        && i.observation.finished_at.is_none()
+    {
+        // This is the recovery/cleanup observation. The actual prior exit time
+        // and a spawn lost before the owned-process save remain unknown.
+        i.observation.finished_at = Some(observed_at());
+        i.observation.finish = Some("interrupted".into());
+        state.save(path)?;
+    }
     Ok(())
+}
+
+fn observed_at() -> i64 {
+    (time::OffsetDateTime::now_utc().unix_timestamp_nanos() / 1_000_000) as i64
 }
 
 #[derive(Default)]
@@ -586,9 +599,34 @@ async fn publish_telemetry(client: &Client, room: &str, body: String) {
 // a full buffer drops new telemetry without delaying canonical event handling.
 #[derive(Default)]
 struct Telemetry {
-    pending: Option<tokio::sync::mpsc::Sender<String>>,
+    pending: Option<tokio::sync::mpsc::Sender<Publication>>,
     sender: tokio::task::JoinSet<()>,
     dropped: u64,
+}
+
+enum Publication {
+    Session { room: String, body: String },
+    Observation { room: String, report: Report },
+}
+
+async fn publish_observation(client: &Client, room: &str, report: &Report) {
+    let body = json!({"action":"observe_supervisor","observation":report});
+    if let Err(error) = client
+        .request(
+            hyper::Method::POST,
+            &format!(
+                "/api/coord/rooms/{}/work",
+                crate::coord_tools::segment(room)
+            ),
+            body,
+            Duration::from_secs(5),
+        )
+        .await
+    {
+        eprintln!(
+            "Coord Work observation unavailable: {error}; execution continues with partial coverage"
+        );
+    }
 }
 
 impl Drop for Telemetry {
@@ -605,14 +643,20 @@ impl Drop for Telemetry {
 impl Telemetry {
     fn start(supervisor: &Supervisor) -> Self {
         let mut telemetry = Self::default();
-        if let Some(room) = &supervisor.config.agent_room {
-            let room = room.clone();
+        if supervisor.config.agent_room.is_some() || supervisor.config.native_work {
             let client = supervisor.client.clone();
-            let (pending, mut receiver) = tokio::sync::mpsc::channel::<String>(64);
+            let (pending, mut receiver) = tokio::sync::mpsc::channel::<Publication>(64);
             telemetry.pending = Some(pending);
             telemetry.sender.spawn(async move {
-                while let Some(body) = receiver.recv().await {
-                    publish_telemetry(&client, &room, body).await;
+                while let Some(publication) = receiver.recv().await {
+                    match publication {
+                        Publication::Session { room, body } => {
+                            publish_telemetry(&client, &room, body).await
+                        }
+                        Publication::Observation { room, report } => {
+                            publish_observation(&client, &room, &report).await
+                        }
+                    }
                 }
             });
         }
@@ -621,13 +665,56 @@ impl Telemetry {
 
     fn push(&mut self, supervisor: &Supervisor, event: &Value) {
         if let Some(pending) = &self.pending
+            && let Some(room) = &supervisor.config.agent_room
             && pending
-                .try_send(telemetry_body(&supervisor.config.harness, event))
+                .try_send(Publication::Session {
+                    room: room.clone(),
+                    body: telemetry_body(&supervisor.config.harness, event),
+                })
                 .is_err()
         {
             self.dropped = self.dropped.saturating_add(1);
             if self.dropped == 1 {
                 eprintln!("Coord telemetry buffer full or sender unavailable; new events omitted");
+            }
+        }
+    }
+
+    fn observations(&mut self, supervisor: &Supervisor) {
+        let Some(pending) = &self.pending else {
+            return;
+        };
+        let mut reports = Vec::new();
+        if let Some(i) = &supervisor.state.invocation {
+            let mut rooms = BTreeMap::<String, Vec<Value>>::new();
+            for delivery in &i.actions {
+                rooms
+                    .entry(delivery.room_name.clone())
+                    .or_default()
+                    .push(json!(delivery.action));
+            }
+            for (room, actions) in rooms {
+                reports.push(Publication::Observation {
+                    room,
+                    report: Report::Invocation {
+                        invocation: i.observation.clone(),
+                        actions,
+                    },
+                });
+            }
+        }
+        if let Some(c) = &supervisor.state.capacity_observation {
+            reports.push(Publication::Observation {
+                room: c.room_name.clone(),
+                report: c.report.clone(),
+            });
+        }
+        for report in reports {
+            if pending.try_send(report).is_err() {
+                self.dropped = self.dropped.saturating_add(1);
+                eprintln!(
+                    "Coord Work observation buffer full; checkpoint retained for bounded replay"
+                );
             }
         }
     }
@@ -653,6 +740,12 @@ impl Telemetry {
             );
         }
     }
+}
+
+pub(super) async fn replay_observations(supervisor: &Supervisor) {
+    let mut telemetry = Telemetry::start(supervisor);
+    telemetry.observations(supervisor);
+    telemetry.finish().await;
 }
 
 pub(super) async fn notice(supervisor: &Supervisor, event: &str, detail: &str) {
@@ -781,10 +874,32 @@ pub(super) async fn invoke(
                 .map(|d| d.action.key.clone()),
         )
         .collect();
+    let mut telemetry = Telemetry::start(supervisor);
+    // Replay the prior checkpoint through the same bounded optional sender,
+    // without waiting for telemetry before the next dispatch.
+    telemetry.observations(supervisor);
     let began = tokio::time::Instant::now();
     let mut deadline = began + Duration::from_secs(supervisor.config.startup_timeout_seconds);
     let hard = deadline + Duration::from_secs(supervisor.config.work_timeout_seconds);
+    // Retain identity and exact batch before spawn. A crash before the next
+    // checkpoint cannot prove whether spawn occurred; recovery exposes the gap.
+    supervisor.state.invocation = Some(InvocationCheckpoint {
+        observation: Invocation {
+            id: format!("invocation-{}", uuid::Uuid::new_v4().simple()),
+            harness: supervisor.config.harness.clone(),
+            prepared_at: observed_at(),
+            spawned_at: None,
+            startup_at: None,
+            finished_at: None,
+            finish: None,
+            exit_code: None,
+            exit_signal: None,
+        },
+        actions: supervisor.state.native_in_flight.clone(),
+    });
+    supervisor.state.save(&supervisor.state_path)?;
     let mut child = command.spawn()?;
+    let spawned_at = observed_at();
     let pid = child.id().ok_or("harness has no PID")? as i32;
     let Some(expected) = token(pid) else {
         child.kill().await?;
@@ -795,11 +910,18 @@ pub(super) async fn invoke(
         token: expected.clone(),
         descendants: BTreeMap::new(),
     });
+    supervisor
+        .state
+        .invocation
+        .as_mut()
+        .unwrap()
+        .observation
+        .spawned_at = Some(spawned_at);
     if let Err(error) = supervisor.state.save(&supervisor.state_path) {
         child.kill().await?;
         return Err(error);
     }
-    let mut telemetry = Telemetry::start(supervisor);
+    telemetry.observations(supervisor);
     telemetry.push(
         supervisor,
         &json!({"type":"safeyolo.supervisor", "event":"start", "detail":"bounded harness invocation started; canonical work checkpointed"}),
@@ -827,6 +949,11 @@ pub(super) async fn invoke(
                     match serde_json::from_slice::<Value>(&line) {
                         Ok(event)=>{
                             events.consume(supervisor,&event,&invoked)?;
+                            if events.started && supervisor.state.invocation.as_ref().unwrap().observation.startup_at.is_none() {
+                                supervisor.state.invocation.as_mut().unwrap().observation.startup_at=Some(observed_at());
+                                supervisor.state.save(&supervisor.state_path)?;
+                                telemetry.observations(supervisor);
+                            }
                             if !pi||!matches!(event["type"].as_str(),Some("message_update"|"message_start")){telemetry.push(supervisor,&event);}
                         }
                         Err(_)=>{events.failed=true;eprintln!("harness emitted malformed JSON");}
@@ -852,11 +979,27 @@ pub(super) async fn invoke(
     capture_descendants(&mut owned)?;
     supervisor.state.owned_process = Some(owned.clone());
     supervisor.state.save(&supervisor.state_path)?;
+    let exited_before_cleanup = child.try_wait()?.is_some();
     let cleanup_result = cleanup(&mut owned, supervisor.config.terminate_grace_seconds).await;
     supervisor.state.owned_process = Some(owned);
     supervisor.state.save(&supervisor.state_path)?;
     cleanup_result?;
-    let exit_success = child.wait().await?.success();
+    let exit_status = child.wait().await?;
+    let exit_success = exit_status.success();
+    let observation = &mut supervisor.state.invocation.as_mut().unwrap().observation;
+    observation.finished_at = Some(observed_at());
+    observation.finish = Some(
+        if exited_before_cleanup {
+            "exit"
+        } else {
+            "interrupted"
+        }
+        .into(),
+    );
+    observation.exit_code = exit_status.code();
+    observation.exit_signal = std::os::unix::process::ExitStatusExt::signal(&exit_status);
+    supervisor.state.save(&supervisor.state_path)?;
+    telemetry.observations(supervisor);
     telemetry.push(
         supervisor,
         &json!({"type":"safeyolo.supervisor", "event":"exit", "detail":"owned harness invocation stopped and cleanup verified"}),

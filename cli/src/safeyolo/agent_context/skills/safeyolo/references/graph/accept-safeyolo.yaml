@@ -280,7 +280,7 @@ nodes:
         - path: proxy/Cargo.toml
           sha256: 74251c16e021575a74190c7ebc592d3f0e39afa23df7f98e25eca9ec6197d961
         - path: proxy/Cargo.lock
-          sha256: 180057b9df9b963b6d01fbdd4e19a03333fa0391f48550268e308550a41c99fb
+          sha256: 13becc45f0113abcffa00caca39808f69708597ec428a782756b4e311a4d4f17
         - path: proxy/src/lib.rs
           sha256: ed25d5eb6884f45844f59e9a24d397f3357e50e22eca32b49d7bba90769fcff0
         - path: proxy/src/bin/safeyolo.rs
@@ -389,7 +389,7 @@ nodes:
         - path: proxy/Cargo.toml
           sha256: 74251c16e021575a74190c7ebc592d3f0e39afa23df7f98e25eca9ec6197d961
         - path: proxy/Cargo.lock
-          sha256: 180057b9df9b963b6d01fbdd4e19a03333fa0391f48550268e308550a41c99fb
+          sha256: 13becc45f0113abcffa00caca39808f69708597ec428a782756b4e311a4d4f17
         - path: proxy/src/lib.rs
           sha256: ed25d5eb6884f45844f59e9a24d397f3357e50e22eca32b49d7bba90769fcff0
         - path: proxy/src/bin/safeyolo.rs
@@ -784,11 +784,11 @@ nodes:
         - path: proxy/tests/native_coord/supervision.rs
           sha256: c5ab9187ce88810f8bc8bdc067cfbe6f0e95e63b64d66a1f8cd2c3b908dfeb82
         - path: proxy/src/coord_supervisor/process.rs
-          sha256: b8cbcdfdc2cab08b0efa1b7663db5e1579bf6d4843ae5df4f7b1e8d565e33229
+          sha256: bd09c2a9204a7053e16a82f28af86e9f9b52d4760f2437a1261bc6ac25bffbbe
         - path: proxy/src/coord_supervisor.rs
-          sha256: d7e6839d9e1d439092e0549aff35f77a7da4045072794b3f4571fdf26bcd8a89
+          sha256: aedd305f101bb03184962838adb7092bf13c7a9d5f8f95e5cd2d58cf938a7b8f
         - path: proxy/src/coord_supervisor/native.rs
-          sha256: 1d6b90a6ffbf14bac8d45f666c3dd087f030b4a8a3f4549e180a135e6f73fd84
+          sha256: 08b118be47bf1ad897550f92046eb41bc99670c9fe614d749277a5fedd8451d9
         - path: proxy/src/coord_rooms/work/action_tests.rs
           sha256: 61ab87df995c5c5b8360cb1d0bf48208f785bbd9e3f335adec7cc56b89c64454
         - path: proxy/src/coord_rooms/work/actions.rs
@@ -830,7 +830,7 @@ nodes:
         - path: proxy/src/coord_rooms/work_cli.rs
           sha256: ae269ebd7272d2134fb5e0cae255977402450c9df64a9a53b7668236ddaa48ed
         - path: proxy/src/agent_api/coord/work.rs
-          sha256: 7cff885cbaface535275d7818e72414c521e4f12b2dce05f119f1a936ac18c17
+          sha256: 2b50cd2871a876aa66e5084f252711ecb7f0198f2379872141b7686a25bb1886
         - path: proxy/src/coord_work_schema.sql
           sha256: 50131bed817beae456c0fbb34dc9f6dfc7d851854ad7bdbf83e680e3a81c7d13
         - path: proxy/src/coord_schema.sql
@@ -887,7 +887,7 @@ nodes:
       obtain_from: "the exact operator-approved trusted-base SafeYolo Git object"
       sources:
         - path: cli/tests/test_codex_coord_supervisor.py
-          sha256: ad2c326f0ed2bac7d234ddf707d61f949678798eaba9b4f52cb003ca2785cad4
+          sha256: ee443f189bad74508bf1217a895ab516576b522eea1c44a3f3443951e4470112
         - path: cli/tests/test_agent_command_supervisor.py
           sha256: 241bf2aba99b2d5bb155773d239a9b15fe8a851306cf5b9297ae312e66f05fad
         - path: tests/proxy_contracts/test_native_factory_cli.py
