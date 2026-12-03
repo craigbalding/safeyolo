@@ -69,6 +69,81 @@ fn audience_selection_precedes_aggregation_and_relationships() {
 }
 
 #[test]
+fn undisclosed_pending_actions_do_not_change_shared_report() {
+    let mut root = page("root", 7);
+    let root_wait = root["pending"][0].clone();
+    root["current"]["acceptance_status"]["state"] = json!("pending");
+    root["pending"] = json!([]);
+    let audience = json!({"schema_version":1,"work":[{"room_name":"selected","work_id":"root"}]});
+    let project = |root: &Value, audience: &Value| {
+        build_report(
+            &json!({"timelines":[root]}),
+            &Value::Null,
+            Some(audience),
+            3000,
+        )
+        .unwrap()
+    };
+    let empty = project(&root, &audience);
+    assert_eq!(empty["timelines"][0]["monitor_state"], "unknown");
+    for (count, age) in [(1, 1), (2, 999999)] {
+        root["pending"] = json!(
+            (0..count)
+                .map(|n| json!({"action":{"work_id":format!("PRIVATE-CHECK-{n}"),"kind":"answer_check"},
+                    "open_age_ms":age,"ready_at":2000-age,"ready_to_receipt_ms":age,
+                    "ready_to_access_ms":age,"first_participant_access":{"at":2000,"operation":"read_work"}}))
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(project(&root, &audience), empty);
+        let owner = build_report(&json!({"timelines":[root]}), &Value::Null, None, 3000).unwrap();
+        assert_eq!(
+            owner["timelines"][0]["pending"].as_array().unwrap().len(),
+            count
+        );
+        assert_eq!(owner["oldest_wait"]["elapsed_ms"], age);
+    }
+    let mut other_room = audience.clone();
+    other_room["work"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"room_name":"another-room","work_id":"PRIVATE-CHECK-0"}));
+    assert_eq!(project(&root, &other_room), empty);
+
+    // A selected root keeps its own waits, and selecting a check explicitly
+    // discloses its pending facts even when it has no separate report page.
+    root["pending"].as_array_mut().unwrap().push(root_wait);
+    let root_only = project(&root, &audience);
+    assert_eq!(
+        root_only["timelines"][0]["pending"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(root_only["oldest_wait"]["elapsed_ms"], 7);
+    assert_eq!(root_only["timelines"][0]["monitor_state"], "actionable");
+    let mut selected_check = audience.clone();
+    selected_check["work"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"room_name":"selected","work_id":"PRIVATE-CHECK-0"}));
+    let selected = project(&root, &selected_check);
+    assert_eq!(
+        selected["timelines"][0]["pending"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    assert_eq!(selected["oldest_wait"]["elapsed_ms"], 999999);
+    assert_eq!(
+        selected["timelines"][0]["pending"][0]["action"]["work_id"],
+        reference(&json!("selected"), &json!("PRIVATE-CHECK-0"))
+    );
+    assert!(!selected.to_string().contains("PRIVATE"));
+}
+
+#[test]
 fn integration_requires_exact_current_output_and_real_merge_evidence() {
     let mut p = page("work", 1);
     let mut receipt = json!({"room_name":"selected","work_id":"work","origin":"historical",

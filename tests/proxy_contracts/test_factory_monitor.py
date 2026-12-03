@@ -151,10 +151,12 @@ def test_two_identities_report_effect_and_revocation(instance):
 
 
 def test_static_monitor_browser_navigation(frozen, tmp_path):
-    selected, _, _ = frozen
+    selected, state, _ = frozen
     chromium = os.environ.get('SAFEYOLO_TEST_CHROMIUM') or shutil.which('chromium')
     if not chromium:
         pytest.skip('requires installed Chromium for the static browser journey')
+    state['related_pending'] = [{'action': {'work_id': journey.NEW, 'kind': 'respond_challenge'},
+                                 'open_age_ms': 999999999, 'ready_to_access_ms': 999999999}]
     audience = tmp_path / 'audience.json'
     attachments = json.loads(EVIDENCE.read_text())
     external = [c['job']['html_url'] for c in attachments['ci']]
@@ -166,7 +168,8 @@ def test_static_monitor_browser_navigation(frozen, tmp_path):
                               '--audience', str(audience), '--html')
     assert generated.returncode == 0, generated.stderr
     delivered = generated.stdout.encode()
-    assert all(value.encode() not in delivered for value in (journey.PRIVATE, journey.ROOT, journey.BLOCKER, str(selected.root)))
+    assert all(value.encode() not in delivered for value in (
+        journey.PRIVATE, journey.ROOT, journey.BLOCKER, journey.NEW, 'respond_challenge', str(selected.root)))
     artifact = tmp_path / 'factory-report.html'
     artifact.write_bytes(delivered)
     handler = partial(SimpleHTTPRequestHandler, directory=str(tmp_path))
@@ -243,6 +246,8 @@ async def inspect_monitor(process, profile, url):
         await command('Emulation.setDeviceMetricsOverride', width=1280, height=900, deviceScaleFactor=1, mobile=False)
         await command('Page.navigate', url=url)
         await visible('Oldest actionable wait')
+        await visible('answer_check')
+        assert 'respond_challenge' not in await evaluate('document.body.innerText')
         assert await evaluate('document.documentElement.scrollWidth <= window.innerWidth')
         await command('Input.dispatchKeyEvent', type='keyDown', key='/', code='Slash', text='/')
         assert await evaluate('document.activeElement.id') == 'filter'
@@ -264,5 +269,6 @@ async def inspect_monitor(process, profile, url):
         assert journey.PRIVATE not in await evaluate('document.body.innerText')
         findings = {'browser': await command('Browser.getVersion'), 'stable_work_fragment': stable,
                     'checks': ['delivered bytes equal selected artifact', 'keyboard filter and Back',
-                               'confirmed blocker navigation', 'stable detail URL', 'provider/runner split']}
+                               'confirmed blocker navigation', 'stable detail URL', 'provider/runner split',
+                               'unselected challenge wait absent from bytes and visible headlines']}
         (profile.parent / 'browser-result.json').write_text(json.dumps(findings, indent=2) + '\n')

@@ -213,6 +213,7 @@ fn state(page: &Value, integration: &Value) -> &'static str {
 fn project_timeline(
     page: &Value,
     shared: bool,
+    allowed: &BTreeSet<(String, String)>,
     visible: &BTreeMap<(String, String), String>,
 ) -> Value {
     let mut result = fields(
@@ -384,6 +385,15 @@ fn project_timeline(
     );
     result["pending"] = json!(
         rows(&page["pending"])
+            // Root timelines also contain related check/challenge actions.
+            // Their original Work must be selected before any fact is copied.
+            .filter(|wait| {
+                !shared
+                    || allowed.contains(&(
+                        page["room_name"].as_str().unwrap_or("").into(),
+                        wait["action"]["work_id"].as_str().unwrap_or("").into(),
+                    ))
+            })
             .map(|wait| {
                 let mut selected = fields(
                     wait,
@@ -437,7 +447,8 @@ fn project_timeline(
                     json!("unknown")
                 };
                 if shared {
-                    selected["action"]["work_id"] = json!(local);
+                    selected["action"]["work_id"] =
+                        json!(reference(&page["room_name"], &wait["action"]["work_id"]));
                 }
                 selected
             })
@@ -580,7 +591,7 @@ pub fn build_report(
     let mut all_ci = Vec::new();
     let mut investigations = Vec::new();
     for page in pages {
-        let mut projected = project_timeline(page, shared, &visible);
+        let mut projected = project_timeline(page, shared, &allowed, &visible);
         let selected = |record: &&Value| key(record) == key(page);
         let integrations: Vec<_> = rows(&evidence["integrations"])
             .filter(selected)
@@ -594,7 +605,7 @@ pub fn build_report(
             .into_iter()
             .next()
             .unwrap_or_else(|| json!({"state":"unknown","origin":"unavailable"}));
-        projected["monitor_state"] = json!(state(page, &projected["integration"]));
+        projected["monitor_state"] = json!(state(&projected, &projected["integration"]));
         projected["durations"] =
             durations(page, time(&projected["integration"]["merged_at"]), shared);
         let local = projected["local_ref"].clone();
