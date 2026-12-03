@@ -288,7 +288,9 @@ from an operator's ordinary install/start journey.
 From the repository root, use Rust 1.94.0 and the compatible debug target.
 The inspection crate owns scanning, lossless header text, secret ownership,
 HTTP decoding and temporary-buffer counters. The operator CLI crate owns the
-existing command-specification generator and terminal input. Their private
+existing command-specification generator, terminal input and human rendering.
+Its table-layout, sanitization and timestamp checks use that production renderer.
+Their private
 tests run without compiling the proxy unit-test executable:
 
 ```sh
@@ -1133,21 +1135,23 @@ uv run pytest tests/test_http_integration.py -v   # integration only
 uv run pytest cli/tests/ -v
 ```
 
-For Linux CLI discovery and stopped-agent status, use the existing Python
-contract group from the repository root. First select a directory containing
+For CLI discovery, stopped-agent status and human-output checks on Linux and
+macOS, use the existing Python contract group from the repository root.
+First select a directory containing
 `safeyolo` built from the same production sources as the checkout. Set
 `SAFEYOLO_NATIVE_ARTIFACTS` to that directory. The profile defaults to
 `production`; set `SAFEYOLO_BUILD_PROFILE=debug` for a development binary.
 After the Python test environment is prepared, run:
 
 ```bash
-uv run --frozen pytest -v tests/proxy_contracts/test_native_policy_cli.py::TestCliDiscovery
+uv run --frozen pytest -v tests/proxy_contracts/test_native_human_cli.py
 ```
 
-The eight cases use temporary instances and require only the selected CLI.
-Editing these tests requires no Rust compilation. The Ubuntu workflow runs
-this group after building the CLI and excludes it from the later installed
-policy group. Other platforms retain the corresponding Rust checks.
+The nineteen cases use temporary instances and require only the selected CLI.
+Editing these tests requires no Rust compilation. The Ubuntu focused workflow
+runs this group after building the CLI. Full Linux and macOS contract runs
+discover the same Python cases. Private vault assertions, runtime-owned checks
+and the remaining terminal/host journeys retain their Rust lanes.
 
 **Test credential detection:**
 ```bash

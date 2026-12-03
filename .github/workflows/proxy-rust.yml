@@ -513,10 +513,10 @@ jobs:
           SAFEYOLO_POLICY_PYTHON: ${{ github.workspace }}/.venv/bin/python
         run: scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/python-json/Cargo.toml
 
-      - name: Test native CLI discovery and stopped status
+      - name: Test native human CLI contracts
         if: needs.native-changes.outputs.rust == 'true'
         run: |
-          uv run --frozen pytest -v tests/proxy_contracts/test_native_policy_cli.py::TestCliDiscovery \
+          uv run --frozen pytest -v tests/proxy_contracts/test_native_human_cli.py \
             --basetemp "$RUNNER_TEMP/native-discovery" --junitxml "$RUNNER_TEMP/native-discovery.xml" -o junit_logging=system-out
 
       - name: Validate the Dispatch publication tree
@@ -556,7 +556,7 @@ jobs:
         run: |
           scripts/cargo_with_space.sh build --release --manifest-path proxy/Cargo.toml --locked --bin safeyolo --bin safeyolo-coord --bin safeyolo-proxy
           SAFEYOLO_NATIVE_BUNDLE="$RUNNER_TEMP/uds-host-package" \
-          uv run --frozen pytest -v tests/proxy_contracts/test_native_policy_feeds.py tests/proxy_contracts/test_native_policy_cli.py -k 'not TestCliDiscovery' \
+          uv run --frozen pytest -v tests/proxy_contracts/test_native_policy_feeds.py tests/proxy_contracts/test_native_policy_cli.py \
             tests/proxy_contracts/test_first_agent_launch.py \
             cli/tests/test_host_setup_scripts.py::test_claude_host_state_choice_controls_auth_preferences_and_extensions \
             cli/tests/test_host_setup_scripts.py::test_claude_setup_does_not_write_through_guest_created_host_links \

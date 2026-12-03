@@ -2725,7 +2725,9 @@ name = "safeyolo-operator-cli"
 version = "0.1.0"
 dependencies = [
  "libc",
+ "safeyolo-audit-log",
  "serde_json",
+ "time",
  "zeroize",
 ]
 

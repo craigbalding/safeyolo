@@ -280,7 +280,7 @@ nodes:
         - path: proxy/Cargo.toml
           sha256: 97274289d2ad7e7ba99cef33c7e5626f6547e2001dac8a5c880d72b3b13c60b1
         - path: proxy/Cargo.lock
-          sha256: d52554c432b862db9776df3e3fee0c430f9886a989ac722b16422b50ce8d711b
+          sha256: d89d951d661011a799be72fa0512eeb78762ddc444855c6a35696938474b3725
         - path: proxy/src/lib.rs
           sha256: 204b632612eecfa83f953a4f233685402aa831cee9a561075a976c8054c673b6
         - path: proxy/src/bin/safeyolo.rs
@@ -389,7 +389,7 @@ nodes:
         - path: proxy/Cargo.toml
           sha256: 97274289d2ad7e7ba99cef33c7e5626f6547e2001dac8a5c880d72b3b13c60b1
         - path: proxy/Cargo.lock
-          sha256: d52554c432b862db9776df3e3fee0c430f9886a989ac722b16422b50ce8d711b
+          sha256: d89d951d661011a799be72fa0512eeb78762ddc444855c6a35696938474b3725
         - path: proxy/src/lib.rs
           sha256: 204b632612eecfa83f953a4f233685402aa831cee9a561075a976c8054c673b6
         - path: proxy/src/bin/safeyolo.rs
