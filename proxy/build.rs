@@ -3,8 +3,6 @@ use std::path::{Path, PathBuf};
 
 #[path = "../scripts/rust_build_identity.rs"]
 mod build_identity;
-#[path = "operator_cli_codegen.rs"]
-mod operator_cli_codegen;
 
 fn sources(path: &Path, paths: &mut Vec<PathBuf>) {
     for entry in std::fs::read_dir(path).expect("read implementation sources") {
@@ -43,10 +41,26 @@ fn main() {
     paths.push(PathBuf::from("coord-timeline/Cargo.toml"));
     paths.push(PathBuf::from("coord-timeline/src/schema.sql"));
     sources(Path::new("python-json/src"), &mut paths);
+    sources(Path::new("inspection/src"), &mut paths);
+    sources(Path::new("operator-cli/src"), &mut paths);
+    paths.extend(
+        [
+            "inspection/Cargo.toml",
+            "operator-cli/Cargo.toml",
+            "operator-cli/build.rs",
+        ]
+        .map(PathBuf::from),
+    );
+    for name in ["names.txt", "unicode.json"] {
+        paths.push(PathBuf::from("inspection/data/inspection").join(name));
+    }
     paths.sort();
     let mut hash = Sha256::new();
     println!("cargo:rerun-if-changed=src");
     println!("cargo:rerun-if-changed=vendor");
+    println!("cargo:rerun-if-changed=inspection/src");
+    println!("cargo:rerun-if-changed=inspection/data");
+    println!("cargo:rerun-if-changed=operator-cli/src");
     println!("cargo:rerun-if-changed=../host-executor/src");
     println!("cargo:rerun-if-changed=project/src");
     println!("cargo:rerun-if-changed=python-json/src");
@@ -63,6 +77,5 @@ fn main() {
         .map(|byte| format!("{byte:02x}"))
         .collect();
     println!("cargo:rustc-env=SAFEYOLO_DEFINITION_VERSION={version}");
-    operator_cli_codegen::emit();
     build_identity::emit();
 }

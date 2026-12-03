@@ -2702,6 +2702,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "safeyolo-inspection"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "brotli-decompressor",
+ "bzip2",
+ "encoding_rs",
+ "fancy-regex",
+ "flate2",
+ "percent-encoding",
+ "regex",
+ "serde",
+ "serde_json",
+ "zeroize",
+ "zstd",
+]
+
+[[package]]
+name = "safeyolo-operator-cli"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "serde_json",
+ "zeroize",
+]
+
+[[package]]
 name = "safeyolo-project"
 version = "0.1.0"
 dependencies = [
@@ -2719,6 +2746,8 @@ dependencies = [
 name = "safeyolo-proxy"
 version = "0.1.0"
 dependencies = [
+ "safeyolo-inspection",
+ "safeyolo-operator-cli",
  "async-nats",
  "base64 0.23.1",
  "brotli-decompressor",

@@ -490,7 +490,7 @@ def test_installed_linux_tests_keep_their_failure_after_build_separation(tmp_pat
     else:
         assert result.returncode == (23 if failure == "tests" else 0), result.stderr
         assert calls.read_text().splitlines()[0] == (
-            "run --frozen pytest -v tests/proxy_contracts/test_native_policy_cli.py -k not TestCliDiscovery "
+            "run --frozen pytest -v tests/proxy_contracts/test_native_policy_feeds.py tests/proxy_contracts/test_native_policy_cli.py -k not TestCliDiscovery "
             "tests/proxy_contracts/test_first_agent_launch.py "
             "cli/tests/test_host_setup_scripts.py::test_claude_host_state_choice_controls_auth_preferences_and_extensions "
             "cli/tests/test_host_setup_scripts.py::test_claude_setup_does_not_write_through_guest_created_host_links "

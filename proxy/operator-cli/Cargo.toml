@@ -1,0 +1,15 @@
+[package]
+name = "safeyolo-operator-cli"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.94"
+publish = false
+license-file = "../../LICENSE"
+
+[dependencies]
+libc = "0.2"
+zeroize = "1"
+serde_json = { version = "1", features = ["preserve_order", "arbitrary_precision", "raw_value"] }
+
+[build-dependencies]
+serde_json = { version = "1", features = ["preserve_order"] }

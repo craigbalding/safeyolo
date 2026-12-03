@@ -1,0 +1,21 @@
+[package]
+name = "safeyolo-inspection"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.94"
+publish = false
+license-file = "../../LICENSE"
+
+[dependencies]
+base64 = "0.23"
+brotli-decompressor = "=5.0.3"
+bzip2 = "=0.6.1"
+encoding_rs = "0.8.41"
+fancy-regex = "0.19.2"
+flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
+percent-encoding = "2"
+regex = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order", "arbitrary_precision", "raw_value"] }
+zeroize = "1"
+zstd = { version = "=0.14.3", default-features = false }

@@ -1,4 +1,4 @@
-use safeyolo_proxy::http_content::{ContentError, decode, decode_prefix, decode_prefix_with_size};
+use crate::http_content::{ContentError, decode, decode_prefix, decode_prefix_with_size};
 use serde_json::Value;
 
 fn unhex(value: &str) -> Vec<u8> {
@@ -10,7 +10,7 @@ fn unhex(value: &str) -> Vec<u8> {
 }
 
 fn rows() -> Vec<Value> {
-    serde_json::from_str::<Value>(include_str!("http_content_source.json")).unwrap()["rows"]
+    serde_json::from_str::<Value>(include_str!("../http_content_source.json")).unwrap()["rows"]
         .as_array()
         .unwrap()
         .clone()
