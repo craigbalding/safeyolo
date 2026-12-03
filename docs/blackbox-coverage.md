@@ -726,7 +726,7 @@ Metadata lives in [`controls.toml`](../tests/blackbox/controls.toml). The [assur
 
 **Current existence:** resolved witnesses listed below; no current run inferred.
 
-- [tests/proxy_contracts/test_gateway_provider.py](../tests/proxy_contracts/test_gateway_provider.py#L60) — Native process; Linux/macOS; host identity. Evidence: Owned HTTP origins; real native executable.
+- [tests/proxy_contracts/test_gateway_provider.py](../tests/proxy_contracts/test_gateway_provider.py#L61) — Native process; Linux/macOS; host identity. Evidence: Owned HTTP origins; real native executable.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-gateway-provider-py).
 - [tests/proxy_contracts/test_native_provider_recovery.py](../tests/proxy_contracts/test_native_provider_recovery.py#L109) — Native process; Linux/macOS; host identity. Evidence: Owned HTTP origins; real native executable.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-native-provider-recovery-py).
@@ -2319,11 +2319,11 @@ Selection: phase `proxy` (host); [focused-pr](../.github/workflows/proxy-rust.ym
 
 Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
 
-- [`tests/proxy_contracts/test_gateway_provider.py::test_native_service_tokens_reach_gateway_with_credential_guard_enabled`](../tests/proxy_contracts/test_gateway_provider.py#L60)
-- [`tests/proxy_contracts/test_gateway_provider.py::test_native_unmapped_gateway_token_cannot_reach_parent`](../tests/proxy_contracts/test_gateway_provider.py#L165)
-- [`tests/proxy_contracts/test_gateway_provider.py::test_provider_subordinate_bases_select_owned_ranges`](../tests/proxy_contracts/test_gateway_provider.py#L213)
-- [`tests/proxy_contracts/test_gateway_provider.py::test_provider_subordinate_bases_require_a_complete_owned_range`](../tests/proxy_contracts/test_gateway_provider.py#L223)
-- [`tests/proxy_contracts/test_gateway_provider.py::test_gateway_routes_only_authorized_calls_to_provider_stream`](../tests/proxy_contracts/test_gateway_provider.py#L295)
+- [`tests/proxy_contracts/test_gateway_provider.py::test_native_service_tokens_reach_gateway_with_credential_guard_enabled`](../tests/proxy_contracts/test_gateway_provider.py#L61)
+- [`tests/proxy_contracts/test_gateway_provider.py::test_native_unmapped_gateway_token_cannot_reach_parent`](../tests/proxy_contracts/test_gateway_provider.py#L166)
+- [`tests/proxy_contracts/test_gateway_provider.py::test_provider_subordinate_bases_select_owned_ranges`](../tests/proxy_contracts/test_gateway_provider.py#L190)
+- [`tests/proxy_contracts/test_gateway_provider.py::test_provider_subordinate_bases_require_a_complete_owned_range`](../tests/proxy_contracts/test_gateway_provider.py#L200)
+- [`tests/proxy_contracts/test_gateway_provider.py::test_gateway_routes_only_authorized_calls_to_provider_stream`](../tests/proxy_contracts/test_gateway_provider.py#L231)
 
 <a id="witness-tests-proxy-contracts-test-native-provider-recovery-py"></a>
 ### [`tests/proxy_contracts/test_native_provider_recovery.py`](../tests/proxy_contracts/test_native_provider_recovery.py)
