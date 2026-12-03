@@ -33,6 +33,7 @@ use crate::tasks::{self, Registry};
 mod approvals;
 mod audit_events;
 mod coord_signals;
+mod expiring_access;
 mod gateway;
 mod services;
 mod support;
@@ -1053,6 +1054,13 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
             StatusCode::NOT_FOUND,
             json!({"error":"endpoint not found; use policy apply for named controls and exceptions"}),
         ));
+    }
+    if path == "/admin/expiring-access" {
+        let operation = expiring_access::respond(request, task_state, audit);
+        return match command_centre {
+            Some(host) => host.scope(operation).await,
+            None => operation.await,
+        };
     }
     if method == Method::GET && path == "/admin/runtime-identity" {
         let Some(instance_id) = instance_id else {

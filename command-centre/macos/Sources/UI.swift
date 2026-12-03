@@ -782,6 +782,7 @@ struct InstanceMenu: View {
 
     @State private var actionError: String?
     @State private var supportWindow: NSWindow?
+    @State private var expiryWindow: NSWindow?
 
     var body: some View {
         Text(connection.connectionName)
@@ -803,6 +804,7 @@ struct InstanceMenu: View {
                 }
             }
             Button("Reconnect to This Owner") { client.start() }
+            Button("Expiring Access…") { showExpiringAccess(client) }
             Button("Support, Notices and Receipts…") { showSupport(client) }
             Divider()
             Text(verbatim: approvalDisplayText(client.approvalObservation.summary("Pending approvals", count: client.approvals.count)))
@@ -914,6 +916,20 @@ struct InstanceMenu: View {
         }
     }
 
+    private func showExpiringAccess(_ client: SafeYoloClient) {
+        let window = expiryWindow ?? NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 640, height: 470),
+            styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false
+        )
+        window.title = "Expiring Access — \(instanceLabel)"
+        window.contentViewController = NSHostingController(rootView: ExpiringAccessView(client: client))
+        window.isReleasedWhenClosed = false
+        if expiryWindow == nil { window.center() }
+        expiryWindow = window
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
     private func showSupport(_ client: SafeYoloClient) {
         if let supportWindow {
             supportWindow.makeKeyAndOrderFront(nil)
@@ -1006,6 +1022,117 @@ struct InstanceMenu: View {
                 errorPresenter.show("\(instanceLabel) — Present desktop for \(agent.name):\n\(error.localizedDescription)")
             }
         }
+    }
+}
+
+struct ExpiringAccessView: View {
+    private struct Renewal {
+        let item: ExpiringAccess
+        let seconds: Int
+
+        var expiry: Date { item.expiry.addingTimeInterval(TimeInterval(seconds)) }
+    }
+
+    let client: SafeYoloClient
+    @State private var items: [ExpiringAccess]?
+    @State private var review: Renewal?
+    @State private var busy = false
+    @State private var outcome: String?
+    @State private var loadError: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("Expiring Access").font(.headline)
+                Spacer()
+                Button("Refresh") { Task { await refresh() } }.disabled(busy)
+            }
+            if let outcome { Text(verbatim: outcome) }
+            if let loadError { Text(verbatim: loadError) }
+            if let items {
+                if items.isEmpty {
+                    Text("No active items with a renewable expiry.")
+                } else {
+                    List(items) { item in
+                        HStack {
+                            VStack(alignment: .leading) {
+                                Text(verbatim: item.title)
+                                Text(item.expiry, format: .dateTime)
+                                Text(item.expiry, style: .relative)
+                                if (0...3600).contains(item.expiry.timeIntervalSinceNow) {
+                                    Text("Expiring soon").font(.caption)
+                                }
+                            }
+                            Spacer()
+                            Menu("Extend…") {
+                                ForEach(durations(for: item), id: \.self) { seconds in
+                                    Button(Self.durationLabel(seconds)) {
+                                        review = Renewal(item: item, seconds: seconds)
+                                    }
+                                }
+                            }
+                            .disabled(busy || loadError != nil || item.maxAddSeconds == 0)
+                        }
+                    }
+                }
+            } else if loadError == nil {
+                ProgressView()
+            }
+            Spacer(minLength: 0)
+        }
+        .padding()
+        .task {
+            while !Task.isCancelled {
+                if !busy { await refresh() }
+                do { try await Task.sleep(for: .seconds(10)) } catch { return }
+            }
+        }
+        .confirmationDialog("Extend access?", isPresented: Binding(
+            get: { review != nil },
+            set: { if !$0 { review = nil } }
+        ), presenting: review) { selected in
+            Button("Extend") { Task { await extend(selected) } }
+            Button("Cancel", role: .cancel) {}
+        } message: { selected in
+            Text("\(selected.item.title) will expire at \(selected.expiry.formatted()).")
+        }
+    }
+
+    private func durations(for item: ExpiringAccess) -> [Int] {
+        Array(Set([60, 900, 3600, 14_400, 86_400].map { min($0, item.maxAddSeconds) }))
+            .filter { $0 > 0 }.sorted()
+    }
+
+    private static func durationLabel(_ seconds: Int) -> String {
+        if seconds == 86_400 { return "1 day" }
+        if seconds.isMultiple(of: 3600) { return "\(seconds / 3600) hr" }
+        if seconds.isMultiple(of: 60) { return "\(seconds / 60) min" }
+        return "\(seconds) sec"
+    }
+
+    @MainActor private func refresh() async {
+        do {
+            items = try await client.readExpiringAccess()
+            loadError = nil
+        } catch {
+            guard !Task.isCancelled else { return }
+            loadError = "Expiring access could not be refreshed. \(error.localizedDescription)"
+        }
+    }
+
+    @MainActor private func extend(_ reviewed: Renewal) async {
+        guard !busy else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            let result = try await client.extendAccess(reviewed.item, seconds: reviewed.seconds)
+            let current = result.change.current
+            outcome = "\(current.title) now expires at \(current.expiry.formatted())."
+            if let auditStatus = result.auditStatus { outcome = (outcome ?? "") + " " + auditStatus }
+        } catch {
+            outcome = "Could not confirm the extension. Refreshing current expiry. \(error.localizedDescription)"
+        }
+        await refresh()
     }
 }
 

@@ -732,6 +732,23 @@ pub(crate) struct IssuedAccess {
 }
 
 impl IssuedAccess {
+    pub(crate) fn extend_as_operator(&mut self, expires_at: time::OffsetDateTime) -> Result<()> {
+        self.expires_at = Some(
+            expires_at
+                .format(&time::format_description::well_known::Rfc3339)
+                .map_err(|_| invalid("The extended expiry is outside the supported time range."))?,
+        );
+        self.delegation.clear();
+        self.delegation_revision.clear();
+        self.reviewer = Reviewer {
+            name: "operator".into(),
+            agent_id: "operator".into(),
+            instance_id: None,
+            peer_epoch: None,
+        };
+        Ok(())
+    }
+
     pub fn active(&self, policy: &Policy) -> bool {
         if !self.active_snapshot(policy) || !self.stored(policy) {
             return false;
@@ -748,23 +765,50 @@ impl IssuedAccess {
         self.active_snapshot(&saved) && self.stored(&saved)
     }
 
-    fn stored(&self, policy: &Policy) -> bool {
-        let kind = match self.action["kind"].as_str() {
-            Some("network_allow") => "network_grants",
-            Some("credential_allow") => "credential_grants",
-            Some("service_authorize") => "service_grants",
-            Some("contract_binding") => "binding_grants",
-            Some("coord_access") => "coord_grants",
-            Some("operator_action") => "desktop_grants",
-            // Gateway permissions belong to the gateway grant store. Its
-            // caller checks the recorded grant and this authority together.
-            Some("gateway_route") => return true,
-            _ => return false,
-        };
+    pub(crate) fn same_scope_as(&self, original: &Self) -> bool {
+        self == original
+            || (self.delegation.is_empty()
+                && self.approval_id == original.approval_id
+                && self.beneficiary == original.beneficiary
+                && self.policy_revision == original.policy_revision
+                && self.action == original.action
+                && self.option == original.option
+                && self
+                    .expires_at
+                    .as_deref()
+                    .and_then(super::parse_expiry)
+                    .is_some())
+    }
+
+    fn collection(&self) -> Option<&'static str> {
+        Some(match self.action["kind"].as_str()? {
+            "network_allow" => "network_grants",
+            "credential_allow" => "credential_grants",
+            "service_authorize" => "service_grants",
+            "contract_binding" => "binding_grants",
+            "coord_access" => "coord_grants",
+            "operator_action" => "desktop_grants",
+            _ => return None,
+        })
+    }
+
+    pub(crate) fn current_policy_grant(&self, policy: &Policy) -> Option<Self> {
         policy
-            .issued_access(&self.beneficiary.agent, kind)
-            .iter()
-            .any(|grant| grant == self)
+            .issued_access(&self.beneficiary.agent, self.collection()?)
+            .into_iter()
+            .find(|grant| grant.same_scope_as(self))
+    }
+
+    fn stored(&self, policy: &Policy) -> bool {
+        // Gateway permissions belong to the gateway grant store. Its caller
+        // checks the recorded grant and this authority together.
+        self.action["kind"] == "gateway_route"
+            || self.collection().is_some_and(|kind| {
+                policy
+                    .issued_access(&self.beneficiary.agent, kind)
+                    .iter()
+                    .any(|grant| grant == self)
+            })
     }
 
     pub(crate) fn active_snapshot(&self, policy: &Policy) -> bool {
@@ -821,6 +865,17 @@ impl Policy {
             .as_ref()
             .map(|native| &native.delegations)
             .unwrap_or_else(|| EMPTY.get_or_init(BTreeMap::new))
+    }
+    pub(crate) fn issued_access_for_all_agents(
+        &self,
+        collection: &'static str,
+    ) -> impl Iterator<Item = IssuedAccess> + '_ {
+        self.native
+            .as_ref()
+            .and_then(|native| native.authored["agents"].as_object())
+            .into_iter()
+            .flat_map(|agents| agents.keys())
+            .flat_map(move |agent| self.issued_access(agent, collection))
     }
     pub(crate) fn issued_access(&self, agent: &str, kind: &str) -> Vec<IssuedAccess> {
         self.native

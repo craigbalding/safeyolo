@@ -561,6 +561,18 @@ final class SafeYoloClient: ObservableObject {
         }
     }
 
+    func readExpiringAccess() async throws -> [ExpiringAccess] {
+        guard await refreshInstance() else { throw ClientError.connectionUnavailable }
+        let data = try await request(path: "/admin/expiring-access")
+        return try JSONDecoder().decode(ExpiringAccess.Snapshot.self, from: data).items
+    }
+
+    func extendAccess(_ item: ExpiringAccess, seconds: Int) async throws -> ExpiringAccess.ExtensionResult {
+        let data = try await request(path: "/admin/expiring-access", method: "POST",
+                                     json: ["id": item.id, "revision": item.revision, "add_seconds": seconds])
+        return try JSONDecoder().decode(ExpiringAccess.ExtensionResult.self, from: data)
+    }
+
     private func readApprovalOutcome(_ path: String) async throws -> ApprovalResolution {
         let data = try await request(path: path)
         return try JSONDecoder().decode(ApprovalResolution.self, from: data)

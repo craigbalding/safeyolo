@@ -194,6 +194,23 @@ channel_id = "26_CHARACTER_MATTERMOST_CHANNEL_ID"
 backfill = false
 ```
 
+To receive warnings for expiring SafeYOLO access, set
+`expiry_warning_room = "ROOM_NAME"` in the top-level adapter configuration.
+Select one of the mapped rooms whose Mattermost channel should receive the
+warnings. Optional `expiry_warning_lead_seconds` and
+`expiry_warning_extend_seconds` default to 300 and 3600. The running adapter
+reads the host’s effective expiry for eligible grants, previews and
+test-context declarations. Warnings can arrive while Watch and Command
+Centre are closed.
+
+When the action listener is running, an eligible warning offers **Extend**
+with the amount of time shown on the button. The adapter verifies the
+configured Mattermost operator and the host checks the active item and
+reviewed revision. If the test-context TTL limit allows a smaller extension,
+the button shows that smaller amount. The post displays the new expiry or
+reports that the warning is stale. Warnings omit preview unlock codes and
+test-context header values.
+
 Use the exact HTTPS Mattermost origin and exact IDs returned by the server.
 Read the designated coordinator's `sender_agent_id` from its canonical message
 envelope with the installed CLI's `coord history ROOM_NAME`. Do not copy

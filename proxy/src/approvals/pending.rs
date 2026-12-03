@@ -1210,33 +1210,39 @@ pub(crate) fn current_view(
     if view["status"] == "approved" && view["result"].get("issued_access").is_some() {
         let issued: crate::policy::delegation::IssuedAccess =
             serde_json::from_value(view["result"]["issued_access"].clone()).map_err(unavailable)?;
-        let stored = if issued.action["kind"] == "coord_access" {
-            crate::coord_rooms::membership::issued_effective(policy, &issued).unwrap_or(false)
-        } else if issued.action["kind"] == "gateway_route" {
+        let effective = if issued.action["kind"] == "gateway_route" {
             match gateway_grants {
                 Some(store) => store
                     .list_grants_for_agent(
                         &issued.beneficiary.agent,
                         time::OffsetDateTime::now_utc(),
                     )?
-                    .iter()
-                    .any(|grant| {
-                        !grant.expired
-                            && view["result"]["grant_id"] == grant.grant.grant_id
-                            && grant.grant.delegated.as_deref().is_some_and(|value| {
-                                serde_json::from_str::<crate::policy::delegation::IssuedAccess>(
-                                    value,
-                                )
-                                .is_ok_and(|saved| saved == issued)
-                            })
-                    }),
-                None => false,
+                    .into_iter()
+                    .filter(|entry| {
+                        !entry.expired && view["result"]["grant_id"] == entry.grant.grant_id
+                    })
+                    .filter_map(|entry| {
+                        serde_json::from_str::<crate::policy::delegation::IssuedAccess>(
+                            entry.grant.delegated.as_deref()?,
+                        )
+                        .ok()
+                    })
+                    .find(|current| current.same_scope_as(&issued)),
+                None => None,
             }
         } else {
-            true
+            issued.current_policy_grant(policy)
         };
-        view["grant_active"] =
-            json!(stored && issued.active(policy) && service_credentials_current);
+        let active = effective.as_ref().is_some_and(|current| {
+            current.active(policy)
+                && (current.action["kind"] != "coord_access"
+                    || crate::coord_rooms::membership::issued_effective(policy, current)
+                        .unwrap_or(false))
+        });
+        if let Some(current) = effective.as_ref().filter(|current| *current != &issued) {
+            view["effective_grant_expires_at"] = json!(current.expires_at);
+        }
+        view["grant_active"] = json!(active && service_credentials_current);
         if issued.action["kind"] == "operator_action" {
             view["grant_active"] = json!(
                 view["grant_active"] == true
@@ -1352,6 +1358,22 @@ fn active_policy(state: &crate::RuntimeState) -> Result<std::sync::Arc<Policy>> 
         .policy
         .clone()
         .ok_or_else(|| invalid("active policy unavailable"))
+}
+
+pub(crate) fn issued_credentials_current(
+    runtime: &crate::Runtime,
+    grant: &crate::policy::delegation::IssuedAccess,
+) -> bool {
+    if grant.action["kind"] != "service_authorize" && grant.action["route_exception"] != true {
+        return true;
+    }
+    runtime
+        .audit
+        .approvals()
+        .get(&grant.approval_id)
+        .ok()
+        .flatten()
+        .is_some_and(|record| gateway::credentials_current(runtime, &record).unwrap_or(false))
 }
 
 pub(crate) fn saved_policy(state: &crate::RuntimeState, policy: &Policy) -> Result<Policy> {

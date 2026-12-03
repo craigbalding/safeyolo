@@ -2590,3 +2590,67 @@ async fn reviewer_attention_is_a_reference_and_reconnect_rechecks_canonical_auth
     coord.0 = None;
     f.stop().await;
 }
+
+#[tokio::test]
+async fn operator_can_extend_a_live_delegated_grant_as_direct_authority() {
+    let f = Fixture::new().await;
+    let backend = Backend(runs(&f));
+    let mut input = proposal(&f);
+    input["delegation"]["grant_seconds"] = json!(60);
+    let (_, revision) = delegate(&f, input).await;
+    let id = f.network("worker", f.address).await.id();
+    let approved = decide(&f, "helper", &id, "approve", "run").await;
+    assert_eq!(approved.status, 200, "{}", approved.json());
+
+    let list = f.admin("GET", "/admin/expiring-access", None).await;
+    assert_eq!(list.status, 200);
+    let response = list.json();
+    let items = response["items"].as_array().unwrap();
+    let item = items
+        .iter()
+        .find(|item| item["kind"] == "network_grant")
+        .unwrap();
+    let body = json!({"id":item["id"],"revision":item["revision"],"add_seconds":120});
+    let renewed = f
+        .admin("POST", "/admin/expiring-access", Some(body.clone()))
+        .await;
+    assert_eq!(renewed.status, 200, "{}", renewed.json());
+    assert_eq!(
+        renewed.json()["extension"]["current"]["expires_at"]
+            .as_i64()
+            .unwrap(),
+        item["expires_at"].as_i64().unwrap() + 120
+    );
+    assert_eq!(
+        f.admin("POST", "/admin/expiring-access", Some(body))
+            .await
+            .status,
+        409
+    );
+
+    assert_eq!(
+        f.admin(
+            "POST",
+            "/admin/approval-delegations/local/revoke",
+            Some(json!({"expected_revision":revision}))
+        )
+        .await
+        .status,
+        200
+    );
+    let observer = tokio::spawn(origin(f.origin.clone()));
+    assert_eq!(f.network("worker", f.address).await.status, 200);
+    observer.await.unwrap();
+    let canonical = f
+        .admin("GET", &format!("/admin/approvals/{id}"), None)
+        .await
+        .json();
+    assert_eq!(canonical["grant_active"], true, "{canonical}");
+    assert_eq!(canonical["result"]["issued_access"]["delegation"], "local");
+    assert!(canonical["effective_grant_expires_at"].is_string());
+
+    drop(backend);
+    assert_eq!(f.network("worker", f.address).await.status, 428);
+    no_origin(&f).await;
+    f.stop().await;
+}

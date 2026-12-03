@@ -210,6 +210,38 @@ async fn check() {
     assert_eq!(published["ttl_seconds"], 14400);
     assert_eq!(published["agent_id"], ID);
     assert_eq!(published["reused"], true);
+    let expiry_route = "/admin/expiring-access";
+    let expiry = request(admin, "GET", expiry_route, &auth, b"").await;
+    assert_eq!(status(&expiry), 200);
+    let listed = body(&expiry);
+    let publication = listed["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["kind"] == "web_publication" && item["guest_port"] == 3000)
+        .expect("active publication with a deadline");
+    let extension = json!({
+        "id": publication["id"],
+        "revision": publication["revision"],
+        "add_seconds": 60
+    })
+    .to_string();
+    let renewed = request(admin, "POST", expiry_route, &auth, extension.as_bytes()).await;
+    assert_eq!(
+        status(&renewed),
+        200,
+        "{}",
+        String::from_utf8_lossy(&renewed)
+    );
+    let change = &body(&renewed)["extension"];
+    assert_eq!(change["previous"]["id"], change["current"]["id"]);
+    assert_eq!(
+        change["current"]["expires_at"].as_i64().unwrap(),
+        change["previous"]["expires_at"].as_i64().unwrap() + 60
+    );
+    let duplicate = request(admin, "POST", expiry_route, &auth, extension.as_bytes()).await;
+    assert_eq!(status(&duplicate), 409);
+
     let url: hyper::Uri = published["url"].as_str().unwrap().parse().unwrap();
     let port = url.port_u16().unwrap();
     let locked = request(port, "GET", "/callback?done=1", &[], b"").await;

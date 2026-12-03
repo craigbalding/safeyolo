@@ -124,6 +124,7 @@ pub mod project;
 mod prompt_injection;
 mod provider_stream;
 use safeyolo_python_json as python_json;
+mod expiring_access;
 mod python_text;
 pub mod repo_map;
 mod request_headers;

@@ -9,6 +9,8 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+mod expiry;
+
 #[derive(Default)]
 struct PendingRequests {
     agent: Option<String>,
@@ -787,6 +789,23 @@ pub(super) async fn run_scoped(
                 print!("{output}");
                 std::io::stdout().flush()?;
             }
+            let expiry_notices = if !once {
+                let printer = editor.create_external_printer()?;
+                println!("Type expiry to see and extend expiring access.");
+                Some(
+                    handle.spawn(expiry::notify(
+                        config.clone(),
+                        requests
+                            .lock()
+                            .map_err(|_| "pending view unavailable")?
+                            .agent
+                            .clone(),
+                        printer,
+                    )),
+                )
+            } else {
+                None
+            };
             let receiver = if !once {
                 let mut printer = editor.create_external_printer()?;
                 let received = requests.clone();
@@ -844,6 +863,15 @@ pub(super) async fn run_scoped(
                     let Some(answer) = line(&mut editor, "")? else {
                         break;
                     };
+                    if !once && answer == "expiry" {
+                        let agent = requests
+                            .lock()
+                            .map_err(|_| "pending view unavailable")?
+                            .agent
+                            .clone();
+                        expiry::review(&config, agent.as_deref(), &mut editor, &handle)?;
+                        continue;
+                    }
                     let selected = {
                         let mut pending =
                             requests.lock().map_err(|_| "pending view unavailable")?;
@@ -892,7 +920,11 @@ pub(super) async fn run_scoped(
                         pending.replace(snapshot, true);
                         print!("{}", pending.draw());
                     } else {
-                        eprintln!("Choose a displayed request number, l or q.");
+                        if once {
+                            eprintln!("Choose a displayed request number, l or q.");
+                        } else {
+                            eprintln!("Choose a displayed request number, expiry, l or q.");
+                        }
                     }
                     std::io::stdout().flush()?;
                     if once {
@@ -908,6 +940,9 @@ pub(super) async fn run_scoped(
                 }
                 Ok(())
             })();
+            if let Some(notices) = expiry_notices {
+                notices.abort();
+            }
             if let Some(receiver) = receiver {
                 receiver.abort();
                 drop(editor);

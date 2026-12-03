@@ -1158,6 +1158,21 @@ fixed effects. Select an offered option when needed. **Cancel** closes the
 window and leaves the request pending. **Deny** records a refusal without adding
 a policy deny rule. Reconnect reads the recorded outcome before another decision.
 
+### Extend expiring access
+
+Type `expiry` in interactive `safeyolo watch`, or open **Expiring Access**
+for the selected instance in Command Centre. Select the active item, choose
+how much time to add, and confirm the displayed expiry. Watch announces when
+an item enters its one-hour warning window. Command Centre refreshes the
+list while its window is open.
+
+An operator can extend an active delegated grant under their own authority.
+The extension preserves the grant’s scope and worker run. The original
+decision remains available in approval history. Active web publications,
+desktop previews and test-context declarations also offer renewal. For a test
+context, the host extends the declaration used for automatic injection within
+the configured TTL limit. An explicit request header has no expiry.
+
 ## Recover from a failed operation
 
 Command Centre's agent and approval lists report each read separately. A list

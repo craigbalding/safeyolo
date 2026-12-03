@@ -484,6 +484,63 @@ impl Store {
             .collect())
     }
 
+    pub(crate) fn expiring_access(
+        &self,
+        runtime: &crate::Runtime,
+        policy: &crate::policy::Policy,
+    ) -> Result<Vec<crate::expiring_access::ExpiringAccess>> {
+        let now = OffsetDateTime::now_utc();
+        self.current_grants_for_report(now).map(|listed| {
+            listed
+                .into_iter()
+                .filter(|entry| !entry.expired)
+                .filter_map(|entry| gateway_expiry_view(&entry.grant, runtime, policy, now))
+                .collect()
+        })
+    }
+
+    pub(crate) fn extend_expiring_access(
+        &self,
+        runtime: &crate::Runtime,
+        policy: &crate::policy::Policy,
+        request: &crate::expiring_access::Extend,
+        activate: impl FnMut(&str) -> std::result::Result<(), String>,
+    ) -> Result<crate::expiring_access::Extension> {
+        use crate::expiring_access::{Extension, deadline_after};
+        let id = request
+            .id
+            .strip_prefix("gateway-grant:")
+            .ok_or_else(|| invalid("Select a current gateway grant."))?;
+        self.transaction(OffsetDateTime::now_utc(), true, |document, state, context| {
+            let grant = state.grants.iter_mut().find(|grant| grant.grant_id == id)
+                .ok_or_else(|| invalid("The gateway grant ended or was replaced. Refresh expiring access."))?;
+            let now = OffsetDateTime::now_utc();
+            let previous = gateway_expiry_view(grant, runtime, policy, now)
+                .filter(|view| view.revision == request.revision)
+                .ok_or_else(|| invalid("The gateway grant changed or is no longer active. Refresh expiring access."))?;
+            let mut end = parse_expiry(&grant.expires).ok_or_else(|| invalid("Invalid gateway grant expiry."))?;
+            if let Some(encoded) = &grant.delegated {
+                let mut issued: crate::policy::delegation::IssuedAccess = serde_json::from_str(encoded)
+                    .map_err(|_| invalid("Invalid gateway grant authority."))?;
+                if let Some(bound) = issued.expires_at.as_deref().and_then(parse_expiry) {
+                    end = end.min(bound);
+                }
+                end = deadline_after(end, request.add_seconds)?;
+                issued.extend_as_operator(end).map_err(|error| invalid(error.to_string()))?;
+                grant.delegated = Some(serde_json::to_string(&issued).map_err(|_| invalid("Cannot encode gateway grant authority."))?);
+            } else {
+                end = deadline_after(end, request.add_seconds)?;
+            }
+            grant.expires = timestamp(end)?;
+            if !upsert_record(document, &grant.agent, "grants", "grant_id", id, grant_record(grant)?, None, context)? {
+                return Err(invalid("The gateway grant is no longer configured."));
+            }
+            let current = gateway_expiry_view(grant, runtime, policy, now)
+                .ok_or_else(|| invalid("The extended gateway grant is unavailable."))?;
+            Ok(Extension { previous, current })
+        }, activate)
+    }
+
     /// Reporting reads current persisted permissions with this owner's live
     /// sessions. It never saves, activates or reserves a permission.
     pub(crate) fn current_grants_for_report(
@@ -1108,6 +1165,40 @@ impl Drop for GrantLease {
             state.reservations.remove(&self.grant.grant_id);
         }
     }
+}
+
+fn gateway_expiry_view(
+    grant: &Grant,
+    runtime: &crate::Runtime,
+    policy: &crate::policy::Policy,
+    now: OffsetDateTime,
+) -> Option<crate::expiring_access::ExpiringAccess> {
+    if grant.scope != GrantScope::Remembered || grant.is_expired(now) {
+        return None;
+    }
+    let mut end = parse_expiry(&grant.expires)?;
+    if let Some(encoded) = &grant.delegated {
+        let issued: crate::policy::delegation::IssuedAccess = serde_json::from_str(encoded).ok()?;
+        if !issued.active(policy)
+            || !crate::approvals::pending::issued_credentials_current(runtime, &issued)
+        {
+            return None;
+        }
+        if let Some(bound) = issued.expires_at.as_deref().and_then(parse_expiry) {
+            end = end.min(bound);
+        }
+    }
+    Some(crate::expiring_access::ExpiringAccess {
+        id: format!("gateway-grant:{}", grant.grant_id),
+        revision: crate::expiring_access::expiry_revision(grant),
+        kind: "gateway_grant".into(),
+        agent: grant.agent.clone(),
+        expires_at: end.unix_timestamp(),
+        guest_port: None,
+        audience: None,
+        max_add_seconds: u32::MAX,
+        scope: Some(format!("{} {} {}", grant.service, grant.method, grant.path)),
+    })
 }
 
 fn grant_record(grant: &Grant) -> Result<Json> {

@@ -428,10 +428,38 @@ pub struct Declaration {
 }
 #[derive(Debug, Clone)]
 struct Record {
+    id: uuid::Uuid,
+    revision: u64,
     agent: String,
     context: Context,
     expires_at: f64,
 }
+impl Record {
+    fn expiring_access(
+        &self,
+        now: f64,
+        wall_now: i64,
+        limit: f64,
+    ) -> Option<crate::expiring_access::ExpiringAccess> {
+        let remaining = self.expires_at - now;
+        let expires_at = crate::expiring_access::display_expiry(wall_now, remaining)?;
+        Some(crate::expiring_access::ExpiringAccess {
+            id: format!("test-context:{}", self.id),
+            revision: self.revision,
+            kind: "test_context".into(),
+            agent: self.agent.clone(),
+            expires_at,
+            guest_port: None,
+            audience: None,
+            max_add_seconds: (limit - remaining).floor() as u32,
+            scope: Some(format!(
+                "declaration {}",
+                &self.id.simple().to_string()[..8]
+            )),
+        })
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
 pub struct Stats {
     pub active: bool,
@@ -726,6 +754,8 @@ impl TestContext {
         state.declarations.insert(
             identity.source.clone(),
             Record {
+                id: uuid::Uuid::new_v4(),
+                revision: 1,
                 agent: identity.agent.clone(),
                 context,
                 expires_at,
@@ -741,6 +771,77 @@ impl TestContext {
         let mut state = self.lock()?;
         lookup(&mut state, identity, now)
     }
+    pub(crate) fn expiring_declarations(
+        &self,
+        now: f64,
+        wall_now: i64,
+    ) -> Result<Vec<crate::expiring_access::ExpiringAccess>> {
+        let state = self.lock()?;
+        let limit = state
+            .config
+            .ttl_max
+            .to_string()
+            .parse::<f64>()
+            .unwrap_or(f64::INFINITY);
+        Ok(state
+            .declarations
+            .values()
+            .filter_map(|record| record.expiring_access(now, wall_now, limit))
+            .collect())
+    }
+
+    pub(crate) fn extend_declaration(
+        &self,
+        id: uuid::Uuid,
+        revision: u64,
+        add_seconds: u32,
+        now: f64,
+        wall_now: i64,
+    ) -> Result<crate::expiring_access::Extension> {
+        let mut state = self.lock()?;
+        let limit = state
+            .config
+            .ttl_max
+            .to_string()
+            .parse::<f64>()
+            .unwrap_or(f64::INFINITY);
+        let record = state
+            .declarations
+            .values_mut()
+            .find(|record| record.id == id)
+            .ok_or_else(|| {
+                invalid("Test context ended or was replaced. Refresh expiring access.")
+            })?;
+        let previous = record
+            .expiring_access(now, wall_now, limit)
+            .ok_or_else(|| {
+                invalid("Test context expired. Declare a new context to resume injection.")
+            })?;
+        if record.revision != revision {
+            return Err(invalid("Test context changed. Refresh expiring access."));
+        }
+        let deadline = record.expires_at + f64::from(add_seconds);
+        if add_seconds == 0 || deadline - now > limit {
+            return Err(invalid(
+                "Choose a positive extension within the configured test-context TTL limit.",
+            ));
+        }
+        let revision = record
+            .revision
+            .checked_add(1)
+            .ok_or_else(|| invalid("Test context revision exhausted."))?;
+        let next = Record {
+            expires_at: deadline,
+            revision,
+            ..record.clone()
+        };
+        let current = next
+            .expiring_access(now, wall_now, limit)
+            .ok_or_else(|| invalid("The extended expiry is outside the supported time range."))?;
+        *record = next;
+        Ok(crate::expiring_access::Extension { previous, current })
+    }
+
     pub fn clear_declaration(&self, identity: &TrustedIdentity) -> Result<bool> {
         Ok(self
             .lock()?
