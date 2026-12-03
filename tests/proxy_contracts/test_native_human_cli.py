@@ -348,9 +348,12 @@ class TestCliDiscovery:
         assert "Shell evidence:" not in discovery_cli(root, "agent", "status", "demo")
         human = discovery_cli(root, "agent", "diagnostics", "demo")
         assert "  Sandbox       stopped       Current runtime observation\n" in human
-        assert "  Shell         unavailable   Derived from Linux exec/control evidence;\n" in human
-        assert "Derived from Linux exec/control evidence;" in human
-        assert "no separate shell probe" in human
+        assert "  Shell         unavailable   " in human
+        if sys.platform == "linux":
+            assert "Derived from Linux exec/control evidence;\n" in human
+            assert "no separate shell probe" in human
+        else:
+            assert "Private-control/shell transport observation unavailable" in human
         assert human.index("  Sandbox") < human.index("  Shell")
         observed = json.loads(discovery_cli(root, "agent", "diagnostics", "demo", "--json"))
         assert observed["runtime_state"] == "stopped"
@@ -358,6 +361,9 @@ class TestCliDiscovery:
         if sys.platform == "linux":
             assert "Derived" in observed["shell"]["evidence"]
             assert "no separate shell probe" in observed["shell"]["evidence"]
+        else:
+            assert observed["shell"]["error"]
+            assert "inspect the helper" in observed["shell"]["next_action"]
 
         runtime = root / "agents/demo/runtime.json"
         runtime.write_bytes(b"corrupt")
