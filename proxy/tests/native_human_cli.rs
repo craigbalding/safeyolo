@@ -6,7 +6,7 @@ mod operator_pty;
 use std::{
     ffi::OsString,
     fs,
-    os::unix::fs::{PermissionsExt, symlink},
+    os::unix::fs::PermissionsExt,
     path::Path,
     process::{Command, Output},
 };
