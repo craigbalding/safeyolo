@@ -564,7 +564,7 @@ impl Connection {
     }
 
     pub(crate) fn tls_session(&self, peer: &str, name: &str, session: &rustls::ClientConnection) {
-        let session = crate::tls_identity::TlsSession::observed(peer, name, session);
+        let session = crate::tls_identity::observed_session(peer, name, session);
         if let Some(name) = session.sni.as_deref() {
             self.tls(name);
         }

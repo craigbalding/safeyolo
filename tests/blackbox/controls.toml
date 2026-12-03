@@ -1539,11 +1539,12 @@ scope = "Packet capture collectors and sinks"
 adapter = "Controlled file, pipe and socket sinks; agent traffic continues on sink failure"
 
 [[witnesses]]
-paths = ["proxy/src/audit/nsm/tests.rs"]
+paths = ["proxy/component-tests/audit/nsm.rs"]
 controls = ["BB-41"]
 kind = "cargo"
+manifest = "proxy/src/audit/Cargo.toml"
 target = "lib"
-module = "audit::nsm::tests"
+module = "nsm::tests"
 owner = "proxy/src/audit/nsm.rs"
 scope = "Network security monitoring records"
 adapter = "Schema, bounds and measured-evidence checks; no live network"

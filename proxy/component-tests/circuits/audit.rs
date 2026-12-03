@@ -3,35 +3,61 @@ use std::{path::Path, time::Duration};
 use serde_json::{Value, json};
 
 use super::*;
-use crate::{
-    audit::{ErrorKind as AuditErrorKind, Settings, Writer},
-    circuits::{CircuitBreaker, RequestGate, ResponseInput, TransitionKind},
-    policy::{Format, Policy},
-};
+use crate::{CircuitBreaker, RequestGate, ResponseInput, TransitionKind};
+use safeyolo_audit_log::{ErrorKind as AuditErrorKind, Settings, Writer};
 
 const WAIT: Duration = Duration::from_secs(5);
 const HOST: &str = "owned.invalid";
 
 fn source() -> Value {
-    serde_json::from_str(include_str!(
-        "../../../tests/circuit_audit_order_source.json"
-    ))
-    .unwrap()
+    serde_json::from_str(include_str!("../../tests/circuit_audit_order_source.json")).unwrap()
 }
 
-fn writer(path: &Path) -> Writer {
-    Writer::new(
-        path.to_owned(),
-        Settings::from_environment_values(None, None, None).unwrap(),
-    )
+struct OwnedWriter {
+    writer: Writer,
+    worker: std::sync::Arc<std::sync::Mutex<safeyolo_audit_log::Worker>>,
 }
-
+impl std::ops::Deref for OwnedWriter {
+    type Target = Writer;
+    fn deref(&self) -> &Writer {
+        &self.writer
+    }
+}
+impl OwnedWriter {
+    fn poison_for_test(&self) {
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _worker = self.worker.lock().unwrap();
+            panic!("synthetic audit writer poison");
+        }));
+    }
+}
+fn writer(path: &Path) -> OwnedWriter {
+    let worker = std::sync::Arc::new(std::sync::Mutex::new(safeyolo_audit_log::Worker::default()));
+    OwnedWriter {
+        writer: Writer::with_worker(
+            path.to_owned(),
+            Settings::from_environment_values(None, None, None).unwrap(),
+            worker.clone(),
+        ),
+        worker,
+    }
+}
+struct FixturePolicy(Value);
+impl crate::CircuitPolicy for FixturePolicy {
+    fn circuit_settings(&self) -> crate::CircuitSettings<'_> {
+        crate::CircuitSettings {
+            hash: "audit-policy-fixture".into(),
+            values: self.0.as_object(),
+            timestamps: None,
+        }
+    }
+}
 fn records(path: &Path) -> Vec<Value> {
     std::fs::read_to_string(path)
         .unwrap_or_default()
         .lines()
         .map(|line| {
-            let mut value = crate::audit::parse_record(line).unwrap();
+            let mut value = safeyolo_audit_log::parse_record(line).unwrap();
             value.as_object_mut().unwrap().shift_remove("ts");
             value
         })
@@ -41,11 +67,7 @@ fn records(path: &Path) -> Vec<Value> {
 #[test]
 fn submission_failure_preserves_source_partial_effects_and_success_envelopes() {
     let fixture = source();
-    let policy = Policy::parse(
-        &json!({"addons":{"circuit_breaker": fixture["settings"]}}).to_string(),
-        Format::Json,
-    )
-    .unwrap();
+    let policy = FixturePolicy(fixture["settings"].clone());
     for row in fixture["rows"].as_array().unwrap() {
         let name = row["name"].as_str().unwrap();
         let cb = CircuitBreaker::new();
@@ -193,7 +215,7 @@ fn submission_failure_preserves_source_partial_effects_and_success_envelopes() {
 #[test]
 fn transition_constructor_reuses_existing_source_envelopes_and_optional_scope() {
     let fixture: Value =
-        serde_json::from_str(include_str!("../../../tests/circuit_audit_source.json")).unwrap();
+        serde_json::from_str(include_str!("../../tests/circuit_audit_source.json")).unwrap();
     let temporary = tempfile::tempdir().unwrap();
     let path = temporary.path().join("audit.jsonl");
     let writer = writer(&path);
@@ -263,11 +285,7 @@ fn transition_constructor_reuses_existing_source_envelopes_and_optional_scope() 
 #[test]
 fn stopped_submission_is_not_a_hook_error_and_pure_callers_keep_intents() {
     let cb = CircuitBreaker::new();
-    let policy = Policy::parse(
-        "{\"addons\":{\"circuit_breaker\":{\"failure_threshold\":1}}}",
-        Format::Json,
-    )
-    .unwrap();
+    let policy = FixturePolicy(json!({"failure_threshold":1}));
     let temporary = tempfile::tempdir().unwrap();
     let path = temporary.path().join("audit.jsonl");
     let writer = writer(&path);

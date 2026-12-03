@@ -10,70 +10,7 @@ const RETRY_RANDOM: [u8; 32] = [
     0xc2, 0xa2, 0x11, 0x16, 0x7a, 0xbb, 0x8c, 0x5e, 0x07, 0x9e, 0x09, 0xe2, 0xc8, 0xa8, 0x33, 0x9c,
 ];
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct ServerHello {
-    pub legacy_version: u16,
-    pub supported_version: Option<u16>,
-    pub alpn: Option<String>,
-    pub cipher_suite: u16,
-    pub extension_types: Vec<u16>,
-    pub extension_count: usize,
-    pub truncated: bool,
-    pub ja3s: String,
-    pub ja4s: String,
-}
-
-impl ServerHello {
-    fn valid(&self) -> bool {
-        hex_hash(&self.ja3s, 32)
-            && self.alpn.as_ref().is_none_or(|s| s.len() <= 255 * 4)
-            && self.ja4s.is_ascii()
-            && self.ja4s.len() == 25
-            && self.ja4s.starts_with(&format!(
-                "t{}{:02}",
-                version_code(self.supported_version.unwrap_or(self.legacy_version)),
-                self.extension_count.min(99)
-            ))
-            && self.ja4s.as_bytes()[7] == b'_'
-            && self.ja4s[8..12] == format!("{:04x}", self.cipher_suite)
-            && self.ja4s.as_bytes()[12] == b'_'
-            && hex_hash(&self.ja4s[13..], 12)
-            && self.extension_types.len() == self.extension_count.min(LIST_LIMIT)
-            && self.extension_count <= u16::MAX as usize / 4
-            && self.truncated == (self.extension_count > LIST_LIMIT)
-    }
-}
-
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Serialize)]
-#[serde(rename_all = "snake_case")]
-enum Status {
-    #[default]
-    Incomplete,
-    Complete,
-    Invalid,
-    Unavailable,
-    LimitExceeded,
-}
-
-#[derive(Clone, Debug, Default, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct ServerHelloObservation {
-    status: Status,
-    hello: Option<ServerHello>,
-    hello_retry_request: Option<ServerHello>,
-}
-
-impl ServerHelloObservation {
-    pub(crate) fn valid(&self) -> bool {
-        (self.status == Status::Complete) == self.hello.is_some()
-            && self.hello.as_ref().is_none_or(ServerHello::valid)
-            && self
-                .hello_retry_request
-                .as_ref()
-                .is_none_or(ServerHello::valid)
-    }
-}
+pub(crate) use safeyolo_audit_log::schemas::tls::{ServerHello, ServerHelloObservation, Status};
 
 /// JA4S follows FoxIO's ordered server-extension algorithm. JA4S is subject to
 /// FoxIO License 1.1, not SafeYolo's MIT license. See

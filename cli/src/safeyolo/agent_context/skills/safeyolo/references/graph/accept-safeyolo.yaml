@@ -254,9 +254,19 @@ nodes:
         - path: tests/blackbox/run-tests.sh
           sha256: 61e260170020bddc06ddf7a0ba25656ca9694d7cb2dd8de93ccd22c2934729b3
         - path: proxy/src/host_platform.rs
-          sha256: 44d8abe095684485c5941b8aae32a67cfe80563cebe0b90e9b25466b0a82b2e7
+          sha256: f4f3624fe596fadf4ee182f13b14d350ec94c9e85f6f2a605a588dda39da4e71
+        - path: proxy/src/host_boot/Cargo.toml
+          sha256: cb287be7a8e48897d84b63a549bf4da7248d8bada62c614c4df802c9c6aa9899
+        - path: proxy/src/host_boot/lib.rs
+          sha256: 38e15459f5ecbede71c65a01e2774db63e777eed94210260401b65b060db81d6
+        - path: proxy/src/audit/Cargo.toml
+          sha256: 6ad2ec5bf41bf0cf7379fc25e8907b9c0f6ecbaa46f6a78b21688dd884a57874
+        - path: proxy/src/audit/lib.rs
+          sha256: aca079503a92931e1b11b667b90ed43418b44d343ee597222c1918c62dd12085
+        - path: proxy/src/audit/file_lock.rs
+          sha256: 591fd581ef764b0483a0b40ab4b4a55b9b9044642465d763cde795a3fa331d25
         - path: proxy/src/host_boot.rs
-          sha256: 59b2fee6deb25abbd227dc2efd83d6ee699729712b2e835e1c95d8b5704e719e
+          sha256: e56fc8351e36a2a9d0073be817ef842161d5095d7f80226d8e9b9df577b78d07
         - path: guest/build-rootfs.sh
           sha256: ebb58e7846c94e308e5d1c8ba64380c5a5e52e6e5218d4609000698a8afb1612
         - path: proxy/src/jobs.rs
@@ -268,11 +278,11 @@ nodes:
         - path: tests/blackbox/host/job_network.py
           sha256: 67ba2b103bcbe53884d0744f60ebb5aa077134d7f1a7f27f862da88c28ef4927
         - path: proxy/Cargo.toml
-          sha256: 7c8b8bb46bd7c0d9a09cd63a8eac5fe1f47251b07085a181e6bff3164faa2c89
+          sha256: 74251c16e021575a74190c7ebc592d3f0e39afa23df7f98e25eca9ec6197d961
         - path: proxy/Cargo.lock
-          sha256: 926d98a35aac8e40806c3c8299242021495d1aea724f33b3b325f3f498820939
+          sha256: 180057b9df9b963b6d01fbdd4e19a03333fa0391f48550268e308550a41c99fb
         - path: proxy/src/lib.rs
-          sha256: 8835a4d0004689ce39350fc07bd5a7d96b9725f318335e6f766e0e2df8649099
+          sha256: ed25d5eb6884f45844f59e9a24d397f3357e50e22eca32b49d7bba90769fcff0
         - path: proxy/src/bin/safeyolo.rs
           sha256: 479d1d31576ca50fdedd88aaca05ad28d29c8ef01e3daa024fbc20720bac344a
         - path: scripts/run_claude_blackbox.py
@@ -294,7 +304,7 @@ nodes:
         - path: tests/blackbox/execution_receipt.py
           sha256: 786cb0de77cd1fa1a23b94b53f4a6000080f9c2afd2c4bf6e57ade03127370ec
         - path: tests/blackbox/selections.py
-          sha256: e698728641af639ae1932d73d83b87fdb423266c8411c2af1272187a9a61900b
+          sha256: 603841e84c5fdece29dc31d5dbcd1c7a61ae404c7c692810ebfe5d8e17032331
         - path: tests/blackbox/installed_docker_preflight.py
           sha256: a5bb99fd5ad58500cc114176a56dc12dca5e864562bdb080b3120ca30cadc643
         - path: tests/blackbox/installed_provider.py
@@ -355,7 +365,17 @@ nodes:
         - path: tests/blackbox/run-lane.sh
           sha256: 46c612b62bd3880177bb3d96bd129db59daf28e4fa6dc269a18d06a70c8d8f41
         - path: proxy/src/host_platform.rs
-          sha256: 44d8abe095684485c5941b8aae32a67cfe80563cebe0b90e9b25466b0a82b2e7
+          sha256: f4f3624fe596fadf4ee182f13b14d350ec94c9e85f6f2a605a588dda39da4e71
+        - path: proxy/src/host_boot/Cargo.toml
+          sha256: cb287be7a8e48897d84b63a549bf4da7248d8bada62c614c4df802c9c6aa9899
+        - path: proxy/src/host_boot/lib.rs
+          sha256: 38e15459f5ecbede71c65a01e2774db63e777eed94210260401b65b060db81d6
+        - path: proxy/src/audit/Cargo.toml
+          sha256: 6ad2ec5bf41bf0cf7379fc25e8907b9c0f6ecbaa46f6a78b21688dd884a57874
+        - path: proxy/src/audit/lib.rs
+          sha256: aca079503a92931e1b11b667b90ed43418b44d343ee597222c1918c62dd12085
+        - path: proxy/src/audit/file_lock.rs
+          sha256: 591fd581ef764b0483a0b40ab4b4a55b9b9044642465d763cde795a3fa331d25
         - path: proxy/src/jobs.rs
           sha256: 832c239e38611048eae5fc4906299db6bebe471fe123c1770cca18841f5e92d5
         - path: proxy/src/jobs/input.rs
@@ -367,11 +387,11 @@ nodes:
         - path: tests/blackbox/host/job_network.py
           sha256: 67ba2b103bcbe53884d0744f60ebb5aa077134d7f1a7f27f862da88c28ef4927
         - path: proxy/Cargo.toml
-          sha256: 7c8b8bb46bd7c0d9a09cd63a8eac5fe1f47251b07085a181e6bff3164faa2c89
+          sha256: 74251c16e021575a74190c7ebc592d3f0e39afa23df7f98e25eca9ec6197d961
         - path: proxy/Cargo.lock
-          sha256: 926d98a35aac8e40806c3c8299242021495d1aea724f33b3b325f3f498820939
+          sha256: 180057b9df9b963b6d01fbdd4e19a03333fa0391f48550268e308550a41c99fb
         - path: proxy/src/lib.rs
-          sha256: 8835a4d0004689ce39350fc07bd5a7d96b9725f318335e6f766e0e2df8649099
+          sha256: ed25d5eb6884f45844f59e9a24d397f3357e50e22eca32b49d7bba90769fcff0
         - path: proxy/src/bin/safeyolo.rs
           sha256: 479d1d31576ca50fdedd88aaca05ad28d29c8ef01e3daa024fbc20720bac344a
         - path: proxy/src/jobs/vz-guest-init.sh
@@ -385,7 +405,7 @@ nodes:
         - path: tests/blackbox/execution_receipt.py
           sha256: 786cb0de77cd1fa1a23b94b53f4a6000080f9c2afd2c4bf6e57ade03127370ec
         - path: tests/blackbox/selections.py
-          sha256: e698728641af639ae1932d73d83b87fdb423266c8411c2af1272187a9a61900b
+          sha256: 603841e84c5fdece29dc31d5dbcd1c7a61ae404c7c692810ebfe5d8e17032331
         - path: tests/nested-linux/live_mount_backend_proof.py
           sha256: 2ea1a15e97be0360cd15bd0c49ac71bcc32db3947ac65b40ed827eec7c31a962
         - path: tests/fixtures/live-mount-holder.c

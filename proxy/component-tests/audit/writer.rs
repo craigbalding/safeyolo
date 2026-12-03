@@ -1,5 +1,5 @@
 use super::*;
-use crate::audit::{Kind, Severity};
+use crate::{Kind, Severity};
 
 fn event(index: usize) -> Event {
     let mut event = Event::new(
@@ -15,7 +15,7 @@ fn values(path: &Path) -> Vec<Value> {
     fs::read_to_string(path)
         .unwrap()
         .lines()
-        .map(|line| crate::audit::parse_record(line).unwrap())
+        .map(|line| crate::parse_record(line).unwrap())
         .collect()
 }
 

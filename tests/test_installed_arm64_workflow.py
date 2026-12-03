@@ -145,7 +145,7 @@ def runsc_inputs(tmp_path):
     scripts.mkdir()
     for source in ("build_runsc.sh", "native_package.sh", "gvisor/portforward.patch",
                    "gvisor/host-uds-paths.patch",
-                   "probe_runsc_nofollow.py", "qualify_runsc_nofollow.sh"):
+                   "probe_runsc_nofollow.py", "qualify_runsc_nofollow.sh", "check_runsc_sentry.py"):
         target = scripts / source
         target.parent.mkdir(exist_ok=True)
         shutil.copy2(ROOT / "scripts" / source, target)
@@ -199,7 +199,7 @@ def test_runsc_selection_binds_native_runner_and_compiler(
 @pytest.mark.parametrize("architecture", ["arm64", "amd64"])
 @pytest.mark.parametrize("damage", [
     None, "build_runsc.sh", "native_package.sh", "portforward.patch", "host-uds-paths.patch",
-    "probe_runsc_nofollow.py", "qualify_runsc_nofollow.sh", "architecture", "checksum",
+    "probe_runsc_nofollow.py", "qualify_runsc_nofollow.sh", "check_runsc_sentry.py", "architecture", "checksum",
 ])
 def test_runsc_reuse_requires_architecture_complete_inputs_and_output_hashes(tmp_path, runsc_inputs, architecture, damage):
     env = {**runsc_inputs, "RUNSC_ARCHITECTURE": architecture,
@@ -242,11 +242,15 @@ else:
     env.update(BUILD_RUN="42", GITHUB_REPOSITORY="craigbalding/safeyolo",
                TEST_ARTIFACT_NAME=f"runsc-{artifact_architecture}-{'b' * 40}-42-2")
     result = execute("Reuse the matching complete runtime without rebuilding", tmp_path, env, RUNSC_JOB)
-    assert (result.returncode == 0) == (damage is None), result.stdout + result.stderr
+    qualification_only = ("probe_runsc_nofollow.py", "qualify_runsc_nofollow.sh", "check_runsc_sentry.py")
+    reusable = damage is None or damage in qualification_only
+    assert (result.returncode == 0) == reusable, result.stdout + result.stderr
     assert (work / "reports/reused-run.json").is_file()
     log = (work / "reports/reuse.log").read_text()
-    if damage is None:
+    if reusable:
         assert (work / "runtime/gvisor-bin/runsc-fd-parking").read_bytes() == (runtime / "gvisor-bin/runsc-fd-parking").read_bytes()
+        for source in qualification_only:
+            assert (work / "reports" / source).read_bytes() == (ROOT / "scripts" / source).read_bytes()
     elif damage == "architecture":
         assert "No matching architecture artifact" in log and not (work / "runtime").exists()
     else:

@@ -348,9 +348,12 @@ def validate_cargo_source(witness: dict, root: Path) -> None:
             raise ValueError(f"unwired Cargo root target: {witness['paths']}")
         return
     leaf = witness["module"].split("::")[-1]
-    crate_root = owner == crate / "src/lib.rs"
+    crate_root = False
     if witness["target"] == "lib":
-        prefix = () if crate_root else owner.relative_to(crate / "src").with_suffix("").parts
+        manifest = tomllib.loads((crate / "Cargo.toml").read_text())
+        lib = crate / manifest.get("lib", {}).get("path", "src/lib.rs")
+        crate_root = owner == lib
+        prefix = () if crate_root else owner.relative_to(lib.parent).with_suffix("").parts
     else:
         owner_parts = owner.relative_to(crate / "tests").with_suffix("").parts
         if owner_parts[0] != witness["target"]:

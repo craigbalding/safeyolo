@@ -295,7 +295,7 @@ must_contain = "HTTP {code}"
 [[assertion]]
 name = "rootfs-tree-install-path"
 source = "proxy/src/host_boot.rs"
-pattern = 'root\.join\("share/(?P<subdir>rootfs-tree)"\)'
+pattern = 'guest_inputs\.join\("(?P<subdir>rootfs-tree)"\)'
 docs = ["docs/ARCHITECTURE.md"]
 must_contain = "share/{subdir}"
 
@@ -306,7 +306,7 @@ must_contain = "share/{subdir}"
 [[assertion]]
 name = "linux-rootfs-artifact-in-security-verification"
 source = "proxy/src/host_boot.rs"
-pattern = 'root\.join\("share/(?P<subdir>rootfs-tree)"\)'
+pattern = 'guest_inputs\.join\("(?P<subdir>rootfs-tree)"\)'
 docs = ["docs/security-verification.md"]
 must_contain = "{subdir}"
 forbidden = ["rootfs-base.erofs"]
@@ -320,7 +320,7 @@ must_contain = 'The default setting is `{disabled}`'
 
 [[assertion]]
 name = "guest-archive-uid-base"
-source = "proxy/src/linux_host.rs"
+source = "proxy/src/guest_acquisition/mapping.rs"
 pattern = 'pub const ARCHIVE_BASE: u32 = 100000;'
 docs = ["docs/guest-oci.md"]
 must_contain = "100000"

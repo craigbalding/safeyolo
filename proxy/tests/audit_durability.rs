@@ -1,8 +1,4 @@
-// Exercise the production filesystem helpers without compiling the full library
-// test harness. The public writer control also checks their actual caller.
-#[path = "../src/audit/writer/durability.rs"]
-mod durability;
-
+// Exercise the process-owned writer against its compiled audit component.
 #[tokio::test]
 async fn confirmed_audit_retries_failed_destination_and_rotates_in_nested_directories() {
     use safeyolo_proxy::audit::{Event, Kind, Settings, Severity, Writer};

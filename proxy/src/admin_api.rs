@@ -2698,7 +2698,7 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
             .await
             .map_err(|_| Error::StatsReporting)?
             .render_json(true)
-            .map_err(|error| Error::CircuitOperation(error.kind()))?;
+            .map_err(|error| Error::CircuitOperation(error.kind().into()))?;
         return Ok(encoded(StatusCode::OK, "application/json", body, false));
     }
     if method == Method::POST && path == "/admin/circuit-breaker/reset" {

@@ -1189,7 +1189,7 @@ fn harness(agent: &Agent) -> Option<&'static str> {
 }
 
 #[cfg(target_os = "linux")]
-pub(crate) fn process_token(pid: i64) -> Option<String> {
+pub fn process_token(pid: i64) -> Option<String> {
     if pid <= 0 {
         return None;
     }
@@ -1203,7 +1203,7 @@ pub(crate) fn process_token(pid: i64) -> Option<String> {
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) fn process_token(pid: i64) -> Option<String> {
+pub fn process_token(pid: i64) -> Option<String> {
     crate::host_platform::macos_process_token(pid)
 }
 
@@ -1912,7 +1912,7 @@ pub(super) async fn start_inner(
 // Retire it before synchronizing listeners so a failed update cannot keep
 // this known preboot record active.
 // A changed record or generation no longer belongs to this failed start.
-async fn rollback_preboot_start(agent: &Agent, run: &Value) -> Result<(), Error> {
+pub async fn rollback_preboot_start(agent: &Agent, run: &Value) -> Result<(), Error> {
     let Some(saved) = crate::host_runs::read(&agent.name)? else {
         return Ok(());
     };
@@ -2216,16 +2216,7 @@ pub(crate) async fn finish_interactive(
     }
 }
 
-pub(crate) fn shell_quote(value: &str) -> String {
-    if !value.is_empty()
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || b"_@%+=:,./-".contains(&byte))
-    {
-        return value.to_owned();
-    }
-    format!("'{}'", value.replace('\'', "'\\''"))
-}
+pub(crate) use safeyolo_audit_log::shell_quote;
 
 fn tmux_session() -> Result<String, Error> {
     let session = crate::native_config::host_settings()?
@@ -3357,109 +3348,6 @@ mod tests {
                 crate::native_config::host_settings().unwrap().trace.ttl_s,
                 12
             );
-        })
-        .await;
-    }
-
-    #[tokio::test]
-    async fn preboot_rollback_preserves_changed_runtime_and_generation() {
-        let temp = tempfile::tempdir().unwrap();
-        crate::host_platform::in_instance(temp.path().to_owned(), async {
-            let agent = crate::host_agents::configure(
-                "marker",
-                &[("folder".into(), temp.path().to_string_lossy().into_owned())],
-                true,
-                None,
-            )
-            .await
-            .unwrap();
-            let run_id = "0123456789abcdef0123456789abcdef";
-            let run = json!({"name":agent.name,"agent_id":agent.id,"run_id":run_id,"ip":"10.200.0.1","state":"starting"});
-            let context = agent_dir(&agent.name).join("config-share/host-launch-context.json");
-            let config_path = crate::host_platform::config_path();
-            let peer = json!({"agent_id":"peer","socket_path":temp.path().join("peer.sock")});
-            std::fs::write(&config_path, toml::to_string(&json!({"listeners":[
-                crate::host_platform::agent_proxy_listener(&agent.name, "10.200.0.1"),
-                peer.clone(),
-            ]})).unwrap()).unwrap();
-            let saved_config = std::fs::read(&config_path).unwrap();
-            let map = temp.path().join("data/agent_map.json");
-            write_json(&map, &json!({"marker":{"ip":"10.200.0.1"},"peer":{"ip":"10.200.0.2"}})).unwrap();
-            let saved_map = std::fs::read(&map).unwrap();
-            let pid = std::process::id();
-            for (field, replacement) in [
-                ("run_id", json!("fedcba9876543210fedcba9876543210")),
-                ("agent_id", json!("foreign-agent")),
-                ("backend_pid", json!(pid)),
-                ("backend_token", json!(process_token(i64::from(pid)).unwrap())),
-                ("holder_pid", json!(pid)),
-                ("state", json!("running")),
-                ("context", json!("fedcba9876543210fedcba9876543210")),
-                ("corrupt", Value::Null),
-            ] {
-                write_json(&context, &json!({"generation":run_id})).unwrap();
-                let mut changed = run.clone();
-                if field == "context" {
-                    write_json(&context, &json!({"generation":replacement})).unwrap();
-                } else {
-                    changed[field] = replacement;
-                }
-                crate::host_runs::save(&agent.name, &changed).unwrap();
-                if field == "corrupt" {
-                    std::fs::write(crate::host_runs::path(&agent.name), b"corrupt").unwrap();
-                }
-                let saved = std::fs::read(crate::host_runs::path(&agent.name)).unwrap();
-                assert!(rollback_preboot_start(&agent, &run).await.is_err(), "{field}");
-                assert_eq!(std::fs::read(crate::host_runs::path(&agent.name)).unwrap(), saved, "{field}");
-                assert_eq!(std::fs::read(&config_path).unwrap(), saved_config, "{field}");
-                assert_eq!(std::fs::read(&map).unwrap(), saved_map, "{field}");
-            }
-            #[cfg(target_os = "linux")]
-            for path in [
-                agent_dir(&agent.name).join("userns.pid"),
-                agent_dir(&agent.name).join("container.pid"),
-                crate::host_platform::runsc_root().join(format!("safeyolo-{run_id}_sandbox:safeyolo-{run_id}.state")),
-                crate::host_platform::runsc_root().join(format!("safeyolo-{run_id}_sandbox:safeyolo-{run_id}.lock")),
-            ] {
-                write_json(&context, &json!({"generation":run_id})).unwrap();
-                crate::host_runs::save(&agent.name, &run).unwrap();
-                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-                for dangling in [false, true] {
-                    if dangling {
-                        std::os::unix::fs::symlink("absent", &path).unwrap();
-                    } else {
-                        std::fs::write(&path, pid.to_string()).unwrap();
-                    }
-                    assert!(rollback_preboot_start(&agent, &run).await.is_err(), "{}", path.display());
-                    assert_eq!(crate::host_runs::read(&agent.name).unwrap(), Some(run.clone()));
-                    assert_eq!(std::fs::read(&config_path).unwrap(), saved_config);
-                    assert_eq!(std::fs::read(&map).unwrap(), saved_map);
-                    assert!(std::fs::symlink_metadata(&path).is_ok());
-                    std::fs::remove_file(&path).unwrap();
-                }
-            }
-            write_json(&context, &json!({"generation":run_id})).unwrap();
-            crate::host_runs::save(&agent.name, &run).unwrap();
-            // A failed listener update must report failure, but must not leave
-            // this known preboot record holding status/retry indefinitely.
-            let listener_lock = temp.path().join("data/native-listeners.lock");
-            std::fs::create_dir(&listener_lock).unwrap();
-            assert!(rollback_preboot_start(&agent, &run).await.is_err());
-            assert!(!crate::host_runs::path(&agent.name).exists());
-            assert_eq!(crate::host_runs::observe(&agent.name).await["runtime_state"], "stopped");
-            assert_eq!(std::fs::read(&config_path).unwrap(), saved_config);
-            assert_eq!(std::fs::read(&map).unwrap(), saved_map);
-            std::fs::remove_dir(&listener_lock).unwrap();
-            // Even an unusable retired map must not prevent listener rollback.
-            std::fs::remove_file(&map).unwrap();
-            std::fs::create_dir(&map).unwrap();
-            crate::host_runs::save(&agent.name, &run).unwrap();
-            rollback_preboot_start(&agent, &run).await.unwrap();
-            assert!(!crate::host_runs::path(&agent.name).exists());
-            assert_eq!(crate::host_runs::observe(&agent.name).await["runtime_state"], "stopped");
-            let listeners = crate::native_config::read(&config_path).unwrap().listeners;
-            assert_eq!(serde_json::to_value(listeners).unwrap(), json!([peer]));
-            assert!(map.is_dir());
         })
         .await;
     }

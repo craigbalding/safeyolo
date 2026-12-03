@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use zeroize::{Zeroize, Zeroizing};
 
 use super::{Writer, wipe, writer};
-use crate::circuits::CircuitValue;
+use safeyolo_python_json::circuit_value::CircuitValue;
 
 const MAX_LINES: usize = 10_000;
 const DRAIN: Duration = Duration::from_millis(500);
@@ -130,7 +130,7 @@ fn exists(path: &Path) -> Result<bool> {
     }
 }
 
-pub(super) fn retained(current: &Path, backups: &BigInt) -> Result<Vec<PathBuf>> {
+pub fn retained(current: &Path, backups: &BigInt) -> Result<Vec<PathBuf>> {
     // pathlib.Path("") denotes the current directory, unlike metadata("").
     let current = if current.as_os_str().is_empty() {
         Path::new(".")
@@ -375,4 +375,5 @@ fn push_line(lines: &mut Lines, line: Zeroizing<Vec<u8>>, incomplete: &mut bool)
 }
 
 #[cfg(test)]
+#[path = "../../component-tests/audit/explain.rs"]
 mod tests;

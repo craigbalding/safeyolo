@@ -1,11 +1,7 @@
 use super::*;
 use crate::{
-    audit::{
-        Attribution, AttributionStatus, Decision, Event, Initiator, Kind, Settings, Severity,
-        Writer, parse_record,
-    },
-    policy::{Format, Policy},
-    request_logger::{Exchange, PrettyUrl, Request, RequestLogger, Response},
+    Attribution, AttributionStatus, Decision, Event, Initiator, Kind, Settings, Severity, Writer,
+    parse_record,
 };
 use serde_json::json;
 use std::{collections::HashSet, time::Duration};
@@ -609,70 +605,6 @@ fn unknown_observations_external_ingress_and_terminal_states_are_representable()
 }
 
 #[test]
-fn quiet_hosts_suppresses_verbose_transactions_but_not_sparse_connections() {
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("audit.jsonl");
-    let writer = Writer::new(path.clone(), Settings::default());
-    let policy = Policy::parse_at(
-        r#"{"addons":{"request_logger":{"quiet_hosts":{"hosts":["quiet.invalid"]}}}}"#,
-        Format::Json,
-        0.,
-    )
-    .unwrap();
-    let logger = RequestLogger::default();
-    let mut exchange = Exchange::new(attribution(), Some("alice".into()));
-    let request = Request {
-        method: "GET",
-        parsed: Ok(PrettyUrl {
-            host: "quiet.invalid",
-            path: "/",
-        }),
-        request_id: Some("F1"),
-        client: None,
-    };
-    logger
-        .request(
-            Some(&policy),
-            &mut exchange,
-            &request,
-            || panic!("quiet request must not inspect content"),
-            &writer,
-        )
-        .unwrap();
-    logger
-        .response(
-            &exchange,
-            &request,
-            &Response {
-                status: Some(200),
-                start_time: None,
-                now: 0.,
-                blocked_by: None,
-                block_reason: None,
-                credential_fingerprint: None,
-                attribution_quarantined: false,
-            },
-            || panic!("quiet response must not inspect content"),
-            &writer,
-        )
-        .unwrap();
-    writer.emit(connection("C1", false)).unwrap();
-    writer.emit(connection("S1", true)).unwrap();
-    assert!(writer.shutdown(Duration::from_secs(3)).unwrap());
-    let rows: Vec<_> = std::fs::read_to_string(path)
-        .unwrap()
-        .lines()
-        .map(|line| parse_record(line).unwrap())
-        .collect();
-    assert_eq!(rows.len(), 2);
-    assert!(
-        rows.iter()
-            .all(|row| row["event"] == "network.connection" && row["schema_version"] == 2)
-    );
-    assert_eq!(logger.stats().unwrap().requests_quieted, 1.into());
-}
-
-#[test]
 fn client_fingerprint_evidence_requires_measured_changes_and_excludes_other_scopes() {
     let mut row = record(indicator());
     row["details"]["novelty"] = json!({
@@ -906,7 +838,7 @@ fn current_request_decisions_require_their_explicit_scope_for_nsm() {
         let unscoped = record(make());
         assert_eq!(unscoped["schema_version"], 2);
         assert!(!super::is_scoped(&unscoped));
-        let run = crate::host_runs::AgentRun {
+        let run = safeyolo_host_executor::AgentRun {
             agent: "alice".into(),
             agent_id: "ag-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into(),
             run_id: "0123456789abcdef0123456789abcdef".into(),
@@ -927,9 +859,7 @@ fn current_request_decisions_require_their_explicit_scope_for_nsm() {
             let mut row = scoped.clone();
             if native {
                 let addon = row.as_object_mut().unwrap().remove("addon").unwrap();
-                row["control"] = json!(crate::policy::native::control_label(
-                    addon.as_str().unwrap()
-                ));
+                row["control"] = json!(crate::control_label(addon.as_str().unwrap()));
             }
             parse_record(&row.to_string()).unwrap();
             for pointer in [

@@ -1,5 +1,10 @@
 //! Installed native operator commands, using the same host operations as Admin.
 
+pub use crate::host_agents::{Agent, configure as configure_agent};
+pub use crate::host_boot::stage as stage_guest_boot;
+pub use crate::host_lifecycle::{process_token, rollback_preboot_start};
+pub use crate::host_runs::observe as observe_guest;
+
 use crate::{Error, host_agents, host_lifecycle, host_platform, host_runs};
 use serde_json::{Value, json};
 use std::{

@@ -49,7 +49,7 @@ PYTEST_PHASES = {
         "tests/test_public_installer.py::test_guest_cache_is_prepared_during_host_extraction_without_early_activation",
     )),
     "rootless-preparation": ("host", (
-        "tests/test_guest_acquisition.py::test_native_selection_pins_one_index_and_keeps_existing_installation",
+        "tests/test_guest_acquisition.py::test_acquisition_installs_backend_inputs_and_reuses_selected_digests",
         "tests/test_guest_acquisition.py::test_guest_validation_failure_keeps_verified_archive_for_retry",
         "tests/test_guest_acquisition.py::test_early_preparation_defers_unavailable_setup_and_reports_cleanup_failure",
         "tests/test_guest_acquisition.py::test_guest_download_interruption_removes_partial_blob_and_allows_retry",

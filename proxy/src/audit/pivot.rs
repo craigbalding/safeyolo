@@ -170,7 +170,7 @@ fn links<'a>(line: RecordLine, row: &'a Value, query: &Query<'a>) -> Vec<Link<'a
                 );
             }
         }
-        Some(name) if super::nsm::is_request_decision(name) => add(
+        Some(name) if super::is_request_decision(name) => add(
             "details.client_connection_id",
             details["client_connection_id"].as_str(),
             None,
@@ -179,7 +179,7 @@ fn links<'a>(line: RecordLine, row: &'a Value, query: &Query<'a>) -> Vec<Link<'a
         ),
         _ => {}
     }
-    if super::nsm::is_request_decision(row["event"].as_str().unwrap_or_default()) {
+    if super::is_request_decision(row["event"].as_str().unwrap_or_default()) {
         result.push(Link {
             from_line: line,
             field: "request_id",
@@ -220,7 +220,7 @@ fn sandbox_run_key(row: &Value) -> Option<(&str, &str)> {
 
 fn direct_connections(row: &Value) -> impl Iterator<Item = &str> {
     let details = &row["details"];
-    let decision = super::nsm::is_request_decision(row["event"].as_str().unwrap_or_default());
+    let decision = super::is_request_decision(row["event"].as_str().unwrap_or_default());
     [
         "connection_id",
         "client_connection_id",
@@ -292,7 +292,7 @@ fn conflicting_lines(rows: &[&(RecordLine, Value)]) -> HashSet<RecordLine> {
                 .push((*line, owner.to_string()));
         }
         if row["event"] == "traffic.flow"
-            || super::nsm::is_request_decision(row["event"].as_str().unwrap_or_default())
+            || super::is_request_decision(row["event"].as_str().unwrap_or_default())
         {
             groups
                 .entry(
@@ -321,7 +321,7 @@ fn conflicting_lines(rows: &[&(RecordLine, Value)]) -> HashSet<RecordLine> {
 
 fn search_window(
     paths: &[PathBuf],
-    tails: &[super::reader::LocalTail],
+    tails: &[super::LocalTail],
     explicit: bool,
     lines: usize,
 ) -> (Vec<Value>, Value) {
@@ -361,7 +361,7 @@ struct RetainedRows {
 }
 
 fn retained_rows(
-    tails: Vec<super::reader::LocalTail>,
+    tails: Vec<super::LocalTail>,
     explicit: bool,
     deduplicate: bool,
     include: impl Fn(&Value) -> bool,
@@ -372,7 +372,7 @@ fn retained_rows(
     for (index, tail) in tails.into_iter().enumerate() {
         for (line, row) in tail.rows {
             // Unscoped control records never establish NSM relationships.
-            if !super::nsm::is_scoped(&row) || !include(&row) {
+            if !super::is_scoped(&row) || !include(&row) {
                 continue;
             }
             let line = if explicit {
@@ -408,7 +408,7 @@ fn retained_rows(
 
 pub(crate) fn read(
     paths: &[PathBuf],
-    tails: Vec<super::reader::LocalTail>,
+    tails: Vec<super::LocalTail>,
     explicit: bool,
     query: &Query<'_>,
 ) -> Result<Value, crate::Error> {
@@ -473,7 +473,7 @@ pub(crate) fn read(
         .filter(|(line, row)| {
             seeds.contains(line)
                 && !conflicts.contains(line)
-                && (!super::nsm::is_request_decision(row["event"].as_str().unwrap_or_default())
+                && (!super::is_request_decision(row["event"].as_str().unwrap_or_default())
                     || trusted_agent(row).is_some())
         })
         .flat_map(|(_, row)| {
@@ -503,7 +503,7 @@ pub(crate) fn read(
         .iter()
         .filter(|(line, row)| {
             seeds.contains(line)
-                || (super::nsm::is_request_decision(row["event"].as_str().unwrap_or_default())
+                || (super::is_request_decision(row["event"].as_str().unwrap_or_default())
                     && trusted_agent(row).is_some()
                     && requests.contains(&(
                         trusted_agent(row),
@@ -524,8 +524,7 @@ pub(crate) fn read(
     let mut evidence = Vec::new();
     for (line, row) in rows.iter().filter(|(line, _)| related.contains(line)) {
         for mut link in links(*line, row, query) {
-            let decision =
-                super::nsm::is_request_decision(row["event"].as_str().unwrap_or_default());
+            let decision = super::is_request_decision(row["event"].as_str().unwrap_or_default());
             link.record_lines = rows
                 .iter()
                 .filter(|(_, candidate)| {

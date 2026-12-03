@@ -247,7 +247,7 @@ fn collaboration_default_ttl_seconds() -> i64 {
 }
 
 #[derive(Clone)]
-pub(crate) struct ParentProxy {
+pub struct ParentProxy {
     pub host: String,
     pub port: u16,
     pub tls: bool,
@@ -398,7 +398,7 @@ impl Config {
         })
     }
 
-    pub(crate) fn parent(&self) -> Result<Option<ParentProxy>, Error> {
+    pub fn parent(&self) -> Result<Option<ParentProxy>, Error> {
         let destination_hosts = self
             .parent_proxy_hosts
             .iter()

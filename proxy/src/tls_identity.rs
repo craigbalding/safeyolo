@@ -7,7 +7,6 @@ use std::{
 };
 
 use ring::digest::{SHA256, digest};
-use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
 use crate::{connection_events::Connection, tunnels::BoxStream};
@@ -16,138 +15,33 @@ mod md5;
 mod server;
 pub(crate) use server::{ServerHelloObservation, observe_server};
 
-const LIST_LIMIT: usize = 64;
-const ALPN_LIMIT: usize = 16;
-const NAME_LIMIT: usize = 253;
+use safeyolo_audit_log::schemas::tls::{ALPN_LIMIT, LIST_LIMIT, NAME_LIMIT};
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct ClientHello {
-    pub ja3: String,
-    pub ja4: String,
-    pub sni: Option<String>,
-    pub alpn_offers: Vec<String>,
-    pub legacy_version: u16,
-    pub supported_versions: Vec<u16>,
-    pub cipher_suites: Vec<u16>,
-    pub cipher_suite_count: usize,
-    pub extension_types: Vec<u16>,
-    pub extension_count: usize,
-    pub truncated: bool,
-}
+pub(crate) use safeyolo_audit_log::schemas::tls::{Certificate, ClientHello, TlsSession};
 
-impl ClientHello {
-    pub(crate) fn valid(&self) -> bool {
-        hex_hash(&self.ja3, 32)
-            && self.ja4.len() == 36
-            && self
-                .ja4
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'_')
-            && self.sni.as_ref().is_none_or(|s| s.len() <= NAME_LIMIT)
-            && self.alpn_offers.len() <= ALPN_LIMIT
-            && self.alpn_offers.iter().all(|s| s.len() <= 256)
-            && self.supported_versions.len() <= LIST_LIMIT
-            && self.cipher_suites.len() <= LIST_LIMIT
-            && self.extension_types.len() <= LIST_LIMIT
-            && self.cipher_suite_count >= self.cipher_suites.len()
-            && self.extension_count >= self.extension_types.len()
+pub(crate) fn observed_session(
+    peer: &str,
+    name: &str,
+    session: &rustls::ClientConnection,
+) -> TlsSession {
+    TlsSession {
+        peer: peer.into(),
+        // Match rustls's SNI encoding, including RFC 6066's removal of
+        // the DNS root dot. The verification target retains its spelling.
+        sni: match rustls::pki_types::ServerName::try_from(name).ok() {
+            Some(rustls::pki_types::ServerName::DnsName(name)) => {
+                Some(name.as_ref().trim_end_matches('.').to_owned())
+            }
+            _ => None,
+        },
+        version: session.protocol_version().map(|v| format!("{v:?}")),
+        cipher: session
+            .negotiated_cipher_suite()
+            .map(|c| format!("{:?}", c.suite())),
+        alpn: session.alpn_protocol().map(alpn_display),
+        handshake_kind: session.handshake_kind().map(|kind| format!("{kind:?}")),
+        leaf_certificate: certificate(session.peer_certificates().unwrap_or_default()),
     }
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct TlsSession {
-    pub peer: String,
-    pub sni: Option<String>,
-    pub version: Option<String>,
-    pub cipher: Option<String>,
-    pub alpn: Option<String>,
-    pub handshake_kind: Option<String>,
-    pub leaf_certificate: Option<Certificate>,
-}
-
-impl TlsSession {
-    pub(crate) fn observed(peer: &str, name: &str, session: &rustls::ClientConnection) -> Self {
-        Self {
-            peer: peer.into(),
-            // Match rustls's SNI encoding, including RFC 6066's removal of
-            // the DNS root dot. The verification target retains its spelling.
-            sni: match rustls::pki_types::ServerName::try_from(name).ok() {
-                Some(rustls::pki_types::ServerName::DnsName(name)) => {
-                    Some(name.as_ref().trim_end_matches('.').to_owned())
-                }
-                _ => None,
-            },
-            version: session.protocol_version().map(|v| format!("{v:?}")),
-            cipher: session
-                .negotiated_cipher_suite()
-                .map(|c| format!("{:?}", c.suite())),
-            alpn: session.alpn_protocol().map(alpn_display),
-            handshake_kind: session.handshake_kind().map(|kind| format!("{kind:?}")),
-            leaf_certificate: certificate(session.peer_certificates().unwrap_or_default()),
-        }
-    }
-
-    pub(crate) fn valid(&self) -> bool {
-        matches!(self.peer.as_str(), "parent" | "origin")
-            && self.sni.as_ref().is_none_or(|s| s.len() <= NAME_LIMIT)
-            && [
-                &self.version,
-                &self.cipher,
-                &self.alpn,
-                &self.handshake_kind,
-            ]
-            .into_iter()
-            .all(|s| s.as_ref().is_none_or(|s| s.len() <= 1024))
-            && self
-                .leaf_certificate
-                .as_ref()
-                .is_none_or(Certificate::valid)
-    }
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct Certificate {
-    pub cert_sha256: String,
-    pub spki_sha256: Option<String>,
-    pub subject: Option<String>,
-    pub issuer: Option<String>,
-    pub serial: Option<String>,
-    pub not_before: Option<String>,
-    pub not_after: Option<String>,
-    pub key_algorithm: Option<String>,
-    pub key_bits: Option<usize>,
-    pub san: Vec<String>,
-    pub san_count: usize,
-    pub truncated: bool,
-}
-
-impl Certificate {
-    fn valid(&self) -> bool {
-        hex_hash(&self.cert_sha256, 64)
-            && self.spki_sha256.as_ref().is_none_or(|s| hex_hash(s, 64))
-            && [
-                &self.subject,
-                &self.issuer,
-                &self.serial,
-                &self.not_before,
-                &self.not_after,
-                &self.key_algorithm,
-            ]
-            .into_iter()
-            .all(|s| s.as_ref().is_none_or(|s| s.len() <= 512))
-            && self.san.len() <= ALPN_LIMIT
-            && self.san_count >= self.san.len()
-            && self.san.iter().all(|s| s.len() <= NAME_LIMIT)
-    }
-}
-
-fn hex_hash(s: &str, len: usize) -> bool {
-    s.len() == len
-        && s.bytes()
-            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
 }
 
 fn sha256(bytes: &[u8]) -> String {
@@ -319,17 +213,8 @@ fn short_hash(values: &[u16], suffix: &[u16]) -> String {
     }
     sha256(text.as_bytes())[..12].into()
 }
-fn version_code(version: u16) -> &'static str {
-    match version {
-        0x0304 => "13",
-        0x0303 => "12",
-        0x0302 => "11",
-        0x0301 => "10",
-        0x0300 => "s3",
-        0x0002 => "s2",
-        _ => "00",
-    }
-}
+use safeyolo_audit_log::schemas::tls::version_code;
+
 fn alpn_code(value: &[u8]) -> String {
     let (Some(first), Some(last)) = (value.first(), value.last()) else {
         return "00".into();

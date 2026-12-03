@@ -17,7 +17,7 @@ pub(super) fn is_event(name: &str) -> bool {
 }
 
 /// Decision events participate in NSM joins at scoped request publications.
-pub(super) fn is_request_decision(name: &str) -> bool {
+pub fn is_request_decision(name: &str) -> bool {
     matches!(
         name,
         "security.network_guard"
@@ -34,7 +34,7 @@ pub(super) fn is_request_decision(name: &str) -> bool {
 }
 
 /// A partial scope must be validated, never treated as an unscoped decision.
-pub(super) fn is_scoped(record: &Value) -> bool {
+pub fn is_scoped(record: &Value) -> bool {
     let name = record["event"].as_str().unwrap_or_default();
     is_event(name)
         || (is_request_decision(name)
@@ -67,8 +67,7 @@ fn request_decision_valid(record: &Value) -> bool {
             .all(|key| record[key].as_str().is_some_and(|id| required(&[id])))
         && ((evaluated && record.get("addon").is_none() && record.get("control").is_none())
             || (record["addon"] == addon && record.get("control").is_none())
-            || (record["control"] == crate::policy::native::control_label(addon)
-                && record.get("addon").is_none()))
+            || (record["control"] == crate::control_label(addon) && record.get("addon").is_none()))
         && (if evaluated {
             record.get("decision").is_none()
                 && matches!(
@@ -120,9 +119,9 @@ struct Connection {
     client_connection_id: Option<String>,
     route: Option<String>,
     tls_server_name: Option<String>,
-    tls_client_hello: Option<crate::tls_identity::ClientHello>,
-    tls_server_hello: Option<crate::tls_identity::ServerHelloObservation>,
-    tls_sessions: Option<Vec<crate::tls_identity::TlsSession>>,
+    tls_client_hello: Option<crate::schemas::tls::ClientHello>,
+    tls_server_hello: Option<crate::schemas::tls::ServerHelloObservation>,
+    tls_sessions: Option<Vec<crate::schemas::tls::TlsSession>>,
     ingress: String,
 }
 
@@ -150,8 +149,8 @@ struct Indicator {
     content_type: Option<String>,
     inspected_bytes: Option<u64>,
     prefix_truncated: Option<bool>,
-    source: Option<crate::security_indicators::SourceEvidence>,
-    novelty: Option<crate::connection_events::novelty::Evidence>,
+    source: Option<crate::schemas::indicator::SourceEvidence>,
+    novelty: Option<crate::schemas::novelty::Evidence>,
 }
 
 fn invalid() -> Error {
@@ -203,7 +202,7 @@ impl Connection {
             && self.tls_sessions.as_ref().is_none_or(|sessions| {
                 self.leg == "proxy_to_upstream"
                     && sessions.len() <= 2
-                    && sessions.iter().all(crate::tls_identity::TlsSession::valid)
+                    && sessions.iter().all(crate::schemas::tls::TlsSession::valid)
             })
             && self
                 .tls_server_hello
@@ -262,7 +261,7 @@ pub(super) fn validate(record: &Value) -> Result<()> {
         return Err(invalid());
     }
     if let Some(run) = details.remove("sandbox_run").filter(|run| !run.is_null()) {
-        let run: crate::host_runs::AgentRun = decode(run)?;
+        let run: safeyolo_host_executor::AgentRun = decode(run)?;
         if !required(&[&run.agent, &run.agent_id])
             || record["agent"] != run.agent
             || run.run_id.len() != 32
@@ -333,4 +332,5 @@ fn evidence_hash(hash: &str) -> bool {
 }
 
 #[cfg(test)]
+#[path = "../../component-tests/audit/nsm.rs"]
 mod tests;
