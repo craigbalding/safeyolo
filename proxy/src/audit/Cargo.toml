@@ -1,0 +1,26 @@
+[package]
+name = "safeyolo-audit-log"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.94"
+publish = false
+license-file = "../../../LICENSE"
+[lib]
+path = "lib.rs"
+
+[dependencies]
+regex = "1"
+safeyolo-python-json = { path = "../../python-json" }
+safeyolo-host-executor = { path = "../../../host-executor" }
+indexmap = "=2.14.2"
+num-bigint = "0.4"
+libc = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order", "arbitrary_precision", "raw_value"] }
+time = { version = "0.3", features = ["parsing", "formatting"] }
+tokio = { version = "1", features = ["sync", "time"] }
+zeroize = "1"
+uuid = { version = "1", features = ["v4"] }
+[dev-dependencies]
+tempfile = "3"
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }

@@ -7,8 +7,8 @@ artifacts use `ghcr.io/craigbalding/safeyolo-guest` in GitHub Container Registry
 (GHCR).
 
 This document defines the source contract for publication, guest acquisition
-and explicit guest upgrades. The [Rust validator](../proxy/src/guest_oci.rs)
-and its [focused tests](../proxy/src/guest_oci/tests.rs) implement the shared
+and explicit guest upgrades. The [Rust validator](../proxy/src/guest_acquisition/guest_oci.rs)
+and its [focused tests](../proxy/component-tests/guest_archive/oci.rs) implement the shared
 rules. The default-guest archive producer and ORAS publisher are described
 below. [Guest acquisition](../proxy/src/guest_acquisition.rs) and the
 [existing installer](../scripts/install_native.sh) obtain and install the

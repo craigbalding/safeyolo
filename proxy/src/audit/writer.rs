@@ -14,7 +14,7 @@ use tokio::sync::oneshot;
 use zeroize::Zeroizing;
 
 use super::{Error, ErrorKind, Event, Result, envelope::Record};
-use crate::circuits::CircuitValue;
+use safeyolo_python_json::circuit_value::CircuitValue;
 
 mod durability;
 use durability::sync_coord_append;
@@ -61,7 +61,9 @@ impl Settings {
         backups: Option<&str>,
     ) -> Result<Self> {
         let integer = |value: &str| {
-            crate::flow_store::integer(&CircuitValue::Other(Value::String(value.into())))
+            safeyolo_python_json::circuit_value::integer(&CircuitValue::Other(Value::String(
+                value.into(),
+            )))
         };
         Ok(Self {
             max_queue: queue.and_then(integer).unwrap_or_else(|| 10000.into()),
@@ -155,7 +157,7 @@ impl Queue {
 }
 
 #[derive(Default)]
-struct Worker {
+pub struct Worker {
     task: Option<JoinHandle<()>>,
     done: Option<mpsc::Receiver<bool>>,
     stopped: bool,
@@ -165,21 +167,18 @@ struct Worker {
 /// One process owner should retain this writer across Runtime reloads. Creation
 /// is inert; file access and the worker start on the first emission only.
 pub struct Writer {
-    approvals: crate::approvals::pending::Store,
-    approvals_enabled: bool,
     named_controls: bool,
     path: PathBuf,
     instance_directory: Option<PathBuf>,
     settings: Settings,
     queue: Arc<Queue>,
-    worker: Mutex<Worker>,
+    worker: Arc<Mutex<Worker>>,
 }
 impl Writer {
-    #[cfg(test)]
-    pub(crate) fn path(&self) -> &Path {
+    pub fn path(&self) -> &Path {
         &self.path
     }
-    pub(crate) fn approval_events(
+    pub fn approval_events(
         &self,
         request_id: &str,
     ) -> std::result::Result<CircuitValue, super::ExplainError> {
@@ -200,11 +199,10 @@ impl Writer {
     }
 
     pub fn new(path: PathBuf, settings: Settings) -> Self {
+        Self::with_worker(path, settings, Arc::new(Mutex::new(Worker::default())))
+    }
+    pub fn with_worker(path: PathBuf, settings: Settings, worker: Arc<Mutex<Worker>>) -> Self {
         Self {
-            approvals: crate::approvals::pending::Store::new(
-                path.with_extension("approvals.sqlite3"),
-            ),
-            approvals_enabled: false,
             named_controls: false,
             path,
             instance_directory: None,
@@ -214,44 +212,25 @@ impl Writer {
                 capacity: settings.max_queue.clone(),
             }),
             settings,
-            worker: Mutex::new(Worker::default()),
+            worker,
         }
     }
 
-    pub(crate) fn log_source(&self) -> (PathBuf, Settings) {
+    pub fn log_source(&self) -> (PathBuf, Settings) {
         (self.path.clone(), self.settings.clone())
     }
 
-    pub(crate) fn with_instance_directory(mut self, directory: Option<PathBuf>) -> Self {
+    pub fn with_instance_directory(mut self, directory: Option<PathBuf>) -> Self {
         self.instance_directory = directory;
         self
     }
 
-    pub(crate) fn with_named_controls(mut self, enabled: bool) -> Self {
+    pub fn with_named_controls(mut self, enabled: bool) -> Self {
         self.named_controls = enabled;
         self
     }
-    pub(crate) fn with_approvals(mut self, path: PathBuf) -> Self {
-        self.approvals = crate::approvals::pending::Store::new(path);
-        // An unavailable approval store must block new decisions, without
-        // changing requests already permitted by the existing policy.
-        if self.approvals.initialize().is_err() {
-            eprintln!(
-                "Pending approval state unavailable; new approval requests and decisions will fail closed."
-            );
-        }
-        self.approvals_enabled = true;
-        self
-    }
-
-    pub(crate) fn approvals(&self) -> &crate::approvals::pending::Store {
-        &self.approvals
-    }
-    pub(crate) fn approvals_enabled(&self) -> bool {
-        self.approvals_enabled
-    }
     #[cfg(test)]
-    pub(crate) fn poison_for_test(&self) {
+    pub fn poison_for_test(&self) {
         let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let _worker = self.worker.lock().unwrap();
             panic!("synthetic audit writer poison");
@@ -287,7 +266,7 @@ impl Writer {
     }
     /// Deliver a staged current-format record without changing its ID or time.
     /// A receipt follows file and directory sync, including rotated names.
-    pub(crate) async fn deliver_coord(&self, line: &str) -> Result<()> {
+    pub async fn deliver_coord(&self, line: &str) -> Result<()> {
         let record = Record::from_json(line)?;
         let (send, receipt) = oneshot::channel();
         match self.enqueue_record(
@@ -394,7 +373,7 @@ impl Writer {
             .map_err(|_| Error(ErrorKind::Poisoned))?
             .inflight)
     }
-    pub(crate) fn resources(&self) -> serde_json::Value {
+    pub fn resources(&self) -> serde_json::Value {
         let file_bytes = std::fs::metadata(&self.path).ok().map(|m| m.len());
         let Ok(pending) = self.queue.pending.try_lock() else {
             return serde_json::json!({"status":"unavailable"});
@@ -540,7 +519,7 @@ fn rotate(path: &Path, settings: &Settings) -> io::Result<()> {
     }
     Ok(())
 }
-pub(crate) fn backup(path: &Path, index: &BigInt) -> PathBuf {
+pub fn backup(path: &Path, index: &BigInt) -> PathBuf {
     // Python 3.12 treats a terminal dot as no suffix; Rust treats it as an
     // empty extension. Preserve the original filename bytes in that case.
     if path
@@ -578,8 +557,8 @@ fn append_batch(
     // rotation and append through the existing host file-lock primitive.
     let mut lock_path = path.as_os_str().to_os_string();
     lock_path.push(".lock");
-    let _lock = crate::host_platform::lock_host_state(Path::new(&lock_path))
-        .map_err(|_| Error(ErrorKind::Io))?;
+    let _lock =
+        crate::host_state_lock(Path::new(&lock_path), false).map_err(|_| Error(ErrorKind::Io))?;
     recover_incomplete_tail(path)?;
     rotate(path, settings).map_err(|_| Error(ErrorKind::Io))?;
     let mut lines = Zeroizing::new(String::new());
@@ -690,7 +669,9 @@ fn fallback(record: &Record, label: &str) -> Result<()> {
 }
 
 #[cfg(test)]
+#[path = "../../component-tests/audit/writer.rs"]
 mod tests;
 
 #[cfg(test)]
+#[path = "../../component-tests/audit/writer_explain.rs"]
 mod explain_tests;

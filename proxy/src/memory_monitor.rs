@@ -69,9 +69,9 @@ impl From<ContentError> for Error {
         Self(ErrorKind::Content(error))
     }
 }
-impl From<crate::circuits::Error> for Error {
-    fn from(error: crate::circuits::Error) -> Self {
-        Self(ErrorKind::Numeric(error.kind()))
+impl From<safeyolo_python_json::circuit_value::Error> for Error {
+    fn from(error: safeyolo_python_json::circuit_value::Error) -> Self {
+        Self(ErrorKind::Numeric(error.kind().into()))
     }
 }
 pub type Result<T> = std::result::Result<T, Error>;

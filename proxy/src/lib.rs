@@ -55,7 +55,7 @@ pub mod github_git;
 pub mod grants;
 pub mod guest_acquisition;
 pub mod guest_commands;
-pub mod guest_oci;
+pub use safeyolo_guest_archive::guest_oci;
 mod host_agents;
 mod host_boot;
 mod host_client_auth;
@@ -127,7 +127,7 @@ use safeyolo_python_json as python_json;
 mod python_text;
 pub mod repo_map;
 mod request_headers;
-mod request_logger;
+pub mod request_logger;
 mod request_trace;
 mod security_indicators;
 #[cfg(test)]

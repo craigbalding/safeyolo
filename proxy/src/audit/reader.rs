@@ -2,30 +2,30 @@ use serde_json::Value;
 
 use super::{Error, ErrorKind, Result, nsm};
 
-pub(crate) struct LocalTail {
-    pub(crate) rows: std::collections::VecDeque<(usize, Value)>,
-    pub(crate) lines_read: usize,
-    pub(crate) agent_rows: usize,
+pub struct LocalTail {
+    pub rows: std::collections::VecDeque<(usize, Value)>,
+    pub lines_read: usize,
+    pub agent_rows: usize,
 }
 
 /// Validate the whole supplied file, retaining the last selected-agent rows.
 /// Diagnostics must not echo retained bytes, paths or decoding errors.
-pub(crate) fn local_tail(
+pub fn local_tail(
     path: &std::path::Path,
     agent: Option<&str>,
     limit: usize,
-) -> std::result::Result<LocalTail, crate::Error> {
+) -> std::result::Result<LocalTail, crate::BoxError> {
     local_tail_matching(path, agent, limit, |_| true)
 }
 
 /// Filter validated rows before selecting the bounded tail. Unselected rows
 /// still participate in whole-file validation and diagnostic counts.
-pub(crate) fn local_tail_matching(
+pub fn local_tail_matching(
     path: &std::path::Path,
     agent: Option<&str>,
     limit: usize,
     matches: impl Fn(&Value) -> bool,
-) -> std::result::Result<LocalTail, crate::Error> {
+) -> std::result::Result<LocalTail, crate::BoxError> {
     use std::io::BufRead;
     let file = std::fs::File::open(path).map_err(|_| "local audit file could not be opened")?;
     let mut tail = LocalTail {
@@ -161,11 +161,11 @@ pub fn parse_record(line: &str) -> Result<Value> {
 
 /// A selected input failure aborts the view rather than silently omitting a file.
 /// The input number identifies the argument without echoing its path or content.
-pub(crate) fn selected_tails(
+pub fn selected_tails(
     paths: &[std::path::PathBuf],
     agent: Option<&str>,
     limit: usize,
-) -> std::result::Result<Vec<LocalTail>, crate::Error> {
+) -> std::result::Result<Vec<LocalTail>, crate::BoxError> {
     paths
         .iter()
         .enumerate()

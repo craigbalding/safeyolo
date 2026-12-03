@@ -295,7 +295,7 @@ SAFEYOLO_POLICY_PYTHON="$PWD/.venv/bin/python" \
   scripts/cargo_with_space.sh test --locked --manifest-path proxy/python-json/Cargo.toml
 ```
 
-This command runs all four component tests, including the live Python byte and
+This command runs the component tests, including the live Python byte and
 numeric oracles. It does not compile the proxy's unit-test executable.
 The component also belongs to the proxy workspace's default test selection.
 After a production edit, check the shipping callers separately:
@@ -304,6 +304,46 @@ After a production edit, check the shipping callers separately:
 SAFEYOLO_CARGO_SPACE_POLL_SECONDS=1 \
   scripts/cargo_with_space.sh check --locked --manifest-path proxy/Cargo.toml --bins
 ```
+
+### Focused audit, circuit, archive and boot checks
+
+The production component crates own their private unit tests. Run only the
+changed component during development. For example, from the repository root:
+
+```sh
+scripts/cargo_with_space.sh test --locked --manifest-path proxy/src/audit/Cargo.toml
+scripts/cargo_with_space.sh test --locked --manifest-path proxy/Cargo.toml \
+  -p safeyolo-circuits -p safeyolo-guest-archive -p safeyolo-boot
+```
+
+These commands do not compile the proxy unit-test executable. Pure test files
+live in `proxy/component-tests`, outside the production definition hash paths.
+The files remain private modules selected by `cfg(test)` in their owning crate.
+
+The native configuration and composite boot consumers link the production
+library through ordinary integration targets:
+
+```sh
+scripts/cargo_with_space.sh test --locked --manifest-path proxy/Cargo.toml \
+  -p safeyolo-proxy --test native_configuration --test native_boot
+```
+
+OCI acquisition through the registry and installed CLI uses the existing
+Python fixture on Linux, with zstd and its existing namespace authorization
+(sudo by default). Build the matching CLI once, then run either case
+without compiling Rust again:
+
+```sh
+scripts/cargo_with_space.sh build --locked --manifest-path proxy/Cargo.toml --bin safeyolo
+SAFEYOLO_NATIVE_CLI="$PWD/proxy/target/debug/safeyolo" \
+  uv run --frozen pytest -q tests/test_guest_acquisition.py \
+  -k 'acquisition_installs_backend_inputs_and_reuses_selected_digests or partial_and_corrupt_pulls_do_not_publish_blobs_or_trees'
+```
+
+The ordinary Ubuntu workflow selects these component and integration targets
+and the registry fixture. Clippy and the distinct integration and standalone
+lanes retain their existing checks. The optional installed-share witness is
+prepared only for a consumer that requests that Rust witness explicitly.
 
 ### Cargo disk-space guard and target retirement
 

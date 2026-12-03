@@ -3,18 +3,14 @@
 //! The HTTP sensor-config serializer is a separate, fallible boundary. This
 //! local view neither serializes arbitrary values nor installs circuit defaults.
 
-use super::{Map, Policy, TemporalValue, TimestampPaths, Value};
+use super::Policy;
 
 /// Settings can contain arbitrary operator values. Do not add data-bearing
 /// Debug/Serialize implementations or copy this view into diagnostics.
 ///
 /// JSON-shaped values are meaningful only together with temporal provenance:
 /// a parsed date must not become an authored string or date-like object.
-pub(crate) struct CircuitSettings<'a> {
-    hash: String,
-    values: Option<&'a Map<String, Value>>,
-    timestamps: Option<&'a TimestampPaths>,
-}
+pub(crate) use safeyolo_circuits::CircuitSettings;
 
 impl Policy {
     /// Current policy identity includes the task; circuit settings come only
@@ -34,43 +30,11 @@ impl Policy {
     }
 }
 
-impl<'a> CircuitSettings<'a> {
-    pub(crate) fn hash(&self) -> &str {
-        &self.hash
-    }
-
-    /// None distinguishes an omitted addon from its explicitly configured
-    /// empty form, whose canonical fields include enabled=true and settings={}.
-    /// Consumers select direct fields; nested .settings is not flattened.
-    pub(crate) fn values(&self) -> Option<&'a Map<String, Value>> {
-        self.values
-    }
-
-    /// Paths are relative to addons.circuit_breaker; array indices use decimal
-    /// strings. Return the parser-owned value without converting its type.
-    pub(crate) fn temporal_value(&self, path: &[&str]) -> Option<&'a TemporalValue> {
-        self.timestamps?.value_at(&absolute_path(path))
-    }
-
-    /// A temporal mapping key has a distinct identity from a quoted lookalike.
-    /// Use the canonical map's key as the final relative path component.
-    pub(crate) fn temporal_key(&self, path: &[&str]) -> Option<&'a TemporalValue> {
-        self.timestamps?.key_at(&absolute_path(path))
-    }
-}
-
-fn absolute_path<'a>(path: &[&'a str]) -> Vec<&'a str> {
-    ["addons", "circuit_breaker"]
-        .into_iter()
-        .chain(path.iter().copied())
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::policy::{Format, NetworkRequest};
-    use serde_json::json;
+    use serde_json::{Value, json};
 
     fn source_rows() -> Vec<Value> {
         super::super::parse_json(

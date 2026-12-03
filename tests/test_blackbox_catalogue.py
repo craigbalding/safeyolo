@@ -37,6 +37,23 @@ mod fixture_tests {
         assert [node["node"] for node in nodes] == ["checks::" + module + "::" + function]
 
 
+def test_component_private_tests_resolve_from_the_declared_library_path(tmp_path):
+    crate = tmp_path / "proxy/src/audit"
+    crate.mkdir(parents=True)
+    (crate / "Cargo.toml").write_text('[package]\nname="safeyolo-audit-log"\n[lib]\npath="lib.rs"\n')
+    (crate / "lib.rs").write_text('mod nsm;\n')
+    (crate / "nsm.rs").write_text('#[cfg(test)]\n#[path="../../component-tests/audit/nsm.rs"]\nmod tests;\n')
+    tests = tmp_path / "proxy/component-tests/audit/nsm.rs"
+    tests.parent.mkdir(parents=True)
+    tests.write_text('#[test]\nfn strict_envelope() {}\n')
+    witness = {"kind": "cargo", "target": "lib", "module": "nsm::tests",
+               "manifest": "proxy/src/audit/Cargo.toml", "owner": "proxy/src/audit/nsm.rs",
+               "paths": ["proxy/component-tests/audit/nsm.rs"]}
+    catalogue.validate_cargo_source(witness, tmp_path)
+    assert [node["node"] for node in catalogue.resolve(witness, witness["paths"][0], tmp_path)] == [
+        "nsm::tests::strict_envelope"]
+
+
 @pytest.fixture
 def catalogue_root(tmp_path, monkeypatch):
     for path in ("tests/blackbox/host/identity", "docs", ".github/workflows"):
@@ -247,6 +264,7 @@ def test_cargo_library_root_uses_its_real_module(catalogue_root, module, filenam
     root = catalogue_root
     directory = root / "proxy/src"
     directory.mkdir(parents=True)
+    (directory.parent / "Cargo.toml").write_text('[package]\nname="fixture"\n')
     (directory / "lib.rs").write_text("#[cfg(test)]\nmod policy_adoption_tests;\n")
     (directory / filename).write_text("#[tokio::test]\nasync fn adopted_binding() {}\n")
     witness = {"paths": ["proxy/src/" + filename], "controls": ["BB-38"], "kind": "cargo",

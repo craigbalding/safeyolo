@@ -20,7 +20,7 @@ impl CircuitValue {
     /// limit. The check occurs on each integer token before object insertion,
     /// including a value later replaced by a duplicate key. Circuit persistence
     /// continues to use the unlimited parser above.
-    pub(crate) fn parse_api_json(source: &str) -> Result<Self> {
+    pub fn parse_api_json(source: &str) -> Result<Self> {
         parse(source, Some(4300))
     }
 
@@ -53,7 +53,7 @@ impl CircuitValue {
         }
     }
 
-    pub(super) fn from_json_value(source: &Value) -> Self {
+    pub fn from_json_value(source: &Value) -> Self {
         fn shallow(value: &Value) -> CircuitValue {
             match value {
                 Value::Bool(value) => CircuitValue::Bool(*value),
@@ -451,7 +451,7 @@ fn write(
                 })?,
             WritePart::Typed(CircuitValue::Integer(value), _) => write!(output, "{value}")?,
             WritePart::Typed(value, _) => {
-                crate::python_json::write(&value.json().map_err(|_| fmt::Error)?, output)?
+                crate::write(&value.json().map_err(|_| fmt::Error)?, output)?
             }
             WritePart::Plain(Value::Array(values), depth) => {
                 array_parts(
@@ -485,10 +485,8 @@ fn write(
                 // this floating-point conversion or lose their exact digits.
                 output.write_str("null")?
             }
-            WritePart::Plain(value, _) => crate::python_json::write(value, output)?,
-            WritePart::Key(value) => {
-                crate::python_json::write(&Value::String(value.into()), output)?
-            }
+            WritePart::Plain(value, _) => crate::write(value, output)?,
+            WritePart::Key(value) => crate::write(&Value::String(value.into()), output)?,
             WritePart::Text(value) => output.write_str(value)?,
             WritePart::Indent(depth) => {
                 output.write_char('\n')?;
@@ -567,7 +565,7 @@ fn validate_temporals(source: &CircuitValue) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn to_value(source: &CircuitValue) -> Result<Value> {
+pub fn to_value(source: &CircuitValue) -> Result<Value> {
     validate_temporals(source)?;
     // Reject unsupported scalars before allocating a possibly deep recursive
     // serde_json tree; typed callers do not cross this compatibility boundary.

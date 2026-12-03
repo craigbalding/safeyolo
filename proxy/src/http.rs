@@ -2244,7 +2244,7 @@ fn circuit_admission(
     };
     let host = &destination.policy_host;
     let result = runtime.circuits.request_current_with_audit(
-        policy,
+        policy.as_ref(),
         host,
         RequestGate {
             enabled: runtime.config.circuit_breaker_enabled,

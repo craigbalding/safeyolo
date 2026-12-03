@@ -114,7 +114,7 @@ fn response_operation(
         source_scope.and_then(|(identity, _)| identity.request_agent()),
     );
     let result = runtime.circuits.response_current_with_audit(
-        policy,
+        policy.as_ref(),
         host,
         circuits::ResponseInput {
             enabled: runtime.config.circuit_breaker_enabled,

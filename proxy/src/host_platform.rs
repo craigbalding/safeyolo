@@ -9,7 +9,12 @@ mod command_output;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) use command_output::wait_guest_command_output_bounded;
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(target_os = "linux")]
+pub(crate) use safeyolo_boot::is_runsc_boot;
+#[cfg(target_os = "macos")]
+use safeyolo_boot::vz_boot_inputs;
+
+#[cfg(all(test, target_os = "linux"))]
 use std::os::unix::fs::OpenOptionsExt;
 #[cfg(target_os = "linux")]
 use std::os::unix::process::CommandExt;
@@ -456,7 +461,7 @@ use tokio::process::{Child, ChildStdin, ChildStdout};
 
 use crate::tunnels::BoxStream;
 
-pub(crate) fn config_dir() -> PathBuf {
+pub fn config_dir() -> PathBuf {
     if let Ok(root) = INSTANCE_ROOT.try_with(Clone::clone) {
         return root;
     }
@@ -472,7 +477,7 @@ tokio::task_local! { static INSTANCE_CONFIG: PathBuf; }
 #[cfg(all(test, target_os = "macos"))]
 tokio::task_local! { static VZ_TEST_IDENTITY_FAULT: (i32, PathBuf); }
 
-pub(crate) fn config_path() -> PathBuf {
+pub fn config_path() -> PathBuf {
     if let Ok(path) = INSTANCE_CONFIG.try_with(Clone::clone) {
         return path;
     }
@@ -488,7 +493,7 @@ pub(crate) fn config_path() -> PathBuf {
         .unwrap_or_else(|| config_dir().join("config.toml"))
 }
 
-pub(crate) async fn in_config<T>(path: PathBuf, work: impl std::future::Future<Output = T>) -> T {
+pub async fn in_config<T>(path: PathBuf, work: impl std::future::Future<Output = T>) -> T {
     let root = path
         .parent()
         .unwrap_or(std::path::Path::new("."))
@@ -498,7 +503,7 @@ pub(crate) async fn in_config<T>(path: PathBuf, work: impl std::future::Future<O
         .await
 }
 
-pub(crate) async fn in_instance<T>(root: PathBuf, work: impl std::future::Future<Output = T>) -> T {
+pub async fn in_instance<T>(root: PathBuf, work: impl std::future::Future<Output = T>) -> T {
     INSTANCE_ROOT.scope(root, work).await
 }
 
@@ -515,7 +520,7 @@ pub(crate) fn agent_proxy_dir(name: &str) -> PathBuf {
     config_dir().join("agents").join(name).join("proxy")
 }
 
-pub(crate) fn agent_proxy_listener(name: &str, ip: &str) -> crate::AgentListener {
+pub fn agent_proxy_listener(name: &str, ip: &str) -> crate::AgentListener {
     crate::AgentListener {
         agent_id: name.into(),
         source_id: Some(ip.into()),
@@ -562,42 +567,7 @@ pub(crate) async fn lock_host_state_async(path: &std::path::Path) -> io::Result<
     }
 }
 
-fn host_state_lock(path: &std::path::Path, nonblocking: bool) -> io::Result<std::fs::File> {
-    use std::os::{
-        fd::AsRawFd,
-        unix::fs::{MetadataExt, PermissionsExt},
-    };
-
-    std::fs::create_dir_all(
-        path.parent()
-            .ok_or(io::Error::other("host lock has no parent"))?,
-    )?;
-    let file = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
-        .open(path)?;
-    let metadata = file.metadata()?;
-    if !metadata.is_file()
-        || metadata.nlink() != 1
-        || metadata.uid() != unsafe { libc::geteuid() }
-        || metadata.permissions().mode() & 0o022 != 0
-    {
-        return Err(io::Error::other("unsafe host state lock"));
-    }
-    if unsafe {
-        libc::flock(
-            file.as_raw_fd(),
-            libc::LOCK_EX | if nonblocking { libc::LOCK_NB } else { 0 },
-        )
-    } != 0
-    {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(file)
-}
+use safeyolo_audit_log::host_state_lock;
 
 pub(crate) fn valid_agent_name(name: &str) -> bool {
     let bytes = name.as_bytes();
@@ -829,26 +799,6 @@ pub(crate) fn backend_pid(name: &str) -> Option<u32> {
 }
 
 #[cfg(target_os = "linux")]
-pub(crate) fn is_runsc_boot(command: &[u8], id: &str, root: &std::path::Path) -> bool {
-    let fields = command.split(|b| *b == 0).collect::<Vec<_>>();
-    let root = root.as_os_str().as_bytes();
-    // gVisor serializes sentry argv as runsc-sandbox and --root=PATH.
-    // Keep the original runsc/--root PATH form and exact root/run checks.
-    fields.contains(&id.as_bytes())
-        && fields.contains(&b"boot".as_slice())
-        && (fields
-            .windows(2)
-            .any(|pair| pair[0] == b"--root" && pair[1] == root)
-            || fields
-                .iter()
-                .any(|field| field.strip_prefix(b"--root=") == Some(root)))
-        && fields.first().is_some_and(|arg| {
-            std::path::Path::new(std::ffi::OsStr::from_bytes(arg))
-                .file_name()
-                .is_some_and(|name| name == "runsc" || name == "runsc-sandbox")
-        })
-}
-
 #[cfg(target_os = "linux")]
 pub(crate) fn runsc_command(name: &str) -> io::Result<Command> {
     let mut command = userns_command(name, "runsc")?;
@@ -857,7 +807,7 @@ pub(crate) fn runsc_command(name: &str) -> io::Result<Command> {
 }
 
 #[cfg(target_os = "linux")]
-pub(crate) fn runsc_root() -> PathBuf {
+pub fn runsc_root() -> PathBuf {
     std::env::var_os("SAFEYOLO_RUNSC_ROOT")
         .map(PathBuf::from)
         .unwrap_or_else(|| config_dir().join("run"))
@@ -2201,31 +2151,6 @@ async fn cleanup_failed_vz_start(
     }
 }
 
-#[cfg(any(target_os = "macos", test))]
-fn vz_boot_inputs(
-    config: &std::path::Path,
-    directory: &std::path::Path,
-    launch_context: &serde_json::Value,
-) -> (PathBuf, PathBuf, PathBuf) {
-    // stage() captured one complete selection for this incarnation. Reading
-    // the moving default here could combine another guest's kernel and rootfs.
-    let guest_inputs = launch_context
-        .get("guest_inputs")
-        .and_then(serde_json::Value::as_str)
-        .map(PathBuf::from)
-        .unwrap_or_else(|| config.join("share"));
-    let rootfs = if directory.join("rootfs.ext4").is_file() {
-        directory.join("rootfs.ext4")
-    } else {
-        guest_inputs.join("rootfs-base.ext4")
-    };
-    (
-        rootfs,
-        guest_inputs.join("Image"),
-        guest_inputs.join("initramfs.cpio.gz"),
-    )
-}
-
 #[cfg(target_os = "macos")]
 pub(crate) fn spawn_vz_helper(
     name: &str,
@@ -3118,41 +3043,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn vz_boot_uses_one_staged_selection_and_preserves_explicit_rootfs() {
-        let temp = tempfile::tempdir().unwrap();
-        let config = temp.path();
-        let directory = config.join("agents/alice");
-        std::fs::create_dir_all(&directory).unwrap();
-        let selected = config.join("share/guest-versions/sha256/selected");
-        let context = serde_json::json!({"guest_inputs":selected});
-        // Other boot inputs exist, but must not be mixed into this incarnation.
-        std::fs::create_dir_all(config.join("share")).unwrap();
-        std::fs::write(config.join("share/Image"), "different kernel").unwrap();
-        assert_eq!(
-            vz_boot_inputs(config, &directory, &context),
-            (
-                selected.join("rootfs-base.ext4"),
-                selected.join("Image"),
-                selected.join("initramfs.cpio.gz"),
-            )
-        );
-        std::fs::write(directory.join("rootfs.ext4"), "custom profile").unwrap();
-        assert_eq!(
-            vz_boot_inputs(config, &directory, &context),
-            (
-                directory.join("rootfs.ext4"),
-                selected.join("Image"),
-                selected.join("initramfs.cpio.gz"),
-            )
-        );
-        std::fs::remove_file(directory.join("rootfs.ext4")).unwrap();
-        assert_eq!(
-            vz_boot_inputs(config, &directory, &serde_json::json!({})).0,
-            config.join("share/rootfs-base.ext4")
-        );
-    }
-
     #[cfg(target_os = "linux")]
     #[tokio::test]
     async fn failed_linux_start_reports_workload_cleanup() {
@@ -3919,73 +3809,6 @@ esac
                 "{mode}: {}",
                 String::from_utf8_lossy(&result.stderr)
             );
-        }
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn runsc_boot_accepts_sentry_serialization_and_exact_split_arguments() {
-        let id = "safeyolo-f9c7cbfd6d8744b6bd6cbde0d10101f7";
-        let root = std::path::Path::new("/home/agent/f817n/a/run");
-        for program in ["runsc", "/usr/local/bin/runsc", "runsc-sandbox"] {
-            for root_arguments in [
-                "--root\0/home/agent/f817n/a/run",
-                "--root=/home/agent/f817n/a/run",
-            ] {
-                let command =
-                    format!("{program}\0{root_arguments}\0--platform=systrap\0boot\0{id}\0");
-                assert!(is_runsc_boot(command.as_bytes(), id, root), "{command:?}");
-            }
-        }
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn runsc_boot_rejects_a_foreign_root_run_or_command() {
-        let id = "safeyolo-f9c7cbfd6d8744b6bd6cbde0d10101f7";
-        let root = std::path::Path::new("/home/agent/f817n/a/run");
-        for (program, root_arguments, operation, run) in [
-            (
-                "runsc-sandbox",
-                "--root=/home/agent/f817n/b/run",
-                "boot",
-                id,
-            ),
-            ("runsc", "--root\0/home/agent/f817n/b/run", "boot", id),
-            (
-                "runsc-sandbox",
-                "--root=/home/agent/f817n/a/run-other",
-                "boot",
-                id,
-            ),
-            (
-                "runsc-sandbox",
-                "--root=/home/agent/f817n/a/run",
-                "boot",
-                "safeyolo-0123456789abcdef0123456789abcdef",
-            ),
-            (
-                "runsc-sandbox",
-                "--root=/home/agent/f817n/a/run",
-                "boot",
-                "prefix-safeyolo-f9c7cbfd6d8744b6bd6cbde0d10101f7",
-            ),
-            (
-                "runsc-sandbox",
-                "--root=/home/agent/f817n/a/run",
-                "state",
-                id,
-            ),
-            (
-                "not-runsc-sandbox",
-                "--root=/home/agent/f817n/a/run",
-                "boot",
-                id,
-            ),
-            ("sleep", "--root=/home/agent/f817n/a/run", "boot", id),
-        ] {
-            let command = format!("{program}\0{root_arguments}\0{operation}\0{run}\0");
-            assert!(!is_runsc_boot(command.as_bytes(), id, root), "{command:?}");
         }
     }
 

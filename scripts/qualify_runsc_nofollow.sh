@@ -44,7 +44,7 @@ container=
 mkdir -p "$work/bundle/rootfs/home/agent"
 cp "$script_dir/probe_runsc_nofollow.py" "$work/bundle/rootfs/probe.py"
 cp "$script_dir/probe_runsc_nofollow.py" "$work/reports/"
-python3 - "$work" <<'PY'
+python3 - "$work" "$script_dir/check_runsc_sentry.py" "$(file_sha256 "$runtime/gvisor-bin/gvisor_sentry")" <<'PY'
 import json
 import sys
 from pathlib import Path
@@ -60,6 +60,12 @@ config = {
         "cwd": "/",
     },
     "root": {"path": "rootfs", "readonly": True},
+    "hooks": {"createRuntime": [{
+        "path": sys.executable,
+        "args": [sys.executable, sys.argv[2], sys.argv[3],
+                 str(work / "reports/state.json"), str(work / "reports/sentry-sha256.txt")],
+        "timeout": 10,
+    }]},
     "hostname": "nofollow-1352",
     "mounts": [
         {"destination": "/proc", "type": "proc", "source": "proc"},
@@ -74,19 +80,15 @@ config = {
 (work / "bundle/config.json").write_text(json.dumps(config, indent=2) + "\n")
 (work / "reports/config.json").write_text(json.dumps(config, indent=2) + "\n")
 PY
-printf '%q ' "${runsc[@]}" create --bundle "$work/bundle" "$id" > "$work/reports/invocation.txt"
+printf '%q ' "${runsc[@]}" run --bundle "$work/bundle" "$id" > "$work/reports/invocation.txt"
 printf '\n' >> "$work/reports/invocation.txt"
 created=true
-"${runsc[@]}" create --bundle "$work/bundle" "$id" > "$work/reports/probe.json"
-"${runsc[@]}" state "$id" > "$work/reports/state.json"
-pid=$(python3 -c 'import json,sys; print(int(json.load(open(sys.argv[1]))["pid"]))' "$work/reports/state.json")
-sudo -n readlink "/proc/$pid/exe" > "$work/reports/sentry-executable.txt"
-sudo -n sha256sum "/proc/$pid/exe" > "$work/reports/sentry-sha256.txt"
-expected=$(file_sha256 "$runtime/gvisor-bin/gvisor_sentry")
-read -r actual _ < "$work/reports/sentry-sha256.txt"
-[[ $actual == "$expected" ]] || { package_error 'running sentry differs from the selected bundle'; exit 1; }
-"${runsc[@]}" start "$id"
-"${runsc[@]}" wait "$id" | tee "$work/reports/wait.json"
+# Attached run retains the real exit status when this short probe exits before
+# a separate wait command could connect. Identity is checked before execution.
+status=0
+"${runsc[@]}" run --bundle "$work/bundle" "$id" > "$work/reports/probe.json" || status=$?
+printf '{"exitStatus":%d}\n' "$status" | tee "$work/reports/wait.json"
+(( status == 0 )) || exit "$status"
 cat "$work/reports/probe.json"
 python3 - "$work/reports" <<'PY'
 import json

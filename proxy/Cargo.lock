@@ -2614,6 +2614,49 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
 
 [[package]]
+name = "safeyolo-audit-log"
+version = "0.1.0"
+dependencies = [
+ "indexmap",
+ "libc",
+ "num-bigint 0.4.8",
+ "regex",
+ "safeyolo-host-executor",
+ "safeyolo-python-json",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "time",
+ "tokio",
+ "uuid",
+ "zeroize",
+]
+
+[[package]]
+name = "safeyolo-boot"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
+name = "safeyolo-circuits"
+version = "0.1.0"
+dependencies = [
+ "indexmap",
+ "libc",
+ "num-bigint 0.4.8",
+ "safeyolo-audit-log",
+ "safeyolo-python-json",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "uuid",
+]
+
+[[package]]
 name = "safeyolo-coord-timeline"
 version = "0.1.0"
 dependencies = [
@@ -2621,6 +2664,23 @@ dependencies = [
  "rusqlite",
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "safeyolo-guest-archive"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "libc",
+ "regex",
+ "ring",
+ "safeyolo-audit-log",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "time",
+ "tokio",
+ "zstd",
 ]
 
 [[package]]
@@ -2689,7 +2749,11 @@ dependencies = [
  "rustls",
  "rustls-native-certs",
  "rustyline",
+ "safeyolo-audit-log",
+ "safeyolo-boot",
+ "safeyolo-circuits",
  "safeyolo-coord-timeline",
+ "safeyolo-guest-archive",
  "safeyolo-host-executor",
  "safeyolo-project",
  "safeyolo-python-json",
@@ -2721,7 +2785,12 @@ dependencies = [
 name = "safeyolo-python-json"
 version = "0.1.0"
 dependencies = [
+ "indexmap",
+ "num-bigint 0.4.8",
+ "serde",
  "serde_json",
+ "time",
+ "toml_edit",
  "zeroize",
 ]
 
