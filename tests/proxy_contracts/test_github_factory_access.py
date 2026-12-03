@@ -97,6 +97,35 @@ def _token(proxy, agent, service, capability):
     return view["authorized"][service]["token"]
 
 
+def test_github_binding_denies_unselected_operations(proxy_backend, tmp_path):
+    _prepare(tmp_path, yaml.safe_load(GITHUB.read_text()))
+    with _origin("127.0.0.1") as origin:
+        port = origin.server_address[1]
+        policy = tomlkit.parse(_policy(port, port))
+        policy["agents"]["ci-analyst"]["contract_bindings"][0]["grantable_operations"] = ["read_run"]
+        with launch_proxy(
+            proxy_backend, tmp_path, tomlkit.dumps(policy), native_policy=True, agent_api=True,
+            gateway_services_dir=tmp_path / "services",
+            gateway_builtin_services_dir=tmp_path / "builtin",
+            network_guard_enabled=True, network_guard_block=True,
+            agents=("ci-analyst",),
+        ) as proxy:
+            token = _token(proxy, "ci-analyst", "github", "read_actions")
+            headers = {"Authorization": f"Bearer {token}"}
+            url = f"http://127.0.0.1:{port}"
+            for run_id in ("1", "29"):
+                path = PREFIX + f"/actions/runs/{run_id}"
+                status, _, body = request(proxy.paths["ci-analyst"], url + path, headers=headers)
+                assert status == 200, body
+                assert _authorization(_wire(origin.requests[-1])) == [f"Bearer {VAULT_CREDENTIAL}".encode()]
+            before = len(origin.requests)
+            for suffix in ("/attempts/1", "/attempts/1/jobs", "/attempts/1/logs", "/artifacts"):
+                path = PREFIX + "/actions/runs/1" + suffix
+                status, _, body = request(proxy.paths["ci-analyst"], url + path, headers=headers)
+                assert status == 403, (path, status, body)
+                assert len(origin.requests) == before
+
+
 def test_github_repository_read_write_and_redirect_scope(proxy_backend, tmp_path):
     definition = yaml.safe_load(GITHUB.read_text())
     _prepare(tmp_path, definition)
