@@ -561,7 +561,7 @@ pub(crate) async fn run(root: &Path, args: &[String]) -> Result<(), Error> {
                                 } else {
                                     *old = item.clone();
                                 }
-                            } else if slots.len() < 200 {
+                            } else {
                                 slots.push(item.clone());
                             }
                         }

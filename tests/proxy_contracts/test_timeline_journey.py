@@ -78,7 +78,7 @@ def frozen(tmp_path):
     approved = selected.cli('factory', 'approve', str(REPO / 'docs/factories/backlog-native/backlog.toml'), '--yes')
     assert approved.returncode == 0, approved.stderr
     snapshot = json.loads(approved.stdout)['snapshot_id']
-    state = {'arrivals': False, 'status': 200, 'requests': [], 'empty': False, 'many': False, 'labels': True, 'broken_work': None, 'access_delay': None, 'new_attempt': False}
+    state = {'arrivals': False, 'status': 200, 'requests': [], 'empty': False, 'extra_rows': 0, 'labels': True, 'broken_work': None, 'access_delay': None, 'new_attempt': False}
 
     class Reply(BaseHTTPRequestHandler):
         def log_message(self, *_):
@@ -120,9 +120,9 @@ def frozen(tmp_path):
                          'output': {'summary': PRIVATE}},
                         {'work_id': BLOCKER, 'title': 'Optional share diagnostic', 'state': 'done',
                          'factory': {'reference': {'name': 'other', 'snapshot_id': snapshot}}}]
-                if state['many']:
-                    rows.extend(dict(rows[0], work_id=f'work-{129 + i:032x}',
-                                     title=f'Installed policy fixture {i}') for i in range(18))
+                if state['extra_rows']:
+                    rows.extend(dict(rows[0], work_id=f'work-{0x129 + i:032x}',
+                                     title=f'Installed policy fixture {i}') for i in range(state['extra_rows']))
                 if state['arrivals']:
                     rows.insert(0, dict(rows[0], work_id=NEW, title='New arrival'))
                 after = query.get('after', [''])[0]
@@ -138,7 +138,7 @@ def frozen(tmp_path):
             self.end_headers()
             self.wfile.write(data)
 
-    server = ThreadingHTTPServer(('127.0.0.1', 0), Reply)
+    server = ThreadingHTTPServer(('127.0.0.1', int(os.environ.get('SAFEYOLO_TEST_ADMIN_PORT', '0'))), Reply)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     document = tomlkit.parse((root / 'config.toml').read_text())
@@ -296,7 +296,7 @@ def test_fixed_clock_transcript_comes_from_spec(frozen):
 
 def test_terminal_returns_to_filtered_source_page_and_position(frozen):
     selected, state, _ = frozen
-    state['many'] = True
+    state['extra_rows'] = 18
     with terminal(selected, arguments=['coord', 'work', 'timeline', 'backlog']) as (process, master, until):
         until(b'Select a row,')
         os.write(master, b'/policy\n')
@@ -306,7 +306,7 @@ def test_terminal_returns_to_filtered_source_page_and_position(frozen):
         assert b'position 11' in page
         os.write(master, b'11\n')
         selected_work = until(b'a GENERATION attempt')
-        assert f'work-{137:032x}'.encode() in selected_work
+        assert f'work-{0x131:032x}'.encode() in selected_work
         os.write(master, b'back\n')
         back = until(b'Select a row,')
         assert b'Filter: policy' in back and b'position 11' in back
@@ -314,6 +314,47 @@ def test_terminal_returns_to_filtered_source_page_and_position(frozen):
         assert b'position 11' in until(b'Select a row,')
         os.write(master, b'q\n')
         assert process.wait(timeout=5) == 0
+
+
+def test_terminal_keeps_rows_after_200_selectable_and_stable(frozen):
+    selected, state, _ = frozen
+    state['extra_rows'] = 200
+    with terminal(selected, arguments=['coord', 'work', 'timeline', 'backlog', '--limit', '50']) as (process, master, until):
+        until(b'Select a row,')
+        os.write(master, b'/policy\n')
+        until(b'Select a row,')
+        for _ in range(19):
+            os.write(master, b'n\n')
+            page = until(b'Select a row,')
+        assert b'position 191' in page
+        assert b'200  Installed policy fixture 197' in page
+        os.write(master, b'200\n')
+        assert f'work-{0x127 + 199:032x}'.encode() in until(b'a GENERATION attempt')
+        os.write(master, b'back\n')
+        assert b'position 191' in until(b'Select a row,')
+        os.write(master, b'n\n')
+        later = until(b'Select a row,')
+        assert b'position 201' in later and b'201  Installed policy fixture 198' in later
+        os.write(master, b'201\n')
+        identifier = f'work-{0x127 + 200:032x}'.encode()
+        assert identifier in until(b'a GENERATION attempt')
+        os.write(master, b'back\n')
+        back = until(b'Select a row,')
+        assert b'Filter: policy' in back and b'position 201' in back
+        os.write(master, b'r\n')
+        assert b'position 201' in until(b'Select a row,')
+        os.write(master, b'p\n')
+        assert b'position 191' in until(b'Select a row,')
+        os.write(master, b'201\n')
+        assert identifier in until(b'a GENERATION attempt')
+        os.write(master, b'back\n')
+        assert b'position 191' in until(b'Select a row,')
+        os.write(master, b'q\n')
+        assert process.wait(timeout=5) == 0
+    source_reads = [parse_qs(urlsplit(path).query) for path in state['requests']
+                    if parse_qs(urlsplit(path).query).get('timeline') != ['true']]
+    assert len(source_reads) == 6
+    assert all(query['limit'] == ['50'] for query in source_reads)
 
 
 def test_missing_operator_labels_preserves_timeline_evidence(frozen):
