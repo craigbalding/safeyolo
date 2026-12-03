@@ -1,0 +1,15 @@
+-- Optional first participant access, separate from Work and delivery attention.
+CREATE TABLE IF NOT EXISTS coord_work_access (
+    action_key TEXT PRIMARY KEY,
+    room_id TEXT NOT NULL REFERENCES rooms(room_id),
+    work_id TEXT NOT NULL REFERENCES coord_work(work_id),
+    participant_json TEXT NOT NULL,
+    action_json TEXT NOT NULL,
+    work_version INTEGER NOT NULL,
+    observed_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS coord_work_access_work ON coord_work_access(room_id, work_id);
+CREATE TRIGGER IF NOT EXISTS coord_work_access_immutable_update
+BEFORE UPDATE ON coord_work_access BEGIN SELECT RAISE(ABORT, 'work access is immutable'); END;
+CREATE TRIGGER IF NOT EXISTS coord_work_access_immutable_delete
+BEFORE DELETE ON coord_work_access BEGIN SELECT RAISE(ABORT, 'work access is immutable'); END;

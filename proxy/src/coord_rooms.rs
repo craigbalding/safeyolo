@@ -143,6 +143,7 @@ pub fn bootstrap(root: &Path) -> Result<(), Error> {
         .into());
     }
     transaction.execute_batch(include_str!("coord_work_schema.sql"))?;
+    transaction.execute_batch(safeyolo_coord_timeline::SCHEMA)?;
     if version == 5 {
         transaction.execute_batch(include_str!("coord_work_upgrade_6.sql"))?;
     }

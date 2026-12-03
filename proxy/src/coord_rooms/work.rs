@@ -16,6 +16,7 @@ pub(crate) mod github;
 pub(crate) mod outputs;
 pub(crate) mod reviews;
 pub(crate) mod subjects;
+pub(crate) mod timeline;
 
 // Reuse the Coord message content bound for a complete work mutation.
 pub(crate) const MAX_REQUEST_BYTES: usize = 256 * 1024;
@@ -1317,6 +1318,26 @@ fn stage_attention(
         conn.execute("INSERT INTO coord_outbox(event_id,destination,event_type,payload_json,created_at) VALUES(?1,'attention-nats','coord.attention_hint',?2,?3)",params![format!("evt-{suffix}"),json!({"attention_id":attention,"recipient_agent_id":agent,"feed_sequence":sequence}).to_string(),changed_at])?;
     }
     Ok(())
+}
+
+pub(crate) fn offline(mut value: Value) -> Value {
+    if let Some(items) = value.get_mut("items").and_then(Value::as_array_mut) {
+        for item in items {
+            *item = offline(std::mem::take(item));
+        }
+    } else if value["factory"].is_object()
+        || value["automatic"].as_array().is_some_and(|a| {
+            a.iter()
+                .any(|r| r["binding"]["boundary"] == "verify_output")
+        })
+    {
+        value["acceptance_status"]["recorded_state"] = value["acceptance_status"]["state"].clone();
+        value["acceptance_status"]["state"] = json!("pending");
+        value["acceptance_status"]["reason"] = json!(
+            "current automatic authority has not been read; inspect with coord work show while the proxy is running"
+        );
+    }
+    value
 }
 
 #[cfg(test)]

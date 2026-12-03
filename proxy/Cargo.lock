@@ -2657,6 +2657,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "safeyolo-coord-timeline"
+version = "0.1.0"
+dependencies = [
+ "ring",
+ "rusqlite",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "safeyolo-guest-archive"
 version = "0.1.0"
 dependencies = [
@@ -2742,6 +2752,7 @@ dependencies = [
  "safeyolo-audit-log",
  "safeyolo-boot",
  "safeyolo-circuits",
+ "safeyolo-coord-timeline",
  "safeyolo-guest-archive",
  "safeyolo-host-executor",
  "safeyolo-project",

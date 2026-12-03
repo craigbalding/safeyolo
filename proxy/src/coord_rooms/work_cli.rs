@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 pub(super) const HELP: &str = concat!(
     "safeyolo coord work prerequisite ROOM INVOCATION_ID\nsafeyolo coord work resolve-prerequisite ROOM INVOCATION_ID --expected-version N --outcome completed|failed|uncertain --summary TEXT --evidence-refs JSON_ARRAY --operation-id ID\nsafeyolo coord work retry-prerequisite ROOM INVOCATION_ID --expected-version N --summary TEXT --evidence-refs JSON_ARRAY --operation-id ID\n",
-    "safeyolo [--instance-dir PATH] coord work create ROOM TITLE [--external-ref REF] [--assignee JSON] [--factory JSON] [--operation-id ID]\nsafeyolo [--instance-dir PATH] coord work import-github ROOM URL [--operation-id ID]\nsafeyolo [--instance-dir PATH] coord work list ROOM [--state open|claimed|done|cancelled] [--after WORK_ID] [--limit N]\nsafeyolo [--instance-dir PATH] coord work show ROOM WORK_ID\nsafeyolo [--instance-dir PATH] coord work release ROOM WORK_ID --expected-version N --expected-generation N [--operation-id ID]\nsafeyolo [--instance-dir PATH] coord work complete ROOM WORK_ID --expected-version N --expected-generation N [--short-result TEXT] [--operation-id ID]\nsafeyolo [--instance-dir PATH] coord work reassign ROOM WORK_ID --agent-id AGENT_ID --expected-version N --expected-generation N [--operation-id ID]\nsafeyolo [--instance-dir PATH] coord work cancel ROOM WORK_ID --expected-version N --expected-generation N --reason TEXT [--operation-id ID]\nsafeyolo [--instance-dir PATH] coord work attest ROOM WORK_ID --target-generation N --kind KIND --verdict approve|reject|abstain --summary TEXT [--evidence-refs JSON_ARRAY] [--operation-id ID]\nsafeyolo [--instance-dir PATH] coord work attestations ROOM WORK_ID [--after ATTESTATION_ID] [--limit N]\nsafeyolo [--instance-dir PATH] coord work outputs ROOM WORK_ID [--after-version N] [--limit N]\n\nUse the owning host account. Agents claim through claim_work using their authenticated durable ID. Reassign can claim open work, replace a holder or reopen done/cancelled work; release explicitly removes a claim. Time and process liveness never transfer ownership. Each claim or reassignment increments claim_generation. All changes increment version. Repeat an operation ID with its original inputs to recover an ambiguous result; changed input conflicts. Current room authority is checked on every agent read or mutation, including retries. Work changes notify current receive-authorized agents. The agent actor receives its own edge only when a current native action requires it. Attention resolves the original immutable work version. Canonical work input is bounded to 262144 UTF-8 bytes. Lists return up to 200 items ordered by work_id; next_after is a continuation value, not a snapshot across pages. external_ref and target_ref remain opaque to local work operations. Without an applicable automatic requirement, import-github validates a GitHub issue or pull request HTTPS URL and seeds local work without network access. Agents can use read_github_work for separate, read-only external metadata through their own GitHub service grant. GitHub state never changes local claims, completion or targets. target_ref is never fetched. Optional --factory is {name:NAME,snapshot_id:HASH}, encoded as JSON. It requires the currently approved native work policy and a selected creator or operator. Role identities and requirements are retained in Work. Each publication atomically creates the configured exact-output checks; its receipt includes factory.current_checks. Replays return the same IDs. Later approval does not alter existing policy. Selected authorities or the operator can explicitly amend requirements; ownership alone cannot. The next publication reapplies the retained templates, preserving additional selected checks and challenges. New work has no candidate (target_generation=0). The holder uses publish_work_output to atomically select a retained immutable target_ref and attributed execution outcome. Publication requires expected version, claim generation and target generation. It advances target_generation and leaves work completion separate. A retained holder may correct done work; another producer needs operator reassignment. Earlier outputs and attestations remain readable. Integrations use the actual producer's authenticated transport; neither an arbitrary producer field nor host publication on behalf of a holder is supported. Cancellation clears ownership and advances the claim generation without reporting successful completion. Outputs lists return original publications ordered by work_version, at most 200 items and 65536 item JSON bytes, with next_after_version. Target generation is separate from claim generation. Attest uses the current target generation, without an expected work version, and derives its author from identity. It does not complete work or decide a vote. Attestation kind is nonempty and at most 128 UTF-8 bytes; summary is nonempty and at most 1024; at most 16 evidence refs of 1024 bytes each; the complete serialized record is at most 32768 bytes. target_ref is nonempty and at most 1024 UTF-8 bytes. Evidence refs are untrusted external content. Attestation lists contain at most 200 items and 65536 item JSON bytes, ordered by attestation_id with next_after; pages do not share a snapshot. --evidence-refs accepts a JSON array of strings.",
+    "safeyolo [--instance-dir PATH] coord work create ROOM TITLE [--external-ref REF] [--assignee JSON] [--factory JSON] [--operation-id ID]\nsafeyolo [--instance-dir PATH] coord work import-github ROOM URL [--operation-id ID]\nsafeyolo [--instance-dir PATH] coord work list ROOM [--state open|claimed|done|cancelled] [--after WORK_ID] [--limit N]\nsafeyolo [--instance-dir PATH] coord work show ROOM WORK_ID\nsafeyolo [--instance-dir PATH] coord work timeline ROOM WORK_ID [--after CURSOR] [--limit N]\nsafeyolo [--instance-dir PATH] coord work release ROOM WORK_ID --expected-version N --expected-generation N [--operation-id ID]\nsafeyolo [--instance-dir PATH] coord work complete ROOM WORK_ID --expected-version N --expected-generation N [--short-result TEXT] [--operation-id ID]\nsafeyolo [--instance-dir PATH] coord work reassign ROOM WORK_ID --agent-id AGENT_ID --expected-version N --expected-generation N [--operation-id ID]\nsafeyolo [--instance-dir PATH] coord work cancel ROOM WORK_ID --expected-version N --expected-generation N --reason TEXT [--operation-id ID]\nsafeyolo [--instance-dir PATH] coord work attest ROOM WORK_ID --target-generation N --kind KIND --verdict approve|reject|abstain --summary TEXT [--evidence-refs JSON_ARRAY] [--operation-id ID]\nsafeyolo [--instance-dir PATH] coord work attestations ROOM WORK_ID [--after ATTESTATION_ID] [--limit N]\nsafeyolo [--instance-dir PATH] coord work outputs ROOM WORK_ID [--after-version N] [--limit N]\n\nUse the owning host account. Agents claim through claim_work using their authenticated durable ID. Reassign can claim open work, replace a holder or reopen done/cancelled work; release explicitly removes a claim. Time and process liveness never transfer ownership. Each claim or reassignment increments claim_generation. All changes increment version. Repeat an operation ID with its original inputs to recover an ambiguous result; changed input conflicts. Current room authority is checked on every agent read or mutation, including retries. Work changes notify current receive-authorized agents. The agent actor receives its own edge only when a current native action requires it. Attention resolves the original immutable work version. Canonical work input is bounded to 262144 UTF-8 bytes. Lists return up to 200 items ordered by work_id; next_after is a continuation value, not a snapshot across pages. external_ref and target_ref remain opaque to local work operations. Without an applicable automatic requirement, import-github validates a GitHub issue or pull request HTTPS URL and seeds local work without network access. Agents can use read_github_work for separate, read-only external metadata through their own GitHub service grant. GitHub state never changes local claims, completion or targets. target_ref is never fetched. Optional --factory is {name:NAME,snapshot_id:HASH}, encoded as JSON. It requires the currently approved native work policy and a selected creator or operator. Role identities and requirements are retained in Work. Each publication atomically creates the configured exact-output checks; its receipt includes factory.current_checks. Replays return the same IDs. Later approval does not alter existing policy. Selected authorities or the operator can explicitly amend requirements; ownership alone cannot. The next publication reapplies the retained templates, preserving additional selected checks and challenges. New work has no candidate (target_generation=0). The holder uses publish_work_output to atomically select a retained immutable target_ref and attributed execution outcome. Publication requires expected version, claim generation and target generation. It advances target_generation and leaves work completion separate. A retained holder may correct done work; another producer needs operator reassignment. Earlier outputs and attestations remain readable. Integrations use the actual producer's authenticated transport; neither an arbitrary producer field nor host publication on behalf of a holder is supported. Cancellation clears ownership and advances the claim generation without reporting successful completion. Outputs lists return original publications ordered by work_version, at most 200 items and 65536 item JSON bytes, with next_after_version. Target generation is separate from claim generation. Attest uses the current target generation, without an expected work version, and derives its author from identity. It does not complete work or decide a vote. Attestation kind is nonempty and at most 128 UTF-8 bytes; summary is nonempty and at most 1024; at most 16 evidence refs of 1024 bytes each; the complete serialized record is at most 32768 bytes. target_ref is nonempty and at most 1024 UTF-8 bytes. Evidence refs are untrusted external content. Attestation lists contain at most 200 items and 65536 item JSON bytes, ordered by attestation_id with next_after; pages do not share a snapshot. --evidence-refs accepts a JSON array of strings.",
     "\n\nAutomatic requirements:\nApplicable work_bindings invoke adopted jobs through the running proxy. Issue admission includes omitted factory selectors and import/delegation paths. A producer can retain a small artifact_base64 with a matching sha256 target_ref for exact-output verification. This does not replace participant reviews. A follow-up action is retained with completion; uncertainty grants no automatic retry. Use show to inspect current automatic records and authority.\n",
     "Current factory show reads active authority through the running proxy even before the first automatic record. For factory Work or retained verification requirements, list and offline show retain local data, report acceptance as pending with recorded_state, and identify unread automatic authority. Use show with the proxy running for current applicability. show --version returns the historical revision.\n",
     "safeyolo [--instance-dir PATH] coord work resolve-action ROOM WORK_ID --expected-version N --expected-generation N --obligation-id ID --outcome completed|failed|uncertain --summary TEXT --evidence-refs JSON_ARRAY --operation-id ID\n",
@@ -39,7 +39,7 @@ pub(super) async fn run(root: &Path, arguments: &[String]) -> Result<Value, Erro
                 "import-github" => &["--operation-id"],
                 "list" => &["--state", "--after", "--limit"],
                 "show" => &["--version"],
-                "reviews" => &["--after", "--limit"],
+                "reviews" | "timeline" => &["--after", "--limit"],
                 "request-check" => &[
                     "--subject",
                     "--criterion",
@@ -260,7 +260,7 @@ pub(super) async fn run(root: &Path, arguments: &[String]) -> Result<Value, Erro
             )
             .await?)
         }
-        ("list", []) => Ok(offline(work::list(
+        ("list", []) => Ok(work::offline(work::list(
             &mut conn,
             room,
             Actor::Operator,
@@ -298,13 +298,51 @@ pub(super) async fn run(root: &Path, arguments: &[String]) -> Result<Value, Erro
                     .await
                     {
                         Ok(current) => Ok(current),
-                        Err(_) => Ok(offline(value)),
+                        Err(_) => Ok(work::offline(value)),
                     }
                 } else {
                     Ok(value)
                 }
             }
         },
+        ("timeline", [id]) => {
+            let after = options.get("after").and_then(Value::as_str).unwrap_or("");
+            let limit = options
+                .get("limit")
+                .map_or(Some(50), Value::as_u64)
+                .ok_or("limit must be positive")? as usize;
+            let path = format!(
+                "/admin/coord/rooms/{}/work?work_id={}&timeline=true&after={}&limit={limit}",
+                crate::coord_tools::segment(room),
+                crate::coord_tools::segment(id),
+                crate::coord_tools::segment(after)
+            );
+            let mut value = match crate::native_client::admin(
+                &root.join("config.toml"),
+                &path,
+                hyper::Method::GET,
+                Value::Null,
+                std::time::Duration::from_secs(5),
+            )
+            .await
+            {
+                Ok(value) => value,
+                Err(_) => work::timeline::read(
+                    &mut conn,
+                    room,
+                    Actor::Operator,
+                    id,
+                    safeyolo_coord_timeline::PageOptions {
+                        after,
+                        limit,
+                        stale: true,
+                    },
+                    None,
+                )?,
+            };
+            value["instance_dir"] = json!(root);
+            Ok(value)
+        }
         ("reviews", [id]) => Ok(work::reviews::list(
             &mut conn,
             room,
@@ -485,24 +523,4 @@ async fn mutate(
         std::time::Duration::from_secs(60),
     )
     .await
-}
-
-fn offline(mut value: Value) -> Value {
-    if let Some(items) = value.get_mut("items").and_then(Value::as_array_mut) {
-        for item in items {
-            *item = offline(std::mem::take(item));
-        }
-    } else if value["factory"].is_object()
-        || value["automatic"].as_array().is_some_and(|a| {
-            a.iter()
-                .any(|r| r["binding"]["boundary"] == "verify_output")
-        })
-    {
-        value["acceptance_status"]["recorded_state"] = value["acceptance_status"]["state"].clone();
-        value["acceptance_status"]["state"] = json!("pending");
-        value["acceptance_status"]["reason"] = json!(
-            "current automatic authority has not been read; inspect with coord work show while the proxy is running"
-        );
-    }
-    value
 }

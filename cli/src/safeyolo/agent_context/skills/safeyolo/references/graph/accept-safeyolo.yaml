@@ -278,9 +278,9 @@ nodes:
         - path: tests/blackbox/host/job_network.py
           sha256: 67ba2b103bcbe53884d0744f60ebb5aa077134d7f1a7f27f862da88c28ef4927
         - path: proxy/Cargo.toml
-          sha256: 456da39950b09b475487b58b62205f5c14ad12158a932dc9a531cf9db2f709ad
+          sha256: 74251c16e021575a74190c7ebc592d3f0e39afa23df7f98e25eca9ec6197d961
         - path: proxy/Cargo.lock
-          sha256: 3d8064410e4c59825d8b24e2a1f87553e0b86f67dd3415751f5b918b454e3f0f
+          sha256: 180057b9df9b963b6d01fbdd4e19a03333fa0391f48550268e308550a41c99fb
         - path: proxy/src/lib.rs
           sha256: ed25d5eb6884f45844f59e9a24d397f3357e50e22eca32b49d7bba90769fcff0
         - path: proxy/src/bin/safeyolo.rs
@@ -387,9 +387,9 @@ nodes:
         - path: tests/blackbox/host/job_network.py
           sha256: 67ba2b103bcbe53884d0744f60ebb5aa077134d7f1a7f27f862da88c28ef4927
         - path: proxy/Cargo.toml
-          sha256: 456da39950b09b475487b58b62205f5c14ad12158a932dc9a531cf9db2f709ad
+          sha256: 74251c16e021575a74190c7ebc592d3f0e39afa23df7f98e25eca9ec6197d961
         - path: proxy/Cargo.lock
-          sha256: 3d8064410e4c59825d8b24e2a1f87553e0b86f67dd3415751f5b918b454e3f0f
+          sha256: 180057b9df9b963b6d01fbdd4e19a03333fa0391f48550268e308550a41c99fb
         - path: proxy/src/lib.rs
           sha256: ed25d5eb6884f45844f59e9a24d397f3357e50e22eca32b49d7bba90769fcff0
         - path: proxy/src/bin/safeyolo.rs
@@ -469,6 +469,13 @@ nodes:
       requesters, broker/proxy/run restart, irreversible withholding, publication
       gaps and bounded broker pressure. Controlled run records do not prove guest
       isolation or an automatic model wake.
+      For Work timeline logic, select the safeyolo-coord-timeline Cargo package.
+      Its private tests compile without unrelated proxy tests. For its wire and
+      explicit operator read, use tests/proxy_contracts/test_work_timeline.py
+      with matching native binaries and the pinned NATS executable. Test-only
+      fixture changes require no Rust compilation. A retained historical input
+      is optional and must be explicitly supplied; its absence is a skip, not
+      historical proof. The fixture starts only owned local state and brokers.
       For durable work ownership, select
       work::native_work_claims_replay_identity_revocation_and_crash_recovery
       with --ignored. Set SAFEYOLO_WORK_RETAIN_SECONDS=1800 for the actual
@@ -747,7 +754,7 @@ nodes:
         - path: proxy/tests/native_coord/stage0.rs
           sha256: 055d2ffb8e70aedf8544e46ea5d8c0f77983dddb7ea32c09f96f19ca2a0ddcef
         - path: proxy/src/coord_rooms.rs
-          sha256: 2ebabf20500c1735e381e901dc97df2515f2cd4792b50c84233f9c5833c3671f
+          sha256: 5c6a404b3bdddbf5de6fa2325ac559cae028801f6332825fe76240a2dbdd7c91
         - path: proxy/tests/native_coord/inventory.rs
           sha256: 1de6227ecdc2bbf2062f0e912c0c4ae7d6e149e2ea61837d75705393891b7276
         - path: proxy/src/agent_api/coord/inventory.rs
@@ -763,7 +770,7 @@ nodes:
         - path: proxy/src/coord_rooms/work/attestation_tests.rs
           sha256: eead925d1becd0899c4117a9792dbc671825c6b2b4755478b582236d0f233fc1
         - path: proxy/src/coord_rooms/work.rs
-          sha256: c712c858f6f079426edef381e731955b50b74e2a330bcd284a13a6af70b4e526
+          sha256: ec6caa89c3c70ff1e2c93c11d7592835eb438ce11a959cc284bb4e568ec0e967
         - path: proxy/src/factory/work.rs
           sha256: b5bd10d9dfc7ddb28e260b7cf5e129470d4e1f808076d1dab6b86d1d069a86ed
         - path: proxy/src/coord_rooms/work/factory_policy.rs
@@ -785,7 +792,7 @@ nodes:
         - path: proxy/src/coord_rooms/work/action_tests.rs
           sha256: 61ab87df995c5c5b8360cb1d0bf48208f785bbd9e3f335adec7cc56b89c64454
         - path: proxy/src/coord_rooms/work/actions.rs
-          sha256: 08ef8cc9dfcf25d13f103654e37504107080d18ee3d9e60bd4a9c7361c839ff5
+          sha256: d352f32e3abaef0dbe926d508b96b746a29fd82983da17cf76b1f26ada0fc3c1
         - path: proxy/src/coord_rooms/work/tests.rs
           sha256: a59cba9bbc8312da868bd18b55b28435885cdec0f113d0c03a29ebb6c26a6154
         - path: proxy/src/coord_rooms/work/outputs.rs
@@ -821,9 +828,9 @@ nodes:
         - path: proxy/tests/native_coord/reviews.rs
           sha256: 0a9e2592c71ca2adefec7a3f02ef65f9d3e1ee20385ded37c0c8300dd4edfa4a
         - path: proxy/src/coord_rooms/work_cli.rs
-          sha256: 2d3ce283a3ad4bbaf58da65570e91e7ea9c19137542c46fd3bfe05f27bb87b6f
+          sha256: ae269ebd7272d2134fb5e0cae255977402450c9df64a9a53b7668236ddaa48ed
         - path: proxy/src/agent_api/coord/work.rs
-          sha256: 705e7803fedbb1f71743e1c074028438a87040250dbfbc3b853443dcc8ecda99
+          sha256: 7cff885cbaface535275d7818e72414c521e4f12b2dce05f119f1a936ac18c17
         - path: proxy/src/coord_work_schema.sql
           sha256: 50131bed817beae456c0fbb34dc9f6dfc7d851854ad7bdbf83e680e3a81c7d13
         - path: proxy/src/coord_schema.sql
@@ -845,7 +852,7 @@ nodes:
         - path: proxy/src/coord_operator/signals.rs
           sha256: 4ce4b9f3908d35798f63aa1f054254af138e0c9ed5c2d0d8003956fcee9da892
         - path: proxy/src/coord_tools.rs
-          sha256: 7c1ecd878fc5757362b80fd9719802a46f4611c389a3c7c0c42e13906c40bb98
+          sha256: 5e6a820ff194fb0431dcceb1b63137f6ebf7f703b8dcd17226a3d363bf88e100
         - path: proxy/src/coord_rooms/room_status.rs
           sha256: 5196e4603f751b8495cc4cc89bb55b6255a531765adbf2c6d44fdcfce3fc0be4
         - path: proxy/src/coord_rooms/room_status/tests.rs

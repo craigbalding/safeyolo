@@ -347,6 +347,9 @@ pub fn coord(value: &Value) -> Result<(), Error> {
     if json_requested() {
         return json(value);
     }
+    if value["schema_version"] == 1 && value["events"].is_array() && value["work_id"].is_string() {
+        return work_timeline(value);
+    }
     if let Some(created) = value["created"].as_bool()
         && value["room_name"].is_string()
     {
@@ -525,6 +528,216 @@ pub fn coord(value: &Value) -> Result<(), Error> {
             println!("Managed NATS is running; role readiness is separate.");
         }
         println!("Use --json for full receipts, permissions and evidence.");
+    }
+    Ok(())
+}
+
+fn timeline_time(value: &Value) -> String {
+    value
+        .as_i64()
+        .and_then(|at| {
+            time::OffsetDateTime::from_unix_timestamp_nanos(i128::from(at) * 1_000_000).ok()
+        })
+        .and_then(|at| {
+            at.format(&time::format_description::well_known::Rfc3339)
+                .ok()
+        })
+        .unwrap_or_else(|| "unknown".into())
+}
+
+fn work_timeline(value: &Value) -> Result<(), Error> {
+    println!(
+        "{}",
+        crate::cli_spec::template("work_timeline", "title", &[])
+    );
+    for (label, key) in [
+        ("Room", "room_name"),
+        ("Instance", "origin_instance_id"),
+        ("Instance path", "instance_dir"),
+        ("Work", "work_id"),
+    ] {
+        field(label, &value[key]);
+    }
+    println!(
+        "{}",
+        crate::cli_spec::template(
+            "work_timeline",
+            "observed_at",
+            &[("timeline_time", &timeline_time(&value["observed_at"]))]
+        )
+    );
+    println!(
+        "Current state read at: {}",
+        timeline_time(&value["current"]["read_at"])
+    );
+    field("Freshness", &value["source"]["freshness"]);
+    field("Current state", &value["current"]["state"]);
+    field("Current version", &value["current"]["version"]);
+    field("Claim generation", &value["current"]["claim_generation"]);
+    field("Output generation", &value["current"]["target_generation"]);
+    field("Factory", &value["current"]["factory"]["name"]);
+    field(
+        "Factory snapshot",
+        &value["current"]["factory"]["snapshot_id"],
+    );
+    if value["current"]["assignment"].is_null() && value["current"]["state"] == "open" {
+        println!(
+            "{}",
+            crate::cli_spec::template("work_timeline", "unassigned", &[])
+        );
+    }
+
+    field(
+        "Current output acceptance",
+        &value["current"]["acceptance_status"]["state"],
+    );
+    field(
+        "Acceptance reason",
+        &value["current"]["acceptance_status"]["reason"],
+    );
+    if let Some(recorded) = value["current"]["acceptance_status"].get("recorded_state") {
+        field("Recorded output acceptance", recorded);
+    }
+    if let Some(pending) = value["pending"].as_array() {
+        if pending.is_empty() {
+            println!(
+                "{}",
+                crate::cli_spec::template("work_timeline", "no_pending", &[])
+            );
+        }
+        for wait in pending {
+            println!(
+                "{}",
+                crate::cli_spec::template(
+                    "work_timeline",
+                    "next_participant",
+                    &[
+                        (
+                            "timeline_actor",
+                            &text(&wait["action"]["participant"]["id"])
+                        ),
+                        ("timeline_action", &text(&wait["action"]["kind"]))
+                    ]
+                )
+            );
+            field("  Action", &wait["action"]["key"]);
+            field("  Claim generation", &wait["action"]["claim_generation"]);
+            println!("  Ready at: {}", timeline_time(&wait["ready_at"]));
+            field("  Current room access", &wait["action"]["room_access"]);
+            field("  Open age (ms)", &wait["open_age_ms"]);
+            if wait["first_participant_access"].is_object() {
+                println!(
+                    "{}",
+                    crate::cli_spec::template(
+                        "work_timeline",
+                        "access_observed",
+                        &[
+                            (
+                                "timeline_time",
+                                &timeline_time(&wait["first_participant_access"]["at"])
+                            ),
+                            (
+                                "timeline_operation",
+                                &text(&wait["first_participant_access"]["operation"])
+                            )
+                        ]
+                    )
+                );
+            } else {
+                println!(
+                    "{}",
+                    crate::cli_spec::template("work_timeline", "access_unknown", &[])
+                );
+            }
+        }
+    }
+    if value["pending_truncated"] == true || value["related_work_truncated"] == true {
+        println!(
+            "{}",
+            crate::cli_spec::template("work_timeline", "partial", &[])
+        );
+    }
+    field("Coverage", &value["coverage"]["status"]);
+    if value["coverage"]["root_revisions"]["complete"] == false {
+        println!(
+            "{}",
+            crate::cli_spec::template(
+                "work_timeline",
+                "missing_revisions",
+                &[(
+                    "timeline_revision",
+                    &text(&value["coverage"]["root_revisions"]["first_version"])
+                )]
+            )
+        );
+    }
+    println!(
+        "{}",
+        crate::cli_spec::template("work_timeline", "cause_unknown", &[])
+    );
+
+    field(
+        "Execution observation",
+        &value["coverage"]["observed_execution"],
+    );
+    let rows = value["events"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|event| {
+            let timestamp = timeline_time(&event["at"]);
+            let timestamp = if timestamp.len() >= 19 {
+                format!("{}Z", &timestamp[..19])
+            } else {
+                timestamp
+            };
+            let work = if event["work_id"] == value["work_id"] {
+                "selected".into()
+            } else {
+                text(&event["work_id"]).chars().take(13).collect()
+            };
+            let operation = text(&event["operation"]);
+            let operation = operation
+                .strip_prefix("coord.work.")
+                .unwrap_or(&operation)
+                .to_owned();
+            vec![
+                timestamp,
+                work,
+                operation,
+                text(&event["actor"]["id"]).chars().take(13).collect(),
+                format!(
+                    "{}/{}",
+                    text(&event["claim_generation"]),
+                    text(&event["target_generation"])
+                ),
+            ]
+        })
+        .collect::<Vec<_>>();
+    if rows.is_empty() {
+        println!(
+            "{}",
+            crate::cli_spec::template("work_timeline", "empty_events", &[])
+        );
+    } else {
+        table(&["UTC", "WORK", "EVENT", "ACTOR", "CLAIM/OUT"], &rows);
+        println!(
+            "{}",
+            crate::cli_spec::template("work_timeline", "detail", &[])
+        );
+    }
+    if let Some(cursor) = value["next_after"].as_str() {
+        let command = format!(
+            "safeyolo --instance-dir {} coord work timeline {} {} --after {}",
+            shlex::try_quote(&text(&value["instance_dir"]))?,
+            shlex::try_quote(&text(&value["room_name"]))?,
+            shlex::try_quote(&text(&value["work_id"]))?,
+            shlex::try_quote(cursor)?
+        );
+        println!(
+            "{}",
+            crate::cli_spec::template("work_timeline", "continue", &[("command", &command)])
+        );
     }
     Ok(())
 }

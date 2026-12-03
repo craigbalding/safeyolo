@@ -701,7 +701,7 @@ def test_partial_and_corrupt_pulls_do_not_publish_blobs_or_trees(
     assert not (blobs / digest(archive).removeprefix("sha256:")).exists()
     assert all(len(path.name) == 64 for path in blobs.iterdir())
     assert trees.is_dir() and not list(trees.iterdir())
-    faults.pop("partial")
+    faults["partial"] = None
     contents[key] = b"!" + archive[1:]
     second = install(native_cli, root, guest_store, environment, package_info)
     assert second.returncode != 0, second.stderr
