@@ -974,9 +974,7 @@ async fn release(
             .find(|agent| agent.name == role.agent)
             .ok_or("required Factory agent is not registered")?;
         let path = coord_supervisor::host::state_path(root, &role.agent);
-        for directory in [root.join("agents").join(&role.agent)] {
-            coord_setup::safe(&directory, true, None)?;
-        }
+        coord_setup::safe(&root.join("agents").join(&role.agent), true, None)?;
         if !coord_setup::safe(&path, false, None)? {
             continue;
         }

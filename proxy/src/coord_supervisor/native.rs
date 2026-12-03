@@ -101,7 +101,7 @@ impl Supervisor {
                             blocker: self
                                 .host
                                 .as_ref()
-                                .and_then(|_| candidate.invocation.as_ref())
+                                .and(candidate.invocation.as_ref())
                                 .and_then(|i| {
                                     let works: BTreeSet<_> = i
                                         .actions

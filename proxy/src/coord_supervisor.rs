@@ -1523,12 +1523,7 @@ pub(super) async fn run_supervisor(supervisor: &mut Supervisor, once: bool) -> R
     // existing state does not consume attention or create a task.
     supervisor.state.save(state_path)?;
     process::replay_observations(supervisor).await;
-    process::notice(
-        &supervisor,
-        "ready",
-        "supervisor started; checkpoint loaded",
-    )
-    .await;
+    process::notice(supervisor, "ready", "supervisor started; checkpoint loaded").await;
     let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     let mut interrupt = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
     loop {
@@ -1542,9 +1537,9 @@ pub(super) async fn run_supervisor(supervisor: &mut Supervisor, once: bool) -> R
         };
         let Some(result) = result else {
             process::recover_supervisor(supervisor).await?;
-            process::replay_observations(&supervisor).await;
+            process::replay_observations(supervisor).await;
             process::notice(
-                &supervisor,
+                supervisor,
                 "signal",
                 "supervisor stopped; checkpoint retained and owned cleanup verified",
             )
@@ -1566,7 +1561,7 @@ pub(super) async fn run_supervisor(supervisor: &mut Supervisor, once: bool) -> R
                 }
                 eprintln!("Coord supervisor: {error}");
                 process::notice(
-                    &supervisor,
+                    supervisor,
                     "error",
                     "cycle failed; checkpoint retained; see supervisor stderr",
                 )
