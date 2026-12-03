@@ -39,6 +39,9 @@ fn main() {
     // capability discovery. Their changes must stale prior definition inputs.
     sources(Path::new("../host-executor/src"), &mut paths);
     sources(Path::new("project/src"), &mut paths);
+    sources(Path::new("coord-timeline/src"), &mut paths);
+    paths.push(PathBuf::from("coord-timeline/Cargo.toml"));
+    paths.push(PathBuf::from("coord-timeline/src/schema.sql"));
     sources(Path::new("python-json/src"), &mut paths);
     paths.sort();
     let mut hash = Sha256::new();

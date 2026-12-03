@@ -22,9 +22,15 @@ fn push(
     basis: Value,
     required: bool,
 ) {
-    let key = hash(json!({"room":work.room_id,"work":work.work_id,"participant":actor.principal(),"kind":kind,"basis":basis}).to_string().as_bytes());
+    let key = safeyolo_coord_timeline::action_key(
+        &json!(work.room_id),
+        &json!(work.work_id),
+        &json!(actor.principal()),
+        kind,
+        basis,
+    );
     actions.push(Action {
-        key: format!("action-{key}"),
+        key,
         kind: kind.into(),
         work_id: work.work_id.clone(),
         work_version: work.version,
@@ -39,34 +45,33 @@ pub(crate) fn for_work(
     work: &Work,
     actor: Actor<'_>,
 ) -> Result<Vec<Action>, WorkError> {
+    for_work_with_status(work, actor, &acceptance::status(conn, work)?)
+}
+
+pub(crate) fn for_work_with_status(
+    work: &Work,
+    actor: Actor<'_>,
+    status: &Value,
+) -> Result<Vec<Action>, WorkError> {
     let mut actions = Vec::new();
     let participant = actor.principal();
     // A claim is part of the same assignment delivery, not a second model job.
-    let episode = if work.state == "open" {
-        work.claim_generation + 1
-    } else {
-        work.claim_generation
-    };
     let unfinished = ["open", "claimed"].contains(&work.state.as_str());
+    if unfinished
+        && let Some(assignment) = safeyolo_coord_timeline::assignment(&serde_json::to_value(work)?)
+        && assignment["participant"] == json!(participant)
+    {
+        actions.push(Action {
+            key: assignment["key"].as_str().unwrap().into(),
+            kind: assignment["kind"].as_str().unwrap().into(),
+            work_id: work.work_id.clone(),
+            work_version: work.version,
+            claim_generation: work.claim_generation,
+            target_generation: work.target_generation,
+            requires_action: true,
+        });
+    }
     if let Some(check) = &work.check {
-        if unfinished
-            && check.reviewer == participant
-            && (!check.independent
-                || check
-                    .subject
-                    .producer
-                    .as_ref()
-                    .is_some_and(|p| p != &participant))
-        {
-            push(
-                &mut actions,
-                work,
-                actor,
-                "answer_check",
-                json!(episode),
-                true,
-            );
-        }
         if check.requester == participant
             && let Some(answer) = &check.answer
         {
@@ -80,16 +85,6 @@ pub(crate) fn for_work(
             );
         }
     } else if let Some(challenge) = &work.challenge {
-        if unfinished && challenge.responder == participant {
-            push(
-                &mut actions,
-                work,
-                actor,
-                "respond_challenge",
-                json!(episode),
-                true,
-            );
-        }
         if challenge.disposition.is_none()
             && challenge.deciders.contains(&participant)
             && (challenge.response.is_some() || work.state == "cancelled")
@@ -126,16 +121,6 @@ pub(crate) fn for_work(
             }
         }
     } else {
-        if unfinished && work.assignee.as_ref() == Some(&participant) {
-            push(
-                &mut actions,
-                work,
-                actor,
-                "execute_work",
-                json!(episode),
-                true,
-            );
-        }
         if work.created_by == json!(participant) {
             if let Some(output) = &work.output {
                 push(
@@ -160,7 +145,6 @@ pub(crate) fn for_work(
         }
     }
     if let Some(requirements) = &work.acceptance_requirements {
-        let status = acceptance::status(conn, work)?;
         let satisfied = status["obligations"]
             .as_array()
             .is_some_and(|o| o.iter().all(|o| o["status"] == "satisfied"));
@@ -174,7 +158,12 @@ pub(crate) fn for_work(
                     .output
                     .as_ref()
                     .is_some_and(|o| o.producer == json!(participant)));
-        if work.output.is_some() && eligible && satisfied && !decided {
+        if work.output.is_some()
+            && eligible
+            && satisfied
+            && !decided
+            && status.get("recorded_state").is_none()
+        {
             push(
                 &mut actions,
                 work,
@@ -194,7 +183,7 @@ pub(crate) fn for_work(
                 work,
                 actor,
                 "acceptance_changed",
-                status,
+                status.clone(),
                 false,
             );
         }

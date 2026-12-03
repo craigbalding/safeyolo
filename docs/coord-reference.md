@@ -112,6 +112,55 @@ never claim, answer or accept work. See the
 [native delivery contract](codex-coord-supervisor.md#native-work-delivery)
 for action receipt recovery and interactive control.
 
+### Work timeline
+
+On the owning host, select an existing room and Work ID:
+
+```sh
+safeyolo coord work timeline ROOM WORK_ID
+safeyolo coord work timeline ROOM WORK_ID --json
+```
+
+The explicit read shows pending participant actions, their age at the observation
+cutoff, sources and recorded lifecycle events. It reports cause as unknown when
+no authoritative blocker observation exists. Publication, execution completion,
+check answer and acceptance remain separate facts. Integration needs external
+repository evidence. A claim or first access does not prove execution.
+
+Agents use `read_work_timeline` with `room_name`, `work_id`, and optional `after`
+and `limit`. The authenticated Agent API is
+`GET /api/coord/rooms/ROOM/work?work_id=WORK_ID&timeline=true`. The operator and
+agent reads expose the same permitted event IDs. Every page checks current room
+access, including receipts and related checks. A timeline read changes no Work
+version, ownership or attention and never records participant pickup.
+
+JSON uses `schema_version=1`. Each page has at most 200 events and 65536 bytes.
+Pass `next_after` as `after` or `--after`. The cursor retains the observation
+cutoff; it is not a database snapshot. An offline read can reduce the cutoff to
+the last retained evidence. Current state has its own read timestamp.
+
+Live acceptance and pending acceptance decisions use the running proxy's current
+verification requirements, as an ordinary Work read does. When current automatic
+authority is unavailable offline, acceptance is pending and `recorded_state`
+retains the stored result. The offline timeline explains that limit and does not
+advertise a pending acceptance decision for that Work.
+
+Events identify the Work revision, actor, action or exact output/check reference,
+clock and precision. Raw Work prose, opaque artifact URLs, command arguments and
+private messages are omitted. Use the authorized Work read for its full content.
+
+Only a direct current Work read by a matching authenticated participant records
+the first retained read for that action. Canonical participant mutations can
+establish earlier access. Continuation selection, historical reads, operator
+reads, status, internal preflight and attention resolution do not establish
+pickup. Duplicate reads and restarts keep the original observation. If optional
+observation storage fails, the Work read still succeeds and returns
+`participant_observation.status=unavailable`. Timeline coverage remains partial;
+historical or lost observations stay unknown. Source timestamps use Unix
+milliseconds. Durations require compatible endpoints. When the live proxy is
+unavailable, the CLI freezes ages at the last retained cutoff and labels the
+source stale.
+
 ### GitHub references
 
 To seed work from a GitHub issue or pull request, use the owning host account
