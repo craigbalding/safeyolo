@@ -874,7 +874,7 @@ pub(crate) async fn factory_report(root: &Path, name: &str, args: &[String]) -> 
 async fn read_factory_report(root: &Path, name: &str, options: &Options) -> Result<Value, Error> {
     let (snapshot, _) = crate::factory::approved(root, name)?;
     let snapshot_id = snapshot.id()?;
-    let page = listing(root, &snapshot.room, &options, Some((name, &snapshot_id))).await?;
+    let page = listing(root, &snapshot.room, options, Some((name, &snapshot_id))).await?;
     let room = snapshot.room.as_str();
     let limit = options.limit;
     let reads = page["items"]
