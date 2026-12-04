@@ -569,7 +569,7 @@ pub(super) async fn run(root: &Path, file: &Path, options: &[String]) -> Result<
             "approved snapshot changed during setup; repeat setup before starting roles".into(),
         );
     }
-    match start_roles(root, &snapshot, fresh).await {
+    match start_roles(root, &snapshot, fresh, false).await {
         Ok(observed) => {
             refresh(root, &snapshot, &choices, &mut value).await?;
             value["status"] = json!("running");

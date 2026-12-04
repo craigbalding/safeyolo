@@ -326,7 +326,7 @@ pub(crate) async fn run_project(
     if approved(root, &snapshot.name)?.0.id()? != snapshot.id()? {
         return Err("Factory approval changed; inspect factory doctor before starting".into());
     }
-    start_roles(root, snapshot, fresh).await
+    start_roles(root, snapshot, fresh, false).await
 }
 fn directory(root: &Path, name: &str) -> Result<PathBuf, Error> {
     named(name)?;
@@ -936,6 +936,7 @@ async fn start_roles(
     root: &Path,
     snapshot: &Snapshot,
     confirm_fresh_identity: bool,
+    print_failure: bool,
 ) -> Result<Value, Error> {
     let agents = host_agents::list()?;
     for (name, role) in &snapshot.roles {
@@ -987,7 +988,9 @@ async fn start_roles(
             return Ok(report);
         }
         if tokio::time::Instant::now() >= deadline {
-            show_report(&report)?;
+            if print_failure {
+                show_report(&report)?;
+            }
             return Err("Factory did not become ready; inspect factory doctor. Started roles and checkpoints are preserved".into());
         }
         tokio::time::sleep(Duration::from_millis(250)).await;
@@ -1236,7 +1239,7 @@ pub async fn run(config: &Path, args: &[String]) -> Result<(), Error> {
                         if !options.is_empty() { return Err("stop the Factory roles before changing preparation choices".into()); }
                         for (role_name,role) in &snapshot.roles { staged(&root,&snapshot,role_name,role)?; }
                     } else { prepare_roles(&root,&snapshot,&path,&choices,true,false).await?; }
-                    let report=start_roles(&root,&snapshot,confirm_fresh_identity).await?;
+                    let report=start_roles(&root,&snapshot,confirm_fresh_identity,true).await?;
                     if crate::operator_output::json_requested() { show_report(&report)?; }
                     else { println!("{}", crate::cli_spec::template("factory", "running", &[("factory", name)])); }
                 }

@@ -245,6 +245,44 @@ def test_optional_factory_uses_retained_contracts_local_rooms_and_existing_roles
         assert not list(instance.root.glob("agents/*/current-launch.json"))
 
 
+def test_factory_readiness_failure_is_one_project_json_result(tmp_path, _binary_cache):
+    from tests.proxy_contracts.test_native_factory_cli import prepared
+    from tests.proxy_contracts.test_native_project_cli import definition, manifest
+
+    with prepared(tmp_path, _binary_cache, source_fixture=True, link_binaries=True) as (instance, _):
+        lifecycle = tmp_path / "paused.json"
+        lifecycle.write_text('{"mode":"on_demand","paused":true}')
+        names = ("fixture-relay", "fixture-forge", "fixture-lens")
+        for name in names:
+            configured = instance.cli("agent", "lifecycle", name, "configure", str(lifecycle))
+            assert configured.returncode == 0, configured.stderr
+        instance.apply(instance.policy.read_text())
+        # A dormant role with retained attention needs its checkpoint recovered.
+        # This reaches real Factory readiness failure without launching a guest.
+        sent = instance.cli("factory", "send", "fixture", "Retain this pending direction.")
+        assert sent.returncode == 0, sent.stderr
+        directory = tmp_path / "project"
+        directory.mkdir()
+        for name in ("factory.toml", "role.md"):
+            (directory / name).write_bytes((tmp_path / "contract" / name).read_bytes())
+        path = manifest(directory, definition("workers", "factory", "factory.toml"))
+        options = ["--room", "fixture-work=fixture-work"]
+        for name in names:
+            options += ["--agent", f"{name}={name}"]
+        reviewed = instance.cli("project", "review", str(path), *options)
+        assert reviewed.returncode == 0, reviewed.stderr
+        result(instance, "adopt", json.loads(reviewed.stdout)["approval_id"])
+        failed = instance.cli("project", "run", "project", "--confirm-fresh-identity", timeout=60)
+        assert failed.returncode == 2, (failed.stdout, failed.stderr)
+        observed = json.loads(failed.stdout)
+        assert observed["status"] == "incomplete" and observed["failed_stage"] == "factory start"
+        readiness = observed["factories"][0]["readiness"]
+        assert readiness["status"] == "not-ready"
+        assert any("prior targeted attention" in check.get("error", "") for check in readiness["checks"])
+        assert "factory doctor fixture" in observed["next_action"]
+        assert not list(instance.root.glob("agents/*/current-launch.json"))
+
+
 @pytest.mark.parametrize("conflict", [None, "launcher", "host_script", "user_default_args"])
 def test_factory_preparation_checks_fixed_settings_before_effects(tmp_path, _binary_cache, conflict):
     from tests.proxy_contracts.test_native_factory_cli import prepared, roles
