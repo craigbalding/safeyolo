@@ -1499,6 +1499,17 @@ kind = "cargo"
 target = "host_names"
 module = ""
 owner = "proxy/tests/host_names.rs"
+scope = "Decoded host-name handoff to the network guard"
+adapter = "Production codec and guard; no network"
+
+[[witnesses]]
+paths = ["proxy/component-tests/inspection/host_names.rs"]
+controls = ["BB-39"]
+kind = "cargo"
+manifest = "proxy/src/inspection/Cargo.toml"
+target = "lib"
+module = "host_names_tests"
+owner = "proxy/src/inspection/src/lib.rs"
 scope = "Host-name normalization and internationalized-name tables"
 adapter = "Checked-in name tables and witnesses; no network"
 
@@ -1511,6 +1522,17 @@ module = ""
 owner = "proxy/tests/credentials.rs"
 scope = "Host credential store files, keys and passphrase unlock"
 adapter = "Real encrypted store files in temporary directories"
+
+[[witnesses]]
+paths = ["proxy/component-tests/inspection/credential_detection.rs"]
+controls = ["BB-40"]
+kind = "cargo"
+manifest = "proxy/src/inspection/Cargo.toml"
+target = "lib"
+module = "credential_detection_tests"
+owner = "proxy/src/inspection/src/lib.rs"
+scope = "Credential rule compilation, header detection and fingerprints"
+adapter = "Private detector checks and opt-in Python oracle; no policy authority or network"
 
 [[witnesses]]
 paths = ["proxy/tests/credential_guard.rs"]

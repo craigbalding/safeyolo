@@ -287,7 +287,9 @@ from an operator's ordinary install/start journey.
 
 From the repository root, use Rust 1.94.0 and the compatible debug target.
 The inspection crate owns scanning, lossless header text, secret ownership,
-HTTP decoding and temporary-buffer counters. The operator CLI crate owns the
+HTTP decoding, pinned host-name presentation codecs, credential rule compilation,
+header detection, fingerprints and temporary-buffer counters.
+The operator CLI crate owns the
 existing command-specification generator, terminal input and human rendering.
 Its table-layout, sanitization and timestamp checks use that production renderer.
 Their private
@@ -298,6 +300,11 @@ CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 scripts/cargo_with_space.sh
 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 scripts/cargo_with_space.sh test --locked --manifest-path proxy/src/operator_cli/Cargo.toml
 ```
 
+Host-name codec checks run in the inspection crate. The retained `host_names`
+integration target checks the decoded value against the proxy-owned network guard.
+Credential detection checks also run in the inspection crate. The retained
+`credential_guard` target checks policy ordering, budgets, configuration publication,
+shared counters and refusal evidence. Subscription authority stays in the proxy.
 Both crates participate in normal workspace discovery. Transport, policy,
 identity, privileged runtime and lifecycle checks retain their proxy owners.
 The canonical `proxy/operator-cli.json` and generator still produce the compiled

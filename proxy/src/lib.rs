@@ -93,7 +93,7 @@ pub fn recover_guest_probe(
 }
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 mod heap_release;
-pub mod host_names;
+pub use safeyolo_inspection::host_names;
 pub mod host_package;
 mod host_platform;
 mod http;
