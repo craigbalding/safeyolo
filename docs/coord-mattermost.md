@@ -206,8 +206,9 @@ Centre are closed.
 When the action listener is running, an eligible warning offers **Extend**
 with the amount of time shown on the button. The adapter verifies the
 configured Mattermost operator and the host checks the active item and
-reviewed revision. If the test-context TTL limit allows a smaller extension,
-the button shows that smaller amount. The post displays the new expiry or
+reviewed revision. If the current delegation bounds or test-context TTL limit allow a smaller
+extension, the button shows that smaller amount. Session-bound items without a
+deadline offer no extension. Consumed one-time grants cannot be renewed. The post displays the new expiry or
 reports that the warning is stale. Warnings omit preview unlock codes and
 test-context header values.
 

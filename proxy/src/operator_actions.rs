@@ -376,6 +376,7 @@ pub(crate) fn resolve(
             issued: Box::new(issued.clone()),
             state: state.clone(),
             store: writer.approvals().clone(),
+            renewed_until: None,
         };
         let result = handle.block_on(host_platform::in_config(path, async {
             if record.authority.action["action_id"] == WEB_PRESENT {

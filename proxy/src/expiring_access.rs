@@ -9,7 +9,8 @@ pub(crate) struct ExpiringAccess {
     pub revision: u64,
     pub kind: String,
     pub agent: String,
-    pub expires_at: i64,
+    pub expires_at: Option<i64>,
+    pub end_condition: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub guest_port: Option<u16>,
     #[serde(skip_serializing_if = "Option::is_none")]

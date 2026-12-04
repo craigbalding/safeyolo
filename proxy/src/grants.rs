@@ -490,10 +490,16 @@ impl Store {
         policy: &crate::policy::Policy,
     ) -> Result<Vec<crate::expiring_access::ExpiringAccess>> {
         let now = OffsetDateTime::now_utc();
+        let reserved = self
+            .lock()?
+            .reservations
+            .keys()
+            .cloned()
+            .collect::<std::collections::BTreeSet<_>>();
         self.current_grants_for_report(now).map(|listed| {
             listed
                 .into_iter()
-                .filter(|entry| !entry.expired)
+                .filter(|entry| !entry.expired && !reserved.contains(&entry.grant.grant_id))
                 .filter_map(|entry| gateway_expiry_view(&entry.grant, runtime, policy, now))
                 .collect()
         })
@@ -512,6 +518,7 @@ impl Store {
             .strip_prefix("gateway-grant:")
             .ok_or_else(|| invalid("Select a current gateway grant."))?;
         self.transaction(OffsetDateTime::now_utc(), true, |document, state, context| {
+            if state.reservations.contains_key(id) { return Err(invalid("The grant is in use. Refresh expiring access.")); }
             let grant = state.grants.iter_mut().find(|grant| grant.grant_id == id)
                 .ok_or_else(|| invalid("The gateway grant ended or was replaced. Refresh expiring access."))?;
             let now = OffsetDateTime::now_utc();
@@ -525,14 +532,17 @@ impl Store {
                 if let Some(bound) = issued.expires_at.as_deref().and_then(parse_expiry) {
                     end = end.min(bound);
                 }
+                if request.add_seconds == 0 || request.add_seconds > issued.max_extension(policy, end, now) {
+                    return Err(invalid("The extension exceeds the current delegation bounds. Refresh expiring access."));
+                }
                 end = deadline_after(end, request.add_seconds)?;
-                issued.extend_as_operator(end).map_err(|error| invalid(error.to_string()))?;
+                issued.extend_expiry(end).map_err(|error| invalid(error.to_string()))?;
                 grant.delegated = Some(serde_json::to_string(&issued).map_err(|_| invalid("Cannot encode gateway grant authority."))?);
             } else {
                 end = deadline_after(end, request.add_seconds)?;
             }
             grant.expires = timestamp(end)?;
-            if !upsert_record(document, &grant.agent, "grants", "grant_id", id, grant_record(grant)?, None, context)? {
+            if !state.ephemeral_grants.contains(id) && !upsert_record(document, &grant.agent, "grants", "grant_id", id, grant_record(grant)?, None, context)? {
                 return Err(invalid("The gateway grant is no longer configured."));
             }
             let current = gateway_expiry_view(grant, runtime, policy, now)
@@ -1173,7 +1183,7 @@ fn gateway_expiry_view(
     policy: &crate::policy::Policy,
     now: OffsetDateTime,
 ) -> Option<crate::expiring_access::ExpiringAccess> {
-    if grant.scope != GrantScope::Remembered || grant.is_expired(now) {
+    if grant.is_expired(now) {
         return None;
     }
     let mut end = parse_expiry(&grant.expires)?;
@@ -1193,10 +1203,21 @@ fn gateway_expiry_view(
         revision: crate::expiring_access::expiry_revision(grant),
         kind: "gateway_grant".into(),
         agent: grant.agent.clone(),
-        expires_at: end.unix_timestamp(),
+        expires_at: Some(end.unix_timestamp()),
+        end_condition: match grant.scope {
+            GrantScope::Once => Some("One-time grant ends when consumed".into()),
+            GrantScope::Session => Some("Proxy session ends".into()),
+            GrantScope::Remembered => None,
+        },
         guest_port: None,
         audience: None,
-        max_add_seconds: u32::MAX,
+        max_add_seconds: grant
+            .delegated
+            .as_deref()
+            .and_then(|encoded| {
+                serde_json::from_str::<crate::policy::delegation::IssuedAccess>(encoded).ok()
+            })
+            .map_or(u32::MAX, |issued| issued.max_extension(policy, end, now)),
         scope: Some(format!("{} {} {}", grant.service, grant.method, grant.path)),
     })
 }

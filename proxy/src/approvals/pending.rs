@@ -1244,36 +1244,33 @@ pub(crate) fn current_view(
         }
         view["grant_active"] = json!(active && service_credentials_current);
         if issued.action["kind"] == "operator_action" {
-            view["grant_active"] = json!(
-                view["grant_active"] == true
-                    && state.is_some_and(|state| crate::operator_actions::configuration_current(
-                        state,
-                        &issued.action
-                    ))
-            );
-            if view["result"]["status"] == "started" && view["grant_active"] == false {
-                view["result"]["status"] = json!(if expired_at(
-                    issued.expires_at.as_deref(),
-                    time::OffsetDateTime::now_utc()
-                ) {
-                    "expired"
-                } else {
-                    "revoked"
-                });
-            }
-            let active = state
+            let current = state
                 .and_then(|state| crate::operator_actions::config_path(state).ok())
                 .and_then(|path| {
                     crate::host_platform::with_config(path, || {
-                        crate::desktop_present::source_active(
+                        crate::desktop_present::source_state(
                             &crate::operator_actions::publication_key(&issued.action)?,
                             &issued.approval_id,
                         )
                     })
                 });
-            view["grant_active"] = match active {
-                Some(active) => json!(active && view["grant_active"] == true),
-                None if view["grant_active"] == false => json!(false),
+            view["grant_active"] = match current {
+                Some((active, expiry)) => {
+                    if let Some(expiry) = expiry {
+                        view["effective_grant_expires_at"] = json!(expiry);
+                    }
+                    if view["result"]["status"] == "started" && !active {
+                        view["result"]["status"] = json!(if expired_at(
+                            issued.expires_at.as_deref(),
+                            time::OffsetDateTime::now_utc()
+                        ) {
+                            "expired"
+                        } else {
+                            "revoked"
+                        });
+                    }
+                    json!(active)
+                }
                 None => Value::Null,
             };
             view["result"]["preview_active"] = view["grant_active"].clone();

@@ -1092,3 +1092,7 @@ def test_expiry_warning_extends_the_reviewed_declaration_once(exchange):
             updated = next(item for item in remote.posts if item["id"] == post["id"])
             assert updated["props"]["attachments"] == []
             assert "now expires" in updated["message"]
+        instance.agent_api("alice", "/api/test-context/current", method="DELETE")
+        status, response = callback(instance, payload)
+        assert status == 409, response
+        assert instance.admin("GET", "/admin/expiring-access")["items"] == []

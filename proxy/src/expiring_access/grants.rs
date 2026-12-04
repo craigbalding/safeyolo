@@ -47,16 +47,27 @@ fn scope(grant: &IssuedAccess) -> String {
     }
 }
 
-fn view(grant: &IssuedAccess, kind: &str) -> Option<ExpiringAccess> {
+fn view(grant: &IssuedAccess, kind: &str, policy: &Policy) -> Option<ExpiringAccess> {
     Some(ExpiringAccess {
         id: format!("policy-grant:{}", grant.approval_id),
         revision: expiry_revision(grant),
         kind: kind.into(),
         agent: grant.beneficiary.agent.clone(),
-        expires_at: parse_expiry(grant.expires_at.as_deref()?)?.unix_timestamp(),
+        expires_at: grant
+            .expires_at
+            .as_deref()
+            .and_then(parse_expiry)
+            .map(|end| end.unix_timestamp()),
+        end_condition: Some("Current guest run ends or grant is revoked".into()),
         guest_port: None,
         audience: None,
-        max_add_seconds: u32::MAX,
+        max_add_seconds: grant
+            .expires_at
+            .as_deref()
+            .and_then(parse_expiry)
+            .map_or(0, |end| {
+                grant.max_extension(policy, end, OffsetDateTime::now_utc())
+            }),
         scope: Some(scope(grant)),
     })
 }
@@ -74,7 +85,7 @@ fn grants(
 pub(crate) fn policy_grants(runtime: &Runtime, policy: &Policy) -> Vec<ExpiringAccess> {
     grants(policy)
         .filter_map(|(grant, _, kind)| {
-            let item = view(&grant, kind)?;
+            let item = view(&grant, kind, policy)?;
             if !grant.active(policy)
                 || !crate::approvals::pending::issued_credentials_current(runtime, &grant)
                 || (kind == "coord_room_grant"
@@ -115,8 +126,8 @@ pub(crate) fn extend_policy_grant(
         let (mut grant, collection, kind) = grants(&saved)
             .find(|(grant, _, _)| grant.approval_id == id)
             .ok_or_else(|| invalid("The grant ended or was replaced. Refresh expiring access."))?;
-        let previous =
-            view(&grant, kind).ok_or_else(|| invalid("The grant has no renewable expiry."))?;
+        let previous = view(&grant, kind, policy)
+            .ok_or_else(|| invalid("The grant has no renewable expiry."))?;
         if previous.revision != request.revision
             || !grant.active(policy)
             || !crate::approvals::pending::issued_credentials_current(&runtime, &grant)
@@ -134,12 +145,19 @@ pub(crate) fn extend_policy_grant(
             .and_then(parse_expiry)
             .filter(|end| *end > OffsetDateTime::now_utc())
             .ok_or_else(|| invalid("The grant has expired. Refresh expiring access."))?;
+        if request.add_seconds == 0
+            || request.add_seconds > grant.max_extension(&saved, end, OffsetDateTime::now_utc())
+        {
+            return Err(invalid(
+                "The extension exceeds the current delegation bounds. Refresh expiring access.",
+            ));
+        }
         let end = deadline_after(end, request.add_seconds)?;
         grant
-            .extend_as_operator(end)
+            .extend_expiry(end)
             .map_err(|error| invalid(error.to_string()))?;
-        let current =
-            view(&grant, kind).ok_or_else(|| invalid("The extended expiry is unavailable."))?;
+        let current = view(&grant, kind, policy)
+            .ok_or_else(|| invalid("The extended expiry is unavailable."))?;
         let encoded =
             serde_json::to_string(&grant).map_err(|_| invalid("Cannot encode this grant."))?;
         let (mut document, integers) = crate::policy::parse_toml_for_edit(source)

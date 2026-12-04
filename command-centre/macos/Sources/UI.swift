@@ -1030,7 +1030,7 @@ struct ExpiringAccessView: View {
         let item: ExpiringAccess
         let seconds: Int
 
-        var expiry: Date { item.expiry.addingTimeInterval(TimeInterval(seconds)) }
+        var expiry: Date? { item.expiry?.addingTimeInterval(TimeInterval(seconds)) }
     }
 
     let client: SafeYoloClient
@@ -1051,19 +1051,23 @@ struct ExpiringAccessView: View {
             if let loadError { Text(verbatim: loadError) }
             if let items {
                 if items.isEmpty {
-                    Text("No active items with a renewable expiry.")
+                    Text("No active expiring or session-bound items.")
                 } else {
                     List(items) { item in
                         HStack {
                             VStack(alignment: .leading) {
                                 Text(verbatim: item.title)
-                                Text(item.expiry, format: .dateTime)
-                                Text(item.expiry, style: .relative)
-                                if (0...3600).contains(item.expiry.timeIntervalSinceNow) {
-                                    Text("Expiring soon").font(.caption)
+                                if let expiry = item.expiry {
+                                    Text(expiry, format: .dateTime)
+                                    Text(expiry, style: .relative)
+                                    if (0...3600).contains(expiry.timeIntervalSinceNow) {
+                                        Text("Expiring soon").font(.caption)
+                                    }
                                 }
+                                if let condition = item.endCondition { Text(verbatim: condition).font(.caption) }
                             }
                             Spacer()
+                            if item.maxAddSeconds > 0 && item.expiry != nil {
                             Menu("Extend…") {
                                 ForEach(durations(for: item), id: \.self) { seconds in
                                     Button(Self.durationLabel(seconds)) {
@@ -1071,7 +1075,8 @@ struct ExpiringAccessView: View {
                                     }
                                 }
                             }
-                            .disabled(busy || loadError != nil || item.maxAddSeconds == 0)
+                            .disabled(busy || loadError != nil)
+                            }
                         }
                     }
                 }
@@ -1094,7 +1099,7 @@ struct ExpiringAccessView: View {
             Button("Extend") { Task { await extend(selected) } }
             Button("Cancel", role: .cancel) {}
         } message: { selected in
-            Text("\(selected.item.title) will expire at \(selected.expiry.formatted()).")
+            Text("\(selected.item.title) will expire at \(selected.expiry?.formatted() ?? "unavailable").")
         }
     }
 
@@ -1127,7 +1132,7 @@ struct ExpiringAccessView: View {
         do {
             let result = try await client.extendAccess(reviewed.item, seconds: reviewed.seconds)
             let current = result.change.current
-            outcome = "\(current.title) now expires at \(current.expiry.formatted())."
+            outcome = "\(current.title) now expires at \(current.expiry?.formatted() ?? "unavailable")."
             if let auditStatus = result.auditStatus { outcome = (outcome ?? "") + " " + auditStatus }
         } catch {
             outcome = "Could not confirm the extension. Refreshing current expiry. \(error.localizedDescription)"

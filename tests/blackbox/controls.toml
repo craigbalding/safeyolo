@@ -1656,3 +1656,10 @@ controls = ["BB-05", "BB-19", "BB-23"]
 kind = "pytest"
 scope = "Native Linux CLI/proxy processes and real owned namespaces; no installed guest or graphical presentation"
 adapter = "Controlled guest commands and opener; real PTY, authority, expiry and interrupted-outcome observations"
+
+[[witnesses]]
+paths = ["tests/proxy_contracts/test_native_expiry.py"]
+controls = ["BB-05", "BB-19", "BB-23", "BB-32"]
+kind = "pytest"
+scope = "Native Linux CLI/proxy; controlled owned guest and Mattermost; no installed guest or macOS UI"
+adapter = "Existing PTY, NATS and HTTP drivers; current expiry, cancelled/stale confirmations, duplicate clicks and audit"

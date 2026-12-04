@@ -428,13 +428,14 @@ pub(crate) async fn inspect(agent_id: &str, approval_id: Option<&str>) -> Option
 
 /// An in-progress presentation owns this lock. Report unknown rather than
 /// waiting for its external effect or mistaking a saved receipt for activation.
-pub(crate) fn source_active(agent_id: &str, approval_id: &str) -> Option<bool> {
+pub(crate) fn source_state(agent_id: &str, approval_id: &str) -> Option<(bool, Option<String>)> {
     let presentations = PRESENTATIONS.try_lock().ok()?;
-    Some(
-        presentations
-            .get(agent_id)
-            .is_some_and(|p| p.preview.authority_active(approval_id)),
-    )
+    Some(presentations.get(agent_id).map_or((false, None), |p| {
+        (
+            p.preview.authority_active(approval_id),
+            p.preview.authority_expiry(approval_id),
+        )
+    }))
 }
 
 async fn desktop_command_status(name: &str, command: &str) -> std::io::Result<i32> {

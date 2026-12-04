@@ -91,6 +91,7 @@ pub(crate) enum PreviewAuthority {
         issued: Box<crate::policy::delegation::IssuedAccess>,
         state: crate::RuntimeState,
         store: crate::approvals::pending::Store,
+        renewed_until: Option<String>,
     },
 }
 
@@ -111,10 +112,15 @@ impl PreviewAuthority {
                 issued,
                 state,
                 store,
+                renewed_until,
             } => {
                 let policy = state.read().ok().and_then(|runtime| runtime.policy.clone());
-                policy.is_some_and(|policy| issued.active(&policy))
-                    && crate::operator_actions::configuration_current(state, &issued.action)
+                policy.is_some_and(|policy| {
+                    issued.active_with_expiry(
+                        &policy,
+                        renewed_until.as_deref().or(issued.expires_at.as_deref()),
+                    )
+                }) && crate::operator_actions::configuration_current(state, &issued.action)
                     && store
                         .get(&issued.approval_id)
                         .ok()
@@ -467,8 +473,14 @@ impl Preview {
                 PreviewAuthority::OperatorUntil(until) => {
                     until.saturating_duration_since(now).as_secs_f64()
                 }
-                PreviewAuthority::Action { issued, .. } => {
-                    let end = crate::policy::parse_expiry(issued.expires_at.as_deref()?)?;
+                PreviewAuthority::Action {
+                    issued,
+                    renewed_until,
+                    ..
+                } => {
+                    let end = crate::policy::parse_expiry(
+                        renewed_until.as_deref().or(issued.expires_at.as_deref())?,
+                    )?;
                     (end - wall_now).as_seconds_f64()
                 }
             };
@@ -487,8 +499,9 @@ impl Preview {
 
     fn expiry_view(
         &self,
-        expires_at: i64,
+        expires_at: Option<i64>,
         revision: u64,
+        max_add_seconds: u32,
     ) -> crate::expiring_access::ExpiringAccess {
         crate::expiring_access::ExpiringAccess {
             id: self.expiring_access_id(),
@@ -501,6 +514,7 @@ impl Preview {
             .into(),
             agent: self.access.agent.clone(),
             expires_at,
+            end_condition: Some("Current guest run ends or preview is stopped or revoked".into()),
             guest_port: self.access.web.then_some(self.access.guest_port),
             audience: Some(
                 if self.is_tailnet() {
@@ -510,19 +524,66 @@ impl Preview {
                 }
                 .into(),
             ),
-            max_add_seconds: u32::MAX,
+            max_add_seconds,
             scope: None,
         }
+    }
+
+    fn source_max_extension(source: &PreviewAuthority, end: i64, now: time::OffsetDateTime) -> u32 {
+        match source {
+            PreviewAuthority::Operator => 0,
+            PreviewAuthority::OperatorUntil(_) => u32::MAX,
+            PreviewAuthority::Action { issued, state, .. } => state
+                .read()
+                .ok()
+                .and_then(|runtime| {
+                    runtime.policy.as_ref().map(|policy| {
+                        time::OffsetDateTime::from_unix_timestamp(end)
+                            .ok()
+                            .map_or(0, |end| issued.max_extension(policy, end, now))
+                    })
+                })
+                .unwrap_or(0),
+        }
+    }
+
+    fn max_extension(
+        sources: &BTreeMap<String, PreviewAuthority>,
+        end: i64,
+        now: time::OffsetDateTime,
+    ) -> u32 {
+        sources
+            .values()
+            .filter(|source| source.active())
+            .map(|source| Self::source_max_extension(source, end, now))
+            .max()
+            .unwrap_or(0)
     }
 
     pub(crate) fn expiring_access(&self) -> Option<crate::expiring_access::ExpiringAccess> {
         let sources = self.access.authorities.lock().ok()?;
         let wall_now = time::OffsetDateTime::now_utc();
+        if !*self.access.stop.borrow()
+            && self.access.check_run().is_ok()
+            && sources
+                .values()
+                .any(|source| matches!(source, PreviewAuthority::Operator) && source.active())
+        {
+            return Some(self.expiry_view(
+                None,
+                self.expiry_revision(&sources.keys().cloned().collect()),
+                0,
+            ));
+        }
         let (remaining, active_sources) =
             self.renewable_lifetime(&sources, Instant::now(), wall_now)?;
         let expires_at =
             crate::expiring_access::display_expiry(wall_now.unix_timestamp(), remaining)?;
-        Some(self.expiry_view(expires_at, self.expiry_revision(&active_sources)))
+        Some(self.expiry_view(
+            Some(expires_at),
+            self.expiry_revision(&active_sources),
+            Self::max_extension(&sources, expires_at, wall_now),
+        ))
     }
 
     pub(crate) fn extend_expiring_access(
@@ -537,7 +598,7 @@ impl Preview {
             .map_err(|_| "Preview state unavailable.")?;
         let now = Instant::now();
         let wall_now = time::OffsetDateTime::now_utc();
-        let (remaining, mut active_sources) = self
+        let (remaining, active_sources) = self
             .renewable_lifetime(&sources, now, wall_now)
             .ok_or("The preview ended or its guest run changed. Refresh expiring access.")?;
         let revision = self.expiry_revision(&active_sources);
@@ -555,14 +616,41 @@ impl Preview {
                 remaining + f64::from(request.add_seconds),
             ))
             .ok_or("The extended expiry is outside the supported time range.")?;
-        let operator = PreviewAuthority::OperatorUntil(until);
-        active_sources.insert(operator.id());
-        sources.insert(operator.id(), operator);
+        let old_limit = Self::max_extension(&sources, old_expiry, wall_now);
+        if request.add_seconds == 0 || request.add_seconds > old_limit {
+            return Err(
+                "The extension exceeds the current authority bounds. Refresh expiring access.",
+            );
+        }
+        let source = sources
+            .values_mut()
+            .find(|source| {
+                source.active()
+                    && Self::source_max_extension(source, old_expiry, wall_now)
+                        >= request.add_seconds
+            })
+            .ok_or("The preview authority changed. Refresh expiring access.")?;
+        match source {
+            PreviewAuthority::OperatorUntil(deadline) => *deadline = until,
+            PreviewAuthority::Action { renewed_until, .. } => {
+                *renewed_until = Some(
+                    time::OffsetDateTime::from_unix_timestamp(new_expiry)
+                        .map_err(|_| "The extended expiry is outside the supported time range.")?
+                        .format(&time::format_description::well_known::Rfc3339)
+                        .map_err(|_| "The extended expiry is outside the supported time range.")?,
+                );
+            }
+            PreviewAuthority::Operator => return Err("This preview has no finite deadline."),
+        }
         self.access.authority_revision.fetch_add(1, Relaxed);
         let new_revision = self.expiry_revision(&active_sources);
         Ok(crate::expiring_access::Extension {
-            previous: self.expiry_view(old_expiry, revision),
-            current: self.expiry_view(new_expiry, new_revision),
+            previous: self.expiry_view(Some(old_expiry), revision, old_limit),
+            current: self.expiry_view(
+                Some(new_expiry),
+                new_revision,
+                Self::max_extension(&sources, new_expiry, wall_now),
+            ),
         })
     }
 
@@ -589,8 +677,8 @@ impl Preview {
             .map(|authority| match authority {
                 PreviewAuthority::Operator => json!({"kind":"operator"}),
                 PreviewAuthority::OperatorUntil(until) => json!({"kind":"operator","remaining_seconds":until.saturating_duration_since(Instant::now()).as_secs()}),
-                PreviewAuthority::Action { issued, .. } => {
-                    json!({"kind":"action","authority":issued})
+                PreviewAuthority::Action { issued, renewed_until, .. } => {
+                    json!({"kind":"action","authority":issued,"effective_expires_at":renewed_until.as_deref().or(issued.expires_at.as_deref())})
                 }
             })
             .collect();
@@ -608,6 +696,18 @@ impl Preview {
                 .unwrap_or_else(|e| e.into_inner())
                 .get(approval_id)
                 .is_some_and(PreviewAuthority::active)
+    }
+
+    pub(crate) fn authority_expiry(&self, approval_id: &str) -> Option<String> {
+        let authorities = self.access.authorities.lock().ok()?;
+        match authorities.get(approval_id)? {
+            PreviewAuthority::Action {
+                issued,
+                renewed_until,
+                ..
+            } => renewed_until.clone().or_else(|| issued.expires_at.clone()),
+            _ => None,
+        }
     }
 
     pub(crate) fn remove_authority(&self, approval_id: &str) {

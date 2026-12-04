@@ -1166,9 +1166,11 @@ how much time to add, and confirm the displayed expiry. Watch announces when
 an item enters its one-hour warning window. Command Centre refreshes the
 list while its window is open.
 
-An operator can extend an active delegated grant under their own authority.
-The extension preserves the grant’s scope and worker run. The original
-decision remains available in approval history. Active web publications,
+An operator can extend an eligible active delegated grant within its current
+delegation bounds. The extension preserves its scope, worker run and delegation.
+Revoking that delegation still ends its derived access. The original decision
+remains available in approval history. Session-bound items show their end
+condition. Items without a finite deadline offer no extension. Active web publications,
 desktop previews and test-context declarations also offer renewal. For a test
 context, the host extends the declaration used for automatic injection within
 the configured TTL limit. An explicit request header has no expiry.

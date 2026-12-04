@@ -341,6 +341,10 @@ async fn check() {
     .await;
     assert_eq!(status(&submitted), 502);
     app.await.unwrap();
+    let active_approval =
+        body(&request(admin, "GET", &format!("/admin/approvals/{id}"), &auth, b"").await);
+    assert_eq!(active_approval["grant_active"], true, "{active_approval}");
+    assert!(active_approval["effective_grant_expires_at"].is_string());
     assert!(!root.path().join("desktop-start-command").exists());
     assert!(!root.path().join("desktop-ready").exists());
     let other = request(

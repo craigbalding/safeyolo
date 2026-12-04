@@ -336,7 +336,8 @@ struct ExpiringAccess: Decodable, Identifiable, Equatable {
     let revision: UInt64
     let kind: String
     let agent: String
-    let expiresAt: TimeInterval
+    let expiresAt: TimeInterval?
+    let endCondition: String?
     let maxAddSeconds: Int
     let guestPort: UInt16?
     let audience: String?
@@ -345,11 +346,12 @@ struct ExpiringAccess: Decodable, Identifiable, Equatable {
     enum CodingKeys: String, CodingKey {
         case id, revision, kind, agent, audience, scope
         case expiresAt = "expires_at"
+        case endCondition = "end_condition"
         case guestPort = "guest_port"
         case maxAddSeconds = "max_add_seconds"
     }
 
-    var expiry: Date { Date(timeIntervalSince1970: expiresAt) }
+    var expiry: Date? { expiresAt.map { Date(timeIntervalSince1970: $0) } }
 
     var title: String {
         switch kind {

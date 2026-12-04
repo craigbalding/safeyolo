@@ -1144,3 +1144,45 @@ async fn room_grant_revoke_preserves_independent_rights_and_original_receipt() {
     assert_eq!(joined.json()["permissions"], json!(["send"]));
     f.proxy.shutdown().await;
 }
+
+#[tokio::test]
+async fn renewed_room_access_keeps_original_membership_and_delegation_revocation() {
+    let f = Fixture::new().await;
+    let _backend = Backend(runs(&f));
+    rooms(&f);
+    let mut input = envelope();
+    input["delegation"]["grant_seconds"] = json!(60);
+    let (_, revision) = delegate(&f, input).await;
+    approve(&f, &["receive"], "renew-room").await;
+    let listed = f.admin("GET", "/admin/expiring-access", None).await.json();
+    let item = listed["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["kind"] == "coord_room_grant")
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    let extended = f
+        .admin(
+            "POST",
+            "/admin/expiring-access",
+            Some(json!({
+                "id":item["id"],"revision":item["revision"],"add_seconds":1
+            })),
+        )
+        .await;
+    assert_eq!(extended.status, 200, "{}", extended.json());
+    assert_eq!(joined(&f).await.status, 200);
+    assert_eq!(
+        f.admin(
+            "POST",
+            "/admin/approval-delegations/local/revoke",
+            Some(json!({"expected_revision":revision}))
+        )
+        .await
+        .status,
+        200
+    );
+    assert_objects_denied(&f).await;
+    f.stop().await;
+}

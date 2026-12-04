@@ -2592,7 +2592,7 @@ async fn reviewer_attention_is_a_reference_and_reconnect_rechecks_canonical_auth
 }
 
 #[tokio::test]
-async fn operator_can_extend_a_live_delegated_grant_as_direct_authority() {
+async fn operator_extension_preserves_delegation_bounds_and_revocation() {
     let f = Fixture::new().await;
     let backend = Backend(runs(&f));
     let mut input = proposal(&f);
@@ -2610,7 +2610,15 @@ async fn operator_can_extend_a_live_delegated_grant_as_direct_authority() {
         .iter()
         .find(|item| item["kind"] == "network_grant")
         .unwrap();
-    let body = json!({"id":item["id"],"revision":item["revision"],"add_seconds":120});
+    let excessive = json!({"id":item["id"],"revision":item["revision"],"add_seconds":120});
+    assert_eq!(
+        f.admin("POST", "/admin/expiring-access", Some(excessive))
+            .await
+            .status,
+        409
+    );
+    tokio::time::sleep(Duration::from_millis(2100)).await;
+    let body = json!({"id":item["id"],"revision":item["revision"],"add_seconds":1});
     let renewed = f
         .admin("POST", "/admin/expiring-access", Some(body.clone()))
         .await;
@@ -2619,7 +2627,7 @@ async fn operator_can_extend_a_live_delegated_grant_as_direct_authority() {
         renewed.json()["extension"]["current"]["expires_at"]
             .as_i64()
             .unwrap(),
-        item["expires_at"].as_i64().unwrap() + 120
+        item["expires_at"].as_i64().unwrap() + 1
     );
     assert_eq!(
         f.admin("POST", "/admin/expiring-access", Some(body))
@@ -2638,19 +2646,59 @@ async fn operator_can_extend_a_live_delegated_grant_as_direct_authority() {
         .status,
         200
     );
-    let observer = tokio::spawn(origin(f.origin.clone()));
-    assert_eq!(f.network("worker", f.address).await.status, 200);
-    observer.await.unwrap();
+    assert_eq!(f.network("worker", f.address).await.status, 428);
+    no_origin(&f).await;
     let canonical = f
         .admin("GET", &format!("/admin/approvals/{id}"), None)
         .await
         .json();
-    assert_eq!(canonical["grant_active"], true, "{canonical}");
+    assert_eq!(canonical["grant_active"], false, "{canonical}");
     assert_eq!(canonical["result"]["issued_access"]["delegation"], "local");
-    assert!(canonical["effective_grant_expires_at"].is_string());
 
     drop(backend);
     assert_eq!(f.network("worker", f.address).await.status, 428);
     no_origin(&f).await;
+    f.stop().await;
+}
+
+#[tokio::test]
+async fn session_grant_reports_run_end_without_renewal() {
+    let f = Fixture::new().await;
+    let backend = Backend(runs(&f));
+    delegate(&f, proposal(&f)).await;
+    let id = f.network("worker", f.address).await.id();
+    assert_eq!(
+        decide(&f, "helper", &id, "approve", "run").await.status,
+        200
+    );
+    let listed = f.admin("GET", "/admin/expiring-access", None).await.json();
+    let item = listed["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["kind"] == "network_grant")
+        .unwrap();
+    assert!(item["expires_at"].is_null());
+    assert!(
+        item["end_condition"]
+            .as_str()
+            .unwrap()
+            .contains("guest run")
+    );
+    assert_eq!(item["max_add_seconds"], 0);
+    let extend = json!({"id":item["id"],"revision":item["revision"],"add_seconds":1});
+    assert_eq!(
+        f.admin("POST", "/admin/expiring-access", Some(extend))
+            .await
+            .status,
+        409
+    );
+    drop(backend);
+    assert!(
+        f.admin("GET", "/admin/expiring-access", None).await.json()["items"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
     f.stop().await;
 }

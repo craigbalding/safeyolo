@@ -7,9 +7,9 @@ use uuid::Uuid;
 
 const ROUTE: &str = "/admin/expiring-access";
 
-fn expiry_time(seconds: i64) -> String {
-    OffsetDateTime::from_unix_timestamp(seconds)
-        .ok()
+fn expiry_time(seconds: Option<i64>) -> String {
+    seconds
+        .and_then(|seconds| OffsetDateTime::from_unix_timestamp(seconds).ok())
         .and_then(|value| value.format(&Rfc3339).ok())
         .unwrap_or_else(|| "unknown time".into())
 }
@@ -160,7 +160,9 @@ impl Adapter {
         }
         let wall_now = OffsetDateTime::now_utc().unix_timestamp();
         for item in items.into_iter().filter(|item| {
-            let remaining = item.expires_at.saturating_sub(wall_now);
+            let remaining = item
+                .expires_at
+                .map_or(0, |end| end.saturating_sub(wall_now));
             remaining > 0 && remaining <= settings.lead_seconds
         }) {
             let revision = item.revision.to_string();
@@ -177,8 +179,11 @@ impl Adapter {
                 .filter(|_| self.listener_healthy.load(Ordering::Acquire));
             let extend_seconds =
                 actions.map_or(0, |_| settings.extend_seconds.min(item.max_add_seconds));
-            let action_expiry = actions.map_or(item.expires_at, |actions| {
-                item.expires_at.min(wall_now.saturating_add(actions.ttl))
+            let item_expiry = item
+                .expires_at
+                .ok_or("A warning requires a finite expiry")?;
+            let action_expiry = actions.map_or(item_expiry, |actions| {
+                item_expiry.min(wall_now.saturating_add(actions.ttl))
             });
             if self.execute(
                 "INSERT OR IGNORE INTO expiry_warning(item_id,revision,channel_id,capability_hash,extend_seconds,expires_at,created_at) VALUES (?1,?2,?3,?4,?5,?6,?7)",
@@ -194,11 +199,14 @@ impl Adapter {
             let mut props = json!({"safeyolo_expiry":{"key":hash}});
             if let Some(actions) = actions.filter(|_| extend_seconds > 0) {
                 let duration = crate::desktop_present::web::format_ttl(extend_seconds);
-                let mut explanation = format!("Extend the current expiry by {duration}.");
-                if action_expiry < item.expires_at {
+                let mut explanation = format!(
+                    "Extend the current expiry by {duration}, until {}.",
+                    expiry_time(item_expiry.checked_add(i64::from(extend_seconds)))
+                );
+                if action_expiry < item_expiry {
                     explanation.push_str(&format!(
                         " This button expires at {}.",
-                        expiry_time(action_expiry)
+                        expiry_time(Some(action_expiry))
                     ));
                 }
                 props["attachments"] = json!([{"text":explanation,"actions":[{
@@ -279,18 +287,22 @@ impl Adapter {
         if self.verify_identity().await.is_err() || self.verify_mapping(room).await.is_err() {
             return unavailable();
         }
-        if let Some(until) = warning["renewed_until"].as_i64() {
-            return (
-                200,
-                json!({"ephemeral_text":format!("Already extended to {}.",expiry_time(until))}),
-            );
-        }
-        if warning["retired"] != 0
+        if warning["renewed_until"].is_i64()
+            || warning["retired"] != 0
             || warning["expires_at"]
                 .as_i64()
                 .is_none_or(|end| end <= OffsetDateTime::now_utc().unix_timestamp())
         {
-            return ended();
+            return match self.expiring_access().await {
+                Ok(items) => match items.iter().find(|item| warning["item_id"] == item.id) {
+                    Some(item) => (
+                        200,
+                        json!({"ephemeral_text":format!("{} currently expires at {}. This warning cannot extend it again.", subject(item), expiry_time(item.expires_at))}),
+                    ),
+                    None => ended(),
+                },
+                Err(_) => unavailable(),
+            };
         }
         let Some(add_seconds) = warning["extend_seconds"]
             .as_u64()

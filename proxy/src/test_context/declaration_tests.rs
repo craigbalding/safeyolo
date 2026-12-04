@@ -212,10 +212,10 @@ fn operator_extends_only_the_reviewed_active_declaration() {
     let id = declare(10.);
     let reviewed = owner.expiring_declarations(20., 1000).unwrap();
     assert_eq!(reviewed.len(), 1);
-    assert_eq!(reviewed[0].expires_at, 1050);
+    assert_eq!(reviewed[0].expires_at, Some(1050));
     let extension = owner.extend_declaration(id, 1, 120, 20., 1000).unwrap();
-    assert_eq!(extension.previous.expires_at, 1050);
-    assert_eq!(extension.current.expires_at, 1170);
+    assert_eq!(extension.previous.expires_at, Some(1050));
+    assert_eq!(extension.current.expires_at, Some(1170));
     assert_eq!(
         owner
             .get_declaration(&identity, 80.)
