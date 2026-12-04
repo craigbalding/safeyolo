@@ -2,8 +2,8 @@
 //! supply inspection/validation; this crate has no deployment or network client.
 
 pub mod adoption;
-pub mod lifecycle;
 mod files;
+pub mod lifecycle;
 
 use percent_encoding::{AsciiSet, CONTROLS, percent_encode, utf8_percent_encode};
 use schemars::JsonSchema;
