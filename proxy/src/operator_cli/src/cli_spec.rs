@@ -119,7 +119,7 @@ impl Command {
     }
 
     pub fn usage(&self) -> String {
-        let mut usage = format!("safeyolo {}", self.path);
+        let mut usage = template("command_help", "usage", &[("help_path", self.path)]);
         for part in [self.args, self.trailing] {
             if !part.is_empty() {
                 write!(usage, " {part}").unwrap();
@@ -129,14 +129,26 @@ impl Command {
     }
 
     pub fn help(&self) -> String {
-        let mut output = format!("{}\n\nUsage\n  {}\n", self.purpose, self.usage());
+        let mut output = template(
+            "command_help",
+            "page",
+            &[("help_purpose", self.purpose), ("usage", &self.usage())],
+        );
         for form in self.alternatives {
-            writeln!(output, "  safeyolo {} {form}", self.path).unwrap();
+            output.push_str(&template(
+                "command_help",
+                "alternative",
+                &[("help_path", self.path), ("help_alternative", form)],
+            ));
         }
         if !self.aliases.is_empty() {
-            writeln!(output, "\nAlso accepts {}.", self.aliases.join(", ")).unwrap();
+            output.push_str(&template(
+                "command_help",
+                "aliases",
+                &[("help_aliases", &self.aliases.join(", "))],
+            ));
         }
-        output.push_str("\nOptions\n");
+        output.push_str(&template("command_help", "options", &[]));
         let mut rows = Vec::new();
         if self.json {
             rows.push(("--json".to_owned(), JSON_HELP.to_owned()));
@@ -150,10 +162,10 @@ impl Command {
             }
             let mut description = option.purpose.to_owned();
             if option.required {
-                description.push_str(" Required.");
+                description.push_str(&template("command_help", "required", &[]));
             }
             if option.repeatable {
-                description.push_str(" Repeatable.");
+                description.push_str(&template("command_help", "repeatable", &[]));
             }
             rows.push((label, description));
         }
@@ -174,17 +186,33 @@ impl Command {
             help_paragraph(&mut output, &description, width + 4);
         }
         for group in self.one_of {
-            writeln!(output, "  Choose exactly one of {}.", group.join(", ")).unwrap();
+            output.push_str(&template(
+                "command_help",
+                "one_of",
+                &[("help_options", &group.join(", "))],
+            ));
         }
         for group in self.conflicts {
-            writeln!(output, "  Choose at most one of {}.", group.join(", ")).unwrap();
+            output.push_str(&template(
+                "command_help",
+                "conflicts",
+                &[("help_options", &group.join(", "))],
+            ));
         }
         for pair in self.requires {
-            writeln!(output, "  {} requires {}.", pair[0], pair[1]).unwrap();
+            output.push_str(&template(
+                "command_help",
+                "requires",
+                &[("help_option", pair[0]), ("help_required", pair[1])],
+            ));
         }
-        writeln!(output, "\nExample\n  safeyolo {}", self.example).unwrap();
+        output.push_str(&template(
+            "command_help",
+            "example",
+            &[("help_example", self.example)],
+        ));
         if let Some(effects) = self.effects {
-            output.push_str("\nDetails\n");
+            output.push_str(&template("command_help", "details", &[]));
             for paragraph in effects.split("\n\n") {
                 help_paragraph(&mut output, paragraph, 0);
             }

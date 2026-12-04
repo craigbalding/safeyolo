@@ -20,7 +20,7 @@ pub fn show(arguments: &[OsString]) -> Result<bool, UsageError> {
     words.retain(|word| !matches!(word.as_str(), "--help" | "-h" | "--json"));
     let path = words.join(" ");
     let pages = cli_spec::output("help");
-    if !explicit && !(words.is_empty() || cli_spec::BARE_GROUPS.contains(&path.as_str())) {
+    if !(explicit || words.is_empty() || cli_spec::BARE_GROUPS.contains(&path.as_str())) {
         return Ok(false);
     }
     let key = if explicit {

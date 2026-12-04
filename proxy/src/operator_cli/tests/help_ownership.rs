@@ -182,8 +182,9 @@ impl Check {
     }
 
     fn check_constant_reference(&mut self, name: &str) {
-        if let Some(expr) = self.constants.get(name).cloned() {
-            self.help_expr(&expr);
+        if let Some(expr) = self.constants.remove(name) {
+            self.return_value(&expr);
+            self.constants.insert(name.to_owned(), expr);
         }
     }
 
@@ -221,16 +222,6 @@ impl Check {
                 |cmd| format!("move help to the contract entry for `{cmd}`"),
             ),
         ));
-    }
-
-    fn help_expr(&mut self, expr: &impl ToTokens) {
-        let mut literals = Vec::new();
-        strings(expr.to_token_stream(), &mut literals);
-        for literal in literals {
-            if prose(&literal.value()) {
-                self.report(literal.span(), &literal.value());
-            }
-        }
     }
 }
 
@@ -295,6 +286,16 @@ impl<'ast> Visit<'ast> for Check {
             _ => {}
         }
         visit::visit_item(self, item);
+    }
+
+    fn visit_impl_item_fn(&mut self, method: &'ast syn::ImplItemFn) {
+        if tests_only(&method.attrs) {
+            return;
+        }
+        let previous = self.in_help;
+        self.in_help |= help_name(&method.sig.ident.to_string());
+        visit::visit_impl_item_fn(self, method);
+        self.in_help = previous;
     }
 
     fn visit_expr_if(&mut self, node: &'ast ExprIf) {
@@ -496,6 +497,8 @@ fn rejects_authored_pages_but_accepts_contract_rendering_and_diagnostics() {
                 .unwrap()
         ),
         r#"const PAGE: &str = "Read one record."; fn leaf_help() -> &'static str { PAGE }"#,
+        r#"struct Leaf; impl Leaf { fn leaf_help(&self) { println!("Read one detached lantern record."); } } fn main() { Leaf.leaf_help(); }"#,
+        r#"const TEXT: &str = "Inspect the detached lantern record."; const PAGE: &str = TEXT; fn leaf_help() { println!("{PAGE}"); } fn main() { leaf_help(); }"#,
         r#"const PAGE: &str = "Read one record."; fn run(flag:&str) {if flag=="--help" {println!("{}", PAGE);}}"#,
         r#"const PAGE: &str = "Read one record."; fn run(flag:&str) {if flag=="--help" {std::println!("{PAGE}");}}"#,
         r#"static PAGE: &str = concat!("Read ", "one record."); fn run(flag:&str) {if flag=="--help" {println!("{PAGE}");}}"#,
@@ -518,7 +521,10 @@ fn rejects_authored_pages_but_accepts_contract_rendering_and_diagnostics() {
         r#"fn run() {return Err("Cannot read the selected configuration.");}"#,
         r#"fn run() {eprintln!("{}", concat!("Cannot ", "read the configuration."));}"#,
         r#"const PAGE: &str = "Cannot read the selected configuration."; fn run() {eprintln!("{PAGE}");}"#,
+        r#"const TEXT: &str = "Cannot read the selected configuration."; const PAGE: &str = TEXT; fn run() {eprintln!("{PAGE}");}"#,
         r#"const PAGE: &str = "Ordinary diagnostic."; fn leaf_help() -> String { format!("{{PAGE}}") }"#,
+        r#"struct Leaf; impl Leaf { fn run(&self) { eprintln!("Cannot read the selected configuration."); } }"#,
+        r#"struct Leaf; impl Leaf { #[cfg(test)] fn leaf_help(&self) { println!("Independent expected text"); } }"#,
         r#"#[cfg(test)] mod tests { const HELP: &str="Independent expected text"; }"#,
     ] {
         assert!(scan(source).is_empty(), "{source}");
