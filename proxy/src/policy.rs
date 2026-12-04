@@ -2208,12 +2208,7 @@ fn local_list_members(source: &str) -> Vec<String> {
     members
 }
 
-// Python str.strip/split also treat the four information separators as space;
-// Rust's Unicode White_Space predicate omits them. Host-list entries must not
-// retain these bytes and accidentally fall through a permissive default rule.
-pub(crate) fn python_whitespace(character: char) -> bool {
-    character.is_whitespace() || matches!(character, '\u{1c}'..='\u{1f}')
-}
+pub(crate) use safeyolo_inspection::text::python_whitespace;
 
 pub fn current_time_ms() -> f64 {
     time::OffsetDateTime::now_utc().unix_timestamp_nanos() as f64 / 1_000_000.0

@@ -26,6 +26,7 @@ fn main() {
         PathBuf::from("build.rs"),
         PathBuf::from("operator-cli.json"),
         PathBuf::from("data/host_names/nameprep.json"),
+        PathBuf::from("data/credential_guard/catalogue.json"),
         PathBuf::from("operator_cli_codegen.rs"),
         PathBuf::from("../scripts/rust_build_identity.rs"),
         PathBuf::from("../host-executor/Cargo.toml"),
