@@ -9708,20 +9708,6 @@
       "passthrough_removed": "TLS passthrough removed: {host}, for the next proxy start. Existing connections are unchanged.",
       "empty": "No saved TLS passthrough destinations."
     },
-    "command_help": {
-      "usage": "safeyolo {help_path}",
-      "page": "{help_purpose}\n\nUsage\n  {usage}\n",
-      "alternative": "  safeyolo {help_path} {help_alternative}\n",
-      "aliases": "\nAlso accepts {help_aliases}.\n",
-      "options": "\nOptions\n",
-      "required": " Required.",
-      "repeatable": " Repeatable.",
-      "one_of": "  Choose exactly one of {help_options}.\n",
-      "conflicts": "  Choose at most one of {help_options}.\n",
-      "requires": "  {help_option} requires {help_required}.\n",
-      "example": "\nExample\n  safeyolo {help_example}\n",
-      "details": "\nDetails\n"
-    },
     "errors": {
       "option": "Unknown option for {command}: {option}.\nOptions: safeyolo {command} --help",
       "incomplete": "Unknown or incomplete {family} command.\n{usage}\nOptions: safeyolo {path} --help",
@@ -11007,14 +10993,6 @@
     }
   ],
   "bindings": {
-    "help_path": "The command path in the CLI contract.",
-    "help_purpose": "The command purpose in the CLI contract.",
-    "help_alternative": "An alternative operand form in the command's contract entry.",
-    "help_aliases": "The command aliases in the CLI contract, joined with commas.",
-    "help_options": "An option group in the command's contract entry, joined with commas.",
-    "help_option": "The option in a command's requires rule.",
-    "help_required": "The required companion option in a command's requires rule.",
-    "help_example": "The command example in the CLI contract.",
     "access": "Selected read-only or read/write mount access.",
     "account": "Safe account label from inspected supported source; unknown stays unknown.",
     "agent": "Selected canonical requesting agent human name or observed coding-agent state.",
