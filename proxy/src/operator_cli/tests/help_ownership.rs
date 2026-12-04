@@ -316,16 +316,14 @@ impl<'ast> Visit<'ast> for Check {
                     | "writeln"
                     | "concat"
             )
-        {
-            if let Ok(args) =
+            && let Ok(args) =
                 Punctuated::<Expr, Token![,]>::parse_terminated.parse2(m.tokens.clone())
+        {
+            for arg in args
+                .iter()
+                .skip(usize::from(matches!(name.as_str(), "write" | "writeln")))
             {
-                for arg in args
-                    .iter()
-                    .skip(usize::from(matches!(name.as_str(), "write" | "writeln")))
-                {
-                    self.return_value(arg);
-                }
+                self.return_value(arg);
             }
         }
     }
