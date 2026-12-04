@@ -249,7 +249,7 @@ Metadata lives in [`controls.toml`](../tests/blackbox/controls.toml). The [assur
   Exact identities: [source inventory](#witness-proxy-tests-native-coord-diagnostics-rs).
 - [tests/proxy_contracts/test_native_desktop_approvals.py](../tests/proxy_contracts/test_native_desktop_approvals.py#L165) — Native Linux CLI/proxy processes and real owned namespaces; no installed guest or graphical presentation. Evidence: Controlled guest commands and opener; real PTY, authority, expiry and interrupted-outcome observations.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-native-desktop-approvals-py).
-- [tests/proxy_contracts/test_native_expiry.py](../tests/proxy_contracts/test_native_expiry.py#L46) — Native Linux CLI/proxy; controlled owned guest and Mattermost; no installed guest or macOS UI. Evidence: Existing PTY, NATS and HTTP drivers; current expiry, cancelled/stale confirmations, duplicate clicks and audit.
+- [tests/proxy_contracts/test_native_expiry.py](../tests/proxy_contracts/test_native_expiry.py#L47) — Native Linux CLI/proxy; controlled owned guest and Mattermost; no installed guest or macOS UI. Evidence: Existing PTY, NATS and HTTP drivers; current expiry, cancelled/stale confirmations, duplicate clicks and audit.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-native-expiry-py).
 
 ### BB-06 — Destination policy / reload
@@ -711,7 +711,7 @@ Metadata lives in [`controls.toml`](../tests/blackbox/controls.toml). The [assur
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-shared-authority-assurance-py).
 - [tests/proxy_contracts/test_native_desktop_approvals.py](../tests/proxy_contracts/test_native_desktop_approvals.py#L165) — Native Linux CLI/proxy processes and real owned namespaces; no installed guest or graphical presentation. Evidence: Controlled guest commands and opener; real PTY, authority, expiry and interrupted-outcome observations.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-native-desktop-approvals-py).
-- [tests/proxy_contracts/test_native_expiry.py](../tests/proxy_contracts/test_native_expiry.py#L46) — Native Linux CLI/proxy; controlled owned guest and Mattermost; no installed guest or macOS UI. Evidence: Existing PTY, NATS and HTTP drivers; current expiry, cancelled/stale confirmations, duplicate clicks and audit.
+- [tests/proxy_contracts/test_native_expiry.py](../tests/proxy_contracts/test_native_expiry.py#L47) — Native Linux CLI/proxy; controlled owned guest and Mattermost; no installed guest or macOS UI. Evidence: Existing PTY, NATS and HTTP drivers; current expiry, cancelled/stale confirmations, duplicate clicks and audit.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-native-expiry-py).
 
 ### BB-20 — Agent-provided services
@@ -799,7 +799,7 @@ Metadata lives in [`controls.toml`](../tests/blackbox/controls.toml). The [assur
   Selection: default `systrap` section `access`; [systrap](../.github/workflows/blackbox.yml) (scheduled/manual; default `systrap` sections); [retained](../.github/workflows/installed-arm64.yml) (conditional CI; default `systrap` sections); default `vz` section `access`.
 - [tests/proxy_contracts/test_native_desktop_approvals.py](../tests/proxy_contracts/test_native_desktop_approvals.py#L165) — Native Linux CLI/proxy processes and real owned namespaces; no installed guest or graphical presentation. Evidence: Controlled guest commands and opener; real PTY, authority, expiry and interrupted-outcome observations.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-native-desktop-approvals-py).
-- [tests/proxy_contracts/test_native_expiry.py](../tests/proxy_contracts/test_native_expiry.py#L46) — Native Linux CLI/proxy; controlled owned guest and Mattermost; no installed guest or macOS UI. Evidence: Existing PTY, NATS and HTTP drivers; current expiry, cancelled/stale confirmations, duplicate clicks and audit.
+- [tests/proxy_contracts/test_native_expiry.py](../tests/proxy_contracts/test_native_expiry.py#L47) — Native Linux CLI/proxy; controlled owned guest and Mattermost; no installed guest or macOS UI. Evidence: Existing PTY, NATS and HTTP drivers; current expiry, cancelled/stale confirmations, duplicate clicks and audit.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-native-expiry-py).
 
 ### BB-24 — Coord ownership / review / output authority
@@ -1152,7 +1152,7 @@ Metadata lives in [`controls.toml`](../tests/blackbox/controls.toml). The [assur
   Exact identities: [source inventory](#witness-proxy-src-policy-checks-execution-tests-rs).
 - [proxy/src/coord_rooms/work/automatic_tests.rs](../proxy/src/coord_rooms/work/automatic_tests.rs#L514) — Native Work and HTTP service boundaries; process fixtures. Evidence: Real proxy/SQLite with independent helper-launch and service/effect counters; crash child and restart; uncertain dispatch is never automatically replayed.
   Exact identities: [source inventory](#witness-proxy-src-coord-rooms-work-automatic-tests-rs).
-- [tests/proxy_contracts/test_native_expiry.py](../tests/proxy_contracts/test_native_expiry.py#L46) — Native Linux CLI/proxy; controlled owned guest and Mattermost; no installed guest or macOS UI. Evidence: Existing PTY, NATS and HTTP drivers; current expiry, cancelled/stale confirmations, duplicate clicks and audit.
+- [tests/proxy_contracts/test_native_expiry.py](../tests/proxy_contracts/test_native_expiry.py#L47) — Native Linux CLI/proxy; controlled owned guest and Mattermost; no installed guest or macOS UI. Evidence: Existing PTY, NATS and HTTP drivers; current expiry, cancelled/stale confirmations, duplicate clicks and audit.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-native-expiry-py).
 
 ### BB-33 — Rootless guest preparation
@@ -3961,9 +3961,10 @@ Selection: phase `proxy` (host); [focused-pr](../.github/workflows/proxy-rust.ym
 
 Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
 
-- [`tests/proxy_contracts/test_native_expiry.py::test_mattermost_expiry_and_stale_duplicate_without_watch_or_command_centre`](../tests/proxy_contracts/test_native_expiry.py#L46)
-- [`tests/proxy_contracts/test_native_expiry.py::test_watch_expiry_review_cancel_stale_confirmation_and_current_result`](../tests/proxy_contracts/test_native_expiry.py#L57)
-- [`tests/proxy_contracts/test_native_expiry.py::test_publish_cli_duration_reaches_the_host_expiry`](../tests/proxy_contracts/test_native_expiry.py#L116)
+- [`tests/proxy_contracts/test_native_expiry.py::test_mattermost_expiry_and_stale_duplicate_without_watch_or_command_centre`](../tests/proxy_contracts/test_native_expiry.py#L47)
+- [`tests/proxy_contracts/test_native_expiry.py::test_mattermost_reports_audit_failure_without_repeating_renewal`](../tests/proxy_contracts/test_native_expiry.py#L58)
+- [`tests/proxy_contracts/test_native_expiry.py::test_watch_expiry_review_cancel_stale_confirmation_and_current_result`](../tests/proxy_contracts/test_native_expiry.py#L103)
+- [`tests/proxy_contracts/test_native_expiry.py::test_publish_cli_duration_reaches_the_host_expiry`](../tests/proxy_contracts/test_native_expiry.py#L162)
 
 ## Explicitly outside this control catalogue
 

@@ -64,10 +64,11 @@ unknown field, duplicate JSON key, invalid kind/action pair, or malformed value
 falls back to an inert routine projection with no button. The adapter does not
 infer intent from prose.
 
-Buttons do not directly approve, publish, open an issue, or execute any other
-workflow. A valid click appends one structured canonical coord operator
-message. The coordinator or workflow consuming coord decides what that action
-means.
+Buttons on projected Coord requests append one structured canonical Coord
+operator message. The coordinator or workflow consuming Coord decides what that
+action means. These buttons do not directly approve, publish, open an issue, or
+execute another workflow. Expiry warning buttons renew access directly through
+the host, as described in [Operator-owned setup](#operator-owned-setup).
 
 ### Channel conversation and threaded replies
 
@@ -126,7 +127,7 @@ ordinary Mattermost channel message or thread reply.
 
 ### Interactive callback boundary
 
-Each actionable projection gets one random opaque capability. Only its
+Each actionable Coord projection gets one random opaque capability. Only its
 SHA-256 digest and correlations are stored locally; the raw capability exists
 only in Mattermost's server-confidential action context and the callback.
 Before a click becomes a coord append, the adapter
@@ -135,9 +136,9 @@ projection, adapter identity, projection key, permitted action, capability,
 expiry, and one-shot state. It revalidates that the configured Mattermost
 operator is still an active human immediately before consuming the capability.
 
-The durable state changes from `issued` to `pending` before the coord append
-and to `used` only after a canonical coord message ID is returned. A replay is
-rejected. If append success is uncertain, the capability stays `pending` and
+For projected Coord actions, the durable state changes from `issued` to `pending`
+before the coord append and to `used` only after a canonical coord message ID is
+returned. A replay is rejected. If append success is uncertain, the capability stays `pending` and
 is never retried automatically, so a crash cannot duplicate a trusted operator
 message. Ordinary room projection and thread replies continue. Inspect the
 canonical coord room before manually recovering an uncertain action.
@@ -208,9 +209,13 @@ with the amount of time shown on the button. The adapter verifies the
 configured Mattermost operator and the host checks the active item and
 reviewed revision. If the current delegation bounds or test-context TTL limit allow a smaller
 extension, the button shows that smaller amount. Session-bound items without a
-deadline offer no extension. Consumed one-time grants cannot be renewed. The post displays the new expiry or
-reports that the warning is stale. Warnings omit preview unlock codes and
-test-context header values.
+deadline offer no extension. Consumed one-time grants cannot be renewed.
+The host renews the exact item directly through its existing authorization,
+revision and audit checks; the click does not append a Coord request. The post
+and callback feedback show the effective expiry and any audit-write warning.
+If the warning is stale, the callback reports the current state without
+repeating the extension. Warnings omit preview unlock codes and test-context
+header values.
 
 Use the exact HTTPS Mattermost origin and exact IDs returned by the server.
 Read the designated coordinator's `sender_agent_id` from its canonical message

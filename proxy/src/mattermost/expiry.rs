@@ -346,11 +346,15 @@ impl Adapter {
             return unavailable();
         };
         let current = extension.current;
-        let message = format!(
+        let mut message = format!(
             "{} now expires at {}.",
             subject(&current),
             expiry_time(current.expires_at)
         );
+        if let Some(status) = body["audit_status"].as_str() {
+            message.push('\n');
+            message.push_str(status);
+        }
         if self
             .execute(
                 "UPDATE expiry_warning SET renewed_until=?1 WHERE post_id=?2",
