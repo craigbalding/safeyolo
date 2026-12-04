@@ -2714,8 +2714,10 @@ dependencies = [
  "flate2",
  "percent-encoding",
  "regex",
+ "ring",
  "serde",
  "serde_json",
+ "tempfile",
  "zeroize",
  "zstd",
 ]
@@ -2750,8 +2752,6 @@ dependencies = [
 name = "safeyolo-proxy"
 version = "0.1.0"
 dependencies = [
- "safeyolo-inspection",
- "safeyolo-operator-cli",
  "async-nats",
  "base64 0.23.1",
  "brotli-decompressor",
@@ -2789,6 +2789,8 @@ dependencies = [
  "safeyolo-coord-timeline",
  "safeyolo-guest-archive",
  "safeyolo-host-executor",
+ "safeyolo-inspection",
+ "safeyolo-operator-cli",
  "safeyolo-project",
  "safeyolo-python-json",
  "schemars",

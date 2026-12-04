@@ -923,3 +923,10 @@ fn decode_utf32(body: &[u8], little: bool) -> Result<Zeroizing<String>, TextErro
 #[cfg(test)]
 #[path = "../../../component-tests/inspection/unit/text_private.rs"]
 mod tests;
+
+// Python str.strip/split also treat the four information separators as space;
+// Rust's Unicode White_Space predicate omits them. Host-list entries must not
+// retain these bytes and accidentally fall through a permissive default rule.
+pub fn python_whitespace(character: char) -> bool {
+    character.is_whitespace() || matches!(character, '\u{1c}'..='\u{1f}')
+}

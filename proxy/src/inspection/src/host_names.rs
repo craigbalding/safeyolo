@@ -66,7 +66,7 @@ struct Data {
 fn data() -> &'static Data {
     static DATA: OnceLock<Data> = OnceLock::new();
     DATA.get_or_init(|| {
-        serde_json::from_str(include_str!("../data/host_names/nameprep.json"))
+        serde_json::from_str(include_str!("../../../data/host_names/nameprep.json"))
             .expect("validated pinned IDNA data")
     })
 }
