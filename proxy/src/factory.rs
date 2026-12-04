@@ -18,7 +18,7 @@ use std::{
     time::Duration,
 };
 
-pub const HELP: &str = "safeyolo [--instance-dir PATH] factory setup FILE [--workspace ROLE=PATH ...] [--preview] [--yes] [--login ROLE ...] [--confirm-fresh-identity]\nsafeyolo [--instance-dir PATH] factory check FILE [--json]\nsafeyolo [--instance-dir PATH] factory approve FILE [--yes] [--json]\nsafeyolo [--instance-dir PATH] factory prepare NAME --workspace ROLE=PATH [--workspace ROLE=PATH ...] [--dangerously-allow-unowned]\nsafeyolo [--instance-dir PATH] factory login NAME ROLE\nsafeyolo [--instance-dir PATH] factory run NAME [--workspace ROLE=PATH ...] [--confirm-fresh-identity]\nsafeyolo [--instance-dir PATH] factory doctor|stop NAME\nsafeyolo [--instance-dir PATH] factory send NAME TEXT\nsafeyolo [--instance-dir PATH] factory report NAME [--json|--html] [--after WORK_ID] [--limit N]\nsafeyolo [--instance-dir PATH] factory history NAME [--since SEQUENCE]\nsafeyolo [--instance-dir PATH] factory release NAME --target URL [--target URL ...] [--room ROOM] [--yes]\n\nsetup guides the selected contract through approval, preparation, role-local authentication and supervised start. --preview shows contract changes and current role observations without changes. Select --preview --json for complete proposed/previous contracts, or type details before approval. --yes approves only the snapshot; it does not confirm fresh identities. Repeat setup to reuse valid staging, identities, workspaces and checkpoints.\ncheck validates the contract. approve selects its immutable content; it does not start roles. Select --json for the complete check or approval receipt; approval prompts stay on stderr.\nprepare provisions declared agents, rooms and staging without starting a model. Each harness needs its own agent-local login.\nrun starts the approved roles and verifies their actual readiness. Missing checkpoints require --confirm-fresh-identity once, only when those roles' configured identities or memberships have never received targeted attention in any configured room. Clearing room messages does not reset attention.\nstop preserves identities, checkpoints and messages; run restarts that same state without confirmation.\ndoctor is read-only and names the failed role or room. send targets the approved operator-input role. Direct agent diagnosis and recovery remain available.";
+pub const HELP: &str = crate::cli_spec::usage::FACTORY;
 
 fn codex() -> String {
     "codex".into()
@@ -1209,7 +1209,7 @@ pub async fn run(config: &Path, args: &[String]) -> Result<(), Error> {
             [kind,name,options @ ..] if kind=="report" => crate::coord_rooms::timeline_cli::factory_report(&root,name,options).await,
             [kind,file,options @ ..] if kind=="setup" => setup::run(&root,Path::new(file),options).await,
             [kind,file,rest @ ..] if kind=="check" || kind=="approve" => {
-                if kind=="check" && !rest.is_empty() || kind=="approve" && !rest.is_empty() && rest!=["--yes"] { return Err("usage: factory check FILE | approve FILE [--yes]".into()); }
+                if kind=="check" && !rest.is_empty() || kind=="approve" && !rest.is_empty() && rest!=["--yes"] { return Err(crate::cli_spec::usage::FACTORY_CHECK.into()); }
                 let snapshot = load_file(Path::new(file))?;
                 let json = crate::operator_output::json_requested();
                 if !json { print!("{}", describe(&snapshot)?); }
@@ -1263,7 +1263,7 @@ pub async fn run(config: &Path, args: &[String]) -> Result<(), Error> {
             }
             [kind,name,options @ ..] if kind=="history" => {
                 let(snapshot,_)=approved(&root,name)?;
-                let since=match options { []=>0, [flag,sequence] if flag=="--since"=>sequence.parse()?, _=>return Err("usage: factory history NAME [--since SEQUENCE]".into()) };
+                let since=match options { []=>0, [flag,sequence] if flag=="--since"=>sequence.parse()?, _=>return Err(crate::cli_spec::usage::FACTORY_HISTORY.into()) };
                 let operator = OperatorCoord::open(&host_platform::config_path())?;
                 let (_cancel, cancellation) = tokio::sync::watch::channel(false);
                 let result = operator.read(&snapshot.room, since, 200, false, cancellation).await;
@@ -1273,7 +1273,7 @@ pub async fn run(config: &Path, args: &[String]) -> Result<(), Error> {
             [kind,name,options @ ..] if kind=="release" => {
                 let(snapshot,_)=approved(&root,name)?;
                 let mut targets=Vec::new(); let mut yes=false; let mut room=snapshot.room.clone(); let mut options=options.iter();
-                while let Some(option)=options.next() { match option.as_str() { "--yes"=>yes=true,"--room"=>room=options.next().ok_or("--room requires a name")?.clone(),"--target"=>targets.push(options.next().ok_or("--target requires a URL")?.clone()),_=>return Err("usage: factory release NAME --target URL [--room ROOM] [--yes]".into()) } }
+                while let Some(option)=options.next() { match option.as_str() { "--yes"=>yes=true,"--room"=>room=options.next().ok_or("--room requires a name")?.clone(),"--target"=>targets.push(options.next().ok_or("--target requires a URL")?.clone()),_=>return Err(crate::cli_spec::usage::FACTORY_RELEASE.into()) } }
                 named(&room)?;
                 let agents=host_agents::list()?;
                 // Hold every role's existing setup lock in sorted name order,
@@ -1284,7 +1284,7 @@ pub async fn run(config: &Path, args: &[String]) -> Result<(), Error> {
                 for agent in &selected { let directory=root.join("agents").join(&agent.name); locks.push(tokio::task::spawn_blocking(move||host_lifecycle::SetupLock::acquire_in(&directory,None)).await??); }
                 release(&root,&snapshot,&room,&targets,yes).await
             }
-            _=>Err("usage: safeyolo factory --help".into()),
+            _=>Err(crate::cli_spec::usage::FACTORY.into()),
         }
     }).await
 }
@@ -1331,6 +1331,9 @@ fn show_report(report: &Value) -> Result<(), Error> {
             }
         }
     }
-    println!("Use factory doctor NAME --json for the complete readiness evidence.");
+    println!(
+        "{}",
+        crate::cli_spec::template("factory", "readiness_detail", &[])
+    );
     Ok(())
 }

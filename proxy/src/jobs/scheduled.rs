@@ -605,10 +605,10 @@ fn write_output(path: &Path, output: &[u8]) -> Result<(), Error> {
 
 pub(crate) async fn command(config_path: &Path, args: &[String]) -> Result<i32, Error> {
     let (name, operation, file) = match args {
-        [name, operation, file] if operation == "configure" => {
+        [operation, name, file] if operation == "configure" => {
             (name, operation.as_str(), Some(file))
         }
-        [name, operation] if matches!(operation.as_str(), "status" | "pause" | "resume") => {
+        [operation, name] if matches!(operation.as_str(), "status" | "pause" | "resume") => {
             (name, operation.as_str(), None)
         }
         _ => return Err(super::HELP.into()),
@@ -616,7 +616,7 @@ pub(crate) async fn command(config_path: &Path, args: &[String]) -> Result<i32, 
     host_platform::in_config(config_path.to_owned(), async {
         let root = host_platform::config_dir();
         let result = if operation == "status" {
-            status(&root, name, configurations()?.get(name).ok_or("job schedule not found; use job schedule NAME configure FILE.json")?)?
+            status(&root, name, configurations()?.get(name).ok_or("job schedule not found; use job schedule configure NAME FILE.json")?)?
         } else {
             let path = crate::host_agents::policy_path()?;
             let _lock = crate::approvals::lock_policy(&path)?;

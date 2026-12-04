@@ -24,7 +24,7 @@ mod runsc;
 #[path = "linux_host/shares.rs"]
 pub(crate) mod shares;
 
-pub const HELP: &str = "safeyolo [--instance-dir PATH] host prepare [--system-runsc PATH] [--yes]\nCheck and prepare the Ubuntu or Alpine host for rootless agents.\nReuse valid subordinate UID/GID ranges. Allocate missing ranges through shadow's locked allocator.\nInstall only missing host tools. Prepare an installation-scoped namespace entry and AppArmor profiles when required.\nShow exact host commands and effects before consent and execution, even with cached/passwordless sudo. --yes accepts the explained changes.\nThe agent and proxy continue to run as your host account. Repeat preserves existing instances.\n--system-runsc selects a complete tested system payload; the bundled runtime remains unchanged.";
+pub const HELP: &str = crate::cli_spec::usage::HOST;
 
 pub use safeyolo_guest_archive::{ARCHIVE_BASE, ID_COUNT};
 

@@ -1515,7 +1515,7 @@ pub(super) fn run(root: &Path, args: &[String]) -> Result<(), Error> {
                 result => result.map_err(|error|format!("{error}\nHost changes and attempted operations: {}. Completed changes remain; retry reuses valid prerequisites",if applied.is_empty(){"none".into()}else{applied.join("; ")}).into()),
             }
         }
-        _ => Err(format!("use host prepare\n{}", linux_host::HELP).into()),
+        _ => Err(linux_host::HELP.into()),
     }
 }
 

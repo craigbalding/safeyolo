@@ -14,7 +14,7 @@ fn list(value: &Value) -> &[Value] {
 pub fn emit() {
     let source = include_str!("operator-cli.json");
     let spec: Value = serde_json::from_str(source).expect("parse operator-cli.json");
-    assert_eq!(spec["version"], 1, "unsupported operator CLI specification");
+    assert_eq!(spec["version"], 2, "unsupported operator CLI specification");
     let mut rust = String::from("// Generated from operator-cli.json.\n");
     writeln!(rust, "const SOURCE: &str = {source:?};").unwrap();
     writeln!(
@@ -23,6 +23,17 @@ pub fn emit() {
         text(&spec["global_json"])
     )
     .unwrap();
+    writeln!(
+        rust,
+        "const FLAG_HELP: &str = {:?};",
+        text(&spec["global_help"])
+    )
+    .unwrap();
+    rust.push_str("#[derive(Clone, Copy, Debug, PartialEq, Eq)]\npub enum Handler {\n");
+    for command in list(&spec["commands"]) {
+        writeln!(rust, "    {},", text(&command["handler"])).unwrap();
+    }
+    rust.push_str("}\n");
     rust.push_str("pub static COMMANDS: &[Command] = &[\n");
     let mut names = BTreeSet::new();
     for command in list(&spec["commands"]) {
@@ -32,25 +43,50 @@ pub fn emit() {
             assert!(names.insert(name), "duplicate CLI path: {name}");
             assert_eq!(name.split_whitespace().collect::<Vec<_>>().join(" "), name);
         }
-        let route = match text(&command["route"]) {
-            "host" => "Host",
-            "operator" => "Operator",
-            "watch" => "Watch",
-            "native" => "Native",
-            route => panic!("unknown CLI route {route}"),
+        let handler = text(&command["handler"]);
+        let alternatives: Vec<_> = command["alternatives"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(text)
+            .collect();
+        let constraints = |key| {
+            command[key]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|rule| {
+                    let flags: Vec<_> = list(rule).iter().map(text).collect();
+                    for flag in &flags {
+                        assert!(
+                            *flag == "--json"
+                                || list(&command["options"])
+                                    .iter()
+                                    .any(|o| text(&o[0][0]) == *flag),
+                            "{path}: rule mentions unknown option {flag}"
+                        );
+                    }
+                    format!("&{flags:?}")
+                })
+                .collect::<Vec<_>>()
+                .join(", ")
         };
+        let conflicts = constraints("conflicts");
+        let one_of = constraints("one_of");
+        let requires = constraints("requires");
         writeln!(
             rust,
-            "Command {{ path: {path:?}, aliases: &{aliases:?}, route: Route::{route}, args: {:?}, purpose: {:?}, example: {:?}, trailing: {:?}, literal_help: {:?}, effects: {:?}, advanced: {}, hidden: {}, delegate_help: {}, options: &[",
+            "Command {{ path: {path:?}, aliases: &{aliases:?}, handler: Handler::{handler}, args: {:?}, purpose: {:?}, example: {:?}, trailing: {:?}, alternatives: &{alternatives:?}, effects: {:?}, hidden: {}, json: {}, passthrough: {}, positionals: ({}, {}), conflicts: &[{conflicts}], one_of: &[{one_of}], requires: &[{requires}], options: &[",
             text(&command["args"]),
             text(&command["purpose"]),
-            command["example"].as_str().unwrap_or_default(),
+            text(&command["example"]),
             command["trailing"].as_str().unwrap_or_default(),
-            command["help"].as_str(),
             command["effects"].as_str(),
-            command["advanced"] == true,
             command["hidden"] == true,
-            command["delegate_help"] == true,
+            command["json"] == true,
+            command["passthrough"] == true,
+            command["positionals"][0].as_u64().unwrap(),
+            command["positionals"][1].as_u64().unwrap(),
         ).unwrap();
         let mut flags = BTreeSet::new();
         for option in list(&command["options"]) {
@@ -61,15 +97,44 @@ pub fn emit() {
             }
             writeln!(
                 rust,
-                "OptionSpec {{ forms: &{forms:?}, operand: {:?}, purpose: {:?} }},",
+                "OptionSpec {{ forms: &{forms:?}, operand: {:?}, purpose: {:?}, required: {}, repeatable: {} }},",
                 option[1].as_str(),
                 text(&option[2]),
+                option[3]["required"] == true,
+                option[3]["repeatable"] == true,
             )
             .unwrap();
         }
         rust.push_str("] },\n");
     }
     rust.push_str("];\n");
+    let mut usage = std::collections::BTreeMap::new();
+    for (key, page) in spec["outputs"]["help"].as_object().unwrap() {
+        if let Some(path) = key.strip_suffix(" --help") {
+            usage.insert(path.to_owned(), text(page).to_owned());
+        }
+    }
+    for command in list(&spec["commands"]) {
+        let path = text(&command["path"]);
+        usage.entry(path.to_owned()).or_insert_with(|| {
+            format!("Usage: safeyolo {path} {}", text(&command["args"]))
+                .trim_end()
+                .to_owned()
+        });
+    }
+    // Constants are also available to native owners returning usage through an error.
+    rust.push_str("pub mod usage {\n");
+    usage.insert(
+        "root".into(),
+        text(&spec["outputs"]["help"]["--help"]).to_owned(),
+    );
+    for (path, value) in usage {
+        let name = path.replace([' ', '-'], "_").to_uppercase();
+        writeln!(rust, "pub const {name}: &str = {value:?};").unwrap();
+    }
+    rust.push_str("}\n");
+    let bare: Vec<_> = list(&spec["bare_groups"]).iter().map(text).collect();
+    writeln!(rust, "pub const BARE_GROUPS: &[&str] = &{bare:?};").unwrap();
     let outputs = serde_json::to_string(&spec["outputs"]).unwrap();
     for (family, states) in spec["outputs"].as_object().expect("output families") {
         // Help is emitted verbatim. Braces in its JSON examples are data.

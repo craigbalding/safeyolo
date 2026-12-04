@@ -105,7 +105,7 @@ pub fn pending_restart(runtime: &Value, configured: &Value) -> bool {
     }
     let mut launched = launched.clone();
     let mut configured = configured.clone();
-    if runtime["launcher"] == "supervisor" {
+    if runtime["launcher"]["kind"] == "supervisor" {
         // The supervisor consumes this once at startup, separately from harness
         // arguments. It is not a saved model or launcher setting.
         for configuration in [&mut launched, &mut configured] {
@@ -150,7 +150,7 @@ mod tests {
     fn fresh_identity_confirmation_does_not_make_an_unchanged_factory_need_restart() {
         let configured = json!({"launcher":"supervisor","memory_mb":512,
             "user_default_args":["--model","required-review-model"]});
-        let mut runtime = json!({"runtime_state":"running","launcher":"supervisor",
+        let mut runtime = json!({"runtime_state":"running","launcher":{"kind":"supervisor","source":"agent"},
             "launch_configuration":configured});
         runtime["launch_configuration"]["user_default_args"] = json!([
             "--confirm-fresh-identity",
@@ -165,7 +165,7 @@ mod tests {
         changed = configured.clone();
         changed["memory_mb"] = json!(1024);
         assert!(pending_restart(&runtime, &changed));
-        runtime["launcher"] = json!("tmux-window");
+        runtime["launcher"] = json!({"kind":"tmux-window","source":"agent"});
         assert!(pending_restart(&runtime, &configured));
     }
 

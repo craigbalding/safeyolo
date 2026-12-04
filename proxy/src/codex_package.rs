@@ -238,7 +238,7 @@ pub async fn prefetch(output: &Path) -> Result<(), Error> {
     Ok(())
 }
 
-pub const HELP: &str = "safeyolo codex prefetch DIRECTORY\nsafeyolo codex import DIRECTORY AGENT_HOME\nPrefetch verifies a complete native Codex package for this source and guest platform. Import moves that prepared payload into an unused agent-home path after setup consent; it does not copy authentication.\nExample: safeyolo codex prefetch ./codex-package";
+pub const HELP: &str = crate::cli_spec::usage::CODEX;
 
 pub async fn run(arguments: &[String]) -> Result<(), Error> {
     match arguments {

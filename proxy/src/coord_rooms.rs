@@ -13,7 +13,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-pub const LIFECYCLE_HELP: &str = "safeyolo [--instance-dir PATH] coord start [--binary PINNED_NATS] [--client-port PORT] [--monitor-port PORT]\nsafeyolo [--instance-dir PATH] coord stop|status\nsafeyolo [--instance-dir PATH] coord status|state ROOM [--json]\nsafeyolo [--instance-dir PATH] coord room create NAME\nsafeyolo [--instance-dir PATH] coord room list\nsafeyolo [--instance-dir PATH] coord grant ROOM AGENT [send] [receive] [page_operator] [--operation-id ID]\nsafeyolo [--instance-dir PATH] coord revoke ROOM AGENT [--operation-id ID]\nInstance rooms and membership use the existing SQLite/JetStream store. Agents use the scoped Agent API. start acquires the reviewed NATS 2.14.5 binary through the configured route when missing.\nListener ports default to 127.0.0.1. Host-held coord-federation.json explicitly selects TLS, verified Tailscale or loopback protection and the client listener address; monitoring stays loopback-only. Explicit ports must be distinct and between 1 and 65535. Omitted ports use 4222/8222, or dynamic ports with SAFEYOLO_NATS_TEST_INSTANCE. A running instance is reused unless an explicit port conflicts. Stop Coord before changing live ports; repeat explicit ports on each new start.\nWithout ROOM, status reports the owned NATS process. With ROOM, status and state read the same canonical room inventory, work, signals and lease observations; use --json for full retained records.";
+pub const LIFECYCLE_HELP: &str = crate::cli_spec::usage::COORD;
 
 const NATS_VERSION: &str = "2.14.5";
 pub(crate) const SCHEMA_VERSION: u32 = 14;
@@ -1224,7 +1224,7 @@ pub async fn run(config: &Path, arguments: &[String]) -> Result<(), Error> {
             println!("{}", federation::HELP);
             return Ok(());
         }
-        _ => return Err("usage: safeyolo coord --help".into()),
+        _ => return Err(crate::cli_spec::usage::COORD.into()),
     };
     crate::operator_output::coord(&result)?;
     Ok(())

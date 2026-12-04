@@ -959,7 +959,7 @@ pub fn write_generated_files(
     Ok(changed)
 }
 
-pub const HELP: &str = "safeyolo dispatch generate SOURCE [--output-root SITE] [--check]\nsafeyolo dispatch check-site [--site-root SITE] [--publication-base REVISION]\n\nGenerate deterministic Markdown from a nonsecret manifest. --check fails without writing when output is missing or stale. check-site verifies retained sources, bytes, metadata, links and publication hygiene. These commands do not publish or install a schedule.";
+pub const HELP: &str = crate::cli_spec::usage::DISPATCH;
 
 pub fn run(arguments: &[String]) -> Result<(), Error> {
     if arguments.is_empty() || arguments.iter().any(|a| a == "--help") {

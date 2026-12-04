@@ -45,7 +45,7 @@ use std::{
 };
 use transport::Source;
 
-pub const HELP: &str = "safeyolo [--instance-dir PATH] signals configure FILE\nsafeyolo [--instance-dir PATH] signals status\nsafeyolo [--instance-dir PATH] signals assess RULE\nsafeyolo [--instance-dir PATH] signals publish SOURCE KEY FILE\nsafeyolo signals keygen-update PRIVATE_KEY.der\nsafeyolo signals sign-update BUNDLE.json PRIVATE_KEY.der SIGNED.json\n\nconfigure validates and saves private host sources and response rules. The running proxy follows NATS KV current state and reconciles responses through its existing control loop. No proxy means no automatic response. assess requests current Debian package collection for an explicitly adopted rule; read status for completion. It starts no stopped agent. status shows retained evidence, freshness, authority and action results; delivery is not verification. publish validates an evidence envelope and writes through the selected host-held NATS credential; broker ACLs own publication authority. keygen-update creates a private Ed25519 PKCS#8 key and reports its public key. sign-update writes a signed immutable native check/challenge bundle without executing or adopting it. Source credentials, publisher private keys and endpoints stay outside guests. See docs/signals.md.";
+pub const HELP: &str = crate::cli_spec::usage::SIGNALS;
 
 fn now() -> u64 {
     time::OffsetDateTime::now_utc().unix_timestamp().max(0) as u64

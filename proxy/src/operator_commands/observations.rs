@@ -23,7 +23,7 @@ pub(super) async fn run(args: &[String]) -> Result<(), Error> {
                     runtime = Some(value.as_str());
                 }
             }
-            _ => return Err("usage: observations [--instance ID] [--runtime ID] [--details] [--json]; measurements cover the whole runtime".into()),
+            _ => return Err(crate::cli_spec::usage::OBSERVATIONS.into()),
         }
     }
     let config_path = host_platform::config_path();

@@ -9,7 +9,7 @@ use std::{
 use crate::Error;
 use ring::digest::{Context, SHA256};
 
-pub const HELP: &str = "safeyolo host-package gunzip INPUT [--save ARCHIVE --sha256 SHA256]\nInstaller helper: decode a host tar.gz to standard output.\n--save writes compressed bytes to a new ARCHIVE and checks their release SHA-256 through EOF.\nThe caller must wait for successful decoding and release checksum verification, then validate the complete package before installation. Without --save, the caller verifies the compressed archive checksum separately.";
+pub const HELP: &str = crate::cli_spec::usage::HOST_PACKAGE;
 
 pub fn gunzip(archive: &Path) -> Result<(), Error> {
     decode(File::open(archive)?)
