@@ -996,7 +996,7 @@ Metadata lives in [`controls.toml`](../tests/blackbox/controls.toml). The [assur
   Exact identities: [source inventory](#witness-proxy-project-src-adoption-tests-rs).
 - [tests/proxy_contracts/test_project_lifecycle.py](../tests/proxy_contracts/test_project_lifecycle.py#L53) — Matching native CLI/proxy; owned preparation, room, approval and gateway state; source fixtures do not boot a guest. Evidence: Existing CLI, PTY and NATS drivers; adopted identities, fixed arguments, local memory, exact Factory contracts, brief revisions and failed startup reporting.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-project-lifecycle-py).
-- [proxy/project/src/lifecycle.rs](../proxy/project/src/lifecycle.rs#L119) — Production project component; read-only settings and readiness classification. Evidence: Private identity, fixed-model and authentication/readiness controls; no runtime claim.
+- [proxy/project/src/lifecycle.rs](../proxy/project/src/lifecycle.rs#L147) — Production project component; read-only settings and readiness classification. Evidence: Private identity, fixed-model and authentication/readiness controls; no runtime claim.
   Exact identities: [source inventory](#witness-proxy-project-src-lifecycle-rs-lifecycle-tests).
 
 ### BB-29 — Named policy checks
@@ -4043,8 +4043,9 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 
 Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
 
-- [`cargo test --manifest-path proxy/project/Cargo.toml --lib lifecycle::tests::identity_and_fixed_model_are_checked_without_narrowing_other_authority -- --exact`](../proxy/project/src/lifecycle.rs#L119)
-- [`cargo test --manifest-path proxy/project/Cargo.toml --lib lifecycle::tests::running_is_separate_from_authentication_and_readiness -- --exact`](../proxy/project/src/lifecycle.rs#L141)
+- [`cargo test --manifest-path proxy/project/Cargo.toml --lib lifecycle::tests::fresh_identity_confirmation_does_not_make_an_unchanged_factory_need_restart -- --exact`](../proxy/project/src/lifecycle.rs#L147)
+- [`cargo test --manifest-path proxy/project/Cargo.toml --lib lifecycle::tests::identity_and_fixed_model_are_checked_without_narrowing_other_authority -- --exact`](../proxy/project/src/lifecycle.rs#L170)
+- [`cargo test --manifest-path proxy/project/Cargo.toml --lib lifecycle::tests::running_is_separate_from_authentication_and_readiness -- --exact`](../proxy/project/src/lifecycle.rs#L192)
 
 ## Explicitly outside this control catalogue
 

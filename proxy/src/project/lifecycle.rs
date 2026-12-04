@@ -255,9 +255,7 @@ pub(super) async fn run(config: &Path, words: &[String]) -> Result<i32, Error> {
             };
             let runtime = host_lifecycle::runtime(agent).await?;
             let configured = serde_json::to_value(agent)?;
-            let pending = runtime["runtime_state"] == "running" && runtime["launch_configuration"].is_object()
-                && ["folder","memory_mb","mounts","launcher","host_script","user_default_args"].iter()
-                    .any(|field|runtime["launch_configuration"][*field] != configured[*field]);
+            let pending = checks::pending_restart(&runtime, &configured);
             value["agents"].as_array_mut().unwrap().push(json!({"logical":logical,"name":agent.name,"agent_id":agent.id,
                 "preparation":preparation,"configuration":agent,"runtime":runtime,"pending_restart":pending}));
         }

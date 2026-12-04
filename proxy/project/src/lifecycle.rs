@@ -98,6 +98,34 @@ pub fn check_agent(
     Ok(())
 }
 
+pub fn pending_restart(runtime: &Value, configured: &Value) -> bool {
+    let launched = &runtime["launch_configuration"];
+    if runtime["runtime_state"] != "running" || !launched.is_object() {
+        return false;
+    }
+    let mut launched = launched.clone();
+    let mut configured = configured.clone();
+    if runtime["launcher"] == "supervisor" {
+        // The supervisor consumes this once at startup, separately from harness
+        // arguments. It is not a saved model or launcher setting.
+        for configuration in [&mut launched, &mut configured] {
+            if let Some(args) = configuration["user_default_args"].as_array_mut() {
+                args.retain(|arg| arg != "--confirm-fresh-identity");
+            }
+        }
+    }
+    [
+        "folder",
+        "memory_mb",
+        "mounts",
+        "launcher",
+        "host_script",
+        "user_default_args",
+    ]
+    .iter()
+    .any(|field| launched[*field] != configured[*field])
+}
+
 pub fn readiness(runtime: &Value, authentication: &Value) -> Value {
     let running = runtime["runtime_state"] == "running" && runtime["agent_state"] == "running";
     let authenticated = if authentication["configuration"] == "none" {
@@ -117,6 +145,29 @@ pub fn readiness(runtime: &Value, authentication: &Value) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fresh_identity_confirmation_does_not_make_an_unchanged_factory_need_restart() {
+        let configured = json!({"launcher":"supervisor","memory_mb":512,
+            "user_default_args":["--model","required-review-model"]});
+        let mut runtime = json!({"runtime_state":"running","launcher":"supervisor",
+            "launch_configuration":configured});
+        runtime["launch_configuration"]["user_default_args"] = json!([
+            "--confirm-fresh-identity",
+            "--model",
+            "required-review-model"
+        ]);
+        assert!(!pending_restart(&runtime, &configured));
+        assert!(!pending_restart(&runtime, &runtime["launch_configuration"]));
+        let mut changed = configured.clone();
+        changed["user_default_args"] = json!(["--model", "different-model"]);
+        assert!(pending_restart(&runtime, &changed));
+        changed = configured.clone();
+        changed["memory_mb"] = json!(1024);
+        assert!(pending_restart(&runtime, &changed));
+        runtime["launcher"] = json!("tmux-window");
+        assert!(pending_restart(&runtime, &configured));
+    }
 
     #[test]
     fn identity_and_fixed_model_are_checked_without_narrowing_other_authority() {
