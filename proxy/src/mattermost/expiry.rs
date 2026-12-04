@@ -252,7 +252,7 @@ impl Adapter {
         };
         if payload["user_id"] != self.config.operator
             || context["adapter_id"] != self.config.id
-            || !context.as_object().is_some_and(|fields| fields.len() == 3)
+            || context.as_object().is_none_or(|fields| fields.len() != 3)
             || !payload
                 .get("root_id")
                 .is_none_or(|value| value.is_null() || value == "")
