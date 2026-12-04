@@ -9124,7 +9124,7 @@
       "aliases": [],
       "example": "agent launcher-session work REQUEST_ID",
       "hidden": true,
-      "json": false,
+      "json": true,
       "handler": "AgentLauncherSession",
       "positionals": [
         2,

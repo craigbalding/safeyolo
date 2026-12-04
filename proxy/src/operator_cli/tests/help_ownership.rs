@@ -44,6 +44,42 @@ fn prose(text: &str) -> bool {
         })
 }
 
+/// Match complete, contract-owned copy even when an output branch has an unrelated name.
+fn copied_from(text: &str) -> Option<&'static String> {
+    static COPY: std::sync::LazyLock<std::collections::BTreeMap<String, String>> =
+        std::sync::LazyLock::new(|| {
+            let spec: serde_json::Value = serde_json::from_str(cli_spec::source()).unwrap();
+            let mut copy = std::collections::BTreeMap::new();
+            for cmd in spec["commands"].as_array().unwrap() {
+                let owner = cmd["path"].as_str().unwrap();
+                copy.insert(
+                    format!("safeyolo {}", cmd["example"].as_str().unwrap()),
+                    owner.to_owned(),
+                );
+                for field in ["purpose", "effects"]
+                    .into_iter()
+                    .map(|key| &cmd[key])
+                    .chain(
+                        cmd["options"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .map(|option| &option[2]),
+                    )
+                {
+                    if let Some(value) = field.as_str()
+                        && prose(value)
+                    {
+                        copy.entry(value.split_whitespace().collect::<Vec<_>>().join(" "))
+                            .or_insert_with(|| owner.to_owned());
+                    }
+                }
+            }
+            copy
+        });
+    COPY.get(&text.split_whitespace().collect::<Vec<_>>().join(" "))
+}
+
 fn usage(text: &str) -> bool {
     text.lines().any(|line| {
         let lower = line.trim_start().to_ascii_lowercase();
@@ -107,15 +143,18 @@ impl Check {
             .filter(|s| !s.is_empty())
             .collect::<Vec<_>>()
             .join(" ");
-        let owner = cli_spec::COMMANDS
-            .iter()
-            .filter(|command| format!(" {words} ").contains(&format!(" {} ", command.path)))
-            .max_by_key(|command| command.path.len());
+        let owner = copied_from(value).map(String::as_str).or_else(|| {
+            cli_spec::COMMANDS
+                .iter()
+                .filter(|command| format!(" {words} ").contains(&format!(" {} ", command.path)))
+                .max_by_key(|command| command.path.len())
+                .map(|cmd| cmd.path)
+        });
         self.findings.push((
             span.start().line,
             owner.map_or_else(
                 || "missing or unidentified contract entry".into(),
-                |cmd| format!("move help to the contract entry for `{}`", cmd.path),
+                |cmd| format!("move help to the contract entry for `{cmd}`"),
             ),
         ));
     }
@@ -223,11 +262,30 @@ impl<'ast> Visit<'ast> for Check {
         visit::visit_expr(self, expr);
     }
 
+    fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
+        if matches!(call.func.as_ref(),Expr::Path(p) if p.path.is_ident("Err")) {
+            let mut values = Vec::new();
+            strings(call.args.to_token_stream(), &mut values);
+            for literal in values {
+                let value = literal.value();
+                if value.trim_start().starts_with("safeyolo ") || copied_from(&value).is_some() {
+                    self.report(literal.span(), &value);
+                }
+            }
+        }
+        visit::visit_expr_call(self, call);
+    }
+
     fn visit_macro(&mut self, m: &'ast Macro) {
         let mut literals = Vec::new();
         strings(m.tokens.clone(), &mut literals);
         for literal in literals {
-            if usage(&literal.value()) {
+            if usage(&literal.value())
+                || (matches!(
+                    m.path.get_ident().map(ToString::to_string).as_deref(),
+                    Some("println" | "eprintln" | "print" | "eprint" | "write" | "writeln")
+                ) && copied_from(&literal.value()).is_some())
+            {
                 self.report(literal.span(), &literal.value());
             }
         }
@@ -281,6 +339,8 @@ impl<'ast> Visit<'ast> for Check {
 fn scan(source: &str) -> Vec<(usize, String)> {
     let mut check = Check::default();
     check.visit_file(&syn::parse_file(source).expect("parse Rust source"));
+    check.findings.sort();
+    check.findings.dedup();
     check.findings
 }
 
@@ -298,12 +358,6 @@ fn walk(path: &Path, issues: &mut Vec<String>) {
                 && !path
                     .components()
                     .any(|c| c.as_os_str() == "safeyolo" || c.as_os_str() == "safeyolo.rs")
-            {
-                continue;
-            }
-            if !["help", "usage:", "example:", "use "]
-                .iter()
-                .any(|marker| source.to_ascii_lowercase().contains(marker))
             {
                 continue;
             }
@@ -337,6 +391,16 @@ fn rejects_authored_pages_but_accepts_contract_rendering_and_diagnostics() {
     );
     for source in [
         &duplicate,
+        &format!(
+            "fn list() {{ println!({:?}); }}",
+            cli_spec::find(&["approvals", "list"])
+                .unwrap()
+                .help()
+                .lines()
+                .next()
+                .unwrap()
+        ),
+        r#"fn run() { return Err("safeyolo invented ACTION --flag VALUE".into()); }"#,
         r#"fn leaf_help() -> String { "Read one record.".to_owned() }"#,
         r#"fn run(flag:&str) {if flag=="--help" {println!("{}", concat!("Read ", "this record."));}}"#,
         r#"fn run() {return Err("Use agent add NAME FOLDER.");}"#,

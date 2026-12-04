@@ -39,7 +39,7 @@ fn files(path: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
 
 #[test]
 fn existing_group_overviews_keep_their_approved_output() {
-    use sha2::{Digest, Sha256};
+    use ring::digest::{SHA256, digest as hash};
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().join("unconfigured");
     for line in include_str!("fixtures/overview-hashes.txt").lines() {
@@ -52,7 +52,11 @@ fn existing_group_overviews_keep_their_approved_output() {
         let output = invoke(&root, &args);
         assert!(output.status.success(), "{path}");
         assert_eq!(
-            format!("{:x}", Sha256::digest(&output.stdout)),
+            hash(&SHA256, &output.stdout)
+                .as_ref()
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect::<String>(),
             digest,
             "{path}"
         );
