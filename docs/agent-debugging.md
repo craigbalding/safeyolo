@@ -271,8 +271,8 @@ VM helper and restarting the agent:
 
 ```sh
 safeyolo agent diagnostics NAME
-safeyolo agent diagnostics NAME relays
-safeyolo agent diagnostics NAME dump
+safeyolo agent diagnostics relays NAME
+safeyolo agent diagnostics dump NAME
 ```
 
 `agent diagnostics` reports reconciled runtime/control and shell observations.
@@ -298,7 +298,7 @@ Responses identify stale heartbeats and accepted shell connections still
 awaiting execution. VM state with an old heartbeat is an observation from
 that time, not evidence of current queue responsiveness.
 
-`agent diagnostics NAME relays` lists flow IDs, types, phases, transferred bytes and buffered bytes.
+`agent diagnostics relays NAME` lists flow IDs, types, phases, transferred bytes and buffered bytes.
 Its JSON records also include acceptance/progress times and endpoint FDs.
 `relay_fd_count` counts tracked data endpoints; control listener/client FDs are
 reported separately. These are relevant owned-descriptor counts, not a scan of
@@ -306,7 +306,7 @@ every FD opened internally by Virtualization. Listings use bounded pages and
 one client deadline. Flow IDs belong to one helper instance; they cannot be
 carried across a restart.
 
-`agent diagnostics NAME dump` prints the helper's JSON dump. If you need to
+`agent diagnostics dump NAME` prints the helper's JSON dump. If you need to
 retain it, set `umask 077` and redirect the output to a new private file.
 The dump includes identity, cached VM state, executor health,
 counts, the oldest 256 active flows, and up to 64 recent completed/error records
@@ -317,8 +317,8 @@ To recover a pathological connection, list it first. Replace `INSTANCE` with
 the helper instance ID from that list, and `42` with the selected flow ID.
 
 ```sh
-safeyolo agent diagnostics NAME relays
-safeyolo agent diagnostics NAME cancel INSTANCE 42
+safeyolo agent diagnostics relays NAME
+safeyolo agent diagnostics cancel NAME INSTANCE 42
 ```
 
 Cancellation terminates that network or shell

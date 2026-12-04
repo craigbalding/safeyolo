@@ -9,7 +9,7 @@ things the code no longer provides (or never provided).
 How it works
 ------------
 
-1. Read the native CLI's authoritative usage strings. Build a command/flag
+1. Read the native CLI contract. Build a command/flag
    map without importing the retired Python CLI or building Rust.
 2. Walk every fenced code block and inline code span in the user-facing doc
    allowlist.
@@ -124,58 +124,20 @@ def _check_readme_quick_start(surface: dict[str, set[str]]) -> list[str]:
 
 
 def _native_cli_surface() -> dict[str, set[str]]:
-    """Read commands/flags from the specification and remaining usage strings.
-
-    This keeps the existing source-only doc check usable before a Rust build.
-    Native help and its parser are also checked by native_host_cli tests.
-    """
-    surface: dict[str, set[str]] = {"": set()}
-    for relative in (
-        "proxy/src/bin/safeyolo.rs", "proxy/src/bin/safeyolo/help.rs", "proxy/src/tls_commands.rs", "proxy/src/host_commands.rs", "proxy/src/host_launch.rs", "proxy/src/demo.rs", "proxy/src/lab.rs", "proxy/src/factory.rs",
-        "proxy/src/bin/safeyolo/credential_commands.rs",
-        "proxy/src/policy_feeds.rs",
-        "proxy/src/signals.rs",
-        "proxy/src/host_client_auth.rs",
-        "proxy/src/coord_rooms.rs", "proxy/src/coord_rooms/inventory.rs",
-        "proxy/src/coord_rooms/work_cli.rs", "proxy/src/coord_rooms/signals_cli.rs",
-        "proxy/src/coord_rooms/room_status.rs", "proxy/src/coord_operator.rs", "proxy/src/mattermost.rs",
-        "proxy/src/dispatch.rs", "proxy/src/dispatch/request.rs",
-        "proxy/src/coord_operator/catch_up.rs",
-        "proxy/src/factory_proposals/commands.rs", "proxy/src/operator_commands.rs",
-        "proxy/src/operator_commands/configure.rs",
-        "proxy/src/ssh_proxy.rs", "proxy/src/guest_acquisition.rs", "proxy/src/linux_host.rs", "proxy/src/jobs.rs",
-        "proxy/src/guest_acquisition/components.rs",
-        "proxy/src/guest_acquisition/kernel.rs",
-        "proxy/src/instance.rs",
-    ):
-        source = (REPO_ROOT / relative).read_text()
-        for literal in re.findall(r'"(safeyolo (?:[^"\\]|\\.)*)"', source):
-            for usage in json.loads('"' + literal.replace("\n", r"\n") + '"').splitlines():
-                if not usage.startswith("safeyolo "):
-                    continue
-                rest = usage.removeprefix("safeyolo ")
-                while rest.startswith("["):
-                    global_options, rest = rest.split("]", 1)
-                    surface[""].update(re.findall(r"--?[a-z][a-z0-9-]*", global_options))
-                    rest = rest.strip()
-                flags = set(re.findall(r"(?<![\w-])--?[a-z][a-z0-9-]*", rest))
-                paths = [""]
-                for token in rest.split():
-                    if not re.fullmatch(r"[a-z][a-z-]*(?:\|[a-z][a-z-]*)*", token):
-                        break
-                    paths = [" ".join((path, word)).strip() for path in paths for word in token.split("|")]
-                    for path in paths:
-                        surface.setdefault(path, set())
-                for path in paths:
-                    surface[path].update(flags)
+    """Read the contract used by the compiled CLI."""
     specification = json.loads((REPO_ROOT / "proxy/operator-cli.json").read_text())
-    global_options = specification["outputs"]["help"]["--help"].split("\nOptions\n", 1)[1].split("\n\n", 1)[0]
-    surface[""].update(re.findall(r"--?[a-z][a-z0-9-]*", global_options))
+    surface = {"": set(specification["global_options"])}
+    for group in specification["bare_groups"]:
+        surface.setdefault(group, set())
     for command in specification["commands"]:
-        flags = {form for forms, _operand, _purpose in command["options"] for form in forms}
-        flags.add("--json")
+        flags = {form for option in command["options"] for form in option[0]}
+        flags.update(("--help", "-h"))
+        if command["json"]:
+            flags.add("--json")
         for path in [command["path"], *command["aliases"]]:
-            surface.setdefault(path.partition(" ")[0], set())
+            words = path.split()
+            for length in range(1, len(words)):
+                surface.setdefault(" ".join(words[:length]), set())
             surface.setdefault(path, set()).update(flags)
     return surface
 
@@ -228,10 +190,17 @@ def _validate_line(
     i = 1
     # Native instance selection precedes the command. Resolve the command
     # after its path value so its own flags still receive the normal check.
-    if i < len(tokens) and tokens[i] in {"--instance-dir", "--config"}:
-        if tokens[i] not in surface.get("", set()) or i + 1 >= len(tokens):
-            return f"unknown global flag or missing path: `{tokens[i]}`"
-        i += 2
+    global_flags = surface.get("", set())
+    json_requested = False
+    while i < len(tokens) and tokens[i] in global_flags:
+        option = tokens[i]
+        i += 1
+        if option in {"--instance-dir", "--config"}:
+            if i == len(tokens):
+                return f"missing path for global flag: `{option}`"
+            i += 1
+        elif option == "--json":
+            json_requested = True
     while i < len(tokens):
         candidate = " ".join(path + [tokens[i]])
         if candidate in surface:
@@ -246,7 +215,7 @@ def _validate_line(
         command != key and command.startswith(group_prefix)
         for command in surface
     )
-    if is_group and i < len(tokens):
+    if is_group and (not key or not surface.get(key)) and i < len(tokens):
         token = tokens[i]
         if (
             not token.startswith("-")
@@ -257,7 +226,9 @@ def _validate_line(
             return f"unknown command: `safeyolo {attempted}` — no such command"
 
     # Native entries provide --help through their existing command dispatch.
-    allowed = surface.get(key, set()) | surface.get("", set()) | {"--help"}
+    allowed = surface.get(key, set()) | {"--help", "-h"}
+    if json_requested and key and "--json" not in allowed:
+        return f"unknown flag `--json` for `safeyolo {key}`"
 
     # Walk remaining tokens; validate flags
     for tok in tokens[i:]:

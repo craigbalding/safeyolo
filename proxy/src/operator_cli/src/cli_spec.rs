@@ -12,34 +12,31 @@ impl std::fmt::Display for UsageError {
 }
 impl std::error::Error for UsageError {}
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Route {
-    Host,
-    Operator,
-    Watch,
-    /// Keep the command's current parser, payload format and execution owner.
-    Native,
-}
-
 pub struct Command {
     pub path: &'static str,
     aliases: &'static [&'static str],
-    pub route: Route,
+    pub handler: Handler,
     args: &'static str,
     purpose: &'static str,
     example: &'static str,
     trailing: &'static str,
-    literal_help: Option<&'static str>,
+    alternatives: &'static [&'static str],
     effects: Option<&'static str>,
-    advanced: bool,
     hidden: bool,
-    delegate_help: bool,
+    json: bool,
+    passthrough: bool,
+    positionals: (usize, usize),
+    one_of: &'static [&'static [&'static str]],
+    conflicts: &'static [&'static [&'static str]],
+    requires: &'static [&'static [&'static str]],
     options: &'static [OptionSpec],
 }
 
 pub struct OptionSpec {
     forms: &'static [&'static str],
     pub operand: Option<&'static str>,
+    required: bool,
+    repeatable: bool,
     purpose: &'static str,
 }
 
@@ -67,97 +64,201 @@ pub fn watch_key(action: &str) -> &'static str {
 }
 
 pub fn find(args: &[impl AsRef<str>]) -> Option<&'static Command> {
+    resolve(args).map(|(command, _)| command)
+}
+
+pub fn resolve(args: &[impl AsRef<str>]) -> Option<(&'static Command, usize)> {
     COMMANDS
         .iter()
-        .filter(|command| {
+        .flat_map(|command| {
             std::iter::once(command.path)
                 .chain(command.aliases.iter().copied())
-                .any(|path| {
-                    let words = path.split_whitespace().collect::<Vec<_>>();
-                    args.len() >= words.len()
-                        && words
-                            .iter()
-                            .zip(args)
-                            .all(|(word, argument)| *word == argument.as_ref())
-                })
+                .map(move |path| (command, path))
         })
-        .max_by_key(|command| command.path.split_whitespace().count())
+        .filter_map(|(command, path)| {
+            let length = path.split_whitespace().count();
+            (args.len() >= length
+                && path
+                    .split_whitespace()
+                    .zip(args)
+                    .all(|(word, arg)| word == arg.as_ref()))
+            .then_some((command, length))
+        })
+        .max_by_key(|(_, length)| *length)
 }
 
 impl Command {
+    pub fn matches_path(&self, path: &str) -> bool {
+        self.path == path || self.aliases.contains(&path)
+    }
+
     pub fn option(&self, flag: &str) -> Option<&'static OptionSpec> {
         self.options
             .iter()
             .find(|option| option.forms.contains(&flag))
     }
 
-    pub fn help(&self) -> String {
-        if let Some(help) = self.literal_help {
-            return help.to_owned();
-        }
-        let mut output = format!("{}\n\nUsage: safeyolo {}", self.purpose, self.path);
-        for token in [self.args, self.trailing] {
-            if !token.is_empty() {
-                write!(output, " {token}").unwrap();
+    pub fn usage(&self) -> String {
+        let mut usage = format!("safeyolo {}", self.path);
+        for part in [self.args, self.trailing] {
+            if !part.is_empty() {
+                write!(usage, " {part}").unwrap();
             }
         }
-        output.push('\n');
-        if !self.aliases.is_empty() {
-            writeln!(output, "Also accepts {}.", self.aliases.join(", ")).unwrap();
+        usage
+    }
+
+    pub fn help(&self) -> String {
+        let mut output = format!("{}\n\nUsage\n  {}\n", self.purpose, self.usage());
+        for form in self.alternatives {
+            writeln!(output, "  safeyolo {} {form}", self.path).unwrap();
         }
-        writeln!(output, "\nOptions\n  --json  {JSON_HELP}").unwrap();
+        if !self.aliases.is_empty() {
+            writeln!(output, "\nAlso accepts {}.", self.aliases.join(", ")).unwrap();
+        }
+        if let Some(effects) = self.effects {
+            writeln!(output, "\n{effects}").unwrap();
+        }
+        output.push_str("\nOptions\n");
+        if self.json {
+            writeln!(output, "  --json  {JSON_HELP}").unwrap();
+        }
         for option in self.options {
             let operand = option
                 .operand
                 .map_or(String::new(), |label| format!(" {label}"));
+            let qualifier = match (option.required, option.repeatable) {
+                (true, true) => " Required. Repeatable.",
+                (true, false) => " Required.",
+                (false, true) => " Repeatable.",
+                _ => "",
+            };
             writeln!(
                 output,
-                "  {}{operand}  {}",
+                "  {}{operand}  {}{qualifier}",
                 option.forms.join(", "),
                 option.purpose
             )
             .unwrap();
         }
-        if !self.example.is_empty() {
-            writeln!(output, "\nExample: safeyolo {}", self.example).unwrap();
+        writeln!(output, "  -h, --help  {FLAG_HELP}").unwrap();
+        for group in self.one_of {
+            writeln!(output, "  Choose exactly one of {}.", group.join(", ")).unwrap();
         }
-        if let Some(effects) = self.effects {
-            writeln!(output, "\n{effects}").unwrap();
+        for group in self.conflicts {
+            writeln!(output, "  Choose at most one of {}.", group.join(", ")).unwrap();
         }
+        for pair in self.requires {
+            writeln!(output, "  {} requires {}.", pair[0], pair[1]).unwrap();
+        }
+        writeln!(output, "\nExample\n  safeyolo {}", self.example).unwrap();
         output
+    }
+
+    /// Check the operator-owned part of argv. Path and payload operands keep their OS bytes.
+    pub fn parse(
+        &self,
+        args: &[std::ffi::OsString],
+        mut json: bool,
+    ) -> Result<(Vec<std::ffi::OsString>, bool), UsageError> {
+        use std::{collections::BTreeSet, ffi::OsStr, os::unix::ffi::OsStrExt};
+        let error = |message: String| {
+            UsageError(format!("{message}\nOptions: safeyolo {} --help", self.path))
+        };
+        let mut seen = BTreeSet::new();
+        let mut positional = 0;
+        let mut parsed = Vec::new();
+        let mut arguments = args.iter();
+        while let Some(word) = arguments.next() {
+            if word == "--" {
+                if !self.passthrough {
+                    positional += arguments.len();
+                }
+                parsed.push(word.clone());
+                parsed.extend(arguments.cloned());
+                break;
+            }
+            if word == "--json" {
+                json = true;
+                continue;
+            }
+            if word == "-" || !word.as_bytes().starts_with(b"-") {
+                positional += 1;
+                parsed.push(word.clone());
+                continue;
+            }
+            let mut parts = word.as_bytes().splitn(2, |byte| *byte == b'=');
+            let name = OsStr::from_bytes(parts.next().unwrap()).to_string_lossy();
+            let inline = parts.next().map(OsStr::from_bytes);
+            let option = self
+                .option(&name)
+                .ok_or_else(|| error(format!("Unknown option for {}: {name}.", self.path)))?;
+            if !seen.insert(option.name()) && !option.repeatable {
+                return Err(error(format!("Duplicate option {name}.")));
+            }
+            parsed.push(option.name().into());
+            if option.operand.is_some() {
+                let value = inline
+                    .or_else(|| arguments.next().map(|arg| arg.as_os_str()))
+                    .ok_or_else(|| error(format!("{name} requires a value.")))?;
+                parsed.push(value.to_owned());
+            } else if inline.is_some() {
+                return Err(error(format!("{name} does not take a value.")));
+            }
+        }
+        if json {
+            if !self.json {
+                return Err(error(format!("{} does not support --json.", self.path)));
+            }
+            seen.insert("--json");
+        }
+        for option in self.options {
+            if option.required && !seen.contains(option.name()) {
+                return Err(error(format!("{} requires {}.", self.path, option.name())));
+            }
+        }
+        for group in self.one_of {
+            if group.iter().filter(|flag| seen.contains(**flag)).count() != 1 {
+                return Err(error(format!(
+                    "Choose exactly one of {}.",
+                    group.join(", ")
+                )));
+            }
+        }
+        for group in self.conflicts {
+            if group.iter().filter(|flag| seen.contains(**flag)).count() > 1 {
+                return Err(error(format!("Choose one of {}.", group.join(", "))));
+            }
+        }
+        for rule in self.requires {
+            if seen.contains(rule[0]) && !seen.contains(rule[1]) {
+                return Err(error(format!("{} requires {}.", rule[0], rule[1])));
+            }
+        }
+        if !(self.positionals.0..=self.positionals.1).contains(&positional) {
+            return Err(UsageError(template(
+                "errors",
+                "incomplete",
+                &[
+                    ("family", self.path.split_whitespace().next().unwrap()),
+                    ("path", self.path),
+                    ("usage", &format!("Usage: {}", self.usage())),
+                ],
+            )));
+        }
+        Ok((parsed, json))
     }
 }
 
 pub fn help(args: &[String]) -> Option<String> {
-    if let Some(page) = output("help")[args.join(" ")].as_str() {
+    let path = args.join(" ");
+    if let Some(page) = output("help")[&path].as_str() {
         return Some(page.to_owned());
     }
-    if args == ["agent"] {
-        let mut result = String::from("Agents\n\n");
-        for advanced in [false, true] {
-            if advanced {
-                result.push_str("\nAdvanced\n");
-            }
-            for command in COMMANDS.iter().filter(|command| {
-                command.advanced == advanced
-                    && !command.hidden
-                    && command.path.starts_with("agent ")
-            }) {
-                writeln!(
-                    result,
-                    "  {:<26} {}",
-                    format!("{} {}", &command.path[6..], command.args).trim_end(),
-                    command.purpose
-                )
-                .unwrap();
-            }
-        }
-        result.push_str("\nUse agent COMMAND --help for options and examples.\n");
-        return Some(result);
+    if let Some(command) = find(args) {
+        return Some(command.help());
     }
-    find(args)
-        .filter(|command| !command.delegate_help || command.literal_help.is_some())
-        .map(Command::help)
+    None
 }
 
 pub fn reference() -> String {

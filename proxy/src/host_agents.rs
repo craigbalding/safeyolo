@@ -292,10 +292,7 @@ pub(crate) async fn saved_mount(
             (destination, Some(operand))
         }
         "remove" => (crate::host_boot::guest_mount_destination(operand)?, None),
-        _ => return Err(
-            "use agent mounts add|update NAME HOST:GUEST[:ro], or agent mounts remove NAME GUEST"
-                .into(),
-        ),
+        _ => return Err(crate::cli_spec::usage::AGENT_MOUNTS.into()),
     };
     let mut document = read_document(&path)?;
     let before = document.to_string();

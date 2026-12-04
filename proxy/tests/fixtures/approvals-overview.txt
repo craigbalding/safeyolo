@@ -1,0 +1,14 @@
+Approvals — review and decide requested access
+
+  list                      List pending requests
+  show ID                   Read the permission and offered options
+  explain ID                Explain the selected option without deciding
+  approve / reject ID       Decide through the existing resolver
+  ask / context ID          Request or read agent context
+  review --agent NAME       Review a selected agent's requests
+  delegations               Inspect saved reviewers
+  delegation --help         Check, apply or revoke a named delegation
+  share ID --helper NAME    Share selected diagnostic/approval reads
+  narrow-diagnostics --help Narrow a diagnostic disclosure proposal
+
+Use approvals ACTION --help for syntax and effects. Decide directly: safeyolo watch

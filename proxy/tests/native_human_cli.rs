@@ -41,7 +41,7 @@ fn approved_help_sequences_are_exact_and_create_no_instance() {
     let root = scratch.path().join("absent instance");
     let spec: Value = serde_json::from_str(include_str!("../operator-cli.json")).unwrap();
     // This digest covers the 100 literal approved text blocks at 78a0fd6b,
-    // excluding the separately labelled historical debug capture (block 8).
+    // excluding the historical debug capture and using action-first schedule syntax.
     // It is computed from the approved input, never from product output.
     let mut approved = ring::digest::Context::new(&ring::digest::SHA256);
     let examples = spec["examples"].as_array().unwrap();
@@ -67,7 +67,7 @@ fn approved_help_sequences_are_exact_and_create_no_instance() {
             .iter()
             .map(|byte| format!("{byte:02x}"))
             .collect::<String>(),
-        "596f3d0dbb4e92f7ef93d7512a038b5a78d05a267e5df997970745bbbdcb1587"
+        "4bc5277797ea6fa2d7794350b10f1d7d4f0510e8b627f7f2a9ef470ce1618265"
     );
     for (command, expected) in spec["outputs"]["help"].as_object().unwrap() {
         let arguments = shlex::split(command).unwrap();

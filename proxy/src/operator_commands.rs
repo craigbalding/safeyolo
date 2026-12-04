@@ -22,54 +22,9 @@ pub(crate) use watch::run as watch_approvals;
 
 /// Each command family owns its syntax and relevant evidence limits.
 pub fn help(group: &str) -> &'static str {
-    match group {
-        "resources" => {
-            "safeyolo [--instance-dir PATH] resources [stream NAME] [--offset NUMBER] [--deep] [--json]\nRead ranked retained-data owners, capture backlog, temporary work, separate proxy/NATS process evidence and recent observations for this instance. --deep explicitly compares at most 64 MiB/4096 retained HTTP body references and reads bounded NATS detail. Use stream NAME for its paged consumer detail; --offset continues the selected stream or broker page. No payload content or repair is returned. Allocator walks remain a separate explicit stats?allocator=true read."
-        }
-        "inspect" => {
-            "safeyolo [--instance-dir PATH] inspect [--factory NAME] [--agent NAME]\ninspect keeps selection only in this session; it never changes a script's target.\nFactory roles come from the existing selected snapshot; live state supplies readiness.\nSharing permits selected diagnostic/approval reads only. A named approval delegation separately permits bounded Helper decisions. Other Helper work prepares a human decision.\nIf evidence or the model is unavailable, direct policy controls and local logs/diagnose remain usable."
-        }
-        "traffic" => {
-            "safeyolo [--instance-dir PATH] traffic list [--agent NAME] [--filter EXPRESSION] [--json]\nsafeyolo [--instance-dir PATH] traffic show ID|body ID request|response|websocket ID|message ID NUMBER [--offset BYTES] [--agent NAME] [--json]\nsafeyolo [--instance-dir PATH] traffic export ID FORMAT FILE [--agent NAME]\nExports: raw, raw_request, raw_response, curl, httpie, har, zhar.\nGenerated commands are saved or displayed as evidence, never executed.\nIf evidence or the model is unavailable, direct policy controls and local logs/diagnose remain usable."
-        }
-        "approvals" => {
-            "safeyolo [--instance-dir PATH] approvals list [--agent NAME] [--json]\nsafeyolo [--instance-dir PATH] approvals show|explain|approve|reject ID [--option ID] [--agent NAME] [--json]\nsafeyolo [--instance-dir PATH] approvals narrow-diagnostics ID --file SELECTION.json [--json]\nsafeyolo [--instance-dir PATH] approvals ask|context ID [--agent NAME] [--json]\nsafeyolo [--instance-dir PATH] approvals delegations [--json]\nsafeyolo [--instance-dir PATH] approvals delegation check|preview|apply|revoke NAME --file PROPOSAL.json [--json]\nsafeyolo [--instance-dir PATH] approvals review --agent NAME\nsafeyolo [--instance-dir PATH] approvals share ID --helper NAME [--agent NAME]\nSharing permits selected diagnostic/approval reads only. A named approval delegation separately permits bounded Helper decisions. Other Helper work prepares a human decision.\nEach approval shows its fixed permission and options. Inspect leaves it pending.\nExplain shows SafeYolo facts, the selected option's effect, non-grants and unknown scope. It records an audit event and leaves the approval unchanged.\nAsk sends a fixed context question to the requesting agent's existing Coord room. Context reads its untrusted reply separately. Neither changes approval authority. Delivery failure or the 120-second reply deadline leaves approve/reject usable. Repeating ask reads the same exchange while it is open; ask again after a timeout to send a new question.\nPersistent network approval is reusable for the selected agent and host/port. Persistent credential approval changes shared policy. The run option instead binds supported access to the current worker run.\nGateway risk approval defaults to once; --option selects an offered lifetime. A missing-route challenge offers a finite run-bound exception only after explicit escalation. Service access can require an offered credential option.\nReject records a refusal without adding a policy deny rule. Terminal decisions cannot grant again.\nIf evidence or the model is unavailable, direct policy controls and local logs/diagnose remain usable."
-        }
-        "support" => {
-            "safeyolo [--instance-dir PATH] support grants [--json]\nsafeyolo [--instance-dir PATH] support verify GRANT TARGET --agent SUPPORT [--home HOME] [--json]\nsafeyolo [--instance-dir PATH] support notices --agent SUPPORT [--home HOME] [--since CURSOR] [--lines NUMBER] [--json]\nsafeyolo [--instance-dir PATH] support result OPERATION_ID --agent SUPPORT [--home HOME] [--output] [--json]\nsafeyolo [--instance-dir PATH] support receipts [--agent TARGET] [--lines NUMBER] [--json]\nsafeyolo [--instance-dir PATH] support receipt|recover OPERATION_ID [--initiator PRINCIPAL] [--output] [--json]\nsafeyolo [--instance-dir PATH] support preview|apply|revoke|report NAME --file PROPOSAL.json [--json]\nSharing permits selected diagnostic/approval reads only. A named approval delegation separately permits bounded Helper decisions. Other Helper work prepares a human decision.\nIf evidence or the model is unavailable, direct policy controls and local logs/diagnose remain usable."
-        }
-        "logs" => {
-            "safeyolo [--instance-dir PATH] logs [--file PATH ...] [--agent NAME] [--tail NUMBER] [--event PREFIX] [--request-id ID] [--severity LEVEL] [--raw|--json]\nsafeyolo [--instance-dir PATH] logs list [--instance ID] [--runtime ID] [--sandbox-run ID] [--file PATH ...] [--agent NAME] [--lines NUMBER] [--json]\nsafeyolo [--instance-dir PATH] logs connection ID --instance ID --runtime ID [--sandbox-run ID] [--file PATH ...] [--capture FILE] [--agent NAME] [--lines NUMBER] [--json]\nsafeyolo [--instance-dir PATH] logs request ID --instance ID --runtime ID [--sandbox-run ID] [--file PATH ...] [--capture FILE] [--agent NAME] [--lines NUMBER] [--json]\nOrdinary log views summarize retained evidence. Guard evaluation is stage evidence, not final authorization or a granted permission. Select --json on ordinary logs or pivots for complete original records, attribution, links and capture metadata. Logs list --json provides complete listing metadata and navigation references. Logs connection/request accept --capture FILE to read existing current pcap:compat metadata. Matches require the selected audit namespace, connection and recorded agent attribution; request observations require the selected request ID. Lower-layer ancestry can be shared input, not exclusive request bytes. Results include audit lines, one-based packet numbers and PCAP packet-header byte offsets. --lines also bounds retained matching connection observations and runtime loss records separately. Missing/unsupported captures remain unavailable; malformed/truncated input and omissions can leave partial evidence. Loss is runtime-wide with unknown connection/request attribution. Synthetic headers are representation, not measured wire behaviour. No payload is returned or capture enabled. EOF does not prove complete evidence.\nWith --capture, prompt-exposure source/model transports also show retained stream chunk counts, observed-byte sums, size ranges and monotonic intervals, grouped by connection/point/layer/direction. Chunk references preserve observation IDs, packet/byte offsets and audit lines. The same observation limit covers selected and correlated connections together. These are connection-wide retained measurements, not exclusive request bytes, anomaly scores or complete coverage. Layers must not be added as application bytes.\nLogs use the configured local audit file unless --file PATH is supplied. Repeat --file for explicitly selected offline inputs; no installed config or API is needed. Each file is validated to EOF and retains the last --lines selected-agent rows (default 100 per file), so total retention is at most input count times --lines. Selected-file pivots identify every input/physical line and duplicate copy, and refuse conflicting event copies or transport owners as join evidence. Input order is not chronological order. Selection and schema validation do not authenticate the producer. Use logs list to discover retained namespaces, agent context, and connection/request/indicator references; --instance and --runtime optionally narrow that listing. It is not live inventory. Unknown attribution and conflicting copies stay distinct from recorded resolved agent context. Pivots require instance and runtime; only validated NSM records can join. Results report the searched line range and available/unavailable recorded links. Prompt exposure correlations explain exact source and source/model transport novelty support, including partial or unavailable evidence. These are connection-wide relationships, not proof of malicious intent or model receipt. Rotation, drops, queued writes and the window can omit evidence. Supporting links are followed once; no bodies are fetched.\nIf evidence or the model is unavailable, direct policy controls and local logs/diagnose remain usable."
-        }
-        "observations" => {
-            "safeyolo [--instance-dir PATH] observations [--instance ID] [--runtime ID] [--details] [--json]\nObservations summarizes current runtime aggregates. Use --details for all counters and histograms, or --json for complete structured records. --instance and --runtime check a retained namespace; they do not retrieve historical or per-agent measurements. Reload preserves counters; restart changes the runtime. Reading observations does not enable payload capture or content storage."
-        }
-        "diagnose" => {
-            "safeyolo [--instance-dir PATH] diagnose [--agent NAME] [--json]\nDiagnostics: diagnose reads saved/current policy and audit availability without test traffic.\nagent diagnostics NAME probes the selected runtime/control and reports its next_action.\ndoctor probes host prerequisites and each configured policy pipeline; it does not prove coding-agent readiness.\nIf evidence or the model is unavailable, direct policy controls and local logs/diagnose remain usable."
-        }
-        "helper" => {
-            "safeyolo helper show ID|diagnostic ID|prepare ID --reason TEXT [--socket PATH] [--token-file FILE]\nsafeyolo helper list\nsafeyolo helper approve|reject|defer ID --delegation NAME --option ID\nsafeyolo helper context|respond ID [--reason TEXT] [--socket PATH] [--token-file FILE]\nSharing permits selected diagnostic/approval reads only. A named approval delegation separately permits bounded Helper decisions. Other Helper work prepares a human decision.\nEach approval shows its fixed permission and options. Inspect leaves it pending.\nExplain shows SafeYolo facts, the selected option's effect, non-grants and unknown scope. It records an audit event and leaves the approval unchanged.\nAsk sends a fixed context question to the requesting agent's existing Coord room. Context reads its untrusted reply separately. Neither changes approval authority. Delivery failure or the 120-second reply deadline leaves approve/reject usable. Repeating ask reads the same exchange while it is open; ask again after a timeout to send a new question.\nPersistent network approval is reusable for the selected agent and host/port. Persistent credential approval changes shared policy. The run option instead binds supported access to the current worker run.\nGateway risk approval defaults to once; --option selects an offered lifetime. A missing-route challenge offers a finite run-bound exception only after explicit escalation. Service access can require an offered credential option.\nReject records a refusal without adding a policy deny rule. Terminal decisions cannot grant again.\nHelper uses its Agent API token (default /app/agent_token) and the existing guest proxy route.\nIf evidence or the model is unavailable, direct policy controls and local logs/diagnose remain usable."
-        }
-        _ => "Use COMMAND --help to choose an operator action.",
-    }
-}
-
-pub fn handles(args: &[String]) -> bool {
-    args.first().is_some_and(|arg| {
-        matches!(
-            arg.as_str(),
-            "inspect"
-                | "resources"
-                | "traffic"
-                | "approvals"
-                | "helper"
-                | "logs"
-                | "diagnose"
-                | "observations"
-                | "support"
-                | "configure"
-        )
-    })
+    crate::cli_spec::output("help")[format!("{group} --help")]
+        .as_str()
+        .unwrap_or(crate::cli_spec::usage::ROOT)
 }
 
 fn encoded(value: &str) -> String {
@@ -2049,7 +2004,7 @@ async fn traffic(root: &Path, options: &Options) -> Result<Value, Error> {
             body_text(&mut body)?;
             Ok(body)
         }
-        _ => Err("usage: safeyolo traffic --help".into()),
+        _ => Err(crate::cli_spec::usage::TRAFFIC.into()),
     }
 }
 
@@ -2169,7 +2124,7 @@ fn logs(_root: &Path, options: &Options) -> Result<Value, Error> {
             }
             Ok(result)
         }
-        _ => Err("usage: safeyolo logs --help".into()),
+        _ => Err(crate::cli_spec::usage::LOGS.into()),
     }
 }
 
@@ -2238,9 +2193,7 @@ fn show_log_listing(value: &Value) -> Result<(), Error> {
             }
         }
     }
-    println!(
-        "\nUse logs connection ID or logs request ID with the listed --instance ID --runtime ID, optional --agent NAME --sandbox-run RUN_ID, and the same --file/--lines selection. IDs above use JSON escaping; decode escapes when supplying an argument. Select --json for complete listing metadata. Pivots include complete original records and evidence with --json."
-    );
+    println!("{}", crate::cli_spec::template("logs", "pivots", &[]));
     Ok(())
 }
 
@@ -2561,7 +2514,7 @@ async fn helper(options: &Options) -> Result<Value, Error> {
         .await;
     }
     let [operation, id] = parts.as_slice() else {
-        return Err("usage: safeyolo helper --help".into());
+        return Err(crate::cli_spec::usage::HELPER.into());
     };
     if !crate::approvals::pending::valid_id(id) {
         return Err("invalid request ID".into());
@@ -2914,9 +2867,7 @@ async fn run_inner(root: &Path, args: &[String]) -> Result<(), Error> {
             [] => None,
             ["stream", name] => Some((*name).to_owned()),
             _ => {
-                return Err(
-                    "use resources [stream NAME] [--offset NUMBER] [--deep] [--json]".into(),
-                );
+                return Err(crate::cli_spec::usage::RESOURCES.into());
             }
         };
         let mut path = format!(
@@ -2972,10 +2923,7 @@ async fn run_inner(root: &Path, args: &[String]) -> Result<(), Error> {
                 .await?
             }
             _ => {
-                return Err(
-                    "use support grants or support preview|apply|revoke|report NAME --file PROPOSAL.json"
-                        .into(),
-                );
+                return Err(crate::cli_spec::usage::SUPPORT.into());
             }
         },
         "helper" => helper(&options).await?,
@@ -3079,10 +3027,10 @@ async fn run_inner(root: &Path, args: &[String]) -> Result<(), Error> {
                     )
                     .await?
                 }
-                _ => return Err("usage: safeyolo approvals --help".into()),
+                _ => return Err(crate::cli_spec::usage::APPROVALS.into()),
             }
         }
-        _ => return Err("usage: safeyolo inspect --help".into()),
+        _ => return Err(crate::cli_spec::usage::INSPECT.into()),
     };
     if args[0] == "logs" && options.raw_log && !options.json {
         if let Some(events) = value["events"].as_array() {

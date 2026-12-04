@@ -5,26 +5,7 @@ use std::{fs, os::unix::fs::OpenOptionsExt};
 
 mod connection;
 
-pub(super) const HELP: &str = "safeyolo [--instance-dir PATH] configure identity FILE
-safeyolo [--instance-dir PATH] configure command-centre [FILE]
-safeyolo [--instance-dir PATH] configure connection
-safeyolo [--instance-dir PATH] configure support NAME
-safeyolo [--instance-dir PATH] configure approvals NAME
-safeyolo [--instance-dir PATH] configure revoke-support NAME
-safeyolo [--instance-dir PATH] configure revoke-approvals NAME
-
-Run on the selected instance's operator host. Guided edits carry the prepared
-proposal, acknowledgment, revision and approved factory binding internally.
-Each preview needs an explicit apply decision. A stale preview is presented again.
-EOF cancels without applying the pending edit. Existing explicit/file commands remain available.
-identity exports public durable identities. Transfer handoffs only through an
-authenticated administrative channel you already trust. Connection handoffs also
-contain a scoped broker credential; keep them private. Broker private keys stay
-on their owning host. Connection setup reports saved and active steps separately.
-command-centre reads the running owner's endpoints and identity. FILE exports a
-private connection handoff containing its full operator Admin credential. Keep
-that file private; import it in Command Centre only through your authenticated
-administrative channel. Export changes no listener, sharing or agent authority.";
+pub(super) const HELP: &str = crate::cli_spec::usage::CONFIGURE;
 
 fn label(key: &str) -> &'static str {
     crate::cli_spec::output("configure")[key]

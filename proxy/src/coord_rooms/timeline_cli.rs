@@ -502,7 +502,11 @@ async fn detail(root: &Path, room: &str, id: &str, limit: usize) -> Result<bool,
 
 pub(crate) async fn run(root: &Path, args: &[String]) -> Result<(), Error> {
     let (positional, mut options) = options(args)?;
-    let (room,id)=match positional.as_slice() { [room]=>(*room,None),[room,id]=>(*room,Some(*id)),_=>return Err("usage: coord work timeline ROOM [WORK_ID] [--after CURSOR] [--limit N] [--state STATE]".into()) };
+    let (room, id) = match positional.as_slice() {
+        [room] => (*room, None),
+        [room, id] => (*room, Some(*id)),
+        _ => return Err(crate::cli_spec::usage::COORD_WORK_TIMELINE.into()),
+    };
     super::bootstrap(root)?;
     let interactive = id.is_none()
         && !operator_output::json_requested()
@@ -658,9 +662,7 @@ pub(crate) async fn factory_report(root: &Path, name: &str, args: &[String]) -> 
     }
     let (positional, options) = options(&rest)?;
     if !positional.is_empty() || args.iter().filter(|a| a.as_str() == "--html").count() > 1 {
-        return Err(
-            "usage: factory report NAME [--json|--html] [--after WORK_ID] [--limit N]".into(),
-        );
+        return Err(crate::cli_spec::usage::FACTORY_REPORT.into());
     }
     let source_report = match read_factory_report(root, name, &options).await {
         Ok(value) => value,

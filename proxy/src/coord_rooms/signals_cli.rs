@@ -2,16 +2,7 @@
 use super::{Error, Path, open, signals, work::Actor};
 use serde_json::{Value, json};
 
-pub(super) const HELP: &str = "safeyolo [--instance-dir PATH] coord signal list ROOM [--state current|resolved|superseded|all] [--needs-operator] [--after ID] [--limit N]
-safeyolo [--instance-dir PATH] coord signal show ROOM SIGNAL_ID [--revision N]
-safeyolo [--instance-dir PATH] coord signal create ROOM blocker|decision|result|correction SUMMARY --basis observed|inferred [--work-id ID] [--ref REF ...] [--supersedes SIGNAL_ID --expected-revision N] [--operation-id ID]
-safeyolo [--instance-dir PATH] coord signal resolve ROOM SIGNAL_ID --expected-revision N [--operation-id ID]
-safeyolo [--instance-dir PATH] watch [--once] [--json] [--jsonl FILE]
-
-Use the owning host account. Agents use create_signal, read_signal and list_signals with their authenticated room membership. observed is the author's report, never independent attestation. A correction supersedes only its author's signal and requires its current revision. The operator may resolve any author's current signal. Original immutable revisions remain readable.
-Summary: 1..1024 UTF-8 bytes. Refs: at most 16 opaque strings of 1024 bytes; they are never fetched. Mutations: at most 32768 bytes. Lists: at most 100 items and 65536 bytes per page, ordered by signal_id; next_after continues without a shared snapshot. Current room_state includes bounded signals and needs_operator pages.
-Default room grants include send, receive and page_operator. To revoke paging independently, replace the grant with: coord grant ROOM AGENT send receive. Creation still works; existing pending signals remain pending. Only new permitted blocker/decision claims page. Identical current blocker/decision input from the same author is deduplicated even with another operation ID. At most 5 new pages per author per room and 20 per room in 60 seconds; excess claims remain stored with page_status=rate_limited. Results and corrections do not page. Resolution or supersession clears needs_operator without removing history. Completing work never creates a signal.
-Choose an operation ID before writing. Repeat its original inputs to recover an ambiguous result; changed input conflicts. watch lists pending canonical metadata and fetches exact immutable revisions through Admin API. --jsonl reads existing audit JSONL (or - for stdin), deduplicates signal revisions, and fetches the revision in each event. Signal prose is absent from audit JSONL. Terminal controls are escaped and markup is printed as text. Detaching watch removes no pending state.";
+pub(super) const HELP: &str = crate::cli_spec::usage::COORD_SIGNAL;
 
 pub(super) fn run(root: &Path, args: &[String]) -> Result<Value, Error> {
     let [command, room, rest @ ..] = args else {

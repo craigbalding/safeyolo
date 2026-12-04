@@ -103,6 +103,8 @@ def test_native_usage_adds_real_host_commands_and_rejects_invented_flags():
     ):
         assert mod._validate_line(invocation, surface) is None
     assert "--instance-dir" in surface[""]
+    assert mod._validate_line("safeyolo approvals show ID --option ID", surface)
+    assert mod._validate_line("safeyolo traffic message ID 0 --offset 65536", surface) is None
     assert mod._validate_line("safeyolo agent start marker --invented", surface)
     assert mod._validate_line("safeyolo agent launch --invented", surface)
     assert mod._validate_line("safeyolo agent up marker", surface)
@@ -184,6 +186,17 @@ class TestValidateLine:
         assert mod._validate_line("safeyolo dispatch generate source.json --publish", surface)
         assert mod._validate_line("safeyolo --instance-dir root coord dispatch-trigger backlog --invented", surface)
         assert mod._validate_line("safeyolo --instance-dir", surface)
+
+    def test_output_options_and_instance_selection_belong_to_their_command(self):
+        surface = mod._load_cli_surface()
+        for invocation in (
+            "safeyolo --json agent watch work",
+            "safeyolo agent watch work --json",
+            "safeyolo coord mattermost check --once",
+            "safeyolo agent shell --instance-dir PATH work",
+        ):
+            assert mod._validate_line(invocation, surface)
+        assert mod._validate_line("safeyolo --json --instance-dir PATH approvals list", surface) is None
 
     def test_builtin_help_is_valid_for_groups_and_commands(self):
         for invocation in (

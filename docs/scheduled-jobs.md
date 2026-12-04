@@ -27,8 +27,8 @@ as `schedule.json`:
 Configure the schedule and inspect its status:
 
 ```sh
-safeyolo --instance-dir /srv/safeyolo job schedule nightly-report configure schedule.json
-safeyolo --instance-dir /srv/safeyolo job schedule nightly-report status
+safeyolo --instance-dir /srv/safeyolo job schedule configure nightly-report schedule.json
+safeyolo --instance-dir /srv/safeyolo job schedule status nightly-report
 ```
 
 Configure saves `jobs.nightly-report` in the selected policy. The running proxy
@@ -68,8 +68,8 @@ spec's own timeout.
 Pause or resume future occurrences with these explicit commands:
 
 ```sh
-safeyolo --instance-dir /srv/safeyolo job schedule nightly-report pause
-safeyolo --instance-dir /srv/safeyolo job schedule nightly-report resume
+safeyolo --instance-dir /srv/safeyolo job schedule pause nightly-report
+safeyolo --instance-dir /srv/safeyolo job schedule resume nightly-report
 ```
 
 An active job finishes with its captured limits and destinations. Duplicate,
