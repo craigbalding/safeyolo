@@ -11,8 +11,21 @@ use syn::{
 };
 
 fn strings(tokens: TokenStream, found: &mut Vec<LitStr>) {
-    for token in tokens {
+    let mut tokens = tokens.into_iter().peekable();
+    while let Some(token) = tokens.next() {
         match token {
+            TokenTree::Ident(name)
+                if name == "concat"
+                    && matches!(tokens.peek(), Some(TokenTree::Punct(p)) if p.as_char() == '!') =>
+            {
+                tokens.next();
+                if let Some(TokenTree::Group(group)) = tokens.next() {
+                    let mut parts = Vec::new();
+                    strings(group.stream(), &mut parts);
+                    let value: String = parts.iter().map(LitStr::value).collect();
+                    found.push(LitStr::new(&value, name.span()));
+                }
+            }
             TokenTree::Group(group) => strings(group.stream(), found),
             TokenTree::Literal(literal) => {
                 if let Ok(value) = syn::parse_str::<LitStr>(&literal.to_string()) {
@@ -277,19 +290,19 @@ impl<'ast> Visit<'ast> for Check {
     }
 
     fn visit_macro(&mut self, m: &'ast Macro) {
+        let name = m.path.segments.last().unwrap().ident.to_string();
         let mut literals = Vec::new();
-        strings(m.tokens.clone(), &mut literals);
+        strings(m.to_token_stream(), &mut literals);
         for literal in literals {
             if usage(&literal.value())
                 || (matches!(
-                    m.path.get_ident().map(ToString::to_string).as_deref(),
-                    Some("println" | "eprintln" | "print" | "eprint" | "write" | "writeln")
+                    name.as_str(),
+                    "println" | "eprintln" | "print" | "eprint" | "write" | "writeln"
                 ) && copied_from(&literal.value()).is_some())
             {
                 self.report(literal.span(), &literal.value());
             }
         }
-        let name = m.path.segments.last().unwrap().ident.to_string();
         if self.in_help
             && matches!(
                 name.as_str(),
@@ -400,6 +413,15 @@ fn rejects_authored_pages_but_accepts_contract_rendering_and_diagnostics() {
                 .next()
                 .unwrap()
         ),
+        &format!(
+            "fn list() {{ std::println!({:?}); }}",
+            cli_spec::find(&["approvals", "list"])
+                .unwrap()
+                .help()
+                .lines()
+                .next()
+                .unwrap()
+        ),
         r#"fn run() { return Err("safeyolo invented ACTION --flag VALUE".into()); }"#,
         r#"fn leaf_help() -> String { "Read one record.".to_owned() }"#,
         r#"fn run(flag:&str) {if flag=="--help" {println!("{}", concat!("Read ", "this record."));}}"#,
@@ -407,6 +429,9 @@ fn rejects_authored_pages_but_accepts_contract_rendering_and_diagnostics() {
         r#"fn run(flag: &str) {if flag=="--help" {println!("List pending approval requests.");}}"#,
         "const FAMILY_HELP: &str = concat!(r#\"Choose an operation\"#, \"\\n  list     List records\");",
         r#"fn run() {return Err("Usage: safeyolo coord signal list ROOM");}"#,
+        r#"fn run() {return Err(concat!("Us", "age: safe", "yolo invented ACTION"));}"#,
+        r#"const PAGE: &str = concat!("Us", "age: safeyolo invented ACTION");"#,
+        r#"fn run() {return Err(concat!("Use agent ", "add NAME FOLDER."));}"#,
         r#"fn run(flag: &str) {match flag {"-h" => print!("Options for this action"), _=>()}}"#,
     ] {
         assert!(!scan(source).is_empty(), "{source}");
@@ -414,6 +439,7 @@ fn rejects_authored_pages_but_accepts_contract_rendering_and_diagnostics() {
     for source in [
         r#"fn run(flag:&str) {if flag=="--help" {print!("{}", contract.page());}}"#,
         r#"fn run() {return Err("Cannot read the selected configuration.");}"#,
+        r#"fn run() {eprintln!("{}", concat!("Cannot ", "read the configuration."));}"#,
         r#"#[cfg(test)] mod tests { const HELP: &str="Independent expected text"; }"#,
     ] {
         assert!(scan(source).is_empty(), "{source}");

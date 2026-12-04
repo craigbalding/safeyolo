@@ -2936,7 +2936,7 @@
             "--workspace"
           ],
           "PATH",
-          "Map a Factory role to a host workspace. Repeat for more roles."
+          "Select an empty workspace for the Demo."
         ],
         [
           [
@@ -3177,7 +3177,7 @@
     {
       "path": "factory prepare",
       "purpose": "Provision the approved Factory roles, rooms and workspaces.",
-      "args": "NAME --workspace ROLE=PATH [--workspace ROLE=PATH ...] [--dangerously-allow-unowned]",
+      "args": "NAME [--workspace ROLE=PATH ...] [--dangerously-allow-unowned]",
       "options": [
         [
           [
@@ -3186,7 +3186,7 @@
           "ROLE=PATH",
           "Map a Factory role to a host workspace. Repeat for more roles.",
           {
-            "required": true,
+            "required": false,
             "repeatable": true
           }
         ],
@@ -3199,7 +3199,7 @@
         ]
       ],
       "aliases": [],
-      "effects": "Preparation stages the roles. Each harness needs its own agent-local login\nbefore use.",
+      "effects": "Preparation stages the roles. Existing agents reuse their saved workspaces when present. Supply --workspace ROLE=PATH for a new agent or an agent with no saved workspace. Each harness needs its own agent-local login before use.",
       "example": "factory prepare backlog --workspace coordinator=/work/relay  --workspace owner=/work/forge --workspace reviewer=/work/lens",
       "json": true,
       "handler": "FactoryPrepare",
@@ -4127,7 +4127,7 @@
             "-f"
           ],
           "PATH",
-          "Map a Factory role to a host workspace. Repeat for more roles."
+          "Select the host workspace for this Lab."
         ],
         [
           [

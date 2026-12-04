@@ -224,6 +224,7 @@ fn options_and_unknown_actions_are_checked_without_an_instance() {
         "job schedule pause nightly",
         "agent lifecycle configure work lifecycle.json",
         "agent mounts remove work /data",
+        "factory prepare backlog",
         "agent start work -- --help --json",
     ] {
         let words = shlex::split(line).unwrap();

@@ -13,12 +13,11 @@ How it works
    map without importing the retired Python CLI or building Rust.
 2. Walk every fenced code block and inline code span in the user-facing doc
    allowlist.
-3. For each invocation starting with ``safeyolo ``, parse the command path
-   greedily (longest match against the surface), then classify remaining
-   tokens as flags. Every ``--foo`` or short ``-f`` must be in the
-   allowed-flag set for the resolved command.
-4. Placeholder tokens (``$VAR``, ``<PATH>``, ``NAME``, ``PATH/TO/X``)
-   and shell operators (``|``, ``&&``, ``\\``) are skipped.
+3. For each invocation starting with ``safeyolo ``, resolve the command path
+   greedily, then validate its option operands and constraints from the contract.
+4. Treat placeholders as operands. Inline bare paths can name commands;
+   fenced examples must supply their required operands and options.
+   Stop at shell operators and preserve arguments after a literal ``--``.
 5. Guard the README's two-command public entry, supported launch options and
    150-word required-prose budget. Human review checks the complete reader
    path, including prerequisites and decisions outside that section.
@@ -28,7 +27,7 @@ Exit codes
 
     0  -- documented safeyolo commands/flags and the README quick start match.
     1  -- a documented invocation or the README quick start has drifted.
-    2  -- environment problem (cannot read native usage strings, etc.).
+    2  -- environment problem (cannot read the native contract, etc.).
 """
 
 from __future__ import annotations
@@ -52,9 +51,7 @@ FENCE_RE = re.compile(r"^\s*```")
 SAFEYOLO_LINE_RE = re.compile(r"^\s*safeyolo(?:\s|$)")
 INLINE_CODE_RE = re.compile(r"`([^`\n]+)`")
 
-# Tokens that look like flags but are placeholders in prose. If we hit one,
-# stop parsing the rest of the line (typical: `safeyolo agent add NAME <PATH>`
-# where NAME and <PATH> are positional placeholders).
+# Placeholders can name operands or an unspecified command in prose.
 _PLACEHOLDER_RE = re.compile(r"^(?:[A-Z_][A-Z0-9_]*|<[^>]+>|\$\w+|\{[^}]+\})$")
 
 QUICK_START_INSTALLER_URL = (
@@ -62,7 +59,7 @@ QUICK_START_INSTALLER_URL = (
 )
 
 
-def _check_quick_start_commands(commands: list[str], surface: dict[str, set[str]]) -> list[str]:
+def _check_quick_start_commands(commands: list[str], surface: dict[str, dict]) -> list[str]:
     """Check the public interface, not qualification fixture identities."""
     if len(commands) != 2:
         return ["#1053: Quick start needs two setup commands; review added setup"]
@@ -96,7 +93,7 @@ def _check_quick_start_commands(commands: list[str], surface: dict[str, set[str]
     return problems
 
 
-def _check_readme_quick_start(surface: dict[str, set[str]]) -> list[str]:
+def _check_readme_quick_start(surface: dict[str, dict]) -> list[str]:
     """Catch command/prose drift; this does not prove a runtime journey."""
     readme = (REPO_ROOT / "README.md").read_text()
     match = re.search(r"^## Quick start\n(.*?)(?=^## |\Z)", readme, re.M | re.S)
@@ -123,53 +120,120 @@ def _check_readme_quick_start(surface: dict[str, set[str]]) -> list[str]:
     return problems
 
 
-def _native_cli_surface() -> dict[str, set[str]]:
+def _native_cli_surface() -> dict[str, dict]:
     """Read the contract used by the compiled CLI."""
     specification = json.loads((REPO_ROOT / "proxy/operator-cli.json").read_text())
-    surface = {"": set(specification["global_options"])}
+    surface = {"": {"global_options": specification["global_options"]}}
     for group in specification["bare_groups"]:
-        surface.setdefault(group, set())
+        surface.setdefault(group, {})
     for command in specification["commands"]:
-        flags = {form for option in command["options"] for form in option[0]}
-        flags.update(("--help", "-h"))
-        if command["json"]:
-            flags.add("--json")
         for path in [command["path"], *command["aliases"]]:
             words = path.split()
             for length in range(1, len(words)):
-                surface.setdefault(" ".join(words[:length]), set())
-            surface.setdefault(path, set()).update(flags)
+                surface.setdefault(" ".join(words[:length]), {})
+            surface[path] = command
     return surface
 
 
-def _load_cli_surface() -> dict[str, set[str]]:
+def _load_cli_surface() -> dict[str, dict]:
     """Return the native commands and flags used by shipped guidance."""
     return _native_cli_surface()
 
 
-def _extract_safeyolo_invocations(doc_path: Path) -> list[tuple[int, str]]:
+def _extract_safeyolo_invocations(doc_path: Path) -> list[tuple[int, str, bool]]:
     """Return each fenced or inline-code SafeYolo invocation."""  # DOC: docs/technical-writing.md
-    invocations: list[tuple[int, str]] = []
+    # The final field distinguishes complete examples from inline command references.
+    invocations: list[tuple[int, str, bool]] = []
     in_fence = False
+    continued = ""
+    first_line = 0
     for i, raw in enumerate(doc_path.read_text().splitlines(), start=1):
         if FENCE_RE.match(raw):
+            if continued:
+                invocations.append((first_line, continued.strip(), True))
+                continued = ""
             in_fence = not in_fence
             continue
         if not in_fence:
             for match in INLINE_CODE_RE.finditer(raw):
                 inline = match.group(1).strip()
                 if inline.startswith("safeyolo "):
-                    invocations.append((i, inline))
+                    invocations.append((i, inline, False))
             continue
-        if SAFEYOLO_LINE_RE.match(raw):
-            # Strip trailing `#` comments and shell continuations
-            line = raw.split("#", 1)[0].rstrip(" \\").strip()
-            invocations.append((i, line))
+        if continued or SAFEYOLO_LINE_RE.match(raw):
+            line = raw.split("#", 1)[0].rstrip()
+            if not continued:
+                first_line = i
+            continued += line.rstrip(" \\").strip() + " "
+            if not line.endswith("\\"):
+                invocations.append((first_line, continued.strip(), True))
+                continued = ""
+    if continued:
+        invocations.append((first_line, continued.strip(), True))
     return invocations
 
 
+def _validate_option_rules(command: dict, seen: set[str]) -> str | None:
+    if "--json" in seen and not command.get("json", False):
+        return f"unknown flag `--json` for `safeyolo {command['path']}`"
+    for option in command.get("options", []):
+        if len(option) > 3 and option[3].get("required", False) and option[0][0] not in seen:
+            return f"missing required option `{option[0][0]}`"
+    for group in command.get("one_of", []):
+        if len(seen.intersection(group)) != 1:
+            return f"choose exactly one of {', '.join(group)}"
+    for group in command.get("conflicts", []):
+        if len(seen.intersection(group)) > 1:
+            return f"choose at most one of {', '.join(group)}"
+    for flag, required in command.get("requires", []):
+        if flag in seen and required not in seen:
+            return f"option `{flag}` requires `{required}`"
+    return None
+
+
+def _validate_arguments(tokens: list[str], command: dict, json_requested: bool) -> str | None:
+    """Use the same option metadata as Command.parse in the native CLI."""
+    options = {form: option for option in command.get("options", []) for form in option[0]}
+    seen = {"--json"} if json_requested else set()
+    positional = 0
+    arguments = iter(tokens)
+    for token in arguments:
+        if token == "--":
+            if not command.get("passthrough", False):
+                positional += len(list(arguments))
+            break
+        if token in ("|", "&&", "||", "\\", ";", ">", ">>", "<", "2>&1"):
+            break
+        if not token.startswith("-") or token == "-":
+            positional += 1
+            continue
+        flag, separator, _ = token.partition("=")
+        if flag == "--json" and not separator:
+            seen.add(flag)
+            continue
+        option = options.get(flag)
+        if option is None:
+            return f"unknown flag `{flag}` for `safeyolo {command['path']}`"
+        canonical = option[0][0]
+        settings = option[3] if len(option) > 3 else {}
+        if canonical in seen and not settings.get("repeatable", False):
+            return f"duplicate option `{canonical}`"
+        seen.add(canonical)
+        if option[1] is not None:
+            if not separator and next(arguments, None) is None:
+                return f"option `{flag}` requires a value"
+        elif separator:
+            return f"option `{flag}` does not take a value"
+    error = _validate_option_rules(command, seen)
+    if not error and "positionals" in command:
+        minimum, maximum = command["positionals"]
+        if not minimum <= positional <= maximum:
+            error = f"wrong number of operands for `safeyolo {command['path']}`"
+    return error
+
+
 def _validate_line(
-    line: str, surface: dict[str, set[str]],
+    line: str, surface: dict[str, dict], *, allow_command_reference: bool = False,
 ) -> str | None:
     """Return an error message if the invocation is invalid, else None.
 
@@ -190,17 +254,22 @@ def _validate_line(
     i = 1
     # Native instance selection precedes the command. Resolve the command
     # after its path value so its own flags still receive the normal check.
-    global_flags = surface.get("", set())
+    global_flags = surface[""]["global_options"]
     json_requested = False
+    help_requested = False
     while i < len(tokens) and tokens[i] in global_flags:
         option = tokens[i]
         i += 1
-        if option in {"--instance-dir", "--config"}:
+        if global_flags[option] is not None:
             if i == len(tokens):
                 return f"missing path for global flag: `{option}`"
             i += 1
         elif option == "--json":
             json_requested = True
+        elif option in ("--help", "-h"):
+            help_requested = True
+    help_prefix = tokens[i:i + 1] == ["help"]
+    i += int(help_prefix)
     while i < len(tokens):
         candidate = " ".join(path + [tokens[i]])
         if candidate in surface:
@@ -210,12 +279,7 @@ def _validate_line(
             break
 
     key = " ".join(path)
-    group_prefix = f"{key} " if key else ""
-    is_group = any(
-        command != key and command.startswith(group_prefix)
-        for command in surface
-    )
-    if is_group and (not key or not surface.get(key)) and i < len(tokens):
+    if "path" not in surface[key] and i < len(tokens):
         token = tokens[i]
         if (
             not token.startswith("-")
@@ -225,29 +289,25 @@ def _validate_line(
             attempted = " ".join(path + [token])
             return f"unknown command: `safeyolo {attempted}` — no such command"
 
-    # Native entries provide --help through their existing command dispatch.
-    allowed = surface.get(key, set()) | {"--help", "-h"}
-    if json_requested and key and "--json" not in allowed:
-        return f"unknown flag `--json` for `safeyolo {key}`"
-
-    # Walk remaining tokens; validate flags
-    for tok in tokens[i:]:
-        if tok in ("|", "&&", "||", "\\", ";", ">", ">>", "<", "2>&1"):
-            break  # shell operator; stop scanning
-        if tok == "--":
-            break  # POSIX end-of-options; everything after is positional
-        if _PLACEHOLDER_RE.match(tok):
-            continue  # positional placeholder
-        if tok.startswith("--"):
-            flag = tok.split("=", 1)[0]
-            if flag not in allowed:
-                return f"unknown flag `{flag}` for `safeyolo {key}`"
-        elif tok.startswith("-") and len(tok) > 1 and not tok[1].isdigit():
-            # short options: could be -f or -fVALUE
-            if tok not in allowed and tok[:2] not in allowed:
-                return f"unknown flag `{tok[:2]}` for `safeyolo {key}`"
-        # Otherwise it's a value or positional; not our concern.
-    return None
+    # A bare path can name a command in prose. Help also precedes native parsing.
+    arguments = tokens[i:]
+    if help_prefix and arguments:
+        return f"unknown help path: `{' '.join(tokens[i:])}`"
+    if help_requested or help_prefix:
+        return None
+    if not arguments and (allow_command_reference or "path" not in surface[key]):
+        if json_requested and key and not surface[key].get("json", False):
+            return f"unknown flag `--json` for `safeyolo {key}`"
+        return None
+    before_forwarding = arguments[:arguments.index("--")] if "--" in arguments else arguments
+    if any(token in ("--help", "-h") for token in before_forwarding):
+        return None
+    command = surface[key]
+    if "path" not in command:
+        if all(_PLACEHOLDER_RE.match(token) for token in arguments):
+            return None
+        return f"unknown command: `{line}` — no executable action"
+    return _validate_arguments(arguments, command, json_requested)
 
 
 def main() -> int:
@@ -262,8 +322,8 @@ def main() -> int:
         doc_path = REPO_ROOT / doc_rel
         if not doc_path.exists():
             continue
-        for lineno, line in _extract_safeyolo_invocations(doc_path):
-            err = _validate_line(line, surface)
+        for lineno, line, fenced in _extract_safeyolo_invocations(doc_path):
+            err = _validate_line(line, surface, allow_command_reference=not fenced)
             if err:
                 problems.append((Path(doc_rel), lineno, line, err))
 
