@@ -193,14 +193,14 @@ async fn observe_agents(value: &mut Value, agents: &[(String, host_agents::Agent
 
 pub(super) async fn run(config: &Path, words: &[String]) -> Result<i32, Error> {
     let [verb, name, options @ ..] = words else {
-        return Err("use project prepare NAME, project run NAME or project brief NAME DEFINITION --expected-revision REVISION".into());
+        return Err(crate::cli_spec::usage::PROJECT_PREPARE.into());
     };
     let config = std::fs::canonicalize(config)?;
     host_platform::in_config(config.clone(), async {
         let root = host_platform::config_dir();
         let (project,identities) = adopted(&config,name).await?;
         if verb == "brief" {
-            let [definition,flag,revision] = options else {return Err("use project brief NAME DEFINITION --expected-revision REVISION".into());};
+            let [definition,flag,revision] = options else {return Err(crate::cli_spec::usage::PROJECT_BRIEF.into());};
             if flag != "--expected-revision" {return Err("brief replacement requires --expected-revision".into());}
             let expected: i64 = revision.parse()?;
             let room = brief_room(&project,definition)?;
@@ -211,7 +211,7 @@ pub(super) async fn run(config: &Path, words: &[String]) -> Result<i32, Error> {
             return report(&json!({"project":name,"instance_dir":root,"status":"brief-updated","result":result}));
         }
         let fresh = options == ["--confirm-fresh-identity"] && verb == "run";
-        if !options.is_empty() && !fresh {return Err("use project prepare NAME or project run NAME [--confirm-fresh-identity]".into());}
+        if !options.is_empty() && !fresh {return Err(if verb == "run" {crate::cli_spec::usage::PROJECT_RUN} else {crate::cli_spec::usage::PROJECT_PREPARE}.into());}
         let mut agents = selected_agents(&project,&identities)?;
         let mut value = json!({"project":name,"instance_dir":root,"candidate_id":project.candidate.candidate_id,
             "approved_configuration":true,"status":"preparing","agents":[],"factories":[],"briefs":[],
