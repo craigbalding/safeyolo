@@ -1354,6 +1354,8 @@ Metadata lives in [`controls.toml`](../tests/blackbox/controls.toml). The [assur
 
 - [proxy/tests/credentials.rs](../proxy/tests/credentials.rs#L29) — Host credential store files, keys and passphrase unlock. Evidence: Real encrypted store files in temporary directories.
   Exact identities: [source inventory](#witness-proxy-tests-credentials-rs).
+- [proxy/component-tests/inspection/credential_detection.rs](../proxy/component-tests/inspection/credential_detection.rs#L12) — Credential rule compilation, header detection and fingerprints. Evidence: Private detector checks and opt-in Python oracle; no policy authority or network.
+  Exact identities: [source inventory](#witness-proxy-component-tests-inspection-credential-detection-rs).
 - [proxy/tests/credential_guard.rs](../proxy/tests/credential_guard.rs#L79) — Credential guard extraction and evidence. Evidence: Controlled requests; fingerprints checked without retained secret values.
   Exact identities: [source inventory](#witness-proxy-tests-credential-guard-rs).
 - [proxy/src/http/flow_recording/tests.rs](../proxy/src/http/flow_recording/tests.rs#L25) — Stored flow recording. Evidence: Real flow store; gateway-injected header redaction.
@@ -3686,32 +3688,39 @@ Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; co
 - [`cargo test --manifest-path proxy/Cargo.toml --test credentials empty_values_unknown_types_and_optional_empty_fields_keep_existing_vault_semantics -- --exact`](../proxy/tests/credentials.rs#L736)
 - [`cargo test --manifest-path proxy/Cargo.toml --test credentials expiry_and_refresh_eligibility_keep_naive_timestamp_errors_explicit -- --exact`](../proxy/tests/credentials.rs#L760)
 
+<a id="witness-proxy-component-tests-inspection-credential-detection-rs"></a>
+### [`proxy/component-tests/inspection/credential_detection.rs`](../proxy/component-tests/inspection/credential_detection.rs)
+
+Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+
+- [`cargo test --manifest-path proxy/src/inspection/Cargo.toml --lib credential_detection_tests::defaults_rules_extract_basic_bearer_and_preserve_fingerprints_without_secrets -- --exact`](../proxy/component-tests/inspection/credential_detection.rs#L12)
+- [`cargo test --manifest-path proxy/src/inspection/Cargo.toml --lib credential_detection_tests::default_huggingface_rule_requires_a_complete_credential -- --exact`](../proxy/component-tests/inspection/credential_detection.rs#L59)
+- [`cargo test --manifest-path proxy/src/inspection/Cargo.toml --lib credential_detection_tests::bearer_detection_keeps_header_selection_exclusions_and_other_schemes -- --exact`](../proxy/component-tests/inspection/credential_detection.rs#L93)
+Selection: ignored by default.
+
+- [`cargo test --manifest-path proxy/src/inspection/Cargo.toml --lib credential_detection_tests::header_detection_catalogue_entropy_and_extraction_match_python -- --exact --ignored`](../proxy/component-tests/inspection/credential_detection.rs#L190) — `#[ignore = "historical Python oracle; set SAFEYOLO_POLICY_PYTHON"]`
+Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+
+- [`cargo test --manifest-path proxy/src/inspection/Cargo.toml --lib credential_detection_tests::empty_regex_truthiness_and_empty_entropy_failure_remain_distinct -- --exact`](../proxy/component-tests/inspection/credential_detection.rs#L323)
+- [`cargo test --manifest-path proxy/src/inspection/Cargo.toml --lib credential_detection_tests::configured_credential_headers_are_ineligible_subscription_companions_even_when_detection_is_disabled -- --exact`](../proxy/component-tests/inspection/credential_detection.rs#L393)
+
 <a id="witness-proxy-tests-credential-guard-rs"></a>
 ### [`proxy/tests/credential_guard.rs`](../proxy/tests/credential_guard.rs)
 
 Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
 
-- [`cargo test --manifest-path proxy/Cargo.toml --test credential_guard defaults_rules_extract_basic_bearer_and_preserve_fingerprints_without_secrets -- --exact`](../proxy/tests/credential_guard.rs#L79)
-- [`cargo test --manifest-path proxy/Cargo.toml --test credential_guard default_huggingface_rule_requires_a_complete_credential -- --exact`](../proxy/tests/credential_guard.rs#L117)
-- [`cargo test --manifest-path proxy/Cargo.toml --test credential_guard nonempty_bearers_are_credentials_independent_of_entropy -- --exact`](../proxy/tests/credential_guard.rs#L145)
-- [`cargo test --manifest-path proxy/Cargo.toml --test credential_guard bearer_detection_keeps_header_selection_exclusions_and_other_schemes -- --exact`](../proxy/tests/credential_guard.rs#L202)
-- [`cargo test --manifest-path proxy/Cargo.toml --test credential_guard source_order_charges_credential_then_baseline_network_for_each_detection -- --exact`](../proxy/tests/credential_guard.rs#L284)
-- [`cargo test --manifest-path proxy/Cargo.toml --test credential_guard root_dot_probe_uses_intrinsic_credential_decision -- --exact`](../proxy/tests/credential_guard.rs#L352)
-- [`cargo test --manifest-path proxy/Cargo.toml --test credential_guard warn_conflict_prior_response_disabled_and_error_have_distinct_side_effects -- --exact`](../proxy/tests/credential_guard.rs#L368)
-- [`cargo test --manifest-path proxy/Cargo.toml --test credential_guard source_hash_reload_skips_bad_patterns_and_preserves_last_good_compatibility_candidate -- --exact`](../proxy/tests/credential_guard.rs#L411)
+- [`cargo test --manifest-path proxy/Cargo.toml --test credential_guard nonempty_bearers_are_credentials_independent_of_entropy -- --exact`](../proxy/tests/credential_guard.rs#L79)
+- [`cargo test --manifest-path proxy/Cargo.toml --test credential_guard source_order_charges_credential_then_baseline_network_for_each_detection -- --exact`](../proxy/tests/credential_guard.rs#L135)
+- [`cargo test --manifest-path proxy/Cargo.toml --test credential_guard root_dot_probe_uses_intrinsic_credential_decision -- --exact`](../proxy/tests/credential_guard.rs#L204)
+- [`cargo test --manifest-path proxy/Cargo.toml --test credential_guard warn_conflict_prior_response_disabled_and_error_have_distinct_side_effects -- --exact`](../proxy/tests/credential_guard.rs#L220)
+- [`cargo test --manifest-path proxy/Cargo.toml --test credential_guard source_hash_reload_skips_bad_patterns_and_preserves_last_good_compatibility_candidate -- --exact`](../proxy/tests/credential_guard.rs#L263)
 Selection: ignored by default.
 
-- [`cargo test --manifest-path proxy/Cargo.toml --test credential_guard header_detection_catalogue_entropy_and_extraction_match_python -- --exact --ignored`](../proxy/tests/credential_guard.rs#L503) — `#[ignore = "historical Python oracle; set SAFEYOLO_POLICY_PYTHON"]`
-- [`cargo test --manifest-path proxy/Cargo.toml --test credential_guard addon_wire_audit_trace_and_repeated_budget_charges_match_python -- --exact --ignored`](../proxy/tests/credential_guard.rs#L633) — `#[ignore = "historical Python oracle; set SAFEYOLO_POLICY_PYTHON"]`
+- [`cargo test --manifest-path proxy/Cargo.toml --test credential_guard addon_wire_audit_trace_and_repeated_budget_charges_match_python -- --exact --ignored`](../proxy/tests/credential_guard.rs#L355) — `#[ignore = "historical Python oracle; set SAFEYOLO_POLICY_PYTHON"]`
+- [`cargo test --manifest-path proxy/Cargo.toml --test credential_guard policy_hash_reload_and_cached_failures_match_live_python_guard -- --exact --ignored`](../proxy/tests/credential_guard.rs#L476) — `#[ignore = "historical Python oracle; set SAFEYOLO_POLICY_PYTHON"]`
 Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
 
-- [`cargo test --manifest-path proxy/Cargo.toml --test credential_guard empty_regex_truthiness_and_empty_entropy_failure_remain_distinct -- --exact`](../proxy/tests/credential_guard.rs#L754)
-Selection: ignored by default.
-
-- [`cargo test --manifest-path proxy/Cargo.toml --test credential_guard policy_hash_reload_and_cached_failures_match_live_python_guard -- --exact --ignored`](../proxy/tests/credential_guard.rs#L782) — `#[ignore = "historical Python oracle; set SAFEYOLO_POLICY_PYTHON"]`
-Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
-
-- [`cargo test --manifest-path proxy/Cargo.toml --test credential_guard clones_share_violation_counters_and_invalid_events_do_not_spend_budget -- --exact`](../proxy/tests/credential_guard.rs#L852)
+- [`cargo test --manifest-path proxy/Cargo.toml --test credential_guard clones_share_violation_counters_and_invalid_events_do_not_spend_budget -- --exact`](../proxy/tests/credential_guard.rs#L546)
 
 <a id="witness-proxy-src-http-flow-recording-tests-rs"></a>
 ### [`proxy/src/http/flow_recording/tests.rs`](../proxy/src/http/flow_recording/tests.rs)

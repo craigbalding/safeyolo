@@ -3,6 +3,7 @@
 mod inspection;
 pub use inspection::*;
 mod codec_tables;
+pub mod credential_detection;
 pub mod credential_text;
 pub mod host_names;
 pub mod http_content;
@@ -23,3 +24,7 @@ mod inspection_tests;
 #[cfg(test)]
 #[path = "../../../component-tests/inspection/host_names.rs"]
 mod host_names_tests;
+
+#[cfg(test)]
+#[path = "../../../component-tests/inspection/credential_detection.rs"]
+mod credential_detection_tests;

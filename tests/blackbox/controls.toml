@@ -1524,6 +1524,17 @@ scope = "Host credential store files, keys and passphrase unlock"
 adapter = "Real encrypted store files in temporary directories"
 
 [[witnesses]]
+paths = ["proxy/component-tests/inspection/credential_detection.rs"]
+controls = ["BB-40"]
+kind = "cargo"
+manifest = "proxy/src/inspection/Cargo.toml"
+target = "lib"
+module = "credential_detection_tests"
+owner = "proxy/src/inspection/src/lib.rs"
+scope = "Credential rule compilation, header detection and fingerprints"
+adapter = "Private detector checks and opt-in Python oracle; no policy authority or network"
+
+[[witnesses]]
 paths = ["proxy/tests/credential_guard.rs"]
 controls = ["BB-40"]
 kind = "cargo"
