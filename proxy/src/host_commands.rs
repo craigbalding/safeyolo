@@ -16,15 +16,6 @@ use std::{
 #[cfg(any(target_os = "macos", test))]
 use tokio::io::AsyncReadExt;
 
-pub fn handles(args: &[String]) -> bool {
-    args.first().is_some_and(|arg| {
-        matches!(
-            arg.as_str(),
-            "agent" | "mount" | "start" | "stop" | "status" | "doctor"
-        )
-    })
-}
-
 pub async fn run(config: PathBuf, args: &[String]) -> Result<i32, Error> {
     let arguments = crate::operator_output::without_json(args);
     let args = arguments.as_slice();
@@ -69,7 +60,7 @@ pub fn record_proxy(root: &Path) -> Result<(), Error> {
     )
 }
 
-pub const WEB_HELP: &str = "safeyolo agent publish NAME --port PORT --audience local|tailnet [--tailnet-port PORT] [--ttl DURATION] [--json]\nsafeyolo agent publications NAME [--json]\nsafeyolo agent unpublish NAME --port PORT --audience local|tailnet [--tailnet-port PORT] [--json]\n\nPublish this running agent's HTTP app without starting a desktop. Local URLs are\nreachable on the SafeYolo host; tailnet URLs use that host's existing Tailscale\nServe authority. Open the URL on your device and enter the separate unlock code.\nApp login and cookies remain the app's responsibility. Publication grants no\nnetwork, credential or peer-support access. Default lifetime: 15 minutes.\nUse --ttl 4h or --ttl 3d, or supply whole seconds.\nStop and expiry disconnect only this publication and remove its foreground Serve\nmapping. Unrelated mappings remain. The same agent, guest port, audience and\noptional tailnet port select unpublish.\nExample: safeyolo agent publish builder --port 3000 --audience tailnet --ttl 4h";
+pub const WEB_HELP: &str = crate::cli_spec::usage::AGENT_PUBLISH;
 
 pub const AGENT_LIFECYCLE_HELP: &str = host_lifecycle::scheduled::HELP;
 
@@ -1131,9 +1122,6 @@ mod operator_agent;
 async fn run_inner(args: &[String]) -> Result<i32, Error> {
     let root = host_platform::config_dir();
     match args {
-        [kind, help] if kind == "mount" && help == "--help" => println!(
-            "safeyolo [--instance-dir PATH | --config FILE] mount protect PATH\nsafeyolo [--instance-dir PATH | --config FILE] mount unprotect PATH\nsafeyolo [--instance-dir PATH | --config FILE] mount list\nProtection is saved in config.toml for extra mounts of the resolved path and its descendants. PATH may not exist yet. Protected sources require explicit :ro for configuration, live additions and startup. Workspace sharing and existing shares are unchanged."
-        ),
         [kind, operation] if kind == "mount" && operation == "list" => {
             let directories = serde_json::to_value(
                 crate::native_config::host_settings()?.protected_host_directories,
@@ -1156,12 +1144,12 @@ async fn run_inner(args: &[String]) -> Result<i32, Error> {
         [kind, operation, name, id] if kind == "agent" && operation == "launcher-session" => {
             print(&host_lifecycle::launcher_session(name, id).await?)?;
         }
-        [kind, group, name, operation, file]
+        [kind, group, operation, name, file]
             if kind == "agent" && group == "lifecycle" && operation == "configure" =>
         {
             print(&host_lifecycle::scheduled::command(name, operation, Some(file)).await?)?;
         }
-        [kind, group, name, operation] if kind == "agent" && group == "lifecycle" => {
+        [kind, group, operation, name] if kind == "agent" && group == "lifecycle" => {
             let mut result = host_lifecycle::scheduled::command(name, operation, None).await?;
             if result.is_null() {
                 result = json!({"saved_configuration":null});
@@ -1322,12 +1310,26 @@ async fn run_inner(args: &[String]) -> Result<i32, Error> {
             let apply = match rest {
                 [] => false,
                 [flag] if flag == "--yes" => true,
-                _ => return Err("use agent retire NAME to preview, or agent retire NAME --yes to stop/cleanup and remove its saved definition while retaining its home".into()),
+                _ => return Err(crate::cli_spec::usage::AGENT_RETIRE.into()),
             };
             let result = host_lifecycle::retire(&agent(name)?, apply).await?;
             let failed = result["ok"] == false;
             print(&result)?;
             return Ok(i32::from(failed));
+        }
+        [kind, group, op, name]
+            if kind == "agent"
+                && group == "diagnostics"
+                && matches!(op.as_str(), "relays" | "dump") =>
+        {
+            let selected = agent(name)?;
+            print(&host_runs::control(&selected.name, json!({"operation":op})).await?)?;
+        }
+        [kind, group, op, name, instance, id]
+            if kind == "agent" && group == "diagnostics" && op == "cancel" =>
+        {
+            let selected = agent(name)?;
+            print(&host_runs::control(&selected.name,json!({"operation":"cancel","instance":instance,"ids":[id.parse::<u64>()?],"reason":"operator requested cancellation"})).await?)?;
         }
         [kind, operation, rest @ ..] if kind == "agent" => {
             let rest = if rest.first().is_some_and(|arg| arg == "--") {
@@ -1347,20 +1349,40 @@ async fn run_inner(args: &[String]) -> Result<i32, Error> {
             let agent = agent(name)?;
             let extra = &rest[1..];
             match operation.as_str() {
-                "publish"|"unpublish"|"publications" => {
+                "publish" | "unpublish" | "publications" => {
                     let mut parameters = json!({"ttl_seconds":900});
                     if operation == "publications" {
-                        if !extra.is_empty() { return Err("publications takes only the agent name and optional --json".into()); }
+                        if !extra.is_empty() {
+                            return Err(
+                                "publications takes only the agent name and optional --json".into(),
+                            );
+                        }
                     } else {
                         let mut index = 0;
                         while index < extra.len() {
                             let flag = extra[index].as_str();
-                            let input = extra.get(index + 1).ok_or("publication option requires a value; use agent publish --help")?;
-                            let key = match flag {"--port"=>"guest_port", "--audience"=>"audience", "--tailnet-port"=>"tailnet_port", "--ttl"=>"ttl_seconds", _=>return Err("unknown publication option; use agent publish --help".into())};
+                            let input = extra.get(index + 1).ok_or(
+                                "publication option requires a value; use agent publish --help",
+                            )?;
+                            let key = match flag {
+                                "--port" => "guest_port",
+                                "--audience" => "audience",
+                                "--tailnet-port" => "tailnet_port",
+                                "--ttl" => "ttl_seconds",
+                                _ => {
+                                    return Err(
+                                        "unknown publication option; use agent publish --help"
+                                            .into(),
+                                    );
+                                }
+                            };
                             parameters[key] = match key {
                                 "audience" => json!(input),
-                                "ttl_seconds" => json!(crate::desktop_present::web::parse_ttl(input)
-                                    .map_err(|error| crate::cli_spec::UsageError(error.into()))?),
+                                "ttl_seconds" => {
+                                    json!(crate::desktop_present::web::parse_ttl(input).map_err(
+                                        |error| crate::cli_spec::UsageError(error.into())
+                                    )?)
+                                }
                                 _ => json!(input.parse::<u32>()?),
                             };
                             index += 2;
@@ -1378,23 +1400,37 @@ async fn run_inner(args: &[String]) -> Result<i32, Error> {
                         .map_err(|error| format!("Web {operation} result is unavailable for agent {} using configuration {}: {error}\nInspect this instance: {prefix} status\nWhen the proxy is available, inspect current publications before repeating a change: {prefix} agent publications {}",
                             host_lifecycle::shell_quote(name), host_lifecycle::shell_quote(&config.to_string_lossy()), host_lifecycle::shell_quote(name)))?;
                     print(&result)?;
-                },
-                "start"|"stop"|"status"|"cleanup"=>{
+                }
+                "start" | "stop" | "status" | "cleanup" => {
                     return run_named_lifecycle(&agent, operation, extra).await;
-                },
-                "attach"=>{
-                    if !extra.is_empty(){return Err(crate::cli_spec::UsageError("Attach accepts the agent name only. Use agent attach --help.".into()).into());}
+                }
+                "attach" => {
+                    if !extra.is_empty() {
+                        return Err(crate::cli_spec::UsageError(
+                            "Attach accepts the agent name only. Use agent attach --help.".into(),
+                        )
+                        .into());
+                    }
                     let selected = host_lifecycle::runtime(&agent).await?;
                     let code = host_lifecycle::attach(&agent).await?;
                     return host_lifecycle::finish_interactive(&agent, &selected, code).await;
-                },
-                "shell"=>{
-                    let command=match extra {[]=>"exec /bin/bash -l",[flag,command]if flag=="-c"||flag=="--command"=>command,_=>return Err("shell accepts -c COMMAND".into())};
-                    if persistent {return host_lifecycle::persistent_shell(&agent,command,"sy-shell").await;}
-                    let mut child=host_platform::spawn_guest_command(name,command,true).await?;
+                }
+                "shell" => {
+                    let command = match extra {
+                        [] => "exec /bin/bash -l",
+                        [flag, command] if flag == "-c" || flag == "--command" => command,
+                        _ => return Err("shell accepts -c COMMAND".into()),
+                    };
+                    if persistent {
+                        return host_lifecycle::persistent_shell(&agent, command, "sy-shell").await;
+                    }
+                    let mut child = host_platform::spawn_guest_command(name, command, true).await?;
                     return Ok(child.wait().await?.code().unwrap_or(1));
-                },
-                "present"=>{ if !extra.is_empty(){return Err("unexpected desktop argument".into());}
+                }
+                "present" => {
+                    if !extra.is_empty() {
+                        return Err("unexpected desktop argument".into());
+                    }
                     // The running proxy owns the preview lifetime. A preview
                     // started in this short-lived CLI exits with the command.
                     let result = crate::native_client::admin(
@@ -1403,29 +1439,35 @@ async fn run_inner(args: &[String]) -> Result<i32, Error> {
                         hyper::Method::POST,
                         Value::Null,
                         Duration::from_secs(70),
-                    ).await?;
+                    )
+                    .await?;
                     print(&result)?;
+                }
+                "diag" | "diagnostics" => match extra {
+                    [] if operation == "diag" => return operator_agent::diag(&agent, false).await,
+                    [flag] if flag == "--hang" => return operator_agent::diag(&agent, true).await,
+                    [] => print(&diagnostics(&agent).await?)?,
+
+                    _ => return Err(crate::cli_spec::usage::AGENT_DIAGNOSTICS.into()),
                 },
-                "diag" | "diagnostics"=>{
-                    match extra {
-                        [] if operation == "diag" => return operator_agent::diag(&agent, false).await,
-                        [flag] if flag == "--hang" => return operator_agent::diag(&agent, true).await,
-                        []=>print(&diagnostics(&agent).await?)?,
-                        [op] if op=="relays"||op=="dump"=>print(&host_runs::control(name,json!({"operation":op})).await?)?,
-                        [op,instance,id] if op=="cancel"=>print(&host_runs::control(name,json!({"operation":"cancel","instance":instance,"ids":[id.parse::<u64>()?],"reason":"operator requested cancellation"})).await?)?,
-                        _=>return Err("diagnostics accepts relays, dump, or cancel INSTANCE ID".into()),
+                "recover" => {
+                    let timeout = match extra {
+                        [] => Duration::from_secs(15),
+                        [flag, value] if flag == "--timeout" => {
+                            Duration::try_from_secs_f64(value.parse()?)?
+                        }
+                        _ => return Err("recover accepts --timeout SECONDS".into()),
+                    };
+                    if timeout.is_zero() {
+                        return Err("recovery timeout must be positive".into());
                     }
-                },
-                "recover"=>{
-                    let timeout=match extra {[]=>Duration::from_secs(15),[flag,value]if flag=="--timeout"=>Duration::try_from_secs_f64(value.parse()?)?,_=>return Err("recover accepts --timeout SECONDS".into())};
-                    if timeout.is_zero(){return Err("recovery timeout must be positive".into());}
-                    let result=crate::recover_guest_probe(&root,name,timeout)?;
+                    let result = crate::recover_guest_probe(&root, name, timeout)?;
                     print(&json!({"guest_probe":result,"lifecycle":diagnostics(&agent).await?}))?;
-                },
-                _=>return Err("unknown agent operation; use agent --help".into()),
+                }
+                _ => return Err("unknown agent operation; use agent --help".into()),
             }
         }
-        _ => return Err("usage: safeyolo --help".into()),
+        _ => return Err(crate::cli_spec::usage::ROOT.into()),
     }
     Ok(0)
 }

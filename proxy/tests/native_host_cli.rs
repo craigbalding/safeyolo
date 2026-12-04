@@ -16,11 +16,15 @@ use std::{
 mod owned_run;
 
 fn cli(root: &Path, args: &[&str]) -> Output {
+    invoke(root, args, true)
+}
+
+fn invoke(root: &Path, args: &[&str], json: bool) -> Output {
     Command::new(env!("CARGO_BIN_EXE_safeyolo"))
         .env(safeyolo_proxy::host_root::ENVIRONMENT, "1")
         .arg("--instance-dir")
         .arg(root)
-        .arg("--json")
+        .args(json.then_some("--json"))
         .args(args)
         .output()
         .unwrap()
@@ -2213,7 +2217,11 @@ fn conflicting_ids_reject_named_operations_without_touching_either_agent() {
         for operation in [
             "stop", "start", "cleanup", "retire", "status", "attach", "shell", "present",
         ] {
-            let rejected = cli(&root, &["agent", operation, name]);
+            let rejected = invoke(
+                &root,
+                &["agent", operation, name],
+                !matches!(operation, "attach" | "shell"),
+            );
             assert!(!rejected.status.success(), "{operation} {name}");
             let error = String::from_utf8_lossy(&rejected.stderr);
             assert!(
@@ -4366,7 +4374,7 @@ fn native_demo_preserves_a_shared_proxy_when_guest_prerequisites_fail() {
     let record = fs::read(&process).unwrap();
     // This native instance has no guest artifacts. Setup must fail normally
     // and clean its new Demo state while leaving the pre-existing proxy alive.
-    let failed = cli(&root, &["demo", "--task", "tiny-web-app"]);
+    let failed = invoke(&root, &["demo", "--task", "tiny-web-app"], false);
     assert!(!failed.status.success());
     assert!(
         String::from_utf8(failed.stdout)
@@ -4434,7 +4442,7 @@ fn native_demo_is_discoverable_and_early_cancellation_preserves_workspace() {
     let workspace = root.path().join("existing-work");
     fs::create_dir(&workspace).unwrap();
     fs::write(workspace.join("marker"), "operator files").unwrap();
-    let refused = cli(
+    let refused = invoke(
         root.path(),
         &[
             "demo",
@@ -4443,6 +4451,7 @@ fn native_demo_is_discoverable_and_early_cancellation_preserves_workspace() {
             "--workspace",
             workspace.to_str().unwrap(),
         ],
+        false,
     );
     assert!(!refused.status.success());
     assert!(
@@ -4871,8 +4880,9 @@ fn operator_spec_controls_native_agent_journey() {
     initialize(&root);
 
     let specification = value(cli(&root, &["cli", "spec"]));
-    assert_eq!(specification["version"], 1);
-    let browser_reference = cli(&root, &["cli", "reference"]);
+    assert_eq!(specification["version"], 2);
+    let browser_reference = invoke(&root, &["cli", "reference"], false);
+    assert!(browser_reference.status.success());
     let browser_reference = String::from_utf8(browser_reference.stdout).unwrap();
     assert!(browser_reference.contains("agent add NAME FOLDER"));
     assert!(browser_reference.contains("Choose a coding agent"));

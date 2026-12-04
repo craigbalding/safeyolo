@@ -20,3 +20,8 @@ serde_json = { version = "1", features = ["preserve_order"] }
 [[test]]
 name = "terminal_input"
 path = "../../component-tests/operator_cli_terminal.rs"
+
+[dev-dependencies]
+proc-macro2 = { version = "1", features = ["span-locations"] }
+quote = "1"
+syn = { version = "2", features = ["full", "visit"] }

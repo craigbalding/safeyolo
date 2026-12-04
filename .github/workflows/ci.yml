@@ -336,9 +336,7 @@ jobs:
       - name: Skill triage graph render check
         run: uv run python scripts/render_skill_graph.py --check
 
-      # User-facing docs cannot reference `safeyolo <cmd>` invocations or
-      # flags that do not exist in the current Typer surface. Needs
-      # SafeYolo importable, which the earlier `uv sync` step provides.
+      # Shipped command examples must resolve against the compiled CLI contract.
       - name: Doc CLI-flag drift check
         run: uv run python scripts/check_doc_cli_flags.py
 

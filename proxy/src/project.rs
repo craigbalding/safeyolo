@@ -679,7 +679,7 @@ pub async fn run(config: &Path, args: &[String]) -> Result<i32, Error> {
         .is_some_and(|word| matches!(word.as_str(), "adopt" | "show"))
         && words.len() != 2
     {
-        return Err("use project adopt APPROVAL_ID or project show NAME".into());
+        return Err(crate::cli_spec::usage::PROJECT.into());
     }
     let view = if let [verb, name] = words.as_slice()
         && verb == "show"
@@ -865,7 +865,7 @@ fn check_run(args: &[String]) -> Result<i32, Error> {
         return Ok(0);
     }
     if args.first().is_none_or(|a| a != "check") {
-        return Err("use safeyolo project check [MANIFEST] [--bindings FILE] [--against CANDIDATE] [--json], or project schema".into());
+        return Err(crate::cli_spec::usage::PROJECT_CHECK.into());
     }
     let mut manifest = None;
     let mut bindings_file = None;

@@ -3,9 +3,18 @@
 use crate::Error;
 use serde_json::Value;
 
+static JSON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+
+pub fn set_json_requested(selected: bool) {
+    JSON.set(selected).expect("output mode already selected");
+}
+
 /// Output format is explicit and independent of terminal detection. Arguments
 /// after `--` belong to the launched program, not to the operator CLI.
 pub fn json_requested() -> bool {
+    if let Some(selected) = JSON.get() {
+        return *selected;
+    }
     std::env::args_os()
         .skip(1)
         .take_while(|arg| arg != "--")
@@ -13,6 +22,10 @@ pub fn json_requested() -> bool {
 }
 
 pub fn without_json(args: &[String]) -> Vec<String> {
+    // The operator entry point has already consumed exactly its output flags.
+    if JSON.get().is_some() {
+        return args.to_vec();
+    }
     let mut passthrough = false;
     args.iter()
         .filter(|arg| {

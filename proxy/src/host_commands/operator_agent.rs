@@ -99,7 +99,7 @@ impl<'a> Inputs<'a> {
 pub(super) async fn add(args: &[String]) -> Result<i32, Error> {
     let input = Inputs::parse("add", args)?;
     let [name, folder] = input.positional.as_slice() else {
-        return Err("Use agent add NAME FOLDER. See agent add --help for options.".into());
+        return Err(crate::cli_spec::usage::AGENT_ADD.into());
     };
     let no_run = input.get("--no-run").is_some();
     let sandbox_only = input.get("--sandbox-only").is_some();
@@ -336,7 +336,7 @@ pub(super) async fn config(args: &[String]) -> Result<i32, Error> {
 pub(super) async fn remove(args: &[String]) -> Result<i32, Error> {
     let input = Inputs::parse("remove", args)?;
     let [name] = input.positional.as_slice() else {
-        return Err("Use agent remove NAME. See agent remove --help for options.".into());
+        return Err(crate::cli_spec::usage::AGENT_REMOVE.into());
     };
     let selected = agent(name)?;
     let mut apply = input.get("--yes").is_some();

@@ -21,8 +21,8 @@ agent with existing host configuration authority, can save a complete JSON
 configuration:
 
 ~~~sh
-safeyolo --instance-dir /srv/safeyolo agent lifecycle catalogue configure lifecycle.json
-safeyolo --instance-dir /srv/safeyolo agent lifecycle catalogue status
+safeyolo --instance-dir /srv/safeyolo agent lifecycle configure catalogue lifecycle.json
+safeyolo --instance-dir /srv/safeyolo agent lifecycle status catalogue
 ~~~
 
 The command saves agents.catalogue.lifecycle in the existing policy. A
@@ -135,8 +135,8 @@ On the selected host and instance:
 
 ~~~sh
 safeyolo --instance-dir /srv/safeyolo agent stop catalogue
-safeyolo --instance-dir /srv/safeyolo agent lifecycle catalogue pause
-safeyolo --instance-dir /srv/safeyolo agent lifecycle catalogue resume
+safeyolo --instance-dir /srv/safeyolo agent lifecycle pause catalogue
+safeyolo --instance-dir /srv/safeyolo agent lifecycle resume catalogue
 safeyolo --instance-dir /srv/safeyolo agent start catalogue
 ~~~
 

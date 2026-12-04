@@ -78,14 +78,14 @@ def test_saved_mount_and_lifecycle_results_keep_the_agent_effect_and_activation(
     unchanged = json.loads(discovery_cli(root, "agent", "mounts", "update", "work", mount, "--json"))
     assert unchanged["saved_configuration_changed"] is False
     assert unchanged["saved_mounts"] == [mount]
-    empty = discovery_cli(root, "agent", "lifecycle", "work", "status")
+    empty = discovery_cli(root, "agent", "lifecycle", "status", "work")
     assert "Agent: work" in empty and "No lifecycle configuration" in empty
     configuration = tmp_path / "lifecycle.json"
     configuration.write_text('{"mode":"on_demand","paused":false}')
-    configured = discovery_cli(root, "agent", "lifecycle", "work", "configure", str(configuration))
+    configured = discovery_cli(root, "agent", "lifecycle", "configure", "work", str(configuration))
     assert "Mode: on_demand" in configured and "No sandbox was started or stopped" in configured
-    assert "Paused: yes" in discovery_cli(root, "agent", "lifecycle", "work", "pause")
-    observed = json.loads(discovery_cli(root, "agent", "lifecycle", "work", "status", "--json"))
+    assert "Paused: yes" in discovery_cli(root, "agent", "lifecycle", "pause", "work")
+    observed = json.loads(discovery_cli(root, "agent", "lifecycle", "status", "work", "--json"))
     assert observed["name"] == "work"
     assert observed["saved_configuration"]["paused"] is True
     assert not (root / "data/proxy-process.json").exists()
@@ -394,7 +394,7 @@ class TestCliDiscovery:
     def test_scoped_help_keeps_required_syntax_and_reaches_its_owners_without_configuration(self, tmp_path):
         absent = tmp_path / "missing instance"
         for arguments, required in (
-            (("agent", "lifecycle", "--help"), "lifecycle NAME configure FILE.json"),
+            (("agent", "lifecycle", "--help"), "configure NAME FILE.json"),
             (("instance", "run", "--help"), "instance run --ephemeral"),
             (("coord", "start", "--help"), "--client-port PORT"),
             (("coord", "stop", "--help"), "coord stop"),
@@ -407,7 +407,6 @@ class TestCliDiscovery:
             assert required in output, (arguments, output)
             assert not absent.exists(), arguments
         for group, required in (
-            ("approvals", "show|explain|approve|reject ID"),
             ("traffic", "traffic export ID FORMAT FILE"),
             ("support", "support verify GRANT TARGET"),
         ):
@@ -415,9 +414,12 @@ class TestCliDiscovery:
             assert required in output, (group, output)
             assert "safeyolo inspect" not in output, (group, output)
             assert any(line.startswith("safeyolo ") and f" {group} " in line for line in output.splitlines())
+        assert discovery_cli(absent, "approvals", "--help") == (
+            REPO / "proxy/tests/fixtures/approvals-overview.txt"
+        ).read_text()
         run = discovery_cli(absent, "instance", "run", "--help")
         assert "-- COMMAND [ARGUMENTS...]" in run
-        assert "Example: safeyolo instance run --ephemeral -- safeyolo status" in run
+        assert "Example\n  safeyolo instance run --ephemeral -- safeyolo status" in run
         approvals = " ".join(discovery_cli(absent, "approvals", "approve", "--help").split())
         assert "--option ID" in approvals and "Persistent credential approval" in approvals
         assert "Logs connection/request" not in approvals
