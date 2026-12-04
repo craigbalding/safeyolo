@@ -398,7 +398,7 @@ class NativeInstance:
 @contextmanager
 def native_instance(directory, source=DENY, *, services=False, parent_proxy=None, agent_api=False,
                     capture=False, extra_config="", platform_assets=None, agent_addresses=None, service_sources=None,
-                    source_fixture=False):
+                    source_fixture=False, link_binaries=False):
     artifacts, guest_artifacts, profile = native_inputs()
     root = directory / "installed"
     installation_started = time.monotonic()
@@ -419,13 +419,22 @@ def native_instance(directory, source=DENY, *, services=False, parent_proxy=None
         else:
             inputs += ["--no-guest-download"]
         if source_fixture:
+            def stage_binary(source, destination):
+                # Read-only fixture binaries can share disk blocks with their
+                # matching producer. Keep ordinary copies for fixtures that
+                # mutate executables, and for inputs on another filesystem.
+                if link_binaries and source.stat().st_dev == destination.parent.stat().st_dev:
+                    os.link(source, destination)
+                else:
+                    shutil.copy2(source, destination)
+
             # A controlled guest transport needs native commands and source
             # assets, but consumes neither an installed package nor runsc.
             subprocess.run([str(artifacts / "safeyolo"), "--dangerously-allow-root", "--instance-dir", str(root), "init"],
                            check=True, capture_output=True, timeout=15)
             (root / "bin").mkdir()
             for binary in HOST_BINARIES:
-                shutil.copy2(artifacts / binary, root / "bin" / binary)
+                stage_binary(artifacts / binary, root / "bin" / binary)
             assets = root / "assets"
             shutil.copytree(REPO / "contrib", assets / "contrib")
             shutil.copytree(REPO / "cli/src/safeyolo/agent_context/skills", assets / "skills")
@@ -436,7 +445,7 @@ def native_instance(directory, source=DENY, *, services=False, parent_proxy=None
             (assets / "guest").mkdir()
             for binary in GUEST_BINARIES:
                 for suffix in ("", ".version", ".sha256"):
-                    shutil.copy2(guest_artifacts / (binary + suffix), assets / "guest" / (binary + suffix))
+                    stage_binary(guest_artifacts / (binary + suffix), assets / "guest" / (binary + suffix))
             for asset in ("guest-init", "guest-init-static", "guest-init-per-run",
                           "guest-proxy-forwarder", "guest-shell-bridge", "guest-desktop"):
                 shutil.copy2(REPO / "cli/src/safeyolo" / (asset + ".sh"), assets / "guest" / asset)

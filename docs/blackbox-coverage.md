@@ -296,8 +296,10 @@ Metadata lives in [`controls.toml`](../tests/blackbox/controls.toml). The [assur
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-outbound-effects-py).
 - [tests/proxy_contracts/test_local_api_authorization.py::test_invalid_policy_startup_refuses_and_reload_keeps_denial](../tests/proxy_contracts/test_local_api_authorization.py#L321) — Native process; Linux/macOS; host identity. Evidence: Real native executable started with an invalid policy; no agent listener accepts before policy loads.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-local-api-authorization-py-test-invalid-policy-startup-refuses-and-reload-keeps-denial).
-- [proxy/project/src/adoption_tests.rs](../proxy/project/src/adoption_tests.rs#L44) — Production project component; selected deployment composition. Evidence: Private composition tests; retained controls, scope, local choices and unchanged unrelated fields.
+- [proxy/project/src/adoption_tests.rs](../proxy/project/src/adoption_tests.rs#L45) — Production project component; selected deployment composition. Evidence: Private composition tests; retained controls, scope, local choices and unchanged unrelated fields.
   Exact identities: [source inventory](#witness-proxy-project-src-adoption-tests-rs).
+- [tests/proxy_contracts/test_project_lifecycle.py](../tests/proxy_contracts/test_project_lifecycle.py#L53) — Matching native CLI/proxy; owned preparation, room, approval and gateway state; source fixtures do not boot a guest. Evidence: Existing CLI, PTY and NATS drivers; adopted identities, fixed arguments, local memory, exact Factory contracts, brief revisions and failed startup reporting.
+  Exact identities: [source inventory](#witness-tests-proxy-contracts-test-project-lifecycle-py).
 
 ### BB-07 — Credential authorization / redirects
 
@@ -990,8 +992,12 @@ Metadata lives in [`controls.toml`](../tests/blackbox/controls.toml). The [assur
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-native-project-cli-py).
 - [proxy/project/src/tests.rs](../proxy/project/src/tests.rs#L23) — Production resolver component; Linux/macOS host filesystem. Evidence: Private resolver tests; real selected roots, symlinks, fixed content and local values.
   Exact identities: [source inventory](#witness-proxy-project-src-tests-rs).
-- [proxy/project/src/adoption_tests.rs](../proxy/project/src/adoption_tests.rs#L44) — Production project component; selected deployment composition. Evidence: Private composition tests; retained controls, scope, local choices and unchanged unrelated fields.
+- [proxy/project/src/adoption_tests.rs](../proxy/project/src/adoption_tests.rs#L45) — Production project component; selected deployment composition. Evidence: Private composition tests; retained controls, scope, local choices and unchanged unrelated fields.
   Exact identities: [source inventory](#witness-proxy-project-src-adoption-tests-rs).
+- [tests/proxy_contracts/test_project_lifecycle.py](../tests/proxy_contracts/test_project_lifecycle.py#L53) — Matching native CLI/proxy; owned preparation, room, approval and gateway state; source fixtures do not boot a guest. Evidence: Existing CLI, PTY and NATS drivers; adopted identities, fixed arguments, local memory, exact Factory contracts, brief revisions and failed startup reporting.
+  Exact identities: [source inventory](#witness-tests-proxy-contracts-test-project-lifecycle-py).
+- [proxy/project/src/lifecycle.rs](../proxy/project/src/lifecycle.rs#L89) — Production project component; read-only settings and readiness classification. Evidence: Private identity, fixed-model and authentication/readiness controls; no runtime claim.
+  Exact identities: [source inventory](#witness-proxy-project-src-lifecycle-rs-lifecycle-tests).
 
 ### BB-29 — Named policy checks
 
@@ -1692,37 +1698,37 @@ Selection: phase `proxy` (host); phase `policy-recipe` (host); [focused-pr](../.
 Selection: phase `proxy` (host); [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
 
 - [`tests/proxy_contracts/test_native_policy_cli.py::test_candidate_evaluation_uses_time_after_all_evidence_reads`](../tests/proxy_contracts/test_native_policy_cli.py#L223)
-- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_stop_cleanup_accepts_inactive_native_process_record`](../tests/proxy_contracts/test_native_policy_cli.py#L556)
-- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_check_show_apply_and_scoped_enforcement`](../tests/proxy_contracts/test_native_policy_cli.py#L609)
-- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_lab_stages_skills_without_the_optional_python_checker`](../tests/proxy_contracts/test_native_policy_cli.py#L659)
-- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_fixture_removes_executables_after_startup_failure`](../tests/proxy_contracts/test_native_policy_cli.py#L709)
-- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_credential_approval_keeps_destination_scope`](../tests/proxy_contracts/test_native_policy_cli.py#L779)
-- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_custom_credential_negative_controls`](../tests/proxy_contracts/test_native_policy_cli.py#L847)
-- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_unknown_bearers_keep_policy_approval_reload_and_audit`](../tests/proxy_contracts/test_native_policy_cli.py#L880)
-- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_unknown_bearer_websocket_requires_exact_approval`](../tests/proxy_contracts/test_native_policy_cli.py#L1042)
-- [`tests/proxy_contracts/test_native_policy_cli.py::test_rejected_apply_preserves_allowed_denied_saved_live_and_recovers`](../tests/proxy_contracts/test_native_policy_cli.py#L1113)
-- [`tests/proxy_contracts/test_native_policy_cli.py::test_failed_activation_retains_live_generation_when_saved_policy_differs`](../tests/proxy_contracts/test_native_policy_cli.py#L1167)
-- [`tests/proxy_contracts/test_native_policy_cli.py::test_apply_with_service_store_uses_existing_transaction_without_deadlock`](../tests/proxy_contracts/test_native_policy_cli.py#L1211)
-- [`tests/proxy_contracts/test_native_policy_cli.py::test_new_service_capability_is_loaded_before_its_policy_is_applied`](../tests/proxy_contracts/test_native_policy_cli.py#L1239)
-- [`tests/proxy_contracts/test_native_policy_cli.py::test_apply_keeps_checked_list_file_scope_when_saved_under_another_root`](../tests/proxy_contracts/test_native_policy_cli.py#L1295)
-- [`tests/proxy_contracts/test_native_policy_cli.py::test_show_distinguishes_saved_list_inputs_from_active_compiled_scope`](../tests/proxy_contracts/test_native_policy_cli.py#L1315)
-- [`tests/proxy_contracts/test_native_policy_cli.py::test_native_check_rejects_replaced_policy_fields`](../tests/proxy_contracts/test_native_policy_cli.py#L1360)
-- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_config_help_and_named_diagnostics`](../tests/proxy_contracts/test_native_policy_cli.py#L1375)
-- [`tests/proxy_contracts/test_native_policy_cli.py::test_native_listener_update_preserves_other_toml_settings`](../tests/proxy_contracts/test_native_policy_cli.py#L1410)
-- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_unlisted_destination_effects`](../tests/proxy_contracts/test_native_policy_cli.py#L1488)
-- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_agent_override_precedence`](../tests/proxy_contracts/test_native_policy_cli.py#L1502)
-- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_policy_overrides_coexist_with_degraded_host_identity_and_attachment`](../tests/proxy_contracts/test_native_policy_cli.py#L1528)
-- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_exact_host_precedes_wildcard`](../tests/proxy_contracts/test_native_policy_cli.py#L1597)
-- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_port_precedence_and_other_port_fallthrough`](../tests/proxy_contracts/test_native_policy_cli.py#L1607)
-- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_named_list_and_advanced_method_path`](../tests/proxy_contracts/test_native_policy_cli.py#L1616)
-- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_small_request_budget_scope`](../tests/proxy_contracts/test_native_policy_cli.py#L1641)
-- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_connect_budget_leaves_inner_request_budget_unspent`](../tests/proxy_contracts/test_native_policy_cli.py#L1656)
-- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_scanner_block_warn_and_host_exception`](../tests/proxy_contracts/test_native_policy_cli.py#L1692)
-- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_expiring_host_entry_observes_reload_boundary`](../tests/proxy_contracts/test_native_policy_cli.py#L1719)
-- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_configured_circuit_threshold_reset_recovery`](../tests/proxy_contracts/test_native_policy_cli.py#L1736)
-- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_context_formatter_atomic_watched_file`](../tests/proxy_contracts/test_native_policy_cli.py#L1760)
-- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_context_invalid_input_keeps_previous_file`](../tests/proxy_contracts/test_native_policy_cli.py#L1802)
-- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_context_declare_injection_expiry_clear_and_evidence`](../tests/proxy_contracts/test_native_policy_cli.py#L1818)
+- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_stop_cleanup_accepts_inactive_native_process_record`](../tests/proxy_contracts/test_native_policy_cli.py#L565)
+- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_check_show_apply_and_scoped_enforcement`](../tests/proxy_contracts/test_native_policy_cli.py#L618)
+- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_lab_stages_skills_without_the_optional_python_checker`](../tests/proxy_contracts/test_native_policy_cli.py#L668)
+- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_fixture_removes_executables_after_startup_failure`](../tests/proxy_contracts/test_native_policy_cli.py#L718)
+- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_credential_approval_keeps_destination_scope`](../tests/proxy_contracts/test_native_policy_cli.py#L788)
+- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_custom_credential_negative_controls`](../tests/proxy_contracts/test_native_policy_cli.py#L856)
+- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_unknown_bearers_keep_policy_approval_reload_and_audit`](../tests/proxy_contracts/test_native_policy_cli.py#L889)
+- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_unknown_bearer_websocket_requires_exact_approval`](../tests/proxy_contracts/test_native_policy_cli.py#L1051)
+- [`tests/proxy_contracts/test_native_policy_cli.py::test_rejected_apply_preserves_allowed_denied_saved_live_and_recovers`](../tests/proxy_contracts/test_native_policy_cli.py#L1122)
+- [`tests/proxy_contracts/test_native_policy_cli.py::test_failed_activation_retains_live_generation_when_saved_policy_differs`](../tests/proxy_contracts/test_native_policy_cli.py#L1176)
+- [`tests/proxy_contracts/test_native_policy_cli.py::test_apply_with_service_store_uses_existing_transaction_without_deadlock`](../tests/proxy_contracts/test_native_policy_cli.py#L1220)
+- [`tests/proxy_contracts/test_native_policy_cli.py::test_new_service_capability_is_loaded_before_its_policy_is_applied`](../tests/proxy_contracts/test_native_policy_cli.py#L1248)
+- [`tests/proxy_contracts/test_native_policy_cli.py::test_apply_keeps_checked_list_file_scope_when_saved_under_another_root`](../tests/proxy_contracts/test_native_policy_cli.py#L1304)
+- [`tests/proxy_contracts/test_native_policy_cli.py::test_show_distinguishes_saved_list_inputs_from_active_compiled_scope`](../tests/proxy_contracts/test_native_policy_cli.py#L1324)
+- [`tests/proxy_contracts/test_native_policy_cli.py::test_native_check_rejects_replaced_policy_fields`](../tests/proxy_contracts/test_native_policy_cli.py#L1369)
+- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_config_help_and_named_diagnostics`](../tests/proxy_contracts/test_native_policy_cli.py#L1384)
+- [`tests/proxy_contracts/test_native_policy_cli.py::test_native_listener_update_preserves_other_toml_settings`](../tests/proxy_contracts/test_native_policy_cli.py#L1419)
+- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_unlisted_destination_effects`](../tests/proxy_contracts/test_native_policy_cli.py#L1497)
+- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_agent_override_precedence`](../tests/proxy_contracts/test_native_policy_cli.py#L1511)
+- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_policy_overrides_coexist_with_degraded_host_identity_and_attachment`](../tests/proxy_contracts/test_native_policy_cli.py#L1537)
+- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_exact_host_precedes_wildcard`](../tests/proxy_contracts/test_native_policy_cli.py#L1606)
+- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_port_precedence_and_other_port_fallthrough`](../tests/proxy_contracts/test_native_policy_cli.py#L1616)
+- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_named_list_and_advanced_method_path`](../tests/proxy_contracts/test_native_policy_cli.py#L1625)
+- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_small_request_budget_scope`](../tests/proxy_contracts/test_native_policy_cli.py#L1650)
+- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_connect_budget_leaves_inner_request_budget_unspent`](../tests/proxy_contracts/test_native_policy_cli.py#L1665)
+- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_scanner_block_warn_and_host_exception`](../tests/proxy_contracts/test_native_policy_cli.py#L1701)
+- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_expiring_host_entry_observes_reload_boundary`](../tests/proxy_contracts/test_native_policy_cli.py#L1728)
+- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_configured_circuit_threshold_reset_recovery`](../tests/proxy_contracts/test_native_policy_cli.py#L1745)
+- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_context_formatter_atomic_watched_file`](../tests/proxy_contracts/test_native_policy_cli.py#L1769)
+- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_context_invalid_input_keeps_previous_file`](../tests/proxy_contracts/test_native_policy_cli.py#L1811)
+- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_context_declare_injection_expiry_clear_and_evidence`](../tests/proxy_contracts/test_native_policy_cli.py#L1827)
 
 <a id="witness-tests-proxy-contracts-test-service-effect-assessment-py"></a>
 ### [`tests/proxy_contracts/test_service_effect_assessment.py`](../tests/proxy_contracts/test_service_effect_assessment.py)
@@ -4000,18 +4006,42 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 
 Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
 
-- [`cargo test --manifest-path proxy/project/Cargo.toml --lib adoption::tests::scoped_composition_preserves_inherited_authority_identities_and_unrelated_source -- --exact`](../proxy/project/src/adoption_tests.rs#L44)
-- [`cargo test --manifest-path proxy/project/Cargo.toml --lib adoption::tests::instance_scope_is_operator_selected_and_changes_are_explicit -- --exact`](../proxy/project/src/adoption_tests.rs#L75)
-- [`cargo test --manifest-path proxy/project/Cargo.toml --lib adoption::tests::local_workspace_mount_and_default_memory_use_the_same_composition -- --exact`](../proxy/project/src/adoption_tests.rs#L96)
-- [`cargo test --manifest-path proxy/project/Cargo.toml --lib adoption::tests::fixed_choices_and_control_substitution_are_rechecked_at_adoption -- --exact`](../proxy/project/src/adoption_tests.rs#L122)
-- [`cargo test --manifest-path proxy/project/Cargo.toml --lib adoption::tests::existing_target_and_every_requested_agent_must_be_selected -- --exact`](../proxy/project/src/adoption_tests.rs#L156)
-- [`cargo test --manifest-path proxy/project/Cargo.toml --lib adoption::tests::rule_replacement_preserves_unrelated_rules_and_argument_lists_replace_whole -- --exact`](../proxy/project/src/adoption_tests.rs#L178)
-- [`cargo test --manifest-path proxy/project/Cargo.toml --lib adoption::tests::retained_kinds_and_fixed_choices_cannot_be_substituted_after_resolution -- --exact`](../proxy/project/src/adoption_tests.rs#L197)
-- [`cargo test --manifest-path proxy/project/Cargo.toml --lib adoption::tests::logical_agent_rule_and_local_service_names_bind_to_actual_deployment_names -- --exact`](../proxy/project/src/adoption_tests.rs#L213)
-- [`cargo test --manifest-path proxy/project/Cargo.toml --lib adoption::tests::fixed_read_only_mounts_and_shared_gateway_mapping_scope_are_explicit -- --exact`](../proxy/project/src/adoption_tests.rs#L239)
-- [`cargo test --manifest-path proxy/project/Cargo.toml --lib adoption::tests::actual_agent_aliases_coalesce_compatible_fields_and_reject_conflicts -- --exact`](../proxy/project/src/adoption_tests.rs#L264)
-- [`cargo test --manifest-path proxy/project/Cargo.toml --lib adoption::tests::local_requirements_cannot_overwrite_same_actual_setting_or_fixed_native_content -- --exact`](../proxy/project/src/adoption_tests.rs#L314)
-- [`cargo test --manifest-path proxy/project/Cargo.toml --lib adoption::tests::scoped_hosts_cannot_overwrite_a_conflicting_fixed_agent_request -- --exact`](../proxy/project/src/adoption_tests.rs#L402)
+- [`cargo test --manifest-path proxy/project/Cargo.toml --lib adoption::tests::scoped_composition_preserves_inherited_authority_identities_and_unrelated_source -- --exact`](../proxy/project/src/adoption_tests.rs#L45)
+- [`cargo test --manifest-path proxy/project/Cargo.toml --lib adoption::tests::instance_scope_is_operator_selected_and_changes_are_explicit -- --exact`](../proxy/project/src/adoption_tests.rs#L76)
+- [`cargo test --manifest-path proxy/project/Cargo.toml --lib adoption::tests::local_workspace_mount_and_default_memory_use_the_same_composition -- --exact`](../proxy/project/src/adoption_tests.rs#L97)
+- [`cargo test --manifest-path proxy/project/Cargo.toml --lib adoption::tests::fixed_choices_and_control_substitution_are_rechecked_at_adoption -- --exact`](../proxy/project/src/adoption_tests.rs#L127)
+- [`cargo test --manifest-path proxy/project/Cargo.toml --lib adoption::tests::existing_target_and_every_requested_agent_must_be_selected -- --exact`](../proxy/project/src/adoption_tests.rs#L161)
+- [`cargo test --manifest-path proxy/project/Cargo.toml --lib adoption::tests::rule_replacement_preserves_unrelated_rules_and_argument_lists_replace_whole -- --exact`](../proxy/project/src/adoption_tests.rs#L183)
+- [`cargo test --manifest-path proxy/project/Cargo.toml --lib adoption::tests::retained_kinds_and_fixed_choices_cannot_be_substituted_after_resolution -- --exact`](../proxy/project/src/adoption_tests.rs#L202)
+- [`cargo test --manifest-path proxy/project/Cargo.toml --lib adoption::tests::logical_agent_rule_and_local_service_names_bind_to_actual_deployment_names -- --exact`](../proxy/project/src/adoption_tests.rs#L218)
+- [`cargo test --manifest-path proxy/project/Cargo.toml --lib adoption::tests::fixed_read_only_mounts_and_shared_gateway_mapping_scope_are_explicit -- --exact`](../proxy/project/src/adoption_tests.rs#L244)
+- [`cargo test --manifest-path proxy/project/Cargo.toml --lib adoption::tests::actual_agent_aliases_coalesce_compatible_fields_and_reject_conflicts -- --exact`](../proxy/project/src/adoption_tests.rs#L269)
+- [`cargo test --manifest-path proxy/project/Cargo.toml --lib adoption::tests::local_requirements_cannot_overwrite_same_actual_setting_or_fixed_native_content -- --exact`](../proxy/project/src/adoption_tests.rs#L319)
+- [`cargo test --manifest-path proxy/project/Cargo.toml --lib adoption::tests::scoped_hosts_cannot_overwrite_a_conflicting_fixed_agent_request -- --exact`](../proxy/project/src/adoption_tests.rs#L407)
+
+<a id="witness-tests-proxy-contracts-test-project-lifecycle-py"></a>
+### [`tests/proxy_contracts/test_project_lifecycle.py`](../tests/proxy_contracts/test_project_lifecycle.py)
+
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+
+- [`tests/proxy_contracts/test_project_lifecycle.py::test_prepare_uses_adopted_bytes_and_reuses_identity_setup_and_authentication`](../tests/proxy_contracts/test_project_lifecycle.py#L53)
+- [`tests/proxy_contracts/test_project_lifecycle.py::test_preparation_failure_reports_reached_state_and_resumes_same_owner`](../tests/proxy_contracts/test_project_lifecycle.py#L87)
+- [`tests/proxy_contracts/test_project_lifecycle.py::test_changed_identity_or_fixed_model_requires_reconciliation`](../tests/proxy_contracts/test_project_lifecycle.py#L102)
+- [`tests/proxy_contracts/test_project_lifecycle.py::test_identity_reconciliation_waits_for_coord_bootstrap_owner`](../tests/proxy_contracts/test_project_lifecycle.py#L115)
+- [`tests/proxy_contracts/test_project_lifecycle.py::test_run_failure_does_not_report_configuration_as_readiness`](../tests/proxy_contracts/test_project_lifecycle.py#L142)
+- [`tests/proxy_contracts/test_project_lifecycle.py::test_human_prepare_output_preserves_instance_and_agent_context`](../tests/proxy_contracts/test_project_lifecycle.py#L152)
+- [`tests/proxy_contracts/test_project_lifecycle.py::test_permitted_memory_default_can_follow_local_agent_configuration`](../tests/proxy_contracts/test_project_lifecycle.py#L162)
+- [`tests/proxy_contracts/test_project_lifecycle.py::test_brief_seed_preserves_live_edits_and_explicit_replacement_checks_revision`](../tests/proxy_contracts/test_project_lifecycle.py#L175)
+- [`tests/proxy_contracts/test_project_lifecycle.py::test_optional_factory_uses_retained_contracts_local_rooms_and_existing_roles`](../tests/proxy_contracts/test_project_lifecycle.py#L205)
+- [`tests/proxy_contracts/test_project_lifecycle.py::test_prepared_adopted_agent_performs_its_permitted_gateway_action`](../tests/proxy_contracts/test_project_lifecycle.py#L248)
+
+<a id="witness-proxy-project-src-lifecycle-rs-lifecycle-tests"></a>
+### [`proxy/project/src/lifecycle.rs`](../proxy/project/src/lifecycle.rs)
+
+Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+
+- [`cargo test --manifest-path proxy/project/Cargo.toml --lib lifecycle::tests::identity_and_fixed_model_are_checked_without_narrowing_other_authority -- --exact`](../proxy/project/src/lifecycle.rs#L89)
+- [`cargo test --manifest-path proxy/project/Cargo.toml --lib lifecycle::tests::running_is_separate_from_authentication_and_readiness -- --exact`](../proxy/project/src/lifecycle.rs#L102)
 
 ## Explicitly outside this control catalogue
 

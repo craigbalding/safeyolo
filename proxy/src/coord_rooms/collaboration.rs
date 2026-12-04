@@ -186,6 +186,9 @@ pub(crate) fn revoke_identity(data_dir: &std::path::Path, id: &str) -> Result<()
     if !database.is_file() {
         return Ok(());
     }
+    // Bootstrap creates the file before committing its tables. Share its lock
+    // so an identity change cannot read a partially initialized grant store.
+    let _bootstrap = crate::host_platform::lock_host_state(&data_dir.join("coord/bootstrap.lock"))?;
     let conn = Connection::open_with_flags(database, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)?;
     conn.busy_timeout(std::time::Duration::from_secs(5))?;
     conn.execute("UPDATE coord_collaboration_grants SET revoked_at=?2 WHERE agent_id=?1 AND revoked_at IS NULL",params![id,now()])?;

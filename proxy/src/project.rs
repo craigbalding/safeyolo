@@ -15,6 +15,8 @@ use toml_edit::{DocumentMut, Item};
 
 struct Native;
 
+mod lifecycle;
+
 fn text(bytes: &[u8]) -> Result<&str, Error> {
     Ok(std::str::from_utf8(bytes)?)
 }
@@ -465,6 +467,13 @@ pub(crate) fn validate_adoption(input: &Adoption, policy: &Policy) -> Result<(),
             return Err(format!("select an existing durable agent for {logical}").into());
         }
     }
+    for (logical, actual) in &input.deployment.rooms {
+        if !crate::coord_supervisor::simple_name(logical)
+            || !crate::coord_supervisor::simple_name(actual)
+        {
+            return Err("project room bindings must use valid logical and local room names".into());
+        }
+    }
     for (reference, file) in &input.candidate.files {
         if file.kind != Kind::Project {
             let inspection = Native.inspect(file.kind, &file.bytes)?;
@@ -670,6 +679,12 @@ pub async fn run(config: &Path, args: &[String]) -> Result<i32, Error> {
     let words = crate::operator_output::without_json(args);
     if words
         .first()
+        .is_some_and(|word| matches!(word.as_str(), "prepare" | "run" | "brief"))
+    {
+        return lifecycle::run(config, &words).await;
+    }
+    if words
+        .first()
         .is_none_or(|word| !matches!(word.as_str(), "review" | "adopt" | "show"))
     {
         return check_run(args);
@@ -728,7 +743,7 @@ pub async fn run(config: &Path, args: &[String]) -> Result<i32, Error> {
         let mut rest = &words[1..];
         while let Some(word) = rest.first() {
             match word.as_str() {
-                "--bindings" | "--agent" | "--scope" | "--operation-id" | "--name"
+                "--bindings" | "--agent" | "--room" | "--scope" | "--operation-id" | "--name"
                     if rest.len() >= 2 =>
                 {
                     let selected = &rest[1];
@@ -749,6 +764,22 @@ pub async fn run(config: &Path, args: &[String]) -> Result<i32, Error> {
                                 .is_some()
                             {
                                 return Err("duplicate logical agent binding".into());
+                            }
+                        }
+                        "--room" => {
+                            let (logical, actual) =
+                                selected.split_once('=').ok_or("use --room LOGICAL=LOCAL")?;
+                            if !crate::coord_supervisor::simple_name(logical)
+                                || !crate::coord_supervisor::simple_name(actual)
+                                || deployment
+                                    .rooms
+                                    .insert(logical.into(), actual.into())
+                                    .is_some()
+                            {
+                                return Err(
+                                    "select distinct logical room names with --room LOGICAL=LOCAL"
+                                        .into(),
+                                );
                             }
                         }
                         "--scope" => {

@@ -1674,3 +1674,21 @@ module = "adoption::tests"
 owner = "proxy/project/src/adoption.rs"
 scope = "Production project component; selected deployment composition"
 adapter = "Private composition tests; retained controls, scope, local choices and unchanged unrelated fields"
+
+[[witnesses]]
+paths = ["tests/proxy_contracts/test_project_lifecycle.py"]
+controls = ["BB-28", "BB-06"]
+kind = "pytest"
+scope = "Matching native CLI/proxy; owned preparation, room, approval and gateway state; source fixtures do not boot a guest"
+adapter = "Existing CLI, PTY and NATS drivers; adopted identities, fixed arguments, local memory, exact Factory contracts, brief revisions and failed startup reporting"
+
+[[witnesses]]
+paths = ["proxy/project/src/lifecycle.rs"]
+controls = ["BB-28"]
+kind = "cargo"
+manifest = "proxy/project/Cargo.toml"
+target = "lib"
+module = "lifecycle::tests"
+owner = "proxy/project/src/lifecycle.rs"
+scope = "Production project component; read-only settings and readiness classification"
+adapter = "Private identity, fixed-model and authentication/readiness controls; no runtime claim"

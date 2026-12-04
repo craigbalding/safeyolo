@@ -249,6 +249,84 @@ pub(crate) fn check_project(
     .id()?;
     Ok(())
 }
+
+/// Resolve the exact adopted contract through the ordinary Factory parser.
+/// Local names do not rewrite the retained Markdown or harness/model arguments.
+pub(crate) fn project_snapshot(
+    candidate: &safeyolo_project::Candidate,
+    reference: &str,
+    deployment: &safeyolo_project::adoption::Deployment,
+) -> Result<Snapshot, Error> {
+    let file = candidate
+        .files
+        .get(reference)
+        .ok_or("adopted Factory input missing")?;
+    let mut snapshot = definition(std::str::from_utf8(&file.bytes)?, |path| {
+        let selected = candidate
+            .dependencies
+            .get(reference)
+            .and_then(|edges| edges.get(path))
+            .and_then(|key| candidate.files.get(key))
+            .ok_or("adopted Factory contract missing")?;
+        Ok(String::from_utf8(selected.bytes.clone())?)
+    })?;
+    let requested = safeyolo_project::lifecycle::agent_settings(candidate, deployment)?;
+    for role in snapshot.roles.values_mut() {
+        role.agent = deployment
+            .agents
+            .get(&role.agent)
+            .ok_or_else(|| {
+                format!(
+                    "bind logical Factory agent {} through project review --agent",
+                    role.agent
+                )
+            })?
+            .clone();
+        if let Some(args) = requested[&role.agent].get("user_default_args")
+            && role
+                .args
+                .as_ref()
+                .is_some_and(|fixed| json!(fixed) != *args)
+        {
+            return Err(format!("Factory arguments for {} conflict with fixed agent arguments; correct and readopt the definitions",role.agent).into());
+        }
+    }
+    if let Some(room) = deployment.rooms.get(&snapshot.room) {
+        snapshot.room = room.clone();
+    }
+    snapshot.validate()?;
+    Ok(snapshot)
+}
+
+pub(crate) async fn prepare_project(root: &Path, snapshot: &Snapshot) -> Result<Value, Error> {
+    let same = approved(root, &snapshot.name)
+        .is_ok_and(|(current, _)| current.id().ok() == snapshot.id().ok());
+    let path = if same {
+        approved(root, &snapshot.name)?.1
+    } else {
+        approve(root, snapshot)?
+    };
+    let choices = Preparation {
+        workspaces: BTreeMap::new(),
+        allow_unowned: false,
+    };
+    prepare_roles(root, snapshot, &path, &choices, false, true).await?;
+    Ok(
+        json!({"factory":snapshot.name,"room":snapshot.room,"snapshot":snapshot.id()?,
+        "approved":true,"prepared":true,"readiness":doctor(root,snapshot).await?}),
+    )
+}
+
+pub(crate) async fn run_project(
+    root: &Path,
+    snapshot: &Snapshot,
+    fresh: bool,
+) -> Result<Value, Error> {
+    if approved(root, &snapshot.name)?.0.id()? != snapshot.id()? {
+        return Err("Factory approval changed; inspect factory doctor before starting".into());
+    }
+    start_roles(root, snapshot, fresh).await
+}
 fn directory(root: &Path, name: &str) -> Result<PathBuf, Error> {
     named(name)?;
     for path in [
@@ -744,7 +822,7 @@ async fn guest_preflight(role: &Role, args: &[String]) -> Result<(), Error> {
     Ok(())
 }
 
-async fn doctor(root: &Path, snapshot: &Snapshot) -> Result<Value, Error> {
+pub(crate) async fn doctor(root: &Path, snapshot: &Snapshot) -> Result<Value, Error> {
     let mut checks = Vec::new();
     checks.push(json!({"component":"snapshot","status":"PASS","snapshot":snapshot.id()?}));
     checks.push(json!({"component":"proxy","status":if crate::host_commands::proxy_live() {"PASS"} else {"FAIL"},"recovery":"safeyolo start"}));
