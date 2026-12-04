@@ -732,8 +732,75 @@ pub(crate) struct IssuedAccess {
 }
 
 impl IssuedAccess {
+    pub(crate) fn extend_expiry(&mut self, expires_at: time::OffsetDateTime) -> Result<()> {
+        self.expires_at = Some(
+            expires_at
+                .format(&time::format_description::well_known::Rfc3339)
+                .map_err(|_| invalid("The extended expiry is outside the supported time range."))?,
+        );
+        Ok(())
+    }
+
+    pub(crate) fn max_extension(
+        &self,
+        policy: &Policy,
+        end: time::OffsetDateTime,
+        now: time::OffsetDateTime,
+    ) -> u32 {
+        if self.delegation.is_empty() {
+            return u32::MAX;
+        }
+        let Some(delegation) = policy.delegations().get(&self.delegation) else {
+            return 0;
+        };
+        let mut bound = delegation
+            .expires_at
+            .as_deref()
+            .and_then(super::parse_expiry);
+        if let Some(seconds) = delegation.grant_seconds {
+            let Some(limit) = now.checked_add(time::Duration::seconds(seconds as i64)) else {
+                return 0;
+            };
+            bound = Some(bound.map_or(limit, |bound| bound.min(limit)));
+        }
+        if self.action["kind"] == "operator_action" {
+            let limit = delegation
+                .scopes
+                .iter()
+                .filter_map(|scope| {
+                    let Scope::DesktopPresent {
+                        max_ttl_seconds, ..
+                    } = scope
+                    else {
+                        return None;
+                    };
+                    let mut candidate = delegation.clone();
+                    candidate.scopes = vec![scope.clone()];
+                    candidate
+                        .contains_effect(&self.action, &self.option)
+                        .then_some(*max_ttl_seconds)
+                })
+                .max();
+            let Some(limit) = limit
+                .and_then(|seconds| now.checked_add(time::Duration::seconds(i64::from(seconds))))
+            else {
+                return 0;
+            };
+            bound = Some(bound.map_or(limit, |bound| bound.min(limit)));
+        }
+        bound.map_or(u32::MAX, |bound| {
+            (bound - end).whole_seconds().clamp(0, i64::from(u32::MAX)) as u32
+        })
+    }
+
     pub fn active(&self, policy: &Policy) -> bool {
-        if !self.active_snapshot(policy) || !self.stored(policy) {
+        self.active_with_expiry(policy, self.expires_at.as_deref())
+    }
+
+    pub(crate) fn active_with_expiry(&self, policy: &Policy, expiry: Option<&str>) -> bool {
+        let mut effective = self.clone();
+        effective.expires_at = expiry.map(str::to_owned);
+        if !effective.active_snapshot(policy) || !self.stored(policy) {
             return false;
         }
         let Some(path) = policy.baseline_path.as_ref() else {
@@ -745,26 +812,44 @@ impl IssuedAccess {
         let Ok(saved) = policy.reload_native_source(&source, path) else {
             return false;
         };
-        self.active_snapshot(&saved) && self.stored(&saved)
+        effective.active_snapshot(&saved) && self.stored(&saved)
+    }
+
+    pub(crate) fn same_scope_as(&self, original: &Self) -> bool {
+        let mut original = original.clone();
+        original.expires_at = self.expires_at.clone();
+        self == &original
+    }
+
+    fn collection(&self) -> Option<&'static str> {
+        Some(match self.action["kind"].as_str()? {
+            "network_allow" => "network_grants",
+            "credential_allow" => "credential_grants",
+            "service_authorize" => "service_grants",
+            "contract_binding" => "binding_grants",
+            "coord_access" => "coord_grants",
+            "operator_action" => "desktop_grants",
+            _ => return None,
+        })
+    }
+
+    pub(crate) fn current_policy_grant(&self, policy: &Policy) -> Option<Self> {
+        policy
+            .issued_access(&self.beneficiary.agent, self.collection()?)
+            .into_iter()
+            .find(|grant| grant.same_scope_as(self))
     }
 
     fn stored(&self, policy: &Policy) -> bool {
-        let kind = match self.action["kind"].as_str() {
-            Some("network_allow") => "network_grants",
-            Some("credential_allow") => "credential_grants",
-            Some("service_authorize") => "service_grants",
-            Some("contract_binding") => "binding_grants",
-            Some("coord_access") => "coord_grants",
-            Some("operator_action") => "desktop_grants",
-            // Gateway permissions belong to the gateway grant store. Its
-            // caller checks the recorded grant and this authority together.
-            Some("gateway_route") => return true,
-            _ => return false,
-        };
-        policy
-            .issued_access(&self.beneficiary.agent, kind)
-            .iter()
-            .any(|grant| grant == self)
+        // Gateway permissions belong to the gateway grant store. Its caller
+        // checks the recorded grant and this authority together.
+        self.action["kind"] == "gateway_route"
+            || self.collection().is_some_and(|kind| {
+                policy
+                    .issued_access(&self.beneficiary.agent, kind)
+                    .iter()
+                    .any(|grant| grant == self)
+            })
     }
 
     pub(crate) fn active_snapshot(&self, policy: &Policy) -> bool {
@@ -821,6 +906,17 @@ impl Policy {
             .as_ref()
             .map(|native| &native.delegations)
             .unwrap_or_else(|| EMPTY.get_or_init(BTreeMap::new))
+    }
+    pub(crate) fn issued_access_for_all_agents(
+        &self,
+        collection: &'static str,
+    ) -> impl Iterator<Item = IssuedAccess> + '_ {
+        self.native
+            .as_ref()
+            .and_then(|native| native.authored["agents"].as_object())
+            .into_iter()
+            .flat_map(|agents| agents.keys())
+            .flat_map(move |agent| self.issued_access(agent, collection))
     }
     pub(crate) fn issued_access(&self, agent: &str, kind: &str) -> Vec<IssuedAccess> {
         self.native

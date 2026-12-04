@@ -92,9 +92,23 @@ struct ModelTests: App {
 
     var body: some Scene { Settings { EmptyView() } }
 
+    static func testExpiryModels() throws {
+        let finite = try JSONDecoder().decode(ExpiringAccess.self, from: Data(#"{"id":"publication-1","revision":18446744073709551615,"kind":"web_publication","agent":"builder","guest_port":3000,"audience":"local","expires_at":1900000000,"max_add_seconds":900,"end_condition":"Current guest run ends"}"#.utf8))
+        precondition(finite.expiry != nil && finite.revision == UInt64.max)
+        precondition(finite.title.contains("3000") && finite.title.contains("local"))
+        let session = try JSONDecoder().decode(ExpiringAccess.self, from: Data(#"{"id":"session-1","revision":1,"kind":"network_grant","agent":"builder","expires_at":null,"max_add_seconds":0,"end_condition":"Current guest run ends or grant is revoked"}"#.utf8))
+        precondition(session.expiry == nil && session.maxAddSeconds == 0)
+        precondition(session.endCondition?.contains("guest run") == true)
+    }
+
     @MainActor
     fileprivate static func runTests() async throws {
         print("model-tests: model checks started")
+        try testExpiryModels()
+        if ProcessInfo.processInfo.environment["SAFEYOLO_COMMAND_CENTRE_TEST_FILTER"] == "expiry" {
+            print("expiry-model-tests: PASS")
+            return
+        }
         if ProcessInfo.processInfo.environment["SAFEYOLO_COMMAND_CENTRE_TEST_FILTER"] == "approval-attention" {
             try await testApprovalAttentionAndUntrustedRendering()
             print("approval-attention-tests: PASS")

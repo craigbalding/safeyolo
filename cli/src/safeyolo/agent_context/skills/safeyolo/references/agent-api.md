@@ -109,8 +109,10 @@ instance, agent, app and port. Guest loopback, the SafeYOLO host's loopback and
 the operator's computer are separate targets. Ordinary work on your own app
 does not require a peer-support grant.
 
-Submit `action_id: "web.publish"` with typed parameters
-`{"guest_port":3000,"audience":"tailnet","ttl_seconds":900}` through the
+Use the operator’s duration in whole seconds. If the operator did not specify
+a duration, ask how long they need the publication and wait for their answer
+before submitting. For a four-hour publication, submit `action_id: "web.publish"`
+with `{"guest_port":3000,"audience":"tailnet","ttl_seconds":14400}` through the
 existing authenticated `POST /operator-actions`. `audience` is `local` or
 `tailnet`; optional `tailnet_port` selects an unused HTTPS port. The request is
 bound to your current run and cannot select another agent. The existing

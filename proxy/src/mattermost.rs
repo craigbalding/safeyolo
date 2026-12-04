@@ -1,6 +1,7 @@
 //! Native host-only Mattermost projection and authenticated operator ingress.
-//! Mattermost has no Coord principal, agent identity or Admin mutation route.
+//! The locally configured adapter authenticates Mattermost operator actions.
 mod config;
+mod expiry;
 mod listener;
 mod recovery;
 mod render;
@@ -146,6 +147,7 @@ impl Api {
     }
 }
 struct Adapter {
+    native_config: PathBuf,
     config: Config,
     state: Mutex<State>,
     api: Api,
@@ -543,6 +545,15 @@ impl Adapter {
     }
     async fn sync_room(&self, room: &Room) -> Result<(), Error> {
         self.verify_mapping(room).await?;
+        if self
+            .config
+            .expiry_warnings
+            .as_ref()
+            .is_some_and(|warning| warning.room == room.name)
+            && let Err(error) = self.warn_expiring_access(room).await
+        {
+            eprintln!("Mattermost expiry warning: {}", Failure::classify(&error));
+        }
         self.bootstrap(room).await?;
         let reconciliation = self.reconcile(room).await;
         if let Err(error) = &reconciliation
@@ -626,6 +637,9 @@ impl Adapter {
             return (404, json!({"error":"not found"}));
         }
         let context = &payload["context"];
+        if context["action"] == "extend-access" {
+            return self.extend_access_callback(payload).await;
+        }
         if !["user_id", "channel_id", "post_id"]
             .iter()
             .all(|k| payload[*k].as_str().is_some_and(mm_id))
@@ -884,6 +898,7 @@ pub async fn run(native_config: &Path, arguments: &[String]) -> Result<(), Error
         )
         .collect();
     let adapter = Arc::new(Adapter {
+        native_config: native_config.to_owned(),
         api: Api {
             base: config.server.clone(),
             token,

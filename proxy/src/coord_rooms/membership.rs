@@ -271,6 +271,11 @@ fn effective_with_sources(
         let Some(policy) = policy else {
             continue;
         };
+        // A direct operator extension updates the policy authority. The
+        // membership receipt still fixes the original audience and rights.
+        let Some(issued) = issued.current_policy_grant(policy) else {
+            continue;
+        };
         if issued.approval_id != approval
             || issued.action["room_id"] != room
             || issued.beneficiary.agent_id != agent

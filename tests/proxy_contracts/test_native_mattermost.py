@@ -180,7 +180,10 @@ class MattermostRequest(BaseHTTPRequestHandler):
                 self.respond(200, {"order": [post["id"] for post in posts],
                                    "posts": {post["id"]: post for post in posts}})
             elif self.command == "POST" and path.path == "/api/v4/posts":
-                assert parse_qs(path.query) == {"silent": ["true"]}
+                if "safeyolo_expiry" in payload["props"]:
+                    assert not path.query
+                else:
+                    assert parse_qs(path.query) == {"silent": ["true"]}
                 assert set(payload) == {"channel_id", "message", "props"}
                 remote.creates += 1
                 remote.create_attempts.append(payload["channel_id"])
@@ -1047,3 +1050,49 @@ def test_native_callback_wire_limits_and_untrusted_schema(exchange):
         for wire in (b"POST /safeyolo/mattermost/actions HTTP/1.1\r\n",
                      b"POST /safeyolo/mattermost/actions HTTP/1.1\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{"):
             assert callback(instance, raw=wire)[0] == 400
+
+
+def test_expiry_warning_extends_the_reviewed_declaration_once(exchange):
+    instance, remote = exchange
+    config = instance.root / "coord-mattermost.toml"
+    config.write_text(config.read_text().replace(
+        "[[rooms]]",
+        f'expiry_warning_room="{ROOM}"\nexpiry_warning_lead_seconds=90\n'
+        'expiry_warning_extend_seconds=120\n[[rooms]]',
+        1,
+    ))
+    context = "run=operator-expiry-proof;agent=alice"
+    instance.agent_api("alice", "/api/test-context/current", method="POST",
+                       body={"context": context, "ttl": 60})
+    before = instance.admin("GET", "/admin/expiring-access")["items"][0]
+
+    def warning():
+        with remote.lock:
+            return next((copy.deepcopy(post) for post in remote.posts
+                         if "safeyolo_expiry" in post["props"]), None)
+
+    with daemon(instance):
+        post = until(warning)
+        assert "operator-expiry-proof" not in json.dumps(post)
+        button = post["props"]["attachments"][0]["actions"][0]
+        assert button["name"] == "Extend by 2 minutes"
+        payload = {"user_id": HUMAN, "channel_id": CHANNEL, "post_id": post["id"],
+                   "context": button["integration"]["context"]}
+        assert callback(instance, dict(payload, user_id="x" * 26))[0] == 403
+        assert callback(instance, dict(payload, post_id="x" * 26))[0] == 403
+        assert callback(instance, payload)[0] == 200
+        after = instance.admin("GET", "/admin/expiring-access")["items"][0]
+        assert after["id"] == before["id"] and after["revision"] != before["revision"]
+        assert abs(after["expires_at"] - before["expires_at"] - 120) <= 1
+        assert callback(instance, payload)[0] == 200
+        assert instance.admin("GET", "/admin/expiring-access")["items"][0]["revision"] == after["revision"]
+        live = instance.agent_api("alice", "/api/test-context/current")
+        assert live["context"] == {"run": "operator-expiry-proof", "agent": "alice"}
+        with remote.lock:
+            updated = next(item for item in remote.posts if item["id"] == post["id"])
+            assert updated["props"]["attachments"] == []
+            assert "now expires" in updated["message"]
+        instance.agent_api("alice", "/api/test-context/current", method="DELETE")
+        status, response = callback(instance, payload)
+        assert status == 409, response
+        assert instance.admin("GET", "/admin/expiring-access")["items"] == []

@@ -280,8 +280,9 @@ public or Funnel exposure. The app retains its own login, cookies and redirects;
 the publication gate does not authenticate you to the app. HTTP streaming and
 WebSocket connections use the same bound guest-port transport.
 
-No desktop or graphical packages are needed. The default lifetime is 900
-seconds; `--ttl SECONDS` selects another positive lifetime. `--tailnet-port PORT`
+No desktop or graphical packages are needed. The default lifetime is 15
+minutes. Use `--ttl 4h` or `--ttl 3d` to choose a different lifetime. Whole
+seconds are also accepted. `--tailnet-port PORT`
 selects a different unused HTTPS port when the agent's reserved port is already
 occupied. Use the same optional tailnet port when stopping that publication.
 Stop, expiry or a changed guest run disconnects its viewers and removes only
@@ -1156,6 +1157,23 @@ In macOS Command Centre, the approval window shows the same approval ID and
 fixed effects. Select an offered option when needed. **Cancel** closes the
 window and leaves the request pending. **Deny** records a refusal without adding
 a policy deny rule. Reconnect reads the recorded outcome before another decision.
+
+### Extend expiring access
+
+Type `expiry` in interactive `safeyolo watch`, or open **Expiring Access**
+for the selected instance in Command Centre. Select the active item, choose
+how much time to add, and confirm the displayed expiry. Watch announces when
+an item enters its one-hour warning window. Command Centre refreshes the
+list while its window is open.
+
+An operator can extend an eligible active delegated grant within its current
+delegation bounds. The extension preserves its scope, worker run and delegation.
+Revoking that delegation still ends its derived access. The original decision
+remains available in approval history. Session-bound items show their end
+condition. Items without a finite deadline offer no extension. Active web publications,
+desktop previews and test-context declarations also offer renewal. For a test
+context, the host extends the declaration used for automatic injection within
+the configured TTL limit. An explicit request header has no expiry.
 
 ## Recover from a failed operation
 
