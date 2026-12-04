@@ -87,6 +87,26 @@ pub fn resolve(args: &[impl AsRef<str>]) -> Option<(&'static Command, usize)> {
         .max_by_key(|(_, length)| *length)
 }
 
+/// Keep descriptions aligned when they span more than one terminal line.
+fn help_paragraph(output: &mut String, text: &str, first_column: usize) {
+    let mut column = first_column;
+    for word in text.split_whitespace() {
+        let width = word.chars().count();
+        if column > first_column && column + 1 + width > 88 {
+            output.push('\n');
+            output.push_str(&" ".repeat(first_column));
+            column = first_column;
+        }
+        if column > first_column {
+            output.push(' ');
+            column += 1;
+        }
+        output.push_str(word);
+        column += width;
+    }
+    output.push('\n');
+}
+
 impl Command {
     pub fn matches_path(&self, path: &str) -> bool {
         self.path == path || self.aliases.contains(&path)
@@ -116,32 +136,43 @@ impl Command {
         if !self.aliases.is_empty() {
             writeln!(output, "\nAlso accepts {}.", self.aliases.join(", ")).unwrap();
         }
-        if let Some(effects) = self.effects {
-            writeln!(output, "\n{effects}").unwrap();
-        }
         output.push_str("\nOptions\n");
+        let mut rows = Vec::new();
         if self.json {
-            writeln!(output, "  --json  {JSON_HELP}").unwrap();
+            rows.push(("--json".to_owned(), JSON_HELP.to_owned()));
         }
         for option in self.options {
-            let operand = option
-                .operand
-                .map_or(String::new(), |label| format!(" {label}"));
-            let qualifier = match (option.required, option.repeatable) {
-                (true, true) => " Required. Repeatable.",
-                (true, false) => " Required.",
-                (false, true) => " Repeatable.",
-                _ => "",
-            };
-            writeln!(
-                output,
-                "  {}{operand}  {}{qualifier}",
-                option.forms.join(", "),
-                option.purpose
-            )
-            .unwrap();
+            let mut labels = option.forms.to_vec();
+            labels.sort_by_key(|form| form.starts_with("--"));
+            let mut label = labels.join(", ");
+            if let Some(operand) = option.operand {
+                write!(label, " {operand}").unwrap();
+            }
+            let mut description = option.purpose.to_owned();
+            if option.required {
+                description.push_str(" Required.");
+            }
+            if option.repeatable {
+                description.push_str(" Repeatable.");
+            }
+            rows.push((label, description));
         }
-        writeln!(output, "  -h, --help  {FLAG_HELP}").unwrap();
+        rows.push(("-h, --help".to_owned(), FLAG_HELP.to_owned()));
+        let width = rows
+            .iter()
+            .map(|(label, _)| label.len())
+            .max()
+            .unwrap()
+            .min(30);
+        for (label, description) in rows {
+            if label.len() > width {
+                writeln!(output, "  {label}").unwrap();
+                output.push_str(&" ".repeat(width + 4));
+            } else {
+                write!(output, "  {label:width$}  ").unwrap();
+            }
+            help_paragraph(&mut output, &description, width + 4);
+        }
         for group in self.one_of {
             writeln!(output, "  Choose exactly one of {}.", group.join(", ")).unwrap();
         }
@@ -152,6 +183,12 @@ impl Command {
             writeln!(output, "  {} requires {}.", pair[0], pair[1]).unwrap();
         }
         writeln!(output, "\nExample\n  safeyolo {}", self.example).unwrap();
+        if let Some(effects) = self.effects {
+            output.push_str("\nDetails\n");
+            for paragraph in effects.split("\n\n") {
+                help_paragraph(&mut output, paragraph, 0);
+            }
+        }
         output
     }
 
