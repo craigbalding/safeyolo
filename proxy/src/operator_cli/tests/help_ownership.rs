@@ -146,10 +146,61 @@ fn help_name(name: &str) -> bool {
 #[derive(Default)]
 struct Check {
     in_help: bool,
+    constants: std::collections::BTreeMap<String, Expr>,
     findings: Vec<(usize, String)>,
 }
 
 impl Check {
+    fn collect_constants(&mut self, items: &[Item]) {
+        for item in items {
+            match item {
+                Item::Const(c) if !tests_only(&c.attrs) => {
+                    self.constants.insert(c.ident.to_string(), *c.expr.clone());
+                }
+                Item::Static(s) if !tests_only(&s.attrs) => {
+                    self.constants.insert(s.ident.to_string(), *s.expr.clone());
+                }
+                Item::Mod(m) if !tests_only(&m.attrs) && m.ident != "tests" => {
+                    if let Some((_, items)) = &m.content {
+                        self.collect_constants(items);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn check_constant_definition(&mut self, name: &str, expr: &Expr) {
+        let mut literals = Vec::new();
+        strings(expr.to_token_stream(), &mut literals);
+        for literal in literals {
+            let value = literal.value();
+            if help_name(name) && prose(&value) || usage(&value) || copied_from(&value).is_some() {
+                self.report(literal.span(), &value);
+            }
+        }
+    }
+
+    fn check_constant_reference(&mut self, name: &str) {
+        if let Some(expr) = self.constants.get(name).cloned() {
+            self.help_expr(&expr);
+        }
+    }
+
+    fn check_format_constants(&mut self, mut format: &str) {
+        while let Some((_, rest)) = format.split_once('{') {
+            if let Some(rest) = rest.strip_prefix('{') {
+                format = rest;
+                continue;
+            }
+            let Some((field, rest)) = rest.split_once('}') else {
+                break;
+            };
+            self.check_constant_reference(field.split(':').next().unwrap());
+            format = rest;
+        }
+    }
+
     fn report(&mut self, span: Span, value: &str) {
         let words = value
             .split(|c: char| !c.is_ascii_alphanumeric() && c != '-')
@@ -196,6 +247,9 @@ impl Check {
                 }
             }
             Expr::Macro(x) => self.visit_macro(&x.mac),
+            Expr::Path(x) => {
+                self.check_constant_reference(&x.path.segments.last().unwrap().ident.to_string());
+            }
             Expr::Paren(x) => self.return_value(&x.expr),
             Expr::Reference(x) => self.return_value(&x.expr),
             Expr::MethodCall(x)
@@ -221,12 +275,14 @@ impl<'ast> Visit<'ast> for Check {
         match item {
             Item::Mod(m) if tests_only(&m.attrs) || m.ident == "tests" => return,
             Item::Fn(f) if tests_only(&f.attrs) => return,
-            Item::Const(c) if help_name(&c.ident.to_string()) => {
-                self.help_expr(&c.expr);
+            Item::Const(c) if tests_only(&c.attrs) => return,
+            Item::Static(s) if tests_only(&s.attrs) => return,
+            Item::Const(c) => {
+                self.check_constant_definition(&c.ident.to_string(), &c.expr);
                 return;
             }
-            Item::Static(s) if help_name(&s.ident.to_string()) => {
-                self.help_expr(&s.expr);
+            Item::Static(s) => {
+                self.check_constant_definition(&s.ident.to_string(), &s.expr);
                 return;
             }
             Item::Fn(f) if help_name(&f.sig.ident.to_string()) => {
@@ -319,10 +375,18 @@ impl<'ast> Visit<'ast> for Check {
             && let Ok(args) =
                 Punctuated::<Expr, Token![,]>::parse_terminated.parse2(m.tokens.clone())
         {
-            for arg in args
+            for (index, arg) in args
                 .iter()
                 .skip(usize::from(matches!(name.as_str(), "write" | "writeln")))
+                .enumerate()
             {
+                if index == 0 && name != "concat" {
+                    let mut formats = Vec::new();
+                    strings(arg.to_token_stream(), &mut formats);
+                    if let Some(format) = formats.first() {
+                        self.check_format_constants(&format.value());
+                    }
+                }
                 self.return_value(arg);
             }
         }
@@ -348,8 +412,10 @@ impl<'ast> Visit<'ast> for Check {
 }
 
 fn scan(source: &str) -> Vec<(usize, String)> {
+    let file = syn::parse_file(source).expect("parse Rust source");
     let mut check = Check::default();
-    check.visit_file(&syn::parse_file(source).expect("parse Rust source"));
+    check.collect_constants(&file.items);
+    check.visit_file(&file);
     check.findings.sort();
     check.findings.dedup();
     check.findings
@@ -420,6 +486,19 @@ fn rejects_authored_pages_but_accepts_contract_rendering_and_diagnostics() {
                 .next()
                 .unwrap()
         ),
+        &format!(
+            "const PAGE: &str = {:?}; fn list() {{ std::println!(\"{{PAGE}}\"); }}",
+            cli_spec::find(&["approvals", "list"])
+                .unwrap()
+                .help()
+                .lines()
+                .next()
+                .unwrap()
+        ),
+        r#"const PAGE: &str = "Read one record."; fn leaf_help() -> &'static str { PAGE }"#,
+        r#"const PAGE: &str = "Read one record."; fn run(flag:&str) {if flag=="--help" {println!("{}", PAGE);}}"#,
+        r#"const PAGE: &str = "Read one record."; fn run(flag:&str) {if flag=="--help" {std::println!("{PAGE}");}}"#,
+        r#"static PAGE: &str = concat!("Read ", "one record."); fn run(flag:&str) {if flag=="--help" {println!("{PAGE}");}}"#,
         r#"fn run() { return Err("safeyolo invented ACTION --flag VALUE".into()); }"#,
         r#"fn leaf_help() -> String { "Read one record.".to_owned() }"#,
         r#"fn run(flag:&str) {if flag=="--help" {println!("{}", concat!("Read ", "this record."));}}"#,
@@ -438,6 +517,8 @@ fn rejects_authored_pages_but_accepts_contract_rendering_and_diagnostics() {
         r#"fn run(flag:&str) {if flag=="--help" {print!("{}", contract.page());}}"#,
         r#"fn run() {return Err("Cannot read the selected configuration.");}"#,
         r#"fn run() {eprintln!("{}", concat!("Cannot ", "read the configuration."));}"#,
+        r#"const PAGE: &str = "Cannot read the selected configuration."; fn run() {eprintln!("{PAGE}");}"#,
+        r#"const PAGE: &str = "Ordinary diagnostic."; fn leaf_help() -> String { format!("{{PAGE}}") }"#,
         r#"#[cfg(test)] mod tests { const HELP: &str="Independent expected text"; }"#,
     ] {
         assert!(scan(source).is_empty(), "{source}");
