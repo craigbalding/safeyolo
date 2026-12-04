@@ -4033,7 +4033,8 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 - [`tests/proxy_contracts/test_project_lifecycle.py::test_permitted_memory_default_can_follow_local_agent_configuration`](../tests/proxy_contracts/test_project_lifecycle.py#L162)
 - [`tests/proxy_contracts/test_project_lifecycle.py::test_brief_seed_preserves_live_edits_and_explicit_replacement_checks_revision`](../tests/proxy_contracts/test_project_lifecycle.py#L175)
 - [`tests/proxy_contracts/test_project_lifecycle.py::test_optional_factory_uses_retained_contracts_local_rooms_and_existing_roles`](../tests/proxy_contracts/test_project_lifecycle.py#L205)
-- [`tests/proxy_contracts/test_project_lifecycle.py::test_prepared_adopted_agent_performs_its_permitted_gateway_action`](../tests/proxy_contracts/test_project_lifecycle.py#L248)
+- [`tests/proxy_contracts/test_project_lifecycle.py::test_factory_preparation_checks_fixed_settings_before_effects`](../tests/proxy_contracts/test_project_lifecycle.py#L249)
+- [`tests/proxy_contracts/test_project_lifecycle.py::test_prepared_adopted_agent_performs_its_permitted_gateway_action`](../tests/proxy_contracts/test_project_lifecycle.py#L304)
 
 <a id="witness-proxy-project-src-lifecycle-rs-lifecycle-tests"></a>
 ### [`proxy/project/src/lifecycle.rs`](../proxy/project/src/lifecycle.rs)

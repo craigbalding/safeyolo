@@ -227,7 +227,7 @@ pub(super) async fn run(config: &Path, words: &[String]) -> Result<i32, Error> {
         let mut supervised = BTreeSet::new();
         for key in project.candidate.definitions.values() {
             if project.candidate.files[key].kind != Kind::Factory {continue;}
-            let snapshot = factory::project_snapshot(&project.candidate,key,&project.deployment)?;
+            let snapshot = factory::project_snapshot(&root,&project.candidate,key,&project.deployment)?;
             supervised.extend(snapshot.agents());
             let prepared = factory::prepare_project(&root,&snapshot).await;
             match prepared {

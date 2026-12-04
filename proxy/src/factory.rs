@@ -253,6 +253,7 @@ pub(crate) fn check_project(
 /// Resolve the exact adopted contract through the ordinary Factory parser.
 /// Local names do not rewrite the retained Markdown or harness/model arguments.
 pub(crate) fn project_snapshot(
+    root: &Path,
     candidate: &safeyolo_project::Candidate,
     reference: &str,
     deployment: &safeyolo_project::adoption::Deployment,
@@ -282,13 +283,13 @@ pub(crate) fn project_snapshot(
                 )
             })?
             .clone();
-        if let Some(args) = requested[&role.agent].get("user_default_args")
-            && role
-                .args
-                .as_ref()
-                .is_some_and(|fixed| json!(fixed) != *args)
-        {
-            return Err(format!("Factory arguments for {} conflict with fixed agent arguments; correct and readopt the definitions",role.agent).into());
+        for (field, value) in role_settings(root, role)? {
+            if requested[&role.agent]
+                .get(&field)
+                .is_some_and(|fixed| *fixed != value)
+            {
+                return Err(format!("Factory setting {field} for agent {} conflicts with the adopted fixed requirement; correct and readopt the definitions before preparation",role.agent).into());
+            }
         }
     }
     if let Some(room) = deployment.rooms.get(&snapshot.room) {
@@ -493,6 +494,25 @@ fn setup_script(root: &Path, harness: &str) -> Result<PathBuf, Error> {
     }
     Ok(path)
 }
+
+fn role_settings(root: &Path, role: &Role) -> Result<Vec<(String, Value)>, Error> {
+    let mut fields = vec![
+        ("launcher".into(), json!("supervisor")),
+        (
+            "host_script".into(),
+            json!(
+                setup_script(root, &role.harness)?
+                    .to_str()
+                    .ok_or("setup path must be UTF-8")?
+            ),
+        ),
+    ];
+    if let Some(args) = &role.args {
+        fields.push(("user_default_args".into(), json!(args)));
+    }
+    Ok(fields)
+}
+
 async fn prepare_roles(
     root: &Path,
     snapshot: &Snapshot,
@@ -544,16 +564,16 @@ async fn prepare_roles(
             continue;
         }
         let existing = configured.iter().find(|agent| agent.name == role.agent);
-        let mut fields = vec![
-            ("launcher".into(), "supervisor".into()),
-            (
-                "host_script".into(),
-                setup_script(root, &role.harness)?
-                    .to_str()
-                    .ok_or("setup path must be UTF-8")?
-                    .into(),
-            ),
-        ];
+        let mut fields: Vec<_> = role_settings(root, role)?
+            .into_iter()
+            .map(|(field, value)| {
+                let value = value
+                    .as_str()
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| value.to_string());
+                (field, value)
+            })
+            .collect();
         if let Some(folder) = options.workspaces.get(name) {
             fields.push((
                 "folder".into(),
@@ -565,9 +585,6 @@ async fn prepare_roles(
         }
         if options.allow_unowned {
             fields.push(("dangerously_allow_unowned".into(), "true".into()));
-        }
-        if let Some(args) = &role.args {
-            fields.push(("user_default_args".into(), serde_json::to_string(args)?));
         }
         host_agents::configure(&role.agent, &fields, existing.is_none(), Some((path, name.as_str(), !require_login))).await.map_err(|error| format!("role {name} agent {} setup failed: {error}; use factory prepare and factory login for agent-local authentication", role.agent))?;
     }

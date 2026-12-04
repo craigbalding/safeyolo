@@ -245,6 +245,62 @@ def test_optional_factory_uses_retained_contracts_local_rooms_and_existing_roles
         assert not list(instance.root.glob("agents/*/current-launch.json"))
 
 
+@pytest.mark.parametrize("conflict", [None, "launcher", "host_script", "user_default_args"])
+def test_factory_preparation_checks_fixed_settings_before_effects(tmp_path, _binary_cache, conflict):
+    from tests.proxy_contracts.test_native_factory_cli import prepared, roles
+    from tests.proxy_contracts.test_native_project_cli import definition, manifest
+
+    with prepared(tmp_path, _binary_cache, source_fixture=True, link_binaries=True) as (instance, _):
+        instance.apply(instance.policy.read_text())
+        # The fixed host script must belong to this explicitly selected source.
+        directory = tmp_path
+        for name in ("factory.toml", "role.md"):
+            (directory / name).write_bytes((tmp_path / "contract" / name).read_bytes())
+        (directory / "role.md").write_text("Adopt this changed role contract.\n")
+        settings = {
+            "launcher": "supervisor",
+            "host_script": str(instance.root / "assets/contrib/codex-coord-host-setup.sh"),
+            "user_default_args": ["--model", "selected-model"],
+        }
+        if conflict == "launcher":
+            settings[conflict] = "tmux-window"
+        elif conflict == "host_script":
+            script = tmp_path / "different-setup.sh"
+            script.write_text("#!/bin/sh\nexit 0\n")
+            script.chmod(0o700)
+            settings[conflict] = str(script)
+        elif conflict == "user_default_args":
+            settings[conflict] = ["--model", "required-other-model"]
+        (directory / "settings.toml").write_text(
+            "[agents.fixture-relay]\n" + "".join(
+                f"{key}={json.dumps(value)}\n" for key, value in settings.items()
+            )
+        )
+        path = manifest(directory, definition("workers", "factory", "factory.toml")
+                        + definition("fixed", "agents", "settings.toml"))
+        options = ["--name", "project"]
+        for agent in ("fixture-relay", "fixture-forge", "fixture-lens"):
+            options += ["--agent", f"{agent}={agent}"]
+        reviewed = instance.cli("project", "review", str(path), *options)
+        assert reviewed.returncode == 0, (reviewed.stdout, reviewed.stderr)
+        result(instance, "adopt", json.loads(reviewed.stdout)["approval_id"])
+        before = roles(instance)
+        approved = instance.root / "factories/fixture/approved"
+        before_snapshot = approved.read_bytes()
+        for _ in range(2):
+            response = instance.cli("project", "prepare", "project")
+            if conflict:
+                assert response.returncode != 0, response.stdout
+                assert conflict in response.stderr and "readopt" in response.stderr
+                assert approved.read_bytes() == before_snapshot
+            else:
+                assert response.returncode == 0, (response.stdout, response.stderr)
+                assert json.loads(response.stdout)["status"] == "prepared"
+                assert approved.read_bytes() != before_snapshot
+            assert roles(instance) == before
+        assert not list(instance.root.glob("agents/*/current-launch.json"))
+
+
 def test_prepared_adopted_agent_performs_its_permitted_gateway_action(tmp_path):
     from tests.blackbox.installed_provider import POLICY, SERVICE
     from tests.proxy_contracts.harness import request
