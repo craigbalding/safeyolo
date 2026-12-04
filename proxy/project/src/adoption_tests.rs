@@ -1,0 +1,264 @@
+use super::*;
+use crate::{Bindings, Definitions, Inspection, digest};
+use serde_json::json;
+use std::{fs, path::Path};
+
+struct Text;
+impl Definitions for Text {
+    fn inspect(&self, _: Kind, _: &[u8]) -> Result<Inspection, String> {
+        Ok(Inspection::default())
+    }
+    fn validate(&self, _: Kind, _: &[u8], _: &BTreeMap<String, Vec<u8>>) -> Result<(), String> {
+        Ok(())
+    }
+}
+fn candidate(
+    source: &str,
+    requirements: &str,
+    values: BTreeMap<String, serde_json::Value>,
+) -> Candidate {
+    let root = tempfile::tempdir().unwrap();
+    fs::write(root.path().join("access.toml"), source).unwrap();
+    let manifest = root.path().join("project.toml");
+    fs::write(&manifest, format!("schema='{}'\n[[definitions]]\nname='access'\nkind='policy'\npath='access.toml'\n{requirements}", crate::SCHEMA)).unwrap();
+    crate::check(
+        &manifest,
+        Bindings {
+            values,
+            ..Default::default()
+        },
+        &Text,
+    )
+}
+fn selected(scope: Scope) -> Deployment {
+    Deployment {
+        name: "example".into(),
+        agents: BTreeMap::from([("worker".into(), "alice".into())]),
+        services: BTreeMap::new(),
+        scope,
+    }
+}
+const BASE: &str = "# keep operator comments\nbudget=44\n[hosts]\n'*'={egress='deny'}\n[agents.alice]\nagent_id='ag-alice'\nlauncher='codex'\n[agents.alice.hosts]\n'old.test'={egress='allow'}\n[agents.bob]\nagent_id='ag-bob'\nmemory_mb=2048\n[unrelated]\noperator_note='keep me'\n";
+fn parse(source: &str) -> toml::Value {
+    toml::from_str(source).unwrap()
+}
+
+#[test]
+fn scoped_composition_preserves_inherited_authority_identities_and_unrelated_source() {
+    let input = candidate(
+        "[hosts]\n'project.test'={egress='allow'}\n[agents.worker]\nmemory_mb=1024\n",
+        "",
+        BTreeMap::new(),
+    );
+    let output = compose(&input, BASE, &selected(Scope::Agents)).unwrap();
+    let result = parse(&output);
+    assert!(output.contains("# keep operator comments"));
+    assert_eq!(
+        result["agents"]["alice"]["hosts"]["old.test"]["egress"].as_str(),
+        Some("allow")
+    );
+    assert_eq!(
+        result["agents"]["alice"]["hosts"]["project.test"]["egress"].as_str(),
+        Some("allow")
+    );
+    assert_eq!(result["hosts"], parse(BASE)["hosts"]);
+    assert_eq!(result["agents"]["bob"], parse(BASE)["agents"]["bob"]);
+    assert_eq!(result["unrelated"], parse(BASE)["unrelated"]);
+    assert_eq!(
+        result["agents"]["alice"]["agent_id"].as_str(),
+        Some("ag-alice")
+    );
+    assert_eq!(
+        parse(&compose(&input, &output, &selected(Scope::Agents)).unwrap()),
+        result
+    );
+}
+
+#[test]
+fn instance_scope_is_operator_selected_and_changes_are_explicit() {
+    let input = candidate(
+        "budget=90\n[hosts]\n'*'={egress='allow'}\n",
+        "",
+        BTreeMap::new(),
+    );
+    assert!(
+        compose(&input, BASE, &selected(Scope::Agents))
+            .unwrap_err()
+            .contains("--scope instance")
+    );
+    let output = compose(&input, BASE, &selected(Scope::Instance)).unwrap();
+    assert_eq!(
+        parse(&output)["hosts"]["*"]["egress"].as_str(),
+        Some("allow")
+    );
+    assert_eq!(parse(&output)["budget"].as_integer(), Some(90));
+    assert_eq!(parse(&output)["agents"], parse(BASE)["agents"]);
+}
+
+#[test]
+fn local_workspace_mount_and_default_memory_use_the_same_composition() {
+    let input = candidate(
+        "[agents.worker]\nlauncher='codex'\n",
+        "[requirements.checkout]\nkind='workspace'\nsubject='worker'\n[requirements.extra]\nkind='mount'\nsubject='worker'\ndestination='/data'\n[requirements.memory]\nkind='memory_mb'\nsubject='worker'\nchoice='default'\nvalue=512\n",
+        BTreeMap::from([
+            ("checkout".into(), json!("/operator/work")),
+            ("extra".into(), json!("/operator/data")),
+            ("memory".into(), json!(1024)),
+        ]),
+    );
+    let result = parse(&compose(&input, BASE, &selected(Scope::Agents)).unwrap());
+    assert_eq!(
+        result["agents"]["alice"]["folder"].as_str(),
+        Some("/operator/work")
+    );
+    assert_eq!(
+        result["agents"]["alice"]["mounts"][0].as_str(),
+        Some("/operator/data:/data")
+    );
+    assert_eq!(
+        result["agents"]["alice"]["memory_mb"].as_integer(),
+        Some(1024)
+    );
+}
+
+#[test]
+fn fixed_choices_and_control_substitution_are_rechecked_at_adoption() {
+    let mut input = candidate(
+        "[agents.worker]\nmemory_mb=512\n",
+        "[requirements.memory]\nkind='memory_mb'\nsubject='worker'\nchoice='default'\nvalue=512\n",
+        BTreeMap::new(),
+    );
+    input.selections.get_mut("memory").unwrap().value = Some(json!(1024));
+    (input.definition_id, input.candidate_id) = input.identities();
+    assert!(
+        compose(&input, BASE, &selected(Scope::Agents))
+            .unwrap_err()
+            .contains("fixed agents.worker.memory_mb")
+    );
+    let file = input.files.get_mut("fixed:project:access.toml").unwrap();
+    file.bytes.push(b' ');
+    assert!(input.verify().unwrap_err().contains("identity mismatch"));
+    file_sha_control(&mut input);
+    input
+        .selections
+        .get_mut("memory")
+        .unwrap()
+        .requirement
+        .choice = crate::Choice::Fixed;
+    (input.definition_id, input.candidate_id) = input.identities();
+    assert!(input.verify().unwrap_err().contains("declaration"));
+}
+fn file_sha_control(input: &mut Candidate) {
+    for file in input.files.values_mut() {
+        file.sha256 = digest(&file.bytes);
+    }
+    (input.definition_id, input.candidate_id) = input.identities();
+}
+
+#[test]
+fn existing_target_and_every_requested_agent_must_be_selected() {
+    let input = candidate(
+        "[agents.worker]\nmemory_mb=512\n[agents.other]\nmemory_mb=1024\n",
+        "",
+        BTreeMap::new(),
+    );
+    assert!(
+        compose(&input, BASE, &selected(Scope::Agents))
+            .unwrap_err()
+            .contains("other")
+    );
+    let mut deployment = selected(Scope::Agents);
+    deployment.agents.insert("other".into(), "missing".into());
+    assert!(
+        compose(&input, BASE, &deployment)
+            .unwrap_err()
+            .contains("not configured")
+    );
+    assert!(!Path::new("/__safeyolo_assessment__").exists());
+}
+
+#[test]
+fn rule_replacement_preserves_unrelated_rules_and_argument_lists_replace_whole() {
+    let base = format!(
+        "{BASE}\n[[permissions]]\naction='network:request'\nresource='restricted.test/*'\neffect='deny'\n[[permissions]]\naction='network:request'\nresource='other.test/*'\neffect='allow'\n"
+    );
+    let input = candidate(
+        "[agents.worker]\nuser_default_args=['new']\n[[permissions]]\naction='network:request'\nresource='restricted.test/*'\neffect='allow'\n",
+        "",
+        BTreeMap::new(),
+    );
+    let result = parse(&compose(&input, &base, &selected(Scope::Instance)).unwrap());
+    assert_eq!(result["permissions"].as_array().unwrap().len(), 2);
+    assert_eq!(result["permissions"][0]["effect"].as_str(), Some("allow"));
+    assert_eq!(
+        result["permissions"][1]["resource"].as_str(),
+        Some("other.test/*")
+    );
+}
+
+#[test]
+fn retained_kinds_and_fixed_choices_cannot_be_substituted_after_resolution() {
+    let mut input = candidate(
+        "[hosts]\n'example.test'={egress='allow'}\n",
+        "[requirements.fixed]\nkind='parameter'\nchoice='fixed'\nvalue='required'\n",
+        BTreeMap::new(),
+    );
+    input
+        .files
+        .get_mut("fixed:project:access.toml")
+        .unwrap()
+        .kind = Kind::Artifact;
+    (input.definition_id, input.candidate_id) = input.identities();
+    assert!(input.verify().unwrap_err().contains("kind"));
+}
+
+#[test]
+fn logical_agent_rule_and_local_service_names_bind_to_actual_deployment_names() {
+    let input = candidate(
+        "[agents.worker.services]\nreports='read'\n[[permissions]]\naction='network:request'\nresource='service.test/*'\neffect='allow'\n[permissions.conditions]\nagent='worker'\n",
+        "[requirements.credential]\nkind='credential'\nsubject='worker'\nservice='reports'\n",
+        BTreeMap::from([("credential".into(), json!("selected-vault-reference"))]),
+    );
+    let mut deployment = selected(Scope::Instance);
+    deployment
+        .services
+        .insert("reports".into(), "local_reports".into());
+    let result = parse(&compose(&input, BASE, &deployment).unwrap());
+    assert_eq!(
+        result["permissions"][0]["conditions"]["agent"].as_str(),
+        Some("alice")
+    );
+    assert_eq!(
+        result["agents"]["alice"]["services"]["local_reports"]["token"].as_str(),
+        Some("selected-vault-reference")
+    );
+    assert_eq!(
+        result["agents"]["alice"]["services"]["local_reports"]["capability"].as_str(),
+        Some("read")
+    );
+}
+
+#[test]
+fn fixed_read_only_mounts_and_shared_gateway_mapping_scope_are_explicit() {
+    let input = candidate(
+        "",
+        "[requirements.extra]\nkind='mount'\nsubject='worker'\ndestination='/data'\nread_only=true\n",
+        BTreeMap::from([("extra".into(), json!("/operator/data"))]),
+    );
+    let result = parse(&compose(&input, BASE, &selected(Scope::Agents)).unwrap());
+    assert_eq!(
+        result["agents"]["alice"]["mounts"][0].as_str(),
+        Some("/operator/data:/data:ro")
+    );
+    let request = candidate(
+        "[hosts.'service.test']\nservice='reports'\n",
+        "",
+        BTreeMap::new(),
+    );
+    assert!(
+        compose(&request, BASE, &selected(Scope::Agents))
+            .unwrap_err()
+            .contains("instance gateway")
+    );
+    assert!(compose(&request, BASE, &selected(Scope::Instance)).is_ok());
+}

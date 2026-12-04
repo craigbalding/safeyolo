@@ -2746,6 +2746,7 @@ dependencies = [
  "sha2 0.11.0",
  "tempfile",
  "toml",
+ "toml_edit",
 ]
 
 [[package]]

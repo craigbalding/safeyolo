@@ -3906,6 +3906,72 @@
       "aliases": [],
       "route": "native",
       "example": "project schema"
+    },
+    {
+      "path": "project review",
+      "purpose": "Review exact project authority for a selected deployment.",
+      "args": "[MANIFEST]",
+      "route": "native",
+      "aliases": [],
+      "options": [
+        [
+          [
+            "--agent"
+          ],
+          "LOGICAL=EXISTING",
+          "Bind a logical role to an existing agent. Repeat for each role."
+        ],
+        [
+          [
+            "--bindings"
+          ],
+          "FILE",
+          "Select private local bindings."
+        ],
+        [
+          [
+            "--name"
+          ],
+          "NAME",
+          "Select the local project name; default: project directory name."
+        ],
+        [
+          [
+            "--scope"
+          ],
+          "agents|instance",
+          "Apply host requests to bound agents by default; instance changes require explicit instance scope."
+        ],
+        [
+          [
+            "--operation-id"
+          ],
+          "req-ID",
+          "Select the retained original operation for recovery."
+        ]
+      ],
+      "example": "project review --agent worker=alice",
+      "effects": "Prepare the existing exact policy approval. Shows inherited authority, material changes and dependencies. Neither activates policy nor starts agents."
+    },
+    {
+      "path": "project adopt",
+      "purpose": "Adopt a retained exact project review through its human policy owner.",
+      "args": "APPROVAL_ID",
+      "route": "native",
+      "aliases": [],
+      "options": [],
+      "example": "project adopt APPROVAL_ID",
+      "effects": "Apply the reviewed policy through existing approval, concurrency and recovery controls. Dependencies must already have reached their existing trusted owners. Agent setup and start remain separate."
+    },
+    {
+      "path": "project show",
+      "purpose": "Read adopted controls and private bindings for this deployment.",
+      "args": "NAME",
+      "route": "native",
+      "aliases": [],
+      "options": [],
+      "example": "project show example",
+      "effects": "Read the canonical control snapshot selected by current policy. Does not restore permissions, acquire dependencies or start an agent. Current policy and later owner decisions remain effective."
     }
   ],
   "outputs": {

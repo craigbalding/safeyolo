@@ -1326,6 +1326,8 @@ pub fn show_policy_assessment(view: &Value) {
         "current_state",
         "consequences",
         "configured_agents",
+        "deployment",
+        "service_changes",
         "authority",
         "services",
         "host_operations",

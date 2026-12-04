@@ -3,7 +3,7 @@
 Use the native `safeyolo project check` command to inspect project intent before
 an instance, proxy, agent or credential store exists. The check reads available
 definitions. It does not acquire remote content, adopt authority or start code.
-Deployment review and adoption remain separate operations.
+The selected deployment's review and adoption use the existing policy owner.
 
 From the project directory on a host with the native CLI installed, run:
 
@@ -168,7 +168,9 @@ capabilities = ["read"]
 `choice` is `local` by default. Local requirements have no source value. A
 `fixed` or `default` choice requires `value`. `value_type` is `string` by
 default; `integer` and `boolean` are also supported. Memory values must be
-positive integers. A fixed choice cannot change through a local selection.
+positive integers. A fixed choice cannot change through a local selection. A mount's optional
+`read_only = true` fixes its native access mode; the private host-path choice
+cannot change that mode.
 A default may change locally; the resolved view records the selected value
 and its origin. A local memory selection cannot replace fixed native
 `agents.NAME.memory_mb` content.
@@ -237,3 +239,114 @@ The loadable examples are in
 [`examples/projects`](../examples/projects/). The minimal example resolves
 without deployment state. The composition example intentionally reports local
 requirements until the caller selects private bindings.
+
+## Review and adopt for an existing agent
+
+On the owning host, select a running instance and a deliberately chosen existing
+agent. Keep machine bindings outside committed project source. For a project
+whose logical agent is `worker`, an existing local agent named `alice`, an
+instance at `/operator/instance` and bindings at `/operator/private/bindings.toml`,
+run from the project directory:
+
+```sh
+safeyolo --instance-dir /operator/instance project review --agent worker=alice --bindings /operator/private/bindings.toml
+```
+
+Review creates an exact candidate in the existing private approval database.
+The output identifies the selected agents and scope, full inherited authority,
+material before/after changes, configured workspace and mount access, adopted
+service dependencies, limitations and the complete redacted policy diff. A
+reused agent retains permissions beyond the project declaration. Project source,
+comments and annotations remain candidate data until the human policy owner
+adopts the change.
+
+The local project name defaults to the project directory name. Use `--name`
+to select another deployment-local name. The name identifies the saved binding;
+it grants no authority. The review returns a canonical approval ID. Keep the same instance selection
+when adopting that ID. Replace `APPROVAL_ID` with the returned value:
+
+```sh
+safeyolo --instance-dir /operator/instance project adopt APPROVAL_ID
+```
+
+This explicit operator action uses the existing policy approval and
+save/activation transaction. Ordinary `approvals show`, `explain`, `approve` and
+`reject` remain available. Omit adoption to defer. JSON output uses `--json`.
+Project commands do not start an agent, apply running mounts or launch a Factory.
+Those effects retain their setup/start owners.
+
+The default scope is `agents`. Top-level host requests become requests for each
+explicitly bound agent. A logical agent's native settings affect only its chosen
+existing agent. Other top-level policy fields require `--scope instance` and the
+policy owner's review; project syntax cannot select instance authority. In
+instance scope, top-level host requests affect the instance while logical agent
+settings still affect their explicit bindings.
+
+Omitted fields remain in the current authored policy. Contributions from separate project files
+retain the resolver's duplicate/conflict rules; project file order does not
+choose a winner. Workspace, mount and memory choices enter the same policy
+candidate as access changes. An existing mount at a selected guest destination
+is replaced explicitly; other destinations remain. Fixed native memory settings
+cannot be relaxed by a local default or binding. A supplied scalar or list setting replaces that particular field. For example,
+`user_default_args` is a complete argument list, and a host's `allow` or `deny`
+list is its complete selected list. Omitted fields remain. Native check rules,
+work bindings and scan patterns match by their native `name`; advanced
+permissions match by `action`, `resource` and `conditions`. A supplied matching
+rule replaces that matcher; other rules remain. Review deliberate replacements
+of existing restrictions in the complete diff before deciding.
+
+For credential custody, a `credential` requirement can name its logical agent
+in `subject` and its service binding in `service`. A local service requirement
+maps that logical service name to the selected definition's actual native name. Its private selected
+value names an existing custody reference. The native policy contribution must
+also request or retain an explicit capability for that service. Selecting a
+credential reference alone grants no service access, stores no secret and does
+not verify the current provider credential. Credential resolution and gateway
+checks remain with their current owners.
+
+For a new or changed service, review first shows its current and proposed
+definition, versions, shared consumers and resulting authority. The proposed
+after view uses candidate annotations; they are not adopted facts. The result is
+`dependency_adoption_required`, with no policy approval or activation. Adopt the
+exact definition through the
+[operator catalogue workflow](credentials.md#catalogue-changes-and-removals),
+verify `services show`, then prepare a fresh project review.
+New list and check inputs use their existing trusted adoption paths. Review
+refuses unmatched dependencies before dependent policy activation; it never
+hands a checkout's file paths to the privileged loader. A dependency already
+adopted by another owner remains that owner's result if later policy preparation
+fails. Inspect that owner and prepare a fresh project review. This workflow
+provides no transaction across independent owners. Native `config.toml` changes
+also require their configuration owner.
+
+The retained candidate includes the exact resolved control bytes, fixed
+references, selected local definitions and values, selected deployment and
+saved/active policy base. Runtime uses adopted policy rather than rereading the
+checkout as trusted configuration. A changed base, durable identity, selected listener or ingress, launcher default,
+protected mount path, or relevant adopted service version makes the review stale
+before activation. The review distinguishes saved and active deployment settings. Changing local
+choices under the same operation ID cannot retarget the original review. Changed
+choices need a fresh review. Ordinary application-code changes do not enter the
+control identity.
+
+Review prints its original operation ID before submitting. `--operation-id`
+lets automation supply that ID. After a lost reply, inspect the original ID
+with `approvals show` before retrying. Do not replay an applying or unresolved
+operation. Canonical decisions, recovery and restore use the
+[policy adoption owner](policy-adoption.md). Unselected private candidates retain
+that owner's seven-day period. Current policy selects the adopted project review
+by its original operation and exact revision. That reference keeps the private
+control snapshot and machine bindings available while selected, without adding
+another state store. Read them with `project show NAME` in the same instance.
+The saved reference grants no permission by itself. A restore needs a new review
+against current state; it cannot overwrite intervening work or silently renew
+revoked authority.
+
+A still-current adoption of the same resolved setup is reused without a new
+permission prompt. Changed instructions or fixed executable definitions have a
+different control identity even when grant names are unchanged. Retained
+controls do not freeze maintained feed data, current credential resolution,
+budget consumption, live briefs, expiry, revocation or later owner decisions.
+Resource and live-brief references are retained local selections for their
+lifecycle consumers; project adoption does not acquire a lease or replace a
+live brief.

@@ -747,6 +747,10 @@ impl Policy {
         }
     }
 
+    pub(crate) fn project_bindings(&self) -> Option<&Value> {
+        self.native.as_ref()?.authored.get("project_bindings")
+    }
+
     pub(crate) fn native_source_text(&self) -> Option<&str> {
         self.native.as_ref().map(|native| native.source.as_str())
     }

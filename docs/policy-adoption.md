@@ -170,8 +170,11 @@ literal credentials. Broader diagnostic or approval-read grants do not expose
 the operator-only assessment through the generic agent approval view.
 
 Candidate and restore preparation use the existing seven-day retained-result
-period. An exact equivalent request does not extend its deadline. Expired or
-missing private content cannot be applied or restored. The existing approval
-result cleanup removes retained policy data after the terminal retention
+period. An exact equivalent request does not extend its deadline. Current policy
+can select an adopted project's exact control snapshot and private bindings.
+That selected reference keeps those inputs available; removing the reference
+returns them to ordinary cleanup. Pending project decisions retain the normal
+deadline. Expired or missing private content cannot be applied or restored. The existing approval
+result cleanup removes unselected retained policy data after the terminal retention
 period; canonical outcome metadata remains. Retention is not a promise that
 broker attention was delivered or read.

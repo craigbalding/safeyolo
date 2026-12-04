@@ -1,6 +1,7 @@
 //! Portable composition and exact input retention. Native definition owners
 //! supply inspection/validation; this crate has no deployment or network client.
 
+pub mod adoption;
 mod files;
 
 use percent_encoding::{AsciiSet, CONTROLS, percent_encode, utf8_percent_encode};
@@ -116,6 +117,10 @@ pub struct Requirement {
     /// A mount's guest destination; the host path belongs to local bindings.
     pub destination: Option<String>,
     #[serde(default)]
+    pub read_only: bool,
+    /// A credential requirement selects custody for this native service binding.
+    pub service: Option<String>,
+    #[serde(default)]
     pub choice: Choice,
     pub value_type: Option<ValueType>,
     pub value: Option<Value>,
@@ -123,14 +128,14 @@ pub struct Requirement {
     pub capabilities: Vec<String>,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LocalFile {
     pub source: String,
     pub path: PathBuf,
 }
 
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Bindings {
     pub schema: String,
@@ -220,6 +225,7 @@ pub struct Candidate {
     pub definition_id: String,
     pub candidate_id: String,
     pub definitions: BTreeMap<String, String>,
+    pub dependencies: BTreeMap<String, BTreeMap<String, String>>,
     pub files: BTreeMap<String, RetainedFile>,
     pub selections: BTreeMap<String, Selection>,
     pub diagnostics: Vec<Diagnostic>,
@@ -227,6 +233,112 @@ pub struct Candidate {
 }
 
 impl Candidate {
+    /// Recompute identities at the deployment boundary. A serialized resolver
+    /// result is candidate data, never a trusted validation receipt.
+    pub fn verify(&self) -> Result<(), String> {
+        if self.schema != "safeyolo.project-candidate/v1" || self.status() != "resolved" {
+            return Err("a fully resolved current project candidate is required".into());
+        }
+        for (reference, file) in &self.files {
+            if format!(
+                "{}:{}",
+                if file.local { "local" } else { "fixed" },
+                file.reference
+            ) != *reference
+                || digest(&file.bytes) != file.sha256
+            {
+                return Err(format!("project input identity mismatch: {reference}"));
+            }
+        }
+        let mut requirements = BTreeMap::new();
+        let mut definitions = BTreeMap::new();
+        for file in self
+            .files
+            .values()
+            .filter(|file| file.kind == Kind::Project)
+        {
+            let manifest: Manifest =
+                toml::from_str(std::str::from_utf8(&file.bytes).map_err(|e| e.to_string())?)
+                    .map_err(|e| e.to_string())?;
+            if manifest.schema != SCHEMA {
+                return Err("unsupported retained project schema".into());
+            }
+            for (reference, pin) in &manifest.pins {
+                if self
+                    .files
+                    .values()
+                    .any(|file| !file.local && file.reference == *reference && file.sha256 != *pin)
+                {
+                    return Err(format!(
+                        "retained fixed dependency {reference} differs from its manifest pin"
+                    ));
+                }
+            }
+            for definition in manifest.definitions {
+                let selected = self
+                    .definitions
+                    .get(&definition.name)
+                    .and_then(|reference| self.files.get(reference))
+                    .ok_or("retained definition input missing")?;
+                if selected.kind != definition.kind
+                    || definition
+                        .sha256
+                        .as_ref()
+                        .is_some_and(|pin| pin != &selected.sha256)
+                    || definitions
+                        .insert(definition.name, definition.kind)
+                        .is_some()
+                {
+                    return Err(
+                        "retained definition kind, pin or name conflicts with its manifest".into(),
+                    );
+                }
+            }
+            for (name, requirement) in manifest.requirements {
+                if requirements.insert(name, requirement).is_some() {
+                    return Err("duplicate retained requirement".into());
+                }
+            }
+        }
+        if definitions.len() != self.definitions.len() {
+            return Err("retained definitions differ from their manifests".into());
+        }
+        if requirements.len() != self.selections.len() {
+            return Err("retained requirements differ from local selections".into());
+        }
+        for (name, requirement) in requirements {
+            let selection = self
+                .selections
+                .get(&name)
+                .ok_or("retained requirement selection missing")?;
+            if serde_json::to_value(&selection.requirement).map_err(|e| e.to_string())?
+                != serde_json::to_value(&requirement).map_err(|e| e.to_string())?
+                || requirement.choice == Choice::Fixed && selection.value != requirement.value
+            {
+                return Err(format!(
+                    "requirements.{name}: local selection cannot change a fixed requirement or its declaration"
+                ));
+            }
+        }
+        let (definition, candidate) = self.identities();
+        if self.definition_id != definition || self.candidate_id != candidate {
+            return Err("resolved project candidate identity mismatch".into());
+        }
+        Ok(())
+    }
+    fn identities(&self) -> (String, String) {
+        let fixed: BTreeMap<_, _> = self
+            .files
+            .iter()
+            .filter(|(_, file)| !file.local)
+            .map(|(key, file)| (key, (&file.sha256, file.kind)))
+            .collect();
+        let definition = digest(&serde_json::to_vec(&fixed).expect("fixed file identities"));
+        let candidate = digest(&serde_json::to_vec(&json!({"definition_id":definition,
+            "files":self.files.iter().map(|(key,file)|(key,(&file.sha256,file.kind,file.local))).collect::<BTreeMap<_,_>>(),
+            "definitions":self.definitions,"dependencies":self.dependencies,"selections":self.selections})).expect("resolved candidate"));
+        (definition, candidate)
+    }
     pub fn status(&self) -> &'static str {
         if self.diagnostics.iter().any(|d| d.state == "invalid") {
             "invalid"
@@ -285,7 +397,7 @@ pub fn check(manifest: &Path, bindings: Bindings, native: &impl Definitions) -> 
         native, roots: bindings.sources.clone(), bindings, pins: BTreeMap::new(),
         visiting: BTreeSet::new(), inspected: BTreeMap::new(), claims: BTreeMap::new(), inputs: BTreeMap::new(), names: BTreeSet::new(),
         result: Candidate { schema: "safeyolo.project-candidate/v1".into(), definition_id: String::new(), candidate_id: String::new(),
-            definitions: BTreeMap::new(), files: BTreeMap::new(), selections: BTreeMap::new(), diagnostics: Vec::new(),
+            definitions: BTreeMap::new(), dependencies: BTreeMap::new(), files: BTreeMap::new(), selections: BTreeMap::new(), diagnostics: Vec::new(),
             target_checks: vec!["Effective authority, credential validity and target readiness require a selected deployment; they were not checked.".into()] },
     };
     if !resolver.bindings.schema.is_empty() && resolver.bindings.schema != BINDINGS_SCHEMA {
@@ -479,6 +591,11 @@ impl<N: Definitions> Resolver<'_, N> {
                                 dependency.sha256.as_deref(),
                                 local,
                             ) {
+                                self.result
+                                    .dependencies
+                                    .entry(key.clone())
+                                    .or_default()
+                                    .insert(dependency.field.clone(), dependency_key.clone());
                                 inputs.insert(
                                     dependency.field,
                                     self.result.files[&dependency_key].bytes.clone(),
@@ -634,6 +751,20 @@ impl<N: Definitions> Resolver<'_, N> {
                 "a mount requirement needs an absolute guest destination",
             );
         }
+        if requirement.read_only && requirement.kind != RequirementKind::Mount {
+            self.problem(
+                "invalid",
+                location,
+                "read_only belongs to a mount requirement",
+            );
+        }
+        if requirement.service.is_some() && requirement.kind != RequirementKind::Credential {
+            self.problem(
+                "invalid",
+                location,
+                "service selects a credential requirement's native service binding",
+            );
+        }
         if requirement.destination.is_some() && requirement.kind != RequirementKind::Mount
             || !requirement.capabilities.is_empty() && requirement.kind != RequirementKind::Service
         {
@@ -767,16 +898,7 @@ impl<N: Definitions> Resolver<'_, N> {
         self.result
             .diagnostics
             .extend(self.native.validate_set(&self.result, &self.inputs));
-        let fixed: BTreeMap<_, _> = self
-            .result
-            .files
-            .iter()
-            .filter(|(_, file)| !file.local)
-            .map(|(key, file)| (key, &file.sha256))
-            .collect();
-        self.result.definition_id =
-            digest(&serde_json::to_vec(&fixed).expect("fixed file identities"));
-        self.result.candidate_id = digest(&serde_json::to_vec(&json!({"definition_id":self.result.definition_id,"files":self.result.files.iter().map(|(key,file)|(key,&file.sha256)).collect::<BTreeMap<_,_>>(),"selections":self.result.selections})).expect("resolved candidate"));
+        (self.result.definition_id, self.result.candidate_id) = self.result.identities();
         self.result
     }
 }
