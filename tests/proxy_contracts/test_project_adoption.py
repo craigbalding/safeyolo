@@ -373,3 +373,53 @@ def test_same_name_service_preview_exposes_shared_consumers_before_owner_adoptio
     assert "/changed" in json.dumps(change["after"])
     assert preview["approval_created"] is False
     assert instance.policy.read_text() == base
+
+
+@pytest.mark.parametrize("kind", ["memory_mb", "mount", "workspace", "credential"])
+@pytest.mark.parametrize("conflict", [False, True])
+def test_resolved_alias_requirements_coalesce_or_refuse_before_approval(instance, tmp_path, kind, conflict):
+    first = "first-reference" if kind == "credential" else str(tmp_path / "first")
+    second = "second-reference" if kind == "credential" else str(tmp_path / "second")
+    source = '[hosts]\n"project.test"={egress="allow"}\n'
+    if kind == "credential":
+        source += '[agents.worker.services]\nreports="read"\n'
+        (instance.root / "services/reports.yaml").write_text(SERVICE)
+        deadline = time.monotonic() + 8
+        while "reports" not in instance.cli("services", "list").stdout:
+            assert time.monotonic() < deadline
+            time.sleep(0.05)
+    requirements = ""
+    for name, subject, value in [("first", "worker", 512), ("second", "alias", 513 if conflict else 512)]:
+        requirements += f'[requirements.{name}]\nkind="{kind}"\nsubject="{subject}"\n'
+        if kind == "memory_mb":
+            requirements += f'choice="fixed"\nvalue={value}\n'
+        elif kind == "mount":
+            requirements += f'destination="/data"\nread_only={str(not (conflict and name == "second")).lower()}\n'
+        elif kind == "credential":
+            requirements += 'service="reports"\n'
+    path = project(tmp_path / "project", source, requirements)
+    bindings = tmp_path / "bindings.toml"
+    bindings.write_text('schema="safeyolo.project-bindings/v1"\n[values]\n' + (
+        "" if kind == "memory_mb" else 'first=' + json.dumps(first) + '\nsecond=' + json.dumps(
+            second if conflict and kind != "mount" else first) + '\n'))
+    pending_before = approval_count(instance)
+    prepared = review(instance, path, "req-dddddddddddddddddddddddddddddddd",
+                      "--agent", "alias=alice", "--bindings", str(bindings), code=int(conflict))
+    assert instance.policy.read_text() == BASE
+    if conflict:
+        assert "requirements.first" in prepared.stderr and "requirements.second" in prepared.stderr
+        assert "agents.alice" in prepared.stderr
+        assert approval_count(instance) == pending_before
+        return
+    result = instance.cli("project", "adopt", prepared["approval_id"])
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert json.loads(result.stdout)["result"]["status"] == "active"
+    configured = tomllib.loads(instance.policy.read_text())["agents"]["alice"]
+    if kind == "memory_mb":
+        assert configured["memory_mb"] == 512
+    elif kind == "mount":
+        assert configured["mounts"] == [f"{first}:/data:ro"]
+    elif kind == "workspace":
+        assert configured["folder"] == first
+    else:
+        assert configured["services"]["reports"] == {"capability": "read", "token": first}

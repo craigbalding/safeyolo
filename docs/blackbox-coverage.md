@@ -1764,6 +1764,7 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 - [`tests/proxy_contracts/test_project_adoption.py::test_material_saved_deployment_change_is_stale_before_policy_activation`](../tests/proxy_contracts/test_project_adoption.py#L320)
 - [`tests/proxy_contracts/test_project_adoption.py::test_local_service_and_credential_choices_bind_the_actual_selected_definition`](../tests/proxy_contracts/test_project_adoption.py#L331)
 - [`tests/proxy_contracts/test_project_adoption.py::test_same_name_service_preview_exposes_shared_consumers_before_owner_adoption`](../tests/proxy_contracts/test_project_adoption.py#L355)
+- [`tests/proxy_contracts/test_project_adoption.py::test_resolved_alias_requirements_coalesce_or_refuse_before_approval`](../tests/proxy_contracts/test_project_adoption.py#L380)
 
 <a id="witness-tests-proxy-contracts-test-gateway-redirect-py"></a>
 ### [`tests/proxy_contracts/test_gateway_redirect.py`](../tests/proxy_contracts/test_gateway_redirect.py)
@@ -4008,6 +4009,9 @@ Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; co
 - [`cargo test --manifest-path proxy/project/Cargo.toml --lib adoption::tests::retained_kinds_and_fixed_choices_cannot_be_substituted_after_resolution -- --exact`](../proxy/project/src/adoption_tests.rs#L197)
 - [`cargo test --manifest-path proxy/project/Cargo.toml --lib adoption::tests::logical_agent_rule_and_local_service_names_bind_to_actual_deployment_names -- --exact`](../proxy/project/src/adoption_tests.rs#L213)
 - [`cargo test --manifest-path proxy/project/Cargo.toml --lib adoption::tests::fixed_read_only_mounts_and_shared_gateway_mapping_scope_are_explicit -- --exact`](../proxy/project/src/adoption_tests.rs#L239)
+- [`cargo test --manifest-path proxy/project/Cargo.toml --lib adoption::tests::actual_agent_aliases_coalesce_compatible_fields_and_reject_conflicts -- --exact`](../proxy/project/src/adoption_tests.rs#L264)
+- [`cargo test --manifest-path proxy/project/Cargo.toml --lib adoption::tests::local_requirements_cannot_overwrite_same_actual_setting_or_fixed_native_content -- --exact`](../proxy/project/src/adoption_tests.rs#L314)
+- [`cargo test --manifest-path proxy/project/Cargo.toml --lib adoption::tests::scoped_hosts_cannot_overwrite_a_conflicting_fixed_agent_request -- --exact`](../proxy/project/src/adoption_tests.rs#L402)
 
 ## Explicitly outside this control catalogue
 

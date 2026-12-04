@@ -262,3 +262,167 @@ fn fixed_read_only_mounts_and_shared_gateway_mapping_scope_are_explicit() {
     );
     assert!(compose(&request, BASE, &selected(Scope::Instance)).is_ok());
 }
+
+#[test]
+fn actual_agent_aliases_coalesce_compatible_fields_and_reject_conflicts() {
+    for (field, first, second) in [
+        ("memory_mb", "512", "513"),
+        ("folder", "'/operator/first'", "'/operator/second'"),
+        (
+            "mounts",
+            "['/operator/data:/data:ro']",
+            "['/operator/data:/data']",
+        ),
+        (
+            "services",
+            "{reports={capability='read',token='first'}}",
+            "{reports={capability='read',token='second'}}",
+        ),
+    ] {
+        let mut deployment = selected(Scope::Agents);
+        deployment.agents.insert("alias".into(), "alice".into());
+        let source =
+            |value| format!("[agents.worker]\n{field}={first}\n[agents.alias]\n{field}={value}\n");
+        let compatible = candidate(&source(first), "", BTreeMap::new());
+        let result = parse(&compose(&compatible, BASE, &deployment).unwrap());
+        assert_eq!(result["agents"]["bob"], parse(BASE)["agents"]["bob"]);
+        let conflict = candidate(&source(second), "", BTreeMap::new());
+        let error = compose(&conflict, BASE, &deployment).unwrap_err();
+        assert!(error.contains("fixed agents.worker"), "{error}");
+        assert!(error.contains("fixed agents.alias"), "{error}");
+        assert!(error.contains("agents.alice"), "{error}");
+    }
+    let input = candidate(
+        "[agents.worker]\nmounts=['/operator/one:/one:ro']\n[agents.alias]\nmounts=['/operator/two:/two']\nlauncher='codex'\n",
+        "",
+        BTreeMap::new(),
+    );
+    let mut deployment = selected(Scope::Agents);
+    deployment.agents.insert("alias".into(), "alice".into());
+    let result = parse(&compose(&input, BASE, &deployment).unwrap());
+    assert_eq!(
+        result["agents"]["alice"]["mounts"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    assert_eq!(
+        result["agents"]["alice"]["launcher"].as_str(),
+        Some("codex")
+    );
+}
+
+#[test]
+fn local_requirements_cannot_overwrite_same_actual_setting_or_fixed_native_content() {
+    for (kind, extra, native, first, second) in [
+        (
+            "memory_mb",
+            "choice='fixed'\nvalue=512\n",
+            "memory_mb=513",
+            json!(512),
+            json!(513),
+        ),
+        (
+            "workspace",
+            "",
+            "folder='/operator/second'",
+            json!("/operator/first"),
+            json!("/operator/second"),
+        ),
+        (
+            "mount",
+            "destination='/data'\nread_only=true\n",
+            "mounts=['/operator/second:/data:ro']",
+            json!("/operator/first"),
+            json!("/operator/second"),
+        ),
+        (
+            "credential",
+            "service='reports'\n",
+            "services={reports={capability='read',token='second'}}",
+            json!("first"),
+            json!("second"),
+        ),
+    ] {
+        let requirements = |alias, extra2: &str| {
+            format!(
+                "[requirements.first]\nkind='{kind}'\nsubject='worker'\n{extra}[requirements.second]\nkind='{kind}'\nsubject='{alias}'\n{extra2}"
+            )
+        };
+        let source = if kind == "credential" {
+            "[agents.worker.services]\nreports='read'\n"
+        } else {
+            ""
+        };
+        let mut deployment = selected(Scope::Agents);
+        deployment.agents.insert("alias".into(), "alice".into());
+        if kind == "credential" {
+            deployment
+                .services
+                .insert("alias_reports".into(), "reports".into());
+        }
+        let bindings =
+            |value| BTreeMap::from([("first".into(), first.clone()), ("second".into(), value)]);
+        let compatible = candidate(
+            source,
+            &requirements("alias", extra),
+            bindings(first.clone()),
+        );
+        compose(&compatible, BASE, &deployment).unwrap();
+        // Memory fixed values belong to the declaration, rather than bindings.
+        let different_extra = match kind {
+            "memory_mb" => "choice='fixed'\nvalue=513\n",
+            "credential" => "service='alias_reports'\n",
+            _ => extra,
+        };
+        let conflict = candidate(
+            source,
+            &requirements("alias", different_extra),
+            bindings(second),
+        );
+        let error = compose(&conflict, BASE, &deployment).unwrap_err();
+        assert!(
+            error.contains("requirements.first") && error.contains("requirements.second"),
+            "{error}"
+        );
+        let fixed_source = format!("[agents.alias]\n{native}\n{source}");
+        let only_first = format!("[requirements.first]\nkind='{kind}'\nsubject='worker'\n{extra}");
+        let conflict = candidate(
+            &fixed_source,
+            &only_first,
+            BTreeMap::from([("first".into(), first)]),
+        );
+        let error = compose(&conflict, BASE, &deployment).unwrap_err();
+        assert!(
+            error.contains("requirements.first") && error.contains("fixed agents.alias"),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn scoped_hosts_cannot_overwrite_a_conflicting_fixed_agent_request() {
+    for effect in ["allow", "deny"] {
+        let source = format!(
+            "[hosts]\n'fixed.test'={{egress='{effect}'}}\n[agents.worker.hosts]\n'fixed.test'={{egress='deny'}}\n"
+        );
+        let input = candidate(&source, "", BTreeMap::new());
+        let result = compose(&input, BASE, &selected(Scope::Agents));
+        if effect == "deny" {
+            assert_eq!(
+                parse(&result.unwrap())["agents"]["alice"]["hosts"]["fixed.test"]["egress"]
+                    .as_str(),
+                Some("deny")
+            );
+        } else {
+            let error = result.unwrap_err();
+            assert!(
+                error.contains("fixed hosts") && error.contains("fixed agents.worker.hosts"),
+                "{error}"
+            );
+        }
+        // Instance scope keeps the top-level policy distinct from agent overrides.
+        compose(&input, BASE, &selected(Scope::Instance)).unwrap();
+    }
+}

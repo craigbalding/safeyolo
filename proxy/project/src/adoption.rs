@@ -64,6 +64,8 @@ pub fn compose(
             ));
         }
     }
+    let mut agent_requests = DocumentMut::new();
+    let mut agent_origins = BTreeMap::new();
     if let Some(agents) = requested.get("agents") {
         for (logical, settings) in agents
             .as_table_like()
@@ -73,17 +75,32 @@ pub fn compose(
             let actual = deployment.agents.get(logical).ok_or_else(|| {
                 format!("bind logical agent {logical} with --agent {logical}=EXISTING")
             })?;
-            overlay(&mut result["agents"][actual], settings, "agent")?;
+            merge_agent_setting(
+                &mut agent_requests[actual],
+                settings,
+                &format!("agents.{actual}"),
+                &format!("fixed agents.{logical}"),
+                &mut agent_origins,
+            )?;
         }
     }
     if let Some(hosts) = requested.get("hosts") {
         if deployment.scope == Scope::Agents {
             for actual in deployment.agents.values() {
-                overlay(&mut result["agents"][actual]["hosts"], hosts, "hosts")?;
+                merge_agent_setting(
+                    &mut agent_requests[actual]["hosts"],
+                    hosts,
+                    &format!("agents.{actual}.hosts"),
+                    "fixed hosts",
+                    &mut agent_origins,
+                )?;
             }
         } else {
             overlay(&mut result["hosts"], hosts, "hosts")?;
         }
+    }
+    for (actual, settings) in agent_requests.as_table() {
+        overlay(&mut result["agents"][actual], settings, "agent")?;
     }
     for (field, proposed) in requested.as_table() {
         if matches!(field, "version" | "agents" | "hosts") {
@@ -121,23 +138,26 @@ pub fn compose(
                             .as_i64()
                             .filter(|n| *n > 0)
                             .ok_or("memory must be a positive integer")?;
-                        if let Some(logical) = requirement.subject.as_ref()
-                            && let Some(fixed) = requested
-                                .get("agents")
-                                .and_then(|agents| agents.get(logical))
-                                .and_then(|settings| settings.get("memory_mb"))
-                                .and_then(Item::as_integer)
-                            && fixed != memory
-                        {
-                            return Err(format!(
-                                "requirements.{name}: local selection conflicts with fixed agents.{logical}.memory_mb"
-                            ));
-                        }
+                        merge_agent_setting(
+                            &mut agent_requests[actual]["memory_mb"],
+                            &value(memory),
+                            &format!("agents.{actual}.memory_mb"),
+                            &format!("requirements.{name}"),
+                            &mut agent_origins,
+                        )?;
                         result["agents"][actual]["memory_mb"] = value(memory);
                     }
                     RequirementKind::Workspace => {
-                        result["agents"][actual]["folder"] =
+                        let folder =
                             value(selected.as_str().ok_or("workspace must be a path string")?);
+                        merge_agent_setting(
+                            &mut agent_requests[actual]["folder"],
+                            &folder,
+                            &format!("agents.{actual}.folder"),
+                            &format!("requirements.{name}"),
+                            &mut agent_origins,
+                        )?;
+                        result["agents"][actual]["folder"] = folder;
                     }
                     RequirementKind::Mount => {
                         let host = selected.as_str().ok_or("mount must be a path string")?;
@@ -149,6 +169,15 @@ pub fn compose(
                             "{host}:{destination}{}",
                             if requirement.read_only { ":ro" } else { "" }
                         );
+                        let mut requested_mounts = toml_edit::Array::new();
+                        requested_mounts.push(spec.clone());
+                        merge_agent_setting(
+                            &mut agent_requests[actual]["mounts"],
+                            &value(requested_mounts),
+                            &format!("agents.{actual}.mounts"),
+                            &format!("requirements.{name}"),
+                            &mut agent_origins,
+                        )?;
                         let item = &mut result["agents"][actual]["mounts"];
                         if item.is_none() {
                             *item = value(toml_edit::Array::new());
@@ -186,14 +215,19 @@ pub fn compose(
                 let credential = selected
                     .and_then(serde_json::Value::as_str)
                     .ok_or("credential selection must name an existing custody reference")?;
+                let requested_binding = &mut agent_requests[actual]["services"][service];
+                expand_service_capability(requested_binding);
+                merge_agent_setting(
+                    &mut requested_binding["token"],
+                    &value(credential),
+                    &format!("agents.{actual}.services.{service}.token"),
+                    &format!("requirements.{name}"),
+                    &mut agent_origins,
+                )?;
                 let binding = result.get_mut("agents").and_then(|agents| existing_field_mut(agents,actual))
                     .and_then(|agent| existing_field_mut(agent,"services")).and_then(|services| existing_field_mut(services,service))
                     .ok_or_else(|| format!("requirements.{name}: request or retain an explicit capability for service {service}; a credential reference grants no service access alone"))?;
-                if let Some(capability) = binding.as_str() {
-                    let mut table = toml_edit::InlineTable::new();
-                    table.insert("capability", capability.into());
-                    *binding = value(table);
-                }
+                expand_service_capability(binding);
                 let table = binding
                     .as_table_like_mut()
                     .ok_or("native service binding must be a capability or table")?;
@@ -208,6 +242,102 @@ pub fn compose(
         }
     }
     Ok(result.to_string())
+}
+
+fn expand_service_capability(binding: &mut Item) {
+    if let Some(capability) = binding.as_str() {
+        let mut table = toml_edit::InlineTable::new();
+        table.insert("capability", capability.into());
+        *binding = value(table);
+    }
+}
+
+fn setting_value(item: &Item) -> Result<toml::Value, String> {
+    let mut document = DocumentMut::new();
+    document.insert("setting", item.clone());
+    toml::from_str(&document.to_string()).map_err(|error| error.to_string())
+}
+
+/// Accumulate project requests by actual agent and field, separately from the
+/// installed base. Only the policy owner may deliberately replace base settings.
+fn merge_agent_setting(
+    target: &mut Item,
+    proposed: &Item,
+    path: &str,
+    origin: &str,
+    origins: &mut BTreeMap<String, String>,
+) -> Result<(), String> {
+    // Native service grants accept a capability name or a capability table.
+    if proposed.get("capability").is_some() && target.as_str().is_some() {
+        expand_service_capability(target);
+        if let Some(source) = origins.remove(path) {
+            origins.insert(format!("{path}.capability"), source);
+        }
+    } else if target.get("capability").is_some() && proposed.as_str().is_some() {
+        let mut expanded = proposed.clone();
+        expand_service_capability(&mut expanded);
+        return merge_agent_setting(target, &expanded, path, origin, origins);
+    }
+    if let Some(right) = proposed.as_table_like() {
+        if target.is_none() {
+            *target = Item::Table(toml_edit::Table::new());
+        }
+        if let Some(left) = target.as_table_like_mut() {
+            for (key, item) in right.iter() {
+                let mut current = left.remove(key).unwrap_or(Item::None);
+                merge_agent_setting(
+                    &mut current,
+                    item,
+                    &format!("{path}.{key}"),
+                    &format!("{origin}.{key}"),
+                    origins,
+                )?;
+                left.insert(key, current);
+            }
+            return Ok(());
+        }
+    }
+    if path.ends_with(".mounts")
+        && let Some(mounts) = proposed.as_array()
+    {
+        if target.is_none() {
+            *target = value(toml_edit::Array::new());
+        }
+        let current = target.as_array_mut().ok_or("mounts must be an array")?;
+        for mount in mounts {
+            let spec = mount.as_str().ok_or("mount must be a path string")?;
+            let destination = spec.split(':').nth(1).ok_or("mount destination required")?;
+            let mount_path = format!("{path}[{destination}]");
+            if let Some(existing) = current.iter().find(|entry| {
+                entry.as_str().and_then(|spec| spec.split(':').nth(1)) == Some(destination)
+            }) {
+                if existing.as_str() != Some(spec) {
+                    return Err(agent_conflict(&mount_path, origin, origins));
+                }
+            } else {
+                current.push(mount.clone());
+                origins.insert(mount_path, origin.into());
+            }
+        }
+        return Ok(());
+    }
+    if target.is_none() {
+        *target = proposed.clone();
+        origins.insert(path.into(), origin.into());
+    } else if setting_value(target)? != setting_value(proposed)? {
+        return Err(agent_conflict(path, origin, origins));
+    }
+    Ok(())
+}
+
+fn agent_conflict(path: &str, origin: &str, origins: &BTreeMap<String, String>) -> String {
+    format!(
+        "{origin}: conflicts with {} at {path}; select compatible project requirements",
+        origins
+            .get(path)
+            .map(String::as_str)
+            .unwrap_or("another project contribution")
+    )
 }
 
 // Item::get_mut inserts absent keys, including None entries in inline tables.

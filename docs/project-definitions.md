@@ -174,6 +174,13 @@ cannot change that mode.
 A default may change locally; the resolved view records the selected value
 and its origin. A local memory selection cannot replace fixed native
 `agents.NAME.memory_mb` content.
+During review, agent-setting contributions are compared after logical names
+resolve to actual agents and services. Equal values coalesce. Disjoint agent
+fields and mount destinations compose. Conflicting memory, workspace, credential or mount values stop review
+before an approval is created. The error names both source fields and the actual
+setting; two mount requests for one destination must agree on host path and mode.
+These checks compare project contributions. The policy owner can still explicitly
+adopt a reviewed change to an existing deployment setting.
 
 `workspace`, `mount`, `credential`, `resource`, `service` and live `brief` requirements
 always use local choices. Host paths, credential reference names, sensitive
