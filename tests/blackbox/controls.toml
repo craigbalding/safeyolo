@@ -611,7 +611,7 @@ scope = "Native process; Linux/macOS; host identity"
 adapter = "Owned HTTP origins; real native executable"
 
 [[witnesses]]
-paths = ["tests/proxy_contracts/test_native_network_policy.py", "tests/proxy_contracts/test_agent_api_policy.py", "tests/proxy_contracts/test_agent_api_policy_yaml.py", "tests/proxy_contracts/test_policy_authoring.py", "tests/proxy_contracts/test_native_policy_cli.py", "tests/proxy_contracts/test_service_effect_assessment.py"]
+paths = ["tests/proxy_contracts/test_native_network_policy.py", "tests/proxy_contracts/test_agent_api_policy.py", "tests/proxy_contracts/test_agent_api_policy_yaml.py", "tests/proxy_contracts/test_policy_authoring.py", "tests/proxy_contracts/test_native_policy_cli.py", "tests/proxy_contracts/test_service_effect_assessment.py", "tests/proxy_contracts/test_project_adoption.py"]
 controls = ["BB-06", "BB-29", "BB-30"]
 kind = "pytest"
 scope = "Native process; Linux/macOS; host identity"
@@ -1663,3 +1663,14 @@ controls = ["BB-05", "BB-19", "BB-23", "BB-32"]
 kind = "pytest"
 scope = "Native Linux CLI/proxy; controlled owned guest and Mattermost; no installed guest or macOS UI"
 adapter = "Existing PTY, NATS and HTTP drivers; current expiry, cancelled/stale confirmations, duplicate clicks and audit"
+
+[[witnesses]]
+paths = ["proxy/project/src/adoption_tests.rs"]
+controls = ["BB-28", "BB-06"]
+kind = "cargo"
+manifest = "proxy/project/Cargo.toml"
+target = "lib"
+module = "adoption::tests"
+owner = "proxy/project/src/adoption.rs"
+scope = "Production project component; selected deployment composition"
+adapter = "Private composition tests; retained controls, scope, local choices and unchanged unrelated fields"

@@ -2043,6 +2043,62 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
         }
         return Ok(get_baseline(policy, policy_path).await);
     }
+    if method == Method::GET
+        && let Some(name) = path.strip_prefix("/admin/project/")
+    {
+        let Ok(name) = percent_encoding::percent_decode_str(name).decode_utf8() else {
+            return Ok(response(
+                StatusCode::BAD_REQUEST,
+                json!({"error":"project name must be UTF-8"}),
+            ));
+        };
+        let (Some(state), Some(writer)) = (task_state, audit) else {
+            return Ok(response(
+                StatusCode::SERVICE_UNAVAILABLE,
+                json!({"error":"project policy owner unavailable"}),
+            ));
+        };
+        let (state, writer, name) = (state.clone(), writer.clone(), name.into_owned());
+        return tokio::task::spawn_blocking(move || {
+            Ok(
+                match crate::approvals::pending::policy_change::show_project(&state, &writer, &name)
+                {
+                    Ok(view) => response(StatusCode::OK, view),
+                    Err(error) => {
+                        response(StatusCode::CONFLICT, json!({"error":error.to_string()}))
+                    }
+                },
+            )
+        })
+        .await
+        .map_err(|_| Error::ServiceMutation)?;
+    }
+    if method == Method::POST && path == "/admin/project/review" {
+        let data = match read_json(request).await? {
+            ParsedBody::Value(data) => data.0.clone(),
+            ParsedBody::Terminal(outcome) => return Ok(outcome),
+            ParsedBody::Absent => Value::Null,
+        };
+        let Ok(input) = serde_json::from_value::<crate::project::AdoptionRequest>(data) else {
+            return Ok(response(
+                StatusCode::BAD_REQUEST,
+                json!({"error":"supply operation_id and a resolved project candidate with explicit deployment selections"}),
+            ));
+        };
+        let (Some(state), Some(writer), Some(owner)) = (task_state, audit, service_audit) else {
+            return Ok(response(
+                StatusCode::SERVICE_UNAVAILABLE,
+                json!({"error":"project policy owner unavailable"}),
+            ));
+        };
+        let (state, writer) = (state.clone(), writer.clone());
+        return owner.mutation_owner.spawn_blocking(move || {
+            Ok(match crate::approvals::pending::policy_change::prepare_project(&state, &writer, &input) {
+                Ok(view) => response(StatusCode::OK, view),
+                Err(error) => response(StatusCode::CONFLICT, json!({"error":error.to_string(),"next_action":"inspect the original operation_id through approvals show before retrying; no project effect was replayed"})),
+            })
+        }).await?.await.map_err(|_|Error::ServiceMutation)?;
+    }
     if method == Method::POST && path == "/admin/policy/restore" {
         let data = match read_json(request).await? {
             ParsedBody::Value(data) => data.0.clone(),

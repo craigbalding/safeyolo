@@ -460,7 +460,7 @@ async fn run() -> Result<(), Error> {
         .first()
         .is_some_and(|argument| argument == "project")
     {
-        let code = safeyolo_proxy::project::run(&formal_arguments[1..])?;
+        let code = safeyolo_proxy::project::run(&config, &formal_arguments[1..]).await?;
         if code != 0 {
             std::process::exit(code);
         }

@@ -280,6 +280,8 @@ Metadata lives in [`controls.toml`](../tests/blackbox/controls.toml). The [assur
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-native-policy-cli-py).
 - [tests/proxy_contracts/test_service_effect_assessment.py](../tests/proxy_contracts/test_service_effect_assessment.py#L36) — Native process; Linux/macOS; host identity. Evidence: Owned HTTP origins; real native executable.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-service-effect-assessment-py).
+- [tests/proxy_contracts/test_project_adoption.py](../tests/proxy_contracts/test_project_adoption.py#L76) — Native process; Linux/macOS; host identity. Evidence: Owned HTTP origins; real native executable.
+  Exact identities: [source inventory](#witness-tests-proxy-contracts-test-project-adoption-py).
 - [tests/blackbox/installed_ingress.py::main](../tests/blackbox/installed_ingress.py#L195) — Installed driver; actual backend and identities recorded in its own report. Evidence: Real installed process/guest where the driver boots one; owned endpoints; no assertion that manual execution recurs.
   Selection: default `kvm` section `ingress`.
 - [tests/proxy_contracts/test_agent_api_config.py](../tests/proxy_contracts/test_agent_api_config.py#L64) — Native process; Linux/macOS; host identity. Evidence: Real native policy and scoped API requests.
@@ -294,6 +296,8 @@ Metadata lives in [`controls.toml`](../tests/blackbox/controls.toml). The [assur
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-outbound-effects-py).
 - [tests/proxy_contracts/test_local_api_authorization.py::test_invalid_policy_startup_refuses_and_reload_keeps_denial](../tests/proxy_contracts/test_local_api_authorization.py#L321) — Native process; Linux/macOS; host identity. Evidence: Real native executable started with an invalid policy; no agent listener accepts before policy loads.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-local-api-authorization-py-test-invalid-policy-startup-refuses-and-reload-keeps-denial).
+- [proxy/project/src/adoption_tests.rs](../proxy/project/src/adoption_tests.rs#L44) — Production project component; selected deployment composition. Evidence: Private composition tests; retained controls, scope, local choices and unchanged unrelated fields.
+  Exact identities: [source inventory](#witness-proxy-project-src-adoption-tests-rs).
 
 ### BB-07 — Credential authorization / redirects
 
@@ -986,6 +990,8 @@ Metadata lives in [`controls.toml`](../tests/blackbox/controls.toml). The [assur
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-native-project-cli-py).
 - [proxy/project/src/tests.rs](../proxy/project/src/tests.rs#L23) — Production resolver component; Linux/macOS host filesystem. Evidence: Private resolver tests; real selected roots, symlinks, fixed content and local values.
   Exact identities: [source inventory](#witness-proxy-project-src-tests-rs).
+- [proxy/project/src/adoption_tests.rs](../proxy/project/src/adoption_tests.rs#L44) — Production project component; selected deployment composition. Evidence: Private composition tests; retained controls, scope, local choices and unchanged unrelated fields.
+  Exact identities: [source inventory](#witness-proxy-project-src-adoption-tests-rs).
 
 ### BB-29 — Named policy checks
 
@@ -1015,6 +1021,8 @@ Metadata lives in [`controls.toml`](../tests/blackbox/controls.toml). The [assur
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-native-policy-cli-py).
 - [tests/proxy_contracts/test_service_effect_assessment.py](../tests/proxy_contracts/test_service_effect_assessment.py#L36) — Native process; Linux/macOS; host identity. Evidence: Owned HTTP origins; real native executable.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-service-effect-assessment-py).
+- [tests/proxy_contracts/test_project_adoption.py](../tests/proxy_contracts/test_project_adoption.py#L76) — Native process; Linux/macOS; host identity. Evidence: Owned HTTP origins; real native executable.
+  Exact identities: [source inventory](#witness-tests-proxy-contracts-test-project-adoption-py).
 - [tests/proxy_contracts/test_control_updates.py](../tests/proxy_contracts/test_control_updates.py#L111) — Native signals process; optional prepared Linux sandbox jobs. Evidence: Signed native candidates, owned NATS and controlled route requests; real isolated checks require the selected installed host.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-control-updates-py).
 - [proxy/src/jobs/proxy_stream.rs](../proxy/src/jobs/proxy_stream.rs#L147) — Native delegated proxy byte transport; host process. Evidence: Real proxy and owned origin; no guest client or VM execution.
@@ -1064,6 +1072,8 @@ Metadata lives in [`controls.toml`](../tests/blackbox/controls.toml). The [assur
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-native-policy-cli-py).
 - [tests/proxy_contracts/test_service_effect_assessment.py](../tests/proxy_contracts/test_service_effect_assessment.py#L36) — Native process; Linux/macOS; host identity. Evidence: Owned HTTP origins; real native executable.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-service-effect-assessment-py).
+- [tests/proxy_contracts/test_project_adoption.py](../tests/proxy_contracts/test_project_adoption.py#L76) — Native process; Linux/macOS; host identity. Evidence: Owned HTTP origins; real native executable.
+  Exact identities: [source inventory](#witness-tests-proxy-contracts-test-project-adoption-py).
 - [proxy/tests/native_policy_feeds.rs](../proxy/tests/native_policy_feeds.rs#L208) — Native CLI/proxy in an installed layout; owned feed server; no guest. Evidence: Real acquisition, refresh and request decisions with retained snapshot provenance and independent destination contact observations.
   Exact identities: [source inventory](#witness-proxy-tests-native-policy-feeds-rs).
 - [tests/proxy_contracts/test_native_policy_feeds.py](../tests/proxy_contracts/test_native_policy_feeds.py#L188) — Native CLI/proxy in an installed layout; owned feed server; no guest. Evidence: Real acquisition, refresh and request decisions with retained snapshot provenance and independent destination contact observations.
@@ -1736,6 +1746,25 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 - [`tests/proxy_contracts/test_service_effect_assessment.py::test_actual_contract_binding_projects_enforced_cosmetic_constraints`](../tests/proxy_contracts/test_service_effect_assessment.py#L478)
 - [`tests/proxy_contracts/test_service_effect_assessment.py::test_recipe_with_unspecified_binding_reports_the_prerequisite_and_full_effects`](../tests/proxy_contracts/test_service_effect_assessment.py#L508)
 - [`tests/proxy_contracts/test_service_effect_assessment.py::test_existing_risk_approval_consumes_the_same_temporary_combined_authority`](../tests/proxy_contracts/test_service_effect_assessment.py#L524)
+
+<a id="witness-tests-proxy-contracts-test-project-adoption-py"></a>
+### [`tests/proxy_contracts/test_project_adoption.py`](../tests/proxy_contracts/test_project_adoption.py)
+
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+
+- [`tests/proxy_contracts/test_project_adoption.py::test_scoped_adoption_retains_same_candidate_bindings_and_full_inherited_authority`](../tests/proxy_contracts/test_project_adoption.py#L76)
+- [`tests/proxy_contracts/test_project_adoption.py::test_denial_changes_need_operator_owner_and_instance_scope_is_explicit`](../tests/proxy_contracts/test_project_adoption.py#L123)
+- [`tests/proxy_contracts/test_project_adoption.py::test_stale_base_and_changed_local_selection_cannot_retarget_review`](../tests/proxy_contracts/test_project_adoption.py#L144)
+- [`tests/proxy_contracts/test_project_adoption.py::test_new_service_uses_existing_owner_and_same_name_substitution_is_stale`](../tests/proxy_contracts/test_project_adoption.py#L160)
+- [`tests/proxy_contracts/test_project_adoption.py::test_lost_reply_reads_original_receipt_and_interrupted_owner_never_replays`](../tests/proxy_contracts/test_project_adoption.py#L202)
+- [`tests/proxy_contracts/test_project_adoption.py::test_terminal_review_has_selected_scope_full_diff_and_no_permission_prompt`](../tests/proxy_contracts/test_project_adoption.py#L240)
+- [`tests/proxy_contracts/test_project_adoption.py::test_host_secrets_and_later_list_data_remain_with_their_owners`](../tests/proxy_contracts/test_project_adoption.py#L251)
+- [`tests/proxy_contracts/test_project_adoption.py::test_receipt_failure_rolls_back_policy_and_preserves_prior_dependency_adoption`](../tests/proxy_contracts/test_project_adoption.py#L275)
+- [`tests/proxy_contracts/test_project_adoption.py::test_selected_controls_survive_the_ordinary_pending_snapshot_deadline`](../tests/proxy_contracts/test_project_adoption.py#L302)
+- [`tests/proxy_contracts/test_project_adoption.py::test_material_saved_deployment_change_is_stale_before_policy_activation`](../tests/proxy_contracts/test_project_adoption.py#L320)
+- [`tests/proxy_contracts/test_project_adoption.py::test_local_service_and_credential_choices_bind_the_actual_selected_definition`](../tests/proxy_contracts/test_project_adoption.py#L331)
+- [`tests/proxy_contracts/test_project_adoption.py::test_same_name_service_preview_exposes_shared_consumers_before_owner_adoption`](../tests/proxy_contracts/test_project_adoption.py#L355)
+- [`tests/proxy_contracts/test_project_adoption.py::test_resolved_alias_requirements_coalesce_or_refuse_before_approval`](../tests/proxy_contracts/test_project_adoption.py#L380)
 
 <a id="witness-tests-proxy-contracts-test-gateway-redirect-py"></a>
 ### [`tests/proxy_contracts/test_gateway_redirect.py`](../tests/proxy_contracts/test_gateway_redirect.py)
@@ -3965,6 +3994,24 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 - [`tests/proxy_contracts/test_native_expiry.py::test_mattermost_reports_audit_failure_without_repeating_renewal`](../tests/proxy_contracts/test_native_expiry.py#L58)
 - [`tests/proxy_contracts/test_native_expiry.py::test_watch_expiry_review_cancel_stale_confirmation_and_current_result`](../tests/proxy_contracts/test_native_expiry.py#L103)
 - [`tests/proxy_contracts/test_native_expiry.py::test_publish_cli_duration_reaches_the_host_expiry`](../tests/proxy_contracts/test_native_expiry.py#L162)
+
+<a id="witness-proxy-project-src-adoption-tests-rs"></a>
+### [`proxy/project/src/adoption_tests.rs`](../proxy/project/src/adoption_tests.rs)
+
+Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+
+- [`cargo test --manifest-path proxy/project/Cargo.toml --lib adoption::tests::scoped_composition_preserves_inherited_authority_identities_and_unrelated_source -- --exact`](../proxy/project/src/adoption_tests.rs#L44)
+- [`cargo test --manifest-path proxy/project/Cargo.toml --lib adoption::tests::instance_scope_is_operator_selected_and_changes_are_explicit -- --exact`](../proxy/project/src/adoption_tests.rs#L75)
+- [`cargo test --manifest-path proxy/project/Cargo.toml --lib adoption::tests::local_workspace_mount_and_default_memory_use_the_same_composition -- --exact`](../proxy/project/src/adoption_tests.rs#L96)
+- [`cargo test --manifest-path proxy/project/Cargo.toml --lib adoption::tests::fixed_choices_and_control_substitution_are_rechecked_at_adoption -- --exact`](../proxy/project/src/adoption_tests.rs#L122)
+- [`cargo test --manifest-path proxy/project/Cargo.toml --lib adoption::tests::existing_target_and_every_requested_agent_must_be_selected -- --exact`](../proxy/project/src/adoption_tests.rs#L156)
+- [`cargo test --manifest-path proxy/project/Cargo.toml --lib adoption::tests::rule_replacement_preserves_unrelated_rules_and_argument_lists_replace_whole -- --exact`](../proxy/project/src/adoption_tests.rs#L178)
+- [`cargo test --manifest-path proxy/project/Cargo.toml --lib adoption::tests::retained_kinds_and_fixed_choices_cannot_be_substituted_after_resolution -- --exact`](../proxy/project/src/adoption_tests.rs#L197)
+- [`cargo test --manifest-path proxy/project/Cargo.toml --lib adoption::tests::logical_agent_rule_and_local_service_names_bind_to_actual_deployment_names -- --exact`](../proxy/project/src/adoption_tests.rs#L213)
+- [`cargo test --manifest-path proxy/project/Cargo.toml --lib adoption::tests::fixed_read_only_mounts_and_shared_gateway_mapping_scope_are_explicit -- --exact`](../proxy/project/src/adoption_tests.rs#L239)
+- [`cargo test --manifest-path proxy/project/Cargo.toml --lib adoption::tests::actual_agent_aliases_coalesce_compatible_fields_and_reject_conflicts -- --exact`](../proxy/project/src/adoption_tests.rs#L264)
+- [`cargo test --manifest-path proxy/project/Cargo.toml --lib adoption::tests::local_requirements_cannot_overwrite_same_actual_setting_or_fixed_native_content -- --exact`](../proxy/project/src/adoption_tests.rs#L314)
+- [`cargo test --manifest-path proxy/project/Cargo.toml --lib adoption::tests::scoped_hosts_cannot_overwrite_a_conflicting_fixed_agent_request -- --exact`](../proxy/project/src/adoption_tests.rs#L402)
 
 ## Explicitly outside this control catalogue
 

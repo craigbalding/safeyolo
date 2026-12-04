@@ -207,6 +207,7 @@ impl Store {
             if record
                 .decided_at
                 .is_some_and(|at| now() >= at.saturating_add(RETAIN_SECONDS))
+                && !crate::project::retains_review(policy, &record)
             {
                 tx.execute(
                     "DELETE FROM policy_snapshots WHERE approval_id=?1",

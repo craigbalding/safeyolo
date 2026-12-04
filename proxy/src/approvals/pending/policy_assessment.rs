@@ -99,7 +99,7 @@ pub(crate) fn operator(
         })
         .map(|entry| entry.grant)
         .collect::<Vec<_>>();
-    operator_materialized(&retained, input, &policy, &saved, &grants, None)
+    operator_materialized(&retained, input, &policy, &saved, &grants, None, None)
 }
 
 /// Shared assessment with caller-held policy/store/file locks at adoption.
@@ -110,6 +110,7 @@ pub(super) fn operator_materialized(
     saved: &str,
     grants: &[crate::grants::Grant],
     materialized: Option<&str>,
+    proposed_registry: Option<Arc<crate::services::Registry>>,
 ) -> Result<Value> {
     let saved_revision = crate::policy::snapshot::source_revision(saved);
     let active_revision = policy
@@ -128,6 +129,7 @@ pub(super) fn operator_materialized(
             grants,
             Some(policy),
             source,
+            proposed_registry,
         )
     } else {
         policy::assess_current(
