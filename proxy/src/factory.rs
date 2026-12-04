@@ -13,7 +13,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
     io::{Read, Write},
-    os::unix::fs::{OpenOptionsExt, PermissionsExt},
+    os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -343,7 +343,10 @@ fn approve(root: &Path, snapshot: &Snapshot) -> Result<PathBuf, Error> {
     let id = snapshot.id()?;
     let directory = directory(root, &snapshot.name)?;
     let snapshots = directory.join("snapshots");
-    fs::create_dir_all(&snapshots)?;
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&snapshots)?;
     let path = snapshots.join(format!("{id}.json"));
     let bytes = snapshot.bytes()?;
     match fs::OpenOptions::new()

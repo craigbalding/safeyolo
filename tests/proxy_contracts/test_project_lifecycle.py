@@ -301,6 +301,35 @@ def test_factory_preparation_checks_fixed_settings_before_effects(tmp_path, _bin
         assert not list(instance.root.glob("agents/*/current-launch.json"))
 
 
+def test_factory_approval_creates_private_paths_without_repairing_unsafe_existing_paths(tmp_path):
+    from tests.proxy_contracts.test_native_factory_cli import contract
+    from tests.proxy_contracts.test_native_policy_cli import native_instance
+
+    with native_instance(tmp_path, source_fixture=True, link_binaries=True) as instance:
+        source = contract(tmp_path / "contract")
+        response = subprocess.run(
+            ["/bin/bash", "-c", 'umask 002; exec "$@"', "factory-test",
+             str(instance.root / "bin/safeyolo"), "--instance-dir", str(instance.root),
+             "factory", "approve", str(source), "--yes"],
+            env=instance.environment, capture_output=True, text=True,
+        )
+        assert response.returncode == 0, (response.stdout, response.stderr)
+        directory = instance.root / "factories/fixture"
+        for path in [directory.parent, directory, directory / "snapshots"]:
+            assert path.stat().st_mode & 0o777 == 0o700
+        repeated = instance.cli("factory", "approve", str(source), "--yes")
+        assert repeated.returncode == 0, (repeated.stdout, repeated.stderr)
+        pointer = (directory / "approved").read_bytes()
+        directory.chmod(0o775)
+        try:
+            refused = instance.cli("factory", "approve", str(source), "--yes")
+            assert refused.returncode != 0 and "unsafe agent-local path" in refused.stderr
+            assert directory.stat().st_mode & 0o777 == 0o775
+            assert (directory / "approved").read_bytes() == pointer
+        finally:
+            directory.chmod(0o700)
+
+
 def test_prepared_adopted_agent_performs_its_permitted_gateway_action(tmp_path):
     from tests.blackbox.installed_provider import POLICY, SERVICE
     from tests.proxy_contracts.harness import request

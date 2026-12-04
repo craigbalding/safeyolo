@@ -131,7 +131,7 @@ def _run_setup(
     return result
 
 
-@pytest.mark.parametrize("script", ["claude-host-setup.sh", "codex-host-setup.sh"])
+@pytest.mark.parametrize("script", ["claude-host-setup.sh", "codex-host-setup.sh", "mise-shell-host-setup.sh"])
 @pytest.mark.parametrize("mask", ["0002", "0022", "0077"])
 def test_first_use_shipped_setup_creates_private_managed_directories(tmp_path, script, mask):
     operator_home, agent_home = tmp_path / "operator", tmp_path / "agent"
@@ -145,8 +145,13 @@ def test_first_use_shipped_setup_creates_private_managed_directories(tmp_path, s
         env=env, capture_output=True, text=True,
     )
     assert result.returncode == 0, result.stderr
-    managed = [".safeyolo", ".local", ".local/bin"]
-    managed += [".claude"] if script.startswith("claude") else [".codex", ".agents", ".agents/skills"]
+    managed = [".safeyolo"]
+    if script != "mise-shell-host-setup.sh":
+        managed += [".local", ".local/bin"]
+    if script.startswith("claude"):
+        managed += [".claude"]
+    elif script.startswith("codex"):
+        managed += [".codex", ".agents", ".agents/skills"]
     for relative in managed:
         path = agent_home / relative
         assert path.stat().st_mode & 0o777 == 0o700, (relative, oct(path.stat().st_mode))
