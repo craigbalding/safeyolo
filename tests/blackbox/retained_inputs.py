@@ -98,7 +98,8 @@ def verify_installed(selection_path: Path, root: Path, artifacts: Path) -> dict:
             raise ValueError("installed guest differs from frozen selection")
     if guest["platform"] != selection["platform"].replace("-", "/", 1):
         raise ValueError("installed guest platform differs from frozen selection")
-    identities = {name: sha256(root / name) for name in installed_binaries(selection["platform"])}
+    binaries = installed_binaries(selection["platform"], troubleshoot=(root / "bin/safeyolo-troubleshoot").is_file())
+    identities = {name: sha256(root / name) for name in binaries}
     if identities != selection["host"]["executables_sha256"]:
         raise ValueError("installed host/helper bytes differ from the selected package")
     # The archive installer verifies the package's complete SHA256SUMS and the

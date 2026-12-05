@@ -29,7 +29,7 @@ ROOT = Path(__file__).resolve().parents[1]
 def hardware_reports(tmp_path):
     reports = tmp_path / "reports"
     (reports / "guest").mkdir(parents=True)
-    files = dict.fromkeys(("bin/safeyolo", "bin/safeyolo-proxy", "bin/safeyolo-coord", "assets/guest/safeyolo-guest", "assets/guest/safeyolo-coord"), "a" * 64)
+    files = dict.fromkeys(("bin/safeyolo", "bin/safeyolo-proxy", "bin/safeyolo-coord", "bin/safeyolo-troubleshoot", "assets/guest/safeyolo-guest", "assets/guest/safeyolo-coord"), "a" * 64)
     descriptor = {"digest": "sha256:" + "b" * 64, "size": 10}
     selection = {"platform": "linux-amd64", "controller_revision": "d" * 40, "selected_at": "2026-10-17T08:00:00+00:00",
                  "host": {"source_revision": "c" * 40, "executables_sha256": files},

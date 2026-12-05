@@ -91,7 +91,11 @@ verify_native_artifacts() {
   native_executable "$host/safeyolo" "$platform" || return
   reference=$("$host/safeyolo" --version)
   case "$reference" in "safeyolo "*" commit="*" profile=$profile") ;; *) package_error 'CLI build profile is incorrect'; return 1;; esac
-  for binary in safeyolo safeyolo-proxy safeyolo-coord; do
+  local host_binaries=(safeyolo safeyolo-proxy safeyolo-coord)
+  if [[ ${5:-} != --older-package ]]; then
+    host_binaries+=(safeyolo-troubleshoot)
+  fi
+  for binary in "${host_binaries[@]}"; do
     native_executable "$host/$binary" "$platform" || return
     identity=$("$host/$binary" --version) || return
     [[ $identity == "$binary "* && ${identity#* commit=} == "${reference#* commit=}" ]] || {
@@ -205,7 +209,16 @@ verify_native_package() {
     done < <(runsc_files "$runsc_version")
     verify_runsc_payload "$package/libexec" "$platform" "$runsc_version" || return
   fi
-  verify_native_artifacts "$package/bin" "$package/assets/guest" "$profile" "$platform" || return
+  local installed_options=()
+  # Earlier package manifests predate the direct entry point. Never run an
+  # executable added to such a package outside its checksum inventory.
+  if [[ $checksums$'\n' != *'  ./bin/safeyolo-troubleshoot'$'\n'* ]]; then
+    [[ ! -e $package/bin/safeyolo-troubleshoot && ! -L $package/bin/safeyolo-troubleshoot ]] || {
+      package_error 'troubleshooting executable is absent from bundle checksums'; return 1;
+    }
+    installed_options+=(--older-package)
+  fi
+  verify_native_artifacts "$package/bin" "$package/assets/guest" "$profile" "$platform" ${installed_options[@]+"${installed_options[@]}"} || return
   identity=$("$package/bin/safeyolo" --version)
   [[ ${identity#* commit=} == "$source profile=$profile" ]] || { package_error 'package source differs from executable'; return 1; }
   "$package/bin/tmux" -V >/dev/null || return

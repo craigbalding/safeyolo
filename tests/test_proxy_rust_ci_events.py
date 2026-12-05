@@ -323,7 +323,7 @@ def test_linux_input_retention_requires_successful_producers_after_test_failure(
     guest_build = producers["linux_guest_inputs"]
     assert host_build["run"] == (
         "scripts/cargo_with_space.sh build --release --manifest-path proxy/Cargo.toml --locked "
-        "--bin safeyolo --bin safeyolo-coord --bin safeyolo-proxy"
+        "--bin safeyolo --bin safeyolo-coord --bin safeyolo-proxy --bin safeyolo-troubleshoot"
     )
     assert "pytest" not in host_build["run"]
     assert guest_build["run"] == "scripts/build_guest_command.sh"
@@ -482,7 +482,7 @@ def test_installed_linux_tests_keep_their_failure_after_build_separation(tmp_pat
                             capture_output=True, text=True,
                             env=environment)
     assert build_calls.read_text().splitlines() == [
-        "build --release --manifest-path proxy/Cargo.toml --locked --bin safeyolo --bin safeyolo-coord --bin safeyolo-proxy"
+        "build --release --manifest-path proxy/Cargo.toml --locked --bin safeyolo --bin safeyolo-coord --bin safeyolo-proxy --bin safeyolo-troubleshoot"
     ]
     if failure == "build":
         assert result.returncode == 29, result.stderr

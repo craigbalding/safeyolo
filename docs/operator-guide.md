@@ -1177,6 +1177,20 @@ the configured TTL limit. An explicit request header has no expiry.
 
 ## Recover from a failed operation
 
+If an agent can still respond, open a troubleshooting session on the host. For a
+running agent named `adviser`, use `safeyolo troubleshoot adviser`. If the main
+CLI fails during startup, run `safeyolo-troubleshoot adviser` in the same shell.
+Both commands select the same instance and open the same kind of session. For an
+explicit instance, put `--instance-dir PATH` before the command or, with the
+direct entry point, before the agent name. If you upgraded an older installation
+and the fallback is missing from your PATH, use the executable in the instance's
+`bin` directory, for example `~/.safeyolo/bin/safeyolo-troubleshoot adviser`.
+
+The terminal identifies the recipient and shows its guest query command. In the
+agent's existing conversation, ask it to list the available references and read
+`proxy/process`. Each read checks whether the host can verify its proxy process
+at that moment. Press Ctrl-C in the host terminal to close the session.
+
 Command Centre's agent and approval lists report each read separately. A list
 that has not loaded is unknown. A successful empty read says there are no entries
 and gives its observation time. A failed read retains any last-observed entries

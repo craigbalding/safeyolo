@@ -19,6 +19,14 @@ use tokio::io::AsyncReadExt;
 pub async fn run(config: PathBuf, args: &[String]) -> Result<i32, Error> {
     let arguments = crate::operator_output::without_json(args);
     let args = arguments.as_slice();
+    host_platform::in_config(absolute_config(&config)?, run_inner(args)).await
+}
+
+pub async fn open_troubleshooting(config: &Path, name: &str) -> Result<i32, Error> {
+    host_platform::in_config(absolute_config(config)?, troubleshoot::run(name)).await
+}
+
+fn absolute_config(config: &Path) -> Result<PathBuf, Error> {
     let parent = config
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
@@ -29,8 +37,7 @@ pub async fn run(config: PathBuf, args: &[String]) -> Result<i32, Error> {
     } else {
         std::env::current_dir()?.join(parent)
     };
-    let config = parent.join(config.file_name().ok_or("configuration has no filename")?);
-    host_platform::in_config(config, run_inner(args)).await
+    Ok(parent.join(config.file_name().ok_or("configuration has no filename")?))
 }
 
 /// Rebuild derived listeners from current runs before native proxy startup.
@@ -1118,10 +1125,13 @@ async fn run_named_lifecycle(
 }
 
 mod operator_agent;
+mod troubleshoot;
+pub(crate) use troubleshoot::clear_troubleshooting_sessions;
 
 async fn run_inner(args: &[String]) -> Result<i32, Error> {
     let root = host_platform::config_dir();
     match args {
+        [kind, name] if kind == "troubleshoot" => return troubleshoot::run(name).await,
         [kind, operation] if kind == "mount" && operation == "list" => {
             let directories = serde_json::to_value(
                 crate::native_config::host_settings()?.protected_host_directories,

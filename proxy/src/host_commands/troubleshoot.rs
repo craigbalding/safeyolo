@@ -1,0 +1,291 @@
+//! Answer guest reads through the selected run's existing mounts.
+use super::{host_agents, host_platform, host_runs};
+use crate::{Error, guest_commands, operator_output};
+use serde_json::{Value, json};
+use std::{
+    fs,
+    io::{ErrorKind, Write},
+    os::unix::fs::{FileExt, PermissionsExt},
+    path::Path,
+    time::Duration,
+};
+use tokio::signal::unix::{SignalKind, signal};
+
+const SESSION_PREFIX: &str = ".safeyolo-troubleshoot-";
+const GUEST_HELPER: &str = include_str!("troubleshoot_guest.py");
+
+pub(crate) fn clear_troubleshooting_sessions(
+    share: &Path,
+    status: &Path,
+    current: &str,
+) -> std::io::Result<()> {
+    for entry in fs::read_dir(share)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let Some(id) = name
+            .to_str()
+            .and_then(|name| name.strip_prefix(SESSION_PREFIX))
+        else {
+            continue;
+        };
+        if uuid::Uuid::parse_str(id).is_err() {
+            continue;
+        }
+        match entry.file_type() {
+            Ok(kind) if kind.is_dir() => (),
+            Ok(_) => continue,
+            Err(error) if error.kind() == ErrorKind::NotFound => continue,
+            Err(error) => return Err(error),
+        }
+        let recipient = match fs::read_to_string(entry.path().join(".recipient-generation")) {
+            Ok(id) => id,
+            Err(error) if error.kind() == ErrorKind::NotFound => continue,
+            Err(error) => return Err(error),
+        };
+        if recipient == current {
+            continue;
+        }
+        // Unlink only our inbox name. The guest can replace it in its mount.
+        match fs::remove_file(status.join(&name)) {
+            Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::IsADirectory) => {
+                ()
+            }
+            result => result?,
+        }
+        match fs::remove_dir_all(entry.path()) {
+            Err(error) if error.kind() == ErrorKind::NotFound => (),
+            result => result?,
+        }
+    }
+    Ok(())
+}
+
+fn answer(query: &str) -> Value {
+    match query {
+        "list" => json!({"references":["proxy/process"]}),
+        "read proxy/process" => json!({
+            "reference":"proxy/process", "observed_at":time::OffsetDateTime::now_utc().to_string(),
+            "verified":super::proxy_live()
+        }),
+        _ => json!({"error":"Unknown query. Use list to discover readable references."}),
+    }
+}
+
+// Read only the regular file the host opened. A guest replacement, symlink
+// or special file under its writable mount must never be opened by the host.
+fn request(file: &fs::File) -> Result<Option<(uuid::Uuid, String)>, Error> {
+    let mut buffer = [0; 256];
+    let len = file.read_at(&mut buffer, 0)?;
+    let Some((id, query)) = std::str::from_utf8(&buffer[..len])
+        .ok()
+        .and_then(|line| line.split_once('\n'))
+        .and_then(|(line, _)| line.split_once(' '))
+    else {
+        return Ok(None);
+    };
+    Ok(uuid::Uuid::parse_str(id)
+        .ok()
+        .map(|id| (id, query.to_owned())))
+}
+
+fn reply_to_request(
+    file: &fs::File,
+    directory: &Path,
+    previous: &mut Option<uuid::Uuid>,
+    check_recipient: &impl Fn() -> Result<(), Error>,
+) -> Result<(), Error> {
+    let Some((id, query)) = request(file)? else {
+        return Ok(());
+    };
+    if *previous == Some(id) {
+        return Ok(());
+    }
+    check_recipient()?;
+    let reply = json!({"id":id.to_string(),"result":answer(&query)});
+    check_recipient()?;
+    guest_commands::write_json_with_mode(&directory.join("reply.json"), &reply, 0o644)?;
+    *previous = Some(id);
+    Ok(())
+}
+
+pub(super) async fn run(name: &str) -> Result<i32, Error> {
+    if !host_platform::valid_agent_name(name) {
+        return Err("Supply a configured agent name.".into());
+    }
+    let root = host_platform::config_dir();
+    let agents = host_agents::list()?;
+    let selected = agents
+        .iter()
+        .find(|agent| agent.name == name)
+        .ok_or_else(|| {
+            let names = agents
+                .iter()
+                .map(|agent| agent.name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ");
+            if names.is_empty() {
+                format!("No agents are configured in {}.", root.display())
+            } else {
+                format!(
+                    "Unknown agent {name} in {}. Configured agents: {names}.",
+                    root.display()
+                )
+            }
+        })?;
+    host_agents::by_id(&agents, &selected.id)?;
+    let current = || host_runs::authority(&root, name, &selected.id);
+    let recipient = current().ok_or_else(|| {
+        format!(
+            "Cannot verify a running sandbox for {name} in {}.",
+            root.display()
+        )
+    })?;
+    let mut interrupt = signal(SignalKind::interrupt())?;
+    let mut terminate = signal(SignalKind::terminate())?;
+    let directory = root.join("agents").join(name);
+    let share = directory.join("config-share");
+    let inbox_name = format!("{SESSION_PREFIX}{}", uuid::Uuid::new_v4());
+    let mut files = tempfile::Builder::new();
+    files.prefix(&inbox_name).rand_bytes(0);
+    let session = files.tempdir_in(&share)?;
+    fs::write(
+        session.path().join(".recipient-generation"),
+        &recipient.run_id,
+    )?;
+    let inbox = files.tempfile_in(directory.join("status"))?;
+    let helper = session.path().join("query");
+    fs::write(&helper, GUEST_HELPER.replace("@INBOX@", &inbox_name))?;
+    fs::set_permissions(&helper, fs::Permissions::from_mode(0o644))?;
+    inbox
+        .as_file()
+        .set_permissions(fs::Permissions::from_mode(0o666))?;
+    fs::set_permissions(session.path(), fs::Permissions::from_mode(0o755))?;
+    let query = Path::new("/safeyolo").join(helper.strip_prefix(directory.join("config-share"))?);
+    let check = || -> Result<(), Error> {
+        if current().as_ref() != Some(&recipient) {
+            return Err(format!(
+                "The selected sandbox for {name} ended or changed. Open a new session."
+            )
+            .into());
+        }
+        Ok(())
+    };
+    check()?;
+    if operator_output::json_requested() {
+        operator_output::json(
+            &json!({"instance_dir":root,"agent":name,"agent_id":recipient.agent_id,
+            "run_id":recipient.run_id,"guest_query":query}),
+        )?;
+    } else {
+        println!(
+            "Sharing live operational state from {} with {name}.",
+            root.display()
+        );
+        println!("Ask {name} to run: python3 {} list", query.display());
+        println!("Press Ctrl-C to close this session.");
+    }
+    std::io::stdout().flush()?;
+    let mut previous = None;
+    let mut queries = tokio::time::interval(Duration::from_millis(150));
+    let mut liveness = tokio::time::interval(Duration::from_secs(1));
+    loop {
+        tokio::select! {
+            _ = interrupt.recv() => break,
+            _ = terminate.recv() => break,
+            _ = liveness.tick() => check()?,
+            _ = queries.tick() => {
+                reply_to_request(inbox.as_file(), session.path(), &mut previous, &check)?;
+            }
+        }
+    }
+    inbox.close()?;
+    session.close()?;
+    if !operator_output::json_requested() {
+        println!("Closed the troubleshooting session for {name}.");
+    }
+    Ok(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::{Command, Stdio};
+    use std::time::Instant;
+
+    #[test]
+    fn replacement_run_removes_only_previous_session_files() {
+        let share = tempfile::tempdir().unwrap();
+        let status = tempfile::tempdir().unwrap();
+        let session = format!("{SESSION_PREFIX}{}", uuid::Uuid::new_v4());
+        let reply_dir = share.path().join(&session);
+        let inbox = status.path().join(&session);
+        fs::create_dir(&reply_dir).unwrap();
+        fs::write(reply_dir.join(".recipient-generation"), "previous").unwrap();
+        fs::write(reply_dir.join("reply.json"), "old response").unwrap();
+        fs::write(&inbox, "old request").unwrap();
+        let unrelated = share.path().join("troubleshoot");
+        fs::create_dir(&unrelated).unwrap();
+        clear_troubleshooting_sessions(share.path(), status.path(), "previous").unwrap();
+        assert!(reply_dir.join("reply.json").is_file());
+        clear_troubleshooting_sessions(share.path(), status.path(), "next").unwrap();
+        assert!(!reply_dir.exists());
+        assert!(!inbox.exists());
+        assert!(unrelated.is_dir());
+    }
+
+    #[test]
+    fn guest_helper_queries_the_host_and_cannot_reuse_a_stale_reply() {
+        let session = tempfile::tempdir().unwrap();
+        let inbox = tempfile::NamedTempFile::new().unwrap();
+        let helper = session.path().join("query");
+        fs::write(
+            &helper,
+            GUEST_HELPER.replace("/safeyolo-status/@INBOX@", inbox.path().to_str().unwrap()),
+        )
+        .unwrap();
+        let mut previous = None;
+        for args in [
+            vec!["list"],
+            vec!["read", "proxy/process"],
+            vec!["read", "proxy/process"],
+        ] {
+            let mut guest = Command::new("python3")
+                .arg(&helper)
+                .args(&args)
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let last = previous;
+            let deadline = Instant::now() + Duration::from_secs(8);
+            while guest.try_wait().unwrap().is_none() {
+                reply_to_request(inbox.as_file(), session.path(), &mut previous, &|| Ok(()))
+                    .unwrap();
+                assert!(Instant::now() < deadline);
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let output = guest.wait_with_output().unwrap();
+            assert!(output.status.success());
+            let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+            if args[0] == "list" {
+                assert_eq!(result["references"][0], "proxy/process");
+            } else {
+                assert_eq!(result["reference"], "proxy/process");
+                assert!(result["verified"].is_boolean());
+            }
+            assert_ne!(previous, last);
+        }
+        let reply = session.path().join("reply.json");
+        let before = fs::read(&reply).unwrap();
+        inbox
+            .as_file()
+            .write_at(format!("{} list\n", uuid::Uuid::new_v4()).as_bytes(), 0)
+            .unwrap();
+        assert!(
+            reply_to_request(inbox.as_file(), session.path(), &mut previous, &|| Err(
+                "recipient changed".into()
+            ))
+            .is_err()
+        );
+        assert_eq!(fs::read(reply).unwrap(), before);
+    }
+}

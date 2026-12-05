@@ -442,7 +442,7 @@ jobs:
       - name: Build Linux production inputs
         id: linux_host_inputs
         if: needs.native-changes.outputs.rust == 'true'
-        run: scripts/cargo_with_space.sh build --release --manifest-path proxy/Cargo.toml --locked --bin safeyolo --bin safeyolo-coord --bin safeyolo-proxy
+        run: scripts/cargo_with_space.sh build --release --manifest-path proxy/Cargo.toml --locked --bin safeyolo --bin safeyolo-coord --bin safeyolo-proxy --bin safeyolo-troubleshoot
 
       - name: Qualify the packaged patched gVisor runtime
         if: needs.native-changes.outputs.rust == 'true'
@@ -472,6 +472,7 @@ jobs:
             proxy/target/release/safeyolo
             proxy/target/release/safeyolo-coord
             proxy/target/release/safeyolo-proxy
+            proxy/target/release/safeyolo-troubleshoot
           retention-days: 7
           if-no-files-found: error
       - name: Retain matching Linux guest inputs
@@ -554,7 +555,7 @@ jobs:
       - name: Test installed native policy commands
         if: needs.native-changes.outputs.rust == 'true'
         run: |
-          scripts/cargo_with_space.sh build --release --manifest-path proxy/Cargo.toml --locked --bin safeyolo --bin safeyolo-coord --bin safeyolo-proxy
+          scripts/cargo_with_space.sh build --release --manifest-path proxy/Cargo.toml --locked --bin safeyolo --bin safeyolo-coord --bin safeyolo-proxy --bin safeyolo-troubleshoot
           SAFEYOLO_NATIVE_BUNDLE="$RUNNER_TEMP/uds-host-package" \
           uv run --frozen pytest -v tests/proxy_contracts/test_native_policy_feeds.py tests/proxy_contracts/test_native_policy_cli.py \
             tests/proxy_contracts/test_first_agent_launch.py \

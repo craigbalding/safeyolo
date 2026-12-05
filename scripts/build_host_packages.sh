@@ -54,7 +54,7 @@ if [[ -z $artifacts ]]; then
     fi
   fi
   (cd "$repository"; env "${host_environment[@]}" SAFEYOLO_BUILD_REVISION=$revision CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-1} scripts/cargo_with_space.sh build \
-    --manifest-path proxy/Cargo.toml --locked --bin safeyolo --bin safeyolo-proxy --bin safeyolo-coord ${options[@]+"${options[@]}"})
+    --manifest-path proxy/Cargo.toml --locked --bin safeyolo --bin safeyolo-proxy --bin safeyolo-coord --bin safeyolo-troubleshoot ${options[@]+"${options[@]}"})
   artifacts=${CARGO_TARGET_DIR:-$repository/proxy/target}/${CARGO_BUILD_TARGET:+$CARGO_BUILD_TARGET/}$target_profile
 fi
 if [[ -z $guest_artifacts ]]; then
@@ -96,7 +96,7 @@ if [[ -n $hyperlight_artifacts ]]; then
   [[ -d $hyperlight_artifacts/licenses ]] || { package_error 'Hyperlight bundle license notices are missing'; exit 1; }
   cp -R "$hyperlight_artifacts/licenses" "$directory/assets/hyperlight/"
 fi
-for binary in safeyolo safeyolo-proxy safeyolo-coord; do cp "$artifacts/$binary" "$directory/bin/"; done
+for binary in safeyolo safeyolo-proxy safeyolo-coord safeyolo-troubleshoot; do cp "$artifacts/$binary" "$directory/bin/"; done
 cp "$runtime_artifacts/tmux" "$directory/libexec/"
 if [[ $platform == linux-* ]]; then
   "$repository/scripts/acquire_runsc.sh" "$directory/gvisor-runtime"
@@ -202,7 +202,7 @@ fi
 cp "$repository/scripts/install_native.sh" "$directory/install_native.sh"
 cp "$repository/scripts/install_host_package.sh" "$directory/install.sh"
 cp "$repository/scripts/native_package.sh" "$directory/native_package.sh"
-chmod 0755 "$directory/bin/"{safeyolo,safeyolo-proxy,safeyolo-coord,tmux} "$directory/libexec/tmux" "$directory/assets/guest/"{guest-*,safeyolo-guest,safeyolo-coord} "$directory/"*.sh
+chmod 0755 "$directory/bin/"{safeyolo,safeyolo-proxy,safeyolo-coord,safeyolo-troubleshoot,tmux} "$directory/libexec/tmux" "$directory/assets/guest/"{guest-*,safeyolo-guest,safeyolo-coord} "$directory/"*.sh
 minimum=
 runtime_binaries=("$directory/libexec/tmux")
 if [[ -n $hyperlight_artifacts ]]; then
@@ -211,7 +211,7 @@ fi
 for library in ${libraries[@]+"${libraries[@]}"}; do runtime_binaries+=("$directory/lib/${library##*/}"); done
 if [[ $platform == darwin-arm64 ]]; then
   minimum_versions=()
-  for binary in "$directory/bin/"{safeyolo,safeyolo-proxy,safeyolo-coord,safeyolo-vm} "${runtime_binaries[@]}"; do
+  for binary in "$directory/bin/"{safeyolo,safeyolo-proxy,safeyolo-coord,safeyolo-troubleshoot,safeyolo-vm} "${runtime_binaries[@]}"; do
     value=$(otool -l "$binary" | awk '
       $1=="cmd" {command=$2} (command=="LC_BUILD_VERSION" && $1=="minos") || (command=="LC_VERSION_MIN_MACOSX" && $1=="version") {print $2}' | sort -t. -k1,1n -k2,2n -k3,3n | tail -1)
     [[ $value =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] || { package_error "macOS deployment minimum is missing: $binary"; exit 1; }
@@ -221,7 +221,7 @@ if [[ $platform == darwin-arm64 ]]; then
 elif [[ $libc == musl ]]; then
   minimum=${runtime#* }
 else
-  minimum=$(readelf --version-info "$directory/bin/"{safeyolo,safeyolo-proxy,safeyolo-coord} "${runtime_binaries[@]}" | sed -n 's/.*Name: GLIBC_\([0-9.]*\).*/\1/p' | sort -V | tail -1)
+  minimum=$(readelf --version-info "$directory/bin/"{safeyolo,safeyolo-proxy,safeyolo-coord,safeyolo-troubleshoot} "${runtime_binaries[@]}" | sed -n 's/.*Name: GLIBC_\([0-9.]*\).*/\1/p' | sort -V | tail -1)
 fi
 printf 'source_commit=%s\nprofile=%s\nplatform=%s\nminimum_runtime=%s\nguest_compatibility=v1\nguest_repository=ghcr.io/craigbalding/safeyolo-guest\nguest_discovery_tag=compat-v1\n' "$revision" "$profile" "$platform" "$minimum" > "$directory/package-info"
 if [[ $libc == musl ]]; then printf 'libc=musl\n' >> "$directory/package-info"; fi
