@@ -77,7 +77,7 @@ def test_first_review_has_fixed_default_local_values_and_selected_instance(insta
     assert identical["candidate"]["candidate_id"] == view["candidate"]["candidate_id"]
     assert identical["approval_id"] == view["approval_id"]
     assert approval_count(instance) == 1
-    conflicting = instance.cli("agent", "launch", "--project", str(path), "--agent", "worker=alice", "--name", "bob", "--review-only")
+    conflicting = instance.cli("agent", "launch", "--project", str(path), *selections(tmp_path, path), "--name", "bob", "--review-only")
     assert conflicting.returncode == 1 and "conflicting agent selections" in conflicting.stderr
     assert approval_count(instance) == 1
 
@@ -284,12 +284,12 @@ def test_terminal_launch_carries_reviewed_workspace_into_existing_owner(instance
                              "--bindings", str(bindings)]) as (process, fd, until):
         until(b"Project decision")
         os.write(fd, b"a\n")
-        output = until(b"codex")
+        output = until(b"agent has no harness setup")
         # The real launch owner has no installed harness assets in this fixture.
         # It must reach that owner using the reviewed binding, rather than fail
         # its workspace comparison against the source/discovery directory.
         assert b"different workspace" not in output
-        assert b"codex" in output
+        assert b"agent has no harness setup" in output
         assert process.wait(timeout=5) == 1
     assert tomllib.loads(instance.policy.read_text())["agents"]["alice"]["folder"] == str(workspace)
 
