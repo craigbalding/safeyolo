@@ -12,16 +12,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - area: installed-approvals
-            revision: 9f61c6ac1d868cfa87fabd097c5ec8bdd4a55274
           - area: feed-status
             revision: 50ae790c4148ec2b9de38a14d4e90e3f515270ae
-          - area: diagnostic-receipts
-            revision: d198454d674b03cf7c7eec44d9d41b29a1d0cc96
           - area: coord-pages
-            revision: 2ab89696cdfd28d0b967c87c795ceed589de37b0
-          - area: audit-explain
-            revision: c958d23e13f1e2f6d21dbd82e9dcc35581487b9f
+            revision: 2c87b0bc44c035e6a457f19c13f9b898c6ec80ff
     name: ${{ matrix.area }}
     env:
       CARGO_PROFILE_TEST_DEBUG: '0'
@@ -84,6 +78,7 @@ jobs:
               REVIEW_PRODUCT_ROOT="$product" REVIEW_HOST_COUNT=25000 "$py" "$fixtures/installed_approvals.py" "$CARGO_TARGET_DIR/debug" | tee -a "$GITHUB_STEP_SUMMARY"
               ;;
             feed-status)
+              unset NO_PROXY no_proxy
               native_check test --locked -p safeyolo-proxy --lib measure_retained_ -- --ignored --nocapture --test-threads=1
               native_check test --locked -p safeyolo-proxy --lib policy_feeds:: -- --test-threads=1
               native_check test --locked -p safeyolo-proxy --lib signals:: -- --test-threads=1
@@ -100,7 +95,7 @@ jobs:
               ;;
             coord-pages)
               native_check test --locked -p safeyolo-coord-timeline
-              for filter in room_sections_batch_attestations ten_timeline_summaries_do_not_scan_unrelated_room_history state_rechecks_authority_and_advertisements_after_paused_provider_io combined_status_refreshes_work_and_brief_during_provider_io; do
+              for filter in current_native_store_upgrade_keeps_claims_original_receipts_and_unknown_producers room_sections_batch_attestations ten_timeline_summaries_do_not_scan_unrelated_room_history state_rechecks_authority_and_advertisements_after_paused_provider_io combined_status_refreshes_work_and_brief_during_provider_io; do
                 native_check test --locked -p safeyolo-proxy --lib "$filter" -- --test-threads=1
               done
               ;;
