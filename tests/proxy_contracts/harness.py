@@ -48,6 +48,23 @@ class RunningProxy:
         return [row for row in read_events(self.audit_log) if row["event"] == kind]
 
 
+def request_log_report(proxy, event, *, agent="alice", lines=1000, structured=True):
+    """Read an observed request through the owning host's offline logs command."""
+    from tests.blackbox.native_credentials import native_cli
+
+    selected_proxy = Path(os.environ.get("SAFEYOLO_RUST_PROXY", REPO / "proxy/target/release/safeyolo-proxy"))
+    binary = native_cli(Path(os.environ.get("SAFEYOLO_NATIVE_CLI", selected_proxy.with_name("safeyolo"))),
+                        proxy=selected_proxy)
+    details = event["details"]
+    command = [str(binary), "--dangerously-allow-root", "logs", "request", event["request_id"],
+               "--instance", details["instance_id"], "--runtime", details["runtime_id"],
+               "--agent", agent, "--file", str(proxy.audit_log), "--lines", str(lines)]
+    if structured:
+        command.append("--json")
+    result = subprocess.run(command, capture_output=True, text=True, check=True, timeout=10)
+    return json.loads(result.stdout) if structured else result.stdout
+
+
 @contextmanager
 def child_process(command, directory, env, *, process_group=False):
     with (directory / "process.log").open("w") as log:

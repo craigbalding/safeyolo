@@ -161,6 +161,35 @@ fn connect_lookup_links_only_the_actual_outer_and_inner_requests_for_the_agent()
 }
 
 #[test]
+fn linked_rows_before_the_edge_survive_rotation_and_replay_budget_overflow() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("audit.jsonl");
+    let backup = directory.path().join("audit.jsonl.1");
+    let writer = writer(&path, 1);
+    let mut child: Value = serde_json::from_str(&row(1)).unwrap();
+    child["request_id"] = json!("child");
+    let mut link = child.clone();
+    link["event"] = json!("traffic.connect_request");
+    link["details"] = json!({"connect_request_id":ID});
+    let mut private = child.clone();
+    private["agent"] = json!("bob");
+    let parent: Value = serde_json::from_str(&row(2)).unwrap();
+    fs::write(&backup, format!("{link}\n{parent}")).unwrap();
+    let mut other = child.clone();
+    other["request_id"] = json!("other");
+
+    for size in [0, LINK_REPLAY_BYTES + 1] {
+        other["details"]["padding"] = json!("a".repeat(size));
+        fs::write(&path, format!("{other}\n{child}\n{private}")).unwrap();
+        let report = json_report(&writer);
+        assert_eq!(report["status"], "complete");
+        assert_eq!(report["events"], json!([child, link, parent]));
+    }
+    fs::write(&backup, parent.to_string()).unwrap();
+    assert_eq!(json_report(&writer)["events"], json!([parent]));
+}
+
+#[test]
 fn strict_owner_filter_file_order_suffix_and_gaps() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("audit.log");

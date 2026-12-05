@@ -65,6 +65,7 @@ pub(super) struct Recording {
     enabled_exchange: bool,
     state: Mutex<State>,
     connections: Mutex<Option<crate::connection_events::Flow>>,
+    pub(super) progress: std::sync::OnceLock<Arc<super::response_progress::Progress>>,
 }
 
 /// The service future owns this guard until a connection driver takes over.
@@ -90,6 +91,7 @@ impl Recording {
             request_id,
             enabled_exchange,
             connections: Mutex::new(None),
+            progress: Default::default(),
             state: Mutex::new(State {
                 record: Some(Record::default()),
                 deferred: false,
@@ -227,6 +229,9 @@ impl Recording {
         destination: &super::Destination,
         connect_request_id: Option<&str>,
     ) {
+        if let Some(id) = connect_request_id {
+            self.with_flow(|flow| flow.connect_request_id = Some(id.to_owned()));
+        }
         if destination.selected_ip.is_none() {
             return;
         }
@@ -244,18 +249,34 @@ impl Recording {
         }
     }
 
+    pub(super) fn with_flow(&self, update: impl FnOnce(&mut crate::connection_events::Flow)) {
+        if let Some(flow) = self
+            .connections
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_mut()
+        {
+            update(flow);
+        }
+    }
+
+    pub(super) fn failure(&self, stage: &'static str, category: &'static str, status: Option<u16>) {
+        self.with_flow(|flow| flow.failed(stage, category, status));
+    }
+
     pub(super) fn connection(
         &self,
         observation: &crate::traffic_view::UpstreamConnectionObservation,
     ) {
-        if let Some(flow) = self
-            .connections
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .as_mut()
-        {
+        self.with_flow(|flow| {
             flow.server_connection_id = Some(observation.id.to_string());
-        }
+            use crate::traffic_view::UpstreamRoute;
+            flow.route = Some(match observation.route {
+                UpstreamRoute::Direct => "direct",
+                UpstreamRoute::Parent => "parent",
+                UpstreamRoute::Provider => "provider",
+            });
+        });
         if observation.target.is_null() {
             return;
         }
