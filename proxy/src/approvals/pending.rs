@@ -30,6 +30,9 @@ pub(crate) mod route_challenge;
 pub(crate) use explanation::{explain, explain_policy_changes};
 pub(crate) use gateway::{bind_agent_request, bind_risky};
 
+const PENDING_FINGERPRINT_ROWS: &str =
+    "SELECT record FROM approvals WHERE status='pending' ORDER BY approval_id";
+
 #[derive(Clone)]
 pub(crate) struct Store {
     path: PathBuf,
@@ -477,7 +480,7 @@ impl Store {
             })
             .map_err(unavailable)?;
         let mut statement = connection
-            .prepare("SELECT record FROM approvals WHERE status='pending' ORDER BY approval_id")
+            .prepare(PENDING_FINGERPRINT_ROWS)
             .map_err(unavailable)?;
         let mut rows = statement.query([]).map_err(unavailable)?;
         let mut hash = ring::digest::Context::new(&ring::digest::SHA256);
@@ -1777,19 +1780,22 @@ mod tests {
 
         store.initialize().unwrap();
         let conn = store.connect().unwrap();
-        for (order, expected) in [("approval_id", ["2", "1"]), ("rowid", ["1", "2"])] {
-            let mut query = conn
-                .prepare(&format!(
-                    "SELECT record FROM approvals WHERE status='pending' ORDER BY {order}"
-                ))
-                .unwrap();
+        for (sql, expected) in [
+            (PENDING_FINGERPRINT_ROWS, ["2", "1"]),
+            (
+                "SELECT record FROM approvals WHERE status='pending' ORDER BY rowid",
+                ["1", "2"],
+            ),
+        ] {
+            let mut query = conn.prepare(sql).unwrap();
             let selected: Vec<String> = query
                 .query_map([], |row| row.get(0))
                 .unwrap()
                 .collect::<rusqlite::Result<_>>()
                 .unwrap();
             assert_eq!(selected, expected);
-            assert!(query.get_status(rusqlite::StatementStatus::VmStep) < 200);
+            let steps = query.get_status(rusqlite::StatementStatus::VmStep);
+            assert!(steps < 200, "{sql} used {steps} SQLite VM steps");
         }
     }
 
