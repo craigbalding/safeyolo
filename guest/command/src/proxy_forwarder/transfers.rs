@@ -102,7 +102,7 @@ impl Relay {
         let mut discard = false;
         let mut latest = [None; 2];
         loop {
-            if ready && Instant::now() >= next {
+            if ready && !exiting && Instant::now() >= next {
                 #[cfg(target_os = "linux")]
                 if let Some(fd) = &handle {
                     let result = unsafe {
@@ -222,10 +222,24 @@ fn statistic(line: &str) -> Option<(&'static str, u64)> {
     let (_, stats) = line.split_once(" I STATISTICS: ")?;
     let (direction, totals) = stats.split_once(": ")?;
     let (_, bytes) = totals.split_once(" packets(s), ")?;
-    let bytes = bytes.strip_suffix(" byte(s)")?.parse().ok()?;
+    let bytes = bytes.strip_suffix(" byte(s)")?.trim_start().parse().ok()?;
     match direction {
         "left to right" => Some(("to_proxy_bytes", bytes)),
         "right to left" => Some(("to_guest_bytes", bytes)),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::statistic;
+
+    #[test]
+    fn final_totals_keep_the_smaller_padded_direction() {
+        // socat right-aligns both counts to the width of the larger one.
+        let left = "socat[42] I STATISTICS: left to right: 1 packets(s),  4 byte(s)";
+        let right = "socat[42] I STATISTICS: right to left: 2 packets(s), 10 byte(s)";
+        assert_eq!(statistic(left), Some(("to_proxy_bytes", 4)));
+        assert_eq!(statistic(right), Some(("to_guest_bytes", 10)));
     }
 }
