@@ -1,4 +1,6 @@
 //! Observe the actual guest connect before handing both connected sockets to socat.
+mod transfers;
+
 use super::{Error, Paths, generation, now, write_json};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -21,6 +23,8 @@ struct Relay {
     socket: PathBuf,
     pump: PathBuf,
     port: u16,
+    statistics: bool,
+    transfers: Mutex<transfers::History>,
     pending: Mutex<BTreeMap<&'static str, Value>>,
     wake: Condvar,
 }
@@ -103,13 +107,25 @@ impl Relay {
                 Ok(upstream) => {
                     // FD addresses preserve both directions, including delayed replies
                     // after client EOF. No retry or replay after connection succeeds.
-                    let result = Command::new(&self.pump)
+                    let observation = client
+                        .peer_addr()
+                        .ok()
+                        .and_then(|peer| self.open_transfer(peer.port()));
+                    let mut pump = Command::new(&self.pump);
+                    let monitor = observation.map(|(id, reader, writer)| {
+                        pump.args(["-d2", "--statistics"])
+                            .env("LC_ALL", "C")
+                            .stderr(Stdio::from(OwnedFd::from(writer)));
+                        (id, reader)
+                    });
+                    let result = pump
                         .args(["-t", "600", "FD:0,shut-down", "FD:1,shut-down"])
                         .stdin(Stdio::from(OwnedFd::from(client)))
                         .stdout(Stdio::from(OwnedFd::from(upstream)))
                         .spawn();
+                    drop(pump);
                     let elapsed_ms = start.elapsed().as_millis();
-                    if let Err(error) = result {
+                    if let Err(ref error) = result {
                         self.record("failure", json!({
                             "stage":"start_pump", "outcome":"failed", "errno":error.raw_os_error(),
                             "retries":retries, "elapsed_ms":elapsed_ms
@@ -122,6 +138,12 @@ impl Relay {
                                 "errno":last_errno, "retries":retries, "elapsed_ms":elapsed_ms
                             }),
                         );
+                    }
+                    if let Some((id, reader)) = monitor {
+                        match result {
+                            Ok(child) => self.monitor_transfer(id, reader, child.id()),
+                            Err(_) => self.finish_transfer(id, "error"),
+                        }
                     }
                     return;
                 }
@@ -157,6 +179,8 @@ pub(super) fn run(paths: &Paths, port: u16, socket: &Path, pump: &Path) -> Resul
             .into(),
         socket: socket.into(),
         pump: pump.into(),
+        statistics: transfers::supported(pump),
+        transfers: Mutex::default(),
         pending: Mutex::default(),
         wake: Condvar::new(),
         port,
@@ -219,6 +243,37 @@ mod tests {
     use std::{fs, os::unix::net::UnixListener};
 
     #[test]
+    fn bounded_observation_never_evicts_an_active_transfer() {
+        let dir = tempfile::tempdir().unwrap();
+        let relay = Relay {
+            generation: Some("example".into()),
+            status: dir.path().into(),
+            socket: "unused".into(),
+            pump: "unused".into(),
+            statistics: true,
+            transfers: Mutex::default(),
+            port: 8080,
+            pending: Mutex::default(),
+            wake: Condvar::new(),
+        };
+        for port in 1..=32 {
+            assert!(relay.open_transfer(port).is_some());
+        }
+        assert!(relay.open_transfer(33).is_none());
+        relay.finish_transfer(2, "closed");
+        assert!(relay.open_transfer(34).is_some());
+        assert!(relay.publish());
+        let history =
+            super::super::read_json(&dir.path().join("guest-proxy-transfers.json"), 32768).unwrap();
+        let flows = history["connections"].as_array().unwrap();
+        assert_eq!(flows.len(), 32);
+        assert!(flows.iter().any(|f| f["id"] == 1));
+        assert!(!flows.iter().any(|f| f["id"] == 2));
+        assert_eq!(history["evicted"], 1);
+        assert_eq!(history["unobserved"], 1);
+    }
+
+    #[test]
     fn actual_refusal_survives_a_recovered_rebind() {
         let dir = tempfile::tempdir().unwrap();
         let relay = Relay {
@@ -226,6 +281,8 @@ mod tests {
             status: dir.path().into(),
             socket: dir.path().join("proxy.sock"),
             pump: "/bin/true".into(),
+            statistics: false,
+            transfers: Mutex::default(),
             port: 8080,
             pending: Mutex::default(),
             wake: Condvar::new(),

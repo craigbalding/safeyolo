@@ -4,6 +4,7 @@ import argparse
 import concurrent.futures
 import errno
 import json
+import os
 import shlex
 import shutil
 import socket
@@ -14,6 +15,8 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+
+from tests.proxy_contracts.test_http2_contract import h2_cancellation_origin, origin_certificate
 
 
 class Responses(BaseHTTPRequestHandler):
@@ -61,7 +64,7 @@ def wait_for(observe, description, timeout=30):
         time.sleep(0.1)
 
 
-def verify(instance, project, codex, endpoint, *, private):
+def verify(instance, project, codex, endpoint, h2_client, pem, *, private):
     name = "relay-private" if private else "relay-proof"
     cli = [str(instance / "bin/safeyolo"), "--instance-dir", str(instance)]
     agent = instance / "agents" / name
@@ -93,6 +96,7 @@ def verify(instance, project, codex, endpoint, *, private):
 
     project.mkdir(mode=0o700, parents=True)
     shutil.copy2(codex, project / "codex")
+    shutil.copy2(h2_client, project / "relay-h2-client")
     run("agent", "create", name, "--folder", str(project))
     try:
         run("agent", "start", name, "--sandbox-only", timeout=240)
@@ -129,6 +133,25 @@ def verify(instance, project, codex, endpoint, *, private):
                                  "-c", 'model_provider="proof"', "-c", provider, "Verify the relay."]))
         assert '"turn.completed"' in turn.stdout and "relay turn complete" in turn.stdout
         print("12 distinct request IDs and a completed Codex turn on the installed guest", flush=True)
+
+        with h2_cancellation_origin(pem) as origin:
+            caller = json.loads(guest(shlex.join(["/workspace/relay-h2-client", origin.authority,
+                                                  "/safeyolo/mitmproxy-ca-cert.pem"])).stdout)
+            assert origin.reset_seen.wait(5) and origin.keep_completed.wait(5)
+            assert (origin.cancel_response_bytes, origin.keep_response_bytes) == (14, 13)
+            assert caller["partial"] != caller["healthy"]
+
+        def closed_transfer():
+            history = diagnostics()["transfers"]
+            return next((row for row in history.get("connections", [])
+                         if row["client_port"] == caller["client_port"] and row["to_guest_final"]
+                         and row["to_proxy_final"] and row["phase"] == "closed"), None)
+
+        transfer = wait_for(closed_transfer, "shared socat connection to close")
+        assert transfer["to_proxy_bytes"] == caller["wire_sent"]
+        assert transfer["to_guest_bytes"] >= caller["wire_received"] > 27
+        assert transfer["guest_read_eof_at"] and transfer["proxy_read_eof_at"]
+        print("Guest H2 caller", caller, "retained socat connection", transfer, flush=True)
 
         path.rename(saved)
         fixture_socket(0o600)
@@ -167,11 +190,21 @@ def verify(instance, project, codex, endpoint, *, private):
         offline = diagnostics()
         assert offline["last_failure"] == denied and offline["last_recovery"] == recovery
         assert offline["listener"] == listener and not path.exists()
+        assert transfer in offline["transfers"]["connections"]
+        assert offline["transfers"]["request_join"] == "unavailable"
+        events = json.loads(run("logs", "--agent", name, "--event", "traffic.request_outcome",
+                                "--lines", "1000", "--json").stdout)["events"]
+        connection_ids = {row["request_id"]: row["details"]["client_connection_id"] for row in events
+                          if row.get("request_id") in (caller["partial"], caller["healthy"])}
+        assert len(connection_ids) == 2 and len(set(connection_ids.values())) == 1, connection_ids
+        print("Offline request IDs and shared proxy connection", connection_ids, flush=True)
         assert stat.S_IMODE(path.parent.stat().st_mode) == directory_mode
         human = run("agent", "diagnostics", name).stdout
         assert "Permission denied" in human and "20 retries" in human and "Last recovery" in human
         records = list(status.glob("guest-proxy-*.json"))
-        assert len(records) == 3 and all(p.stat().st_size <= 2048 for p in records)
+        assert len(records) == 4
+        assert all(p.stat().st_size <= (32768 if p.name == "guest-proxy-transfers.json" else 2048)
+                   for p in records)
         assert all("private-sample-1870" not in p.read_text() for p in records)
         print(human, flush=True)
     except (AssertionError, OSError, subprocess.SubprocessError):
@@ -193,13 +226,21 @@ def main():
     parser.add_argument("--project", required=True, type=Path)
     parser.add_argument("--codex", required=True, type=Path)
     args = parser.parse_args()
+    args.project.mkdir(parents=True)
+    pem, public = origin_certificate(args.project)
+    config = args.instance / "config.toml"
+    config.write_text(f"upstream_ca_file={json.dumps(str(public))}\n" + config.read_text())
+    h2_client = args.project / "relay-h2-client"
+    subprocess.run(["go", "build", "-o", str(h2_client), str(Path(__file__).parent / "fixtures/relay_h2_client.go")],
+                   env={**os.environ, "CGO_ENABLED":"0"}, check=True)
     with ThreadingHTTPServer(("127.0.0.3", 0), Responses) as server:
         thread = threading.Thread(target=server.serve_forever)
         thread.start()
         try:
             for private in (False, True):
                 project = args.project / ("private" if private else "default")
-                verify(args.instance, project, args.codex, f"http://127.0.0.3:{server.server_port}", private=private)
+                verify(args.instance, project, args.codex, f"http://127.0.0.3:{server.server_port}",
+                       h2_client, pem, private=private)
         except subprocess.CalledProcessError as error:
             raise RuntimeError(f"fixture command exited {error.returncode}: {error.stdout[-2000:]} {error.stderr[-3000:]}") from error
         finally:
