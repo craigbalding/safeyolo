@@ -29,6 +29,85 @@ fn page(conn: &Connection) -> Value {
 }
 
 #[test]
+fn ten_timeline_summaries_do_not_scan_unrelated_room_history() {
+    use rusqlite::trace::{TraceEvent, TraceEventCodes};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicI64, Ordering},
+    };
+    let root = fixture();
+    let mut conn = db(&root);
+    for index in 0..10 {
+        let op = format!("selected-{index}");
+        submit(
+            &mut conn,
+            Actor::Operator,
+            &json!({"action":"create","title":op,"assignee":{"kind":"agent","id":"alice"}}),
+            &op,
+        )
+        .unwrap();
+    }
+    let steps = Arc::new(AtomicI64::new(0));
+    let observed = steps.clone();
+    conn.trace_v2(
+        TraceEventCodes::SQLITE_TRACE_PROFILE,
+        Some(move |event: TraceEvent<'_>| {
+            if let TraceEvent::Profile(stmt, _) = event {
+                observed.fetch_add(
+                    i64::from(stmt.get_status(rusqlite::StatementStatus::VmStep)),
+                    Ordering::Relaxed,
+                );
+            }
+        }),
+    )
+    .unwrap();
+    let measure = |conn: &mut Connection| {
+        steps.store(0, Ordering::Relaxed);
+        let page = list(conn, "owned", Actor::Operator, "", 10, None).unwrap();
+        let mut ids = Vec::new();
+        for row in page["items"].as_array().unwrap() {
+            let id = row["work_id"].as_str().unwrap();
+            let summary = timeline::list_summary(conn, "owned", id, None).unwrap();
+            assert_eq!(summary["pending"].as_array().unwrap().len(), 1);
+            ids.push(id.to_owned());
+        }
+        (ids, steps.load(Ordering::Relaxed))
+    };
+    let (selected, before) = measure(&mut conn);
+    for index in 0..500 {
+        // Later IDs sort past this page. Historical rows belong to another
+        // participant and cannot change these ten open assignments.
+        let id = format!("zz-unrelated-{index}");
+        conn.execute("INSERT INTO coord_work_revisions VALUES(?1,'rm-owned',1,'{}','hash','agent','bob',?1,1)",[&id]).unwrap();
+        conn.execute(
+            "INSERT INTO coord_work VALUES(?1,'rm-owned',1,'open','{}')",
+            [&id],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO coord_work_supervisor VALUES(?1,?1,'rm-owned',?1,?1,'bob',1,1,'{}')",
+            [&id],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO coord_work_access VALUES(?1,'rm-owned',?1,'{}','{}',1,1)",
+            [&id],
+        )
+        .unwrap();
+        conn.execute("INSERT INTO coord_operations VALUES('agent','bob','coord.work.receive_action',?1,'hash','success',?2,1)",params![id,json!({"action":{"work_id":id}}).to_string()]).unwrap();
+    }
+    let (items, after) = measure(&mut conn);
+    assert_eq!(selected, items);
+    assert!(
+        after < before + 1000,
+        "ten list summaries grew from {before} to {after} VM steps"
+    );
+    eprintln!(
+        "ten list summaries, SQLite VM steps: before={before} with 500 unrelated histories={after}"
+    );
+}
+
+#[test]
 fn exact_targets_retain_stale_conflicting_evidence_without_deciding_policy() {
     let root = fixture();
     let mut conn = db(&root);

@@ -88,8 +88,8 @@ pub(crate) fn for_room_page(
     }
     let ids = serde_json::to_string(&ids)?;
     let selection = "FROM json_each(?2) selected
-        JOIN coord_work w ON w.work_id=selected.value AND w.room_id=?1
-        JOIN coord_work_attestations a ON a.room_id=?1 AND a.work_id=w.work_id";
+        CROSS JOIN coord_work w ON w.work_id=selected.value AND w.room_id=?1
+        CROSS JOIN coord_work_attestations a ON a.room_id=?1 AND a.work_id=w.work_id";
     let current = "a.target_generation=json_extract(w.document_json,'$.target_generation')";
     let mut counts = conn.prepare(&format!(
         "SELECT a.work_id,{current} AS current,a.kind,a.verdict,count(*) {selection}

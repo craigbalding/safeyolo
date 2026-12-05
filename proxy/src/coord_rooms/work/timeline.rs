@@ -63,7 +63,7 @@ fn pending_actions(
     stale: bool,
 ) -> Result<(Vec<Value>, bool), WorkError> {
     let mut pending = Vec::new();
-    let mut query = conn.prepare("SELECT document_json FROM coord_work WHERE room_id=?1 AND (work_id=?2 OR json_extract(document_json,'$.check.subject.root_work_id')=?2 OR json_extract(document_json,'$.challenge.subject.root_work_id')=?2) ORDER BY work_id=?2 DESC,work_id LIMIT 201")?;
+    let mut query = conn.prepare(&format!("SELECT document_json FROM coord_work WHERE work_id IN ({}) ORDER BY work_id=?2 DESC,work_id LIMIT 201", safeyolo_coord_timeline::WORK_SCOPE))?;
     let rows = query.query_map(params![room_id, id], |r| r.get::<_, String>(0))?;
     let mut count = 0;
     'works: for row in rows {

@@ -45,6 +45,46 @@ fn revision(conn: &Connection, work: &Value, actor: &str, operation: &str, at: i
 }
 
 #[test]
+fn one_event_page_remains_bounded_as_unrelated_room_history_grows() {
+    let conn = Connection::open_in_memory().unwrap();
+    fixture(&conn);
+    let mut selected = work();
+    revision(&conn, &selected, "worker", "create", 1);
+    selected["work_id"] = json!("review");
+    selected["check"] = json!({"subject":{"root_work_id":"work-test"}});
+    revision(&conn, &selected, "worker", "factory_check", 2);
+
+    let read = || {
+        let mut query = conn.prepare(FEED).unwrap();
+        let event: String = query
+            .query_row(params!["room", "work-test", 20000, 0, "", 1], |row| {
+                row.get(1)
+            })
+            .unwrap();
+        assert_eq!(event, "revision:work-test:00000000000000000001");
+        query.get_status(rusqlite::StatementStatus::VmStep)
+    };
+    let initial = read();
+    for index in 0..500 {
+        let id = format!("unrelated-{index}");
+        let mut item = work();
+        item["work_id"] = json!(id);
+        revision(&conn, &item, "worker", "create", 100 + index);
+        conn.execute("INSERT INTO coord_operations VALUES('agent','worker','coord.work.receive_action',?1,'h','success',?2,100)",params![id,json!({"action":{"work_id":id}}).to_string()]).unwrap();
+        conn.execute(
+            "INSERT INTO coord_work_access VALUES(?1,'room',?1,'{}','{}',1,100)",
+            [&id],
+        )
+        .unwrap();
+        conn.execute("INSERT INTO coord_work_supervisor VALUES(?1,NULL,'room',?1,'action','worker',100,100,'{}')",[&id]).unwrap();
+    }
+    assert!(
+        read() < initial + 100,
+        "unrelated history expanded one event's read"
+    );
+}
+
+#[test]
 fn canonical_action_identity_survives_claim_and_changes_on_continuation() {
     let mut work = work();
     let original = assignment(&work).unwrap();

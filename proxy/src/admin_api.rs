@@ -1115,6 +1115,27 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
                 .collect();
             let timeline = query.get("timeline") == Some(&"true");
             let summaries = query.get("timeline_summaries") == Some(&"true");
+            let report = query.get("factory_report") == Some(&"true");
+            let batch = if let Some(ids) = query.get("timeline_ids") {
+                let ids = services::decode_name(ids)?;
+                match serde_json::from_str::<Vec<String>>(&ids) {
+                    Ok(ids)
+                        if !ids.is_empty()
+                            && ids.len() <= 10
+                            && ids.iter().all(|id| !id.is_empty() && id.len() <= 256) =>
+                    {
+                        Some(ids)
+                    }
+                    _ => {
+                        return Ok(response(
+                            StatusCode::BAD_REQUEST,
+                            json!({"error":"expected 1..10 exact work IDs"}),
+                        ));
+                    }
+                }
+            } else {
+                None
+            };
             let after = services::decode_name(query.get("after").copied().unwrap_or(""))?;
             let limit = match query.get("limit").copied().unwrap_or("50").parse::<usize>() {
                 Ok(limit) => limit,
@@ -1156,7 +1177,34 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
             let result = tokio::task::spawn_blocking(move || {
                 let mut conn = crate::coord_rooms::open(&root)
                     .map_err(|e| crate::coord_rooms::work::WorkError(503, e.to_string()))?;
-                if id.is_none() {
+                if let Some(ids) = batch {
+                    if !(1..=200).contains(&limit) || ids.len() * limit > 200 {
+                        return Err(crate::coord_rooms::work::WorkError(
+                            400,
+                            "expected at most 200 requested events across the batch".into(),
+                        ));
+                    }
+                    let mut items = Vec::with_capacity(ids.len());
+                    for id in ids {
+                        let read = crate::coord_rooms::work::timeline::read(
+                            &mut conn,
+                            &room,
+                            crate::coord_rooms::work::Actor::Operator,
+                            &id,
+                            safeyolo_coord_timeline::PageOptions {
+                                after: "",
+                                limit,
+                                stale: false,
+                            },
+                            policy.as_deref(),
+                        );
+                        items.push(match read {
+                            Ok(value) => json!({"work_id":id,"timeline":value}),
+                            Err(error) => json!({"work_id":id,"status":error.0,"error":error.1}),
+                        });
+                    }
+                    Ok(json!({"items":items}))
+                } else if id.is_none() {
                     let mut page = crate::coord_rooms::work::list(
                         &mut conn,
                         &room,
@@ -1165,6 +1213,9 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
                         limit,
                         filter.as_deref(),
                     )?;
+                    if report {
+                        page["supports_timeline_batch"] = true.into();
+                    }
                     if summaries {
                         for work in page["items"].as_array_mut().expect("work page") {
                             let id = work["work_id"].as_str().expect("canonical work ID");

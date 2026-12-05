@@ -126,6 +126,32 @@ pub(crate) async fn operator_read(
     limit: usize,
     room_id: Option<String>,
 ) -> Result<Value, SignalError> {
+    with_operator_store(state, move |tx| {
+        if let Some(id) = id {
+            let rev = revision
+                .ok_or_else(|| SignalError(400, "an exact signal revision is required".into()))?;
+            signals::revision(tx, room_id.as_deref(), &id, rev)
+        } else {
+            let mut page = signals::page(
+                tx,
+                room_id.as_deref(),
+                &after,
+                limit,
+                Some("current"),
+                true,
+                true,
+            )?;
+            page["supports_revision_batch"] = true.into();
+            Ok(page)
+        }
+    })
+    .await
+}
+
+pub(crate) async fn with_operator_store(
+    state: &crate::RuntimeState,
+    read: impl FnOnce(&rusqlite::Connection) -> Result<Value, SignalError> + Send + 'static,
+) -> Result<Value, SignalError> {
     let db = state
         .read()
         .map_err(|_| SignalError(503, "runtime unavailable".into()))?
@@ -137,21 +163,7 @@ pub(crate) async fn operator_read(
         let mut conn =
             open_db(&db, false).map_err(|_| SignalError(503, "signal store unavailable".into()))?;
         let tx = conn.transaction()?;
-        if let Some(id) = id {
-            let rev = revision
-                .ok_or_else(|| SignalError(400, "an exact signal revision is required".into()))?;
-            signals::revision(&tx, room_id.as_deref(), &id, rev)
-        } else {
-            signals::page(
-                &tx,
-                room_id.as_deref(),
-                &after,
-                limit,
-                Some("current"),
-                true,
-                true,
-            )
-        }
+        read(&tx)
     })
     .await
     .map_err(|_| SignalError(503, "signal store unavailable".into()))?

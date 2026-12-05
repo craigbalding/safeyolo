@@ -123,6 +123,48 @@ pub(crate) fn revision(
     Ok(json!({"signal":serde_json::from_str::<Value>(&document)?,"content_hash":content_hash}))
 }
 
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct RevisionKey {
+    room_id: String,
+    signal_id: String,
+    revision: i64,
+}
+
+/// Exact keys are captured by the watch metadata page. A new current revision
+/// cannot replace a requested immutable revision, including during reconnect.
+pub(crate) fn revisions(conn: &Connection, keys: &[RevisionKey]) -> Result<Value, SignalError> {
+    if keys.is_empty()
+        || keys.len() > MAX_PAGE
+        || keys
+            .iter()
+            .any(|key| key.revision <= 0 || key.room_id.is_empty() || key.signal_id.is_empty())
+    {
+        return Err(invalid(
+            "expected 1..100 exact room, signal and revision keys",
+        ));
+    }
+    let mut statement = conn.prepare(
+        "SELECT r.document_json,r.content_hash FROM json_each(?1) k CROSS JOIN coord_signal_revisions r
+         WHERE r.signal_id=json_extract(k.value,'$.signal_id') AND r.revision=json_extract(k.value,'$.revision')
+         AND r.room_id=json_extract(k.value,'$.room_id') ORDER BY CAST(k.key AS INTEGER)"
+    )?;
+    let encoded = serde_json::to_string(keys)?;
+    let mut rows = statement.query([encoded])?;
+    let mut values = Vec::with_capacity(keys.len());
+    while let Some(row) = rows.next()? {
+        let doc = row.get::<_, String>(0)?;
+        values.push(json!({"signal": serde_json::from_str::<Value>(&doc)?, "content_hash":row.get::<_, String>(1)?}));
+    }
+    if values.len() != keys.len() {
+        return Err(SignalError(
+            404,
+            "signal revision not found or not accessible".into(),
+        ));
+    }
+    Ok(Value::Array(values))
+}
+
 pub(crate) fn read(
     conn: &mut Connection,
     room: &str,

@@ -105,7 +105,7 @@ pub(crate) async fn read(
         crate::coord_tools::segment(id),
         crate::coord_tools::segment(after)
     );
-    let mut value = match admin(root, room, &query).await {
+    let value = match admin(root, room, &query).await {
         Ok(value) => value,
         Err(error) => {
             if error
@@ -135,13 +135,17 @@ pub(crate) async fn read(
             value
         }
     };
+    let metadata = open(root)
+        .and_then(|mut conn| work::read(&mut conn, room, Actor::Operator, id).map_err(Into::into));
+    Ok(finish_detail(root, value, metadata))
+}
+
+fn finish_detail(root: &Path, mut value: Value, metadata: Result<Value, Error>) -> Value {
     // Labels and exact publication metadata belong to the owning-host read.
     // Never join them to a different canonical Work version.
     if value["current"]["title"].is_null() {
         value["current"]["title"] = Value::Null;
     }
-    let metadata = open(root)
-        .and_then(|mut conn| work::read(&mut conn, room, Actor::Operator, id).map_err(Into::into));
     match metadata {
         Ok(metadata) if metadata["version"] == value["current"]["version"] => {
             if value["current"]["title"].is_null() {
@@ -177,7 +181,7 @@ pub(crate) async fn read(
     } else {
         "current"
     });
-    Ok(value)
+    value
 }
 
 async fn listing(
@@ -198,6 +202,8 @@ async fn listing(
     );
     if factory.is_none() {
         query.push_str("&timeline_summaries=true");
+    } else {
+        query.push_str("&factory_report=true");
     }
     let (page, fresh) = match admin(root, room, &query).await {
         Ok(value) => (value, true),
@@ -286,13 +292,15 @@ async fn listing(
             }
         }
     }
-    Ok(
-        json!({"schema_version":1,"kind":"work_timeline_list","ok":true,
+    let mut result = json!({"schema_version":1,"kind":"work_timeline_list","ok":true,
         "status":if !fresh {"stale"} else if !page["next_after"].is_null() || items.iter().any(|item| matches!(item["status"].as_str(),Some("failed"|"unavailable"|"restricted"|"stale"))) {"partial"} else if items.is_empty() {"empty"} else {"current"},
         "room_name":room,"instance_dir":root,"source":{"recorder":page["source"]["recorder"].as_str().unwrap_or("owning_host_read"),"clock":"unix_ms","precision_ms":1,"freshness":if fresh {"current"} else {"stale"}},
         "observed_at":if fresh {page["observed_at"].as_i64().map_or_else(||json!(crate::coord_rooms::now()),|at|json!(at))} else {Value::Null},
-        "items":items,"state_filter":options.state,"next_after":page["next_after"],"limit":options.limit}),
-    )
+        "items":items,"state_filter":options.state,"next_after":page["next_after"],"limit":options.limit});
+    if factory.is_some() {
+        result["supports_timeline_batch"] = page["supports_timeline_batch"].clone();
+    }
+    Ok(result)
 }
 
 fn prompt(message: &str) -> Result<String, Error> {
@@ -813,26 +821,99 @@ pub(crate) async fn factory_report(root: &Path, name: &str, args: &[String]) -> 
     Ok(())
 }
 
+/// Keep the operator's selected order and each Work's own authorization,
+/// error and retained-evidence fallback. Bound bytes and connection use by
+/// requesting at most ten Works and 200 timeline events per batch.
+async fn report_details(
+    root: &Path,
+    keys: &[(String, String)],
+    limit: usize,
+    supported: bool,
+) -> Vec<Value> {
+    let mut pages = Vec::with_capacity(keys.len());
+    for adjacent in keys.chunk_by(|a, b| a.0 == b.0) {
+        let room = &adjacent[0].0;
+        for chunk in adjacent.chunks((200 / limit).clamp(1, 10)) {
+            let ids: Vec<_> = chunk.iter().map(|(_, id)| id.as_str()).collect();
+            let reply = if supported && ids.len() > 1 {
+                let query = format!(
+                    "timeline_ids={}&limit={limit}",
+                    crate::coord_tools::segment(&json!(ids).to_string())
+                );
+                match admin(root, room, &query).await {
+                    Ok(value) => Some(value),
+                    Err(error)
+                        if error
+                            .downcast_ref::<crate::native_client::ApiError>()
+                            .is_some_and(|e| matches!(e.status, 403 | 404)) =>
+                    {
+                        for id in ids {
+                            pages.push(failure(room, Some(id), &error));
+                        }
+                        continue;
+                    }
+                    Err(_) => None,
+                }
+            } else {
+                None
+            };
+            let batch = reply
+                .as_ref()
+                .and_then(|r| r["items"].as_array())
+                .filter(|rows| {
+                    rows.len() == ids.len()
+                        && rows.iter().zip(&ids).all(|(r, id)| r["work_id"] == **id)
+                });
+            let Some(rows) = batch else {
+                let reads = ids.iter().map(|id| async move {
+                    read(root, room, id, "", limit)
+                        .await
+                        .unwrap_or_else(|e| failure(room, Some(id), &e))
+                });
+                pages.extend(futures_util::future::join_all(reads).await);
+                continue;
+            };
+            let mut store = open(root);
+            for (id, row) in ids.into_iter().zip(rows) {
+                if let Some(value) = row.get("timeline") {
+                    let metadata = match &mut store {
+                        Ok(conn) => work::read(conn, room, Actor::Operator, id).map_err(Into::into),
+                        Err(error) => Err(error.to_string().into()),
+                    };
+                    pages.push(finish_detail(root, value.clone(), metadata));
+                } else if let Some(status @ (403 | 404)) = row["status"].as_u64() {
+                    let error: Error =
+                        Box::new(work::WorkError(status as u16, text(&row["error"])));
+                    pages.push(failure(room, Some(id), &error));
+                } else {
+                    pages.push(
+                        read(root, room, id, "", limit)
+                            .await
+                            .unwrap_or_else(|e| failure(room, Some(id), &e)),
+                    );
+                }
+            }
+        }
+    }
+    pages
+}
+
 async fn read_factory_report(root: &Path, name: &str, options: &Options) -> Result<Value, Error> {
     let (snapshot, _) = crate::factory::approved(root, name)?;
     let snapshot_id = snapshot.id()?;
     let page = listing(root, &snapshot.room, options, Some((name, &snapshot_id))).await?;
     let room = snapshot.room.as_str();
     let limit = options.limit;
-    let reads = page["items"]
+    let keys: Vec<_> = page["items"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(|item| item["work_id"].as_str())
-        .map(|id| async move { (id, read(root, room, id, "", limit).await) });
-    let mut timelines = Vec::new();
-    for (id, result) in futures_util::future::join_all(reads).await {
-        match result {
-            Ok(value) => timelines.push(value),
-            Err(error) => timelines.push(failure(&snapshot.room, Some(id), &error)),
-        }
-    }
-    let mut blockers = Vec::new();
+        .map(|id| (room.to_owned(), id.to_owned()))
+        .collect();
+    let supported = page["supports_timeline_batch"] == true;
+    let timelines = report_details(root, &keys, limit, supported).await;
+    let mut blocker_keys = Vec::new();
     let mut selected = std::collections::BTreeSet::new();
     let current: std::collections::BTreeSet<_> = timelines
         .iter()
@@ -852,13 +933,11 @@ async fn read_factory_report(root: &Path, name: &str, options: &Options) -> Resu
                 {
                     continue;
                 }
-                blockers.push(match read(root, room, id, "", limit).await {
-                    Ok(value) => value,
-                    Err(error) => failure(room, Some(id), &error),
-                });
+                blocker_keys.push((room.to_owned(), id.to_owned()));
             }
         }
     }
+    let blockers = report_details(root, &blocker_keys, limit, supported).await;
     let ended = timelines
         .iter()
         .flat_map(|t| t["events"].as_array().into_iter().flatten())
