@@ -271,8 +271,15 @@ impl Trace {
 
 pub(crate) fn diagnose(dir: &Path, run: Option<&str>) -> Value {
     let source = |p: &Path| match read(p) {
-        Ok(Some(h)) => {
-            json!({"state":"retained","evicted":h.evicted,"events":h.events.into_iter().filter(|e|run.is_none_or(|r| r == e.run)).collect::<Vec<_>>()})
+        Ok(Some(history)) => {
+            let (events, previous): (Vec<_>, Vec<_>) = history
+                .events
+                .into_iter()
+                .partition(|event| run.is_none_or(|id| id == event.run));
+            json!({
+                "state": "retained", "evicted": history.evicted,
+                "events": events, "previous_run_events": previous,
+            })
         }
         Ok(None) => json!({"state":"unobserved"}),
         Err(_) => json!({"state":"unreadable"}),
@@ -298,15 +305,28 @@ pub(crate) fn print(value: &Value) {
                 h["evicted"]
             );
         }
-        for e in h["events"].as_array().into_iter().flatten() {
+        let current = value["run"].as_str();
+        let retained = h["previous_run_events"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .chain(h["events"].as_array().into_iter().flatten());
+        for e in retained {
+            let recorded = e["run"].as_str().unwrap_or("");
+            let relation = match current {
+                Some(id) if id == recorded => "current run",
+                Some(_) => "previous run",
+                None => "recorded run",
+            };
             println!(
-                "  Client {}  {}  {}  {}  auth={}  run={}  invocation={}  launch={}{}",
+                "  Client {}  {}  {}  {}  auth={}  run={} ({})  invocation={}  launch={}{}",
                 source,
-                e["at_ms"],
+                crate::operator_output::timeline_time(&e["at_ms"]),
                 e["client"].as_str().unwrap_or(""),
                 e["stage"].as_str().unwrap_or(""),
                 e["auth"].as_str().unwrap_or("unknown"),
-                e["run"].as_str().unwrap_or(""),
+                recorded,
+                relation,
                 e["invocation"].as_str().unwrap_or(""),
                 e["launch"].as_str().unwrap_or("unknown"),
                 e["backoff_ms"]

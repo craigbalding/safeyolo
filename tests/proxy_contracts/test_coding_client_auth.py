@@ -15,10 +15,12 @@ import subprocess
 import tempfile
 import tomllib
 from contextlib import contextmanager
+from datetime import datetime
 from pathlib import Path
 
 import pytest
 
+from tests.blackbox.harness.process_identity import process_start_token
 from tests.proxy_contracts.harness import child_process, wait_ready
 from tests.proxy_contracts.test_native_credentials_cli import restart
 from tests.proxy_contracts.test_native_policy_cli import DENY, NativeInstance, native_inputs
@@ -181,12 +183,17 @@ def test_guided_owners_preserve_custody_denies_and_separate_readiness(tmp_path, 
             command = [str(home / ".safeyolo/safeyolo-coord"), "client-exec", client, "--",
                        "/bin/sh", "-c", 'test -n "$SAFEYOLO_CODEX_GATEWAY_TOKEN" && '
                        'printf %s "$SAFEYOLO_CODEX_GATEWAY_TOKEN" | sha256sum']
-            unavailable = subprocess.run(command, env={**environment, "SAFEYOLO_COORD_SOCKET": str(tmp_path / "absent.sock")},
+            previous_run = "b" * 32
+            unavailable = subprocess.run(command, env={**environment, "SAFEYOLO_HOST_GENERATION": previous_run,
+                                                       "SAFEYOLO_COORD_SOCKET": str(tmp_path / "absent.sock")},
                                          capture_output=True, text=True, timeout=20)
             assert unavailable.returncode != 0 and not unavailable.stdout
             launched = subprocess.run(command, env=environment, capture_output=True, text=True, timeout=20)
             assert launched.returncode == 0 and len(launched.stdout.split()[0]) == 64
             with restart(instance) as restarted:
+                backend_pid = restarted.process.pid
+                backend_token = process_start_token(backend_pid)
+                assert backend_token
                 relaunched = subprocess.run(command, env=environment, capture_output=True, text=True, timeout=20)
                 assert relaunched.returncode == 0 and len(relaunched.stdout.split()[0]) == 64
                 assert relaunched.stdout != launched.stdout
@@ -195,7 +202,9 @@ def test_guided_owners_preserve_custody_denies_and_separate_readiness(tmp_path, 
                 assert denied.returncode != 0 and denied.stdout == ""
             diagnostic = instance.cli("agent", "diagnostics", "alice", "--json")
             assert diagnostic.returncode == 0, diagnostic.stderr
-            history = json.loads(diagnostic.stdout)["client_observations"]["guest"]["events"]
+            unscoped = json.loads(diagnostic.stdout)["client_observations"]
+            assert unscoped["run"] is None and not unscoped["guest"]["previous_run_events"]
+            history = unscoped["guest"]["events"]
             assert [event["stage"] for event in history] == [
                 "token_unavailable", "setup_complete", "setup_complete", "authorization_missing",
             ]
@@ -203,3 +212,26 @@ def test_guided_owners_preserve_custody_denies_and_separate_readiness(tmp_path, 
             assert all(event["auth"] == "host_vault" for event in history)
             assert "sgw_" not in json.dumps(history)
             assert "sgw_" not in "".join(result.stdout + result.stderr for result in (launched, relaunched, denied))
+
+            # Model the stopped replacement sandbox using a reaped fixture process.
+            current_run = environment["SAFEYOLO_HOST_GENERATION"]
+            (home.parent / "runtime.json").write_text(json.dumps({
+                "name": "alice", "agent_id": "ag-" + "a" * 32, "run_id": current_run,
+                "state": "stopped", "backend_pid": backend_pid, "backend_token": backend_token,
+            }))
+            after = instance.cli("agent", "diagnostics", "alice")
+            assert after.returncode == 0, after.stderr
+            report = json.loads(after.stdout)
+            assert report["run_id"] == current_run and report["runtime_state"] == "stopped"
+            evidence = report["client_observations"]["guest"]
+            assert evidence["events"] == history[1:]
+            assert evidence["previous_run_events"] == history[:1]
+            plain = instance.cli("agent", "diagnostics", "alice", json_output=False)
+            assert plain.returncode == 0, plain.stderr
+            failure, = (line for line in plain.stdout.splitlines() if "token_unavailable" in line)
+            timestamp = datetime.fromisoformat(failure.split()[2])
+            assert round(timestamp.timestamp() * 1000) == history[0]["at_ms"]
+            assert f"run={previous_run} (previous run)" in failure
+            assert f"invocation={history[0]['invocation']}" in failure
+            assert any("setup_complete" in line and f"run={current_run} (current run)" in line
+                       for line in plain.stdout.splitlines())

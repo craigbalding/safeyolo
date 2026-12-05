@@ -556,9 +556,11 @@ enter ordinary errors. Classic PCAP streams contain no DSB material.
 
 ### Coding-client incidents
 
-Run `safeyolo agent diagnostics NAME` on the owning host. The JSON view
-includes `client_observations`. Match the incident time (Unix milliseconds),
-run, launch and invocation. The guest launcher reports `token_unavailable`
+Run `safeyolo agent diagnostics NAME` on the owning host, even after an agent
+restart. Find the incident time in UTC and read the stage, source, run and
+invocation on that row. The output labels events from previous runs so a
+later successful launch can be distinguished from the original failure.
+The guest launcher reports `token_unavailable`
 when scoped token lookup failed before starting the client. A later
 `setup_complete` with `host_vault` means the gateway token was acquired.
 For client-managed authentication the effective provider route is unknown.
@@ -569,5 +571,9 @@ An opaque interactive client may supply only its setup boundary. A proxy
 request ID, unreported retries, and receipt at the endpoint remain unknown.
 Guest-reported observations and host-supervisor observations have separate
 histories. Each holds the last 128 records across runs, with an eviction count.
-The host can read both with the proxy and guest offline. If the current run is
-unavailable, compare the recorded run on each row.
+The host can read both with the proxy and guest offline. In `--json`, each
+retained source under `client_observations` reports timestamps in `at_ms`
+(Unix milliseconds). When the host knows the current run, `events` contains
+its records and `previous_run_events` contains the other retained records.
+When the current run is unknown, `events` contains all retained records.
+Use each event's recorded run, launch and invocation to distinguish attempts.
