@@ -1,7 +1,8 @@
 """Exercise the installed traffic CLI against ordinary proxied HTTP exchanges.
 
-Select matching SAFEYOLO_NATIVE_CLI and SAFEYOLO_RUST_PROXY binaries. These
-contracts launch private instances and need no Rust test compilation.
+SAFEYOLO_NATIVE_CLI initializes private instances and must match SAFEYOLO_RUST_PROXY.
+For a CLI-only correction, SAFEYOLO_TRAFFIC_FOLLOW_CLI selects the command under
+test. These contracts need no Rust test compilation.
 """
 
 from __future__ import annotations
@@ -35,7 +36,8 @@ POLICY = 'budget=12000\n[hosts]\n"*"={egress="allow"}\n'
 
 def command(root, *arguments):
     proxy = Path(os.environ.get("SAFEYOLO_RUST_PROXY", REPO / "proxy/target/release/safeyolo-proxy"))
-    cli = Path(os.environ.get("SAFEYOLO_NATIVE_CLI", proxy.with_name("safeyolo"))).resolve()
+    cli = Path(os.environ.get("SAFEYOLO_TRAFFIC_FOLLOW_CLI",
+                             os.environ.get("SAFEYOLO_NATIVE_CLI", proxy.with_name("safeyolo")))).resolve()
     return [str(cli), "--instance-dir", str(root), "traffic", "follow", *arguments]
 
 
