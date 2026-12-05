@@ -989,15 +989,16 @@ async fn lifecycle(
 
 /// Whitelist diagnostic facts. Host paths, scripts, control tokens, arbitrary
 /// guest stderr, launch arguments and unrelated worker records never cross it.
+pub(crate) fn runtime_facts(observed: &Value) -> Value {
+    json!({"runtime_state":observed["runtime_state"],"control_state":observed["control_state"],
+        "run_id":observed["run_id"],"exec":observed["exec"]})
+}
+
 pub(super) fn inspection(observed: &Value) -> Value {
-    let mut value = json!({});
+    let mut value = runtime_facts(observed);
     for field in [
         "agent_id",
         "name",
-        "runtime_state",
-        "control_state",
-        "run_id",
-        "exec",
         "terminal_state",
         "agent_state",
         "attachable",

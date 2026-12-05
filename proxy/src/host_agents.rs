@@ -743,7 +743,33 @@ pub(crate) async fn remember_authentication(
 }
 
 fn list_from(path: &Path) -> Result<Vec<Agent>, Error> {
-    let document = read_document(path)?;
+    inventory_from(&read_document(path)?)
+}
+
+/// Troubleshooting distinguishes a missing policy from a saved empty inventory.
+pub(crate) fn saved_inventory() -> Result<Vec<Agent>, Error> {
+    let source = std::fs::read_to_string(policy_path()?)?;
+    let document = DocumentMut::from_str(&source)?;
+    if let Some(agents) = document.get("agents") {
+        let table = agents.as_table_like().ok_or("invalid saved inventory")?;
+        if table
+            .iter()
+            .any(|(name, _)| !crate::host_platform::valid_agent_name(name))
+        {
+            return Err("invalid saved agent name".into());
+        }
+    }
+    let agents = inventory_from(&document)?;
+    if agents
+        .iter()
+        .any(|agent| !crate::desktop_present::valid_agent_id(&agent.id))
+    {
+        return Err("invalid saved agent identity".into());
+    }
+    Ok(agents)
+}
+
+fn inventory_from(document: &DocumentMut) -> Result<Vec<Agent>, Error> {
     let mut agents = Vec::new();
     if let Some(table) = document.get("agents").and_then(Item::as_table_like) {
         for (name, item) in table.iter() {

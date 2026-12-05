@@ -1186,10 +1186,17 @@ direct entry point, before the agent name. If you upgraded an older installation
 and the fallback is missing from your PATH, use the executable in the instance's
 `bin` directory, for example `~/.safeyolo/bin/safeyolo-troubleshoot adviser`.
 
-The terminal identifies the recipient and shows its guest query command. In the
-agent's existing conversation, ask it to list the available references and read
-`proxy/process`. Each read checks whether the host can verify its proxy process
-at that moment. Press Ctrl-C in the host terminal to close the session.
+Opening the session lets the named sandbox read operational metadata across the
+selected instance until you press Ctrl-C. The terminal prints the guest query
+command. In the agent's existing conversation, ask it to list references and
+follow them. For example, it can follow a recorded approval's request ID to
+retained audit events and flow metadata while Admin is offline. A recorded
+approval alone does not establish that the policy change took effect.
+
+The agent can also inspect saved agents and support grants, host observations of
+a sandbox, its recorded launch, and retained Coord membership and work references.
+Longer result sets include a continuation reference. Captured bodies appear as
+sensitive references and cannot be opened in an ordinary read.
 
 Command Centre's agent and approval lists report each read separately. A list
 that has not loaded is unknown. A successful empty read says there are no entries

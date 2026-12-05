@@ -762,6 +762,58 @@ fn slice_length(length: usize, limit: &CircuitValue) -> Result<(usize, bool)> {
     ))
 }
 
+/// Retained correlation and capture sizes only. Leave raw request, headers
+/// and body columns in the store, including when reading an older schema.
+pub(crate) fn recorded_metadata(
+    path: &Path,
+    request: Option<&str>,
+    after: i64,
+    page_size: u32,
+) -> Result<(Vec<Value>, Option<i64>)> {
+    let connection =
+        rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let fields = "SELECT id, request_id, ts_start, ts_end, status_code, request_body_size, response_body_size, request_body_stored, response_body_stored FROM flows";
+    let query = if request.is_some() {
+        format!("{fields} WHERE request_id=?1")
+    } else {
+        format!("{fields} WHERE id>?1 ORDER BY id LIMIT ?2")
+    };
+    let mut statement = connection.prepare(&query)?;
+    let mut rows = match request {
+        Some(id) => statement.query([id])?,
+        None => statement.query(rusqlite::params![after, i64::from(page_size) + 1])?,
+    };
+    let mut data = Vec::new();
+    let mut last = after;
+    while let Some(row) = rows.next()? {
+        if data.len() == page_size as usize {
+            return Ok((data, Some(last)));
+        }
+        last = row.get(0)?;
+        let request: String = row.get(1)?;
+        let id = (crate::agent_api::valid_request_id(&request) && !request.ends_with('\n'))
+            .then_some(request.as_str());
+        let request_stored: bool = row.get(7)?;
+        let response_stored: bool = row.get(8)?;
+        let mut private = Vec::new();
+        if let Some(id) = id {
+            for (side, stored) in [("request", request_stored), ("response", response_stored)] {
+                if stored {
+                    private.push(format!("sensitive/flows/{id}/{side}-body"));
+                }
+            }
+        }
+        data.push(serde_json::json!({
+            "request_id":id, "sensitive_references":private,
+            "ts_start":row.get::<_,i64>(2)?, "ts_end":row.get::<_,Option<i64>>(3)?,
+            "status_code":row.get::<_,Option<i64>>(4)?, "request_body_size":row.get::<_,i64>(5)?,
+            "response_body_size":row.get::<_,i64>(6)?, "request_body_stored":request_stored,
+            "response_body_stored":response_stored,
+        }));
+    }
+    Ok((data, None))
+}
+
 pub fn is_text_like_content_type(value: &Value) -> Result<bool> {
     if !truthy(value) {
         return Ok(false);

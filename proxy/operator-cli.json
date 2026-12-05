@@ -7405,7 +7405,7 @@
     {
       "path": "troubleshoot",
       "args": "AGENT",
-      "purpose": "Open a live read-only session with a running agent. Use safeyolo-troubleshoot if the main CLI cannot start. Press Ctrl-C to close.",
+      "purpose": "Let a running agent read instance-wide operational metadata until Ctrl-C. Use safeyolo-troubleshoot if the main CLI cannot start.",
       "options": [],
       "aliases": [],
       "example": "troubleshoot adviser",

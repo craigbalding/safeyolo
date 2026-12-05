@@ -58,16 +58,8 @@ pub(crate) fn clear_troubleshooting_sessions(
     Ok(())
 }
 
-fn answer(query: &str) -> Value {
-    match query {
-        "list" => json!({"references":["proxy/process"]}),
-        "read proxy/process" => json!({
-            "reference":"proxy/process", "observed_at":time::OffsetDateTime::now_utc().to_string(),
-            "verified":super::proxy_live()
-        }),
-        _ => json!({"error":"Unknown query. Use list to discover readable references."}),
-    }
-}
+mod activity;
+mod state;
 
 // Read only the regular file the host opened. A guest replacement, symlink
 // or special file under its writable mount must never be opened by the host.
@@ -86,11 +78,57 @@ fn request(file: &fs::File) -> Result<Option<(uuid::Uuid, String)>, Error> {
         .map(|id| (id, query.to_owned())))
 }
 
-fn reply_to_request(
+const READER_FLAG: &str = "--internal-troubleshoot-read";
+
+// Both operator entry points use their own installed executable. A stalled
+// filesystem read can then be killed without delaying revocation or exit.
+pub async fn troubleshooting_reader(args: &[std::ffi::OsString]) -> Result<bool, Error> {
+    let [flag, config, query] = args else {
+        return Ok(false);
+    };
+    if flag != READER_FLAG {
+        return Ok(false);
+    }
+    let result = host_platform::in_config(
+        config.into(),
+        state::answer(query.to_str().ok_or("invalid query")?),
+    )
+    .await;
+    println!("{}", serde_json::to_string(&result)?);
+    Ok(true)
+}
+
+async fn read_in_worker(query: &str) -> Value {
+    let read = async {
+        let output = tokio::process::Command::new(std::env::current_exe()?)
+            .arg(READER_FLAG)
+            .arg(host_platform::config_path())
+            .arg(query)
+            .stdin(std::process::Stdio::null())
+            .kill_on_drop(true)
+            .output()
+            .await?;
+        if !output.status.success() {
+            return Err("troubleshooting reader exited".into());
+        }
+        Ok::<Value, Error>(serde_json::from_slice(&output.stdout)?)
+    };
+    // Reply before the ten-second guest helper deadline. Drop kills this
+    // request's reader, leaving other evidence sources available.
+    match tokio::time::timeout(Duration::from_secs(8), read).await {
+        Ok(Ok(reply)) => reply,
+        _ => {
+            json!({"status":"unavailable","error":"The host reader did not complete. Other references can still be queried."})
+        }
+    }
+}
+
+async fn reply_to_request(
     file: &fs::File,
     directory: &Path,
     previous: &mut Option<uuid::Uuid>,
     check_recipient: &impl Fn() -> Result<(), Error>,
+    read: impl AsyncFn(&str) -> Value,
 ) -> Result<(), Error> {
     let Some((id, query)) = request(file)? else {
         return Ok(());
@@ -99,7 +137,8 @@ fn reply_to_request(
         return Ok(());
     }
     check_recipient()?;
-    let reply = json!({"id":id.to_string(),"result":answer(&query)});
+    let result = read(&query).await;
+    let reply = json!({"id":id.to_string(),"result":result});
     check_recipient()?;
     guest_commands::write_json_with_mode(&directory.join("reply.json"), &reply, 0o644)?;
     *previous = Some(id);
@@ -172,11 +211,11 @@ pub(super) async fn run(name: &str) -> Result<i32, Error> {
     if operator_output::json_requested() {
         operator_output::json(
             &json!({"instance_dir":root,"agent":name,"agent_id":recipient.agent_id,
-            "run_id":recipient.run_id,"guest_query":query}),
+            "run_id":recipient.run_id,"scope":"instance-wide operational metadata","guest_query":query}),
         )?;
     } else {
         println!(
-            "Sharing live operational state from {} with {name}.",
+            "Sharing instance-wide operational metadata from {} with {name}: agents, saved support grants, recorded approvals, audit, Coord and flows.",
             root.display()
         );
         println!("Ask {name} to run: python3 {} list", query.display());
@@ -186,16 +225,37 @@ pub(super) async fn run(name: &str) -> Result<i32, Error> {
     let mut previous = None;
     let mut queries = tokio::time::interval(Duration::from_millis(150));
     let mut liveness = tokio::time::interval(Duration::from_secs(1));
-    loop {
-        tokio::select! {
-            _ = interrupt.recv() => break,
-            _ = terminate.recv() => break,
-            _ = liveness.tick() => check()?,
-            _ = queries.tick() => {
-                reply_to_request(inbox.as_file(), session.path(), &mut previous, &check)?;
+    let serve = async {
+        loop {
+            queries.tick().await;
+            if let Err(error) = reply_to_request(
+                inbox.as_file(),
+                session.path(),
+                &mut previous,
+                &check,
+                read_in_worker,
+            )
+            .await
+            {
+                break Err(error);
             }
         }
-    }
+    };
+    let verify = async {
+        loop {
+            liveness.tick().await;
+            if let Err(error) = check() {
+                break Err(error);
+            }
+        }
+    };
+    let outcome: Result<(), Error> = tokio::select! {
+        result = serve => result,
+        result = verify => result,
+        _ = interrupt.recv() => Ok(()),
+        _ = terminate.recv() => Ok(()),
+    };
+    outcome?;
     inbox.close()?;
     session.close()?;
     if !operator_output::json_requested() {
@@ -231,8 +291,8 @@ mod tests {
         assert!(unrelated.is_dir());
     }
 
-    #[test]
-    fn guest_helper_queries_the_host_and_cannot_reuse_a_stale_reply() {
+    #[tokio::test]
+    async fn guest_helper_queries_the_host_and_cannot_reuse_a_stale_reply() {
         let session = tempfile::tempdir().unwrap();
         let inbox = tempfile::NamedTempFile::new().unwrap();
         let helper = session.path().join("query");
@@ -256,8 +316,15 @@ mod tests {
             let last = previous;
             let deadline = Instant::now() + Duration::from_secs(8);
             while guest.try_wait().unwrap().is_none() {
-                reply_to_request(inbox.as_file(), session.path(), &mut previous, &|| Ok(()))
-                    .unwrap();
+                reply_to_request(
+                    inbox.as_file(),
+                    session.path(),
+                    &mut previous,
+                    &|| Ok(()),
+                    state::answer,
+                )
+                .await
+                .unwrap();
                 assert!(Instant::now() < deadline);
                 std::thread::sleep(Duration::from_millis(20));
             }
@@ -279,9 +346,34 @@ mod tests {
             .write_at(format!("{} list\n", uuid::Uuid::new_v4()).as_bytes(), 0)
             .unwrap();
         assert!(
-            reply_to_request(inbox.as_file(), session.path(), &mut previous, &|| Err(
-                "recipient changed".into()
-            ))
+            reply_to_request(
+                inbox.as_file(),
+                session.path(),
+                &mut previous,
+                &|| Err("recipient changed".into()),
+                state::answer
+            )
+            .await
+            .is_err()
+        );
+        // A rebind during the source read must fail the publication check.
+        let valid = std::cell::Cell::new(true);
+        assert!(
+            reply_to_request(
+                inbox.as_file(),
+                session.path(),
+                &mut previous,
+                &|| if valid.get() {
+                    Ok(())
+                } else {
+                    Err("rebound".into())
+                },
+                async |_: &str| {
+                    valid.set(false);
+                    json!({"fresh":true})
+                }
+            )
+            .await
             .is_err()
         );
         assert_eq!(fs::read(reply).unwrap(), before);
