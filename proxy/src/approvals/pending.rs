@@ -233,9 +233,6 @@ impl Store {
                approval_id TEXT PRIMARY KEY, authority_digest TEXT NOT NULL,
                status TEXT NOT NULL, record TEXT NOT NULL);
              CREATE INDEX IF NOT EXISTS equivalent_pending ON approvals(authority_digest, status);
-             CREATE INDEX IF NOT EXISTS approvals_project_revision
-               ON approvals(status, json_extract(record,'$.authority.action.project_revision'))
-               WHERE json_extract(record,'$.authority.action.project_revision') IS NOT NULL;
              CREATE TABLE IF NOT EXISTS approval_requests (
                request_id TEXT PRIMARY KEY, approval_id TEXT NOT NULL REFERENCES approvals(approval_id));
              CREATE TABLE IF NOT EXISTS policy_snapshots (
@@ -247,6 +244,9 @@ impl Store {
                recipient TEXT NOT NULL, agent_id TEXT NOT NULL,
                authority_digest TEXT NOT NULL, attempted_at INTEGER NOT NULL,
                PRIMARY KEY(approval_id, recipient));
+             CREATE INDEX IF NOT EXISTS approvals_project_revision
+               ON approvals(status, json_extract(record,'$.authority.action.project_revision'))
+               WHERE json_extract(record,'$.authority.action.project_revision') IS NOT NULL;
              CREATE INDEX IF NOT EXISTS approval_attention_time ON approval_attention(attempted_at);
              CREATE INDEX IF NOT EXISTS approval_attention_equivalent ON approval_attention(authority_digest, recipient);"
         ).map_err(unavailable)?;
