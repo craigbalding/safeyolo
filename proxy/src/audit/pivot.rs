@@ -373,6 +373,10 @@ fn search_window(
             "Only the retained window of the opened local audit file was searched. Rotated files are not searched. Queued, dropped, rotated-away, outside-window or agent-filtered evidence may be unavailable. No event is reconstructed; absence is not proof that nothing occurred. Supporting links are followed once; retained bodies require the existing traffic commands."
         );
     }
+    search["limits"] = json!(format!(
+        "{} Opaque or unparsed traffic cannot provide an inner HTTP result. CONNECT success records a prepared tunnel response, not an inner exchange. Connection-wide errors may concern several reused streams; a flow's first failure and scoped decisions identify request-specific evidence.",
+        search["limits"].as_str().unwrap_or_default()
+    ));
     (inputs, search)
 }
 

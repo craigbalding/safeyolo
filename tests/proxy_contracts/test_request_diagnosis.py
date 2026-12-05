@@ -13,12 +13,18 @@ from pathlib import Path
 
 import pytest
 
-from tests.proxy_contracts.harness import launch_proxy, read_events, request
+from safeyolo.rust_proxy import _ensure_signing_ca
+from tests.proxy_contracts.harness import launch_proxy, read_events, request, request_log_report
 from tests.proxy_contracts.scenarios import origin_server
-from tests.proxy_contracts.test_single_event_log import operator_request
 from tests.proxy_contracts.test_tunnel_contract import tunnel
 
 POLICY = '[hosts."*"]\negress = "allow"\n'
+
+
+def operator_request(proxy, identifier):
+    flow, = [row for row in read_events(proxy.audit_log)
+             if row["event"] == "traffic.flow" and row["request_id"] == identifier]
+    return request_log_report(proxy, flow)
 
 
 def initialize(directory):
@@ -61,6 +67,7 @@ def test_offline_pre_response_failure_stage(tmp_path, monkeypatch, stage):
     flow, = [entry["record"]["details"] for entry in result["records"]
              if entry["record"]["event"] == "traffic.flow"]
     assert flow["first_failure"]["stage"] == stage
+    assert flow["first_failure"]["component"] == "proxy"
     assert flow["first_failure"]["elapsed_ms"] >= 0
     assert flow["route"] == ("parent" if stage == "parent_tls" else "direct")
     assert flow["prepared_status"] == 502 and flow["upstream_status"] is None
@@ -69,6 +76,7 @@ def test_offline_pre_response_failure_stage(tmp_path, monkeypatch, stage):
 
 def test_client_tls_failure_has_no_invented_inner_request(tmp_path):
     initialize(tmp_path)
+    _ensure_signing_ca(tmp_path / "ca")
     with origin_server() as origin:
         with launch_proxy("rust", tmp_path, POLICY, native_product=True, tls=True) as proxy:
             with tunnel(proxy.paths["alice"], f"localhost:{origin.server_address[1]}") as raw:
@@ -84,12 +92,69 @@ def test_client_tls_failure_has_no_invented_inner_request(tmp_path):
     operator_request(proxy, flow["request_id"])
 
 
+@pytest.mark.parametrize("effect,status", [("deny", 403), ("prompt", 428)])
+def test_offline_credential_decision_is_local(tmp_path, effect, status):
+    policy = f'''[hosts."127.0.0.1"]
+egress = "allow"
+[[hosts."127.0.0.1".rules]]
+action = "credential:use"
+resource = "127.0.0.1/*"
+effect = "{effect}"
+[credential.synthetic]
+match = ["key-[a-z]+"]
+headers = ["authorization"]
+allowed_hosts = ["127.0.0.1"]
+'''
+    with origin_server() as origin:
+        with launch_proxy("rust", tmp_path, policy) as proxy:
+            observed, headers, _ = request(proxy.paths["alice"], f"http://127.0.0.1:{origin.server_address[1]}/",
+                                           headers={"Authorization": "Bearer key-approve"})
+            assert observed == status
+    result = operator_request(proxy, headers["x-safeyolo-request-id"])
+    rows = [entry["record"] for entry in result["records"]]
+    decision, = [row for row in rows if row["event"] == "security.credential_guard"]
+    assert decision["decision"] == ("deny" if effect == "deny" else "require_approval")
+    flow, = [row["details"] for row in rows if row["event"] == "traffic.flow"]
+    assert flow["prepared_status"] == status and flow["upstream_status"] is None
+    assert flow["server_connection_id"] is None
+    assert origin.accepts == 0
+    assert "key-approve" not in json.dumps(result)
+
+
+@pytest.mark.parametrize("passthrough", [False, True], ids=["unparsed", "opaque-tls"])
+def test_opaque_or_unparsed_tunnel_and_missing_request_have_limits(tmp_path, passthrough):
+    with closing_origin() as port:
+        options = {"ignore_hosts": [f"localhost:{port}"]} if passthrough else {}
+        with launch_proxy("rust", tmp_path, POLICY, **options) as proxy:
+            with tunnel(proxy.paths["alice"], f"localhost:{port}") as stream:
+                payload = b"\x00unparsed"
+                if passthrough:
+                    incoming, outgoing = ssl.MemoryBIO(), ssl.MemoryBIO()
+                    client = ssl.create_default_context().wrap_bio(incoming, outgoing, server_hostname="localhost")
+                    with pytest.raises(ssl.SSLWantReadError):
+                        client.do_handshake()
+                    payload = outgoing.read()
+                stream.sendall(payload)
+                assert stream.recv(1) == b""
+    flow, = proxy.events("traffic.flow")
+    assert flow["details"]["prepared_status"] == 200 and flow["details"]["upstream_status"] is None
+    assert flow["details"]["connect_request_id"] is None
+    ended, = proxy.events("traffic.tunnel")
+    assert ended["details"]["coverage"] == ("configured_passthrough" if passthrough else "opaque")
+    result = request_log_report(proxy, flow)
+    assert "Opaque or unparsed traffic" in result["search"]["limits"]
+    assert "Opaque or unparsed traffic" in request_log_report(proxy, flow, structured=False)
+    missing = copy.deepcopy(flow)
+    missing["request_id"] = "req-" + "0" * 32
+    assert request_log_report(proxy, missing)["records"] == []
+
+
 def test_connect_join_rejects_other_owners_siblings_and_restart(tmp_path):
     initialize(tmp_path)
     with origin_server() as origin:
         with launch_proxy("rust", tmp_path, POLICY, native_product=True) as proxy:
             with tunnel(proxy.paths["alice"], f"localhost:{origin.server_address[1]}") as stream:
-                client = http.client.HTTPConnection("localhost", timeout=5)
+                client = http.client.HTTPConnection("localhost", origin.server_address[1], timeout=5)
                 client.sock = stream
                 identifiers = []
                 for path in ("/selected", "/sibling"):

@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.proxy_contracts.harness import REPO, launch_proxy, read_events, request
+from tests.proxy_contracts.harness import REPO, launch_proxy, request
 from tests.proxy_contracts.scenarios import origin_server, scoped_api
 
 POLICY = '''budget = 12000
@@ -34,21 +34,6 @@ def operator_logs(directory, *, agent=None, request_id=None, event=None, file=No
                             text=True, capture_output=True, check=True, timeout=10)
     report = json.loads(result.stdout)
     return [entry["record"] for entry in report["inputs"][0]["events"]] if file else report["events"]
-
-
-def operator_request(proxy, identifier, *, agent="alice", structured=True):
-    """Query stopped-proxy metadata through the operator's ordinary reader."""
-    flow, = [row for row in read_events(proxy.audit_log)
-             if row["event"] == "traffic.flow" and row["request_id"] == identifier]
-    scope = flow["details"]
-    binary = Path(os.environ.get("SAFEYOLO_NATIVE_CLI", REPO / "proxy/target/release/safeyolo"))
-    command = [str(binary), "--instance-dir", str(proxy.audit_log.parent), "logs", "request", identifier,
-               "--instance", scope["instance_id"], "--runtime", scope["runtime_id"], "--agent", agent,
-               "--file", str(proxy.audit_log), "--lines", "1000"]
-    if structured:
-        command.append("--json")
-    result = subprocess.run(command, text=True, capture_output=True, check=True, timeout=10)
-    return json.loads(result.stdout) if structured else result.stdout
 
 
 @pytest.mark.parametrize("filters", ["global", "agent", "destination"])

@@ -11,10 +11,9 @@ import pytest
 
 from safeyolo.rust_proxy import _ensure_signing_ca
 from tests.proxy_contracts import test_authority_consistency as authority_fixture
-from tests.proxy_contracts.harness import launch_proxy, read_events, request
+from tests.proxy_contracts.harness import launch_proxy, read_events, request, request_log_report
 from tests.proxy_contracts.scenarios import origin_server, wait_for_reserved_audit
 from tests.proxy_contracts.test_http2_contract import origin_certificate
-from tests.proxy_contracts.test_single_event_log import operator_request
 from tests.proxy_contracts.test_tunnel_contract import read_all, read_exact, read_until
 
 HTTP_HOST = "parent-http.invalid"
@@ -265,7 +264,7 @@ def test_configured_parent_http_connect_failure_and_direct_control(proxy_backend
             assert proxy.process.poll() is None
 
         for row in proxy.events("traffic.flow"):
-            lookup = operator_request(proxy, row["request_id"], agent=row["agent"])
+            lookup = request_log_report(proxy, row, agent=row["agent"])
             retained = [entry["record"] for entry in lookup["records"]]
             assert row in retained
             if row["details"]["prepared_status"] == 403:

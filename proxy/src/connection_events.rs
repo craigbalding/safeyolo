@@ -745,7 +745,7 @@ impl Flow {
     ) {
         self.first_failure.get_or_insert_with(|| {
             json!({
-                "stage":stage,"category":category,"hop_status":status,
+                "component":"proxy","stage":stage,"category":category,"hop_status":status,
                 "elapsed_ms":self.started.elapsed().as_millis() as u64
             })
         });

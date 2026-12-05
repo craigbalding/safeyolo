@@ -158,6 +158,7 @@ struct Connection {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct FlowFailure {
+    component: String,
     stage: String,
     category: String,
     hop_status: Option<u16>,
@@ -399,7 +400,8 @@ pub(super) fn validate(record: &Value) -> Result<()> {
                 && http_status(flow.upstream_status)
                 && http_status(flow.prepared_status)
                 && flow.first_failure.is_none_or(|failure| {
-                    http_status(failure.hop_status)
+                    failure.component == "proxy"
+                        && http_status(failure.hop_status)
                         && matches!(
                             failure.stage.as_str(),
                             "client_tls"

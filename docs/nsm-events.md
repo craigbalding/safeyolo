@@ -1036,8 +1036,8 @@ Start with `safeyolo logs list --agent NAME --lines 1000` on the owning host.
 Use the retained IDs with `safeyolo logs request REQUEST_ID --instance INSTANCE_ID --runtime RUNTIME_ID --agent NAME --json`.
 In the selected `traffic.flow`, `prepared_status` is the proxy's reply and
 `upstream_status` is the HTTP status observed from the actual next hop. The
-first observed failure carries its stage, category and milliseconds since the
-proxy started tracking that request. A parent CONNECT refusal also carries
+first observed setup or HTTP-header failure identifies the proxy as its observing
+component, with its stage, category and milliseconds since tracking began. A parent CONNECT refusal also carries
 the parent's status. Consult the scoped policy decisions for local denials.
 
 The inner flow names its enclosing CONNECT and the upstream connection it
