@@ -1,0 +1,42 @@
+{
+  "control_changes": {
+    "digest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+    "count": 0
+  },
+  "errors": {
+    "digest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+    "count": 0
+  },
+  "input_changes": {
+    "digest": "95022d358970554b77c8f3efb6e18a6c572059d2968f06fe9ead1aff654b4d16",
+    "count": 172
+  },
+  "mapped_decisions_changed": {
+    "digest": "dc11095c0d1bc749787c2d83e27681e824ae92d8371df84caf5189342d42d4e3",
+    "count": 59
+  },
+  "operations_added": {
+    "digest": "82a05ddb18dd4f8835be613cd9cf9d279c2a18f8bf4a39400016dfa3fa580dfe",
+    "count": 1771
+  },
+  "operations_moved": {
+    "digest": "86f8c22a2999e2546b991a2599274d880bd890d36e2bd03a1c534002c82fb805",
+    "count": 85
+  },
+  "operations_removed": {
+    "digest": "3b10dd307155465e7bc49fa543fad79f399187202cb0ecc14dd87ba41c4b616a",
+    "count": 432
+  },
+  "source_files_added": {
+    "digest": "2e4655d6755c8a0c5eeff2f374198bd45df9fe8754d72a8430a5d80f167b0013",
+    "count": 333
+  },
+  "source_files_removed": {
+    "digest": "59ebf17a6be71bc03a651140a237dcad04b3223741c2cb02d6a68ece1c30b651",
+    "count": 131
+  },
+  "stale_symbols": {
+    "digest": "3e696b848aa262b2fc7541bbf19a500a6ad6861ee79ebda12d704972a1ec3d7c",
+    "count": 11
+  }
+}

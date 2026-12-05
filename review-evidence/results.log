@@ -1,0 +1,29 @@
+sqlite 3.53.1
+PROJECT 400 create_ms 15.79 extra_pages 1
+pending match before/after VM 1633 25 answer [('p-second',)]
+pending missing before/after VM 1634 12 answer []
+approved match before/after VM 1627 25 answer [('a-second',)]
+approved missing before/after VM 1631 12 answer []
+500 inserts median ms, base/candidate 3.85 7.17
+OBLIGATIONS 400
+selection many 1629 19 SEARCH coord_work USING INDEX sqlite_autoindex_coord_work_1 (work_id=?)
+selection one 1627 19 SEARCH coord_work USING INDEX sqlite_autoindex_coord_work_1 (work_id=?)
+selection zero 1625 17 SEARCH coord_work USING INDEX sqlite_autoindex_coord_work_1 (work_id=?)
+selection absent 1621 12 SEARCH coord_work USING INDEX sqlite_autoindex_coord_work_1 (work_id=?)
+selection None 2431 2028 SCAN coord_work
+pr 1296 40 [('agent-a', 11)] SEARCH coord_operations USING INDEX coord_prerequisite_operation (operation_type=? AND operation_id>? AND operation_id<?)
+group 2678 231 [('agent-a', 11), ('agent-b', 12)] SEARCH coord_operations USING INDEX coord_prerequisite_operation (operation_type=? AND operation_id=?) | LIST SUBQUERY 1 | SEARCH coord_operations USING INDEX coord_prerequisite_operation (operation_type=?) | USE TEMP B-TREE FOR GROUP BY
+PROJECT 4000 create_ms 18.04 extra_pages 5
+pending match before/after VM 16033 25 answer [('p-second',)]
+pending missing before/after VM 16034 12 answer []
+approved match before/after VM 16027 25 answer [('a-second',)]
+approved missing before/after VM 16031 12 answer []
+500 inserts median ms, base/candidate 6.41 7.28
+OBLIGATIONS 4000
+selection many 16029 19 SEARCH coord_work USING INDEX sqlite_autoindex_coord_work_1 (work_id=?)
+selection one 16027 19 SEARCH coord_work USING INDEX sqlite_autoindex_coord_work_1 (work_id=?)
+selection zero 16025 17 SEARCH coord_work USING INDEX sqlite_autoindex_coord_work_1 (work_id=?)
+selection absent 16021 12 SEARCH coord_work USING INDEX sqlite_autoindex_coord_work_1 (work_id=?)
+selection None 24031 20028 SCAN coord_work
+pr 12096 40 [('agent-a', 11)] SEARCH coord_operations USING INDEX coord_prerequisite_operation (operation_type=? AND operation_id>? AND operation_id<?)
+group 24278 231 [('agent-a', 11), ('agent-b', 12)] SEARCH coord_operations USING INDEX coord_prerequisite_operation (operation_type=? AND operation_id=?) | LIST SUBQUERY 1 | SEARCH coord_operations USING INDEX coord_prerequisite_operation (operation_type=?) | USE TEMP B-TREE FOR GROUP BY

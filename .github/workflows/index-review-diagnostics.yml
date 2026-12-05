@@ -1,0 +1,44 @@
+name: Read index review diagnostics
+on:
+  push:
+    branches: [codex/index-review-ci-evidence]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  read:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          for run in 47539534016 47540621388 47540243416; do
+            gh run download "$run" -p 'proxy-assurance-*' -D "$RUNNER_TEMP/$run"
+          done
+          gh run download 47539533974 -n native-policy-diagnostics -D "$RUNNER_TEMP/native"
+          python - <<'PY'
+          import json,os,hashlib
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+          temp = Path(os.environ["RUNNER_TEMP"])
+          expected = json.loads(Path("review-evidence/known-base.json").read_text())
+          for run in [47539534016,47540621388,47540243416]:
+              report=next((temp/str(run)).rglob("proxy-assurance.json"))
+              obj=json.loads(report.read_text())
+              changed={}
+              for k,v in expected.items():
+                  value=obj[k]
+                  h=hashlib.sha256(json.dumps(value,sort_keys=True,ensure_ascii=True).encode()).hexdigest()
+                  if h!=v["digest"]:changed[k]=(v["count"],len(value))
+              print(f"::notice::assurance {run} changed fields versus 1362f43e {changed}")
+          for f in (temp/'native').rglob("*.xml"):
+              for case in ET.parse(f).iter("testcase"):
+                  failure=case.find("failure")
+                  if failure is None:failure=case.find("error")
+                  if failure is None:continue
+                  print("::notice::native failing case",case.get("classname"),case.get("name"))
+          PY
