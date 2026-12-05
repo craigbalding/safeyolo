@@ -12,19 +12,19 @@ use std::{
 use tokio::signal::unix::{SignalKind, signal};
 
 const SESSION_PREFIX: &str = ".safeyolo-troubleshoot-";
-const GUEST_HELPER: &str = include_str!("troubleshoot_guest.py");
+const GUEST_HELPER: &str = include_str!("../../../guest/command/investigate");
 
 const INVESTIGATE: &str = "/safeyolo/investigate";
 const INVESTIGATION_GUIDE: &str = include_str!(
     "../../../cli/src/safeyolo/agent_context/skills/safeyolo/references/investigate.md"
 );
 
-fn publish(path: &Path, contents: &str) -> Result<(), Error> {
+fn publish(path: &Path, contents: &str, mode: u32) -> Result<(), Error> {
     let mut temporary = tempfile::NamedTempFile::new_in(path.parent().ok_or("missing share")?)?;
     temporary.write_all(contents.as_bytes())?;
     temporary
         .as_file()
-        .set_permissions(fs::Permissions::from_mode(0o644))?;
+        .set_permissions(fs::Permissions::from_mode(mode))?;
     temporary.persist(path)?;
     Ok(())
 }
@@ -37,6 +37,7 @@ fn refresh_investigation_guide(share: &Path) -> Result<(), Error> {
     publish(
         &skill.join("references/investigate.md"),
         INVESTIGATION_GUIDE,
+        0o644,
     )?;
     let entry = skill.join("SKILL.md");
     let mut text = match fs::read_to_string(&entry) {
@@ -45,9 +46,18 @@ fn refresh_investigation_guide(share: &Path) -> Result<(), Error> {
             "---\nname: safeyolo\ndescription: Help the operator investigate a SafeYOLO instance.\n---\n".to_owned(),
         Err(error) => return Err(error.into()),
     };
-    if !text.contains("(references/investigate.md)") {
-        text.push_str("\nWhen asked to investigate or troubleshoot this running instance, follow [Investigate a running SafeYOLO instance](references/investigate.md) and make the first read yourself.\n");
-        publish(&entry, &text)?;
+    if !text.contains("When the operator reports a failing SafeYOLO command or instance") {
+        const OLD_BOOT: &str = "When asked to investigate an instance failure, follow [Investigate a running\nSafeYOLO instance](references/investigate.md) and make the first read yourself.";
+        const OLD_REFRESH: &str = "When asked to investigate or troubleshoot this running instance, follow [Investigate a running SafeYOLO instance](references/investigate.md) and make the first read yourself.";
+        let pointer = "When the operator reports a failing SafeYOLO command or instance, follow [Investigate a running SafeYOLO instance](references/investigate.md). Check for a session yourself. If host evidence is needed, show how to open one.";
+        text = text.replace(OLD_BOOT, "").replace(OLD_REFRESH, "").replace(
+            "Use when the operator asks you to investigate or troubleshoot a running instance.",
+            "Use on the first report of a failing SafeYOLO command or instance.",
+        );
+        text.push('\n');
+        text.push_str(pointer);
+        text.push('\n');
+        publish(&entry, &text, 0o644)?;
     }
     Ok(())
 }
@@ -232,13 +242,28 @@ pub(super) async fn run(name: &str) -> Result<i32, Error> {
     )?;
     let inbox = files.tempfile_in(directory.join("status"))?;
     let helper = session.path().join("query");
-    fs::write(&helper, GUEST_HELPER)?;
-    fs::set_permissions(&helper, fs::Permissions::from_mode(0o644))?;
+    // Use this entry point’s packaged Linux client, even if the running
+    // guest predates troubleshooting or its optional runtimes are missing.
+    let executable = std::env::current_exe()?;
+    let package = executable
+        .parent()
+        .and_then(Path::parent)
+        .ok_or("missing host package")?;
+    let client = package.join("assets/guest/safeyolo-guest");
+    guest_commands::copy_executable(&client, &share.join(".investigator"), 0o755).map_err(
+        |error| {
+            format!(
+                "Cannot stage the packaged investigator {}: {error}",
+                client.display()
+            )
+        },
+    )?;
+    publish(&helper, GUEST_HELPER, 0o755)?;
     inbox
         .as_file()
         .set_permissions(fs::Permissions::from_mode(0o666))?;
     fs::set_permissions(session.path(), fs::Permissions::from_mode(0o755))?;
-    publish(&share.join("investigate"), GUEST_HELPER)?;
+    publish(&share.join("investigate"), GUEST_HELPER, 0o755)?;
     if let Err(error) = refresh_investigation_guide(&share) {
         eprintln!(
             "Could not refresh the investigator’s skill guide: {error}. The guest entry point is {INVESTIGATE}."
@@ -265,7 +290,7 @@ pub(super) async fn run(name: &str) -> Result<i32, Error> {
             root.display()
         );
         println!(
-            "In your existing chat with {name}, describe the failure and ask it to investigate."
+            "Continue your existing chat with {name}. If you haven’t described the failure yet, tell it what happened."
         );
         println!("Press Ctrl-C to close this session.");
     }
@@ -316,8 +341,6 @@ pub(super) async fn run(name: &str) -> Result<i32, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::process::{Command, Stdio};
-    use std::time::Instant;
 
     #[test]
     fn existing_guest_can_find_the_guide_without_restarting() {
@@ -326,11 +349,12 @@ mod tests {
         fs::create_dir_all(&skill).unwrap();
         let path = skill.join("SKILL.md");
         let prior = "---\nname: safeyolo\n---\nExisting installed guidance.\n";
-        fs::write(&path, prior).unwrap();
+        fs::write(&path, format!("{prior}When asked to investigate an instance failure, follow [Investigate a running\nSafeYOLO instance](references/investigate.md) and make the first read yourself.")).unwrap();
         refresh_investigation_guide(share.path()).unwrap();
         refresh_investigation_guide(share.path()).unwrap();
         let updated = fs::read_to_string(path).unwrap();
         assert!(updated.starts_with(prior));
+        assert!(updated.contains("When the operator reports a failing SafeYOLO command"));
         assert_eq!(updated.matches("(references/investigate.md)").count(), 1);
         assert_eq!(
             fs::read_to_string(skill.join("references/investigate.md")).unwrap(),
@@ -360,7 +384,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn guest_helper_queries_the_host_and_cannot_reuse_a_stale_reply() {
+    async fn host_correlates_each_read_and_revokes_before_publishing() {
         let share = tempfile::tempdir().unwrap();
         let status = tempfile::tempdir().unwrap();
         let session = tempfile::Builder::new()
@@ -370,78 +394,35 @@ mod tests {
             .unwrap();
         let inbox =
             fs::File::create_new(status.path().join(session.path().file_name().unwrap())).unwrap();
-        let helper = share.path().join("investigate");
-        let guest = GUEST_HELPER.replace(
-            "Path(\"/safeyolo-status\")",
-            &format!("Path({:?})", status.path()),
-        );
-        fs::write(&helper, &guest).unwrap();
-        fs::write(session.path().join("query"), &guest).unwrap();
-        fs::write(session.path().join(".recipient-generation"), "current").unwrap();
-        // The guest must work without reading the host-private launch record.
-        // A killed host can leave a newer same-run directory behind.
-        // Discovery must still find the responder and send reads only there.
-        let abandoned = tempfile::Builder::new()
-            .prefix(&format!("{SESSION_PREFIX}{}", uuid::Uuid::new_v4()))
-            .rand_bytes(0)
-            .tempdir_in(share.path())
-            .unwrap();
-        fs::write(abandoned.path().join(".recipient-generation"), "current").unwrap();
-        fs::write(abandoned.path().join("query"), &guest).unwrap();
-        let unused = status.path().join(abandoned.path().file_name().unwrap());
-        fs::write(&unused, "").unwrap();
         let mut previous = None;
-        for args in [
-            vec![],
-            vec!["list"],
-            vec!["read", "proxy/process"],
-            vec!["read", "proxy/process"],
-        ] {
-            let mut guest = Command::new("python3")
-                .arg(&helper)
-                .args(&args)
-                .stdout(Stdio::piped())
-                .spawn()
+        for query in ["list", "read proxy/process", "read proxy/process"] {
+            let id = uuid::Uuid::new_v4();
+            inbox
+                .write_at(format!("{id} {query}\n").as_bytes(), 0)
                 .unwrap();
-            let last = previous;
-            let deadline = Instant::now() + Duration::from_secs(8);
-            while guest.try_wait().unwrap().is_none() {
-                reply_to_request(
-                    &inbox,
-                    session.path(),
-                    &mut previous,
-                    "ag-adviser",
-                    &|| Ok(()),
-                    state::answer,
-                )
-                .await
-                .unwrap();
-                assert!(Instant::now() < deadline);
-                std::thread::sleep(Duration::from_millis(20));
-            }
-            let output = guest.wait_with_output().unwrap();
-            assert!(output.status.success());
-            let result: Value = serde_json::from_slice(&output.stdout).unwrap();
-            if args.is_empty() {
-                assert!(result["observations"][0]["verified"].is_boolean());
-                assert_eq!(result["observations"][1]["reference"], "agents/ag-adviser");
-                assert!(result["references"].as_array().unwrap().len() >= 4);
-            } else if args[0] == "list" {
-                assert_eq!(result["references"][0], "proxy/process");
+            reply_to_request(
+                &inbox,
+                session.path(),
+                &mut previous,
+                "ag-adviser",
+                &|| Ok(()),
+                state::answer,
+            )
+            .await
+            .unwrap();
+            let reply: Value =
+                serde_json::from_slice(&fs::read(session.path().join("reply.json")).unwrap())
+                    .unwrap();
+            assert_eq!(reply["id"], id.to_string());
+            if query == "list" {
+                assert_eq!(
+                    reply["result"]["investigator_reference"],
+                    "agents/ag-adviser"
+                );
             } else {
-                assert_eq!(result["reference"], "proxy/process");
-                assert!(result["verified"].is_boolean());
+                assert_eq!(reply["result"]["reference"], "proxy/process");
             }
-            assert_ne!(previous, last);
         }
-        assert!(
-            fs::read_to_string(&unused)
-                .unwrap()
-                .lines()
-                .next()
-                .unwrap()
-                .ends_with(" list")
-        );
         let reply = session.path().join("reply.json");
         let before = fs::read(&reply).unwrap();
         inbox
@@ -481,9 +462,5 @@ mod tests {
             .is_err()
         );
         assert_eq!(fs::read(reply).unwrap(), before);
-        clear_troubleshooting_sessions(share.path(), status.path(), "replacement").unwrap();
-        let closed = Command::new("python3").arg(&helper).output().unwrap();
-        assert!(!closed.status.success());
-        assert!(String::from_utf8_lossy(&closed.stderr).contains("No troubleshooting session"));
     }
 }

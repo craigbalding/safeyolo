@@ -24,6 +24,21 @@ struct Guest {
 }
 
 #[test]
+fn investigation_entry_launches_with_an_empty_path() {
+    let share = tempfile::tempdir().unwrap();
+    let entry = share.path().join("investigate");
+    let script = include_str!("../investigate").replace(
+        "/safeyolo/.investigator",
+        env!("CARGO_BIN_EXE_safeyolo-guest"),
+    );
+    fs::write(&entry, script).unwrap();
+    fs::set_permissions(&entry, fs::Permissions::from_mode(0o755)).unwrap();
+    let output = Command::new(&entry).env("PATH", "").output().unwrap();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("No troubleshooting session"));
+}
+
+#[test]
 fn extra_mount_pin_holds_native_directory_descriptors_and_preserves_names() {
     use std::io::{BufRead, BufReader, Write};
     let guest = Guest::new();

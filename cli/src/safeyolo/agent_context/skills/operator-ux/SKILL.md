@@ -53,7 +53,11 @@ If the checkout or contract is unavailable, report the missing review basis.
    shared terminal unavailable. Give the recipient only the user's goal or
    symptom. Check that it discovers its authorized context and obtains a
    useful first result. Seeing a reference list alone proves discovery only.
-   Check that knowing the entry point grants a different recipient no access.
+   Begin once before authorization, with an ordinary failure report that never
+   names the feature. Check that the agent offers the right host action and
+   resumes after an unannounced open. Exercise the installed guest with its
+   default tools. Check that knowing the entry point grants a different
+   recipient no access.
 4. Check relevant failure cases: new arrivals during selection, changed review
    state, an interrupted effect or redirected input. Choose cases that could
    change this result; do not require a fixed matrix for every edit.
