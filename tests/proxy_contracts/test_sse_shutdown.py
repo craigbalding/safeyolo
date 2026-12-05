@@ -32,9 +32,10 @@ LAST = b"data: last\n\n"
 class EventOrigin(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, *, headers_only=False, truncate=False):
+    def __init__(self, *, headers_only=False, truncate=False, content_type="text/event-stream"):
         self.headers_only = headers_only
         self.truncate = truncate
+        self.content_type = content_type
         self.first_sent = threading.Event()
         self.release = threading.Event()
         self.peer_closed = threading.Event()
@@ -53,7 +54,8 @@ class EventHandler(BaseHTTPRequestHandler):
         self.server.requests += 1
         assert self.path == "/events"
         self.send_response(200)
-        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Content-Type", self.server.content_type)
+        self.send_header("X-Fixture-Private", "synthetic-private-header1874")
         self.send_header("Connection", "close")
         if self.server.truncate:
             self.send_header("Content-Length", str(len(FIRST) + len(LAST)))
@@ -242,6 +244,9 @@ def test_host_locates_quiet_sse_before_recovery(proxy_backend, tmp_path, headers
         retained = [row["record"]["details"] for row in report["records"]
                     if row["record"]["event"] == "traffic.response_progress"]
         assert retained == [stalled, final]
+        assert "synthetic-private-header1874" not in json.dumps(report)
+        assert "data: " not in json.dumps(report)
+        assert "synthetic-private-header1874" not in proxy.audit_log.read_text()
         assert report["search"]["omitted_rows"] == 0
         assert "outside-window" in report["search"]["limits"]
         text = request_log_report(proxy, observed, structured=False)
@@ -274,3 +279,32 @@ def test_host_locates_truncated_upstream_body(proxy_backend, tmp_path):
         observed, = proxy.events("traffic.response_progress")
         report = request_log_report(proxy, observed)
         assert any(row["record"] == observed for row in report["records"])
+
+
+def test_host_distinguishes_inspection_replacement_from_upstream_reply(proxy_backend, tmp_path):
+    policy = POLICY + '''
+[[scan_patterns]]
+name = "sse-first-event"
+pattern = "data: first"
+target = "response"
+scope = ["body"]
+action = "block"
+'''
+    with event_origin(content_type="text/plain") as origin:
+        origin.release.set()
+        with launch_proxy(proxy_backend, tmp_path / "inspected", policy,
+                          native_policy=True, inspection={"block_response": True}) as proxy:
+            status, headers, body = request(proxy.paths["alice"], event_url(origin))
+            assert status == 502 and headers["x-blocked-by"] == "pattern-scanner", (status, headers)
+            assert origin.finished.wait(2) and origin.requests == 1
+    observed, = proxy.events("traffic.response_progress")
+    final = observed["details"]
+    assert final["upstream_status"] == 200 and final["prepared_status"] == 502
+    assert final["upstream_body_bytes"] == len(FIRST) + len(LAST)
+    assert final["downstream_body_bytes"] == len(body)
+    assert final["upstream_protocol"] == "complete" and final["downstream_body"] == "complete"
+    report = request_log_report(proxy, observed)
+    assert any(row["record"] == observed for row in report["records"])
+    assert "synthetic-private-header1874" not in json.dumps(report)
+    assert "data: " not in json.dumps(report)
+    assert "synthetic-private-header1874" not in proxy.audit_log.read_text()

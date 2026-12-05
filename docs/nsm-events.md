@@ -1,11 +1,13 @@
 # Network Security Monitoring event contracts
 
-The native audit writer accepts three Network Security Monitoring (NSM)
-contracts: `network.connection`, `traffic.flow`, and `security.indicator`.
-They describe transport sessions, application transactions, and sensor
-indications respectively. Hypertext Transfer Protocol (HTTP) requests are not
+The native audit writer accepts four Network Security Monitoring (NSM)
+contracts: `network.connection`, `traffic.flow`, `traffic.response_progress`,
+and `security.indicator`. They describe transport sessions, application
+transactions, reply progress, and sensor indications respectively.
+Hypertext Transfer Protocol (HTTP) requests are not
 transport connections.
-Issue #582 defines these contracts. Issue #583 adds emission from actual
+Issue #582 covers the transport, flow and indicator contracts. Issue #1874
+covers reply progress. Issue #583 adds emission from actual
 client and upstream transport owners. Issue #584 adds native Transport Layer
 Security (TLS) client fingerprints and upstream certificate identity. Issue
 #585 adds the first reusable indicator producer and a bounded prompt-injection
@@ -636,11 +638,15 @@ HTTP downstream byte counter measures data yielded to the writer. Actual
 client consumption requires a client report.
 
 For opaque CONNECT, use `traffic.tunnel` for the two transfer totals and
-the connection records for half-close. For upgraded WebSockets, consult
-`traffic.websocket.end` for the closing peer, outcome and drain status.
+the connection records for half-close. WebSocket close records use the
+ordinary log reader. On the owning host, run
+`safeyolo logs --agent NAME --request-id REQUEST_ID --event traffic.websocket.end --json`
+for the selected request's closing peer, outcome and drain status. Add
+`--file PATH` to select an archive. These records are outside the four NSM
+contracts and do not appear in the scoped `logs request` view.
 Docker response projection owns its transformed body separately. On macOS,
 the VM helper's relay diagnostics supply connection-wide transfer totals,
-last progress and a half-closed phase. Those records do not identify which
+last progress and a live half-closed phase. Those records do not identify which
 direction reached EOF or bind the relay to an HTTP request. The Linux guest
 forwarder does not retain directional transfer summaries. Proxy socket
 counters therefore do not establish guest TCP delivery. Keep these missing

@@ -243,7 +243,7 @@ Metadata lives in [`controls.toml`](../tests/blackbox/controls.toml). The [assur
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-operator-task-api-py).
 - [tests/proxy_contracts/test_outbound_effects.py](../tests/proxy_contracts/test_outbound_effects.py#L83) — Native process; Linux; host tracer selection. Evidence: Independent syscall/DNS observation; tracer unavailable remains a required skip unless explicitly excluded.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-outbound-effects-py).
-- [tests/proxy_contracts/test_single_event_log.py](../tests/proxy_contracts/test_single_event_log.py#L33) — Native scoped evidence API; host identity. Evidence: Real policy traffic and scoped evidence readers.
+- [tests/proxy_contracts/test_single_event_log.py](../tests/proxy_contracts/test_single_event_log.py#L40) — Native scoped evidence API; host identity. Evidence: Real policy traffic and scoped evidence readers.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-single-event-log-py).
 - [proxy/tests/native_coord/diagnostics.rs](../proxy/tests/native_coord/diagnostics.rs#L123) — Native Agent API/MCP; host process; controlled HTTP failures. Evidence: Actual native client and scoped audit reader; canned body/deadline variants. These tests do not establish an installed guest or real-agent journey..
   Exact identities: [source inventory](#witness-proxy-tests-native-coord-diagnostics-rs).
@@ -510,9 +510,9 @@ Metadata lives in [`controls.toml`](../tests/blackbox/controls.toml). The [assur
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-te-gzip-handoff-py).
 - [tests/proxy_contracts/test_tunnel_contract.py](../tests/proxy_contracts/test_tunnel_contract.py#L227) — Native process; Linux/macOS; host identity. Evidence: Owned HTTP origins; real native executable.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-tunnel-contract-py).
-- [tests/proxy_contracts/test_websocket_contract.py](../tests/proxy_contracts/test_websocket_contract.py#L263) — Native process; Linux/macOS; host identity. Evidence: Owned HTTP origins; real native executable.
+- [tests/proxy_contracts/test_websocket_contract.py](../tests/proxy_contracts/test_websocket_contract.py#L264) — Native process; Linux/macOS; host identity. Evidence: Owned HTTP origins; real native executable.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-websocket-contract-py).
-- [tests/proxy_contracts/test_sse_shutdown.py](../tests/proxy_contracts/test_sse_shutdown.py#L107) — Native process; Linux/macOS; host identity. Evidence: Owned HTTP origins; real native executable.
+- [tests/proxy_contracts/test_sse_shutdown.py](../tests/proxy_contracts/test_sse_shutdown.py#L109) — Native process; Linux/macOS; host identity. Evidence: Owned HTTP origins; real native executable.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-sse-shutdown-py).
 - [tests/proxy_contracts/test_tunnel_audit_wait.py](../tests/proxy_contracts/test_tunnel_audit_wait.py#L14) — Native process; Linux/macOS; host identity. Evidence: Owned HTTP origins; real native executable.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-tunnel-audit-wait-py).
@@ -2171,36 +2171,37 @@ Selection: optional: select `SAFEYOLO_RUN_SSH_CONTRACT` = `1` (Opt-in owned Open
 
 Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
 
-- [`tests/proxy_contracts/test_websocket_contract.py::test_d32_teardown_requires_proxy_control_delivery`](../tests/proxy_contracts/test_websocket_contract.py#L263)
-- [`tests/proxy_contracts/test_websocket_contract.py::test_complete_fragmented_messages`](../tests/proxy_contracts/test_websocket_contract.py#L297)
-- [`tests/proxy_contracts/test_websocket_contract.py::test_scan_pattern_split_across_fragments_with_interleaved_control`](../tests/proxy_contracts/test_websocket_contract.py#L428)
-- [`tests/proxy_contracts/test_websocket_contract.py::test_scanner_across_websocket_storage_transition`](../tests/proxy_contracts/test_websocket_contract.py#L491)
-- [`tests/proxy_contracts/test_websocket_contract.py::test_first_server_message_survives_coalesced_101_handoff`](../tests/proxy_contracts/test_websocket_contract.py#L585)
-- [`tests/proxy_contracts/test_websocket_contract.py::test_idle_control_ping_pong_and_close_are_forwarded_exactly`](../tests/proxy_contracts/test_websocket_contract.py#L620)
-- [`tests/proxy_contracts/test_websocket_contract.py::test_origin_close_after_client_close`](../tests/proxy_contracts/test_websocket_contract.py#L669)
-- [`tests/proxy_contracts/test_websocket_contract.py::test_missing_origin_close_does_not_become_clean_reply`](../tests/proxy_contracts/test_websocket_contract.py#L727)
-- [`tests/proxy_contracts/test_websocket_contract.py::test_denied_websocket_opens_no_origin_connection`](../tests/proxy_contracts/test_websocket_contract.py#L774)
-- [`tests/proxy_contracts/test_websocket_contract.py::test_negotiated_websocket_messages_and_inspection`](../tests/proxy_contracts/test_websocket_contract.py#L800)
-- [`tests/proxy_contracts/test_websocket_contract.py::test_unoffered_origin_subprotocol_is_not_accepted`](../tests/proxy_contracts/test_websocket_contract.py#L896)
-- [`tests/proxy_contracts/test_websocket_contract.py::test_websocket_schemes_rejected_before_origin_contact`](../tests/proxy_contracts/test_websocket_contract.py#L936)
-- [`tests/proxy_contracts/test_websocket_contract.py::test_scanning_modes_and_compression_dictionary`](../tests/proxy_contracts/test_websocket_contract.py#L962)
-- [`tests/proxy_contracts/test_websocket_contract.py::test_rule_reload_applies_to_an_existing_websocket`](../tests/proxy_contracts/test_websocket_contract.py#L1011)
-- [`tests/proxy_contracts/test_websocket_contract.py::test_message_preceding_close_is_delivered`](../tests/proxy_contracts/test_websocket_contract.py#L1078)
-- [`tests/proxy_contracts/test_websocket_contract.py::test_protocol_error_close_codes`](../tests/proxy_contracts/test_websocket_contract.py#L1120)
-- [`tests/proxy_contracts/test_websocket_contract.py::test_shutdown_closes_open_websocket_peers`](../tests/proxy_contracts/test_websocket_contract.py#L1139)
-- [`tests/proxy_contracts/test_websocket_contract.py::test_native_pending_fragment_disconnect`](../tests/proxy_contracts/test_websocket_contract.py#L1251)
-- [`tests/proxy_contracts/test_websocket_contract.py::test_repeated_compressed_fragment_cancellation_records_process_resources`](../tests/proxy_contracts/test_websocket_contract.py#L1316)
-- [`tests/proxy_contracts/test_websocket_contract.py::test_native_running_vm_inspection_cancellation`](../tests/proxy_contracts/test_websocket_contract.py#L1480)
+- [`tests/proxy_contracts/test_websocket_contract.py::test_d32_teardown_requires_proxy_control_delivery`](../tests/proxy_contracts/test_websocket_contract.py#L264)
+- [`tests/proxy_contracts/test_websocket_contract.py::test_complete_fragmented_messages`](../tests/proxy_contracts/test_websocket_contract.py#L298)
+- [`tests/proxy_contracts/test_websocket_contract.py::test_scan_pattern_split_across_fragments_with_interleaved_control`](../tests/proxy_contracts/test_websocket_contract.py#L429)
+- [`tests/proxy_contracts/test_websocket_contract.py::test_scanner_across_websocket_storage_transition`](../tests/proxy_contracts/test_websocket_contract.py#L492)
+- [`tests/proxy_contracts/test_websocket_contract.py::test_first_server_message_survives_coalesced_101_handoff`](../tests/proxy_contracts/test_websocket_contract.py#L586)
+- [`tests/proxy_contracts/test_websocket_contract.py::test_idle_control_ping_pong_and_close_are_forwarded_exactly`](../tests/proxy_contracts/test_websocket_contract.py#L621)
+- [`tests/proxy_contracts/test_websocket_contract.py::test_origin_close_after_client_close`](../tests/proxy_contracts/test_websocket_contract.py#L670)
+- [`tests/proxy_contracts/test_websocket_contract.py::test_missing_origin_close_does_not_become_clean_reply`](../tests/proxy_contracts/test_websocket_contract.py#L733)
+- [`tests/proxy_contracts/test_websocket_contract.py::test_denied_websocket_opens_no_origin_connection`](../tests/proxy_contracts/test_websocket_contract.py#L785)
+- [`tests/proxy_contracts/test_websocket_contract.py::test_negotiated_websocket_messages_and_inspection`](../tests/proxy_contracts/test_websocket_contract.py#L811)
+- [`tests/proxy_contracts/test_websocket_contract.py::test_unoffered_origin_subprotocol_is_not_accepted`](../tests/proxy_contracts/test_websocket_contract.py#L907)
+- [`tests/proxy_contracts/test_websocket_contract.py::test_websocket_schemes_rejected_before_origin_contact`](../tests/proxy_contracts/test_websocket_contract.py#L947)
+- [`tests/proxy_contracts/test_websocket_contract.py::test_scanning_modes_and_compression_dictionary`](../tests/proxy_contracts/test_websocket_contract.py#L973)
+- [`tests/proxy_contracts/test_websocket_contract.py::test_rule_reload_applies_to_an_existing_websocket`](../tests/proxy_contracts/test_websocket_contract.py#L1022)
+- [`tests/proxy_contracts/test_websocket_contract.py::test_message_preceding_close_is_delivered`](../tests/proxy_contracts/test_websocket_contract.py#L1089)
+- [`tests/proxy_contracts/test_websocket_contract.py::test_protocol_error_close_codes`](../tests/proxy_contracts/test_websocket_contract.py#L1131)
+- [`tests/proxy_contracts/test_websocket_contract.py::test_shutdown_closes_open_websocket_peers`](../tests/proxy_contracts/test_websocket_contract.py#L1150)
+- [`tests/proxy_contracts/test_websocket_contract.py::test_native_pending_fragment_disconnect`](../tests/proxy_contracts/test_websocket_contract.py#L1262)
+- [`tests/proxy_contracts/test_websocket_contract.py::test_repeated_compressed_fragment_cancellation_records_process_resources`](../tests/proxy_contracts/test_websocket_contract.py#L1327)
+- [`tests/proxy_contracts/test_websocket_contract.py::test_native_running_vm_inspection_cancellation`](../tests/proxy_contracts/test_websocket_contract.py#L1491)
 
 <a id="witness-tests-proxy-contracts-test-sse-shutdown-py"></a>
 ### [`tests/proxy_contracts/test_sse_shutdown.py`](../tests/proxy_contracts/test_sse_shutdown.py)
 
 Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
 
-- [`tests/proxy_contracts/test_sse_shutdown.py::test_early_sse_disconnect_exits_and_restarts`](../tests/proxy_contracts/test_sse_shutdown.py#L107)
-- [`tests/proxy_contracts/test_sse_shutdown.py::test_live_sse_response_shutdown_behavior`](../tests/proxy_contracts/test_sse_shutdown.py#L174)
-- [`tests/proxy_contracts/test_sse_shutdown.py::test_host_locates_quiet_sse_before_recovery`](../tests/proxy_contracts/test_sse_shutdown.py#L211)
-- [`tests/proxy_contracts/test_sse_shutdown.py::test_host_locates_truncated_upstream_body`](../tests/proxy_contracts/test_sse_shutdown.py#L258)
+- [`tests/proxy_contracts/test_sse_shutdown.py::test_early_sse_disconnect_exits_and_restarts`](../tests/proxy_contracts/test_sse_shutdown.py#L109)
+- [`tests/proxy_contracts/test_sse_shutdown.py::test_live_sse_response_shutdown_behavior`](../tests/proxy_contracts/test_sse_shutdown.py#L176)
+- [`tests/proxy_contracts/test_sse_shutdown.py::test_host_locates_quiet_sse_before_recovery`](../tests/proxy_contracts/test_sse_shutdown.py#L213)
+- [`tests/proxy_contracts/test_sse_shutdown.py::test_host_locates_truncated_upstream_body`](../tests/proxy_contracts/test_sse_shutdown.py#L263)
+- [`tests/proxy_contracts/test_sse_shutdown.py::test_host_distinguishes_inspection_replacement_from_upstream_reply`](../tests/proxy_contracts/test_sse_shutdown.py#L284)
 
 <a id="witness-tests-proxy-contracts-test-tunnel-audit-wait-py"></a>
 ### [`tests/proxy_contracts/test_tunnel_audit_wait.py`](../tests/proxy_contracts/test_tunnel_audit_wait.py)
@@ -3304,9 +3305,9 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 
 Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
 
-- [`tests/proxy_contracts/test_single_event_log.py::test_selected_route_reaches_operator_logs_and_scoped_explain`](../tests/proxy_contracts/test_single_event_log.py#L33)
-- [`tests/proxy_contracts/test_single_event_log.py::test_failed_direct_attempt_is_not_delivery_and_missing_evidence_has_no_route`](../tests/proxy_contracts/test_single_event_log.py#L83)
-- [`tests/proxy_contracts/test_single_event_log.py::test_retired_setting_does_not_touch_historical_files_during_reload`](../tests/proxy_contracts/test_single_event_log.py#L100)
+- [`tests/proxy_contracts/test_single_event_log.py::test_selected_route_reaches_operator_logs_and_scoped_explain`](../tests/proxy_contracts/test_single_event_log.py#L40)
+- [`tests/proxy_contracts/test_single_event_log.py::test_failed_direct_attempt_is_not_delivery_and_missing_evidence_has_no_route`](../tests/proxy_contracts/test_single_event_log.py#L90)
+- [`tests/proxy_contracts/test_single_event_log.py::test_retired_setting_does_not_touch_historical_files_during_reload`](../tests/proxy_contracts/test_single_event_log.py#L107)
 
 <a id="witness-tests-proxy-contracts-test-public-arm-install-workflow-py"></a>
 ### [`tests/proxy_contracts/test_public_arm_install_workflow.py`](../tests/proxy_contracts/test_public_arm_install_workflow.py)
