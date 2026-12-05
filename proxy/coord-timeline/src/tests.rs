@@ -451,6 +451,12 @@ fn paging_is_bounded_and_stable_at_identical_timestamps_and_scope() {
         let Some(next) = result["next_after"].as_str() else {
             break;
         };
+        if after.is_empty() {
+            // A commit between requests advances the current Work. Continuation
+            // still uses the first page's cutoff, including ties at its cursor.
+            work["version"] = json!(3);
+            revision(&conn, &work, "worker", "continue", 301);
+        }
         assert_ne!(next, after);
         after = next.into();
     }
