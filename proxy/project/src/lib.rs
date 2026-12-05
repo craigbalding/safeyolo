@@ -2,6 +2,7 @@
 //! supply inspection/validation; this crate has no deployment or network client.
 
 pub mod adoption;
+pub mod choices;
 mod files;
 
 use percent_encoding::{AsciiSet, CONTROLS, percent_encode, utf8_percent_encode};
