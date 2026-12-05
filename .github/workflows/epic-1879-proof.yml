@@ -25,6 +25,16 @@ jobs:
         with:
           ref: 2a03d4b87afa323b3282a606f0ed38224c17d055
           persist-credentials: false
+      - name: Install uv
+        uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d
+        with:
+          version: "0.12.8"
+      - name: Prepare the locked project test environment
+        run: |
+          uv python install 3.12
+          uv sync --frozen --group dev --python 3.12
+          export PYTHONPATH="$GITHUB_WORKSPACE:$GITHUB_WORKSPACE/cli/src:$GITHUB_WORKSPACE/tests/reference"
+          .venv/bin/python -m pytest --collect-only -q -c pyproject.toml "$RUNNER_TEMP/test_retained_coord.py" tests/proxy_contracts/test_watch_stream_recovery.py::test_watch_batches_cold_and_changed_signals_and_skips_unchanged_revisions
       - name: Fetch pinned broker
         env:
           SAFEYOLO_NATS_TEST_INSTANCE: epic-1879
@@ -54,16 +64,14 @@ jobs:
         name: Run installed approval recovery on the assembled product
         run: |
           cargo build --locked --bin safeyolo --bin safeyolo-proxy --bin safeyolo-coord
-          python3 -m venv "$RUNNER_TEMP/approval-env"
-          "$RUNNER_TEMP/approval-env/bin/pip" install --quiet tomlkit==0.14.0 pytest==9.0.3 nats-py==2.15.0 PyYAML==6.0.3 websockets==16.1.1
-          REVIEW_PRODUCT_ROOT="$GITHUB_WORKSPACE" REVIEW_HOST_COUNT=25000 "$RUNNER_TEMP/approval-env/bin/python" "$RUNNER_TEMP/installed_approvals.py" "$GITHUB_WORKSPACE/proxy/target/debug" | tee -a "$GITHUB_STEP_SUMMARY"
+          REVIEW_PRODUCT_ROOT="$GITHUB_WORKSPACE" REVIEW_HOST_COUNT=25000 "$GITHUB_WORKSPACE/.venv/bin/python" "$RUNNER_TEMP/installed_approvals.py" "$GITHUB_WORKSPACE/proxy/target/debug" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Run existing-database membership discovery through the native CLI
         env:
           SAFEYOLO_BUILD_PROFILE: debug
         run: |
           export SAFEYOLO_NATIVE_ARTIFACTS="$GITHUB_WORKSPACE/proxy/target/debug" SAFEYOLO_RUST_PROXY="$GITHUB_WORKSPACE/proxy/target/debug/safeyolo-proxy"
           export PYTHONPATH="$GITHUB_WORKSPACE:$GITHUB_WORKSPACE/cli/src:$GITHUB_WORKSPACE/tests/reference"
-          "$RUNNER_TEMP/approval-env/bin/python" -m pytest -q -c pyproject.toml "$RUNNER_TEMP/test_retained_coord.py" tests/proxy_contracts/test_watch_stream_recovery.py::test_watch_batches_cold_and_changed_signals_and_skips_unchanged_revisions
+          "$GITHUB_WORKSPACE/.venv/bin/python" -m pytest -q -c pyproject.toml "$RUNNER_TEMP/test_retained_coord.py" tests/proxy_contracts/test_watch_stream_recovery.py::test_watch_batches_cold_and_changed_signals_and_skips_unchanged_revisions
   source:
     name: Compare exact assurance findings with the base
     runs-on: ubuntu-24.04
