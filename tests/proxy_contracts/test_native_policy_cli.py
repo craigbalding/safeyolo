@@ -349,9 +349,10 @@ class NativeInstance:
         self.port = marker["admin_port"]
         self.token = (root / settings.get("admin_api_token_file", "data/admin_token")).read_text().strip()
 
-    def cli(self, *arguments, timeout=15):
+    def cli(self, *arguments, timeout=15, json_output=True):
+        output_options = ["--json"] if json_output else []
         return subprocess.run(
-            [str(self.root / "bin/safeyolo"), "--instance-dir", str(self.root), "--json", *arguments],
+            [str(self.root / "bin/safeyolo"), "--instance-dir", str(self.root), *output_options, *arguments],
             cwd=self.root.parent, env=self.environment, capture_output=True, text=True, timeout=timeout,
         )
 
@@ -390,7 +391,7 @@ class NativeInstance:
 
     def context(self, operation, agent="alice", *arguments):
         result = self.cli("test-context", operation, "--socket", self.paths[agent],
-                          "--token-file", str(self.root / "data/agent_token"), *arguments)
+                          "--token-file", str(self.root / "data/agent_token"), *arguments, json_output=False)
         assert result.returncode == 0, result.stderr
         return json.loads(result.stdout)
 
@@ -1772,7 +1773,7 @@ def test_installed_context_formatter_atomic_watched_file(tmp_path):
         fields = ["--run", "native", "--agent", "alice", "--role", "tester", "--suite", "policy",
                   "--subject", "context", "--step", "one", "--test", "atomic", "--intent", "observe",
                   "--expect", "complete", "--field", "zeta=last", "--field", "alpha=first"]
-        initial = instance.cli("test-context", *fields, "--write", str(destination))
+        initial = instance.cli("test-context", *fields, "--write", str(destination), json_output=False)
         assert initial.returncode == 0, initial.stderr
         old = initial.stdout.strip()
         assert old == "run=native;agent=alice;role=tester;suite=policy;subject=context;step=one;test=atomic;intent=observe;expect=complete;alpha=first;zeta=last"
@@ -1780,7 +1781,8 @@ def test_installed_context_formatter_atomic_watched_file(tmp_path):
         new_fields = ["two" if value == "one" else value for value in fields]
         new = old.replace("step=one", "step=two")
         with ThreadPoolExecutor(max_workers=1) as executor:
-            updating = executor.submit(instance.cli, "test-context", *new_fields, "--write", str(destination))
+            updating = executor.submit(instance.cli, "test-context", *new_fields, "--write", str(destination),
+                                       json_output=False)
             while not updating.done():
                 seen.add(destination.read_text())
             result = updating.result()
@@ -1788,23 +1790,25 @@ def test_installed_context_formatter_atomic_watched_file(tmp_path):
         seen.add(destination.read_text())
         assert seen <= {old, new} and destination.read_text() == new
         # The formatter round-trip and header form preserve every supported pair.
-        header = instance.cli("test-context", *new_fields, "--header")
+        header = instance.cli("test-context", *new_fields, "--header", json_output=False)
         assert header.returncode == 0 and header.stdout.strip() == "X-SafeYolo-Test-Context: " + new
         destination.parent.chmod(0o500)
         try:
-            rejected = instance.cli("test-context", *fields, "--write", str(destination))
+            rejected = instance.cli("test-context", *fields, "--write", str(destination), json_output=False)
             assert rejected.returncode != 0 and "Permission denied" in rejected.stderr
             assert destination.read_text() == new
         finally:
             destination.parent.chmod(0o700)
-        rejected = instance.cli("test-context", *fields, "--run", "duplicate", "--write", str(destination))
-        assert rejected.returncode != 0 and "duplicate" in rejected.stderr and destination.read_text() == new
+        rejected = instance.cli("test-context", *fields, "--run", "duplicate", "--write", str(destination),
+                                json_output=False)
+        assert rejected.returncode != 0 and "Duplicate option --run." in rejected.stderr
+        assert destination.read_text() == new
 
 
 @pytest.mark.parametrize("fields,message", [
-    (["--run", "native"], "missing required context field(s): agent"),
+    (["--run", "native"], "test-context requires --agent."),
     (["--run", "native", "--agent", "alice", "--intent", "two words"], "outside [A-Za-z0-9_.:-]"),
-    (["--run", "one", "--run", "two", "--agent", "alice"], "duplicate context key: run"),
+    (["--run", "one", "--run", "two", "--agent", "alice"], "Duplicate option --run."),
     (["--run", "native", "--agent", "alice", "--field", "extra=one", "--field", "extra=two"], "duplicate context key: extra"),
     (["--run", "native", "--agent", "alice", "--field", "role=reader"], "use --role"),
 ])
@@ -1816,7 +1820,7 @@ def test_installed_context_invalid_input_keeps_previous_file(tmp_path, fields, m
     destination = tmp_path / "watched-context"
     destination.write_text("run=previous;agent=alice")
     result = subprocess.run(
-        [str(executable), "--instance-dir", str(root), "--json", "test-context", *fields,
+        [str(executable), "--instance-dir", str(root), "test-context", *fields,
          "--write", str(destination)],
         cwd=tmp_path, capture_output=True, text=True, timeout=15,
     )
