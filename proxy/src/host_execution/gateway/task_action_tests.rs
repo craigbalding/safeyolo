@@ -231,6 +231,82 @@ async fn large_task_action_history_respects_the_adopted_input_limit() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn task_action_racing_reservations_invalidate_an_inflight_model_reply() {
+    let mut f = configured_fixture().await;
+    let input = f.prepared("inflight", Some(5)).await;
+    mode(&f, "hold");
+    let compete = async {
+        tokio::time::timeout(std::time::Duration::from_secs(3), async {
+            while !f.root.path().join("calls.jsonl").is_file() {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("checker reached the retained challenge");
+        let retained = record(&f, "inflight");
+        let attempts = retained.result["task_action_attempts"].as_object().unwrap();
+        let key = attempts.keys().next().unwrap();
+        let runtime = f.proxy.runtime.read().unwrap().clone();
+        let store = runtime.audit.approvals();
+        let barrier = std::sync::Barrier::new(2);
+        let reserve = || {
+            barrier.wait();
+            store
+                .reserve_task_action_attempt(&retained.authority_digest, key, 2)
+                .unwrap()
+        };
+        let winners = std::thread::scope(|threads| {
+            let second = threads.spawn(reserve);
+            usize::from(reserve()) + usize::from(second.join().unwrap())
+        });
+        mode(&f, "favorable");
+        assert_eq!(winners, 1);
+    };
+    let (reply, ()) = tokio::join!(f.call(input), compete);
+    assert_eq!(reply.status, 428, "{}", reply.value);
+    assert_eq!(
+        reply.value["assessment"]["steps"][0]["unavailable"],
+        "reconsideration history changed while the model was pending"
+    );
+    assert_eq!(f.mutations.load(Ordering::SeqCst), 0);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn task_action_retains_the_latest_sixteen_for_the_exact_run_and_omits_the_current_request() {
+    let mut f = configured_fixture().await;
+    let reply = f.call(f.prepared("history-base", Some(6)).await).await;
+    assert_eq!(reply.status, 428);
+    let base = record(&f, "history-base");
+    let runtime = f.proxy.runtime.read().unwrap().clone();
+    let store = runtime.audit.approvals();
+    let policy = runtime.policy.as_ref().unwrap();
+    let mut ids = Vec::new();
+    for index in 0..22 {
+        let request = format!("retained-{index}");
+        let mut authority = base.authority.clone();
+        authority.action["request"]["request_id"] = json!(request);
+        if index == 20 {
+            // Different durable principal with the same run_id.
+            authority.action["run"]["agent_id"] = json!("another-agent");
+        }
+        let row = store
+            .submit_status(authority, &request, policy, "rejected")
+            .unwrap();
+        if index < 20 {
+            ids.push(row.approval_id);
+        }
+    }
+    let (rows, omitted) = store.host_operation_history(&f.run, "retained-21").unwrap();
+    assert_eq!(omitted, 5); // Original challenge plus the first four test rows.
+    assert_eq!(
+        rows.into_iter().map(|r| r.approval_id).collect::<Vec<_>>(),
+        ids[4..]
+    );
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn configured_task_action_dispatches_adaptive_operations_and_retains_refusals() {
     let mut f = configured_fixture().await;
     // More successful operations than max_attempts must each run the check.
