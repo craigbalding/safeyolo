@@ -827,3 +827,139 @@ fn managed_hostname_rules_match_dns_case_root_dot_and_unicode_aliases() {
     }
     assert_eq!(decide(&policy, "other.example", 1000), Effect::Allow);
 }
+
+#[test]
+#[ignore = "manual retained-read scaling measurement"]
+fn measure_retained_feed_status() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let mut source = source();
+    source.max_entries = 100_000;
+    setup(root, &source);
+    let path = snapshot_path(root, "test").unwrap();
+    for count in [100, 50_000] {
+        let mut snapshot = accepted(&source, "selected", "a.test", now());
+        snapshot.entries = (0..count).map(|i| format!("{i}.example.test")).collect();
+        let write = std::time::Instant::now();
+        atomic(&path, &snapshot).unwrap();
+        let write = write.elapsed();
+        let start = std::time::Instant::now();
+        for _ in 0..10 {
+            let view = status(root).unwrap();
+            assert_eq!(view["sources"]["test"]["snapshot"]["entries"], count);
+        }
+        let status_ms = start.elapsed().as_micros() / 10;
+        let publish = std::time::Instant::now();
+        save_accepted(&directory(root, "test"), &snapshot).unwrap();
+        let write_us = publish.elapsed().as_micros();
+        let start = std::time::Instant::now();
+        for _ in 0..10 {
+            assert_eq!(
+                status(root).unwrap()["sources"]["test"]["snapshot"]["entries"],
+                count
+            );
+        }
+        eprintln!(
+            "feed compact status_us={} write_us={write_us} hint_bytes={}",
+            start.elapsed().as_micros() / 10,
+            fs::metadata(directory(root, "test").join("accepted.status"))
+                .map(|m| m.len())
+                .unwrap_or(0)
+        );
+        let small = serde_json::to_vec(&snapshot.status()).unwrap();
+        let start = std::time::Instant::now();
+        for _ in 0..10 {
+            std::hint::black_box(serde_json::from_slice::<Value>(&small).unwrap());
+        }
+        eprintln!(
+            "feed entries={count} accepted_bytes={} status_us={status_ms} compact_bytes={} compact_decode_us={} write_us={}",
+            fs::metadata(&path).unwrap().len(),
+            small.len(),
+            start.elapsed().as_micros() / 10,
+            write.as_micros()
+        );
+    }
+}
+
+#[test]
+fn compact_status_tracks_canonical_versions_limits_and_legacy_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let mut source = source();
+    source.max_entries = 10_000;
+    setup(root, &source);
+    let feed = directory(root, "test");
+    let path = feed.join("accepted.json");
+    let mut old = accepted(&source, "first", "a.test", now());
+    old.entries = (0..4000).map(|i| format!("{i}.example.test")).collect();
+    atomic(&path, &old).unwrap();
+    assert_eq!(
+        status_snapshot(root, "test", &source)
+            .unwrap()
+            .unwrap()
+            .entries,
+        4000
+    );
+    save_accepted(&feed, &old).unwrap();
+    assert!(feed.join("accepted.status").exists());
+    let saved = fs::read(feed.join("accepted.status")).unwrap();
+
+    let mut next = old.clone();
+    next.version = "second".into();
+    next.entries.pop();
+    next.expires_at = Some(now() - 1);
+    save_accepted(&feed, &next).unwrap();
+    // An interrupted/out-of-order hint write cannot pair two revisions.
+    fs::write(feed.join("accepted.status"), &saved).unwrap();
+    let v = status(root).unwrap();
+    let report = &v["sources"]["test"];
+    assert_eq!(report["snapshot"], next.status());
+    assert_eq!(report["stale"], true);
+
+    save_accepted(&feed, &old).unwrap();
+    let mut damaged: Value =
+        serde_json::from_slice(&fs::read(feed.join("accepted.status")).unwrap()).unwrap();
+    damaged["v1"][1]["entries"] = json!(12);
+    fs::write(feed.join("accepted.status"), damaged.to_string()).unwrap();
+    assert_eq!(
+        status(root).unwrap()["sources"]["test"]["snapshot"],
+        old.status()
+    );
+    source.max_entries = 10;
+    assert!(status_snapshot(root, "test", &source).is_err());
+    fs::write(&path, "{").unwrap();
+    assert!(status(root).is_err());
+}
+
+#[test]
+fn concurrent_status_never_pairs_count_and_digest_from_different_publications() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let mut source = source();
+    source.max_entries = 10_000;
+    setup(root, &source);
+    let feed = directory(root, "test");
+    let mut a = accepted(&source, "first", "a.test", now());
+    a.entries = (0..3000).map(|i| format!("{i}.example.test")).collect();
+    let mut b = a.clone();
+    b.version = "second".into();
+    b.source_sha256 = "second".into();
+    b.entries.pop();
+    save_accepted(&feed, &a).unwrap();
+    std::thread::scope(|scope| {
+        let writer = scope.spawn(|| {
+            for snapshot in [&b, &a].into_iter().cycle().take(12) {
+                save_accepted(&feed, snapshot).unwrap();
+            }
+        });
+        for _ in 0..40 {
+            let view = status_snapshot(root, "test", &source).unwrap().unwrap();
+            match view.source_sha256.as_str() {
+                "first" => assert_eq!(view.entries, 3000),
+                "second" => assert_eq!(view.entries, 2999),
+                v => panic!("unexpected digest {v}"),
+            }
+        }
+        writer.join().unwrap();
+    });
+}

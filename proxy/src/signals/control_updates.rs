@@ -141,7 +141,13 @@ fn native_receipt(policy: &Policy, name: &str) -> Result<Value, Error> {
 }
 
 pub fn status(root: &Path) -> Result<Value, Error> {
-    let config = configuration(root)?;
+    status_with_configuration(root, &configuration(root)?)
+}
+
+pub(super) fn status_with_configuration(
+    root: &Path,
+    config: &Configuration,
+) -> Result<Value, Error> {
     let mut statuses = BTreeMap::new();
     for name in config.control_updates.keys() {
         statuses.insert(

@@ -30,9 +30,13 @@ pub fn write_json(path: &Path, value: &Value) -> Result<(), Error> {
 }
 
 pub(crate) fn write_json_with_mode(path: &Path, value: &Value, mode: u32) -> Result<(), Error> {
-    prepare_json(path, value, mode)?.persist(path)?;
+    write_json_file(path, value, mode).map(drop)
+}
+
+pub(crate) fn write_json_file(path: &Path, value: &Value, mode: u32) -> Result<fs::File, Error> {
+    let file = prepare_json(path, value, mode)?.persist(path)?;
     fs::File::open(path.parent().ok_or("state has no parent")?)?.sync_all()?;
-    Ok(())
+    Ok(file)
 }
 
 fn prepare_json(path: &Path, value: &Value, mode: u32) -> Result<tempfile::NamedTempFile, Error> {
