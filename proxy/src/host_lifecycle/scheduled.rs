@@ -143,7 +143,7 @@ fn revision(agent: &Agent) -> Result<String, Error> {
     )?))
 }
 
-fn load(conn: &Connection, agent_id: &str) -> Result<Option<Value>, Error> {
+pub(super) fn load(conn: &Connection, agent_id: &str) -> Result<Option<Value>, Error> {
     conn.query_row(
         "SELECT document_json FROM coord_lifecycle WHERE agent_id=?1",
         [agent_id],
@@ -223,7 +223,14 @@ pub(crate) fn work_deferred(
 }
 
 pub(crate) fn observation(root: &Path, agent: &Agent, sandbox_state: &Value) -> Value {
-    let state = retained(root, &agent.id);
+    observation_with_receipt(agent, sandbox_state, retained(root, &agent.id))
+}
+
+pub(super) fn observation_with_receipt(
+    agent: &Agent,
+    sandbox_state: &Value,
+    state: Result<Option<Value>, Error>,
+) -> Value {
     match state {
         Ok(receipt) => {
             if agent.lifecycle.is_none() && receipt.is_none() {

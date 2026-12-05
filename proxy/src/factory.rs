@@ -772,10 +772,11 @@ async fn doctor(root: &Path, snapshot: &Snapshot) -> Result<Value, Error> {
         Ok(_) => json!({"component":"operator-approvals","status":"WARN","error":"pending approvals response is malformed; current decisions are unverified"}),
         Err(error) => json!({"component":"operator-approvals","status":"WARN","error":error.to_string(),"recovery":"Pending decisions are unverified; use the approval commands when the Admin route is available."}),
     });
+    let mut inventory = host_lifecycle::Inventory::new();
     for (name, role) in &snapshot.roles {
         let binding = staged_binding(root, role);
         let runtime = match configured.iter().find(|agent| agent.name == role.agent) {
-            Some(agent) => host_lifecycle::runtime(agent).await.unwrap_or_else(
+            Some(agent) => inventory.observe(agent).await.unwrap_or_else(
                 |error| json!({"runtime_state":"unknown","error":error.to_string()}),
             ),
             None => json!({"runtime_state":"missing"}),
