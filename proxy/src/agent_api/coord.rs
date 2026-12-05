@@ -3575,26 +3575,48 @@ impl OperatorCoord {
             return Err("prepared Dispatch sequence cannot advance".into());
         };
         // A missing retained message is unknown, never permission to resend.
-        for sequence in next.max(first)..=last {
-            let raw = stream.get_raw_message(sequence).await.map_err(|_| "Dispatch reconciliation is unavailable; delivery remains unknown and was not resent")?;
-            let envelope: Value = serde_json::from_slice(&raw.payload)?;
-            if envelope["msg_id"] == prepared.envelope["msg_id"] {
-                if envelope != prepared.envelope
-                    || raw
-                        .headers
-                        .get_last("SafeYolo-Coord-Attention")
-                        .is_none_or(|header| {
-                            serde_json::from_str::<Value>(header.as_str()).ok().as_ref()
-                                != Some(&prepared.attention_manifest)
-                        })
-                {
-                    return Err("prepared Dispatch message conflicts with retained history".into());
+        let mut sequences = next.max(first)..=last;
+        let found = {
+            let stream = &stream;
+            let fetch = |sequence| async move {
+                stream.get_raw_message(sequence).await
+                    .map(|raw| (sequence, raw))
+                    .map_err(|_| "Dispatch reconciliation is unavailable; delivery remains unknown and was not resent")
+            };
+            // Only a gap needs overlapping reads. Inspect the first sequence
+            // alone; retain ascending order for errors, conflicts and matches.
+            let first = futures_util::stream::iter(sequences.next()).then(fetch);
+            let remaining = futures_util::stream::iter(sequences).map(fetch).buffered(8);
+            let reads = first.chain(remaining);
+            futures_util::pin_mut!(reads);
+            let mut found = None;
+            while let Some(read) = reads.next().await {
+                let (sequence, raw) = read?;
+                let envelope: Value = serde_json::from_slice(&raw.payload)?;
+                if envelope["msg_id"] == prepared.envelope["msg_id"] {
+                    if envelope != prepared.envelope
+                        || raw
+                            .headers
+                            .get_last("SafeYolo-Coord-Attention")
+                            .is_none_or(|header| {
+                                serde_json::from_str::<Value>(header.as_str()).ok().as_ref()
+                                    != Some(&prepared.attention_manifest)
+                            })
+                    {
+                        return Err(
+                            "prepared Dispatch message conflicts with retained history".into()
+                        );
+                    }
+                    found = Some(sequence);
+                    break;
                 }
-                self.client.project_room_through(&access.room_id, &mut stream, sequence).await.map_err(|_| "Dispatch publication is retained but attention reconciliation is unavailable")?;
-                return Ok(Some(sequence));
             }
+            found
+        };
+        if let Some(sequence) = found {
+            self.client.project_room_through(&access.room_id, &mut stream, sequence).await.map_err(|_| "Dispatch publication is retained but attention reconciliation is unavailable")?;
         }
-        Ok(None)
+        Ok(found)
     }
 
     pub(crate) async fn authorize_prepared(
