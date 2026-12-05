@@ -1,0 +1,20 @@
+n=120 rare_state_empty=67 scope=81 linked_primary=16 subject_revision=18 signal4=125 exact_watch_total=1346
+n=120 rare_state_empty=85 scope=81 linked_primary=16 subject_revision=18 signal4=125 exact_watch_total=1350
+n=120 watch_pages=2 exact_count_steps=2700 listing_steps=2000 seen=120
+filtered plan [(5, 0, 65, 'SEARCH coord_work USING INDEX coord_work_room_state_id (room_id=? AND state=? AND work_id>?)')]
+n=120 fixed_state=85 optional_or=448 state_noindex=372 normal_page=115 count_free_walk=2000 full_walk_with_public_count=4700
+CO-ROUTINE (subquery-3) | COMPOUND QUERY | LEFT-MOST SUBQUERY | SEARCH coord_work USING INDEX sqlite_autoindex_coord_work_1 (work_id=?) | UNION ALL | SEARCH coord_work USING INDEX coord_work_check_root (<expr>=? AND room_id=?) | UNION ALL | SEARCH coord_work USING INDEX coord_work_challenge_root (<expr>=? AND room_id=?) | SCAN (subquery-3) | USE TEMP B-TREE FOR DISTINCT
+SEARCH coord_work USING INDEX sqlite_autoindex_coord_work_1 (work_id=?)
+SEARCH coord_work_revisions USING INDEX sqlite_autoindex_coord_work_revisions_1 (work_id=? AND version=?)
+SCAN k VIRTUAL TABLE INDEX 1: | SEARCH r USING INDEX sqlite_autoindex_coord_signal_revisions_1 (signal_id=? AND revision=?) | USE TEMP B-TREE FOR ORDER BY
+n=120 without_subject_indexes=810
+n=4800 rare_state_empty=67 scope=81 linked_primary=16 subject_revision=18 signal4=125 exact_watch_total=52826
+n=4800 rare_state_empty=85 scope=82 linked_primary=16 subject_revision=18 signal4=125 exact_watch_total=52830
+n=4800 watch_pages=48 exact_count_steps=2535840 listing_steps=77122 seen=4800
+filtered plan [(5, 0, 117, 'SEARCH coord_work USING INDEX coord_work_room_state_id (room_id=? AND state=? AND work_id>?)')]
+n=4800 fixed_state=85 optional_or=14488 state_noindex=12072 normal_page=115 count_free_walk=77122 full_walk_with_public_count=2612962
+CO-ROUTINE (subquery-3) | COMPOUND QUERY | LEFT-MOST SUBQUERY | SEARCH coord_work USING INDEX sqlite_autoindex_coord_work_1 (work_id=?) | UNION ALL | SEARCH coord_work USING INDEX coord_work_check_root (<expr>=? AND room_id=?) | UNION ALL | SEARCH coord_work USING INDEX coord_work_challenge_root (<expr>=? AND room_id=?) | SCAN (subquery-3) | USE TEMP B-TREE FOR DISTINCT
+SEARCH coord_work USING INDEX sqlite_autoindex_coord_work_1 (work_id=?)
+SEARCH coord_work_revisions USING INDEX sqlite_autoindex_coord_work_revisions_1 (work_id=? AND version=?)
+SCAN k VIRTUAL TABLE INDEX 1: | SEARCH r USING INDEX sqlite_autoindex_coord_signal_revisions_1 (signal_id=? AND revision=?) | USE TEMP B-TREE FOR ORDER BY
+n=4800 without_subject_indexes=28890
