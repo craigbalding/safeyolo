@@ -502,6 +502,17 @@ impl Store {
         state: Option<&crate::RuntimeState>,
         mut visit: impl FnMut(Value),
     ) -> Result<()> {
+        let mut saved = None;
+        self.for_each_stored_pending(|record| {
+            let view = current_view_with_saved(writer, policy, record, state, &mut saved)?;
+            if view["status"] == "pending" {
+                visit(view);
+            }
+            Ok(())
+        })
+    }
+
+    fn for_each_stored_pending(&self, mut visit: impl FnMut(&Record) -> Result<()>) -> Result<()> {
         let connection = self.connect()?;
         // Only a stored pending row can still appear pending. Saved authority,
         // expiry and supersession can still remove it from this list.
@@ -509,13 +520,9 @@ impl Store {
             .prepare("SELECT record FROM approvals WHERE status='pending' ORDER BY rowid")
             .map_err(unavailable)?;
         let mut rows = statement.query([]).map_err(unavailable)?;
-        let mut saved = None;
         while let Some(row) = rows.next().map_err(unavailable)? {
             let record = decode_record(&row.get::<_, String>(0).map_err(unavailable)?)?;
-            let view = current_view_with_saved(writer, policy, &record, state, &mut saved)?;
-            if view["status"] == "pending" {
-                visit(view);
-            }
+            visit(&record)?;
         }
         Ok(())
     }
