@@ -722,7 +722,7 @@ nodes:
         - path: proxy/tests/support/operator_pty.rs
           sha256: 23f744ba76d7b23007d33fcdd43a2dddae772298a262b1a43345cc90e055219a
         - path: proxy/tests/native_operator_cli.rs
-          sha256: a4d2415f5085b9cbf931c4d794ffcd0d37ce7924c7a513fcad8fd2d2dc60b44f
+          sha256: 1a94c95236c5cd20114574a2374a7891bb3e3c23b8bae34303372e377a97ce2a
         - path: proxy/tests/native_coord/federation.rs
           sha256: 7bfc83e871c120479782f1e0d027a6346de321b819e823d7f985a4d4509edcb7
         - path: proxy/src/agent_api/coord.rs
@@ -746,7 +746,7 @@ nodes:
         - path: proxy/src/coord_tools/github.rs
           sha256: da9e4c6e244c232da4aedf17d7f58484862743996c084317a37f4e602d70c164
         - path: proxy/src/native_client.rs
-          sha256: 61935b4a88ddf3dec9293d87cf29898b88240cdbbd70e5208766a17f4515b5bd
+          sha256: 20175057a404a234aca77ca329d609540ac61fa10f699888ffc2c160a84f4e22
         - path: cli/src/safeyolo/services/github.yaml
           sha256: 46a9c62c0b30f2d61b06b1c2fc0c55fae20774a04567a908f61590a37fed7a5d
         - path: proxy/tests/native_coord/upgrade.rs

@@ -247,6 +247,8 @@ Metadata lives in [`controls.toml`](../tests/blackbox/controls.toml). The [assur
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-single-event-log-py).
 - [tests/proxy_contracts/test_request_diagnosis.py](../tests/proxy_contracts/test_request_diagnosis.py#L58) — Native scoped evidence API; host identity. Evidence: Real policy traffic and scoped evidence readers.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-request-diagnosis-py).
+- [tests/proxy_contracts/test_traffic_follow.py](../tests/proxy_contracts/test_traffic_follow.py#L68) — Native CLI and proxy; host PTY and pipes; controlled local origins. Evidence: Ordinary per-agent HTTP with an open SSE response; no guest or TestContext.
+  Exact identities: [source inventory](#witness-tests-proxy-contracts-test-traffic-follow-py).
 - [proxy/tests/native_coord/diagnostics.rs](../proxy/tests/native_coord/diagnostics.rs#L123) — Native Agent API/MCP; host process; controlled HTTP failures. Evidence: Actual native client and scoped audit reader; canned body/deadline variants. These tests do not establish an installed guest or real-agent journey..
   Exact identities: [source inventory](#witness-proxy-tests-native-coord-diagnostics-rs).
 - [tests/proxy_contracts/test_native_desktop_approvals.py](../tests/proxy_contracts/test_native_desktop_approvals.py#L165) — Native Linux CLI/proxy processes and real owned namespaces; no installed guest or graphical presentation. Evidence: Controlled guest commands and opener; real PTY, authority, expiry and interrupted-outcome observations.
@@ -3331,6 +3333,17 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 - [`tests/proxy_contracts/test_request_diagnosis.py::test_offline_credential_decision_is_local`](../tests/proxy_contracts/test_request_diagnosis.py#L98)
 - [`tests/proxy_contracts/test_request_diagnosis.py::test_opaque_or_unparsed_tunnel_and_missing_request_have_limits`](../tests/proxy_contracts/test_request_diagnosis.py#L127)
 - [`tests/proxy_contracts/test_request_diagnosis.py::test_connect_join_rejects_other_owners_siblings_and_restart`](../tests/proxy_contracts/test_request_diagnosis.py#L154)
+
+<a id="witness-tests-proxy-contracts-test-traffic-follow-py"></a>
+### [`tests/proxy_contracts/test_traffic_follow.py`](../tests/proxy_contracts/test_traffic_follow.py)
+
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+
+- [`tests/proxy_contracts/test_traffic_follow.py::test_follow_selects_fields_and_agents_before_sse_completes`](../tests/proxy_contracts/test_traffic_follow.py#L68)
+- [`tests/proxy_contracts/test_traffic_follow.py::test_follow_observes_intercepted_https_without_test_context`](../tests/proxy_contracts/test_traffic_follow.py#L156)
+- [`tests/proxy_contracts/test_traffic_follow.py::test_follow_terminal_escapes_payload_and_cancels_with_ctrl_c`](../tests/proxy_contracts/test_traffic_follow.py#L176)
+- [`tests/proxy_contracts/test_traffic_follow.py::test_follow_reports_disconnect_and_exits_when_idle_pipe_closes`](../tests/proxy_contracts/test_traffic_follow.py#L221)
+- [`tests/proxy_contracts/test_traffic_follow.py::test_follow_handles_a_full_output_pipe`](../tests/proxy_contracts/test_traffic_follow.py#L237)
 
 <a id="witness-tests-proxy-contracts-test-public-arm-install-workflow-py"></a>
 ### [`tests/proxy_contracts/test_public_arm_install_workflow.py`](../tests/proxy_contracts/test_public_arm_install_workflow.py)

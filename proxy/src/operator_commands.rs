@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 use crate::{Error, host_platform, native_client, native_config, network_guard};
 
 mod configure;
+mod follow;
 mod observations;
 mod resources;
 mod support;
@@ -182,6 +183,8 @@ fn body_text(body: &mut Value) -> Result<(), Error> {
 
 #[derive(Default)]
 struct Options {
+    headers: bool,
+    body: bool,
     agent: Option<String>,
     factory: Option<String>,
     helper: Option<String>,
@@ -219,6 +222,8 @@ impl Options {
         while let Some(arg) = args.next() {
             match arg.as_str() {
                 "--json" => options.json = true,
+                "--headers" => options.headers = true,
+                "--body" => options.body = true,
                 "--raw" => options.raw_log = true,
                 "--deep" => options.deep = true,
                 "--output" => options.output = true,
@@ -2911,6 +2916,9 @@ async fn run_inner(root: &Path, args: &[String]) -> Result<(), Error> {
                 .any(|key| options.scope.contains_key(*key)))
     {
         return Err("These event filters apply to logs.".into());
+    }
+    if args[0] == "traffic" && options.positional == ["follow"] {
+        return follow::run(&options).await;
     }
     if args[0] == "resources" {
         let stream = match options
