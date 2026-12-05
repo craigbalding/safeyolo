@@ -187,6 +187,8 @@ async fn observe_agents(value: &mut Value, agents: &[(String, host_agents::Agent
             entry["runtime"] = host_lifecycle::runtime(agent).await.unwrap_or_else(
                 |error| json!({"runtime_state":"unknown","error":error.to_string()}),
             );
+            entry["pending_restart"] =
+                json!(checks::pending_restart(&entry["runtime"], &json!(agent)));
         }
     }
 }
@@ -327,6 +329,7 @@ pub(super) async fn run(config: &Path, words: &[String]) -> Result<i32, Error> {
             } else {crate::host_client_auth::report(agent).await.unwrap_or_else(|error|json!({"state":"unavailable","error":error.to_string()}))};
             let entry = value["agents"].as_array_mut().unwrap().iter_mut().find(|entry|entry["logical"] == *logical).unwrap();
             entry["runtime"]=runtime.clone();
+            entry["pending_restart"]=json!(checks::pending_restart(&runtime,&entry["configuration"]));
             entry["readiness"] = checks::readiness(&runtime,&authentication);
             entry["authentication"]=authentication;
             if entry["pending_restart"] == true {entry["readiness"]["ready"]=json!(false);}
