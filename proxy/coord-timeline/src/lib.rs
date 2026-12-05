@@ -181,8 +181,8 @@ fn boundaries(work: &Value) -> Value {
 
 // Every source is restricted to the already-authorized room, including receipts
 // and related checks. Raw bodies never leave this query's projection boundary.
-/// Canonical root and linked evidence in the authorized room. UNION deduplicates
-/// a Work named by more than one relation.
+/// Canonical root and linked evidence in the authorized room. A Work named by
+/// multiple relations appears once.
 pub const WORK_SCOPE: &str = include_str!("scope.sql");
 const FEED: &str = concat!("WITH scope AS (", include_str!("scope.sql"), "),
  feed AS (

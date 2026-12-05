@@ -834,7 +834,7 @@ nodes:
         - path: proxy/src/coord_rooms/work_cli.rs
           sha256: 0a3c41308d562a14e9b12beea7ef05e3b39050776f342224e0e1b5ba416c7098
         - path: proxy/src/coord_rooms/timeline_cli.rs
-          sha256: 800867800a85601f9e42da6eb93179ca03438a20919e1d620cbb61ce6eac5fd1
+          sha256: d94003e90ef388b3051b125bdc3765b71e99b830022ea43b949e7304586d1cde
         - path: proxy/src/agent_api/coord/work.rs
           sha256: 542bcebf3f9b74cbe05255e4be26e9ffa7f92271d604092b6532eff71c2ec312
         - path: proxy/src/coord_work_schema.sql

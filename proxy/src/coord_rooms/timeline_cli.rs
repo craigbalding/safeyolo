@@ -822,8 +822,8 @@ pub(crate) async fn factory_report(root: &Path, name: &str, args: &[String]) -> 
 }
 
 /// Keep the operator's selected order and each Work's own authorization,
-/// error and retained-evidence fallback. Bound bytes and connection use by
-/// requesting at most ten Works and 200 timeline events per batch.
+/// error and retained-evidence fallback. Request at most ten Works and 200
+/// timeline events per batch.
 async fn report_details(
     root: &Path,
     keys: &[(String, String)],
