@@ -127,11 +127,30 @@ struct Connection {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct FlowFailure {
+    stage: String,
+    category: String,
+    hop_status: Option<u16>,
+    #[serde(rename = "elapsed_ms")]
+    _elapsed_ms: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Flow {
     instance_id: String,
     runtime_id: String,
     client_connection_id: String,
     server_connection_id: Option<String>,
+    connect_request_id: Option<String>,
+    route: Option<String>,
+    upstream_status: Option<u16>,
+    prepared_status: Option<u16>,
+    first_failure: Option<FlowFailure>,
+}
+
+fn http_status(status: Option<u16>) -> bool {
+    status.is_none_or(|status| (100..=999).contains(&status))
 }
 
 #[derive(Deserialize)]
@@ -280,6 +299,44 @@ pub(super) fn validate(record: &Value) -> Result<()> {
                 &flow.runtime_id,
                 &flow.client_connection_id,
             ]) && optional(flow.server_connection_id.as_deref())
+                && optional(flow.connect_request_id.as_deref())
+                && matches!(
+                    flow.route.as_deref(),
+                    None | Some("direct" | "parent" | "provider")
+                )
+                && http_status(flow.upstream_status)
+                && http_status(flow.prepared_status)
+                && flow.first_failure.is_none_or(|failure| {
+                    http_status(failure.hop_status)
+                        && matches!(
+                            failure.stage.as_str(),
+                            "client_tls"
+                                | "local_policy"
+                                | "dns"
+                                | "direct_tcp"
+                                | "parent_tcp"
+                                | "parent_tls"
+                                | "parent_connect"
+                                | "parent_connection"
+                                | "origin_tls"
+                                | "http_send_or_headers"
+                                | "http_handshake"
+                                | "provider_connect"
+                        )
+                        && matches!(
+                            failure.category.as_str(),
+                            "unknown_issuer"
+                                | "certificate_name_mismatch"
+                                | "invalid_certificate"
+                                | "connection_refused"
+                                | "connection_reset"
+                                | "timed_out"
+                                | "transport_error"
+                                | "http_error"
+                                | "http_refusal"
+                                | "denied"
+                        )
+                })
                 && record["request_id"]
                     .as_str()
                     .is_some_and(|id| required(&[id]))

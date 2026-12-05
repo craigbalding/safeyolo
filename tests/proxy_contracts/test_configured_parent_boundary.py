@@ -263,6 +263,16 @@ def test_configured_parent_http_connect_failure_and_direct_control(proxy_backend
             assert direct_origin.requests == [{"method": "GET", "target": "/direct"}]
             assert proxy.process.poll() is None
 
+        flows = [row["details"] for row in proxy.events("traffic.flow")]
+        failures = [flow for flow in flows if flow["prepared_status"] == 502]
+        assert len(failures) == 2
+        upstream_error, = [flow for flow in failures if flow["upstream_status"] == 502]
+        assert upstream_error["route"] == "parent" and upstream_error["first_failure"] is None
+        refusal, = [flow for flow in failures if flow["upstream_status"] is None]
+        assert refusal["first_failure"]["stage"] == "parent_connect"
+        assert refusal["first_failure"]["hop_status"] == 502
+
+
 
 @pytest.mark.parametrize("hosts", [None, [], ["LOCALHOST."]], ids=["agents-only", "hosts-empty", "both-filters"])
 def test_selected_parent_mixed_agents_http_connect_and_spoofed_headers(proxy_backend, tmp_path, hosts):
