@@ -1153,13 +1153,28 @@ async fn renewed_room_access_keeps_original_membership_and_delegation_revocation
     let mut input = envelope();
     input["delegation"]["grant_seconds"] = json!(60);
     let (_, revision) = delegate(&f, input).await;
-    approve(&f, &["receive"], "renew-room").await;
+    let renewable = approve(&f, &["receive"], "renew-room").await;
+    approve(&f, &["send"], "additional-send-source").await;
+    approve(&f, &["page_operator"], "additional-page-source").await;
     let listed = f.admin("GET", "/admin/expiring-access", None).await.json();
+    for name in ["worker", "helper", "absent"] {
+        let scoped = f
+            .admin("GET", &format!("/admin/expiring-access?agent={name}"), None)
+            .await
+            .json();
+        let expected = listed["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|item| item["agent"] == name)
+            .collect::<Vec<_>>();
+        assert_eq!(scoped["items"], json!(expected));
+    }
     let item = listed["items"]
         .as_array()
         .unwrap()
         .iter()
-        .find(|item| item["kind"] == "coord_room_grant")
+        .find(|item| item["id"] == format!("policy-grant:{renewable}"))
         .unwrap();
     tokio::time::sleep(Duration::from_millis(1100)).await;
     let extended = f
