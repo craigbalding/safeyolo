@@ -6,7 +6,7 @@ permissions:
   contents: read
 jobs:
   recovery:
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:
       CARGO_PROFILE_TEST_DEBUG: '0'
