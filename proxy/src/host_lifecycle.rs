@@ -1137,6 +1137,17 @@ fn read_json(path: &std::path::Path) -> Result<Option<Value>, Error> {
     crate::guest_commands::read_state(path)
 }
 
+pub(crate) fn record_launch_started(agent: &Agent, launch: &str) {
+    crate::host_events::write(
+        &agent.name,
+        "agent.started",
+        "agent",
+        format!("Agent {} started", agent.name),
+        None,
+        json!({"instance_id":crate::peer_support::instance_id().ok(),"agent_id":agent.id,"launch_id":launch}),
+    );
+}
+
 pub(crate) fn valid_launch_id(id: &str) -> bool {
     id.strip_prefix("launch-")
         .is_some_and(|s| s.len() == 32 && s.bytes().all(|b| b.is_ascii_hexdigit()))
@@ -1915,14 +1926,7 @@ pub(super) async fn start_inner(
         )?;
         return Err(error);
     }
-    crate::host_events::write(
-        &agent.name,
-        "agent.started",
-        "agent",
-        format!("Agent {} started", agent.name),
-        None,
-        json!({}),
-    );
+    record_launch_started(agent, &launch_id);
     runtime(agent).await
     }.await;
     if let Ok(observed) = &mut result {

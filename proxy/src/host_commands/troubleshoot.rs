@@ -106,6 +106,7 @@ pub(crate) fn clear_troubleshooting_sessions(
     Ok(())
 }
 
+mod activity;
 mod state;
 
 // Read only the regular file the host opened. A guest replacement, symlink
@@ -286,7 +287,7 @@ pub(super) async fn run(name: &str) -> Result<i32, Error> {
         )?;
     } else {
         println!(
-            "Sharing instance-wide operational metadata from {} with {name}: agents, launches, saved support grants, recorded approvals and Coord references.",
+            "Sharing instance-wide operational metadata from {} with {name}: agents, launches, saved support grants, recorded approvals, audit, Coord and flows.",
             root.display()
         );
         println!(

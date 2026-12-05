@@ -1193,7 +1193,10 @@ on your next relevant message. Its SafeYOLO skill runs
 `/safeyolo/investigate` in its own sandbox, reads current observations, and
 follows relevant references. It can inspect host-observed runtime, recorded
 launches, saved support grants, recorded approvals, and retained Coord references
-even when Admin is offline.
+even when Admin is offline. A request ID can also lead to retained audit events
+and flow metadata. Check the recorded instance and runtime before correlating
+events. Longer histories include continuation references. Captured bodies
+appear as sensitive references.
 
 The host binds the session to the selected instance, durable agent ID and
 verified sandbox generation. Only that sandbox receives the session files
