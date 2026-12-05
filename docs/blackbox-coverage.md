@@ -3974,16 +3974,17 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
 
 - [`tests/proxy_contracts/test_project_launch.py::test_first_review_has_fixed_default_local_values_and_selected_instance`](../tests/proxy_contracts/test_project_launch.py#L57)
-- [`tests/proxy_contracts/test_project_launch.py::test_noninteractive_missing_choices_never_prompt_or_submit_review`](../tests/proxy_contracts/test_project_launch.py#L78)
-- [`tests/proxy_contracts/test_project_launch.py::test_recovery_reuses_pending_choices_without_retyping_and_rejects_retarget`](../tests/proxy_contracts/test_project_launch.py#L92)
-- [`tests/proxy_contracts/test_project_launch.py::test_unchanged_review_reuses_adopted_choices_and_code_edits`](../tests/proxy_contracts/test_project_launch.py#L110)
-- [`tests/proxy_contracts/test_project_launch.py::test_another_worktree_does_not_silently_reuse_same_named_deployment`](../tests/proxy_contracts/test_project_launch.py#L134)
-- [`tests/proxy_contracts/test_project_launch.py::test_actual_terminal_choices_defer_and_resume_decline`](../tests/proxy_contracts/test_project_launch.py#L149)
-- [`tests/proxy_contracts/test_project_launch.py::test_cancel_and_source_change_during_decision_do_not_apply`](../tests/proxy_contracts/test_project_launch.py#L178)
-- [`tests/proxy_contracts/test_project_launch.py::test_interrupted_terminal_resumes_original_review`](../tests/proxy_contracts/test_project_launch.py#L196)
-- [`tests/proxy_contracts/test_project_launch.py::test_approval_owner_revalidates_current_policy_during_terminal_decision`](../tests/proxy_contracts/test_project_launch.py#L210)
-- [`tests/proxy_contracts/test_project_launch.py::test_approve_reports_retained_adoption_and_real_startup_failure`](../tests/proxy_contracts/test_project_launch.py#L222)
-- [`tests/proxy_contracts/test_project_launch.py::test_no_deployment_source_check_and_launch_findings_are_separate`](../tests/proxy_contracts/test_project_launch.py#L234)
+- [`tests/proxy_contracts/test_project_launch.py::test_noninteractive_missing_choices_never_prompt_or_submit_review`](../tests/proxy_contracts/test_project_launch.py#L82)
+- [`tests/proxy_contracts/test_project_launch.py::test_recovery_reuses_pending_choices_without_retyping_and_rejects_retarget`](../tests/proxy_contracts/test_project_launch.py#L96)
+- [`tests/proxy_contracts/test_project_launch.py::test_unchanged_review_reuses_adopted_choices_and_code_edits`](../tests/proxy_contracts/test_project_launch.py#L114)
+- [`tests/proxy_contracts/test_project_launch.py::test_another_worktree_does_not_silently_reuse_same_named_deployment`](../tests/proxy_contracts/test_project_launch.py#L138)
+- [`tests/proxy_contracts/test_project_launch.py::test_actual_terminal_choices_defer_and_resume_decline`](../tests/proxy_contracts/test_project_launch.py#L153)
+- [`tests/proxy_contracts/test_project_launch.py::test_cancel_and_source_change_during_decision_do_not_apply`](../tests/proxy_contracts/test_project_launch.py#L182)
+- [`tests/proxy_contracts/test_project_launch.py::test_interrupted_terminal_resumes_original_review`](../tests/proxy_contracts/test_project_launch.py#L200)
+- [`tests/proxy_contracts/test_project_launch.py::test_approval_owner_revalidates_current_policy_during_terminal_decision`](../tests/proxy_contracts/test_project_launch.py#L214)
+- [`tests/proxy_contracts/test_project_launch.py::test_approve_reports_retained_adoption_and_real_startup_failure`](../tests/proxy_contracts/test_project_launch.py#L226)
+- [`tests/proxy_contracts/test_project_launch.py::test_no_deployment_source_check_and_launch_findings_are_separate`](../tests/proxy_contracts/test_project_launch.py#L238)
+- [`tests/proxy_contracts/test_project_launch.py::test_new_pending_arrival_cannot_retarget_the_terminal_decision`](../tests/proxy_contracts/test_project_launch.py#L251)
 
 <a id="witness-proxy-project-src-choices-rs-choices-tests"></a>
 ### [`proxy/project/src/choices.rs`](../proxy/project/src/choices.rs)

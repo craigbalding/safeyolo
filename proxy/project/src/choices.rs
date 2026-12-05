@@ -22,9 +22,6 @@ pub fn discover(workspace: &Path, explicit: Option<&Path>) -> io::Result<Option<
 }
 
 pub fn value(requirement: &Requirement, input: &str) -> Result<Value, String> {
-    if requirement.choice == Choice::Fixed {
-        return Err("a fixed requirement cannot change through a local selection".into());
-    }
     let kind = requirement
         .value_type
         .unwrap_or(if requirement.kind == RequirementKind::MemoryMb {
@@ -37,6 +34,9 @@ pub fn value(requirement: &Requirement, input: &str) -> Result<Value, String> {
         ValueType::Integer => json!(input.parse::<i64>().map_err(|_| "enter an integer")?),
         ValueType::Boolean => json!(input.parse::<bool>().map_err(|_| "enter true or false")?),
     };
+    if requirement.choice == Choice::Fixed && requirement.value.as_ref() != Some(&selected) {
+        return Err("a fixed requirement cannot change through a local selection".into());
+    }
     if requirement.kind == RequirementKind::MemoryMb && selected.as_i64().is_none_or(|v| v <= 0) {
         return Err("memory_mb must be a positive integer".into());
     }
@@ -126,6 +126,7 @@ mod tests {
             choice: Choice::Fixed,
             ..requirement
         };
-        assert!(value(&fixed, "512").is_err());
+        assert_eq!(value(&fixed, "512").unwrap(), json!(512));
+        assert!(value(&fixed, "1024").is_err());
     }
 }

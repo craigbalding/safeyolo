@@ -278,9 +278,10 @@ fn choose_values(
             .selections
             .get(name)
             .ok_or_else(|| format!("unknown project setting {name}"))?;
-        bindings
-            .values
-            .insert(name.clone(), choices::value(&selection.requirement, value)?);
+        let value = choices::value(&selection.requirement, value)?;
+        if selection.requirement.choice != Choice::Fixed {
+            bindings.values.insert(name.clone(), value);
+        }
     }
     candidate = safeyolo_project::check(manifest, bindings.clone(), &Native);
     if !terminal || candidate.status() == "invalid" {
@@ -292,8 +293,10 @@ fn choose_values(
             .values()
             .filter(|file| file.kind == Kind::Project)
             .map(|file| {
-                toml::from_str::<safeyolo_project::Manifest>(std::str::from_utf8(&file.bytes)?)
-                    .map_err(Error::from)
+                serde_json::from_value::<safeyolo_project::Manifest>(
+                    crate::policy::parse_toml_document(std::str::from_utf8(&file.bytes)?)?,
+                )
+                .map_err(Error::from)
             })
             .collect::<Result<Vec<_>, Error>>()?
             .into_iter()
@@ -404,7 +407,7 @@ async fn saved(name: &str) -> Result<Option<Adoption>, Error> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error.into()),
     };
-    let policy: toml::Value = toml::from_str(&source)?;
+    let policy = crate::policy::parse_toml_document(&source)?;
     if policy
         .get("project_bindings")
         .and_then(|b| b.get(name))
@@ -420,16 +423,14 @@ async fn saved(name: &str) -> Result<Option<Adoption>, Error> {
 
 fn saved_bindings(current: &Candidate, previous: &Adoption) -> Bindings {
     let mut bindings = previous.bindings.clone();
-    bindings.values.retain(|name, _| {
-        current
+    bindings.values.retain(|name, value| {
+        current.selections.get(name).is_some_and(|s| {
+            s.requirement.choice != Choice::Fixed || s.requirement.value.as_ref() == Some(value)
+        }) && current
             .selections
             .get(name)
-            .is_some_and(|s| s.requirement.choice != Choice::Fixed)
-            && current
-                .selections
-                .get(name)
-                .zip(previous.candidate.selections.get(name))
-                .is_some_and(|(a, b)| a.requirement.kind == b.requirement.kind)
+            .zip(previous.candidate.selections.get(name))
+            .is_some_and(|(a, b)| a.requirement.kind == b.requirement.kind)
     });
     bindings.services.retain(|name, _| {
         current

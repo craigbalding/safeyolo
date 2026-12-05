@@ -73,6 +73,10 @@ def test_first_review_has_fixed_default_local_values_and_selected_instance(insta
     refused = instance.cli("agent", "launch", "--project", str(path), "--set", "repository=other")
     assert refused.returncode == 1 and "fixed requirement" in refused.stderr
     assert approval_count(instance) == 1
+    identical = launch(instance, path, *selections(tmp_path, path), "--set", "repository=selected/repository", "--review-only")
+    assert identical["candidate"]["candidate_id"] == view["candidate"]["candidate_id"]
+    assert identical["approval_id"] == view["approval_id"]
+    assert approval_count(instance) == 1
 
 
 def test_noninteractive_missing_choices_never_prompt_or_submit_review(instance, tmp_path):
@@ -242,3 +246,23 @@ def test_no_deployment_source_check_and_launch_findings_are_separate(project_cli
     assert json.loads(completed.stdout)["effective"] == "unchecked"
     assert not (tmp_path / "absent-instance").exists()
     assert not (tmp_path / "empty-home").exists()
+
+
+def test_new_pending_arrival_cannot_retarget_the_terminal_decision(instance, tmp_path):
+    path = project(tmp_path / "project")
+    with terminal(instance, ["agent", "launch", "--project", str(path), "--agent", "worker=alice"]) as (process, fd, until):
+        output = until(b"Project decision")
+        original = re.search(rb"Project review operation: (req-[a-f0-9]{32})", output).group(1).decode()
+        other = project(tmp_path / "arriving-project")
+        arrived = instance.cli("project", "review", str(other), "--agent", "worker=bob",
+                               "--operation-id", "req-33333333333333333333333333333333")
+        assert arrived.returncode == 0, arrived.stderr
+        new_id = json.loads(arrived.stdout)["approval_id"]
+        os.write(fd, b"r\n")
+        until(b"rejected")
+        assert process.wait(timeout=5) == 0
+    original_view = json.loads(instance.cli("approvals", "show", original).stdout)
+    arrived_view = json.loads(instance.cli("approvals", "show", new_id).stdout)
+    assert original_view["status"] == "rejected"
+    assert arrived_view["status"] == "pending"
+    assert approval_count(instance) == 2 and instance.policy.read_text() == BASE
