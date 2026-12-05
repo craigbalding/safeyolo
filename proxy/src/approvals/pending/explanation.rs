@@ -24,6 +24,17 @@ pub(crate) fn explain(
     } else {
         current_view(writer, policy, record, state)?
     };
+    explain_view(writer, policy, record, state, option, &view)
+}
+
+pub(super) fn explain_view(
+    writer: &Writer,
+    policy: &Policy,
+    record: &Record,
+    state: Option<&crate::RuntimeState>,
+    option: Option<&str>,
+    view: &Value,
+) -> Result<Value> {
     let action = &record.authority.action;
     let method = match record.authority.method.as_str() {
         method @ ("GET" | "HEAD" | "POST" | "PUT" | "DELETE" | "PATCH" | "OPTIONS" | "CONNECT"
