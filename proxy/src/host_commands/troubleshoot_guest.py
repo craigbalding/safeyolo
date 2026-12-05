@@ -10,17 +10,6 @@ from contextlib import ExitStack
 from pathlib import Path
 
 
-def sessions_for_run(share, generation):
-    sessions = []
-    for marker in share.glob(".safeyolo-troubleshoot-*/.recipient-generation"):
-        try:
-            if marker.read_text() == generation:
-                sessions.append(marker.parent)
-        except (FileNotFoundError, PermissionError):
-            continue
-    return sessions
-
-
 def open_inbox(path, flags):
     fd = os.open(path, flags | os.O_NOFOLLOW | os.O_NONBLOCK)
     if not stat.S_ISREG(os.fstat(fd).st_mode):
@@ -79,11 +68,9 @@ def main():
     pinned = helper.parent if helper.name == "query" else None
     share = pinned.parent if pinned else helper.parent
     try:
-        context = json.loads((share / "host-launch-context.json").read_bytes())
-        generation = context["generation"]
-        sessions = sessions_for_run(share, generation)
-        if pinned:
-            sessions = [pinned] if pinned in sessions else []
+        # Both mount points belong to this sandbox. Only the serving host
+        # can authenticate a live recipient and supply its evidence reference.
+        sessions = [pinned] if pinned else [path.parent for path in share.glob(".safeyolo-troubleshoot-*/query")]
         if args.action == "read" and len(sessions) == 1:
             session = sessions[0]
         else:
@@ -94,8 +81,8 @@ def main():
             observations = []
             if "proxy/process" in result["references"]:
                 observations.append(exchange([session], "read proxy/process")[1])
-            if "agents" in result["references"]:
-                observations.append(exchange([session], "read agents/" + context["agent_id"])[1])
+            if investigator := result.get("investigator_reference"):
+                observations.append(exchange([session], "read " + investigator)[1])
             result["observations"] = observations
     except FileNotFoundError:
         raise SystemExit("No troubleshooting session is open for this sandbox.") from None
