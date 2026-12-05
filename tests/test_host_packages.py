@@ -536,7 +536,7 @@ def checksum_bundle(tmp_path, monkeypatch, request):
         "guest_compatibility=test\nguest_repository=ghcr.io/craigbalding/safeyolo-guest\n"
         "guest_discovery_tag=compat-test\n",
     )
-    for relative in ("bin/safeyolo", "bin/safeyolo-proxy", "bin/safeyolo-coord",
+    for relative in ("bin/safeyolo", "bin/safeyolo-proxy", "bin/safeyolo-coord", "bin/safeyolo-troubleshoot",
                      "assets/guest/safeyolo-guest", "assets/guest/safeyolo-coord"):
         path = bundle / relative
         identity = f"{path.name} 0.1.0 commit={REVISION} profile=production"
@@ -634,6 +634,25 @@ def test_checksum_backends_through_installers(checksum_bundle, tmp_path, entry, 
         assert result.returncode == 0, result.stderr
         assert "Verified SafeYolo package" in result.stdout
         assert (root / "config.toml").exists()
+
+
+def test_pre_fallback_package_accepts_only_its_original_executables(checksum_bundle, tmp_path):
+    bundle = checksum_bundle
+    manifest = bundle / "SHA256SUMS"
+    manifest.write_text("".join(line for line in manifest.read_text().splitlines(keepends=True)
+                                if not line.endswith("  ./bin/safeyolo-troubleshoot\n")))
+    root = tmp_path / "installed"
+    commands = tmp_path / "commands"
+    install = [str(bundle / "install.sh"), "--instance-dir", str(root), "--command-dir",
+               str(commands), "--no-guest-download"]
+    result = run(*install)
+    assert result.returncode != 0
+    assert "absent from bundle checksums" in result.stderr
+    (bundle / "bin/safeyolo-troubleshoot").unlink()
+    result = run(*install)
+    assert result.returncode == 0, result.stderr
+    assert (commands / "safeyolo").exists()
+    assert not (commands / "safeyolo-troubleshoot").is_symlink()
 
 
 def test_checksum_digest_preserves_tool_failure(checksum_bundle):
@@ -822,7 +841,7 @@ def prepare_package_inputs(tmp_path, monkeypatch, *, variant=None):
     (prepared / "rootfs-tree").mkdir(parents=True)
     (prepared / "cache-paths.txt").write_text("/var/cache/apt\n")
     profile = "production" if variant == "production" else "debug"
-    for name in ("safeyolo", "safeyolo-proxy", "safeyolo-coord"):
+    for name in ("safeyolo", "safeyolo-proxy", "safeyolo-coord", "safeyolo-troubleshoot"):
         executable(host / name, f"{name} 0.1.0 commit={revision} profile={profile}",
                    guest_assets=str(prepared) if name == "safeyolo" else None)
     for name in ("safeyolo-guest", "safeyolo-coord"):
@@ -1035,7 +1054,7 @@ def test_shared_host_input_step_selects_release_and_refuses_wrong_profile(
     source, host, guest, _, _, revision = package_inputs
     selected = "release" if profile == "production" else "debug"
     actual = "debug" if wrong_profile else profile
-    for directory, names in ((host, ("safeyolo", "safeyolo-proxy", "safeyolo-coord")),
+    for directory, names in ((host, ("safeyolo", "safeyolo-proxy", "safeyolo-coord", "safeyolo-troubleshoot")),
                              (guest, ("safeyolo-guest", "safeyolo-coord"))):
         for name in names:
             executable(directory / name, f"{name} 0.1.0 commit={revision} profile={actual}")
@@ -1660,6 +1679,7 @@ def test_install_discovers_command_in_fresh_shell_without_selection_overrides(pa
         arguments = ["--bundle", str(bundle)]
     result = run(str(entry), "--instance-dir", str(root), *arguments, env=environment)
     assert result.returncode == 0, result.stderr
+    assert (commands / "safeyolo-troubleshoot").resolve(strict=True) == root / "bin/safeyolo-troubleshoot"
     assert (commands / "safeyolo").is_symlink()
     assert (commands / "safeyolo").resolve() == root / "bin/safeyolo"
     shell = run("/bin/bash", "--noprofile", "--norc", "-c",

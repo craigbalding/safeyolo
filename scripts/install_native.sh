@@ -67,7 +67,7 @@ while (($#)); do
       echo 'The public bootstrap uses --move-bundle to consume its temporary extraction. Ordinary --bundle input is copied and remains reusable.'
       echo 'Installation checks the bundle, acquires its compatible default guest and creates configuration, trust and tokens internally. The default instance directory is HOME/.safeyolo (or SAFEYOLO_CONFIG_DIR). Repeat preserves a matching installation without upgrading. Conflicting or older state requires a separate instance directory. --platform-assets uses prepared/offline guest inputs; --no-guest-download supports contributor or proxy-only installation.'
       echo 'New Linux bundles include the complete pinned gVisor runtime. Host preparation shows exact commands and explains required packages, unused UID/GID allocations, private-runtime access and AppArmor changes before consent. --yes accepts those changes; --system-runsc selects a complete compatible system payload. Proxy-only --no-guest-download skips preparation unless --system-runsc explicitly selects a runtime.'
-      echo 'Installs the safeyolo command in HOME/.local/bin when that directory is already on PATH, otherwise /usr/local/bin (using sudo if needed). --command-dir selects another command location. Existing unrelated commands are preserved.'
+      echo 'Installs safeyolo and safeyolo-troubleshoot in HOME/.local/bin when that directory is already on PATH, otherwise /usr/local/bin (using sudo if needed). --command-dir selects another command location. Existing unrelated commands are preserved.'
       echo 'Every host sudo command and its effects are shown before execution, including cached/passwordless authorization. Guest extraction and cleanup need no host sudo. A user-writable --command-dir avoids command-link sudo.'
       echo '--guest-index pins first acquisition to an exact compatible OCI index. Repeated installation retains its installed guest; use guest upgrade for a later change.'
       exit 0;;
@@ -160,13 +160,17 @@ fi
 command_on_path=false
 case ":$PATH:" in *":$command_dir:"*) command_on_path=true ;; esac
 [[ $command_dir == /* ]] || command_dir=$PWD/$command_dir
-command_target=$root/bin/safeyolo
+command_names=(safeyolo)
+if [[ -f $bundle/bin/safeyolo-troubleshoot ]]; then command_names+=(safeyolo-troubleshoot); fi
 # Elevate only command-directory and link operations, after explaining them.
 command_parent=$command_dir
 while [[ ! -d $command_parent ]]; do command_parent=$(dirname "$command_parent"); done
 command_install=()
-command_entry=$command_dir/safeyolo
-if [[ ! -w $command_parent ]] && { [[ ! -d $command_dir ]] || [[ ! -L $command_entry ]]; }; then
+need_link=false
+for name in "${command_names[@]}"; do
+  if [[ ! -L $command_dir/$name ]]; then need_link=true; fi
+done
+if [[ ! -w $command_parent ]] && $need_link; then
   command -v sudo >/dev/null || {
     echo "Cannot write command directory $command_dir and sudo is unavailable; select a writable command directory with --command-dir." >&2
     exit 1
@@ -174,9 +178,9 @@ if [[ ! -w $command_parent ]] && { [[ ! -d $command_dir ]] || [[ ! -L $command_e
   command_install=(sudo)
 fi
 check_command_entry() {
-  local discovered
+  local name=$1 command_entry=$command_dir/$1 command_target=$root/bin/$1 discovered
   if $command_on_path; then
-    discovered=$(command -v safeyolo || true)
+    discovered=$(command -v "$name" || true)
     if [[ -n $discovered && ! $discovered -ef $command_target ]]; then
       echo "Existing command $discovered was preserved. Select a separate --command-dir or move that command yourself before retrying." >&2; return 1
     fi
@@ -188,15 +192,20 @@ check_command_entry() {
     fi
   fi
 }
-check_command_entry
+for name in "${command_names[@]}"; do check_command_entry "$name"; done
 command_mkdir=(${command_install[@]+"${command_install[@]}"} mkdir -p "$command_dir")
 link_options=(-s)
 if [[ $(uname -s) == Darwin ]]; then link_options+=(-h); else link_options+=(-T); fi
-command_link=(${command_install[@]+"${command_install[@]}"} ln "${link_options[@]}" "$command_target" "$command_entry")
+install_command_link() {
+  local action=$1 name=$2
+  if [[ ! -L $command_dir/$name ]]; then
+    "$action" "$command_purpose" ${command_install[@]+"${command_install[@]}"} ln "${link_options[@]}" "$root/bin/$name" "$command_dir/$name"
+  fi
+}
 command_purpose="install the command in $command_dir because your account cannot write $command_parent; --command-dir can select a user-writable directory to avoid sudo"
 if ((${#command_install[@]})); then
   if [[ ! -d $command_dir ]]; then preview_command_install "$command_purpose" "${command_mkdir[@]}"; fi
-  if [[ ! -L $command_entry ]]; then preview_command_install "$command_purpose" "${command_link[@]}"; fi
+  for name in "${command_names[@]}"; do install_command_link preview_command_install "$name"; done
 fi
 if $existing; then
   if [[ $(uname -s) == Linux ]] && { $download_guest || [[ -n $platform_assets ]] || $runtime_override; }; then
@@ -279,7 +288,7 @@ if ! $existing; then
   # Downloads can take time. Preserve an instance initialized meanwhile.
   check_fresh_root
 fi
-check_command_entry
+for name in "${command_names[@]}"; do check_command_entry "$name"; done
 if [[ ! -d $command_dir ]]; then run_command_install "$command_purpose" "${command_mkdir[@]}"; fi
 if ! $existing; then
   echo "SafeYolo: activating the verified installation at $root." >&2
@@ -301,15 +310,15 @@ if ! $existing; then
   fi
   move_install_input "$staged_root/config.toml" "$root"
 fi
-if [[ ! -L $command_entry ]]; then
-  run_command_install "$command_purpose" "${command_link[@]}"
-fi
-check_command_entry
-[[ $command_entry -ef $command_target ]] || {
-  echo "Command entry $command_entry does not select $command_target. Installation at $root was preserved. Check the command directory and retry, or select a separate --command-dir." >&2; exit 1
-}
+for name in "${command_names[@]}"; do
+  install_command_link run_command_install "$name"
+  check_command_entry "$name"
+  [[ $command_dir/$name -ef $root/bin/$name ]] || {
+    echo "Command entry $command_dir/$name does not select $root/bin/$name. Installation at $root was preserved. Check the command directory and retry, or select a separate --command-dir." >&2; exit 1
+  }
+done
 if [[ ${SAFEYOLO_INSTALL_LAUNCH:-false} != true ]]; then
-  "$command_entry" --instance-dir "$root" cli install-handoff
+  "$command_dir/safeyolo" --instance-dir "$root" cli install-handoff
 fi
 }
 

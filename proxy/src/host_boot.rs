@@ -453,7 +453,9 @@ pub async fn stage(agent: &Agent, ip: &str, run_id: &str) -> Result<Value, Error
         )
         .into());
     }
-    staged
+    let staged = staged?;
+    crate::host_commands::clear_troubleshooting_sessions(&share, &status, run_id)?;
+    Ok(staged)
 }
 
 #[cfg(target_os = "linux")]

@@ -27,6 +27,10 @@ If the checkout or contract is unavailable, report the missing review basis.
 - Describe the before/after operator steps briefly, including what the human
   must choose or type and where the result appears. Reuse the existing interface
   and the owner of its authorization, state changes and recovery.
+- When a person selects a recipient, have the product carry the handoff into
+  that recipient’s interface. Give the recipient a discoverable entry point
+  and teach its installed skill to use it. Keep session IDs, transport paths,
+  and generated commands out of the steps a person has to relay.
 - Apply the selected clauses to the whole affected journey, including help,
   examples and errors. Check whether the system can carry context or supply
   inputs that the proposed design asks the operator to reconstruct.
@@ -45,10 +49,19 @@ If the checkout or contract is unavailable, report the missing review basis.
 2. Exercise changed interactions independently. An API response or the owner's
    test report alone does not establish the human experience. Inspect selection,
    decision information, cancellation and outcome feedback in the affected path.
-3. Check relevant failure cases: new arrivals during selection, changed review
+3. For a cross-interface handoff, test with clipboard, pasted output, and a
+   shared terminal unavailable. Give the recipient only the user's goal or
+   symptom. Check that it discovers its authorized context and obtains a
+   useful first result. Seeing a reference list alone proves discovery only.
+   Begin once before authorization, with an ordinary failure report that never
+   names the feature. Check that the agent offers the right host action and
+   resumes after an unannounced open. Exercise the installed guest with its
+   default tools. Check that knowing the entry point grants a different
+   recipient no access.
+4. Check relevant failure cases: new arrivals during selection, changed review
    state, an interrupted effect or redirected input. Choose cases that could
    change this result; do not require a fixed matrix for every edit.
-4. Report a blocking finding with the affected step, applicable contract clause,
+5. Report a blocking finding with the affected step, applicable contract clause,
    evidence and smallest sufficient correction. Separate proven defects from
    hypotheses and advisory improvements. Follow the existing review process.
 

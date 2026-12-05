@@ -137,7 +137,7 @@ jobs:
         run: |
           options=()
           if [ "$SAFEYOLO_BUILD_PROFILE" = production ]; then options+=(--release); fi
-          scripts/cargo_with_space.sh build --manifest-path proxy/Cargo.toml --locked --bin safeyolo --bin safeyolo-coord --bin safeyolo-proxy "${options[@]}"
+          scripts/cargo_with_space.sh build --manifest-path proxy/Cargo.toml --locked --bin safeyolo --bin safeyolo-coord --bin safeyolo-proxy --bin safeyolo-troubleshoot "${options[@]}"
           source scripts/native_package.sh
           directory=debug
           if [ "$SAFEYOLO_BUILD_PROFILE" = production ]; then directory=release; fi
@@ -179,6 +179,7 @@ jobs:
             proxy/target/${{ inputs.profile == 'production' && 'release' || 'debug' }}/safeyolo
             proxy/target/${{ inputs.profile == 'production' && 'release' || 'debug' }}/safeyolo-coord
             proxy/target/${{ inputs.profile == 'production' && 'release' || 'debug' }}/safeyolo-proxy
+            proxy/target/${{ inputs.profile == 'production' && 'release' || 'debug' }}/safeyolo-troubleshoot
             proxy/target/${{ inputs.profile == 'production' && 'release' || 'debug' }}/native-input.json
           if-no-files-found: error
 
@@ -384,7 +385,7 @@ jobs:
           options=() directory=debug
           if [ "$SAFEYOLO_BUILD_PROFILE" = production ]; then options+=(--release); directory=release; fi
           chmod +x "guest/command/target/$directory/safeyolo-guest" "guest/command/target/$directory/safeyolo-coord"
-          scripts/cargo_with_space.sh build --manifest-path proxy/Cargo.toml --locked --bin safeyolo --bin safeyolo-coord --bin safeyolo-proxy "${options[@]}"
+          scripts/cargo_with_space.sh build --manifest-path proxy/Cargo.toml --locked --bin safeyolo --bin safeyolo-coord --bin safeyolo-proxy --bin safeyolo-troubleshoot "${options[@]}"
           source scripts/native_package.sh
           verify_native_artifacts "proxy/target/$directory" "guest/command/target/$directory" "$SAFEYOLO_BUILD_PROFILE" "$(host_platform)"
       - name: Verify reused Mac host test inputs
@@ -412,6 +413,7 @@ jobs:
             proxy/target/${{ inputs.profile == 'production' && 'release' || 'debug' }}/safeyolo
             proxy/target/${{ inputs.profile == 'production' && 'release' || 'debug' }}/safeyolo-coord
             proxy/target/${{ inputs.profile == 'production' && 'release' || 'debug' }}/safeyolo-proxy
+            proxy/target/${{ inputs.profile == 'production' && 'release' || 'debug' }}/safeyolo-troubleshoot
             proxy/target/${{ inputs.profile == 'production' && 'release' || 'debug' }}/native-input.json
           if-no-files-found: error
       - name: Download matching guest terminal for the production bundle

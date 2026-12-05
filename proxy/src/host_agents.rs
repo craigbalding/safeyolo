@@ -743,7 +743,30 @@ pub(crate) async fn remember_authentication(
 }
 
 fn list_from(path: &Path) -> Result<Vec<Agent>, Error> {
-    let document = read_document(path)?;
+    inventory_from(&read_document(path)?)
+}
+
+/// Troubleshooting distinguishes a missing policy from a saved empty inventory.
+pub(crate) fn saved_inventory() -> Result<Vec<Agent>, Error> {
+    let source = std::fs::read_to_string(policy_path()?)?;
+    let document = DocumentMut::from_str(&source)?;
+    if document
+        .get("agents")
+        .is_some_and(|agents| agents.as_table_like().is_none())
+    {
+        return Err("invalid saved inventory".into());
+    }
+    let agents = inventory_from(&document)?;
+    if agents.iter().any(|agent| {
+        !crate::host_platform::valid_agent_name(&agent.name)
+            || !crate::desktop_present::valid_agent_id(&agent.id)
+    }) {
+        return Err("invalid saved agent identity".into());
+    }
+    Ok(agents)
+}
+
+fn inventory_from(document: &DocumentMut) -> Result<Vec<Agent>, Error> {
     let mut agents = Vec::new();
     if let Some(table) = document.get("agents").and_then(Item::as_table_like) {
         for (name, item) in table.iter() {
@@ -753,6 +776,10 @@ fn list_from(path: &Path) -> Result<Vec<Agent>, Error> {
             let host_settings = CONFIGURATION_FIELDS
                 .iter()
                 .any(|key| fields.contains_key(key));
+            // Policy-only principals such as gate:proof are not host paths.
+            if !host_settings && !crate::host_platform::valid_agent_name(name) {
+                continue;
+            }
             // Retained incarnation evidence also identifies a host record if
             // its configuration was damaged. Do not hide it as a policy entry.
             if !host_settings

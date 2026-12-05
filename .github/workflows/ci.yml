@@ -107,7 +107,7 @@ jobs:
       - name: Restore native test executable permissions
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         run: |
-          chmod +x proxy/target/release/safeyolo proxy/target/release/safeyolo-coord proxy/target/release/safeyolo-proxy
+          chmod +x proxy/target/release/safeyolo-troubleshoot proxy/target/release/safeyolo proxy/target/release/safeyolo-coord proxy/target/release/safeyolo-proxy
           chmod +x guest/command/target/release/safeyolo-guest guest/command/target/release/safeyolo-coord
           source scripts/native_package.sh
           verify_native_artifacts proxy/target/release guest/command/target/release production "$(host_platform)"
@@ -245,7 +245,7 @@ jobs:
       - name: Restore native test executable permissions
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         run: |
-          chmod +x proxy/target/release/safeyolo proxy/target/release/safeyolo-coord proxy/target/release/safeyolo-proxy
+          chmod +x proxy/target/release/safeyolo-troubleshoot proxy/target/release/safeyolo proxy/target/release/safeyolo-coord proxy/target/release/safeyolo-proxy
           chmod +x guest/command/target/release/safeyolo-guest guest/command/target/release/safeyolo-coord
           source scripts/native_package.sh
           verify_native_artifacts proxy/target/release guest/command/target/release production "$(host_platform)"

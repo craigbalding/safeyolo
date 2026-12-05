@@ -1,6 +1,6 @@
 ---
 name: safeyolo
-description: Help the operator use SafeYOLO and complete product tasks, including creating or launching agents, granting peer support, configuring workers, sharing guest services with agents or operators, connecting services, discovering capabilities, changing policy through its approval owner, and coordinating work. Also use for proxy/TLS failures; non-HTTP transports, UDP media, relays or gateways; policy or credential blocks; HTTP 403/428/429/503/508 or X-Blocked-By responses; surprising guest package, sudo, setpriv, apt, apk, pip, or mise behavior; debugger/profiler denials; recovery shells; guest-browser and desktop use; Agent API flows, budgets, circuit breakers and approvals; and sandbox introspection. Do not invoke merely because the repository is SafeYOLO, or for ordinary healthy sandbox commands, routine factory handoffs, or GitHub App Connector work already specified by injected instructions.
+description: Help the operator use SafeYOLO and complete product tasks, including creating or launching agents, granting peer support, configuring workers, sharing guest services with agents or operators, connecting services, discovering capabilities, changing policy through its approval owner, and coordinating work. Use on the first report of a failing SafeYOLO command or instance, even when the operator does not ask for troubleshooting. Also use for proxy/TLS failures; non-HTTP transports, UDP media, relays or gateways; policy or credential blocks; HTTP 403/428/429/503/508 or X-Blocked-By responses; surprising guest package, sudo, setpriv, apt, apk, pip, or mise behavior; debugger/profiler denials; recovery shells; guest-browser and desktop use; Agent API flows, budgets, circuit breakers and approvals; and sandbox introspection. Do not invoke merely because the repository is SafeYOLO, or for ordinary healthy sandbox commands, routine factory handoffs, or GitHub App Connector work already specified by injected instructions.
 ---
 
 # Help the operator use SafeYOLO
@@ -8,6 +8,10 @@ description: Help the operator use SafeYOLO and complete product tasks, includin
 Help the operator reach the requested result through SafeYOLO's existing
 interfaces and authority. Treat SafeYOLO as the outer security boundary;
 do not try to bypass or weaken it.
+
+When the operator reports a failing SafeYOLO command or instance, follow
+[Investigate a running SafeYOLO instance](references/investigate.md). Check for
+a session yourself. If host evidence is needed, show how to open one.
 
 ## Carry the task through
 

@@ -75,9 +75,11 @@ def public_descriptor(value: dict) -> dict:
     return {key: value[key] for key in ("digest", "size", "mediaType")}
 
 
-def installed_binaries(platform: str) -> tuple[str, ...]:
+def installed_binaries(platform: str, *, troubleshoot: bool = True) -> tuple[str, ...]:
     names = ("bin/safeyolo", "bin/safeyolo-proxy", "bin/safeyolo-coord",
              "assets/guest/safeyolo-guest", "assets/guest/safeyolo-coord")
+    if troubleshoot:
+        names += ("bin/safeyolo-troubleshoot",)
     return names + (("bin/safeyolo-vm", "bin/vsock-term") if platform == "darwin-arm64" else ())
 
 
@@ -179,7 +181,7 @@ def download_artifact(artifact: dict, directory: Path, names: list[str], *, lega
 
 def native_input_files(kind: str) -> list[str]:
     if kind == "host":
-        return ["safeyolo", "safeyolo-coord", "safeyolo-proxy"]
+        return ["safeyolo", "safeyolo-coord", "safeyolo-proxy", "safeyolo-troubleshoot"]
     if kind == "guest-oci-verifier":
         return ["verify_guest_oci"]
     return [name + suffix for name in ("safeyolo-guest", "safeyolo-coord")
@@ -354,7 +356,7 @@ def verify_host(artifact: dict, directory: Path, platform: str, branch: str) -> 
             raise ValueError("host archive has no executable checksums")
         checksums = dict(reversed(line.split("  ", 1)) for line in stream.read().decode().splitlines())
     binaries = {name: digest("sha256:" + checksums["./" + name]).removeprefix("sha256:")
-                for name in installed_binaries(platform)}
+                for name in installed_binaries(platform, troubleshoot="./bin/safeyolo-troubleshoot" in checksums)}
     for key, value in {"source_commit": build["source_revision"], "profile": "production", "platform": platform,
                        "guest_repository": GUEST_REPOSITORY}.items():
         if info.get(key) != value:

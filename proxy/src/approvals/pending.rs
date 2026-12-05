@@ -518,6 +518,64 @@ impl Store {
     }
 }
 
+/// Read the identity and recorded lifecycle, without opening a writer or
+/// interpreting stored decisions as evidence of currently active permissions.
+pub(crate) fn recorded_metadata(
+    path: &std::path::Path,
+    id: Option<&str>,
+    after: i64,
+    page_size: u32,
+) -> Result<(Vec<Value>, Option<i64>)> {
+    let connection = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(unavailable)?;
+    let project = |record: Record| {
+        let status = match record.status.as_str() {
+            status @ ("pending" | "challenged" | "approved" | "rejected" | "expired"
+            | "superseded" | "stale" | "failed" | "unresolved" | "applying") => status,
+            _ => "unknown",
+        };
+        let approval = record.approval_id.as_str();
+        let private = record
+            .untrusted_reason_text
+            .as_ref()
+            .filter(|_| valid_id(approval) && !approval.ends_with('\n'))
+            .map(|_| format!("sensitive/approvals/{approval}/reason"));
+        json!({
+            "approval_id":valid_id(approval).then_some(approval),
+            "sensitive_references":private.into_iter().collect::<Vec<_>>(),
+            "request_id":crate::agent_api::valid_request_id(&record.request_id).then_some(&record.request_id),
+            "recorded_status":status, "created_at":record.created_at,
+            "last_requested_at":record.last_requested_at, "request_count":record.request_count,
+            "decided_at":record.decided_at,
+            "agent_id":record.authority.action["agent_id"].as_str().filter(|id| crate::desktop_present::valid_agent_id(id)),
+        })
+    };
+    if let Some(id) = id {
+        return Ok((
+            read(&connection, id)?.into_iter().map(project).collect(),
+            None,
+        ));
+    }
+    let mut statement = connection
+        .prepare("SELECT rowid,record FROM approvals WHERE rowid>?1 ORDER BY rowid LIMIT ?2")
+        .map_err(unavailable)?;
+    let mut rows = statement
+        .query(params![after, i64::from(page_size) + 1])
+        .map_err(unavailable)?;
+    let mut data = Vec::new();
+    let mut last = after;
+    while let Some(row) = rows.next().map_err(unavailable)? {
+        if data.len() == page_size as usize {
+            return Ok((data, Some(last)));
+        }
+        last = row.get(0).map_err(unavailable)?;
+        data.push(project(decode_record(
+            &row.get::<_, String>(1).map_err(unavailable)?,
+        )?));
+    }
+    Ok((data, None))
+}
+
 fn read(connection: &Connection, id: &str) -> Result<Option<Record>> {
     let encoded: Option<String> = connection
         .query_row(
