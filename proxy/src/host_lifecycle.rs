@@ -1357,7 +1357,8 @@ fn confirm_observed_command(agent: &Agent, record: &Value, run_id: &Value) -> Re
 
 pub(crate) async fn runtime(agent: &Agent) -> Result<Value, Error> {
     let sandbox = crate::host_runs::observe(&agent.name).await;
-    let proxy_attachment = match crate::native_config::read(&crate::host_platform::config_path()) {
+    let mut proxy_attachment = match crate::native_config::read(&crate::host_platform::config_path())
+    {
         Ok(config) => match config
             .listeners
             .iter()
@@ -1379,6 +1380,7 @@ pub(crate) async fn runtime(agent: &Agent) -> Result<Value, Error> {
         },
         Err(error) => json!({"state":"unknown","error":error.to_string()}),
     };
+    proxy_attachment["probe_origin"] = json!("host to configured agent Unix socket");
     let live_mounts = if sandbox["runtime_state"] == "stopped" {
         json!([])
     } else {

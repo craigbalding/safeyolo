@@ -22,6 +22,9 @@ GUEST_PROXY = "http://127.0.0.1:8080"
 
 def relay_upstream(argv: list[str]) -> str | None:
     """Read the current guest-proxy-forwarder command's loopback route."""
+    if (len(argv) == 5 and Path(argv[0]).name == "safeyolo-guest"
+            and argv[1:3] == ["proxy-forwarder", "8080"] and Path(argv[4]).name == "sy-proxy-relay"):
+        return f"UNIX-CONNECT:{argv[3]}"
     if len(argv) != 5 or Path(argv[0]).name != "sy-proxy-relay" or argv[1:3] != ["-t", "600"]:
         return None
     listener, *options = argv[3].split(",")
