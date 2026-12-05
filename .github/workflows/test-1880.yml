@@ -1,0 +1,47 @@
+name: Compare delegated and challenge fixtures
+on:
+  push:
+    branches: [codex/1880-linux-evidence]
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: base
+            revision: 9f61c6ac1d868cfa87fabd097c5ec8bdd4a55274
+          - variant: candidate
+            revision: 54c50779e754ed4a67c11799a40efc7b3eb67ea0
+    name: Native fixtures (${{ matrix.variant }})
+    timeout-minutes: 45
+    env:
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      CARGO_BUILD_JOBS: '2'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ matrix.revision }}
+          persist-credentials: false
+      - run: df -h .
+      - id: tests
+        working-directory: proxy
+        run: |
+          set -o pipefail
+          cargo test --locked -p safeyolo-proxy --lib --test delegated_approvals --no-run
+          set +e
+          cargo test --locked -p safeyolo-proxy --test delegated_approvals -- --test-threads=1 > "$RUNNER_TEMP/queue.log" 2>&1
+          queue=$?
+          cargo test --locked -p safeyolo-proxy --lib task_action -- --test-threads=1 > "$RUNNER_TEMP/challenge.log" 2>&1
+          challenge=$?
+          for suite in queue challenge; do
+            grep 'test result:' "$RUNNER_TEMP/$suite.log" | tee -a "$GITHUB_STEP_SUMMARY"
+            if grep 'test result: FAILED' "$RUNNER_TEMP/$suite.log"; then
+              sed -n '/panicked at/{N;p;}' "$RUNNER_TEMP/$suite.log" | while read -r line; do echo "::error::$line"; done
+            fi
+          done
+          exit "$((queue || challenge))"
