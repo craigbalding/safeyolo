@@ -1219,3 +1219,67 @@ async fn operator_narrows_the_canonical_request_and_sources_fail_honestly_withou
     assert_eq!(loss.json()["sources"][0]["status"], "unavailable");
     f.stop().await;
 }
+
+#[tokio::test]
+#[ignore = "manual retained diagnostic scaling measurement"]
+async fn measure_diagnostic_query_and_continuation() {
+    use std::time::Instant;
+    let f = Fixture::with_installed_settings().await;
+    let _runs = runs(&f);
+    assert_eq!(f.network("worker", f.address).await.status, 428);
+    let mut definition = request("profile", false, vec!["worker", "helper"]);
+    definition["scope"]["runtime"] = json!(true);
+    let pending = submit(&f, definition).await;
+    let id = pending["approval_id"].as_str().unwrap();
+    approve(&f, id).await;
+    let retained = f.root.path().join("data/support-diagnostics");
+    fs::create_dir_all(&retained).unwrap();
+    let at = time::OffsetDateTime::now_utc().unix_timestamp();
+    let fixture = json!({"retain_until":at+50000,"rows":["x".repeat(32768)]}).to_string();
+    let audit = f.root.path().join("audit.jsonl");
+    let row = fs::read_to_string(&audit)
+        .unwrap()
+        .lines()
+        .find(|line| line.contains("worker"))
+        .unwrap()
+        .to_string()
+        + "\n";
+    for (count, rotations, records) in [(30, 1, 100), (300, 4, 1000)] {
+        for i in 0..count {
+            let path = retained.join(format!("diagnostic-fixture-{i}.json"));
+            if !path.exists() {
+                fs::write(path, &fixture).unwrap();
+            }
+        }
+        for r in 1..=rotations {
+            fs::write(
+                audit.with_extension(format!("jsonl.{r}")),
+                row.repeat(records),
+            )
+            .unwrap();
+        }
+        let query_input = json!({"operation_id":format!("profile-{count}"),"grant":id,"limit":1});
+        let start = Instant::now();
+        let initial = query(&f, query_input.clone()).await;
+        assert_eq!(initial.status, 200, "{}", initial.json());
+        let cold = start.elapsed();
+        let initial = initial.json();
+        let expected = initial["total_matches"].clone();
+        let mut next = query_input;
+        next["page_token"] = initial["next_page_token"].clone();
+        let start = Instant::now();
+        for _ in 0..3 {
+            let page = query(&f, next.clone()).await;
+            assert_eq!(page.status, 200, "{}", page.json());
+            assert_eq!(page.json()["total_matches"], expected);
+        }
+        eprintln!(
+            "diagnostics unrelated={count} retained_bytes={} rotations={rotations} audit_rows={} fresh_cold_ms={} continuation_mean_ms={}",
+            fixture.len() * count,
+            rotations * records,
+            cold.as_millis(),
+            start.elapsed().as_millis() / 3
+        );
+    }
+    f.stop().await;
+}

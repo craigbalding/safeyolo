@@ -149,8 +149,17 @@ impl CoordClient {
                 );
             }
             // Sequence zero does not exist, including in a new empty stream.
-            for sequence in start.max(1)..=last {
-                let raw = match stream.get_raw_message(sequence).await {
+            // Query only this selected room and keep its sequence-ordered rows and
+            // byte budget even when broker replies arrive out of order.
+            let reads = futures_util::stream::iter(start.max(1)..=last)
+                .map(|sequence| {
+                    let stream = &stream;
+                    async move { (sequence, stream.get_raw_message(sequence).await) }
+                })
+                .buffered(8);
+            futures_util::pin_mut!(reads);
+            while let Some((sequence, result)) = reads.next().await {
+                let raw = match result {
                     Ok(raw) => raw,
                     Err(_) => {
                         limitations
