@@ -16,6 +16,14 @@ description: Use before designing, revising, or handing off any SafeYOLO accepta
 - Use the shortest supported product commands. Show exact commands and identify the shell or UI for each step. Supply ready fixture values and group steps by terminal only when needed.
 - Treat long product commands, repeated typing, and unnecessary context switches as usability findings. Keep the actual product steps visible. A new wrapper, alias, or script that drives the interaction can hide the problem the person is there to experience.
 
+## Make the test easy to resume
+
+Assume the operator is busy and may return after doing other work. Give them a handoff they can use without reconstructing the conversation.
+
+- Keep the original entry point usable while the operator may still be using it. If the test moves, put a prominent pointer at the old entry point where you can safely edit it. Preserve an in-use fixture and its observations.
+- Lead any change notice with what moved or changed, including the directory, fixture, candidate, or command. For a move, print both the previous and current absolute paths. Print the full current path as visible text or inline code, even when you include a link. Name the shell or machine and show the next command in a copyable block.
+- When the operator returns, identify the current test and the next manual step. Explain which earlier observations still apply and any step that must be repeated because of the change.
+
 ## Start a SafeYOLO coding agent
 
 From the operator shell for the selected instance, enter the configured guest:
