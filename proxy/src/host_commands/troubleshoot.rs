@@ -47,9 +47,7 @@ pub(crate) fn clear_troubleshooting_sessions(
         }
         // Unlink only our inbox name. The guest can replace it in its mount.
         match fs::remove_file(status.join(&name)) {
-            Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::IsADirectory) => {
-                ()
-            }
+            Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::IsADirectory) => {}
             result => result?,
         }
         match fs::remove_dir_all(entry.path()) {
