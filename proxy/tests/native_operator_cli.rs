@@ -21,8 +21,6 @@ use shared_approval_fixture::*;
 
 #[path = "native_operator_cli/observations.rs"]
 mod observations;
-#[path = "native_operator_cli/follow.rs"]
-mod follow;
 #[path = "support/operator_pty.rs"]
 mod operator_pty;
 #[path = "native_operator_cli/watch.rs"]
@@ -3470,3 +3468,6 @@ async fn service_explanation_requires_an_offered_credential_and_keeps_upstream_v
     assert!(authorized["services"]["pending_fixture"]["token"].is_string());
     fixture.stop().await;
 }
+
+#[path = "native_operator_cli/follow.rs"]
+mod follow;
