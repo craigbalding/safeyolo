@@ -63,7 +63,7 @@ jobs:
         name: Exercise joined owners and restart controls
         run: |
           failed=0
-          for filter in jobs::scheduled::tests automatic_tests task_action room_sections_batch_attestations; do
+          for filter in jobs::scheduled::tests inventory_observes_current_receipts sweeps_legacy_changed_locked automatic_tests task_action room_sections_batch_attestations; do
             log="$RUNNER_TEMP/$filter.log"
             cargo test --locked -p safeyolo-proxy --lib "$filter" -- --test-threads=1 > "$log" 2>&1 || failed=1
             tail -15 "$log"
