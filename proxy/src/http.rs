@@ -5945,7 +5945,13 @@ pub(crate) fn serve_request(
                     allow_upgrades,
                     &identity,
                     &request_id,
-                    request,
+                    request.map(|body| {
+                        live_view::follow_body(
+                            body,
+                            live.clone(),
+                            crate::traffic_view::Side::Request,
+                        )
+                    }),
                     recording.clone(),
                     live.clone(),
                     destination,
@@ -6168,6 +6174,14 @@ pub(crate) fn serve_request(
             .insert("x-safeyolo-request-id", request_id.parse().unwrap());
         if local_live_response && let Some(live) = &live {
             live_view::local_response(live, &reply);
+            reply = reply.map(|body| {
+                live_view::follow_body(
+                    body,
+                    Some(live.clone()),
+                    crate::traffic_view::Side::Response,
+                )
+                .boxed()
+            });
         }
         Ok(reply)
     })

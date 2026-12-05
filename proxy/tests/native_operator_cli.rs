@@ -21,6 +21,8 @@ use shared_approval_fixture::*;
 
 #[path = "native_operator_cli/observations.rs"]
 mod observations;
+#[path = "native_operator_cli/follow.rs"]
+mod follow;
 #[path = "support/operator_pty.rs"]
 mod operator_pty;
 #[path = "native_operator_cli/watch.rs"]

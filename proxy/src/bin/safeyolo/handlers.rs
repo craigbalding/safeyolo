@@ -85,6 +85,7 @@ pub(super) fn owner(handler: Handler) -> Owner {
         Logs
         | Resources
         | Inspect
+        | TrafficFollow
         | TrafficList
         | TrafficShow
         | TrafficBody
