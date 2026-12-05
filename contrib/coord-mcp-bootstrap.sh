@@ -111,6 +111,6 @@ if [ -z "$HARNESS" ]; then
     fi
 fi
 
-state_args=()
+state_args=("$AGENT_HOME" "$HARNESS")
 if [ "$REQUIRE_AGENT_LOCAL" -eq 1 ]; then state_args+=(--require-agent-local); fi
-stage_coord_mcp "$AGENT_HOME" "$HARNESS" "${state_args[@]}"
+stage_coord_mcp "${state_args[@]}"
