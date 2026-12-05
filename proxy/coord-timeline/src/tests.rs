@@ -437,7 +437,7 @@ fn paging_is_bounded_and_stable_at_identical_timestamps_and_scope() {
                 limit: 1,
                 stale: false,
             },
-            300,
+            if after.is_empty() { 300 } else { 400 },
             &[],
         )
         .unwrap();
