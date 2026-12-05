@@ -312,11 +312,10 @@ pub(super) async fn execute(
         }
         // Ordinary projects may seed rooms too. Room creation and attribution stay
         // with Coord; an existing live brief is never an implicit replacement.
-        if project.deployment.rooms.keys().any(|definition|project.candidate.definitions.get(definition).is_some_and(|key|project.candidate.files[key].kind == Kind::Brief)) {
-            if let Err(error) = coord_rooms::start(&root,None,None,None).await {
-                return incomplete(&mut value,"brief",error,format!("Inspect {} and repair the reported Coord error, then resume {}.",
-                    command(&config,&["coord","status"])?,command(&config,&["project","prepare",name])?));
-            }
+        if project.deployment.rooms.keys().any(|definition|project.candidate.definitions.get(definition).is_some_and(|key|project.candidate.files[key].kind == Kind::Brief))
+            && let Err(error) = coord_rooms::start(&root,None,None,None).await {
+            return incomplete(&mut value,"brief",error,format!("Inspect {} and repair the reported Coord error, then resume {}.",
+                command(&config,&["coord","status"])?,command(&config,&["project","prepare",name])?));
         }
         for (definition,room) in &project.deployment.rooms {
             if project.candidate.definitions.get(definition).is_some_and(|key|project.candidate.files[key].kind == Kind::Brief) {
