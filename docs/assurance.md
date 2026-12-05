@@ -26,9 +26,9 @@ they must not be waived by generating another snapshot.
 | --- | --- |
 | Map | [PR #1366 at ce6fbf06](https://github.com/craigbalding/safeyolo/pull/1366/commits/ce6fbf06bd47921b87f02637cd4c726937f7c851), [parser repair acceptance](https://github.com/craigbalding/safeyolo/issues/1365#issuecomment-6584281948); the preceding library inventory has [PR #1295 acceptance](https://github.com/craigbalding/safeyolo/issues/856#issuecomment-6497525151) |
 | Workflow | [PR #1078 at 4b0a6a0a](https://github.com/craigbalding/safeyolo/pull/1078/commits/4b0a6a0a76af168cb7036f5c2abb2acbd7164eb2), [artifact action acceptance](https://github.com/craigbalding/safeyolo/issues/1077#issuecomment-6216983788) |
-| Tool lock | [PR #1703 merged as 1bc166a9](https://github.com/craigbalding/safeyolo/commit/1bc166a9b8001dffd2b365dc7637bcb3b10b43d0), including the wcmatch security repair and the [trusted PyYAML input from PR #1586](https://github.com/craigbalding/safeyolo/pull/1586) |
+| Tool lock | [PR #1853 lockfile at 7607eb1a](https://github.com/craigbalding/safeyolo/blob/7607eb1a0865d8ddf9bf17f6bcc6ade4e15153b5/tools/acceptance/uv.lock), filelock 4.3.0 with [independent frozen-environment and cache/lock proof](https://github.com/craigbalding/safeyolo/pull/1853#issuecomment-7426375037); retains [PR #1703's wcmatch security repair](https://github.com/craigbalding/safeyolo/commit/1bc166a9b8001dffd2b365dc7637bcb3b10b43d0) and the [trusted PyYAML input from PR #1586](https://github.com/craigbalding/safeyolo/pull/1586) |
 
-Each corrected hash identifies the exact file bytes at its accepted commit.
+Each corrected hash identifies the exact file bytes at its linked revision.
 This control-pin correction does not promote the product baseline. Wider
 [#837](https://github.com/craigbalding/safeyolo/issues/837)
 and [#838](https://github.com/craigbalding/safeyolo/issues/838) work remains deferred.
