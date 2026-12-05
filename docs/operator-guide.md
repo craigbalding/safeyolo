@@ -570,6 +570,82 @@ then check and apply it. The resolver saves this agent-specific grant in
 policy so you retain decisions made since setup.
 See [policy configuration](installation.md#check-show-and-apply).
 
+## Follow live HTTP traffic
+
+On the operator host, run the following command and then generate traffic in the
+`work` sandbox. Omit `--agent work` to follow all agents. The command starts
+with new observations. It also shows subsequent observations from exchanges
+already in progress. Ordinary proxied HTTP and HTTPS requests need no
+TestContext or packet capture configuration.
+
+```sh
+safeyolo traffic follow --agent work
+```
+
+Each request line (`>`) shows the method and URL. Each response line (`<`)
+shows the status when the proxy observes the response headers. Both carry the
+agent, UTC timestamp and request ID so you can match overlapping exchanges.
+
+Add `--headers` for header pairs and `--body` for incremental body chunks.
+You can use either option on its own. Headers include repeated fields. Body
+chunks contain the observed HTTP payload bytes with any content encoding still
+applied. The terminal escapes control characters and shows binary chunks in
+base64. A long-lived server-sent events (SSE) response can show its first bytes
+while the connection is still open. Ctrl-C ends the command.
+
+### Select harness headers with jq
+
+Run these pipelines on the operator host with `jq` installed. Substitute the
+agent and provider hostname used by your harness. The `--json` stream emits one
+object per line. Request records carry a `host` without the port and an array
+of `[name, value]` pairs when headers are selected. Match host and header names
+case-insensitively. `--unbuffered` makes jq flush each match immediately.
+
+**Print the Codex beta feature header for requests to ChatGPT.** Codex uses
+`x-codex-beta-features` for feature keys enabled in the session. These values
+describe what the client advertises. Establishing a server-side experiment
+assignment requires separate evidence. [Codex client source](https://github.com/openai/codex/blob/a4f5ee362b77f5d11d0ddd4a82d408f2d8fe08dc/codex-rs/core/src/client.rs#L3012-L3035)
+
+```sh
+safeyolo traffic follow --agent work --headers --json |
+  jq --unbuffered -r --arg host chatgpt.com '
+    select(.event == "request" and ((.host // "") | ascii_downcase) == $host)
+    | .id as $id | .headers[]
+    | select((.[0] | ascii_downcase) == "x-codex-beta-features")
+    | [$id, .[1]] | @tsv'
+```
+
+**Print one Anthropic beta per line.** The `anthropic-beta` request header can
+contain multiple feature names. This handles repeated header fields and
+comma-separated values. For example, a request can advertise
+`interleaved-thinking-2025-05-14`. [Anthropic beta headers](https://platform.claude.com/docs/en/api/beta-headers) · [Extended thinking](https://platform.claude.com/docs/en/build-with-claude/extended-thinking)
+
+```sh
+safeyolo traffic follow --agent work --headers --json |
+  jq --unbuffered -r --arg host api.anthropic.com '
+    select(.event == "request" and ((.host // "") | ascii_downcase) == $host)
+    | .headers[] | select((.[0] | ascii_downcase) == "anthropic-beta")
+    | .[1] | split(",")[] | gsub("^\\s+|\\s+$"; "") | select(length > 0)'
+```
+
+**Identify Codex requests advertising its WebSocket protocol beta.** Codex
+uses `OpenAI-Beta: responses_websockets=2026-02-06` on its Responses WebSocket
+handshake. Set the hostname to the one your client uses. [Codex handshake source](https://github.com/openai/codex/blob/a4f5ee362b77f5d11d0ddd4a82d408f2d8fe08dc/codex-rs/core/src/client.rs#L1725-L1750)
+
+```sh
+safeyolo traffic follow --agent work --headers --json |
+  jq --unbuffered -c --arg host chatgpt.com '
+    select(.event == "request" and ((.host // "") | ascii_downcase) == $host)
+    | select(any(.headers[]; (.[0] | ascii_downcase) == "openai-beta"
+                 and .[1] == "responses_websockets=2026-02-06"))
+    | {agent, id, url}'
+```
+
+Body records carry `side` (`request` or `response`) and `data_base64`. Chunks
+can split a text character or an SSE record. A `gap` record gives the number
+of matching events lost when a subscriber fell behind. A disconnect ends the
+command with a diagnostic. The header filters above select request records only.
+
 ## Read traffic and save evidence
 
 For externally generated traffic, the source prototype can bind a named TCP

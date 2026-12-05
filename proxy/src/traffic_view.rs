@@ -15,6 +15,7 @@ use zeroize::{Zeroize, Zeroizing};
 
 pub(crate) mod export;
 mod filter;
+pub(crate) mod follow;
 mod resources;
 pub(crate) use resources::ResourceSubject;
 mod websocket;
@@ -59,6 +60,7 @@ pub enum Side {
 }
 
 pub struct TrafficView {
+    pub(crate) followers: follow::Followers,
     state: Mutex<State>,
     case_sensitive: bool,
 }
@@ -75,6 +77,7 @@ struct State {
 /// Only the view owns retained evidence. A handle holds a weak view reference,
 /// so retaining an exchange cannot keep a stopped process's view alive.
 pub struct Exchange {
+    agent: Option<String>,
     view: Weak<TrafficView>,
     id: Zeroizing<String>,
 }
@@ -227,6 +230,7 @@ impl TrafficView {
     fn with_case_mode(max_flows: usize, max_body_bytes: usize, case_sensitive: bool) -> Self {
         Self {
             case_sensitive,
+            followers: follow::Followers::default(),
             state: Mutex::new(State {
                 rows: IndexMap::new(),
                 scope: Scope::default(),
@@ -247,7 +251,9 @@ impl TrafficView {
     }
 
     pub fn begin(self: &Arc<Self>, info: RequestInfo) -> Arc<Exchange> {
+        self.followers.request(&info);
         let handle = Arc::new(Exchange {
+            agent: info.agent.clone(),
             view: Arc::downgrade(self),
             id: Zeroizing::new(info.id.clone()),
         });
@@ -484,6 +490,13 @@ impl TrafficView {
 }
 
 impl Exchange {
+    pub(crate) fn follow_body(&self, side: Side, data: &[u8]) {
+        if let Some(view) = self.view.upgrade() {
+            view.followers
+                .body(self.agent.as_deref(), &self.id, side, data);
+        }
+    }
+
     /// Only the trusted connection owner supplies durable subject/run identity.
     pub(crate) fn resource_subject(&self, run: &crate::host_runs::AgentRun) {
         self.update(|row| {
@@ -595,6 +608,10 @@ impl Exchange {
             }
             if row.response_head_observed.is_none() {
                 row.response_head_observed = Some(observed);
+                if let Some(view) = self.view.upgrade() {
+                    view.followers
+                        .response(&row.request, observed, status, &row.response_headers);
+                }
             }
         });
         wipe_headers(&mut headers);

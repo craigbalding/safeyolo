@@ -448,7 +448,10 @@ async fn serve_connection(
                 .await
                 .map(close_http_response_unless_upgrade);
             }
-            if request.method() == hyper::Method::GET && request.uri().path() == "/admin/events" {
+            if request.method() == hyper::Method::GET
+                && (request.uri().path() == "/admin/events"
+                    || (!access.events_only && request.uri().path() == "/admin/traffic/follow"))
+            {
                 return serve_events(
                     request,
                     runtime,
@@ -581,7 +584,25 @@ async fn serve_events(
     let handshake = Handshake::request(&mut request).map_err(|_| admin_api::Error::BodyFraming)?;
     // Register before 101 and before the client's canonical snapshot. The
     // shared state receiver retains changes even when invalidations coalesce.
-    let subscription = access.events.subscribe();
+    let subscription = if request.uri().path() == "/admin/traffic/follow" {
+        let Some(stream) = runtime
+            .traffic_view
+            .followers
+            .subscribe(request.uri().query().unwrap_or(""))
+        else {
+            return Ok(hyper::Response::builder()
+                .status(hyper::StatusCode::BAD_REQUEST)
+                .body(
+                    Full::new(Bytes::from_static(b"Invalid traffic follow selection"))
+                        .map_err(|never| match never {})
+                        .boxed(),
+                )
+                .expect("fixed response"));
+        };
+        EventSubscription::Traffic(stream)
+    } else {
+        EventSubscription::Operator(access.events.subscribe())
+    };
     let upgrade = hyper::upgrade::on(request);
     let body = Full::new(Bytes::new())
         .map_err(|never: std::convert::Infallible| match never {})
@@ -599,9 +620,32 @@ async fn serve_events(
     Ok(response)
 }
 
+enum EventSubscription {
+    Operator(crate::operator_events::Subscription),
+    Traffic(crate::traffic_view::follow::Subscription),
+}
+
+impl EventSubscription {
+    async fn next(&mut self) -> Result<Bytes, crate::Error> {
+        match self {
+            Self::Traffic(stream) => stream.next().await,
+            Self::Operator(stream) => loop {
+                let line = stream.next().await?;
+                let mut event = serde_json::from_slice::<serde_json::Value>(&line)?;
+                let eligible = crate::operator_events::is_operator_event(&event)
+                    || event["type"] == "operator_state";
+                crate::credentials::wipe_json(&mut event);
+                if eligible {
+                    return Ok(line);
+                }
+            },
+        }
+    }
+}
+
 async fn stream_events(
     upgraded: hyper::upgrade::Upgraded,
-    mut subscription: crate::operator_events::Subscription,
+    mut subscription: EventSubscription,
     mut stop: watch::Receiver<bool>,
 ) {
     let (read, write) = tokio::io::split(TokioIo::new(upgraded));
@@ -657,14 +701,9 @@ async fn stream_events(
                     let _ = tokio::time::timeout(Duration::from_secs(1), writer.control(Control::Close, &[0x03, 0xf5])).await;
                     return;
                 };
-                let Ok(mut event) = serde_json::from_slice::<serde_json::Value>(&line) else { return };
-                let eligible = crate::operator_events::is_operator_event(&event) || event["type"] == "operator_state";
-                crate::credentials::wipe_json(&mut event);
-                if eligible {
-                    let Ok(line) = String::from_utf8(line.to_vec()) else { return };
-                    if !matches!(tokio::time::timeout(Duration::from_secs(1), writer.message(crate::websocket::Message::text_for_send(line))).await, Ok(Ok(()))) {
-                        return;
-                    }
+                let Ok(line) = String::from_utf8(line.to_vec()) else { return };
+                if !matches!(tokio::time::timeout(Duration::from_secs(1), writer.message(crate::websocket::Message::text_for_send(line))).await, Ok(Ok(()))) {
+                    return;
                 }
             }
         }

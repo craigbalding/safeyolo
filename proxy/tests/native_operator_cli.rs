@@ -3468,3 +3468,6 @@ async fn service_explanation_requires_an_offered_credential_and_keeps_upstream_v
     assert!(authorized["services"]["pending_fixture"]["token"].is_string());
     fixture.stop().await;
 }
+
+#[path = "native_operator_cli/follow.rs"]
+mod follow;

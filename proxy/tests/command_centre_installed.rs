@@ -280,6 +280,10 @@ fi
         404
     );
 
+    let follow = "/admin/traffic/follow?headers=true&body=true";
+    assert_eq!(admin(port, "wrong", "GET", follow, b"").await.0, 401);
+    assert_eq!(admin(events_port, TOKEN, "GET", follow, b"").await.0, 404);
+
     proxy.shutdown().await;
     let restarted = Proxy::start(config.clone()).await.unwrap();
     let restarted_port = admin_port(&config);
