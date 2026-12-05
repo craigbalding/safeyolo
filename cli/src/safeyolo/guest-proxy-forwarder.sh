@@ -37,6 +37,12 @@ fi
 # DOC: docs/DEVELOPERS.md
 upstream="VSOCK-CONNECT:$VSOCK_HOST_CID:$VSOCK_HOST_PORT,retry=20,interval=0.25"
 echo "[guest-proxy-forwarder] 127.0.0.1:${LISTEN_PORT} -> ${upstream} (running as agent)" >&2
-exec /run/sy-proxy-relay -t 600 \
+# Keep one directional summary per exiting pump in the existing guest console.
+# Older images can still forward without statistics. No payload logging.
+set --
+if /run/sy-proxy-relay -h 2>/dev/null | grep -q -- '--statistics'; then
+    set -- --statistics -lp sy-proxy-relay
+fi
+exec /run/sy-proxy-relay "$@" -t 600 \
     "TCP-LISTEN:${LISTEN_PORT},bind=127.0.0.1,reuseaddr,fork,su=agent,max-children=232,backlog=128" \
     "$upstream"

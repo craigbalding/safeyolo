@@ -32,7 +32,7 @@ def _process(proc_root: Path, pid: int, argv: list[str]) -> None:
 def test_current_guest_launcher_is_recognized(tmp_path, monkeypatch, platform):
     """Capture the real launch command without starting a network relay."""
     socat = tmp_path / "socat"
-    socat.write_text(f"#!{sys.executable}\nimport json,sys\nprint(json.dumps(sys.argv))\n")
+    socat.write_text(f"#!{sys.executable}\nimport json,sys\nprint('--statistics' if sys.argv[1:] == ['-h'] else json.dumps(sys.argv))\n")
     socat.chmod(0o700)
     (tmp_path / "safeyolo-guest").symlink_to(socat)
     monkeypatch.setenv("PATH", str(tmp_path), prepend=":")

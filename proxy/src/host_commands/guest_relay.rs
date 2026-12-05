@@ -46,9 +46,8 @@ fn recording(status: &Path, generation: Option<&str>) -> &'static str {
     state
 }
 
-fn observed_time(record: &Value) -> String {
-    record["observed_at"]
-        .as_f64()
+fn event_time(time: &Value) -> String {
+    time.as_f64()
         .and_then(|seconds| {
             time::OffsetDateTime::from_unix_timestamp_nanos((seconds * 1_000_000_000.0) as i128)
                 .ok()
@@ -58,6 +57,120 @@ fn observed_time(record: &Value) -> String {
                 .ok()
         })
         .unwrap_or_else(|| "time unavailable".into())
+}
+
+fn transfers(status: &Path, generation: Option<&str>) -> Value {
+    let history = match crate::guest_commands::read_state_bounded(
+        &status.join("guest-proxy-transfers.json"),
+        32768,
+    ) {
+        Ok(Some(v)) => v,
+        Ok(None) => return json!({"state":"unobserved"}),
+        Err(_) => return json!({"state":"unreadable"}),
+    };
+    let project = || -> Option<Value> {
+        let run = history["generation"].as_str()?;
+        if run.len() != 32 || !run.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return None;
+        }
+        let rows = history["connections"].as_array()?;
+        if rows.len() > 32 {
+            return None;
+        }
+        let mut connections = Vec::new();
+        for row in rows {
+            let phase = row["phase"].as_str()?;
+            if !matches!(phase, "active" | "closed" | "error" | "unknown") {
+                return None;
+            }
+            let mut selected = json!({"id":row["id"].as_u64()?, "phase":phase,
+                "client_port":u16::try_from(row["client_port"].as_u64()?).ok()?,
+                "opened_at":row["opened_at"].as_f64()?});
+            for key in ["to_guest_final", "to_proxy_final"] {
+                selected[key] = json!(row[key].as_bool());
+            }
+            for key in ["to_guest_bytes", "to_proxy_bytes"] {
+                selected[key] = json!(row[key].as_u64());
+            }
+            for key in [
+                "guest_read_eof_at",
+                "proxy_read_eof_at",
+                "closed_at",
+                "to_guest_progress_at",
+                "to_proxy_progress_at",
+            ] {
+                selected[key] = json!(row[key].as_f64());
+            }
+            connections.push(selected);
+        }
+        Some(
+            json!({"state":"retained", "run_id":run, "listener_pid":history["pid"].as_u64()?,
+            "matches_current_run":generation.map(|id| id == run),
+            "scope":"relay_connection", "request_join":"unavailable", "client_receipt":"unknown",
+            "statistics_supported":history["statistics_supported"].as_bool()?,
+            "evicted":history["evicted"].as_u64()?, "unobserved":history["unobserved"].as_u64()?,
+            "connections":connections}),
+        )
+    };
+    project().unwrap_or_else(|| json!({"state":"invalid"}))
+}
+
+fn print_transfers(history: &Value) {
+    if history["state"] != "retained" {
+        println!(
+            "  Guest transfers  {}",
+            history["state"].as_str().unwrap_or("unknown")
+        );
+        return;
+    }
+    println!(
+        "  Guest transfers  run={} listener PID={}  evicted={} unobserved={}",
+        history["run_id"].as_str().unwrap_or("unknown"),
+        history["listener_pid"],
+        history["evicted"],
+        history["unobserved"]
+    );
+    println!(
+        "    socat totals cover each TCP connection, including all HTTP/2 streams. Request association and client receipt are unknown."
+    );
+    if history["matches_current_run"] != true {
+        println!(
+            "    Retained listener history. Its run is previous or the current run is unknown."
+        );
+    }
+    for row in history["connections"].as_array().into_iter().flatten() {
+        let count = |key: &str| {
+            row[key]
+                .as_u64()
+                .map(|n| n.to_string())
+                .unwrap_or_else(|| "unknown".into())
+        };
+        println!(
+            "    Connection {}  guest port {}  last recorded {} at {}  to guest {} B  to proxy {} B  ({})",
+            row["id"],
+            row["client_port"],
+            row["phase"].as_str().unwrap_or("unknown"),
+            event_time(if row["closed_at"].is_null() {
+                &row["opened_at"]
+            } else {
+                &row["closed_at"]
+            }),
+            count("to_guest_bytes"),
+            count("to_proxy_bytes"),
+            if row["to_guest_final"] == true && row["to_proxy_final"] == true {
+                "exit totals"
+            } else {
+                "last available sample"
+            }
+        );
+        println!(
+            "      Last observed progress to guest / proxy: {} / {}. Read EOF from guest / proxy: {} / {}.",
+            event_time(&row["to_guest_progress_at"]),
+            event_time(&row["to_proxy_progress_at"]),
+            event_time(&row["guest_read_eof_at"]),
+            event_time(&row["proxy_read_eof_at"])
+        );
+    }
 }
 
 pub(super) fn observe(status: &Path, generation: Option<&str>) -> Value {
@@ -80,7 +193,7 @@ pub(super) fn observe(status: &Path, generation: Option<&str>) -> Value {
         "source":"guest relay observations retained on the host",
         "transport":"unix", "hop":"guest loopback TCP listener to per-agent Unix socket",
         "boot_phase":"per-run", "run_id":generation, "recording":recording(status, generation),
-        "listener":read("listener"), "last_failure":read("failure"), "last_recovery":read("recovery")
+        "transfers":transfers(status, generation), "listener":read("listener"), "last_failure":read("failure"), "last_recovery":read("recovery")
     })
 }
 
@@ -113,7 +226,7 @@ pub(super) fn print(relay: &Value, attachment: &Value) {
             listener["port"],
             listener["pid"],
             listener["euid"],
-            observed_time(listener)
+            event_time(&listener["observed_at"])
         );
         if let Some(error) = listener["error"].as_str() {
             println!("    Listen error: {error}");
@@ -124,6 +237,7 @@ pub(super) fn print(relay: &Value, attachment: &Value) {
             listener["state"].as_str().unwrap_or("unknown")
         );
     }
+    print_transfers(&relay["transfers"]);
     for (field, label) in [
         ("last_failure", "Last failure"),
         ("last_recovery", "Last recovery"),
@@ -143,7 +257,7 @@ pub(super) fn print(relay: &Value, attachment: &Value) {
             event["outcome"].as_str().unwrap_or("unknown"),
             event["stage"].as_str().unwrap_or("unknown"),
             event["error"].as_str().unwrap_or("unknown"),
-            observed_time(event)
+            event_time(&event["observed_at"])
         );
         if event["retries"].is_number() {
             println!(
@@ -210,10 +324,30 @@ mod tests {
         .unwrap();
         assert_eq!(recording(dir.path(), Some("a")), "restored");
         assert_eq!(recording(dir.path(), Some("b")), "unknown");
-        assert_eq!(
-            observed_time(&json!({"observed_at":1.25})),
-            "1970-01-01T00:00:01.25Z"
-        );
+        assert_eq!(event_time(&json!(1.25)), "1970-01-01T00:00:01.25Z");
+    }
+
+    #[test]
+    fn transfer_history_projects_only_metadata_and_preserves_a_retained_run() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("guest-proxy-transfers.json");
+        let run = "0123456789abcdef0123456789abcdef";
+        let row = json!({"id":4,"client_port":21000,"phase":"closed","opened_at":1.0,
+            "to_guest_bytes":14,"to_proxy_bytes":null,"private":"secret_canary"});
+        let mut h = json!({"generation":run,"pid":42,"connections":[row],"evicted":1,
+            "unobserved":2,"statistics_supported":true});
+        fs::write(&path, h.to_string()).unwrap();
+        let read = transfers(dir.path(), Some("replacement"));
+        assert_eq!(read["matches_current_run"], false);
+        assert_eq!(read["request_join"], "unavailable");
+        assert_eq!(read["connections"][0]["to_guest_bytes"], 14);
+        assert!(read["connections"][0]["to_proxy_bytes"].is_null());
+        assert!(!read.to_string().contains("secret_canary"));
+        h["connections"] = json!(vec![row; 33]);
+        fs::write(&path, h.to_string()).unwrap();
+        assert_eq!(transfers(dir.path(), Some(run))["state"], "invalid");
+        fs::write(&path, vec![b' '; 32769]).unwrap();
+        assert_eq!(transfers(dir.path(), Some(run))["state"], "unreadable");
     }
 
     #[test]

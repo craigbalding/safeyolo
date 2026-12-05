@@ -34,6 +34,7 @@ on:
       - "tests/proxy_contracts/**"
       - "tests/blackbox/proxy_backend.py"
       - "tests/blackbox/installed_guest_proxy_relay.py"
+      - "tests/blackbox/fixtures/relay_h2_client.go"
       - "tests/blackbox/run-tests.sh"
       - "tests/test_blackbox_harness.py"
       - "tests/test_proxy_rust_coord_fixture.py"
@@ -217,7 +218,7 @@ jobs:
             BASE=HEAD~1
           fi
           git diff --name-only "$BASE" HEAD > "$RUNNER_TEMP/changed-paths"
-          if grep -Eq '^(tests/blackbox/installed_guest_proxy_relay\.py$|proxy/|host-executor/|jobs/|scripts/build_hyperlight_jobs\.py$|tests/proxy_contracts/test_(native_policy_cli|native_human_cli|first_agent_launch)\.py$|tests/test_proxy_rust_coord_fixture\.py$|scripts/(cargo_with_space|rust_cache_command)\.sh$|\.github/workflows/(proxy-rust|guest-test-inputs|ci)\.yml$)' "$RUNNER_TEMP/changed-paths"; then
+          if grep -Eq '^(tests/blackbox/(installed_guest_proxy_relay\.py|fixtures/relay_h2_client\.go)$|proxy/|host-executor/|jobs/|scripts/build_hyperlight_jobs\.py$|tests/proxy_contracts/test_(native_policy_cli|native_human_cli|first_agent_launch)\.py$|tests/test_proxy_rust_coord_fixture\.py$|scripts/(cargo_with_space|rust_cache_command)\.sh$|\.github/workflows/(proxy-rust|guest-test-inputs|ci)\.yml$)' "$RUNNER_TEMP/changed-paths"; then
             echo 'rust=true' >> "$GITHUB_OUTPUT"
           elif [ "$?" -ne 1 ]; then
             echo 'ERROR: changed-path matcher failed' >&2
@@ -229,7 +230,7 @@ jobs:
             echo 'ERROR: changed-path matcher failed' >&2
             exit 2
           fi
-          if grep -Eq '^(tests/blackbox/installed_guest_proxy_relay\.py$|guest/command/|proxy/src/(guest_commands|host_lifecycle)|scripts/(build_guest_command|install_native)|cli/src/safeyolo/(guest-|vm\.py|agent_command_supervisor)|cli/tests/test_(agent_command_supervisor|guest_command_observation|vm_recovery_recipe))' "$RUNNER_TEMP/changed-paths"; then
+          if grep -Eq '^(tests/blackbox/(installed_guest_proxy_relay\.py|fixtures/relay_h2_client\.go)$|guest/command/|proxy/src/(guest_commands|host_lifecycle)|scripts/(build_guest_command|install_native)|cli/src/safeyolo/(guest-|vm\.py|agent_command_supervisor)|cli/tests/test_(agent_command_supervisor|guest_command_observation|vm_recovery_recipe))' "$RUNNER_TEMP/changed-paths"; then
             echo 'guest=true' >> "$GITHUB_OUTPUT"
           elif [ "$?" -ne 1 ]; then
             echo 'ERROR: changed-path matcher failed' >&2
@@ -494,12 +495,12 @@ jobs:
           RELAY_BASE: ${{ github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
-          if git diff --quiet "$RELAY_BASE...HEAD" -- guest/command/src/proxy_forwarder.rs cli/src/safeyolo/guest-proxy-forwarder.sh proxy/src/host_commands/guest_relay.rs tests/blackbox/installed_guest_proxy_relay.py; then exit 0; fi
+          if git diff --quiet "$RELAY_BASE...HEAD" -- guest/command/src/proxy_forwarder.rs guest/command/src/proxy_forwarder/ cli/src/safeyolo/guest-proxy-forwarder.sh proxy/src/host_commands/guest_relay.rs tests/blackbox/installed_guest_proxy_relay.py tests/blackbox/fixtures/relay_h2_client.go; then exit 0; fi
           case_dir=$(mktemp -d "$HOME/relay.XXXXXX")
           "$RUNNER_TEMP/uds-host-package/install.sh" --instance-dir "$case_dir/instance" --command-dir "$case_dir/bin" --yes
           codex=$(find "$RUNNER_TEMP/codex-execpolicy/node_modules/@openai/codex-linux-x64" -type f -name codex -print -quit)
           test -x "$codex"
-          .venv/bin/python tests/blackbox/installed_guest_proxy_relay.py --instance "$case_dir/instance" --project "$case_dir/project" --codex "$codex"
+          PYTHONPATH="$PWD/tests/reference" .venv/bin/python -m tests.blackbox.installed_guest_proxy_relay --instance "$case_dir/instance" --project "$case_dir/project" --codex "$codex"
 
       - name: Verify production proxy diagnostics
         if: needs.native-changes.outputs.rust == 'true'
@@ -1034,6 +1035,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Verify the native socket relay
+        run: make -C vm test-relays
+
       - name: Install the pinned Rust toolchain
         if: needs.native-changes.outputs.rust == 'true'
         working-directory: proxy
