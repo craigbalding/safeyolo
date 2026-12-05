@@ -420,7 +420,15 @@ pub(crate) fn list_with_policy(
             "limit must be 1..200; state must be open, claimed, done or cancelled",
         ));
     }
-    let mut rows = tx.prepare("SELECT document_json FROM coord_work WHERE room_id=?1 AND work_id>?2 AND (?3 IS NULL OR state=?3) ORDER BY work_id LIMIT ?4")?;
+    let state_filter = if state.is_some() {
+        "state=?3"
+    } else {
+        "?3 IS NULL"
+    };
+    let mut rows = tx.prepare(&format!(
+        "SELECT document_json FROM coord_work WHERE room_id=?1 AND work_id>?2 AND {state_filter}
+         ORDER BY work_id LIMIT ?4"
+    ))?;
     let mut rows = rows.query(params![room_id, after, state, limit as i64 + 1])?;
     let mut items = Vec::new();
     let mut more = false;

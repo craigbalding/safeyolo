@@ -573,6 +573,7 @@ fn current_native_store_upgrade_keeps_claims_original_receipts_and_unknown_produ
     );
     for name in [
         "coord_work_status_page",
+        "coord_work_room_state_id",
         "coord_work_check_root",
         "coord_work_challenge_root",
     ] {
