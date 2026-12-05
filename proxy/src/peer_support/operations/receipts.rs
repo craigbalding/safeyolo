@@ -13,9 +13,12 @@ fn read(path: &Path) -> Result<Value, Error> {
     Ok(reconcile(receipt, lock.is_none()))
 }
 
+fn directory() -> PathBuf {
+    crate::host_platform::config_dir().join("data/support-operations")
+}
+
 fn paths() -> Result<Vec<PathBuf>, Error> {
-    let directory = crate::host_platform::config_dir().join("data/support-operations");
-    let entries = match std::fs::read_dir(directory) {
+    let entries = match std::fs::read_dir(directory()) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(error) => return Err(error.into()),
@@ -92,7 +95,16 @@ pub(crate) async fn detail(
     current: bool,
 ) -> Result<Value, Error> {
     let mut matches = Vec::new();
-    for path in paths()? {
+    let candidates = if let Some(principal) = initiator {
+        let path = directory().join(receipt_filename(principal, id));
+        if !path.try_exists()? {
+            return Err("original operation receipt unavailable on this owner".into());
+        }
+        vec![path]
+    } else {
+        paths()?
+    };
+    for path in candidates {
         let receipt = read(&path)?;
         let caller: Caller = serde_json::from_value(receipt["initiator"].clone())?;
         if receipt["operation_id"] == id && initiator.is_none_or(|id| caller.principal() == id) {
