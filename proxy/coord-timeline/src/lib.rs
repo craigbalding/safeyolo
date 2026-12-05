@@ -283,11 +283,7 @@ pub fn page(
         result["current"]["factory"] = current["factory"]["reference"].clone();
         // State is current at this read, even when events use an earlier cutoff.
         result["current"]["read_at"] = json!(now);
-        let mut waits = Vec::new();
-        for action in pending.iter().take(20) {
-            waits.push(wait(conn, room, action, cutoff)?);
-        }
-        result["pending"] = json!(waits);
+        result["pending"] = json!(waits(conn, room, pending, cutoff)?);
         result["pending_truncated"] = json!(pending.len() > 20);
         let mut invocations = supervisor::invocations(conn, room, id, cutoff)?;
         result["invocations_truncated"] = json!(invocations.len() > 16);
@@ -416,6 +412,19 @@ fn duration(start: Option<i64>, end: Option<i64>) -> Value {
         .and_then(|(a, b)| b.checked_sub(a))
         .filter(|n| *n >= 0)
         .map_or(Value::Null, |v| json!(v))
+}
+
+pub fn waits(
+    conn: &Connection,
+    room: &str,
+    pending: &[Value],
+    cutoff: i64,
+) -> rusqlite::Result<Vec<Value>> {
+    pending
+        .iter()
+        .take(20)
+        .map(|action| wait(conn, room, action, cutoff))
+        .collect()
 }
 
 fn wait(conn: &Connection, room: &str, action: &Value, cutoff: i64) -> rusqlite::Result<Value> {

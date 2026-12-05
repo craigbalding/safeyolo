@@ -1114,6 +1114,7 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
                 .filter_map(|field| field.split_once('='))
                 .collect();
             let timeline = query.get("timeline") == Some(&"true");
+            let summaries = query.get("timeline_summaries") == Some(&"true");
             let after = services::decode_name(query.get("after").copied().unwrap_or(""))?;
             let limit = match query.get("limit").copied().unwrap_or("50").parse::<usize>() {
                 Ok(limit) => limit,
@@ -1156,14 +1157,28 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
                 let mut conn = crate::coord_rooms::open(&root)
                     .map_err(|e| crate::coord_rooms::work::WorkError(503, e.to_string()))?;
                 if id.is_none() {
-                    crate::coord_rooms::work::list(
+                    let mut page = crate::coord_rooms::work::list(
                         &mut conn,
                         &room,
                         crate::coord_rooms::work::Actor::Operator,
                         &after,
                         limit,
                         filter.as_deref(),
-                    )
+                    )?;
+                    if summaries {
+                        for work in page["items"].as_array_mut().expect("work page") {
+                            let id = work["work_id"].as_str().expect("canonical work ID");
+                            if let Ok(summary) = crate::coord_rooms::work::timeline::list_summary(
+                                &mut conn,
+                                &room,
+                                id,
+                                policy.as_deref(),
+                            ) {
+                                work["timeline_summary"] = summary;
+                            }
+                        }
+                    }
+                    Ok(page)
                 } else if timeline {
                     crate::coord_rooms::work::timeline::read(
                         &mut conn,

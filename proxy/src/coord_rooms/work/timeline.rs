@@ -13,8 +13,57 @@ pub(crate) fn read(
     let tx = conn.transaction()?;
     let room_id = authorize(&tx, room, actor, false)?;
     let root = current(&tx, &room_id, id)?;
+    let (pending, truncated) = pending_actions(&tx, &room_id, room, id, policy, stale)?;
+    let mut result =
+        safeyolo_coord_timeline::page(&tx, &room_id, room, id, options, now(), &pending)
+            .map_err(|error| WorkError(error.0, error.1))?;
+    let mut described = serde_json::to_value(&root)?;
+    described["acceptance_status"] = acceptance::status_with_policy(&tx, &root, policy)?;
+    if stale {
+        described = offline(described);
+    }
+    let status = &described["acceptance_status"];
+    let mut summary = json!({"state":status["state"],"reason":status["reason"],
+        "target_generation":status["target_generation"],"requirements_version":status["requirements_version"]});
+    if let Some(recorded) = status.get("recorded_state") {
+        summary["recorded_state"] = recorded.clone();
+    }
+    result["current"]["acceptance_status"] = summary;
+    result["related_work_truncated"] = json!(truncated);
+    result["current"]["assignment"] = json!(root.assignee);
+    Ok(result)
+}
+
+/// Operator list rows need the current state and waits, without the event page,
+/// supervisor invocations or private publication metadata of a detail read.
+pub(crate) fn list_summary(
+    conn: &mut Connection,
+    room: &str,
+    id: &str,
+    policy: Option<&crate::policy::Policy>,
+) -> Result<Value, WorkError> {
+    let tx = conn.transaction()?;
+    let room_id = authorize(&tx, room, Actor::Operator, false)?;
+    let root = current(&tx, &room_id, id)?;
+    let (pending, _) = pending_actions(&tx, &room_id, room, id, policy, false)?;
+    let observed = now();
+    let waits = safeyolo_coord_timeline::waits(&tx, &room_id, &pending, observed)?;
+    Ok(json!({"current":{"version":root.version,"state":root.state,
+        "claim_generation":root.claim_generation,"target_generation":root.target_generation},
+        "status":"partial","observed_at":observed,"pending":waits,
+        "source":{"recorder":"coord","clock":"unix_ms","precision_ms":1,"freshness":"current"}}))
+}
+
+fn pending_actions(
+    conn: &Connection,
+    room_id: &str,
+    room: &str,
+    id: &str,
+    policy: Option<&crate::policy::Policy>,
+    stale: bool,
+) -> Result<(Vec<Value>, bool), WorkError> {
     let mut pending = Vec::new();
-    let mut query = tx.prepare("SELECT document_json FROM coord_work WHERE room_id=?1 AND (work_id=?2 OR json_extract(document_json,'$.check.subject.root_work_id')=?2 OR json_extract(document_json,'$.challenge.subject.root_work_id')=?2) ORDER BY work_id=?2 DESC,work_id LIMIT 201")?;
+    let mut query = conn.prepare("SELECT document_json FROM coord_work WHERE room_id=?1 AND (work_id=?2 OR json_extract(document_json,'$.check.subject.root_work_id')=?2 OR json_extract(document_json,'$.challenge.subject.root_work_id')=?2) ORDER BY work_id=?2 DESC,work_id LIMIT 201")?;
     let rows = query.query_map(params![room_id, id], |r| r.get::<_, String>(0))?;
     let mut count = 0;
     'works: for row in rows {
@@ -24,7 +73,7 @@ pub(crate) fn read(
         }
         let work: Work = serde_json::from_str(&row?)?;
         let mut described = serde_json::to_value(&work)?;
-        described["acceptance_status"] = acceptance::status_with_policy(&tx, &work, policy)?;
+        described["acceptance_status"] = acceptance::status_with_policy(conn, &work, policy)?;
         if stale {
             described = offline(described);
         }
@@ -56,11 +105,11 @@ pub(crate) fn read(
             {
                 let mut value = serde_json::to_value(action)?;
                 value["participant"] = json!(participant);
-                if let Some((at, source)) = decision_ready_at(&tx, &work, &value)? {
+                if let Some((at, source)) = decision_ready_at(conn, &work, &value)? {
                     value["ready_at"] = json!(at);
                     value["ready_at_source"] = json!(source);
                 }
-                value["room_access"] = match authorize(&tx, room, actor, false) {
+                value["room_access"] = match authorize(conn, room, actor, false) {
                     Ok(_) => "current",
                     Err(WorkError(403 | 404, _)) => "unavailable",
                     Err(_) => "unknown",
@@ -79,24 +128,8 @@ pub(crate) fn read(
             }
         }
     }
-    let mut result =
-        safeyolo_coord_timeline::page(&tx, &room_id, room, id, options, now(), &pending)
-            .map_err(|error| WorkError(error.0, error.1))?;
-    let mut described = serde_json::to_value(&root)?;
-    described["acceptance_status"] = acceptance::status_with_policy(&tx, &root, policy)?;
-    if stale {
-        described = offline(described);
-    }
-    let status = &described["acceptance_status"];
-    let mut summary = json!({"state":status["state"],"reason":status["reason"],
-        "target_generation":status["target_generation"],"requirements_version":status["requirements_version"]});
-    if let Some(recorded) = status.get("recorded_state") {
-        summary["recorded_state"] = recorded.clone();
-    }
-    result["current"]["acceptance_status"] = summary;
-    result["related_work_truncated"] = json!(count > 200 || pending.len() > 20);
-    result["current"]["assignment"] = json!(root.assignee);
-    Ok(result)
+    let truncated = count > 200 || pending.len() > 20;
+    Ok((pending, truncated))
 }
 
 /// Eligibility and action identity come from `actions::for_work`. These are

@@ -186,7 +186,7 @@ async fn listing(
     options: &Options,
     factory: Option<(&str, &str)>,
 ) -> Result<Value, Error> {
-    let query = format!(
+    let mut query = format!(
         "after={}&limit={}{}",
         crate::coord_tools::segment(&options.after),
         options.limit,
@@ -196,6 +196,9 @@ async fn listing(
             .map(|s| format!("&state={s}"))
             .unwrap_or_default()
     );
+    if factory.is_none() {
+        query.push_str("&timeline_summaries=true");
+    }
     let (page, fresh) = match admin(root, room, &query).await {
         Ok(value) => (value, true),
         Err(error) => {
@@ -221,6 +224,7 @@ async fn listing(
         }
     };
     let mut items = Vec::new();
+    let mut summaries = Vec::new();
     // Select the audience and retained Factory before serializing any Work.
     for work in page["items"].as_array().into_iter().flatten() {
         if factory.is_some_and(|(name, snapshot)| {
@@ -229,6 +233,7 @@ async fn listing(
         }) {
             continue;
         }
+        summaries.push(work.get("timeline_summary"));
         items.push(fields(
             work,
             &[
@@ -243,12 +248,25 @@ async fn listing(
         ));
     }
     if factory.is_none() {
-        let summaries = futures_util::future::join_all(
-            items
-                .iter()
-                .filter_map(|item| item["work_id"].as_str())
-                .map(|id| read(root, room, id, "", 1)),
-        )
+        // A stopped or older proxy, or a failed individual projection, still
+        // uses the ordinary detail path with its existing per-item recovery.
+        let summaries = futures_util::future::join_all(items.iter().zip(summaries).map(
+            |(item, summary)| async move {
+                match summary {
+                    Some(summary) => Ok(summary.clone()),
+                    None => {
+                        read(
+                            root,
+                            room,
+                            item["work_id"].as_str().expect("listed work ID"),
+                            "",
+                            1,
+                        )
+                        .await
+                    }
+                }
+            },
+        ))
         .await;
         for (item, summary) in items.iter_mut().zip(summaries) {
             match summary {
