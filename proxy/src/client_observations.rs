@@ -24,6 +24,7 @@ pub(crate) enum Stage {
     Completed,
     Failed,
     Interrupted,
+    ProcessExited,
 }
 
 #[derive(Clone, Copy, Serialize, Deserialize)]
@@ -45,6 +46,14 @@ struct Event {
     auth: Auth,
     #[serde(skip_serializing_if = "Option::is_none")]
     backoff_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    process_exit: Option<ProcessExit>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct ProcessExit {
+    code: Option<i32>,
+    signal: Option<i32>,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -139,6 +148,31 @@ impl Trace {
     }
 
     pub(crate) fn event(&self, stage: Stage, backoff_ms: Option<u64>) {
+        self.record_event(stage, backoff_ms, None);
+    }
+
+    pub(crate) fn record_process_exit(
+        &self,
+        code: Option<i32>,
+        signal: Option<i32>,
+        interrupted: bool,
+    ) {
+        let stage = if interrupted || signal.is_some() {
+            Stage::Interrupted
+        } else if code.is_some_and(|code| code != 0) {
+            Stage::Failed
+        } else {
+            Stage::ProcessExited
+        };
+        self.record_event(stage, None, Some(ProcessExit { code, signal }));
+    }
+
+    fn record_event(
+        &self,
+        stage: Stage,
+        backoff_ms: Option<u64>,
+        process_exit: Option<ProcessExit>,
+    ) {
         let Some(dir) = &self.dir else { return };
         if !valid_id(&self.run) || !known_client(&self.client) {
             return;
@@ -173,6 +207,7 @@ impl Trace {
                                 / 1_000_000) as i64,
                             stage,
                             backoff_ms,
+                            process_exit,
                         });
                         return guest_commands::write_json(
                             &dir.join(FILE),
@@ -225,7 +260,7 @@ impl Trace {
         );
     }
 
-    pub(crate) fn client_event(&self, value: &Value) {
+    pub(crate) fn client_event(&self, value: &Value) -> bool {
         use Stage::*;
         let kind = value["type"].as_str().unwrap_or("");
         let stage = match (self.client.as_str(), kind) {
@@ -240,7 +275,7 @@ impl Trace {
                 Retrying
             }
             ("pi", "auto_retry_start") => Retrying,
-            ("pi", "agent_end") if value["willRetry"] == true => return,
+            ("pi", "agent_end") if value["willRetry"] == true => return false,
             ("pi", "agent_end") => match value["messages"]
                 .as_array()
                 .and_then(|ms| ms.iter().rev().find(|m| m["role"] == "assistant"))
@@ -249,14 +284,14 @@ impl Trace {
                 Some("aborted") => Interrupted,
                 Some("error") => Failed,
                 Some("stop" | "length" | "toolUse") => Completed,
-                _ => return,
+                _ => return false,
             },
             ("claude", "system") if value["subtype"] == "init" => TurnStarted,
             ("claude", "result") if value["subtype"] == "success" && value["is_error"] == false => {
                 Completed
             }
             ("claude", "result") => Failed,
-            _ => return,
+            _ => return false,
         };
         self.event(
             stage,
@@ -266,6 +301,7 @@ impl Trace {
                 None
             },
         );
+        matches!(stage, Completed | Failed | Interrupted)
     }
 }
 
@@ -284,6 +320,9 @@ pub(crate) fn diagnose(dir: &Path, run: Option<&str>) -> Value {
                     };
                     let mut value = json!(event);
                     value["provider_route"] = json!(route);
+                    if value["process_exit"].is_object() {
+                        value["client_terminal_receipt"] = json!("unavailable");
+                    }
                     value
                 })
                 .partition(|event| run.is_none_or(|id| event["run"] == id));
@@ -330,7 +369,7 @@ pub(crate) fn print(value: &Value) {
                 None => "recorded run",
             };
             println!(
-                "  Client {}  {}  {}  {}  auth={}  provider_route={}  run={} ({})  invocation={}  launch={}{}",
+                "  Client {}  {}  {}  {}  auth={}  provider_route={}  run={} ({})  invocation={}  launch={}{}{}",
                 source,
                 crate::operator_output::timeline_time(&e["at_ms"]),
                 e["client"].as_str().unwrap_or(""),
@@ -344,6 +383,18 @@ pub(crate) fn print(value: &Value) {
                 e["backoff_ms"]
                     .as_u64()
                     .map(|n| format!("  backoff={n}ms"))
+                    .unwrap_or_default(),
+                e["process_exit"]
+                    .as_object()
+                    .map(|exit| format!(
+                        "  local process exit={} signal={}  client terminal receipt unavailable",
+                        exit["code"]
+                            .as_i64()
+                            .map_or_else(|| "unknown".into(), |n| n.to_string()),
+                        exit["signal"]
+                            .as_i64()
+                            .map_or_else(|| "none".into(), |n| n.to_string())
+                    ))
                     .unwrap_or_default()
             );
         }

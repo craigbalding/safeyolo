@@ -784,7 +784,7 @@ nodes:
         - path: proxy/tests/native_coord/supervision.rs
           sha256: c5ab9187ce88810f8bc8bdc067cfbe6f0e95e63b64d66a1f8cd2c3b908dfeb82
         - path: proxy/src/coord_supervisor/process.rs
-          sha256: 3bfd5e58d5670cf9aa5b2b99f24ed7b926af1cc43f7263cdc155d8dd9ac0d634
+          sha256: 7c3a518eda6d78c06e4e8a363f7f75378c55e671a26b84d9511c47661ae857a2
         - path: proxy/src/coord_supervisor.rs
           sha256: ba5ae11dc9bfe4fe6a9b84f081465a5da07635f202264e17debb1c0f3edf0915
         - path: proxy/src/coord_supervisor/guest.rs
@@ -893,7 +893,7 @@ nodes:
       obtain_from: "the exact operator-approved trusted-base SafeYolo Git object"
       sources:
         - path: cli/tests/test_codex_coord_supervisor.py
-          sha256: 070986770d23ae22d7aee6b4fc1edd1063b8b6b035988129c61988c51696ba38
+          sha256: 267dcaffa71a34ee0d2f3ff85661bc880d94793910fe1e381b0b24bfe021a0ef
         - path: cli/tests/test_agent_command_supervisor.py
           sha256: 241bf2aba99b2d5bb155773d239a9b15fe8a851306cf5b9297ae312e66f05fad
         - path: tests/proxy_contracts/test_native_factory_cli.py

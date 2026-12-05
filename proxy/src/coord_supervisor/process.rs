@@ -976,6 +976,7 @@ pub(super) async fn invoke(
         supervisor,
         &json!({"type":"safeyolo.supervisor", "event":"start", "detail":"bounded harness invocation started; canonical work checkpointed"}),
     );
+    let mut client_terminal_reported = false;
     let result=async {
         let mut stdin=child.stdin.take().ok_or("harness stdin is missing")?;
         tokio::time::timeout_at(deadline,async{stdin.write_all(prompt.as_bytes()).await?;stdin.shutdown().await}).await??;
@@ -999,7 +1000,7 @@ pub(super) async fn invoke(
                     match serde_json::from_slice::<Value>(&line) {
                         Ok(event)=>{
                             if !claude || (event["parent_tool_use_id"].is_null() && event["session_id"].as_str()==supervisor.state.thread_id.as_deref()) {
-                                trace.client_event(&event);
+                                client_terminal_reported |= trace.client_event(&event);
                             }
                             events.consume(supervisor,&event,&invoked)?;
                             if events.started && supervisor.state.invocation.as_ref().unwrap().observation.startup_at.is_none() {
@@ -1048,13 +1049,9 @@ pub(super) async fn invoke(
     cleanup_result?;
     let exit_status = child.wait().await?;
     let exit_success = exit_status.success();
-    if !result
-        .as_ref()
-        .is_ok_and(|events| events.completed || events.failed || events.harness_failed)
-        && (!exited_before_cleanup
-            || std::os::unix::process::ExitStatusExt::signal(&exit_status).is_some())
-    {
-        trace.event(Stage::Interrupted, None);
+    let exit_signal = std::os::unix::process::ExitStatusExt::signal(&exit_status);
+    if !client_terminal_reported {
+        trace.record_process_exit(exit_status.code(), exit_signal, !exited_before_cleanup);
     }
     let observation = &mut supervisor.state.invocation.as_mut().unwrap().observation;
     observation.finished_at = Some(observed_at());
@@ -1067,7 +1064,7 @@ pub(super) async fn invoke(
         .into(),
     );
     observation.exit_code = exit_status.code();
-    observation.exit_signal = std::os::unix::process::ExitStatusExt::signal(&exit_status);
+    observation.exit_signal = exit_signal;
     supervisor.state.save(&supervisor.state_path)?;
     telemetry.observations(supervisor);
     telemetry.push(

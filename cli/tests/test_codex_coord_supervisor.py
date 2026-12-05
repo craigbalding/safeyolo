@@ -1828,7 +1828,61 @@ assert attempt()==503
     command = [str(operator), "--dangerously-allow-root", "--instance-dir", str(instance), "agent", "diagnostics", "forge", "--json"]
     report = json.loads(subprocess.check_output(command, text=True))
     diagnosed = report["client_observations"]["guest"]["events"]
-    assert diagnosed == [dict(event, provider_route="unknown") for event in events]
+    assert diagnosed == [dict(event, provider_route="unknown", **(
+        {"client_terminal_receipt": "unavailable"} if "process_exit" in event else {}
+    )) for event in events]
+
+
+@pytest.mark.parametrize("ending", ["completed", "signal", "exit_error", "deadline", "malformed", "exit_zero"])
+def test_host_diagnostic_retains_unreported_process_ending(binary, fixture, ending):
+    """Offline diagnosis separates a known local ending from an unavailable client result."""
+    _coord, env, config, state, harness, capture = fixture
+    instance = config.parent / "instance"
+    home = instance / "agents/forge/home"
+    home.parent.mkdir(parents=True)
+    Path(env["HOME"]).rename(home)
+    env.update(HOME=str(home), CODEX_HOME=str(home / ".codex"),
+               SAFEYOLO_HOST_GENERATION="a" * 32, SAFEYOLO_GUEST_LAUNCH_ID="launch-" + "b" * 32)
+    (instance / "config.toml").write_text("admin_port=0\n")
+    (instance / "policy.toml").write_text('budget=12000\n[agents.forge]\nagent_id="ag-' + "a" * 32 + '"\n')
+    harness_script(harness, binary, capture)
+    faults = {"signal": "os.kill(os.getpid(),15)", "exit_error": "sys.exit(1)",
+              "deadline": "time.sleep(90)", "malformed": "print('canary-malformed',flush=True);sys.exit(1)",
+              "exit_zero": "sys.exit(0)"}
+    if ending != "completed":
+        harness.write_text(harness.read_text().replace("for index in range(", faults[ending] + "\nfor index in range(", 1))
+    result = run(binary, fixture, timeout=40)
+    saved = json.loads(state.read_text())
+    command = [str(binary.with_name("safeyolo")), "--dangerously-allow-root", "--instance-dir",
+               str(instance), "agent", "diagnostics", "forge", "--json"]
+    report = subprocess.run(command, capture_output=True, text=True, timeout=10)
+    assert report.returncode == 0, report.stderr
+    (config.parent / "diagnostic.json").write_text(report.stdout)
+    history = json.loads(report.stdout)["client_observations"]["guest"]["events"]
+    last = history[-1]
+    assert {event["run"] for event in history} == {"a" * 32}
+    assert {event["launch"] for event in history} == {"launch-" + "b" * 32}
+    assert {event["invocation"] for event in history} == {saved["invocation"]["observation"]["id"].removeprefix("invocation-")}
+    assert "canary-" not in report.stdout
+    if ending == "completed":
+        assert result.returncode == 0, result.stderr
+        assert last["stage"] == "completed" and "process_exit" not in last
+        assert "client_terminal_receipt" not in last
+    else:
+        assert result.returncode != 0
+        expected = {"signal": "interrupted", "exit_error": "failed", "deadline": "interrupted",
+                    "malformed": "failed", "exit_zero": "process_exited"}
+        assert last["stage"] == expected[ending], result.stderr
+        assert last["client_terminal_receipt"] == "unavailable"
+        observed = saved["invocation"]["observation"]
+        assert last["process_exit"] == {"code": observed["exit_code"], "signal": observed["exit_signal"]}
+        if ending in {"signal", "deadline"}:
+            assert last["process_exit"] == {"code": None, "signal": 15}
+        else:
+            assert last["process_exit"] == {"code": 0 if ending == "exit_zero" else 1, "signal": None}
+        assert observed["finish"] == ("interrupted" if ending == "deadline" else "exit")
+        assert saved["phase"] == "uncertain"
+        assert saved["owned_process"] is None
 
 
 def test_native_turn_history_separates_threads_turns_and_reported_backoff(binary, fixture):
