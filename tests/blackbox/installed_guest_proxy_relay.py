@@ -9,6 +9,7 @@ import shutil
 import socket
 import stat
 import subprocess
+import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -60,8 +61,8 @@ def wait_for(observe, description, timeout=30):
         time.sleep(0.1)
 
 
-def verify(instance, project, codex, endpoint):
-    name = "relay-proof"
+def verify(instance, project, codex, endpoint, *, private):
+    name = "relay-private" if private else "relay-proof"
     cli = [str(instance / "bin/safeyolo"), "--instance-dir", str(instance)]
     agent = instance / "agents" / name
     status = agent / "status"
@@ -70,7 +71,10 @@ def verify(instance, project, codex, endpoint):
     failure = status / "guest-proxy-failure.json"
 
     def run(*args, check=True, timeout=120):
-        return subprocess.run([*cli, *args], check=check, timeout=timeout, text=True, capture_output=True)
+        # Exercise both the runner's default and the owner-only permissions
+        # observed in #1870. The installed CLI creates the real socket itself.
+        return subprocess.run([*cli, *args], check=check, timeout=timeout, text=True, capture_output=True,
+                              umask=0o077 if private else -1)
 
     def guest(command, **opts):
         return run("agent", "shell", name, "-c", command, **opts)
@@ -87,7 +91,7 @@ def verify(instance, project, codex, endpoint):
             fixture.bind(str(path))
         path.chmod(mode)
 
-    project.mkdir(mode=0o700)
+    project.mkdir(mode=0o700, parents=True)
     shutil.copy2(codex, project / "codex")
     run("agent", "create", name, "--folder", str(project))
     try:
@@ -97,13 +101,20 @@ def verify(instance, project, codex, endpoint):
         assert relay["run_id"] == json.loads((agent / "runtime.json").read_text())["run_id"]
         listener = relay["listener"]
         assert listener["port"] == 8080 and listener["euid"] == 1000 and listener["outcome"] == "listening"
-        assert guest("id -u; stat -c '%u %a' /safeyolo/proxy; cat /proc/1/comm; "
-                     f"awk '/^PPid:/ {{print $2}} /^Uid:/ {{print $2, $3}}' /proc/{listener['pid']}/status").stdout.split() == [
-                         "1000", "1000", "700", "guest-init-per-", "1", "1000", "1000"]
-        assert stat.S_IMODE(path.parent.stat().st_mode) == 0o700
+        identity = guest("id -u; stat -c '%u %a' /safeyolo/proxy; "
+                         "tr '\\000' ' ' </proc/1/cmdline; echo; "
+                         f"awk '/^PPid:/ {{print $2}} /^Uid:/ {{print $2, $3}}' /proc/{listener['pid']}/status")
+        print(f"Installed run {relay['run_id']}, port 8080, PID {listener['pid']}. "
+              f"Guest UID, socket directory, PID 1 command, relay parent and UIDs:\n{identity.stdout}", flush=True)
+        directory_mode = stat.S_IMODE(path.parent.stat().st_mode)
+        lines = identity.stdout.strip().splitlines()
+        assert lines[0] == "1000" and lines[1] == f"1000 {directory_mode:o}", lines
+        assert "guest-init-per-run" in lines[2], lines
+        assert lines[3:] == ["1", "1000 1000"], lines
+        if private:
+            assert directory_mode == 0o700, lines
         sockets = guest("cat /proc/net/tcp").stdout.splitlines()[1:]
-        assert sum(row.split()[1] == "0100007F:1F90" and row.split()[3] == "0A" for row in sockets) == 1
-        print(f"Installed run {relay['run_id']}, one port 8080 listener, PID {listener['pid']}, UID 1000", flush=True)
+        assert sum(row.split()[1] == "0100007F:1F90" and row.split()[3] == "0A" for row in sockets) == 1, sockets
         ids = set()
         for _ in range(12):
             reply = hit()
@@ -156,12 +167,17 @@ def verify(instance, project, codex, endpoint):
         offline = diagnostics()
         assert offline["last_failure"] == denied and offline["last_recovery"] == recovery
         assert offline["listener"] == listener and not path.exists()
+        assert stat.S_IMODE(path.parent.stat().st_mode) == directory_mode
         human = run("agent", "diagnostics", name).stdout
         assert "Permission denied" in human and "20 retries" in human and "Last recovery" in human
         records = list(status.glob("guest-proxy-*.json"))
         assert len(records) == 3 and all(p.stat().st_size <= 2048 for p in records)
         assert all("private-sample-1870" not in p.read_text() for p in records)
         print(human, flush=True)
+    except (AssertionError, OSError, subprocess.SubprocessError):
+        report = run("agent", "diagnostics", name, check=False)
+        print(report.stdout, report.stderr, file=sys.stderr, flush=True)
+        raise
     finally:
         if failure.is_dir():
             failure.rmdir()
@@ -181,7 +197,9 @@ def main():
         thread = threading.Thread(target=server.serve_forever)
         thread.start()
         try:
-            verify(args.instance, args.project, args.codex, f"http://127.0.0.3:{server.server_port}")
+            for private in (False, True):
+                project = args.project / ("private" if private else "default")
+                verify(args.instance, project, args.codex, f"http://127.0.0.3:{server.server_port}", private=private)
         except subprocess.CalledProcessError as error:
             raise RuntimeError(f"fixture command exited {error.returncode}: {error.stdout[-2000:]} {error.stderr[-3000:]}") from error
         finally:
