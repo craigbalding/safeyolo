@@ -1,11 +1,11 @@
-name: Independent index acceptance
+name: Independent Coord read acceptance
 on:
   push:
     branches: [codex/independent-index-evidence]
 permissions:
   contents: read
 jobs:
-  adoption:
+  coord-pages:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -17,7 +17,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 43dcc22abee962e57abd02732c90d994f6e2df0d
+          ref: 2c87b0bc44c035e6a457f19c13f9b898c6ec80ff
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -29,9 +30,45 @@ jobs:
           version: "0.12.8"
       - run: uv sync --frozen --group dev --python 3.12
       - working-directory: proxy
-        run: cargo build --locked -p safeyolo-proxy --bin safeyolo --bin safeyolo-proxy
+        run: cargo build --locked -p safeyolo-proxy --bin safeyolo --bin safeyolo-proxy --bin safeyolo-coord
+      - name: Resolve verified native broker
+        env:
+          SAFEYOLO_NATS_TEST_INSTANCE: independent-review
+          SAFEYOLO_COORD_DATA_DIR: /tmp/broker-inputs
+        run: |
+          PYTHONPATH=tests/reference uv run --frozen python - <<'PYTHON'
+          import os
+          from safeyolo.coord.nats_runtime import ensure_binary
+          with open(os.environ["GITHUB_ENV"], "a") as out:
+              print(f"SAFEYOLO_COORD_NATS_BINARY={ensure_binary()}", file=out)
+          PYTHON
       - run: |
-          set -o pipefail
-          cp review-input/review-evidence/test_legacy_evidence.py tests/proxy_contracts/test_independent_legacy_evidence.py
-          uv run --frozen pytest -q -s tests/proxy_contracts/test_independent_legacy_evidence.py | tee "$RUNNER_TEMP/legacy.log"
-          while read -r line; do echo "::notice::$line"; done < <(grep 'MISS rows=' "$RUNNER_TEMP/legacy.log")
+          cp review-input/review-evidence/test_coord_pages.py tests/proxy_contracts/test_independent_coord_pages.py
+          uv run --frozen pytest -q -s --junitxml="$RUNNER_TEMP/actual.xml" \
+            tests/proxy_contracts/test_independent_coord_pages.py \
+            tests/proxy_contracts/test_work_timeline.py::test_paging_rechecks_access_and_failed_telemetry_preserves_work \
+            tests/proxy_contracts/test_timeline_journey.py::test_ten_timeline_rows_use_one_admin_request \
+            tests/proxy_contracts/test_timeline_journey.py::test_factory_batches_selected_work_and_follows_only_observed_blocker \
+            tests/proxy_contracts/test_timeline_journey.py::test_admin_signal_batch_returns_exact_revisions_after_a_signal_changes \
+            tests/proxy_contracts/test_timeline_journey.py::test_native_list_waits_match_the_same_current_work \
+            tests/proxy_contracts/test_timeline_journey.py::test_live_journey_reuses_historical_show_and_freezes_stale_ages \
+            tests/proxy_contracts/test_watch_stream_recovery.py::test_watch_batches_cold_and_changed_signals_and_skips_unchanged_revisions | tee "$RUNNER_TEMP/live.log"
+      - name: Record independent results
+        if: always()
+        run: |
+          python - <<'PYTHON'
+          import os
+          import pathlib
+          import xml.etree.ElementTree as ET
+          path = pathlib.Path(os.environ["RUNNER_TEMP"])
+          if (path / "actual.xml").exists():
+              for case in ET.parse(path / "actual.xml").findall(".//testcase"):
+                  failure = case.find("failure")
+                  error = case.find("error")
+                  reason = failure if failure is not None else error
+                  message = "passed" if reason is None else reason.attrib["message"][:280]
+                  print(f'::notice::{case.attrib["name"]}: {message}')
+              for line in (path / "live.log").read_text().splitlines():
+                  if "REVIEW" in line:
+                      print("::notice::" + line)
+          PYTHON
