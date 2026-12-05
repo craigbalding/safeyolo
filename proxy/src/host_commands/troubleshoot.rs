@@ -165,6 +165,7 @@ async fn reply_to_request(
     file: &fs::File,
     directory: &Path,
     previous: &mut Option<uuid::Uuid>,
+    investigator: &str,
     check_recipient: &impl Fn() -> Result<(), Error>,
     read: impl AsyncFn(&str) -> Value,
 ) -> Result<(), Error> {
@@ -175,7 +176,10 @@ async fn reply_to_request(
         return Ok(());
     }
     check_recipient()?;
-    let result = read(&query).await;
+    let mut result = read(&query).await;
+    if query == "list" && result["references"].is_array() {
+        result["investigator_reference"] = json!(format!("agents/{investigator}"));
+    }
     let reply = json!({"id":id.to_string(),"result":result});
     check_recipient()?;
     guest_commands::write_json_with_mode(&directory.join("reply.json"), &reply, 0o644)?;
@@ -277,6 +281,7 @@ pub(super) async fn run(name: &str) -> Result<i32, Error> {
                 inbox.as_file(),
                 session.path(),
                 &mut previous,
+                &recipient.agent_id,
                 &check,
                 read_in_worker,
             )
@@ -360,7 +365,8 @@ mod tests {
         let share = tempfile::tempdir().unwrap();
         let status = tempfile::tempdir().unwrap();
         let session = tempfile::Builder::new()
-            .prefix(SESSION_PREFIX)
+            .prefix(&format!("{SESSION_PREFIX}{}", uuid::Uuid::new_v4()))
+            .rand_bytes(0)
             .tempdir_in(share.path())
             .unwrap();
         let inbox =
@@ -373,18 +379,16 @@ mod tests {
         fs::write(&helper, &guest).unwrap();
         fs::write(session.path().join("query"), &guest).unwrap();
         fs::write(session.path().join(".recipient-generation"), "current").unwrap();
-        fs::write(
-            share.path().join("host-launch-context.json"),
-            r#"{"generation":"current","agent_id":"ag-adviser"}"#,
-        )
-        .unwrap();
+        // The guest must work without reading the host-private launch record.
         // A killed host can leave a newer same-run directory behind.
         // Discovery must still find the responder and send reads only there.
         let abandoned = tempfile::Builder::new()
-            .prefix(SESSION_PREFIX)
+            .prefix(&format!("{SESSION_PREFIX}{}", uuid::Uuid::new_v4()))
+            .rand_bytes(0)
             .tempdir_in(share.path())
             .unwrap();
         fs::write(abandoned.path().join(".recipient-generation"), "current").unwrap();
+        fs::write(abandoned.path().join("query"), &guest).unwrap();
         let unused = status.path().join(abandoned.path().file_name().unwrap());
         fs::write(&unused, "").unwrap();
         let mut previous = None;
@@ -407,6 +411,7 @@ mod tests {
                     &inbox,
                     session.path(),
                     &mut previous,
+                    "ag-adviser",
                     &|| Ok(()),
                     state::answer,
                 )
@@ -438,14 +443,6 @@ mod tests {
                 .unwrap()
                 .ends_with(" list")
         );
-        fs::write(
-            share.path().join("host-launch-context.json"),
-            r#"{"generation":"replacement","agent_id":"ag-adviser"}"#,
-        )
-        .unwrap();
-        let closed = Command::new("python3").arg(&helper).output().unwrap();
-        assert!(!closed.status.success());
-        assert!(String::from_utf8_lossy(&closed.stderr).contains("No troubleshooting session"));
         let reply = session.path().join("reply.json");
         let before = fs::read(&reply).unwrap();
         inbox
@@ -456,6 +453,7 @@ mod tests {
                 &inbox,
                 session.path(),
                 &mut previous,
+                "ag-adviser",
                 &|| Err("recipient changed".into()),
                 state::answer
             )
@@ -469,6 +467,7 @@ mod tests {
                 &inbox,
                 session.path(),
                 &mut previous,
+                "ag-adviser",
                 &|| if valid.get() {
                     Ok(())
                 } else {
@@ -483,5 +482,9 @@ mod tests {
             .is_err()
         );
         assert_eq!(fs::read(reply).unwrap(), before);
+        clear_troubleshooting_sessions(share.path(), status.path(), "replacement").unwrap();
+        let closed = Command::new("python3").arg(&helper).output().unwrap();
+        assert!(!closed.status.success());
+        assert!(String::from_utf8_lossy(&closed.stderr).contains("No troubleshooting session"));
     }
 }
