@@ -6,10 +6,18 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    collections::HashMap,
+    fs,
+    os::unix::fs::MetadataExt,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+};
 
 const RETAIN_SECONDS: i64 = 7 * 24 * 60 * 60;
 const MAX_BYTES: u64 = 4 * 1024 * 1024;
+// Additional receipts are still swept from disk on every diagnostic use.
+const MAX_CACHED_DEADLINES: usize = 4096;
 
 #[derive(Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields)]
@@ -265,30 +273,81 @@ fn permitted_row(row: &Value, grant: &Grant) -> bool {
         .is_some_and(|t| scope.contains_time(t))
 }
 
-fn path(run: &AgentRun, key: &str) -> Result<PathBuf, Error> {
-    let directory = super::audit_delivery::directory("support-diagnostics")?;
-    // A bounded receipt, never a second audit archive. Expired data is removed
-    // on diagnostic use. The canonical approval preserves a snapshot marker.
-    for entry in std::fs::read_dir(&directory)? {
-        let entry = entry?;
-        if entry
-            .file_name()
-            .to_string_lossy()
-            .starts_with("diagnostic-")
-            && entry.path().extension().is_some_and(|v| v == "json")
-            && let Ok(Some(value)) =
-                crate::guest_commands::read_state_bounded(&entry.path(), MAX_BYTES)
-            && value["retain_until"]
-                .as_i64()
-                .is_some_and(|time| time <= now())
-        {
-            std::fs::remove_file(entry.path())?;
-        }
+// Keep only expiry observations. A page always rereads its selected receipt and
+// current grant. A new process starts with an empty map and sweeps legacy files.
+#[derive(PartialEq, Eq)]
+struct ReceiptVersion {
+    file: crate::policy::checks::FileVersion,
+    changed_seconds: i64,
+    changed_nanoseconds: i64,
+}
+
+impl ReceiptVersion {
+    fn read(path: &Path) -> Option<Self> {
+        let metadata = fs::symlink_metadata(path).ok()?;
+        metadata.is_file().then(|| Self {
+            file: crate::policy::checks::FileVersion::from_metadata(&metadata),
+            changed_seconds: metadata.ctime(),
+            changed_nanoseconds: metadata.ctime_nsec(),
+        })
     }
-    Ok(directory.join(format!(
-        "diagnostic-{}.json",
-        crate::approvals::pending::digest(&json!([run.agent_id, key]))
-    )))
+}
+
+#[derive(Default)]
+pub(crate) struct Retention {
+    deadlines: Mutex<HashMap<PathBuf, (ReceiptVersion, i64)>>,
+}
+
+impl Retention {
+    fn sweep(&self, directory: &Path, at: i64) -> Result<(), Error> {
+        let mut deadlines = self.deadlines.lock().unwrap_or_else(|e| e.into_inner());
+        let mut observed = HashMap::new();
+        for entry in fs::read_dir(directory)? {
+            let path = entry?.path();
+            if !path
+                .file_name()
+                .is_some_and(|s| s.to_string_lossy().starts_with("diagnostic-"))
+                || path.extension().is_none_or(|s| s != "json")
+            {
+                continue;
+            }
+            let Some(version) = ReceiptVersion::read(&path) else {
+                continue;
+            };
+            if let Some((before, expiry)) = deadlines.remove(&path)
+                && before == version
+                && expiry > at
+            {
+                if observed.len() < MAX_CACHED_DEADLINES {
+                    observed.insert(path, (before, expiry));
+                }
+                continue;
+            }
+            let Some(deadline) = crate::guest_commands::read_state_bounded(&path, MAX_BYTES)
+                .ok()
+                .flatten()
+                .and_then(|v| v["retain_until"].as_i64())
+            else {
+                continue;
+            };
+            if deadline > at {
+                if observed.len() < MAX_CACHED_DEADLINES
+                    && ReceiptVersion::read(&path).as_ref() == Some(&version)
+                {
+                    observed.insert(path, (version, deadline));
+                }
+            } else if ReceiptVersion::read(&path).as_ref() == Some(&version) {
+                // Receipt locks govern collection and replay, not retention.
+                // Keep the existing on-use expiry even for an abandoned lock.
+                match fs::remove_file(&path) {
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+                    r => r?,
+                }
+            }
+        }
+        *deadlines = observed;
+        Ok(())
+    }
 }
 
 fn matches_filter(row: &Value, f: &Filter) -> bool {
@@ -364,15 +423,18 @@ async fn collect(
         sources.push(audit.unwrap_or(json!({"source":"audit","status":"unavailable","rows":[],"limitations":["audit reader worker unavailable"]})));
     }
     if scope.runtime {
+        let agents = crate::host_agents::list().ok();
         for subject in &grant.targets {
-            let result = match crate::host_agents::list().and_then(|agents| {
-                crate::host_agents::by_id(&agents, &subject.agent_id).map(|a| a.cloned())
-            }) {
-                Ok(Some(agent)) => crate::host_commands::diagnostics(&agent)
+            let agent = agents.as_ref().and_then(|agents| {
+                crate::host_agents::by_id(agents, &subject.agent_id)
+                    .ok()
+                    .flatten()
+            });
+            let result = match agent {
+                Some(agent) => crate::host_commands::diagnostics(agent)
                     .await
                     .map(|v| super::operations::inspection(&v)),
-                Ok(None) => Err("selected subject configuration unavailable".into()),
-                Err(e) => Err(e),
+                None => Err("selected subject configuration unavailable".into()),
             };
             sources.push(match result {
                 Ok(record)=>json!({"source":"runtime","subject_id":subject.agent_id,"status":"observed","rows":[{"source":"runtime","subject_id":subject.agent_id,"record":{"ts":iso_now(),"observation":record}}],"limitations":["current control observation; historical runtime states are not reconstructed"]}),
@@ -406,7 +468,10 @@ async fn collect(
         if let Some(items) = source
             .as_object_mut()
             .and_then(|s| s.remove("rows"))
-            .and_then(|s| s.as_array().cloned())
+            .and_then(|s| match s {
+                Value::Array(rows) => Some(rows),
+                _ => None,
+            })
         {
             for row in items {
                 let len = row.to_string().len();
@@ -438,7 +503,17 @@ pub(crate) async fn query(
     } else {
         format!("query:{}:{}", input.grant, input.operation_id)
     };
-    let path = path(run, &key)?;
+    let directory = super::audit_delivery::directory("support-diagnostics")?;
+    let path = directory.join(format!(
+        "diagnostic-{}.json",
+        crate::approvals::pending::digest(&json!([run.agent_id, key]))
+    ));
+    let retention = state
+        .read()
+        .map_err(|_| "runtime unavailable")?
+        .diagnostic_retention
+        .clone();
+    tokio::task::spawn_blocking(move || retention.sweep(&directory, now())).await??;
     let lock =
         crate::host_platform::try_lock_host_state(&path.with_extension("lock")).map_err(|_| {
             super::refuse(
@@ -636,4 +711,31 @@ pub(crate) async fn query(
     receipt.as_object_mut().unwrap().remove("evidence");
     drop(lock);
     Ok(output)
+}
+
+#[cfg(test)]
+mod retention_tests {
+    use super::*;
+    #[test]
+    fn sweeps_legacy_changed_locked_and_expired_receipts_after_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("diagnostic-fixture.json");
+        let retained = Retention::default();
+        fs::write(&path, r#"{"retain_until":80}"#).unwrap();
+        retained.sweep(dir.path(), 50).unwrap();
+        assert_eq!(retained.deadlines.lock().unwrap().len(), 1);
+        // Same length, in-place rewrite must invalidate a warm expiry hint.
+        fs::write(&path, r#"{"retain_until":20}"#).unwrap();
+        let lock = crate::host_platform::try_lock_host_state(&path.with_extension("lock")).unwrap();
+        retained.sweep(dir.path(), 50).unwrap();
+        assert!(!path.exists());
+        drop(lock);
+        fs::write(&path, r#"{"retain_until":60}"#).unwrap();
+        let restarted = Retention::default();
+        restarted.sweep(dir.path(), 60).unwrap();
+        assert!(!path.exists());
+        fs::write(&path, "{").unwrap();
+        restarted.sweep(dir.path(), 100).unwrap();
+        assert!(path.exists());
+    }
 }
