@@ -241,10 +241,11 @@ impl Update {
         Ok(())
     }
     fn fresh(&self, source: &Source, at: u64) -> bool {
-        at >= self.observed_at
-            && at < self.expires_at
-            && at - self.observed_at < source.max_age_seconds
+        fresh(self.observed_at, self.expires_at, source, at)
     }
+}
+fn fresh(observed: u64, expires: u64, source: &Source, at: u64) -> bool {
+    at >= observed && at < expires && at - observed < source.max_age_seconds
 }
 #[derive(Clone, Serialize, Deserialize)]
 struct Accepted {
@@ -627,40 +628,110 @@ pub fn status(root: &Path) -> Result<Value, Error> {
         let health = crate::guest_commands::read_state(
             &directory(root).join("sources").join(format!("{name}.json")),
         )?;
-        let updates = read_accepted(root, name, source)?
-            .into_iter()
-            .map(|a| {
-                let mut evidence=serde_json::to_value(&a.update).expect("serializable accepted evidence");
-                if let Evidence::List{body}=&a.update.evidence {
-                    evidence["evidence"]=json!({"kind":"list","body_bytes":body.len(),"body_sha256":crate::policy::checks::content_digest(body.as_bytes())});
-                }
-                json!({"evidence":evidence,"fresh":a.update.fresh(source,now())})
-            })
-            .collect::<Vec<_>>();
+        let updates = accepted_status(root, name, source)?;
         sources.insert(name,json!({"source_id":source.source_id,"bucket":source.bucket,"keys":source.keys,"health":health,"accepted":updates}));
     }
     Ok(
-        json!({"root":root,"read_at":now(),"response_observations":"recorded at each selection observed_at; reading status does not collect guest state","sources":sources,"responses":responses::status(root)?,"control_updates":control_updates::status(root)?,"automatic":"while the native proxy is running"}),
+        json!({"root":root,"read_at":now(),"response_observations":"recorded at each selection observed_at; reading status does not collect guest state","sources":sources,"responses":responses::status(root,&config)?,"control_updates":control_updates::status_with_configuration(root,&config)?,"automatic":"while the native proxy is running"}),
     )
 }
-fn read_accepted(root: &Path, name: &str, source: &Source) -> Result<Vec<Accepted>, Error> {
+fn status_path(root: &Path, source: &str, path: &Path) -> PathBuf {
+    directory(root)
+        .join("status")
+        .join(source)
+        .join(path.file_name().expect("accepted filename"))
+}
+
+#[derive(Serialize, Deserialize)]
+struct AcceptedStatus {
+    source_digest: String,
+    observed_at: u64,
+    expires_at: u64,
+    update: Value,
+}
+impl Accepted {
+    fn status_projection(&self) -> AcceptedStatus {
+        let u = &self.update;
+        let evidence = match &u.evidence {
+            Evidence::List { body } => {
+                json!({"kind":"list","body_bytes":body.len(),"body_sha256":crate::policy::checks::content_digest(body.as_bytes())})
+            }
+            other => json!(other),
+        };
+        AcceptedStatus {
+            source_digest: self.source_digest.clone(),
+            observed_at: u.observed_at,
+            expires_at: u.expires_at,
+            update: json!({"source_id":u.source_id,"id":u.id,"revision":u.revision,"observed_at":u.observed_at,"expires_at":u.expires_at,
+                "withdrawn":u.withdrawn,"evidence_refs":u.evidence_refs,"evidence":evidence}),
+        }
+    }
+}
+fn accepted_status(root: &Path, name: &str, source: &Source) -> Result<Vec<Value>, Error> {
+    let mut updates = vec![];
+    let source_digest = digest(source);
+    let limit = source.max_bytes as u64 + 65536;
+    for path in accepted_paths(root, name)? {
+        let view = crate::policy_feeds::status_projection::read(
+            &path,
+            &status_path(root, name, &path),
+            limit,
+            |value| {
+                let item: Accepted = serde_json::from_value(value)?;
+                let cacheable = item.source_digest == source_digest
+                    && matches!(item.update.evidence, Evidence::List { .. });
+                Ok((item.status_projection(), cacheable))
+            },
+        )?
+        .ok_or("accepted signal disappeared")?;
+        if view.source_digest == source_digest {
+            updates.push(json!({"evidence":view.update,"fresh":fresh(view.observed_at,view.expires_at,source,now())}));
+        }
+    }
+    Ok(updates)
+}
+fn accepted_key(
+    root: &Path,
+    source_name: &str,
+    source: &Source,
+    key: &str,
+) -> Result<Option<Accepted>, Error> {
+    name(key)?;
+    let path = accepted_path(root, source_name, key);
+    let Some(value) =
+        crate::guest_commands::read_state_bounded(&path, source.max_bytes as u64 + 65536)?
+    else {
+        return Ok(None);
+    };
+    let accepted: Accepted = serde_json::from_value(value)?;
+    Ok((accepted.source_digest == digest(source) && accepted.update.id == key).then_some(accepted))
+}
+
+fn accepted_paths(root: &Path, name: &str) -> Result<Vec<PathBuf>, Error> {
     let path = directory(root).join("accepted").join(name);
     if !path.try_exists()? {
         return Ok(vec![]);
     }
-    let mut values = vec![];
+    let mut paths = Vec::new();
     for entry in fs::read_dir(path)? {
-        let entry = entry?;
-        if entry.path().extension().is_none_or(|e| e != "json") {
-            continue;
+        let path = entry?.path();
+        if path.extension().is_some_and(|e| e == "json") {
+            paths.push(path);
         }
-        let value = crate::guest_commands::read_state_bounded(
-            &entry.path(),
-            source.max_bytes as u64 + 65536,
-        )?
+    }
+    Ok(paths)
+}
+fn read_accepted_file(path: &Path, limit: u64) -> Result<Accepted, Error> {
+    let value = crate::guest_commands::read_state_bounded(path, limit)?
         .ok_or("accepted signal disappeared")?;
-        let accepted: Accepted = serde_json::from_value(value)?;
-        if accepted.source_digest == digest(source) {
+    Ok(serde_json::from_value(value)?)
+}
+fn read_accepted(root: &Path, name: &str, source: &Source) -> Result<Vec<Accepted>, Error> {
+    let mut values = Vec::new();
+    let source_digest = digest(source);
+    for path in accepted_paths(root, name)? {
+        let accepted = read_accepted_file(&path, source.max_bytes as u64 + 65536)?;
+        if accepted.source_digest == source_digest {
             values.push(accepted);
         }
     }
