@@ -14,7 +14,8 @@ from pathlib import Path
 import pytest
 
 from safeyolo.rust_proxy import _ensure_signing_ca
-from tests.proxy_contracts.harness import launch_proxy, read_events, request, request_log_report
+from tests.blackbox.native_credentials import native_cli
+from tests.proxy_contracts.harness import REPO, launch_proxy, read_events, request, request_log_report
 from tests.proxy_contracts.scenarios import origin_server
 from tests.proxy_contracts.test_tunnel_contract import tunnel
 
@@ -28,7 +29,8 @@ def operator_request(proxy, identifier):
 
 
 def initialize(directory):
-    binary = Path(os.environ["SAFEYOLO_NATIVE_CLI"])
+    proxy = Path(os.environ.get("SAFEYOLO_RUST_PROXY", REPO / "proxy/target/release/safeyolo-proxy"))
+    binary = native_cli(Path(os.environ.get("SAFEYOLO_NATIVE_CLI", proxy.with_name("safeyolo"))), proxy=proxy)
     subprocess.run([str(binary), "--instance-dir", str(directory), "init", "--json"],
                    check=True, capture_output=True, timeout=15)
 

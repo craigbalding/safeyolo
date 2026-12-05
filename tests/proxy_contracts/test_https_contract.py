@@ -246,8 +246,10 @@ def test_https_origin_verification(proxy_backend, tmp_path, certificate_host, tr
     # Text and JSON use the same scoped reader, after the producer has stopped.
     rendered = request_log_report(proxy, inner_event, structured=False)
     assert inner_id in rendered
+    assert f"Prepared HTTP: {status}" in rendered
     if status == 502:
         assert "origin_tls" in rendered
+        assert inner["first_failure"]["category"] in rendered
 
 
 

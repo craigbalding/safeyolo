@@ -1039,6 +1039,8 @@ In the selected `traffic.flow`, `prepared_status` is the proxy's reply and
 first observed setup or HTTP-header failure identifies the proxy as its observing
 component, with its stage, category and milliseconds since tracking began. A parent CONNECT refusal also carries
 the parent's status. Consult the scoped policy decisions for local denials.
+The plain request view prints both HTTP statuses and the first failure. Use
+`--json` for the complete original records and ownership links.
 
 The inner flow names its enclosing CONNECT and the upstream connection it
 actually acquired. The lookup includes the matching CONNECT flow only within
