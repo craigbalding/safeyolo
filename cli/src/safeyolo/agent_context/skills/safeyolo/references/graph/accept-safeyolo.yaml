@@ -296,7 +296,7 @@ nodes:
         - path: tests/blackbox/installed_storage.py
           sha256: d57c6cd5962abe79914288cb939a8be4bf74b25b3b590f04a302eb0176ec8494
         - path: tests/blackbox/isolation/installed_ingress.py
-          sha256: f8294d354653e3e183e897b9609be21eb7eb977621a75a86663af1858edd9cad
+          sha256: 085219a20e0672ce659ff7ea836aa8457bb61f58947b9ba400c8892c3fede0f3
         - path: tests/blackbox/retained_inputs.py
           sha256: b4c92cd0c417f479eb43e5705b4648af4f9253c99fb8eb2a7b437aa7ac226899
         - path: tests/blackbox/installed_boundaries.py

@@ -1116,8 +1116,10 @@ Run `make -C vm test-admission` for connection-limit tests. They check rejection
 before VZ connection creation, concurrent callers, pending attempts, slot reuse,
 and terminal callbacks arriving after a timeout. The guest forwarder tests in
 `cli/tests/test_guest_proxy_admission.py` use real socat with a local Unix-socket
-substitute for VZ. They verify queueing, continued traffic on an existing flow,
-slot reuse, and unchanged Linux UDS admission. They do not establish the native
+substitute for VZ. The Linux case also executes the native guest helper. Build
+`guest/command` in release mode or set `SAFEYOLO_GUEST_HELPER` to a built Linux
+executable. The tests verify queueing, continued traffic on an existing flow,
+slot reuse, and Linux UDS admission. They do not establish the native
 framework's resource ceiling. See [connection admission](microvm-architecture.md#connection-admission-on-macos)
 for the shipped limits and their scope.
 
