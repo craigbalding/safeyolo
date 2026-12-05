@@ -291,6 +291,8 @@ async fn resource_diagnosis_uses_the_operator_and_scoped_disclosure_boundaries()
                 .arg("resources");
             if structured {
                 cmd.arg("--json");
+            } else {
+                cmd.arg("--deep");
             }
             cmd.output().unwrap()
         })
