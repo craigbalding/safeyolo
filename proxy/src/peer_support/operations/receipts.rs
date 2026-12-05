@@ -72,11 +72,13 @@ pub(crate) fn summary(receipt: &Value) -> Value {
 }
 
 pub(crate) fn list(limit: usize, target: Option<&str>) -> Result<Value, Error> {
-    let mut receipts = paths()?
-        .iter()
-        .map(|path| read(path).map(|receipt| summary(&receipt)))
-        .collect::<Result<Vec<_>, _>>()?;
-    receipts.retain(|receipt| target.is_none_or(|id| receipt["target_id"] == id));
+    let mut receipts = Vec::new();
+    for path in paths()? {
+        let receipt = read(&path)?;
+        if target.is_none_or(|id| receipt["target_id"] == id) {
+            receipts.push(summary(&receipt));
+        }
+    }
     receipts
         .sort_by_key(|receipt| std::cmp::Reverse(receipt["requested_at"].as_i64().unwrap_or(0)));
     let total = receipts.len();
