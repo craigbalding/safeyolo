@@ -233,7 +233,7 @@ stage_safeyolo_context() {
         done
     fi
 
-    mkdir -p "$managed_root"
+    mkdir -p -m 0700 "$managed_root"
     if [ "$consumer" = "pi" ]; then
         _stage_validate_dir_metadata "$managed_root"
     fi

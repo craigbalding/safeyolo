@@ -588,6 +588,51 @@ pub async fn configure(
     configure_with_host_state(name, options, create, factory, None).await
 }
 
+/// Prepare the saved selection without changing authority or repeating a
+/// completed host setup. The ordinary setup lock also serializes start.
+pub(crate) async fn prepare_saved(agent: &Agent) -> Result<serde_json::Value, Error> {
+    let directory = crate::host_platform::config_dir()
+        .join("agents")
+        .join(&agent.name);
+    let _setup = crate::host_lifecycle::SetupLock::acquire_in_async(&directory).await?;
+    let current = refresh(agent)?;
+    crate::host_boot::validate(&current)?;
+    let command = directory.join("home/.safeyolo-command");
+    let receipt = crate::guest_commands::read_state(&directory.join("host-setup.json"))?;
+    let identity = current
+        .host_script
+        .as_ref()
+        .map(|_| crate::host_boot::setup_identity(&current))
+        .transpose()?;
+    if command.is_file() && (identity.is_none() || receipt.as_ref() == identity.as_ref()) {
+        return Ok(
+            serde_json::json!({"state":"prepared","reused":true,"source":"existing agent setup"}),
+        );
+    }
+    let runtime = crate::host_lifecycle::runtime(&current).await?;
+    if runtime["runtime_state"] != "stopped" {
+        // Existing agents can predate setup receipts. Keep a working staged
+        // command, while disclosing that its original setup source is unknown.
+        if command.is_file() && receipt.is_none() {
+            return Ok(
+                serde_json::json!({"state":"prepared","reused":true,"source":"existing command; original host setup receipt unavailable"}),
+            );
+        }
+        return Err(format!("agent {} has pending setup; inspect agent diagnostics and stop this agent before staging changed host setup", current.name).into());
+    }
+    if identity.is_none() {
+        return Err(format!("agent {} has no staged command or saved host setup script; use agent configure {} --host-script PATH", current.name,current.name).into());
+    }
+    crate::host_boot::setup(&current, None, Some(false)).await?;
+    if !command.is_file() {
+        return Err(
+            "host setup completed without a staged command; inspect the selected setup script"
+                .into(),
+        );
+    }
+    Ok(serde_json::json!({"state":"prepared","reused":false,"source":"saved agent host setup"}))
+}
+
 /// The first-launch host prompt supplies a scoped choice. Existing explicit
 /// host-script callers keep their current staging behavior.
 pub(crate) async fn configure_with_host_state(

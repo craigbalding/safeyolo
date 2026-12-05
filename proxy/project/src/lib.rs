@@ -4,6 +4,7 @@
 pub mod adoption;
 pub mod choices;
 mod files;
+pub mod lifecycle;
 
 use percent_encoding::{AsciiSet, CONTROLS, percent_encode, utf8_percent_encode};
 use schemars::JsonSchema;

@@ -18,11 +18,13 @@ struct Options {
     bindings: Option<PathBuf>,
     project_name: Option<String>,
     agents: BTreeMap<String, String>,
+    rooms: BTreeMap<String, String>,
     values: BTreeMap<String, String>,
     scope: Option<safeyolo_project::adoption::Scope>,
     decision: Option<String>,
     operation: Option<String>,
     review_only: bool,
+    fresh: bool,
     no_project: bool,
     workspace: Option<PathBuf>,
     workspace_argument: Option<usize>,
@@ -36,8 +38,8 @@ impl Options {
         let mut rest = args;
         while let Some(word) = rest.first() {
             match word.as_str() {
-                "--project" | "--bindings" | "--project-name" | "--agent" | "--set" | "--scope"
-                | "--decision" | "--operation-id" => {
+                "--project" | "--bindings" | "--project-name" | "--agent" | "--room" | "--set"
+                | "--scope" | "--decision" | "--operation-id" => {
                     let value = rest.get(1).ok_or_else(|| format!("{word} needs a value"))?;
                     match word.as_str() {
                         "--project" => {
@@ -55,10 +57,12 @@ impl Options {
                                 return Err("duplicate --project-name".into());
                             }
                         }
-                        "--agent" | "--set" => {
+                        "--agent" | "--room" | "--set" => {
                             let (name, value) = value.split_once('=').ok_or("use NAME=VALUE")?;
                             let selected = if word == "--agent" {
                                 &mut options.agents
+                            } else if word == "--room" {
+                                &mut options.rooms
                             } else {
                                 &mut options.values
                             };
@@ -97,6 +101,10 @@ impl Options {
                 }
                 "--review-only" => {
                     options.review_only = true;
+                    rest = &rest[1..];
+                }
+                "--confirm-fresh-identity" => {
+                    options.fresh = true;
                     rest = &rest[1..];
                 }
                 "--no-project" => {
@@ -141,11 +149,13 @@ impl Options {
             || self.bindings.is_some()
             || self.project_name.is_some()
             || !self.agents.is_empty()
+            || !self.rooms.is_empty()
             || !self.values.is_empty()
             || self.scope.is_some()
             || self.decision.is_some()
             || self.operation.is_some()
             || self.review_only
+            || self.fresh
     }
 }
 
@@ -196,6 +206,16 @@ fn show_result(view: &Value) -> Result<(), Error> {
             "error",
         ] {
             if !view[key].is_null() {
+                if key == "runtime" && view[key]["agents"].is_array() {
+                    super::lifecycle::report(&view[key])?;
+                    continue;
+                }
+                if key == "next_action"
+                    && view["runtime"]["agents"].is_array()
+                    && view[key] == view["runtime"]["next_action"]
+                {
+                    continue;
+                }
                 println!("{}: {}", key.replace('_', " "), text(&view[key]));
             }
         }
@@ -218,6 +238,9 @@ fn summary(manifest: &Path, candidate: &Candidate, deployment: &Deployment) {
     );
     for (role, agent) in &deployment.agents {
         println!("  Agent {} -> {}", text(role), text(agent));
+    }
+    for (definition, room) in &deployment.rooms {
+        println!("  Room {} -> {}", text(definition), text(room));
     }
     for (name, selection) in &candidate.selections {
         println!(
@@ -517,6 +540,10 @@ fn choose_agents(
         .map(|p| p.deployment.agents.clone())
         .unwrap_or_default();
     deployment.agents.extend(options.agents.clone());
+    deployment.rooms = previous
+        .map(|p| p.deployment.rooms.clone())
+        .unwrap_or_default();
+    deployment.rooms.extend(options.rooms.clone());
     let mut roles = choices::agent_roles(candidate)?;
     roles.extend(deployment.agents.keys().cloned());
     if roles.is_empty() && deployment.agents.is_empty() {
@@ -991,20 +1018,53 @@ pub(crate) async fn launch(args: &[String]) -> Result<Option<i32>, Error> {
         show_result(&outcome)?;
         return Ok(Some(0));
     }
-    // Agent/Factory staging is a separate existing owner. Do not copy the
-    // unaccepted project lifecycle implementation into this workflow.
+    // Preparation, Factory activation and brief seeding stay with the same
+    // lifecycle owner as explicit project prepare/run commands.
     if deployment.agents.len() != 1
         || candidate
             .files
             .values()
             .any(|f| matches!(f.kind, Kind::Factory | Kind::Brief | Kind::Configuration))
     {
-        outcome["workflow_status"] = json!("lifecycle_integration_required");
-        outcome["next_action"] = json!(
-            "Controls are adopted; runtime was not started. Use this same deployment with the project lifecycle setup/run owner when available. Existing identities, Factory snapshots and live briefs are preserved."
-        );
+        let mut ordinary = options.ordinary.clone();
+        if let Some(index) = options.workspace_argument {
+            ordinary.remove(index);
+        }
+        // Validate explicit harness/launcher/authentication choices through the
+        // ordinary owner before setup effects. Each role keeps its own binding.
+        let selected = deployment.agents.values().try_for_each(|name| {
+            let mut args = ordinary.clone();
+            if options.name.is_none() {
+                args.extend(["--name".into(), name.clone()]);
+            }
+            crate::host_launch::project_agent(&args, name).map(|_| ())
+        });
+        let runtime = match selected {
+            Ok(()) => {
+                let mut words = vec!["run".into(), deployment.name.clone()];
+                if options.fresh {
+                    words.push("--confirm-fresh-identity".into());
+                }
+                super::lifecycle::execute(
+                    &host_platform::config_path(),
+                    &words,
+                    ordinary
+                        .iter()
+                        .any(|arg| arg == "--dangerously-allow-unowned"),
+                )
+                .await
+            }
+            Err(error) => Err(error),
+        };
+        outcome["runtime"] = runtime.unwrap_or_else(|error| json!({
+            "status":"incomplete", "error":error.to_string(),
+            "next_action":format!("Inspect project show {} in this same instance before another launch; the adoption and any completed preparation are retained.", deployment.name)
+        }));
+        outcome["workflow_status"] = outcome["runtime"]["status"].clone();
+        outcome["next_action"] = outcome["runtime"]["next_action"].clone();
+        let ready = outcome["workflow_status"] == "ready";
         show_result(&outcome)?;
-        return Ok(Some(2));
+        return Ok(Some(if ready { 0 } else { 2 }));
     }
     let selected = deployment.agents.values().next().unwrap();
     let mut ordinary = options.ordinary.clone();

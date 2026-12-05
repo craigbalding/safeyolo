@@ -79,9 +79,7 @@ pi_validate_launcher_destination ||
 if [ "${SAFEYOLO_PI_COORD_SUPERVISOR:-0}" = "1" ]; then
     : "${SAFEYOLO_FACTORY_SNAPSHOT:?set the approved factory snapshot}"
     : "${SAFEYOLO_FACTORY_ROLE:?set the role bound by the factory snapshot}"
-    # shellcheck source=lib/stage-coord-native.sh
-    . "$SCRIPT_DIR/lib/stage-coord-native.sh"
-    stage_coord_native "$AGENT_HOME"
+    # Shared context has already staged the checked runtime and set coord_host.
     extension_src="$SCRIPT_DIR/pi-coord-extension.ts"
     [ -f "$extension_src" ] || pi_fail "Pi Coord extension source is missing"
     "$coord_host" factory-stage \

@@ -381,6 +381,25 @@ pub(crate) fn show_project(
         ));
     }
     let mut view = operator_view(state, writer, &record.approval_id)?;
+    let data = retained(writer, &record)?;
+    let adopted = crate::policy::parse_toml_document(&data.materialized).map_err(unavailable)?;
+    let project = data
+        .project
+        .as_ref()
+        .ok_or_else(|| invalid("adopted project input unavailable"))?;
+    view["agent_bindings"] = json!(
+        project
+            .deployment
+            .agents
+            .iter()
+            .map(|(logical, actual)| {
+                (
+                    logical,
+                    json!({"name":actual,"agent_id":adopted["agents"][actual]["agent_id"]}),
+                )
+            })
+            .collect::<std::collections::BTreeMap<_, _>>()
+    );
     view["project_name"] = json!(name);
     view["control_status"] = json!(if view["assessment"]["project"].is_object() {
         "retained"

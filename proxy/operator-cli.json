@@ -652,7 +652,7 @@
     },
     {
       "path": "agent launch",
-      "purpose": "Discover a project setup, review its authority and launch the selected agent, or guide ordinary harness setup.",
+      "purpose": "Discover a project setup, review its authority and launch its agents and optional Factory, or guide ordinary harness setup.",
       "args": "[FOLDER]",
       "options": [
         [
@@ -732,6 +732,17 @@
         ],
         [
           [
+            "--room"
+          ],
+          "LOGICAL=LOCAL",
+          "Bind a project brief or Factory room to its local room.",
+          {
+            "required": false,
+            "repeatable": true
+          }
+        ],
+        [
+          [
             "--set"
           ],
           "SETTING=VALUE",
@@ -771,6 +782,13 @@
         ],
         [
           [
+            "--confirm-fresh-identity"
+          ],
+          null,
+          "Explicitly permit fresh Factory role checkpoints through the existing startup owner."
+        ],
+        [
+          [
             "--no-project"
           ],
           null,
@@ -781,7 +799,7 @@
       "advanced": true,
       "trailing": "",
       "example": "agent launch",
-      "effects": "Project discovery reads only FOLDER/.safeyolo/project.toml, never parent directories or repository instance selectors. It applies nothing. Missing manifests preserve ordinary launch. A terminal offers exact existing-agent selections, typed local bindings and inline approve/decline/defer/cancel. Explicit --project, --project-name and instance selection remain available. Unchanged adopted controls reuse their choices and authority. New agents and Factory startup retain their project lifecycle owner. An ordinary successful coding-agent exit stops its owned sandbox; --keep-running preserves it. Detach and lost connections keep the run. With default tmux bindings, Ctrl-b then d detaches; from an enclosing tmux, press Ctrl-b twice then d.",
+      "effects": "Project discovery reads only FOLDER/.safeyolo/project.toml, never parent directories or repository instance selectors. It applies nothing. Missing manifests preserve ordinary launch. A terminal offers exact existing-agent selections, typed local bindings and inline approve/decline/defer/cancel. Explicit --project, --project-name and instance selection remain available. Unchanged adopted controls reuse their choices and authority. Multiple agents, Factory preparation/start and brief seeding use the project lifecycle owner. Existing live briefs and healthy roles are preserved. Fresh Factory checkpoints need --confirm-fresh-identity. A single ordinary agent retains its launch owner. New agent identities use the existing setup owner. An ordinary successful coding-agent exit stops its owned sandbox; --keep-running preserves it. Detach and lost connections keep the run. With default tmux bindings, Ctrl-b then d detaches; from an enclosing tmux, press Ctrl-b twice then d.",
       "json": true,
       "handler": "AgentLaunch",
       "passthrough": false,
@@ -8060,6 +8078,16 @@
         ],
         [
           [
+            "--room"
+          ],
+          "LOGICAL=LOCAL",
+          "Bind a logical Factory room or committed brief definition to a local room. Repeat for each binding.",
+          {
+            "repeatable": true
+          }
+        ],
+        [
+          [
             "--bindings"
           ],
           "FILE",
@@ -8124,6 +8152,70 @@
       "positionals": [
         1,
         1
+      ]
+    },
+    {
+      "path": "project prepare",
+      "purpose": "Prepare adopted agents, optional Factories and briefs through their existing owners.",
+      "args": "NAME",
+      "options": [],
+      "aliases": [],
+      "example": "project prepare example",
+      "effects": "Reuse identities, authentication choices and healthy roles. Preparation seeds a missing brief and preserves later live edits. Changed running settings await an explicit stop/start. Does not report staged configuration as readiness.",
+      "json": true,
+      "handler": "ProjectPrepare",
+      "positionals": [
+        1,
+        1
+      ]
+    },
+    {
+      "path": "project run",
+      "purpose": "Prepare and start an adopted project, reporting actual running state and readiness.",
+      "args": "NAME",
+      "options": [
+        [
+          [
+            "--confirm-fresh-identity"
+          ],
+          null,
+          "Retain the existing Factory checkpoint confirmation for a fresh identity."
+        ]
+      ],
+      "aliases": [],
+      "example": "project run example",
+      "effects": "Uses the existing agent and Factory lifecycle. Healthy roles, durable identities and in-flight work are reused. Fixed model arguments are preserved. Missing authentication or resources do not report ready.",
+      "json": true,
+      "handler": "ProjectRun",
+      "positionals": [
+        1,
+        1
+      ]
+    },
+    {
+      "path": "project brief",
+      "purpose": "Replace an adopted brief seed at the explicitly selected current revision.",
+      "args": "NAME DEFINITION",
+      "options": [
+        [
+          [
+            "--expected-revision"
+          ],
+          "REVISION",
+          "Require this current brief revision before replacing its content.",
+          {
+            "required": true
+          }
+        ]
+      ],
+      "aliases": [],
+      "example": "project brief example instructions --expected-revision 2",
+      "effects": "Uses the current Coord brief owner and its attribution and concurrency checks. A stale revision cannot overwrite newer directions. Reapplication alone preserves live edits; no brief is required.",
+      "json": true,
+      "handler": "ProjectBrief",
+      "positionals": [
+        2,
+        2
       ]
     },
     {
@@ -9540,7 +9632,7 @@
       "job schedule --help": "safeyolo job schedule configure NAME FILE.json [--json]\nsafeyolo job schedule status|pause|resume NAME [--json]\nSchedules run adopted job specs through native NATS while the proxy is running, without\nstarting an agent. Configure saves jobs.NAME in policy.toml; relative spec paths resolve\nbeside that policy. Status shows saved configuration, broker adoption/next occurrence,\nlast run and result deliveries. Pause disables future runs; an active job finishes with\nits captured limits. See docs/scheduled-jobs.md.\nRun a trusted host-supplied job definition. Only the host caller selects DIRECTORY.\nInputs are copied without following symlinks. No job receives an Agent API, Coord,\nharness or host-script authority.\nSpec fields: gate_id, argv, timeout_seconds, max_input_bytes, max_input_entries,\nretain_bytes.\nOptional: memory_mb (default 4096), privilege (unprivileged or guest-root; default\nunprivileged), network (default false), engine (default {\"kind\":\"platform\"}).\nThe platform engine uses gVisor on Linux and VZ on macOS. It executes fixed argv, mounts\ninputs read-only at /input, and discards /work and /home/agent.\nWith network=true, every engine delegates gate:<gate_id> through the running proxy.\nExisting network, credential and Service Gateway policy applies. Public endpoints need\nno service grant. Gate authority is independent of the invoking agent. No saved access\nis created.\nHyperlight selects\n{\"kind\":\"hyperlight\",\"runtime\":{\"path\":\"runtime.json\",\"sha256\":\"...\"},\"guest\":{\"path\":\"core.elf\",\"sha256\":\"...\"},\"function\":\"Check\"}.\nHyperlight-Unikraft selects\n{\"kind\":\"hyperlight-unikraft\",\"runtime\":{\"path\":\"runtime.json\",\"sha256\":\"...\"},\"checker\":{\"path\":\"checker.py\",\"sha256\":\"...\"}}.\nArtifact digests are full SHA-256 values. Relative paths resolve beside the trusted\nspec. The invocation directory cannot replace the engine or adopted artifacts.\nBoth Hyperlight engines require KVM on Linux x86_64/aarch64 or entitled HVF on\nApple-silicon macOS. validate checks pinned artifacts and runtime discovery without\nrunning the checker. No engine fallback occurs.\nBoth engines default to reuse_initialization=true in the engine object. They restore\nclean initialized templates with fresh input, identity, deadline and capabilities. Set\nreuse_initialization=false for explicit cold execution of the same engine.\nruntime_report.initialization identifies construction, restore or a cold reason and\nstage timings. Templates retain no live worker or invocation authority.\nHyperlight has no Unix process or guest-root semantics. Core calls the named function\nwith argv as a JSON string and offers bounded ReadInput(relative_path); its returned\nstring is ordinary stdout. Unikraft runs the pinned Python checker with argv, read-only\n/input, and fresh in-memory /work and rootfs. It supports a Linux subset, without fork\nor full Unix privilege semantics. Both reject guest-root. memory_mb sizes scratch\nmemory; it is not a total helper RSS limit.\nPlatform jobs receive proxy/CA environment and scoped SAFEYOLO_GATEWAY_TOKENS.\nHyperlight network jobs use bounded SYCall proxy stream operations; Core's NetworkCheck\nuses reqwless/Rustls and Unikraft's safeyolo_proxy.open_url uses Python HTTP/OpenSSL in\nthe guest. Raw guest sockets/DNS stay disabled. The host opens only the selected\ndelegated proxy socket. Provider credentials stay on the host; generic streams do not\nproduce independent source capture. See docs/hyperlight-jobs.md for client modes and\nlimits.\nFor mediated service access, set\nmediated_services={services:[NAME],max_calls:N,max_request_bytes:N,max_response_bytes:N}\nin the adopted Hyperlight specification, with network=false. Core SYCall(JSON) and\nUnikraft hyperlight.call(\"sy.call\", REQUEST) use the same named-service request. The\nhost delegates gate:<gate_id> through the existing proxy, keeps credentials outside the\nguest, and retains service_evidence. Guest sockets stay disabled. Host-call messages are\nat most 49152 bytes; captured responses use handles and reads of at most 16384 bytes.\nHuman output summarizes observed execution. Select --json for complete execution\nevidence. A PASS string is ordinary output. engine identifies the selected backend;\noutcome_source distinguishes a guest process from a host helper. runtime_report retains\nVM completion or error separately. helper_process_status retains the actual OS exit or\nsignal even after a watchdog deadline or cancellation.\nAll captured stream bytes are counted and hashed; retain_bytes bounds retained output.\nUnikraft's console decodes UTF-8 with replacement; console_encoding identifies that\nrepresentation.\nFor Hyperlight jobs, --console-file creates a private new file and copies up to\nretain_bytes of stdout there as it arrives. The selected human or JSON result remains on\nstdout. An existing path is refused. This file belongs only to this invocation; console\ntext is guest output, not an authority or success signal.\nWithout network or mediated_services, gate_principal is provenance and\nauthorization_principal is null.\nReturn 0 only for observed exit 0 with complete evidence and, for Hyperlight, successful\nVM completion. Return 124 for timeout and 1 for other job outcomes.\nObservation failures set observation_error and retain exact available outcome/streams;\noutcome is null when no exact result is available. Startup or cleanup failures cannot\nreport successful completion.\nHyperlight deadlines cover artifact preparation and VM startup/execution. Cancellation\nkills the helper process group and waits for its exit before reporting completion. Input\ncopying precedes that execution deadline.\n",
       "policy feeds --help": "safeyolo policy feeds example hagezi|stevenblack\nsafeyolo policy feeds configure FILE\nsafeyolo policy feeds status\nsafeyolo policy feeds refresh NAME\nsafeyolo policy feeds rollback NAME\n\nconfigure validates and saves private host source configuration, then attempts the first\ndue refresh. A failed acquisition keeps the configuration and retry schedule. The\nrunning proxy refreshes sources automatically through its policy control loop; restart\nresumes persisted deadlines and accepted snapshots. No proxy means no automatic refresh.\nstatus reports retained data and schedule, not proof of live activation. Use policy show\nfor the running policy.\nrefresh explicitly attempts one source now. rollback selects its previous accepted\nsnapshot without changing its evidence age. Policy watchers activate changed snapshots;\nsource configuration never grants network access.\nReference a source in policy.toml with [lists] name = { feed = 'SOURCE' }, then\n[hosts.'$name'] egress = 'deny' (or another explicit policy effect). Local list\nfilenames remain supported. For a named hostname check use source = { kind = 'feed',\nname = 'SOURCE' }; its rule selects the unavailable fallback.\nSee docs/policy-feeds.md for formats, limits, failure behavior and researched examples.\nEndpoints belong in private host configuration, never guest policy or command arguments.\n",
       "policy feeds example --help": "safeyolo policy feeds example hagezi|stevenblack\n\nconfigure validates and saves private host source configuration, then attempts the first\ndue refresh. A failed acquisition keeps the configuration and retry schedule. The\nrunning proxy refreshes sources automatically through its policy control loop; restart\nresumes persisted deadlines and accepted snapshots. No proxy means no automatic refresh.\nstatus reports retained data and schedule, not proof of live activation. Use policy show\nfor the running policy.\nrefresh explicitly attempts one source now. rollback selects its previous accepted\nsnapshot without changing its evidence age. Policy watchers activate changed snapshots;\nsource configuration never grants network access.\nReference a source in policy.toml with [lists] name = { feed = 'SOURCE' }, then\n[hosts.'$name'] egress = 'deny' (or another explicit policy effect). Local list\nfilenames remain supported. For a named hostname check use source = { kind = 'feed',\nname = 'SOURCE' }; its rule selects the unavailable fallback.\nSee docs/policy-feeds.md for formats, limits, failure behavior and researched examples.\nEndpoints belong in private host configuration, never guest policy or command arguments.\n",
-      "project --help": "safeyolo project check [MANIFEST] [--bindings FILE] [--against CANDIDATE] [--json]\nsafeyolo project schema\nsafeyolo project review [MANIFEST] --agent LOGICAL=EXISTING [--bindings FILE] [--name\n  NAME] [--scope agents|instance] [--operation-id req-ID] [--json]\nsafeyolo project adopt APPROVAL_ID [--json]\nsafeyolo project show NAME [--json]\n\nReview prepares an exact canonical policy approval for the selected deployment. Adopt\nuses the existing human policy owner; it neither starts an agent nor installs a\ndependency. Host requests affect bound agents by default; instance changes require\nexplicit --scope instance. Inspect inherited authority, material changes and the full\ndiff before adoption. Recover a lost reply with approvals show and the original\noperation ID. Unchanged current adoptions are reused without a new prompt.\n\nCheck available project definitions before selecting a deployment. The default manifest\nis .safeyolo/project.toml in the current directory. Source paths are relative to the\nproject root (the parent of .safeyolo), or the selected manifest's directory. Private\n--bindings selects host source roots and local values. External fixed dependencies need\nexplicit content pins. Checks neither fetch inputs nor adopt authority. Exit 0 means\nresolved local definitions, 1 invalid input, and 2 unresolved input; target-dependent\nauthority and readiness checks remain explicit. JSON includes exact retained control\nbytes and private selections; keep it outside committed source. --against reads a\npreviously saved candidate object and describes declared changes.\n\nExample: safeyolo project check --json\n",
+      "project --help": "safeyolo project check [MANIFEST] [--bindings FILE] [--against CANDIDATE] [--json]\nsafeyolo project schema\nsafeyolo project review [MANIFEST] --agent LOGICAL=EXISTING [--room LOGICAL=LOCAL ...] [--bindings FILE] [--name NAME] [--scope agents|instance] [--operation-id req-ID] [--json]\nsafeyolo project adopt APPROVAL_ID [--json]\nsafeyolo project show NAME [--json]\nsafeyolo project prepare NAME [--json]\nsafeyolo project run NAME [--confirm-fresh-identity] [--json]\nsafeyolo project brief NAME DEFINITION --expected-revision REVISION [--json]\n\nPrepare uses retained adopted controls and existing agent setup, Factory snapshots\nand Coord brief revisions. Run prepares, then starts through those same owners and\nreports actual readiness. Healthy roles, identities, authentication choices and in-\nflight work are reused. Fixed model arguments are preserved. Changed running\nsettings require an explicit stop/start; preparation does not restart them.\n--confirm-fresh-identity retains the existing Factory checkpoint meaning. Bind\nFactory room names or committed brief definition names during review with --room\nLOGICAL=LOCAL. Preparation seeds a missing brief and preserves later live edits.\nBrief explicitly replaces its adopted seed only at the expected current revision. No\nbrief is required. JSON distinguishes configuration, staging, running state and\nreadiness; unverified authentication or resources never report ready.\n\nReview prepares an exact canonical policy approval for the selected deployment. Adopt\nuses the existing human policy owner; it neither starts an agent nor installs a\ndependency. Host requests affect bound agents by default; instance changes require\nexplicit --scope instance. Inspect inherited authority, material changes and the full\ndiff before adoption. Recover a lost reply with approvals show and the original\noperation ID. Unchanged current adoptions are reused without a new prompt.\n\nCheck available project definitions before selecting a deployment. The default manifest\nis .safeyolo/project.toml in the current directory. Source paths are relative to the\nproject root (the parent of .safeyolo), or the selected manifest's directory. Private\n--bindings selects host source roots and local values. External fixed dependencies need\nexplicit content pins. Checks neither fetch inputs nor adopt authority. Exit 0 means\nresolved local definitions, 1 invalid input, and 2 unresolved input; target-dependent\nauthority and readiness checks remain explicit. JSON includes exact retained control\nbytes and private selections; keep it outside committed source. --against reads a\npreviously saved candidate object and describes declared changes.\n\nExample: safeyolo project check --json\n",
       "tls passthrough --help": "safeyolo tls passthrough list|add|remove [HOST] [--json]\n\nTLS trust and passthrough\n\ntls ca [--pem] Inspect this instance's public CA\ntls upstream Show the additional upstream CA selection\ntls upstream FILE Trust a PEM CA bundle after proxy restart\ntls upstream --clear Return to packaged public roots\ntls passthrough list List saved TLS passthrough destinations\ntls passthrough add HOST[:PORT] Save an exact passthrough destination\ntls passthrough remove HOST[:PORT] Remove a saved destination\n\nPassthrough leaves TLS encrypted end to end. SafeYolo cannot inspect its HTTP\ncontent or enforce HTTP credential/route rules there; network controls remain.\nChanges are saved for the next proxy start; existing connections are unchanged.\nUse --json for complete settings. --pem emits the requested public certificate.\nExamples: safeyolo tls ca; safeyolo tls upstream ./company-ca.pem\n",
       "agent mounts --help": "Saved agent mounts\n\n  add NAME HOST:GUEST[:ro]     Add a mount\n  update NAME HOST:GUEST[:ro]  Update a mount\n  remove NAME GUEST            Remove a mount by guest path\n",
       "agent lifecycle --help": "Agent lifecycle\n\n  configure NAME FILE.json  Save a lifecycle configuration\n  status NAME               Inspect saved and observed state\n  pause NAME                Pause scheduled starts\n  resume NAME               Resume scheduled starts\n",
