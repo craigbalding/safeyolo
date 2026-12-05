@@ -54,6 +54,70 @@ fn unchanged_reload_skips_activation_and_policy_rewrite() {
     );
 }
 
+#[test]
+fn unchanged_grant_reads_observe_external_edits_even_when_size_and_mtime_match() {
+    let (_directory, path, store) = setup(SOURCE);
+    store
+        .add_grant(request("alice", GrantScope::Remembered), now(), validate)
+        .unwrap();
+    // Establish the read snapshot before editing the protected file externally.
+    assert!(
+        store
+            .check_grant(scope("alice"), now(), validate)
+            .unwrap()
+            .is_some()
+    );
+    let original = fs::read_to_string(&path).unwrap();
+    let modified = fs::metadata(&path).unwrap().modified().unwrap();
+    let changed = original.replace("/messages/*", "/archived/*");
+    assert_ne!(changed, original);
+    assert_eq!(changed.len(), original.len());
+    fs::write(&path, changed).unwrap();
+    fs::File::open(&path)
+        .unwrap()
+        .set_modified(modified)
+        .unwrap();
+    assert!(
+        store
+            .check_grant(scope("alice"), now(), validate)
+            .unwrap()
+            .is_none()
+    );
+    fs::write(&path, original).unwrap();
+    fs::File::open(&path)
+        .unwrap()
+        .set_modified(modified)
+        .unwrap();
+    assert!(
+        store
+            .check_grant(scope("alice"), now(), validate)
+            .unwrap()
+            .is_some()
+    );
+}
+
+#[test]
+fn a_clock_correction_rechecks_grants_omitted_at_the_later_time() {
+    let (_directory, path, store) = setup(SOURCE);
+    store
+        .add_grant(request("alice", GrantScope::Remembered), now(), validate)
+        .unwrap();
+    let later = now() + Duration::days(30);
+    let restarted = Store::open(path, later).unwrap();
+    assert!(
+        restarted
+            .check_grant(scope("alice"), later, validate)
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        restarted
+            .check_grant(scope("alice"), now(), validate)
+            .unwrap()
+            .is_some()
+    );
+}
+
 fn request(agent: &str, scope: GrantScope) -> GrantRequest {
     GrantRequest {
         agent: agent.into(),
