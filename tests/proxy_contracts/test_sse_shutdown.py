@@ -20,6 +20,7 @@ from tests.proxy_contracts.harness import (
     connection,
     launch_proxy,
     request,
+    request_log_report,
     wait_ready,
 )
 from tests.proxy_contracts.scenarios import POLICY
@@ -163,6 +164,11 @@ def test_early_sse_disconnect_exits_and_restarts(proxy_backend, tmp_path):
                 assert status == 403 and headers.get("x-blocked-by") == "network-guard"
                 assert origin.requests == 1
         assert not proxy.readiness_file.exists()
+    report = request_log_report(proxy, proxy.events("traffic.response_progress")[0])
+    progress = [row["record"] for row in report["records"]
+                if row["record"]["event"] == "traffic.response_progress"]
+    assert len(progress) == 1
+    assert progress[0]["details"]["downstream_body"] == "released_before_eof"
 
 
 def test_live_sse_response_shutdown_behavior(proxy_backend, tmp_path):
@@ -211,6 +217,7 @@ def test_host_locates_quiet_sse_before_recovery(proxy_backend, tmp_path, headers
             request_id = response.getheader("x-safeyolo-request-id")
             if not headers_only:
                 assert response.read(len(FIRST)) == FIRST
+
             def snapshots():
                 return [e["details"] for e in proxy.events("traffic.response_progress") if e["request_id"] == request_id]
             wait_until(lambda: snapshots(), timeout=9)
@@ -230,6 +237,22 @@ def test_host_locates_quiet_sse_before_recovery(proxy_backend, tmp_path, headers
         assert final["downstream_body_bytes"] == final["upstream_body_bytes"]
         assert final["last_data_ms"] >= stalled["elapsed_ms"]
         assert "data: " not in json.dumps(final)
+        observed = next(e for e in proxy.events("traffic.response_progress") if e["request_id"] == request_id)
+        report = request_log_report(proxy, observed)
+        retained = [row["record"]["details"] for row in report["records"]
+                    if row["record"]["event"] == "traffic.response_progress"]
+        assert retained == [stalled, final]
+        assert report["search"]["omitted_rows"] == 0
+        assert "outside-window" in report["search"]["limits"]
+        text = request_log_report(proxy, observed, structured=False)
+        assert request_id in text and "traffic.response_progress" in text
+        assert "Client receipt: unknown" in text
+        assert "Upstream body:" in text and "Downstream body:" in text
+        assert "Last progress age:" in text and "waiting_for_upstream_data" in text
+        limited = request_log_report(proxy, observed, lines=1)
+        assert limited["search"]["omitted_rows"] > 0
+        assert limited["search"]["retained_rows"] == 1
+        assert not request_log_report(proxy, observed, agent="bob")["records"]
 
 
 def test_host_locates_truncated_upstream_body(proxy_backend, tmp_path):
@@ -248,3 +271,6 @@ def test_host_locates_truncated_upstream_body(proxy_backend, tmp_path):
         final, = [e["details"] for e in proxy.events("traffic.response_progress") if e["request_id"] == request_id]
         assert final["upstream_protocol"] == "aborted"
         assert final["upstream_body_bytes"] == len(FIRST)
+        observed, = proxy.events("traffic.response_progress")
+        report = request_log_report(proxy, observed)
+        assert any(row["record"] == observed for row in report["records"])

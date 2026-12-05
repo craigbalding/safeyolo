@@ -244,6 +244,9 @@ impl Store {
                recipient TEXT NOT NULL, agent_id TEXT NOT NULL,
                authority_digest TEXT NOT NULL, attempted_at INTEGER NOT NULL,
                PRIMARY KEY(approval_id, recipient));
+             CREATE INDEX IF NOT EXISTS approvals_project_revision
+               ON approvals(status, json_extract(record,'$.authority.action.project_revision'))
+               WHERE json_extract(record,'$.authority.action.project_revision') IS NOT NULL;
              CREATE INDEX IF NOT EXISTS approval_attention_time ON approval_attention(attempted_at);
              CREATE INDEX IF NOT EXISTS approval_attention_equivalent ON approval_attention(authority_digest, recipient);"
         ).map_err(unavailable)?;
@@ -1315,14 +1318,15 @@ pub(crate) fn inspect(
     record: &Record,
     state: Option<&crate::RuntimeState>,
 ) -> Result<Value> {
-    let mut view = current_view(writer, policy, record, state)?;
-    if record.authority.action["kind"] == "policy_change" {
-        view = policy_change::operator_view(
+    let mut view = if record.authority.action["kind"] == "policy_change" {
+        policy_change::operator_view(
             state.ok_or_else(|| invalid("policy review owner unavailable"))?,
             writer,
             &record.approval_id,
-        )?;
-    }
+        )?
+    } else {
+        current_view(writer, policy, record, state)?
+    };
     if record.authority.action["kind"] == "operator_action"
         && view["result"]["status"] == "started"
         && let Some(state) = state

@@ -609,7 +609,10 @@ TLS tunnel can share both connection references.
 
 On the owning host, select the agent and incident time with
 `safeyolo logs list --agent NAME --lines 1000`. Then run
-`safeyolo logs request REQUEST_ID --instance INSTANCE_ID --runtime RUNTIME_ID --agent NAME --json`.
+`safeyolo logs request REQUEST_ID --instance INSTANCE_ID --runtime RUNTIME_ID --agent NAME`.
+The text view shows the reply and socket summaries. Add `--json` for the
+structured records and supporting links. A `null` progress offset means
+that the owner did not observe that event.
 The same lookup accepts rotated audit files through `--file` and works with
 the proxy stopped. Check the returned search window and loss information.
 
@@ -635,10 +638,13 @@ client consumption requires a client report.
 For opaque CONNECT, use `traffic.tunnel` for the two transfer totals and
 the connection records for half-close. For upgraded WebSockets, consult
 `traffic.websocket.end` for the closing peer, outcome and drain status.
-Docker response projection owns its transformed body separately. For the
-guest leg, match the relay's run and launch in `agent diagnostics NAME`;
-on macOS use the VM helper's relay diagnostics. Where no relay-to-request
-binding exists, keep that evidence at connection scope.
+Docker response projection owns its transformed body separately. On macOS,
+the VM helper's relay diagnostics supply connection-wide transfer totals,
+last progress and a half-closed phase. Those records do not identify which
+direction reached EOF or bind the relay to an HTTP request. The Linux guest
+forwarder does not retain directional transfer summaries. Proxy socket
+counters therefore do not establish guest TCP delivery. Keep these missing
+boundaries explicit when diagnosing the return path.
 
 ## `security.indicator`
 

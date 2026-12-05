@@ -2265,6 +2265,35 @@ fn show_log_record(record: &Value) -> Result<(), Error> {
                     print!(" | {label}: {}", escaped_log_text(value)?);
                 }
             }
+            if let Some(progress) = details.get("socket_progress") {
+                print!(
+                    "\n    Socket totals: read {} B, wrote {} B | Last read/write: {}/{} ms | Read EOF: {} ms | Write shutdown: {} ms | Observed for: {} ms",
+                    progress["read_bytes"],
+                    progress["written_bytes"],
+                    progress["last_read_ms"],
+                    progress["last_write_ms"],
+                    progress["read_eof_ms"],
+                    progress["write_shutdown_ms"],
+                    progress["elapsed_ms"],
+                );
+            }
+        }
+        Some("traffic.response_progress") => {
+            print!(
+                " | {} | Upstream HTTP: {} | Prepared HTTP: {}\n    Upstream body: {} B, {} | Downstream body: {} B, {} | Client receipt: {}\n    Headers: {} Unix ms | First/last data: {}/{} ms after headers | Last progress age: {} ms at observation",
+                escaped_log_text(text(&details["phase"]))?,
+                details["upstream_status"],
+                details["prepared_status"],
+                details["upstream_body_bytes"],
+                escaped_log_text(text(&details["upstream_protocol"]))?,
+                details["downstream_body_bytes"],
+                escaped_log_text(text(&details["downstream_body"]))?,
+                escaped_log_text(text(&details["client_receipt"]))?,
+                details["headers_unix_ms"],
+                details["first_data_ms"],
+                details["last_data_ms"],
+                details["last_progress_age_ms"],
+            );
         }
         Some("security.network_guard.evaluated" | "security.credential_guard.evaluated") => {
             if let Some(outcome) = details["outcome"].as_str() {

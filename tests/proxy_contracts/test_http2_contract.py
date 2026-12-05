@@ -26,7 +26,7 @@ from cryptography.x509.oid import NameOID
 
 from safeyolo.api import AdminAPI
 from safeyolo.rust_proxy import _ensure_signing_ca
-from tests.proxy_contracts.harness import launch_proxy, read_events
+from tests.proxy_contracts.harness import launch_proxy, read_events, request_log_report
 from tests.proxy_contracts.run import proxy_identity, runtime_resources
 
 POLICY = '''budget = 12000
@@ -1156,6 +1156,14 @@ def test_http2_cancelled_stream_does_not_cancel_independent_stream(proxy_backend
         assert canceled["downstream_body_bytes"] == origin.cancel_response_bytes
         assert healthy["upstream_protocol"] == "complete" and healthy["downstream_body"] == "complete"
         assert healthy["downstream_body_bytes"] == origin.keep_response_bytes
+        for selected, sibling in ((1, 3), (3, 1)):
+            observed = next(e for e in proxy.events("traffic.response_progress")
+                            if e["request_id"] == results[selected]["request_id"])
+            report = request_log_report(proxy, observed)
+            retained = [row["record"] for row in report["records"]
+                        if row["record"]["event"] == "traffic.response_progress"]
+            assert retained == [observed]
+            assert results[sibling]["request_id"] not in json.dumps(retained)
         evidence = {
             "backend": proxy_backend,
             "alpn": {"client_to_origin": client_alpn, "origin": origin.alpn},
