@@ -16,7 +16,7 @@ async fn verify(root: &std::path::Path) {
     let policy_path = root.join("policy.toml");
     fs::write(
         &policy_path,
-        format!("[agents.adviser]\nagent_id='{agent_id}'\nfolder='/{secret}'\n"),
+        format!("[agents.adviser]\nagent_id='{agent_id}'\nfolder='/{secret}'\n[agents.\"gate:proof\"]\negress='allow'\n"),
     )
     .unwrap();
     let policy = crate::policy::Policy::from_native_path(&policy_path).unwrap();
@@ -26,6 +26,7 @@ async fn verify(root: &std::path::Path) {
     assert_eq!(missing["status"], "unavailable");
     assert!(!database.exists());
     let inventory = answer("read agents").await;
+    assert_eq!(inventory["data"].as_array().unwrap().len(), 1);
     let agent_ref = inventory["data"][0]["reference"].as_str().unwrap();
     let agent = answer(&format!("read {agent_ref}")).await;
     assert_eq!(agent["data"]["agent_id"], agent_id);
