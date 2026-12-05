@@ -236,6 +236,9 @@ impl Store {
              CREATE INDEX IF NOT EXISTS approvals_host_operation_run
                ON approvals(json_extract(record,'$.authority.action.run.run_id'))
                WHERE json_extract(record,'$.authority.action.kind')='host_operation';
+             CREATE INDEX IF NOT EXISTS approvals_with_task_attempts
+               ON approvals(json_type(record,'$.result.task_action_attempts'))
+               WHERE json_type(record,'$.result.task_action_attempts')='object';
              CREATE TABLE IF NOT EXISTS approval_requests (
                request_id TEXT PRIMARY KEY, approval_id TEXT NOT NULL REFERENCES approvals(approval_id));
              CREATE TABLE IF NOT EXISTS policy_snapshots (
@@ -449,11 +452,17 @@ impl Store {
         let mut selected = None;
         let mut used = 0u64;
         {
-            let mut statement = transaction
-                .prepare("SELECT record FROM approvals ORDER BY rowid DESC")
-                .map_err(unavailable)?;
+            // Merge both candidate sets in episode order. An attempt can belong
+            // to a different authority, including the completion that resets
+            // this budget. A fresh challenge may have no attempt object yet.
+            let mut statement = transaction.prepare(
+                "SELECT rowid,record FROM approvals WHERE authority_digest=?1 AND status='challenged'
+                 AND json_type(record,'$.result.task_action_attempts') IS NOT 'object'
+                 UNION ALL SELECT rowid,record FROM approvals
+                 WHERE json_type(record,'$.result.task_action_attempts')='object' ORDER BY 1 DESC",
+            ).map_err(unavailable)?;
             let rows = statement
-                .query_map([], |row| row.get::<_, String>(0))
+                .query_map([authority], |row| row.get::<_, String>(1))
                 .map_err(unavailable)?;
             for row in rows {
                 let record = decode_record(&row.map_err(unavailable)?)?;
