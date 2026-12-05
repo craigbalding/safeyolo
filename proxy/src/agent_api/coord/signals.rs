@@ -125,6 +125,7 @@ pub(crate) async fn operator_read(
     after: String,
     limit: usize,
     room_id: Option<String>,
+    include_total: bool,
 ) -> Result<Value, SignalError> {
     with_operator_store(state, move |tx| {
         if let Some(id) = id {
@@ -139,7 +140,7 @@ pub(crate) async fn operator_read(
                 limit,
                 Some("current"),
                 true,
-                true,
+                signals::PageView::Metadata { include_total },
             )?;
             page["supports_revision_batch"] = true.into();
             Ok(page)

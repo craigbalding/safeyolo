@@ -21,6 +21,7 @@ CREATE TABLE IF NOT EXISTS coord_work (
         DEFERRABLE INITIALLY DEFERRED
 );
 CREATE INDEX IF NOT EXISTS coord_work_room ON coord_work(room_id, work_id);
+CREATE INDEX IF NOT EXISTS coord_work_room_state_id ON coord_work(room_id, state, work_id);
 -- A status section holds active Work in durable-ID order, or one terminal
 -- state ordered by its recorded update time and then ID.
 CREATE INDEX IF NOT EXISTS coord_work_status_page ON coord_work(

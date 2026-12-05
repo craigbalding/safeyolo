@@ -472,18 +472,36 @@ async fn refresh_signals(
     let mut current = BTreeMap::new();
     let mut output = String::new();
     let mut after = String::new();
+    let mut request_total = false;
     loop {
-        let page = native_client::admin(
+        let path = format!(
+            "/admin/coord/signals?after={}&limit=100{}",
+            crate::coord_tools::segment(&after),
+            if request_total { "" } else { "&total=false" },
+        );
+        let page = match native_client::admin(
             config,
-            &format!(
-                "/admin/coord/signals?after={}&limit=100",
-                crate::coord_tools::segment(&after)
-            ),
+            &path,
             Method::GET,
             Value::Null,
             Duration::from_secs(5),
         )
-        .await?;
+        .await
+        {
+            Err(error)
+                if !request_total
+                    && error
+                        .downcast_ref::<native_client::ApiError>()
+                        .is_some_and(|e| {
+                            e.status == 400 && e.body["error"] == "invalid signal query"
+                        }) =>
+            {
+                // Older hosts reject the optional metadata query field.
+                request_total = true;
+                continue;
+            }
+            result => result?,
+        };
         let mut changed = Vec::new();
         for item in page["items"]
             .as_array()

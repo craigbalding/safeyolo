@@ -60,7 +60,7 @@ pub(super) async fn respond<B: Body<Data = Bytes>>(
         let Ok(value) = percent_encoding::percent_decode_str(value).decode_utf8() else {
             return Ok(bad_query());
         };
-        if !["revision", "after", "limit", "room_id"].contains(&key)
+        if !["revision", "after", "limit", "room_id", "total"].contains(&key)
             || query.insert(key, value.into_owned()).is_some()
         {
             return Ok(bad_query());
@@ -81,6 +81,12 @@ pub(super) async fn respond<B: Body<Data = Bytes>>(
         }
         None => None,
     };
+    let include_total = match query.get("total").map(String::as_str) {
+        None => true,
+        Some("true") if id.is_none() => true,
+        Some("false") if id.is_none() => false,
+        _ => return Ok(bad_query()),
+    };
     let revision = match query.get("revision").map(|s| s.parse::<i64>()).transpose() {
         Ok(value) if value.is_none_or(|r| r > 0) => value,
         _ => return Ok(bad_query()),
@@ -100,6 +106,7 @@ pub(super) async fn respond<B: Body<Data = Bytes>>(
         query.get("after").cloned().unwrap_or_default(),
         limit,
         query.get("room_id").cloned(),
+        include_total,
     )
     .await;
     Ok(signal_response(result))

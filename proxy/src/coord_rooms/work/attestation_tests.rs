@@ -108,6 +108,91 @@ fn ten_timeline_summaries_do_not_scan_unrelated_room_history() {
 }
 
 #[test]
+fn state_filtered_work_pages_seek_past_unrelated_states() {
+    use rusqlite::trace::{TraceEvent, TraceEventCodes};
+    use std::sync::atomic::{AtomicI64, Ordering};
+    let root = fixture();
+    let mut conn = db(&root);
+    let template = create(&mut conn)["work"].clone();
+    let add = |conn: &Connection, number: usize, state: &str| {
+        let id = format!("page-{number:05}");
+        let mut work = template.clone();
+        work["work_id"] = json!(id);
+        work["state"] = json!(state);
+        conn.execute("INSERT INTO coord_work_revisions VALUES(?1,'rm-owned',1,?2,'hash','operator','operator',?1,1)",params![id,work.to_string()]).unwrap();
+        conn.execute(
+            "INSERT INTO coord_work VALUES(?1,'rm-owned',1,?2,?3)",
+            params![id, state, work.to_string()],
+        )
+        .unwrap();
+    };
+    for number in [100, 500, 900] {
+        add(&conn, number, "done");
+    }
+    let steps = Arc::new(AtomicI64::new(0));
+    let observed = steps.clone();
+    conn.trace_v2(
+        TraceEventCodes::SQLITE_TRACE_PROFILE,
+        Some(move |event: TraceEvent<'_>| {
+            if let TraceEvent::Profile(stmt, _) = event {
+                observed.fetch_add(
+                    i64::from(stmt.get_status(rusqlite::StatementStatus::VmStep)),
+                    Ordering::Relaxed,
+                );
+            }
+        }),
+    )
+    .unwrap();
+    let measure =
+        |conn: &mut Connection, state, after: &str, expected: &[&str], next: Option<&str>| {
+            steps.store(0, Ordering::Relaxed);
+            let page = list(conn, "owned", Actor::Operator, after, 2, state).unwrap();
+            let ids: Vec<_> = page["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|w| w["work_id"].as_str().unwrap())
+                .collect();
+            assert_eq!(ids, expected);
+            assert_eq!(page["next_after"].as_str(), next);
+            steps.load(Ordering::Relaxed)
+        };
+    let filtered = |conn: &mut Connection| {
+        [
+            measure(conn, Some("cancelled"), "", &[], None),
+            measure(
+                conn,
+                Some("done"),
+                "",
+                &["page-00100", "page-00500"],
+                Some("page-00500"),
+            ),
+            measure(conn, Some("done"), "page-00500", &["page-00900"], None),
+            measure(conn, Some("done"), "page-00900", &[], None),
+        ]
+    };
+    let before = filtered(&mut conn);
+    for n in (1..2000).step_by(2) {
+        add(&conn, n, "open");
+    }
+    let after = filtered(&mut conn);
+    for (small, large) in before.into_iter().zip(after) {
+        assert!(
+            large < small + 100,
+            "unrelated states grew {small} to {large} VM steps"
+        );
+    }
+    measure(
+        &mut conn,
+        None,
+        "page-00097",
+        &["page-00099", "page-00100"],
+        Some("page-00100"),
+    );
+    eprintln!("state-filtered list SQLite VM steps: before={before:?} after={after:?}");
+}
+
+#[test]
 fn exact_targets_retain_stale_conflicting_evidence_without_deciding_policy() {
     let root = fixture();
     let mut conn = db(&root);

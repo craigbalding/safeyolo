@@ -199,8 +199,13 @@ pub(crate) fn list(
         limit,
         state,
         needs_operator,
-        false,
+        PageView::Full,
     )
+}
+
+pub(crate) enum PageView {
+    Full,
+    Metadata { include_total: bool },
 }
 
 // The same bounded selection feeds Agent API, room_state and operator reads.
@@ -212,7 +217,7 @@ pub(crate) fn page(
     limit: usize,
     state: Option<&str>,
     needs_operator: bool,
-    metadata: bool,
+    view: PageView,
 ) -> Result<Value, SignalError> {
     if !(1..=MAX_PAGE).contains(&limit)
         || state.is_some_and(|s| !["current", "resolved", "superseded", "all"].contains(&s))
@@ -221,6 +226,7 @@ pub(crate) fn page(
             "limit must be 1..100; state must be current, resolved, superseded or all",
         ));
     }
+    let metadata = matches!(view, PageView::Metadata { .. });
     let state = state.unwrap_or("current");
     let room_filter = if room_id.is_some() {
         "s.room_id=?1"
@@ -240,11 +246,6 @@ pub(crate) fn page(
     let sql = format!(
         "FROM coord_signals s JOIN coord_signal_revisions r ON s.signal_id=r.signal_id AND s.revision=r.revision WHERE {room_filter} AND {state_filter} AND {operator_filter}"
     );
-    let total: i64 = conn.query_row(
-        &format!("SELECT count(*) {sql}"),
-        params![room_id, state, needs_operator],
-        |r| r.get(0),
-    )?;
     let mut query=conn.prepare(&format!("SELECT s.document_json,r.content_hash {sql} AND s.signal_id>?4 ORDER BY s.signal_id LIMIT ?5"))?;
     let mut rows = query.query(params![
         room_id,
@@ -265,7 +266,21 @@ pub(crate) fn page(
     } else {
         None
     };
-    Ok(json!({"room_id":room_id,"items":items,"total":total,"next_after":next,"truncated":more}))
+    let mut page = json!({"room_id":room_id,"items":items,"next_after":next,"truncated":more});
+    if !matches!(
+        view,
+        PageView::Metadata {
+            include_total: false
+        }
+    ) {
+        let total: i64 = conn.query_row(
+            &format!("SELECT count(*) {sql}"),
+            params![room_id, state, needs_operator],
+            |r| r.get(0),
+        )?;
+        page["total"] = total.into();
+    }
+    Ok(page)
 }
 
 pub(crate) fn latest_results(conn: &Connection, room: &str) -> Result<Value, SignalError> {
