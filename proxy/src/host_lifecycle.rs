@@ -1359,10 +1359,43 @@ fn confirm_observed_command(agent: &Agent, record: &Value, run_id: &Value) -> Re
     Ok(true)
 }
 
+pub(crate) struct Inventory {
+    config: Result<crate::Config, Error>,
+    lifecycle: Result<Option<rusqlite::Connection>, Error>,
+}
+
+impl Inventory {
+    pub(crate) fn new() -> Self {
+        let config = crate::native_config::read(&crate::host_platform::config_path());
+        let lifecycle = (|| {
+            let root = crate::host_platform::config_dir();
+            if crate::coord_rooms::directory(&root)?
+                .join("v0.db")
+                .try_exists()?
+            {
+                return Ok(Some(crate::coord_rooms::open(&root)?));
+            }
+            Ok(None)
+        })();
+        Self { config, lifecycle }
+    }
+
+    pub(crate) async fn observe(&mut self, agent: &Agent) -> Result<Value, Error> {
+        let sandbox = crate::host_runs::observe(&agent.name).await;
+        let mut row = runtime_observation(agent, sandbox, &self.config).await?;
+        let receipt = match &self.lifecycle {
+            Ok(Some(store)) => scheduled::load(store, &agent.id),
+            Ok(None) => Ok(None),
+            Err(error) => Err(error.to_string().into()),
+        };
+        row["lifecycle"] =
+            scheduled::observation_with_receipt(agent, &row["runtime_state"], receipt);
+        Ok(row)
+    }
+}
+
 pub(crate) async fn runtime(agent: &Agent) -> Result<Value, Error> {
-    let sandbox = crate::host_runs::observe(&agent.name).await;
-    let config = crate::native_config::read(&crate::host_platform::config_path());
-    runtime_observation(agent, sandbox, &config).await
+    Inventory::new().observe(agent).await
 }
 
 async fn runtime_observation(
@@ -1639,7 +1672,6 @@ async fn runtime_observation(
         "next_start_configuration":{"workspace":agent.folder,"memory_mb":agent.memory_mb.unwrap_or(4096),"mounts":agent.mounts},
         "terminal_state":if attachable {"running"} else {"absent"},
         "agent_state":state,"launcher":launcher,"attachable":attachable,
-        "lifecycle":scheduled::observation(&crate::host_platform::config_dir(),agent,&sandbox["runtime_state"]),
         "launch_id":launch_id,"exit_code":exit_code,"error":error,
         "hook_errors":hook_errors,"harness":harness(agent)
     }))
@@ -1648,11 +1680,10 @@ async fn runtime_observation(
 pub(crate) async fn operate(operation: &str, agent_id: Option<&str>) -> Result<Value, Error> {
     let agents = crate::host_agents::list()?;
     if operation == "list" && agent_id.is_none() {
-        let config = crate::native_config::read(&crate::host_platform::config_path());
+        let mut inventory = Inventory::new();
         let mut observed = Vec::with_capacity(agents.len());
         for agent in &agents {
-            let sandbox = crate::host_runs::observe(&agent.name).await;
-            let mut row = match runtime_observation(agent, sandbox, &config).await {
+            let mut row = match inventory.observe(agent).await {
                 Ok(value) => value,
                 Err(error) => {
                     json!({"agent_id":agent.id,"name":agent.name,"sandbox_state":"unknown","runtime_state":"unknown","control_state":"unknown","agent_state":"unknown","terminal_state":"unknown","attachable":false,"exec":false,"error":error.to_string(),"next_action":"inspect agent diagnostics; existing runtime evidence is preserved"})
@@ -3278,6 +3309,37 @@ async fn stop_launcher(agent: &Agent) -> Result<(), Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn inventory_observes_current_receipts_and_isolates_a_broken_agent() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        std::fs::create_dir(root.join("data")).unwrap();
+        std::fs::write(root.join("data/instance_id"), "sy-inventory-test").unwrap();
+        std::fs::write(root.join("config.toml"), "").unwrap();
+        std::fs::write(root.join("policy.toml"),
+            "[agents.alice]\nagent_id='ag-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'\n[agents.bob]\nagent_id='ag-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'\n").unwrap();
+        crate::host_platform::in_instance(root.to_owned(), async {
+            crate::coord_rooms::bootstrap(root).unwrap();
+            let conn = crate::coord_rooms::open(root).unwrap();
+            let agents = crate::host_agents::list().unwrap();
+            let mut inventory = Inventory::new();
+            assert!(inventory.observe(&agents[0]).await.unwrap()["lifecycle"].is_null());
+            conn.execute(
+                "INSERT INTO coord_lifecycle(agent_id,document_json) VALUES(?1,'{'),(?2,'{}')",
+                [&agents[0].id, &agents[1].id],
+            )
+            .unwrap();
+            assert_eq!(
+                inventory.observe(&agents[0]).await.unwrap()["lifecycle"]["state"],
+                "unavailable"
+            );
+            let healthy = inventory.observe(&agents[1]).await.unwrap();
+            assert_eq!(healthy["agent_id"], agents[1].id);
+            assert_eq!(healthy["lifecycle"]["receipt"], serde_json::json!({}));
+        })
+        .await;
+    }
 
     #[tokio::test]
     async fn first_use_attachment_survives_title_failure_but_refuses_wrong_or_dead_launches() {
