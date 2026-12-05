@@ -1149,21 +1149,6 @@ def test_http2_cancelled_stream_does_not_cancel_independent_stream(proxy_backend
                         if event.get("details", {}).get("coverage") == "native_network_guard_circuits_and_test_context"]
         assert len(inner_events) == 2
         assert {int(event["details"]["status"]) for event in events} == {200}
-        progress = {e["request_id"]: e["details"] for e in proxy.events("traffic.response_progress")
-                    if e["details"]["phase"] == "terminal"}
-        canceled, healthy = (progress[results[stream_id]["request_id"]] for stream_id in (1, 3))
-        assert canceled["downstream_body"] == "released_before_eof"
-        assert canceled["downstream_body_bytes"] == origin.cancel_response_bytes
-        assert healthy["upstream_protocol"] == "complete" and healthy["downstream_body"] == "complete"
-        assert healthy["downstream_body_bytes"] == origin.keep_response_bytes
-        for selected, sibling in ((1, 3), (3, 1)):
-            observed = next(e for e in proxy.events("traffic.response_progress")
-                            if e["request_id"] == results[selected]["request_id"])
-            report = request_log_report(proxy, observed)
-            retained = [row["record"] for row in report["records"]
-                        if row["record"]["event"] == "traffic.response_progress"]
-            assert retained == [observed]
-            assert results[sibling]["request_id"] not in json.dumps(retained)
         evidence = {
             "backend": proxy_backend,
             "alpn": {"client_to_origin": client_alpn, "origin": origin.alpn},
@@ -1197,6 +1182,23 @@ def test_http2_cancelled_stream_does_not_cancel_independent_stream(proxy_backend
             "proxy_identity": proxy_identity(proxy),
         }
         (directory / "h2-cancel-evidence.json").write_text(json.dumps(evidence, indent=2) + "\n")
+
+    # Shutdown flushes the asynchronous audit writer before the offline reads.
+    progress = {e["request_id"]: e["details"] for e in proxy.events("traffic.response_progress")
+                if e["details"]["phase"] == "terminal"}
+    canceled, healthy = (progress[results[stream_id]["request_id"]] for stream_id in (1, 3))
+    assert canceled["downstream_body"] == "released_before_eof"
+    assert canceled["downstream_body_bytes"] == origin.cancel_response_bytes
+    assert healthy["upstream_protocol"] == "complete" and healthy["downstream_body"] == "complete"
+    assert healthy["downstream_body_bytes"] == origin.keep_response_bytes
+    for selected, sibling in ((1, 3), (3, 1)):
+        observed = next(e for e in proxy.events("traffic.response_progress")
+                        if e["request_id"] == results[selected]["request_id"])
+        report = request_log_report(proxy, observed)
+        retained = [row["record"] for row in report["records"]
+                    if row["record"]["event"] == "traffic.response_progress"]
+        assert retained == [observed]
+        assert results[sibling]["request_id"] not in json.dumps(retained)
 
 
 @pytest.mark.parametrize("protocols", [("h2",), ("http/1.1",)])

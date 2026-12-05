@@ -2015,8 +2015,8 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 - [`tests/proxy_contracts/test_http2_contract.py::test_http2_mixed_stream_decisions_and_http1_control`](../tests/proxy_contracts/test_http2_contract.py#L872)
 - [`tests/proxy_contracts/test_http2_contract.py::test_h2_cancellation_origin_flushes_sibling_without_another_client_frame`](../tests/proxy_contracts/test_http2_contract.py#L997)
 - [`tests/proxy_contracts/test_http2_contract.py::test_http2_cancelled_stream_does_not_cancel_independent_stream`](../tests/proxy_contracts/test_http2_contract.py#L1043)
-- [`tests/proxy_contracts/test_http2_contract.py::test_https_protocol_negotiation_delivers_allowed_request`](../tests/proxy_contracts/test_http2_contract.py#L1204)
-- [`tests/proxy_contracts/test_http2_contract.py::test_http2_inner_authorities_cannot_change_destination`](../tests/proxy_contracts/test_http2_contract.py#L1239)
+- [`tests/proxy_contracts/test_http2_contract.py::test_https_protocol_negotiation_delivers_allowed_request`](../tests/proxy_contracts/test_http2_contract.py#L1206)
+- [`tests/proxy_contracts/test_http2_contract.py::test_http2_inner_authorities_cannot_change_destination`](../tests/proxy_contracts/test_http2_contract.py#L1241)
 
 <a id="witness-tests-proxy-contracts-test-http2-gate-py"></a>
 ### [`tests/proxy_contracts/test_http2_gate.py`](../tests/proxy_contracts/test_http2_gate.py)
