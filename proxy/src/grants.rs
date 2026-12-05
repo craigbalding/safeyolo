@@ -1033,7 +1033,7 @@ impl Store {
             consume_on_success: true,
         };
         let reserve = |state: &mut Snapshot| {
-            let Some(grant) = state
+            let grant = state
                 .grants
                 .iter()
                 .find(|grant| {
@@ -1057,10 +1057,7 @@ impl Store {
                         }
                         && !state.reservations.contains_key(&grant.grant_id)
                 })
-                .cloned()
-            else {
-                return None;
-            };
+                .cloned()?;
             let reservation = identifier("use");
             if grant.scope == GrantScope::Once {
                 state
