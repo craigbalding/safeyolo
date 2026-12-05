@@ -332,23 +332,31 @@ async fn resource_diagnosis_uses_the_operator_and_scoped_disclosure_boundaries()
     let broad_id = broad["approval_id"].as_str().unwrap().to_owned();
     let root = f.root.path().to_owned();
     let shown_id = broad_id.clone();
-    let shown = tokio::task::spawn_blocking(move || {
-        std::process::Command::new(env!("CARGO_BIN_EXE_safeyolo"))
-            .env(safeyolo_proxy::host_root::ENVIRONMENT, "1")
-            .arg("--instance-dir")
-            .arg(root)
-            .args(["approvals", "show", &shown_id])
-            .output()
-            .unwrap()
+    let (shown, explained) = tokio::task::spawn_blocking(move || {
+        let run = |command: &str| {
+            let output = std::process::Command::new(env!("CARGO_BIN_EXE_safeyolo"))
+                .env(safeyolo_proxy::host_root::ENVIRONMENT, "1")
+                .arg("--instance-dir")
+                .arg(&root)
+                .args(["approvals", command, &shown_id])
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            String::from_utf8(output.stdout).unwrap()
+        };
+        (run("show"), run("explain"))
     })
     .await
     .unwrap();
     assert!(
-        shown.status.success(),
-        "{}",
-        String::from_utf8_lossy(&shown.stderr)
+        shown.contains("all instance agents' resource details"),
+        "{shown}"
     );
-    let explanation = String::from_utf8(shown.stdout).unwrap();
+    let explanation = explained;
     assert!(
         explanation.contains("All agents in this instance"),
         "{explanation}"
