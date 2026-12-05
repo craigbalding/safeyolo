@@ -604,12 +604,12 @@ case-insensitively. `--unbuffered` makes jq flush each match immediately.
 **Print the Codex beta feature header for requests to ChatGPT.** Codex uses
 `x-codex-beta-features` for feature keys enabled in the session. These values
 describe what the client advertises. Establishing a server-side experiment
-assignment requires separate evidence. [Codex client source](https://github.com/openai/codex/blob/main/codex-rs/core/src/client.rs)
+assignment requires separate evidence. [Codex client source](https://github.com/openai/codex/blob/a4f5ee362b77f5d11d0ddd4a82d408f2d8fe08dc/codex-rs/core/src/client.rs#L3012-L3035)
 
 ```sh
 safeyolo traffic follow --agent work --headers --json |
   jq --unbuffered -r --arg host chatgpt.com '
-    select(.event == "request" and (.host | ascii_downcase) == $host)
+    select(.event == "request" and ((.host // "") | ascii_downcase) == $host)
     | .id as $id | .headers[]
     | select((.[0] | ascii_downcase) == "x-codex-beta-features")
     | [$id, .[1]] | @tsv'
@@ -623,19 +623,19 @@ comma-separated values. For example, a request can advertise
 ```sh
 safeyolo traffic follow --agent work --headers --json |
   jq --unbuffered -r --arg host api.anthropic.com '
-    select(.event == "request" and (.host | ascii_downcase) == $host)
+    select(.event == "request" and ((.host // "") | ascii_downcase) == $host)
     | .headers[] | select((.[0] | ascii_downcase) == "anthropic-beta")
     | .[1] | split(",")[] | gsub("^\\s+|\\s+$"; "") | select(length > 0)'
 ```
 
 **Identify Codex requests advertising its WebSocket protocol beta.** Codex
 uses `OpenAI-Beta: responses_websockets=2026-02-06` on its Responses WebSocket
-handshake. Set the hostname to the one your client uses. [Codex handshake source](https://github.com/openai/codex/blob/main/codex-rs/core/src/client.rs)
+handshake. Set the hostname to the one your client uses. [Codex handshake source](https://github.com/openai/codex/blob/a4f5ee362b77f5d11d0ddd4a82d408f2d8fe08dc/codex-rs/core/src/client.rs#L1725-L1750)
 
 ```sh
 safeyolo traffic follow --agent work --headers --json |
   jq --unbuffered -c --arg host chatgpt.com '
-    select(.event == "request" and (.host | ascii_downcase) == $host)
+    select(.event == "request" and ((.host // "") | ascii_downcase) == $host)
     | select(any(.headers[]; (.[0] | ascii_downcase) == "openai-beta"
                  and .[1] == "responses_websockets=2026-02-06"))
     | {agent, id, url}'
