@@ -66,7 +66,7 @@ fn retained(writer: &Writer, record: &Record) -> Result<Retained> {
     if retained
         .project
         .as_ref()
-        .map(|project| digest(&json!(project)))
+        .map(|project| project.revision())
         .as_deref()
         != record.authority.action["project_revision"].as_str()
         || source_revision(&retained.candidate.source)
@@ -177,7 +177,7 @@ fn retain(
 ) -> Result<Record> {
     let basis = json!({"base":data.snapshot.reference(),
         "candidate_revision":source_revision(&data.candidate.source),"materialized_revision":source_revision(&data.materialized),
-        "assessment_id":data.assessment["assessment_id"],"restore_of":restore_of,"project":data.project.as_ref().map(|project| digest(&json!(project)))});
+        "assessment_id":data.assessment["assessment_id"],"restore_of":restore_of,"project":data.project.as_ref().map(|project| project.revision())});
     let revision = digest(&basis);
     let mut action = json!({"kind":"policy_change","agent":run.agent,"agent_id":run.agent_id,
         "run":if restore_of.is_some() || data.project.is_some(){Value::Null}else{json!(run)},
@@ -187,7 +187,7 @@ fn retain(
         "snapshot_request_id":data.candidate.snapshot_request_id,"definition_version":data.candidate.definition_version,
         "restore_of":restore_of});
     if let Some(project) = &data.project {
-        action["project_revision"] = json!(digest(&json!(project)));
+        action["project_revision"] = json!(project.revision());
     }
     if let Some(revision) = host_setup_revision {
         action["host_setup_revision"] = json!(revision);
@@ -424,8 +424,7 @@ pub(crate) fn prepare_project(
     }
     if let Some(record) = writer.approvals().get(&input.operation_id)? {
         let data = retained(writer, &record)?;
-        if data.project.as_ref().map(|project| digest(&json!(project)))
-            != Some(digest(&json!(input.project)))
+        if data.project.as_ref().map(|project| project.revision()) != Some(input.project.revision())
         {
             return Err(invalid(
                 "changed project selection needs a new operation_id; read the original request",
@@ -561,7 +560,7 @@ pub(crate) fn prepare_project(
     // pending candidate. Incidental bookkeeping IDs must not create prompts.
     let pending: Option<String> = writer.approvals().connect()?.query_row(
         "SELECT approval_id FROM approvals WHERE status='pending' AND json_extract(record,'$.authority.action.project_revision')=?1 ORDER BY rowid DESC LIMIT 1",
-        [digest(&json!(input.project))], |row|row.get(0)).optional().map_err(unavailable)?;
+        [input.project.revision()], |row|row.get(0)).optional().map_err(unavailable)?;
     if let Some(id) = pending
         && let Some(record) = writer.approvals().get(&id)?
         && let Ok(previous) = retained(writer, &record)
@@ -604,10 +603,21 @@ pub(crate) fn prepare_project(
         let connection = writer.approvals().connect()?;
         let previous: Option<String> = connection.query_row(
             "SELECT approval_id FROM approvals WHERE status='approved' AND json_extract(record,'$.authority.action.project_revision')=?1 ORDER BY rowid DESC LIMIT 1",
-            [digest(&json!(input.project))], |row| row.get(0)).optional().map_err(unavailable)?;
+            [input.project.revision()], |row| row.get(0)).optional().map_err(unavailable)?;
         if let Some(id) = previous {
             let mut view = operator_view(state, writer, &id)?;
             if view["result"]["status"] == "active" {
+                // Reconcile a lost unchanged-review reply through the new
+                // request as well as the original approved record. This adds
+                // no approval and does not replay the adopted policy.
+                writer
+                    .approvals()
+                    .connect()?
+                    .execute(
+                        "INSERT INTO approval_requests VALUES (?1,?2)",
+                        rusqlite::params![input.operation_id, id],
+                    )
+                    .map_err(unavailable)?;
                 view["project_status"] = json!("unchanged");
                 return Ok(view);
             }

@@ -13,6 +13,9 @@ use std::{
 };
 use toml_edit::{DocumentMut, Item};
 
+mod workflow;
+pub(crate) use workflow::launch;
+
 struct Native;
 
 mod lifecycle;
@@ -378,9 +381,23 @@ pub(crate) struct Adoption {
     pub candidate: Candidate,
     pub deployment: safeyolo_project::adoption::Deployment,
     pub bindings: Bindings,
+    /// Host-selected discovery context; source cannot select an instance/root.
+    #[serde(default)]
+    pub source_manifest: Option<PathBuf>,
 }
 
-#[derive(serde::Deserialize)]
+impl Adoption {
+    /// Discovery location carries context, not authority. Identical reviewed
+    /// controls, target and private bindings do not need another permission
+    /// decision solely because the operator selected a copied source path.
+    pub(crate) fn revision(&self) -> String {
+        crate::approvals::pending::digest(&json!({
+            "candidate":self.candidate,"deployment":self.deployment,"bindings":self.bindings
+        }))
+    }
+}
+
+#[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct AdoptionRequest {
     pub operation_id: String,
@@ -643,7 +660,7 @@ pub(crate) fn retains_review(policy: &Policy, record: &crate::approvals::pending
 
 pub(crate) fn retain_binding(source: &str, input: &AdoptionRequest) -> Result<String, Error> {
     let mut document: DocumentMut = source.parse()?;
-    let revision = crate::approvals::pending::digest(&json!(input.project));
+    let revision = input.project.revision();
     let previous = document
         .get("project_bindings")
         .and_then(|bindings| bindings.get(&input.project.deployment.name))
@@ -834,7 +851,7 @@ pub async fn run(config: &Path, args: &[String]) -> Result<i32, Error> {
             config,
             "/admin/project/review",
             hyper::Method::POST,
-            json!({"operation_id":operation,"project":Adoption {candidate, deployment, bindings}}),
+            json!({"operation_id":operation,"project":Adoption {candidate, deployment, bindings, source_manifest:Some(path)}}),
             std::time::Duration::from_secs(30),
         )
         .await?

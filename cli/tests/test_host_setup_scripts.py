@@ -270,6 +270,7 @@ def _assert_managed_context(agent_home: Path, consumer_dir: str | None) -> None:
     if consumer_dir is not None:
         expected_links = {
             "safeyolo": SKILL_LINK_TARGET,
+            "human-acceptance": "/safeyolo/skills/human-acceptance",
             "safeyolo-commission": "/safeyolo/skills/safeyolo-commission",
             "harness-authoring": "/safeyolo/skills/harness-authoring",
         }
@@ -1825,7 +1826,7 @@ def test_context_staging_migrates_legacy_managed_skill_link(
         ("claude-host-setup.sh", ".claude"),
     ],
 )
-@pytest.mark.parametrize("skill_name", ["safeyolo", "safeyolo-commission", "harness-authoring", "operator-ux"])
+@pytest.mark.parametrize("skill_name", ["safeyolo", "safeyolo-commission", "harness-authoring", "operator-ux", "human-acceptance"])
 def test_context_staging_refuses_user_owned_safeyolo_skill(
     tmp_path: Path,
     script_name: str,
@@ -2266,7 +2267,7 @@ def test_claude_setup_stages_personal_skills_but_reserves_managed_names(
     personal = operator_home / ".claude/skills/personal/SKILL.md"
     personal.parent.mkdir(parents=True)
     personal.write_text("operator personal skill\n")
-    reserved = ["safeyolo", "safeyolo-lab-controller", "safeyolo-factory", "job-authoring", "safeyolo-commission", "harness-authoring", "operator-ux"]
+    reserved = ["safeyolo", "safeyolo-lab-controller", "safeyolo-factory", "job-authoring", "safeyolo-commission", "harness-authoring", "operator-ux", "human-acceptance"]
     for name in reserved:
         colliding = operator_home / ".claude/skills" / name / "SKILL.md"
         colliding.parent.mkdir(parents=True)
@@ -2289,7 +2290,7 @@ def test_claude_setup_stages_personal_skills_but_reserves_managed_names(
         assert os.readlink(agent_home / ".claude/skills" / name) == f"/safeyolo/skills/{name}"
 
 
-@pytest.mark.parametrize("skill_name", ["safeyolo", "safeyolo-lab-controller", "safeyolo-factory", "job-authoring", "safeyolo-commission", "harness-authoring", "operator-ux"])
+@pytest.mark.parametrize("skill_name", ["safeyolo", "safeyolo-lab-controller", "safeyolo-factory", "job-authoring", "safeyolo-commission", "harness-authoring", "operator-ux", "human-acceptance"])
 @pytest.mark.parametrize("kind", ["directory", "file", "symlink", "parent-symlink"])
 def test_claude_managed_skill_conflicts_preserve_user_paths(tmp_path, skill_name, kind):
     operator, home = tmp_path / "operator", tmp_path / "agent"
@@ -2614,7 +2615,7 @@ def test_factory_skill_is_shared_and_self_contained() -> None:
 
 
 @pytest.mark.parametrize("consumer", ["codex", "claude"])
-@pytest.mark.parametrize("skill_name", ["readme-usability", "operator-ux"])
+@pytest.mark.parametrize("skill_name", ["readme-usability", "operator-ux", "human-acceptance"])
 def test_repository_skill_discovery_and_user_collision(tmp_path, consumer, skill_name):
     source = REPO_ROOT / "cli/src/safeyolo/agent_context/skills" / skill_name
     harness_dir = ".agents" if consumer == "codex" else ".claude"

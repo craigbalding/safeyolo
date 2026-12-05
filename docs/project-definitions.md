@@ -30,6 +30,83 @@ unresolved. Invalid syntax, an unsupported schema, conflicting contributions,
 cycles and content mismatches are invalid. Diagnostics identify the source
 reference and relevant native field when available.
 
+## Launch from a project checkout
+
+On the owning host, select an existing instance with its proxy running. From
+the project directory, use the normal launch entry point:
+
+```sh
+safeyolo agent launch
+```
+
+Launch checks only `.safeyolo/project.toml` directly inside the selected workspace.
+It does not search parent directories, read a repository's instance selector or
+select another worktree. Without a manifest, ordinary harness setup continues.
+Use `--no-project` to select ordinary launch explicitly. The existing
+`--instance-dir PATH` or `--config FILE` selection remains authoritative.
+
+For a project, the terminal resolves missing local values and offers numbered
+selections for existing agents. The summary distinguishes fixed requirements,
+source defaults and private local selections. Fixed requirements cannot change
+through a local override. Optional typed overrides use `--set SETTING=VALUE`;
+for the memory requirement shown below, `--set memory=1024` selects 1024 MiB.
+External source directories and local service definitions must already be
+available. Launch does not acquire them with ambient credentials.
+
+Review shows the policy owner's resulting authority, including inherited
+permissions, shared scope, credential custody and coverage limits. Complete
+control-source changes remain available separately from effective policy changes;
+source explanations are proposed data. Choose approve, decline, defer or cancel
+in the terminal. Deferral and cancellation leave a prepared review pending and
+apply no authority. A source change while approval is pending requires a fresh
+review. The policy owner also revalidates the current authority base.
+
+Private choices and the selected source path are retained with the canonical
+project review. An unchanged adopted setup and application-only edits reuse
+valid choices without another setup decision. If another directory has the same
+project name, launch requires an explicit `--project-name NAME` before updating
+that deployment. If controls, target and bindings are unchanged, that explicit
+selection reuses the adoption without another permission prompt. Names and
+copied source do not confer ownership.
+
+This path can adopt controls for existing agents and hand a single agent to its
+ordinary launch owner. New-agent preparation, multiple-agent launch and Factory
+activation need the project lifecycle owner; this build reports that integration
+need without claiming a running deployment. Configuration and service-definition
+changes retain their existing owners. A failed start retains the completed
+adoption and names the same agent's diagnostics action. Adoption alone does not
+establish running state or guest readiness.
+
+For automation, select the manifest, private bindings and existing agents
+explicitly. With a manifest at `/operator/project/.safeyolo/project.toml`, private
+bindings at `/operator/private/bindings.toml`, an instance at `/operator/instance`
+and logical role `worker` bound to existing agent `alice`, review without
+adopting or starting:
+
+```sh
+safeyolo --instance-dir /operator/instance agent launch --project /operator/project/.safeyolo/project.toml --bindings /operator/private/bindings.toml --agent worker=alice --review-only --json
+```
+
+JSON reports source findings separately from authority and runtime observations.
+Noninteractive execution never waits for a prompt. `--decision approve`,
+`--decision reject` or `--decision defer` selects an explicit decision through the
+same owner. Missing inputs are returned before review or startup. Existing
+`project check`, `review`, `adopt`, `show` and approval APIs remain available.
+
+Launch prints the original `req-` operation ID before submitting review. If the
+reply or terminal is lost, keep the same instance and resume with that ID. For
+an original ID `req-11111111111111111111111111111111`, inspect the retained review
+without deciding or starting:
+
+```sh
+safeyolo --instance-dir /operator/instance agent launch --operation-id req-11111111111111111111111111111111 --review-only --json
+```
+
+The command reads the canonical review and carries its source, choices and exact
+target forward. Changed selections cannot retarget it. It does not repeat an
+unknown effect. If a completed adoption differs from current policy, launch
+reports that difference and requires a fresh current review before starting.
+
 ## Manifest and source roots
 
 The manifest composes files rather than restating native schemas:

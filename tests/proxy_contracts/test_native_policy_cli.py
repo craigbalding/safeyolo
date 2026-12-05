@@ -350,9 +350,8 @@ class NativeInstance:
         self.token = (root / settings.get("admin_api_token_file", "data/admin_token")).read_text().strip()
 
     def cli(self, *arguments, timeout=15, json_output=True):
-        output_options = ["--json"] if json_output else []
         return subprocess.run(
-            [str(self.root / "bin/safeyolo"), "--instance-dir", str(self.root), *output_options, *arguments],
+            [str(self.root / "bin/safeyolo"), "--instance-dir", str(self.root), *(["--json"] if json_output else []), *arguments],
             cwd=self.root.parent, env=self.environment, capture_output=True, text=True, timeout=timeout,
         )
 
@@ -1781,8 +1780,7 @@ def test_installed_context_formatter_atomic_watched_file(tmp_path):
         new_fields = ["two" if value == "one" else value for value in fields]
         new = old.replace("step=one", "step=two")
         with ThreadPoolExecutor(max_workers=1) as executor:
-            updating = executor.submit(instance.cli, "test-context", *new_fields, "--write", str(destination),
-                                       json_output=False)
+            updating = executor.submit(instance.cli, "test-context", *new_fields, "--write", str(destination), json_output=False)
             while not updating.done():
                 seen.add(destination.read_text())
             result = updating.result()
@@ -1799,10 +1797,8 @@ def test_installed_context_formatter_atomic_watched_file(tmp_path):
             assert destination.read_text() == new
         finally:
             destination.parent.chmod(0o700)
-        rejected = instance.cli("test-context", *fields, "--run", "duplicate", "--write", str(destination),
-                                json_output=False)
-        assert rejected.returncode != 0 and "Duplicate option --run." in rejected.stderr
-        assert destination.read_text() == new
+        rejected = instance.cli("test-context", *fields, "--run", "duplicate", "--write", str(destination), json_output=False)
+        assert rejected.returncode != 0 and "Duplicate option --run." in rejected.stderr and destination.read_text() == new
 
 
 @pytest.mark.parametrize("fields,message", [

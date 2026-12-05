@@ -1640,6 +1640,24 @@ scope = "Native Linux/macOS host; no deployment or running proxy"
 adapter = "Matching native CLI; real files, shared definitions, private selections and terminal output"
 
 [[witnesses]]
+paths = ["tests/proxy_contracts/test_project_launch.py"]
+controls = ["BB-06", "BB-19", "BB-28"]
+kind = "pytest"
+scope = "Native Linux/macOS CLI/proxy and PTY; no guest or provider execution"
+adapter = "Exact project review, choices, current authority, source changes and interrupted terminal recovery through existing owners"
+
+[[witnesses]]
+paths = ["proxy/project/src/choices.rs"]
+controls = ["BB-28"]
+kind = "cargo"
+manifest = "proxy/project/Cargo.toml"
+target = "lib"
+module = "choices::tests"
+owner = "proxy/project/src/choices.rs"
+scope = "Production project component; read-only selected-directory discovery and typed choices"
+adapter = "Private component tests; actual directories and fixed/default/local requirement values"
+
+[[witnesses]]
 paths = ["proxy/project/src/tests.rs"]
 controls = ["BB-28"]
 kind = "cargo"

@@ -601,6 +601,7 @@ fn stage_claude_state(home: &Path, operator_home: Option<&Path>) -> Result<(), E
                     "safeyolo-lab-controller",
                     "safeyolo-factory",
                     "operator-ux",
+                    "human-acceptance",
                     "job-authoring",
                     "safeyolo-commission",
                     "harness-authoring",

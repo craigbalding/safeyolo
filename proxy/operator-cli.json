@@ -652,7 +652,7 @@
     },
     {
       "path": "agent launch",
-      "purpose": "Guide harness and authentication setup.",
+      "purpose": "Discover a project setup, review its authority and launch the selected agent, or guide ordinary harness setup.",
       "args": "[FOLDER]",
       "options": [
         [
@@ -697,19 +697,103 @@
           ],
           null,
           "Keep this sandbox after a normal coding-agent exit."
+        ],
+        [
+          [
+            "--project"
+          ],
+          "MANIFEST",
+          "Select a project manifest explicitly; automatic discovery checks only the selected workspace."
+        ],
+        [
+          [
+            "--project-name"
+          ],
+          "NAME",
+          "Select the deployment-local project binding; another source needs deliberate selection."
+        ],
+        [
+          [
+            "--bindings"
+          ],
+          "FILE",
+          "Select private local values and already acquired source roots."
+        ],
+        [
+          [
+            "--agent"
+          ],
+          "ROLE=EXISTING",
+          "Bind a logical role to an existing agent.",
+          {
+            "required": false,
+            "repeatable": true
+          }
+        ],
+        [
+          [
+            "--set"
+          ],
+          "SETTING=VALUE",
+          "Select a typed local/default value. Fixed requirements cannot change locally.",
+          {
+            "required": false,
+            "repeatable": true
+          }
+        ],
+        [
+          [
+            "--scope"
+          ],
+          "agents|instance",
+          "Select agent-scoped policy requests (default), or explicitly review instance effects."
+        ],
+        [
+          [
+            "--decision"
+          ],
+          "approve|reject|defer",
+          "Decide the exact project review without a terminal prompt."
+        ],
+        [
+          [
+            "--operation-id"
+          ],
+          "req-ID",
+          "Read the original project review before resuming; never replay an unknown effect."
+        ],
+        [
+          [
+            "--review-only"
+          ],
+          null,
+          "Resolve and review the project without adopting or starting it."
+        ],
+        [
+          [
+            "--no-project"
+          ],
+          null,
+          "Use ordinary agent launch without project discovery."
         ]
       ],
       "aliases": [],
       "advanced": true,
       "trailing": "",
       "example": "agent launch",
-      "effects": "An ordinary successful coding-agent exit stops its owned sandbox; --keep-running preserves it. Detach and lost connections keep the run. With default tmux bindings, Ctrl-b then d detaches; from an enclosing tmux, press Ctrl-b twice then d.",
+      "effects": "Project discovery reads only FOLDER/.safeyolo/project.toml, never parent directories or repository instance selectors. It applies nothing. Missing manifests preserve ordinary launch. A terminal offers exact existing-agent selections, typed local bindings and inline approve/decline/defer/cancel. Explicit --project, --project-name and instance selection remain available. Unchanged adopted controls reuse their choices and authority. New agents and Factory startup retain their project lifecycle owner. An ordinary successful coding-agent exit stops its owned sandbox; --keep-running preserves it. Detach and lost connections keep the run. With default tmux bindings, Ctrl-b then d detaches; from an enclosing tmux, press Ctrl-b twice then d.",
       "json": true,
       "handler": "AgentLaunch",
       "passthrough": false,
       "positionals": [
         0,
         1
+      ],
+      "conflicts": [
+        [
+          "--review-only",
+          "--decision"
+        ]
       ]
     },
     {

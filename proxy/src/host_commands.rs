@@ -1231,6 +1231,9 @@ async fn run_inner(args: &[String]) -> Result<i32, Error> {
             return operator_agent::remove(rest).await;
         }
         [kind, operation, rest @ ..] if kind == "agent" && operation == "launch" => {
+            if let Some(code) = crate::project::launch(rest).await? {
+                return Ok(code);
+            }
             return crate::host_launch::run(rest).await;
         }
         [kind, operation, rest @ ..] if kind == "agent" && operation == "auth" => {

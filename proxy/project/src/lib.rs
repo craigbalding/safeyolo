@@ -2,6 +2,7 @@
 //! supply inspection/validation; this crate has no deployment or network client.
 
 pub mod adoption;
+pub mod choices;
 mod files;
 pub mod lifecycle;
 
