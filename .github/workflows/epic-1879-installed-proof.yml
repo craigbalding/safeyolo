@@ -13,8 +13,10 @@ jobs:
       matrix:
         include:
           - area: feed-status
-            revision: ba6ddc1e3f9a71f4286213d66a5a2400c37ba3fb
-          - area: diagnostic-receipts
+            revision: 7816f69c95e308995d2355539e0bf2618432a7e8
+          - area: support-release-base
+            revision: 1362f43e6689d89f544c55b719b0a9c91e6e1b7b
+          - area: support-release-candidate
             revision: 3c6b5c9c922803d45cf708ca5b2ce0ff982292a1
     name: ${{ matrix.area }}
     env:
@@ -37,7 +39,7 @@ jobs:
           path: product
           ref: ${{ matrix.revision }}
           persist-credentials: false
-      - if: matrix.area == 'installed-approvals' || matrix.area == 'feed-status'
+      - name: Install Python fixture dependencies
         run: |
           python3 -m venv "$RUNNER_TEMP/fixture-env"
           "$RUNNER_TEMP/fixture-env/bin/pip" install --quiet tomlkit==0.14.0 pytest==9.0.3 PyYAML==6.0.3
@@ -77,12 +79,23 @@ jobs:
               cargo build --locked --bin safeyolo --bin safeyolo-proxy --bin safeyolo-coord
               REVIEW_PRODUCT_ROOT="$product" REVIEW_HOST_COUNT=25000 "$py" "$fixtures/installed_approvals.py" "$CARGO_TARGET_DIR/debug" | tee -a "$GITHUB_STEP_SUMMARY"
               ;;
+            support-release-*)
+              cargo build --release --locked --bin safeyolo --bin safeyolo-proxy
+              if ! REVIEW_PRODUCT_ROOT="$product" "$py" "$fixtures/installed_support.py" "$CARGO_TARGET_DIR/release" | tee -a "$GITHUB_STEP_SUMMARY"; then
+                tail -12 /tmp/1901-independent-proxy.log || true
+                failed=1
+              fi
+              if test "$AREA" = support-release-base; then
+                native_check test --release --locked -p safeyolo-proxy --test native_signals -- --include-ignored --test-threads=1
+              fi
+              ;;
             feed-status)
               unset NO_PROXY no_proxy
               native_check test --locked -p safeyolo-proxy --lib measure_retained_ -- --ignored --nocapture --test-threads=1
+              native_check test --locked -p safeyolo-proxy --lib status_projection::tests -- --test-threads=1
               native_check test --locked -p safeyolo-proxy --lib policy_feeds:: -- --test-threads=1
               native_check test --locked -p safeyolo-proxy --lib signals:: -- --test-threads=1
-              native_check test --locked -p safeyolo-proxy --test native_signals -- --include-ignored --test-threads=1
+              RUST_MIN_STACK=16777216 native_check test --locked -p safeyolo-proxy --test native_signals -- --include-ignored --test-threads=1
               native_check test --locked -p safeyolo-proxy --test native_policy_feeds -- --test-threads=1
               cargo build --locked --bin safeyolo --bin safeyolo-proxy
               export PYTHONPATH="$product:$product/tests/reference" READ_PROFILE_CLI="$CARGO_TARGET_DIR/debug/safeyolo" READ_PROFILE_PROXY="$CARGO_TARGET_DIR/debug/safeyolo-proxy"
