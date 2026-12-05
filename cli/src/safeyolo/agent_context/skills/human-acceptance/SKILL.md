@@ -20,7 +20,7 @@ description: Use before designing, revising, or handing off any SafeYOLO accepta
 
 - Run any interactive preflight in an agent-owned terminal and harness session. Keep its conversation, queued input, and output separate from the operator's. Use a disposable fixture if separate sessions can still receive each other's input.
 - Before handoff, verify that your preflight harness has exited and any helpers that could feed input have stopped. Check for pending preflight input that could reach the operator. Supply a clean starting session if you cannot verify isolation.
-- After handoff, ask and wait for permission before inspecting the operator's session, sending input, or changing the in-use fixture. Stay within the action they request or approve. This includes keystrokes, prompts, queued messages, and notifications that start a harness turn.
+- After handoff, send input or change the in-use fixture only at the operator's explicit request or with their permission. This includes keystrokes, prompts, queued messages, and notifications that start a harness turn. Use read-only logs and status to diagnose a reported problem while the operator controls the session.
 - If an unexpected prompt or unrelated reply appears, record the affected step as unverified. Let the operator decide whether to investigate or repeat it.
 
 ## Make the test easy to resume
