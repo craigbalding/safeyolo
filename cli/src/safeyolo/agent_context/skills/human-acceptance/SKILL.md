@@ -16,6 +16,13 @@ description: Use before designing, revising, or handing off any SafeYOLO accepta
 - Use the shortest supported product commands. Show exact commands and identify the shell or UI for each step. Supply ready fixture values and group steps by terminal only when needed.
 - Treat long product commands, repeated typing, and unnecessary context switches as usability findings. Keep the actual product steps visible. A new wrapper, alias, or script that drives the interaction can hide the problem the person is there to experience.
 
+## Keep the operator's session exclusive
+
+- Run any interactive preflight in an agent-owned terminal and harness session. Keep its conversation, queued input, and output separate from the operator's. Use a disposable fixture if separate sessions can still receive each other's input.
+- Before handoff, verify that your preflight harness has exited and any helpers that could feed input have stopped. Check for pending preflight input that could reach the operator. Supply a clean starting session if you cannot verify isolation.
+- After handoff, ask and wait for permission before inspecting the operator's session, sending input, or changing the in-use fixture. Stay within the action they request or approve. This includes keystrokes, prompts, queued messages, and notifications that start a harness turn.
+- If an unexpected prompt or unrelated reply appears, record the affected step as unverified. Let the operator decide whether to investigate or repeat it.
+
 ## Make the test easy to resume
 
 Assume the operator is busy and may return after doing other work. Give them a handoff they can use without reconstructing the conversation.
@@ -38,7 +45,7 @@ Replace `AGENT` with the configured name. In the guest shell, run the launcher S
 ~/.safeyolo-command
 ```
 
-Use `~/.safeyolo-interactive-command` if it is the configured entry point for that guest. Verify the exact launcher can start the intended harness and run a neutral command as the same user. The launcher supplies the harness environment and authentication. Fix missing fixture inputs or report what blocks the standard launch. Keep credentials out of instructions.
+Use `~/.safeyolo-interactive-command` if it is the configured entry point for that guest. In the separate preflight session, verify the exact launcher can start the intended harness and run a neutral command as the same user. The launcher supplies the harness environment and authentication. Fix missing fixture inputs or report what blocks the standard launch. Keep credentials out of instructions.
 
 ## Check the handoff
 
