@@ -838,7 +838,7 @@ nodes:
         - path: proxy/src/agent_api/coord/work.rs
           sha256: 542bcebf3f9b74cbe05255e4be26e9ffa7f92271d604092b6532eff71c2ec312
         - path: proxy/src/coord_work_schema.sql
-          sha256: 50131bed817beae456c0fbb34dc9f6dfc7d851854ad7bdbf83e680e3a81c7d13
+          sha256: bd9d9cda8c3c829d82eff4d0eb848bf00e30da2a8244b801b1dce39ff4cfa9a2
         - path: proxy/src/coord_schema.sql
           sha256: 31b24a8423738d0d06fd5c6bbfe9a5d575738e25459cc6b1629899d3dc50f939
         - path: proxy/tests/native_coord/signals.rs
@@ -860,7 +860,7 @@ nodes:
         - path: proxy/src/coord_tools.rs
           sha256: 5e6a820ff194fb0431dcceb1b63137f6ebf7f703b8dcd17226a3d363bf88e100
         - path: proxy/src/coord_rooms/room_status.rs
-          sha256: b1193b9749ace742fa3b5e1f96044c1455504158f91b8c27c3fbfcd90f39a27e
+          sha256: d44638deee4cce60c301551642bf3495df61abf302dedaccc6fce71e9a19015a
         - path: proxy/src/coord_rooms/room_status/tests.rs
           sha256: 1d5c49ba950a3220cf551cfebacc40ae0cec10bd96b816ee9b1c03c5150c4559
         - path: proxy/tests/native_coord/room_status.rs
