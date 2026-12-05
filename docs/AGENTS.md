@@ -60,6 +60,9 @@ supersede training-data guesses.
 
 Triggers include, non-exhaustively:
 
+- An operator asking you to investigate a SafeYOLO instance. Use the
+  `safeyolo` skill and run `python3 /safeyolo/investigate` in your own shell.
+
 - SafeYOLO blocks: `X-Blocked-By`, HTTP 403 / 428 / 429 / 503 / 508 from a
   request that would normally succeed, `wait_for_approval`, `type:` /
   `action:` / `reflection:` JSON block bodies.

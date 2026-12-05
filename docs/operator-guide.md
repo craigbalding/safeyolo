@@ -1186,10 +1186,18 @@ direct entry point, before the agent name. If you upgraded an older installation
 and the fallback is missing from your PATH, use the executable in the instance's
 `bin` directory, for example `~/.safeyolo/bin/safeyolo-troubleshoot adviser`.
 
-The terminal identifies the recipient and shows its guest query command. In the
-agent's existing conversation, ask it to list the available references and read
-`proxy/process`. Each read checks whether the host can verify its proxy process
-at that moment. Press Ctrl-C in the host terminal to close the session.
+In the existing chat, ask “Investigate why my grant approval timed out,” or
+describe the failure you actually saw. The agent's SafeYOLO skill opens
+`/safeyolo/investigate` in its own sandbox, reads current observations, and
+follows relevant references. It can inspect host-observed runtime, recorded
+launches, saved support grants, recorded approvals, and retained Coord references
+even when Admin is offline.
+
+The host binds the session to the selected instance, durable agent ID and
+verified sandbox generation. Only that sandbox receives the session files
+through its private mounts. Processes that can act inside that sandbox share
+its access. Each read is checked before work and before delivery. Press Ctrl-C
+to close your session. Restarting or replacing the sandbox ends its access.
 
 Command Centre's agent and approval lists report each read separately. A list
 that has not loaded is unknown. A successful empty read says there are no entries

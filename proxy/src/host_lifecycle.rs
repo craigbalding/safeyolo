@@ -1137,6 +1137,36 @@ fn read_json(path: &std::path::Path) -> Result<Option<Value>, Error> {
     crate::guest_commands::read_state(path)
 }
 
+pub(crate) fn valid_launch_id(id: &str) -> bool {
+    id.strip_prefix("launch-")
+        .is_some_and(|s| s.len() == 32 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+/// The last host launch record can outlive the sandbox it describes.
+pub(crate) fn recorded_launch(agent: &Agent) -> Result<Value, Error> {
+    let Some(record) = read_json(&launch_path(&agent.name))? else {
+        return Ok(Value::Null);
+    };
+    if record["agent_id"] != agent.id || record["name"] != agent.name {
+        return Ok(json!({"status":"stale"}));
+    }
+    let id = record["launch_id"]
+        .as_str()
+        .filter(|id| valid_launch_id(id))
+        .ok_or("invalid launch identity")?;
+    let state = record["state"]
+        .as_str()
+        .filter(|s| {
+            matches!(
+                *s,
+                "starting" | "running" | "launching" | "stopping" | "stopped" | "exited" | "failed"
+            )
+        })
+        .unwrap_or("unknown");
+    Ok(json!({"status":"recorded","launch_id":id,"state":state,
+        "exit_code":record["exit_code"].as_i64()}))
+}
+
 pub(crate) fn selected_launcher(agent: &Agent) -> Result<Value, Error> {
     let configured = match &agent.launcher {
         Some(launcher) => Some(launcher.clone()),

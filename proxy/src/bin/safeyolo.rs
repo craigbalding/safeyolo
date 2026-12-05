@@ -274,6 +274,9 @@ mod selection;
 
 async fn run() -> Result<(), Error> {
     let mut arguments: Vec<OsString> = std::env::args_os().skip(1).collect();
+    if safeyolo_proxy::host_commands::troubleshooting_reader(&arguments).await? {
+        return Ok(());
+    }
     let mut json = false;
     let (selected, explicit_root) = selection::selection(&mut arguments, &mut json)?;
     let upgrade_command = std::env::args_os().next().is_some_and(|path| {

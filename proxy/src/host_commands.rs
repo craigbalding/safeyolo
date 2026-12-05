@@ -1127,6 +1127,7 @@ async fn run_named_lifecycle(
 mod operator_agent;
 mod troubleshoot;
 pub(crate) use troubleshoot::clear_troubleshooting_sessions;
+pub use troubleshoot::troubleshooting_reader;
 
 async fn run_inner(args: &[String]) -> Result<i32, Error> {
     let root = host_platform::config_dir();

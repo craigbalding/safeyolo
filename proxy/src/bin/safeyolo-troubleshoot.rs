@@ -18,9 +18,12 @@ async fn main() {
 
 async fn run() -> Result<i32, Error> {
     let mut args: Vec<OsString> = std::env::args_os().skip(1).collect();
+    if host_commands::troubleshooting_reader(&args).await? {
+        return Ok(0);
+    }
     let mut json = false;
     let (selected, explicit_root) = selection::selection(&mut args, &mut json)?;
-    const HELP: &str = "Usage: safeyolo-troubleshoot [--instance-dir PATH | --config FILE] [--json] AGENT\nOpen a live troubleshooting session with the running agent. Press Ctrl-C to close.";
+    const HELP: &str = "Usage: safeyolo-troubleshoot [--instance-dir PATH | --config FILE] [--json] AGENT\nLet the running agent investigate instance-wide operational state. Describe the failure in its existing chat. Press Ctrl-C to close.";
     if matches!(args.as_slice(), [flag] if flag == "--help" || flag == "-h") {
         println!("{HELP}");
         return Ok(0);
