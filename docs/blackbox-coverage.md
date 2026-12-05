@@ -1941,9 +1941,10 @@ Selection: phase `proxy` (host); phase `package-tls` (host); [contracts](../.git
 - [`tests/proxy_contracts/test_https_contract.py::test_https_origin_verification`](../tests/proxy_contracts/test_https_contract.py#L154)
 Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
 
-- [`tests/proxy_contracts/test_https_contract.py::test_https_not_yet_valid_origin_certificate_is_rejected`](../tests/proxy_contracts/test_https_contract.py#L220)
-- [`tests/proxy_contracts/test_https_contract.py::test_https_origin_requires_client_certificate_before_http`](../tests/proxy_contracts/test_https_contract.py#L484)
-- [`tests/proxy_contracts/test_https_contract.py::test_https_tls12_origin_records_version_and_cipher`](../tests/proxy_contracts/test_https_contract.py#L624)
+- [`tests/proxy_contracts/test_https_contract.py::test_https_not_yet_valid_origin_certificate_is_rejected`](../tests/proxy_contracts/test_https_contract.py#L235)
+- [`tests/proxy_contracts/test_https_contract.py::test_https_origin_requires_client_certificate_before_http`](../tests/proxy_contracts/test_https_contract.py#L499)
+- [`tests/proxy_contracts/test_https_contract.py::test_https_tls12_origin_records_version_and_cipher`](../tests/proxy_contracts/test_https_contract.py#L639)
+- [`tests/proxy_contracts/test_https_contract.py::test_host_flow_records_direct_dial_refusal`](../tests/proxy_contracts/test_https_contract.py#L770)
 
 <a id="witness-tests-proxy-contracts-test-https-trust-continuity-py"></a>
 ### [`tests/proxy_contracts/test_https_trust_continuity.py`](../tests/proxy_contracts/test_https_trust_continuity.py)
@@ -2214,12 +2215,12 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
 
 - [`tests/proxy_contracts/test_configured_parent_boundary.py::test_configured_parent_http_connect_failure_and_direct_control`](../tests/proxy_contracts/test_configured_parent_boundary.py#L152)
-- [`tests/proxy_contracts/test_configured_parent_boundary.py::test_selected_parent_mixed_agents_http_connect_and_spoofed_headers`](../tests/proxy_contracts/test_configured_parent_boundary.py#L268)
-- [`tests/proxy_contracts/test_configured_parent_boundary.py::test_parent_agent_filter_default_keeps_global_parent`](../tests/proxy_contracts/test_configured_parent_boundary.py#L326)
-- [`tests/proxy_contracts/test_configured_parent_boundary.py::test_selected_parent_connection_failure_has_no_direct_fallback`](../tests/proxy_contracts/test_configured_parent_boundary.py#L351)
-- [`tests/proxy_contracts/test_configured_parent_boundary.py::test_destination_filter_mixed_http_and_verified_https`](../tests/proxy_contracts/test_configured_parent_boundary.py#L419)
-- [`tests/proxy_contracts/test_configured_parent_boundary.py::test_exact_destination_boundaries_and_connect_authority`](../tests/proxy_contracts/test_configured_parent_boundary.py#L492)
-- [`tests/proxy_contracts/test_configured_parent_boundary.py::test_selected_parent_tls_failure_and_unmatched_direct_control`](../tests/proxy_contracts/test_configured_parent_boundary.py#L540)
+- [`tests/proxy_contracts/test_configured_parent_boundary.py::test_selected_parent_mixed_agents_http_connect_and_spoofed_headers`](../tests/proxy_contracts/test_configured_parent_boundary.py#L278)
+- [`tests/proxy_contracts/test_configured_parent_boundary.py::test_parent_agent_filter_default_keeps_global_parent`](../tests/proxy_contracts/test_configured_parent_boundary.py#L336)
+- [`tests/proxy_contracts/test_configured_parent_boundary.py::test_selected_parent_connection_failure_has_no_direct_fallback`](../tests/proxy_contracts/test_configured_parent_boundary.py#L361)
+- [`tests/proxy_contracts/test_configured_parent_boundary.py::test_destination_filter_mixed_http_and_verified_https`](../tests/proxy_contracts/test_configured_parent_boundary.py#L429)
+- [`tests/proxy_contracts/test_configured_parent_boundary.py::test_exact_destination_boundaries_and_connect_authority`](../tests/proxy_contracts/test_configured_parent_boundary.py#L502)
+- [`tests/proxy_contracts/test_configured_parent_boundary.py::test_selected_parent_tls_failure_and_unmatched_direct_control`](../tests/proxy_contracts/test_configured_parent_boundary.py#L550)
 
 <a id="witness-tests-proxy-contracts-test-operator-budgets-py"></a>
 ### [`tests/proxy_contracts/test_operator_budgets.py`](../tests/proxy_contracts/test_operator_budgets.py)
