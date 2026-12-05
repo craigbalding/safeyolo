@@ -12,12 +12,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - area: feed-status
-            revision: 7816f69c95e308995d2355539e0bf2618432a7e8
-          - area: support-release-base
-            revision: 1362f43e6689d89f544c55b719b0a9c91e6e1b7b
-          - area: support-release-candidate
-            revision: 3c6b5c9c922803d45cf708ca5b2ce0ff982292a1
+          - area: coord-pages
+            revision: 6e3dedb5e91f1b1b69f075e34f0823ce59b82b72
     name: ${{ matrix.area }}
     env:
       CARGO_PROFILE_TEST_DEBUG: '0'
@@ -67,7 +63,10 @@ jobs:
               tail -120 "$log"
               failed=1
             fi
-            grep -E '^test result:|PROFILE|BENCH|profile |bytes=|rows=|read_ms=' "$log" | tee -a "$GITHUB_STEP_SUMMARY" || true
+            if [ "$AREA" = coord-pages ] && ! grep -Eq '^test result: ok\. [1-9][0-9]* passed' "$log"; then
+              failed=1
+            fi
+            grep -E '^test result:|SQLite|instructions|PROFILE|BENCH|profile |bytes=|rows=|read_ms=' "$log" | tee -a "$GITHUB_STEP_SUMMARY" || true
           }
           export NO_PROXY='*' no_proxy='*'
           unset HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy
@@ -108,8 +107,8 @@ jobs:
               ;;
             coord-pages)
               native_check test --locked -p safeyolo-coord-timeline
-              for filter in current_native_store_upgrade_keeps_claims_original_receipts_and_unknown_producers room_sections_batch_attestations ten_timeline_summaries_do_not_scan_unrelated_room_history state_rechecks_authority_and_advertisements_after_paused_provider_io combined_status_refreshes_work_and_brief_during_provider_io; do
-                native_check test --locked -p safeyolo-proxy --lib "$filter" -- --test-threads=1
+              for filter in state_filtered_work_pages_seek_past_unrelated_states watch_metadata_skips_counts_across_pages_while_public_totals_stay_exact current_native_store_upgrade_keeps_claims_original_receipts_and_unknown_producers room_sections_batch_attestations ten_timeline_summaries_do_not_scan_unrelated_room_history state_rechecks_authority_and_advertisements_after_paused_provider_io combined_status_refreshes_work_and_brief_during_provider_io; do
+                native_check test --locked -p safeyolo-proxy --lib "$filter" -- --test-threads=1 --nocapture
               done
               ;;
             audit-explain)
