@@ -522,36 +522,61 @@ pub(crate) fn read(
         .collect();
     let mut included = related.clone();
     let mut evidence = Vec::new();
+    let mut requested = Vec::new();
+    let mut candidates = HashMap::new();
     for (line, row) in rows.iter().filter(|(line, _)| related.contains(line)) {
-        for mut link in links(*line, row, query) {
-            let decision = super::is_request_decision(row["event"].as_str().unwrap_or_default());
-            link.record_lines = rows
-                .iter()
-                .filter(|(_, candidate)| {
-                    link.matches(candidate)
-                        && (!decision
-                            || (trusted_agent(row).is_some()
-                                && trusted_agent(candidate) == trusted_agent(row)
-                                && (link.event != "network.connection"
-                                    || candidate["details"]["leg"] == "client_to_proxy")))
-                })
-                .map(|(line, _)| *line)
-                .collect();
-            link.conflicting_record_lines = link
-                .record_lines
-                .iter()
-                .filter(|line| conflicts.contains(line))
-                .copied()
-                .collect();
-            if !conflicts.contains(line)
-                && !link.record_lines.is_empty()
-                && link.conflicting_record_lines.is_empty()
-            {
-                link.status = "available";
-            }
-            included.extend(link.record_lines.iter().copied());
-            evidence.push(link);
+        let decision = super::is_request_decision(row["event"].as_str().unwrap_or_default());
+        for link in links(*line, row, query) {
+            candidates
+                .entry((link.event, link.connection_id))
+                .or_insert_with(Vec::new);
+            requested.push((link, decision, trusted_agent(row)));
         }
+    }
+    if !requested.is_empty() {
+        for &(line, row) in &rows {
+            let Some(event) = row["event"].as_str() else {
+                continue;
+            };
+            let field = if event == "traffic.flow" {
+                "client_connection_id"
+            } else {
+                "connection_id"
+            };
+            if let Some(id) = row["details"][field].as_str()
+                && let Some(entries) = candidates.get_mut(&(event, id))
+            {
+                entries.push((*line, row));
+            }
+        }
+    }
+    for (mut link, decision, agent) in requested {
+        link.record_lines = candidates[&(link.event, link.connection_id)]
+            .iter()
+            .filter(|(_, candidate)| {
+                link.matches(candidate)
+                    && (!decision
+                        || (agent.is_some()
+                            && trusted_agent(candidate) == agent
+                            && (link.event != "network.connection"
+                                || candidate["details"]["leg"] == "client_to_proxy")))
+            })
+            .map(|(line, _)| *line)
+            .collect();
+        link.conflicting_record_lines = link
+            .record_lines
+            .iter()
+            .filter(|line| conflicts.contains(line))
+            .copied()
+            .collect();
+        if !conflicts.contains(&link.from_line)
+            && !link.record_lines.is_empty()
+            && link.conflicting_record_lines.is_empty()
+        {
+            link.status = "available";
+        }
+        included.extend(link.record_lines.iter().copied());
+        evidence.push(link);
     }
     let correlations = correlation::exposures(&rows, &related, query, &conflicts, &mut included);
     let records: Vec<_> = rows.iter().filter(|(line, _)| included.contains(line)).map(|(line, row)| {
