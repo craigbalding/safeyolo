@@ -982,20 +982,10 @@ impl CoordClient {
             .map(|room| {
                 let jetstream = jetstream.clone();
                 async move {
-                    let _ = tokio::time::timeout(Duration::from_secs(2), async {
-                        let mut stream = jetstream
-                            .get_stream(room_stream(&room))
-                            .await
-                            .map_err(|_| CoordError::Unavailable)?;
-                        self.ensure_room_projection(&room, &mut stream).await?;
-                        let through = stream
-                            .info()
-                            .await
-                            .map_err(|_| CoordError::Unavailable)?
-                            .state
-                            .last_sequence;
-                        self.project_room_through(&room, &mut stream, through).await
-                    })
+                    let _ = tokio::time::timeout(
+                        Duration::from_secs(2),
+                        self.recover_room(&jetstream, &room),
+                    )
                     .await;
                 }
             })
@@ -1018,36 +1008,35 @@ impl CoordClient {
         let connection = self.client().await?;
         let jetstream = jetstream::new(connection);
         for room_id in rooms {
-            let mut stream = jetstream
-                .get_stream(room_stream(&room_id))
-                .await
-                .map_err(|_| CoordError::Unavailable)?;
-            // Recovery can be the first native operation for a room. Establish
-            // the Stage-1 baseline before looking at retained messages so
-            // pre-baseline history is never imported into the native feed.
-            self.ensure_room_projection(&room_id, &mut stream).await?;
-            let state = stream
-                .info()
-                .await
-                .map(|info| info.state.last_sequence)
-                .map_err(|_| CoordError::Unavailable)?;
-            let _ = self
-                .project_room_through(&room_id, &mut stream, state)
-                .await?;
+            self.recover_room(&jetstream, &room_id).await?;
         }
+        Ok(())
+    }
+
+    async fn recover_room(
+        &self,
+        jetstream: &jetstream::Context,
+        room_id: &str,
+    ) -> Result<(), CoordError> {
+        // get_stream already requested this room's current stream info. Use its
+        // high-water mark for this pass. Later publications have the next pass.
+        let mut stream = jetstream
+            .get_stream(room_stream(room_id))
+            .await
+            .map_err(|_| CoordError::Unavailable)?;
+        let through = stream.cached_info().state.last_sequence;
+        // An uninitialized frontier starts here, excluding pre-baseline history.
+        self.ensure_room_projection(room_id, through).await?;
+        self.project_room_through(room_id, &mut stream, through)
+            .await?;
         Ok(())
     }
 
     async fn ensure_room_projection(
         &self,
         room_id: &str,
-        stream: &mut jetstream::stream::Stream,
+        last_sequence: u64,
     ) -> Result<(), CoordError> {
-        let last_sequence = stream
-            .info()
-            .await
-            .map(|info| info.state.last_sequence)
-            .map_err(|_| CoordError::Unavailable)?;
         let db = self.owner.data_dir.join("v0.db");
         let room_id = room_id.to_owned();
         tokio::task::spawn_blocking(move || {
@@ -1580,19 +1569,28 @@ fn attention_member(
     principal: &str,
     generation: i64,
 ) -> Result<bool, CoordError> {
+    Ok(receive_generations(conn, room, principal)?.contains(&generation))
+}
+
+fn receive_generations(
+    conn: &Connection,
+    room: &str,
+    principal: &str,
+) -> Result<Vec<i64>, CoordError> {
     Ok(crate::coord_rooms::membership::effective(conn, room)
         .map_err(|_| CoordError::Data)?
-        .iter()
-        .any(|member| {
+        .into_iter()
+        .filter(|member| {
             member.participant.principal_kind == "agent"
                 && member.participant.principal_id == principal
-                && member.receive_generations.contains(&generation)
                 && member
                     .participant
                     .permissions
                     .iter()
                     .any(|p| p == "receive")
-        }))
+        })
+        .flat_map(|member| member.receive_generations)
+        .collect())
 }
 
 fn read_attention_feed(
@@ -1636,10 +1634,19 @@ fn read_attention_feed(
         })
         .map_err(|_| CoordError::Data)?;
     let mut edges = Vec::new();
+    let mut rooms = HashMap::new();
     for row in rows {
         let (edge, generation) = row.map_err(|_| CoordError::Data)?;
         let permitted = match edge.room_id.as_deref() {
-            Some(room) => attention_member(&conn, room, principal, generation)?,
+            Some(room) => {
+                let generations = match rooms.entry(room.to_owned()) {
+                    std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+                    std::collections::hash_map::Entry::Vacant(entry) => {
+                        entry.insert(receive_generations(&conn, room, principal)?)
+                    }
+                };
+                generations.contains(&generation)
+            }
             None => matches!(
                 edge.kind.as_str(),
                 "approval_result" | "approval_review" | "operational_event"
@@ -2280,9 +2287,18 @@ fn project_attention_prefix(
 fn receive_room_generations(db: &Path, principal: &str) -> Result<Vec<String>, CoordError> {
     let conn = open_db(db, false)?;
     let rooms = conn
-        .prepare("SELECT room_id FROM rooms ORDER BY room_id")
+        .prepare(
+            "SELECT room_id FROM rooms WHERE room_id IN (
+                SELECT room_id FROM memberships
+                WHERE principal_kind='agent' AND principal_id=?1 AND revoked_at IS NULL
+                UNION ALL SELECT room_id FROM coord_collaboration_grants
+                WHERE agent_id=?1 AND revoked_at IS NULL
+                UNION ALL SELECT room_id FROM coord_membership_grants
+                WHERE agent_id=?1 AND revoked_at IS NULL
+            ) ORDER BY room_id",
+        )
         .map_err(|_| CoordError::Data)?
-        .query_map([], |row| row.get::<_, String>(0))
+        .query_map([principal], |row| row.get::<_, String>(0))
         .map_err(|_| CoordError::Data)?
         .collect::<Result<Vec<_>, _>>()
         .map_err(|_| CoordError::Data)?;
@@ -3550,33 +3566,55 @@ impl OperatorCoord {
         let mut stream = jetstream::new(connection)
             .get_stream(room_stream(&access.room_id))
             .await?;
-        let info = stream.info().await?;
+        let info = stream.cached_info();
         let first = info.state.first_sequence;
         let last = info.state.last_sequence;
         let Some(next) = prepared.since_sequence.checked_add(1) else {
             return Err("prepared Dispatch sequence cannot advance".into());
         };
         // A missing retained message is unknown, never permission to resend.
-        for sequence in next.max(first)..=last {
-            let raw = stream.get_raw_message(sequence).await.map_err(|_| "Dispatch reconciliation is unavailable; delivery remains unknown and was not resent")?;
-            let envelope: Value = serde_json::from_slice(&raw.payload)?;
-            if envelope["msg_id"] == prepared.envelope["msg_id"] {
-                if envelope != prepared.envelope
-                    || raw
-                        .headers
-                        .get_last("SafeYolo-Coord-Attention")
-                        .is_none_or(|header| {
-                            serde_json::from_str::<Value>(header.as_str()).ok().as_ref()
-                                != Some(&prepared.attention_manifest)
-                        })
-                {
-                    return Err("prepared Dispatch message conflicts with retained history".into());
+        let mut sequences = next.max(first)..=last;
+        let found = {
+            let stream = &stream;
+            let fetch = |sequence| async move {
+                stream.get_raw_message(sequence).await
+                    .map(|raw| (sequence, raw))
+                    .map_err(|_| "Dispatch reconciliation is unavailable; delivery remains unknown and was not resent")
+            };
+            // Only a gap needs overlapping reads. Inspect the first sequence
+            // alone; retain ascending order for errors, conflicts and matches.
+            let first = futures_util::stream::iter(sequences.next()).then(fetch);
+            let remaining = futures_util::stream::iter(sequences).map(fetch).buffered(8);
+            let reads = first.chain(remaining);
+            futures_util::pin_mut!(reads);
+            let mut found = None;
+            while let Some(read) = reads.next().await {
+                let (sequence, raw) = read?;
+                let envelope: Value = serde_json::from_slice(&raw.payload)?;
+                if envelope["msg_id"] == prepared.envelope["msg_id"] {
+                    if envelope != prepared.envelope
+                        || raw
+                            .headers
+                            .get_last("SafeYolo-Coord-Attention")
+                            .is_none_or(|header| {
+                                serde_json::from_str::<Value>(header.as_str()).ok().as_ref()
+                                    != Some(&prepared.attention_manifest)
+                            })
+                    {
+                        return Err(
+                            "prepared Dispatch message conflicts with retained history".into()
+                        );
+                    }
+                    found = Some(sequence);
+                    break;
                 }
-                self.client.project_room_through(&access.room_id, &mut stream, sequence).await.map_err(|_| "Dispatch publication is retained but attention reconciliation is unavailable")?;
-                return Ok(Some(sequence));
             }
+            found
+        };
+        if let Some(sequence) = found {
+            self.client.project_room_through(&access.room_id, &mut stream, sequence).await.map_err(|_| "Dispatch publication is retained but attention reconciliation is unavailable")?;
         }
-        Ok(None)
+        Ok(found)
     }
 
     pub(crate) async fn authorize_prepared(
@@ -3880,7 +3918,7 @@ async fn prepare_send(
     // manifest. Existing retained history is then outside the native
     // projection contract, while an existing frontier remains untouched.
     if let Err(error) = client
-        .ensure_room_projection(&access.room_id, &mut stream)
+        .ensure_room_projection(&access.room_id, stream.cached_info().state.last_sequence)
         .await
     {
         return error_response(error);

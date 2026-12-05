@@ -172,17 +172,16 @@ pub(crate) fn history(
     run: &crate::host_runs::AgentRun,
     request_id: &str,
 ) -> std::result::Result<Value, crate::Error> {
-    let mut records = runtime.audit.approvals().list()?.into_iter()
-        .filter(|r| r.authority.action["run"] == json!(run)
-            && r.authority.action["request"]["request_id"] != request_id
-            && r.authority.action["kind"] == "host_operation")
+    let (recent, omitted) = runtime
+        .audit
+        .approvals()
+        .host_operation_history(run, request_id)?;
+    let records = recent.into_iter()
         .map(|r| json!({"approval_id":r.approval_id,"authority_digest":r.authority_digest,
             "request_id":r.authority.action["request"]["request_id"],"status":r.status,
             "action":r.authority.action["task_action"]["action"],"attempts":r.result["task_action_attempts"],
             "findings":r.result["task_action_findings"],"finding_trust":"Retained model signals, never authority"}))
         .collect::<Vec<_>>();
-    let omitted = records.len().saturating_sub(16);
-    records.drain(..omitted);
     let (path, _) = runtime.audit.log_source();
     let observed = match crate::audit::local_tail_matching(&path, Some(&run.agent), 128, |row| {
         matches!(

@@ -738,7 +738,11 @@ pub(super) async fn run_scoped(
 ) -> Result<(), Error> {
     let snapshot = loop {
         match approval_snapshot(config).await {
-            Ok(snapshot) => break snapshot,
+            Ok(snapshot) => break Some(snapshot),
+            Err(error) if !once => {
+                eprintln!("{}", safe(&error.to_string()));
+                break None;
+            }
             Err(error) => {
                 eprintln!(
                     "{}",
@@ -779,7 +783,7 @@ pub(super) async fn run_scoped(
                 agent,
                 ..PendingRequests::default()
             }));
-            {
+            if let Some(snapshot) = snapshot {
                 let mut pending = requests.lock().map_err(|_| "pending view unavailable")?;
                 pending.replace(snapshot, true);
                 let output = pending.draw();
@@ -831,9 +835,13 @@ pub(super) async fn run_scoped(
                                     pending.current = false;
                                     format!("{notice}\nPending requests are unknown.\n")
                                 }
-                                WatchUpdate::StreamRecovered(_) => {
-                                    pending.current = true;
-                                    pending.draw()
+                                WatchUpdate::StreamRecovered(notice)
+                                | WatchUpdate::ApprovalsRecovered(notice) => {
+                                    let mut output = format!("{notice}\n");
+                                    if pending.numbered.is_empty() {
+                                        writeln!(output, "{}", message("empty", &[]))?;
+                                    }
+                                    output
                                 }
                                 WatchUpdate::Notice(notice) => format!("{notice}\n"),
                             }

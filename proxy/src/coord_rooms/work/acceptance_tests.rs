@@ -124,6 +124,80 @@ fn fixture_output() -> (tempfile::TempDir, Connection, Value) {
 }
 
 #[test]
+fn room_sections_batch_attestations_while_reading_current_linked_reviews() {
+    use rusqlite::trace::{TraceEvent, TraceEventCodes};
+    use std::sync::{Arc, Mutex};
+    let (root, mut conn, work) = fixture_output();
+    let check = request(&mut conn, &work, "check");
+    let selected = submit(
+        &mut conn,
+        Actor::Agent("carol"),
+        requirements(&work, std::slice::from_ref(&check), &[]),
+        "link-check",
+    )
+    .unwrap()["work"]
+        .clone();
+    let policy_path = root.path().join("policy.toml");
+    std::fs::write(&policy_path, "[controls.network]\nenabled=false\n").unwrap();
+    let policy = crate::policy::Policy::from_path(&policy_path).unwrap();
+    let trace = Arc::new(Mutex::new(Vec::new()));
+    let recorded = trace.clone();
+    conn.trace_v2(
+        TraceEventCodes::SQLITE_TRACE_STMT,
+        Some(move |event: TraceEvent<'_>| {
+            if let TraceEvent::Stmt(_, sql) = event {
+                recorded.lock().unwrap().push(sql.to_owned());
+            }
+        }),
+    )
+    .unwrap();
+    let measure = |conn: &Connection, terminal, expected, pairs| {
+        trace.lock().unwrap().clear();
+        let section =
+            crate::coord_rooms::room_status::work_page(conn, "rm-owned", terminal, Some(&policy))
+                .unwrap();
+        let sql = trace.lock().unwrap();
+        assert_eq!(section["total"], expected);
+        assert_eq!(
+            sql.iter()
+                .filter(|s| s.contains("coord_work_attestations"))
+                .count(),
+            pairs
+        );
+        sql.len()
+    };
+    let empty = measure(&conn, Some("done"), 0, 0);
+    let linked = measure(&conn, None, 2, 2);
+    for index in 2..50 {
+        let op = format!("unrelated-{index}");
+        submit(
+            &mut conn,
+            Actor::Operator,
+            json!({"action":"create","title":op}),
+            &op,
+        )
+        .unwrap();
+    }
+    let full = measure(&conn, None, 50, 2);
+    assert_eq!(
+        linked, full,
+        "adding ordinary displayed Work added statements"
+    );
+    // A dense retained room can share the same review. Each requirement must
+    // still be reconciled with current policy, including a stale subject.
+    conn.execute(
+        "UPDATE coord_work SET document_json=json_set(document_json,'$.acceptance_requirements',json(?1))
+         WHERE json_extract(document_json,'$.title') LIKE 'unrelated-%'",
+        [selected["acceptance_requirements"].to_string()]
+    ).unwrap();
+    let review_heavy = measure(&conn, None, 50, 2);
+    assert!(review_heavy > full);
+    eprintln!(
+        "room section SQL statements: empty={empty} linked={linked} full={full} review-heavy={review_heavy}"
+    );
+}
+
+#[test]
 fn required_checks_gate_acceptance_but_execution_and_advisory_attestations_remain_separate() {
     let (root, mut conn, work) = fixture_output();
     let check = request(&mut conn, &work, "check");
