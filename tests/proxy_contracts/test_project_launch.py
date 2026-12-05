@@ -292,3 +292,13 @@ def test_terminal_launch_carries_reviewed_workspace_into_existing_owner(instance
         assert b"codex" in output
         assert process.wait(timeout=5) == 1
     assert tomllib.loads(instance.policy.read_text())["agents"]["alice"]["folder"] == str(workspace)
+
+
+def test_scripted_launch_validates_explicit_authentication_in_existing_owner(instance, tmp_path):
+    path = project(tmp_path / "project", requirements=REQUIREMENTS)
+    outcome = launch(instance, path, *selections(tmp_path, path), "--auth", "host-vault",
+                     "--decision", "approve", code=2)
+    assert outcome["adopted"] is True and outcome["effective"] == "active"
+    assert outcome["workflow_status"] == "startup_failed"
+    assert "authentication differs" in outcome["runtime"]["error"]
+    assert tomllib.loads(instance.policy.read_text())["agents"]["alice"].get("authentication") is None

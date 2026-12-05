@@ -98,6 +98,44 @@ fn default_name(workspace: &Path) -> String {
     }
 }
 
+/// Scripted project launch uses the same saved-agent option checks as the
+/// ordinary terminal path. Explicit runtime selections cannot be ignored.
+pub(crate) fn project_agent(
+    args: &[String],
+    name: &str,
+) -> Result<(host_agents::Agent, bool), Error> {
+    let options = Options::parse(args)?;
+    let inventory = host_agents::list()?;
+    let agent = inventory
+        .iter()
+        .find(|agent| agent.name == name)
+        .ok_or("selected project agent is unavailable")?;
+    let workspace = host_boot::workspace(
+        Path::new(
+            agent
+                .folder
+                .as_deref()
+                .ok_or("selected project agent has no workspace")?,
+        ),
+        options.allow_unowned || agent.dangerously_allow_unowned,
+    )?;
+    let script = options
+        .harness
+        .as_deref()
+        .map(|harness| {
+            harness_setup(&host_platform::config_dir(), harness).map(|(script, _)| script)
+        })
+        .transpose()?;
+    let (_, selected) = select(&options, &workspace, script.as_deref())?;
+    let agent = selected.ok_or("project launch requires the selected existing agent")?;
+    if let Some(requested) = &options.authentication
+        && agent.authentication.as_ref() != Some(requested)
+    {
+        return Err("requested authentication differs from the saved project agent; select it through agent auth in this same instance before starting".into());
+    }
+    Ok((agent, options.allow_unowned))
+}
+
 fn matches(agent: &host_agents::Agent, workspace: &Path, script: Option<&Path>) -> bool {
     agent
         .folder

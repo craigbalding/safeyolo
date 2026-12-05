@@ -941,8 +941,29 @@ pub(crate) async fn launch(args: &[String]) -> Result<Option<i32>, Error> {
         return Ok(Some(2));
     }
     let selected = deployment.agents.values().next().unwrap();
+    let mut ordinary = options.ordinary.clone();
+    // FOLDER selected discovery. The reviewed workspace may be a deliberately
+    // different private binding; ordinary launch must use that saved choice.
+    if let Some(index) = options.workspace_argument {
+        ordinary.remove(index);
+    }
+    if options.name.as_ref().is_some_and(|name| name != selected) {
+        return Err("selected --name differs from the reviewed agent; repeat launch with one exact selection".into());
+    }
+    if options.name.is_none() {
+        ordinary.extend(["--name".into(), selected.clone()]);
+    }
     if !terminal {
-        let runtime = crate::host_lifecycle::operate("start", Some(selected)).await?;
+        let runtime = match crate::host_launch::project_agent(&ordinary, selected) {
+            Ok((agent, allow_unowned)) => {
+                match crate::host_lifecycle::start(&agent, "start", None, None, allow_unowned).await
+                {
+                    Ok(runtime) => runtime,
+                    Err(error) => json!({"error":error.to_string()}),
+                }
+            }
+            Err(error) => json!({"error":error.to_string()}),
+        };
         let failed = runtime.get("error").is_some()
             || runtime["status_code"].as_i64().is_some_and(|s| s >= 400);
         outcome["runtime"] = runtime;
@@ -963,17 +984,5 @@ pub(crate) async fn launch(args: &[String]) -> Result<Option<i32>, Error> {
     }
     outcome["next_action"] = Value::Null;
     show_result(&outcome)?;
-    let mut ordinary = options.ordinary.clone();
-    // FOLDER selected discovery. The reviewed workspace may be a deliberately
-    // different private binding; ordinary launch must use that saved choice.
-    if let Some(index) = options.workspace_argument {
-        ordinary.remove(index);
-    }
-    if options.name.as_ref().is_some_and(|name| name != selected) {
-        return Err("selected --name differs from the reviewed agent; repeat launch with one exact selection".into());
-    }
-    if options.name.is_none() {
-        ordinary.extend(["--name".into(), selected.clone()]);
-    }
     crate::host_launch::run(&ordinary).await.map(Some)
 }
