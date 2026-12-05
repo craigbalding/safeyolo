@@ -143,7 +143,7 @@ def verify(instance, project, codex, endpoint, h2_client, pem, *, private):
 
         def closed_transfer():
             history = diagnostics()["transfers"]
-            return next((row for row in history.get("connections", [])
+            return next((row for row in reversed(history.get("connections", []))
                          if row["client_port"] == caller["client_port"] and row["to_guest_final"]
                          and row["to_proxy_final"] and row["phase"] == "closed"), None)
 
@@ -191,12 +191,16 @@ def verify(instance, project, codex, endpoint, h2_client, pem, *, private):
         assert offline["last_failure"] == denied and offline["last_recovery"] == recovery
         assert offline["listener"] == listener and not path.exists()
         assert transfer in offline["transfers"]["connections"]
+        assert offline["transfers"]["scope"] == "relay_connection"
         assert offline["transfers"]["request_join"] == "unavailable"
+        assert offline["transfers"]["client_receipt"] == "unknown"
         events = json.loads(run("logs", "--agent", name, "--event", "traffic.request_outcome",
                                 "--lines", "1000", "--json").stdout)["events"]
         connection_ids = {row["request_id"]: row["details"]["client_connection_id"] for row in events
                           if row.get("request_id") in (caller["partial"], caller["healthy"])}
-        assert len(connection_ids) == 2 and len(set(connection_ids.values())) == 1, connection_ids
+        assert set(connection_ids) == {caller["partial"], caller["healthy"]}, connection_ids
+        shared = connection_ids[caller["partial"]]
+        assert isinstance(shared, str) and shared.startswith("conn-") and connection_ids[caller["healthy"]] == shared
         print("Offline request IDs and shared proxy connection", connection_ids, flush=True)
         assert stat.S_IMODE(path.parent.stat().st_mode) == directory_mode
         human = run("agent", "diagnostics", name).stdout

@@ -13,25 +13,56 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"sync"
 	"sync/atomic"
 	"time"
 )
 
 type wire struct {
 	net.Conn
-	received, sent atomic.Int64
+	readMu, writeMu sync.Mutex
+	received, sent  int64
+	closed          chan struct{}
+	closeOnce       sync.Once
 }
 
 func (w *wire) Read(p []byte) (int, error) {
+	w.readMu.Lock()
+	defer w.readMu.Unlock()
 	n, err := w.Conn.Read(p)
-	w.received.Add(int64(n))
+	w.received += int64(n)
 	return n, err
 }
+
 func (w *wire) Write(p []byte) (int, error) {
+	w.writeMu.Lock()
+	defer w.writeMu.Unlock()
 	n, err := w.Conn.Write(p)
-	w.sent.Add(int64(n))
+	w.sent += int64(n)
 	return n, err
 }
+
+func (w *wire) Close() error {
+	err := w.Conn.Close()
+	w.closeOnce.Do(func() { close(w.closed) })
+	return err
+}
+
+// HTTP/2 can finish its TLS shutdown asynchronously after CloseIdleConnections.
+// Wait for the socket close and account for any last read or write it unblocked.
+func (w *wire) totals() (int64, int64, error) {
+	select {
+	case <-w.closed:
+	case <-time.After(5 * time.Second):
+		return 0, 0, fmt.Errorf("HTTP/2 transport did not close the guest socket")
+	}
+	w.readMu.Lock()
+	defer w.readMu.Unlock()
+	w.writeMu.Lock()
+	defer w.writeMu.Unlock()
+	return w.received, w.sent, nil
+}
+
 func run(authority, ca string) error {
 	cert, err := os.ReadFile(ca)
 	if err != nil {
@@ -51,7 +82,7 @@ func run(authority, ca string) error {
 			if err != nil {
 				return nil, err
 			}
-			w := &wire{Conn: socket}
+			w := &wire{Conn: socket, closed: make(chan struct{})}
 			if !conn.CompareAndSwap(nil, w) {
 				socket.Close()
 				return nil, fmt.Errorf("second relay connection")
@@ -96,11 +127,18 @@ func run(authority, ca string) error {
 	if string(body) != "keep-complete" {
 		return fmt.Errorf("wrong sibling body")
 	}
+	if err = healthy.Body.Close(); err != nil {
+		return err
+	}
 	transport.CloseIdleConnections()
 	w := conn.Load()
+	received, sent, err := w.totals()
+	if err != nil {
+		return err
+	}
 	return json.NewEncoder(os.Stdout).Encode(map[string]any{
 		"partial": partial.Header.Get("X-SafeYOLO-Request-ID"), "healthy": healthy.Header.Get("X-SafeYOLO-Request-ID"),
-		"client_port": w.LocalAddr().(*net.TCPAddr).Port, "wire_received": w.received.Load(), "wire_sent": w.sent.Load(),
+		"client_port": w.LocalAddr().(*net.TCPAddr).Port, "wire_received": received, "wire_sent": sent,
 	})
 }
 func main() {
