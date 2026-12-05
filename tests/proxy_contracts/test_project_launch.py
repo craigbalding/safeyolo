@@ -414,7 +414,7 @@ def test_coord_failure_retains_completed_effects_and_recovers_in_same_instance(i
             assert b"preparation=prepared" in output and b"Failed stage: brief" in output
             assert str(instance.root).encode() in output
             if fault == "room":
-                assert b"Room first-room: created=false" in output
+                assert b"Room first-room: created=no" in output
             if fault == "brief":
                 assert b"Brief first:" in output and b"revision=1" in output
             assert process.wait(timeout=5) == 2
