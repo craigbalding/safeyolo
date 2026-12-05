@@ -212,6 +212,7 @@ fn measure_retained_signal_status() {
         setup(root, &source);
         let mut size = 0;
         let body = "x".repeat(bytes);
+        let write = std::time::Instant::now();
         for i in 0..count {
             let mut u = update(1, &body);
             u.id = format!("lists.{i}");
@@ -226,6 +227,25 @@ fn measure_retained_signal_status() {
             .unwrap();
             size += fs::metadata(&path).unwrap().len();
         }
+        let write_us = write.elapsed().as_micros();
+        let paths = accepted_paths(root, "test").unwrap();
+        let hint_bytes = || {
+            paths
+                .iter()
+                .map(|p| fs::metadata(status_path(root, "test", p)).map_or(0, |m| m.len()))
+                .sum::<u64>()
+        };
+        assert_eq!(hint_bytes(), 0);
+        let cold = std::time::Instant::now();
+        assert_eq!(
+            status(root).unwrap()["sources"]["test"]["accepted"]
+                .as_array()
+                .unwrap()
+                .len(),
+            count
+        );
+        let cold_us = cold.elapsed().as_micros();
+        assert_eq!(hint_bytes() > 0, bytes >= 32768);
         let start = std::time::Instant::now();
         for _ in 0..10 {
             assert_eq!(
@@ -251,34 +271,9 @@ fn measure_retained_signal_status() {
             std::hint::black_box(crate::policy::checks::content_digest(body.as_bytes()));
         }
         let hash_us = start.elapsed().as_micros() / 10;
-        let start = std::time::Instant::now();
-        let mut projection_bytes = 0;
-        for path in accepted_paths(root, "test").unwrap() {
-            let item = read_accepted_file(&path, source.max_bytes as u64 + 65536).unwrap();
-            let hint = status_path(root, "test", &path);
-            crate::policy_feeds::status_projection::write(&path, &hint, &item, || {
-                item.status_projection()
-            })
-            .unwrap();
-            projection_bytes += fs::metadata(hint).map(|m| m.len()).unwrap_or(0);
-        }
-        let write_us = start.elapsed().as_micros();
-        let start = std::time::Instant::now();
-        for _ in 0..10 {
-            assert_eq!(
-                status(root).unwrap()["sources"]["test"]["accepted"]
-                    .as_array()
-                    .unwrap()
-                    .len(),
-                count
-            );
-        }
         eprintln!(
-            "signal compact status_us={} rewrite_all_us={write_us} hint_bytes={projection_bytes}",
-            start.elapsed().as_micros() / 10
-        );
-        eprintln!(
-            "signal count={count} body_bytes={bytes} canonical_bytes={size} status_us={status_us} key_us={key_us} hash_us={hash_us}"
+            "signal count={count} body_bytes={bytes} canonical_bytes={size} canonical_write_us={write_us} cold_status_us={cold_us} warm_status_us={status_us} key_us={key_us} hash_us={hash_us} hint_bytes={}",
+            hint_bytes()
         );
     }
 }
@@ -300,10 +295,10 @@ fn status_rechecks_source_expiry_and_exact_key_on_large_accepted_list() {
         update: u,
     };
     let hint = status_path(root, "test", &path);
-    crate::policy_feeds::status_projection::write(&path, &hint, &item, || item.status_projection())
-        .unwrap();
-    assert!(hint.exists());
+    save(&path, &item).unwrap();
+    assert!(!hint.exists());
     let view = accepted_status(root, "test", &source).unwrap().remove(0);
+    assert!(hint.exists());
     assert_eq!(view["fresh"], false);
     assert_eq!(
         view["evidence"]["evidence"]["body_sha256"],

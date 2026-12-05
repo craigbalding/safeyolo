@@ -1,15 +1,9 @@
-//! Optional status-only projections of large accepted files. All effect paths
-//! read the canonical payload. Old files, broken hints and interrupted writes
-//! use the same canonical status reader as before.
-use crate::Error;
+//! Optional status-only projections of large accepted files. Full payloads
+//! remain authoritative for all effects. Populate on the first status read.
+use crate::{Error, guest_commands};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
-use std::{
-    fs,
-    io::{Read, Seek, Write},
-    os::unix::fs::{MetadataExt, OpenOptionsExt},
-    path::Path,
-};
+use std::{fs, io::Write, os::unix::fs::MetadataExt, path::Path};
 
 const MIN_PAYLOAD: u64 = 32 * 1024;
 const MAX_HINT: u64 = 64 * 1024;
@@ -26,78 +20,10 @@ fn version(metadata: &fs::Metadata) -> Value {
     ])
 }
 
-pub(crate) fn write<T: Serialize>(
-    path: &Path,
-    hint: &Path,
-    data: &impl Serialize,
-    projection: impl FnOnce() -> T,
-) -> Result<(), Error> {
-    let canonical = serde_json::to_value(data)?;
-    let file = crate::guest_commands::write_json_file(path, &canonical, 0o600)?;
-    // Cache failure cannot change the canonical write result.
-    publish(file, hint, &canonical, projection);
-    Ok(())
-}
-
-fn publish<T: Serialize>(
-    mut file: fs::File,
-    hint: &Path,
-    canonical: &Value,
-    projection: impl FnOnce() -> T,
-) -> Option<()> {
-    let metadata = file.metadata().ok()?;
-    if metadata.len() < MIN_PAYLOAD {
-        let _ = fs::remove_file(hint);
-        return None;
-    }
-    // An in-place editor can change the published inode even before the first
-    // metadata sample. Verify the bytes through that same open descriptor.
-    let mut expected = serde_json::to_vec(canonical).ok()?;
-    expected.push(b'\n');
-    if metadata.len() != expected.len() as u64 {
-        return None;
-    }
-    file.rewind().ok()?;
-    let mut buffer = [0; 8192];
-    for chunk in expected.chunks(buffer.len()) {
-        let actual = &mut buffer[..chunk.len()];
-        file.read_exact(actual).ok()?;
-        if actual != chunk {
-            return None;
-        }
-    }
-    let stamp = version(&metadata);
-    if stamp != version(&file.metadata().ok()?) {
-        return None;
-    }
-    let payload = json!([stamp, projection()]);
-    let bytes = serde_json::to_vec(&payload).ok()?;
-    if bytes.len() + 128 > MAX_HINT as usize {
-        return None;
-    }
-    let dir = hint.parent()?;
-    fs::create_dir_all(dir).ok()?;
-    let mut temp = tempfile::NamedTempFile::new_in(dir).ok()?;
-    let checksum = crate::policy::checks::content_digest(&bytes);
-    temp.write_all(&serde_json::to_vec(&json!({"v1":payload,"checksum":checksum})).ok()?)
-        .ok()?;
-    temp.persist(hint).ok()?;
-    Some(())
-}
-
-pub(crate) fn read<T: DeserializeOwned>(path: &Path, hint: &Path, limit: u64) -> Option<T> {
-    let mut hint = crate::guest_commands::read_state_bounded(hint, MAX_HINT).ok()??;
-    let file = fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
-        .open(path)
-        .ok()?;
-    let metadata = file.metadata().ok()?;
-    if !metadata.is_file() || !(MIN_PAYLOAD..=limit).contains(&metadata.len()) {
-        return None;
-    }
+fn cached<T: DeserializeOwned>(path: &Path, stamp: &Value) -> Option<T> {
+    let mut hint = guest_commands::read_state_bounded(path, MAX_HINT).ok()??;
     let payload = &hint["v1"];
-    if payload.get(0)? != &version(&metadata)
+    if payload.get(0)? != stamp
         || hint["checksum"]
             != crate::policy::checks::content_digest(&serde_json::to_vec(payload).ok()?)
     {
@@ -105,15 +31,54 @@ pub(crate) fn read<T: DeserializeOwned>(path: &Path, hint: &Path, limit: u64) ->
     }
     serde_json::from_value(hint.get_mut("v1")?.get_mut(1)?.take()).ok()
 }
+fn publish<T: Serialize>(path: &Path, stamp: Value, projection: &T) -> Option<()> {
+    let payload = json!([stamp, projection]);
+    let bytes = serde_json::to_vec(&payload).ok()?;
+    if bytes.len() + 128 > MAX_HINT as usize {
+        return None;
+    }
+    let dir = path.parent()?;
+    fs::create_dir_all(dir).ok()?;
+    let mut temp = tempfile::NamedTempFile::new_in(dir).ok()?;
+    let checksum = crate::policy::checks::content_digest(&bytes);
+    temp.write_all(&serde_json::to_vec(&json!({"v1":payload,"checksum":checksum})).ok()?)
+        .ok()?;
+    temp.persist(path).ok()?;
+    Some(())
+}
+
+pub(crate) fn read<T: Serialize + DeserializeOwned>(
+    path: &Path,
+    hint: &Path,
+    limit: u64,
+    project: impl FnOnce(Value) -> Result<(T, bool), Error>,
+) -> Result<Option<T>, Error> {
+    let Some((file, metadata)) = guest_commands::open_state(path)? else {
+        return Ok(None);
+    };
+    let large = (MIN_PAYLOAD..=limit).contains(&metadata.len());
+    let stamp = large.then(|| version(&metadata));
+    if let Some(view) = stamp.as_ref().and_then(|stamp| cached(hint, stamp)) {
+        return Ok(Some(view));
+    }
+
+    // Decode the canonical descriptor once. A concurrent rename cannot change
+    // this descriptor; an in-place edit invalidates its observed version.
+    let (view, cacheable) = project(guest_commands::read_open_state_bounded(&file, limit)?)?;
+    if cacheable
+        && let Some(stamp) = stamp
+        && file.metadata().is_ok_and(|after| version(&after) == stamp)
+    {
+        publish(hint, stamp, &view);
+    }
+    Ok(Some(view))
+}
 
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
-    fn in_place_edit_between_rename_and_projection_cannot_publish_the_old_result() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("accepted.json");
-        let hint = dir.path().join("accepted.status");
+    fn in_place_edits_between_status_decode_and_cache_publication_use_the_canonical_file() {
         let make = |revision, entry: &str| json!({"revision":revision,"entries":[entry],"padding":"x".repeat(40000)});
         let original = make(4, "before");
         let mut malformed = serde_json::to_vec(&original).unwrap();
@@ -123,20 +88,25 @@ mod tests {
             serde_json::to_vec(&make(4, "edited")).unwrap(),
             malformed,
         ] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("accepted.json");
+            let hint = dir.path().join("accepted.status");
+            guest_commands::write_json(&path, &original).unwrap();
+            assert!(!hint.exists());
             changed.push(b'\n');
-            let file = crate::guest_commands::write_json_file(&path, &original, 0o600).unwrap();
-            fs::write(&path, &changed).unwrap();
-            assert!(
-                publish(
-                    file,
-                    &hint,
-                    &original,
-                    || json!({"revision":4,"entries":["before"]})
-                )
-                .is_none()
-            );
-            assert!(read::<Value>(&path, &hint, 100000).is_none());
-            assert_eq!(fs::read(&path).unwrap(), changed);
+            let view = read(&path, &hint, 100000, |value| {
+                fs::write(&path, &changed).unwrap();
+                Ok((value["entries"].clone(), true))
+            })
+            .unwrap()
+            .unwrap();
+            assert_eq!(view, original["entries"]);
+            assert!(!hint.exists());
+            let next = read(&path, &hint, 100000, |value| Ok((value, true)));
+            match serde_json::from_slice::<Value>(&changed) {
+                Ok(value) => assert_eq!(next.unwrap().unwrap(), value),
+                Err(_) => assert!(next.is_err()),
+            }
         }
     }
 }

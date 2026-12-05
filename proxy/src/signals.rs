@@ -325,24 +325,13 @@ fn accept(
     } else if source.list.is_some() {
         return Err("list source received an advisory".into());
     }
-    let accepted = Accepted {
-        source_digest: digest(source),
-        update,
-    };
-    fs::create_dir_all(
-        path.parent()
-            .ok_or("accepted signal directory unavailable")?,
+    save(
+        &path,
+        &Accepted {
+            source_digest: digest(source),
+            update,
+        },
     )?;
-    if matches!(accepted.update.evidence, Evidence::List { .. }) {
-        crate::policy_feeds::status_projection::write(
-            &path,
-            &status_path(root, source_name, &path),
-            &accepted,
-            || accepted.status_projection(),
-        )?;
-    } else {
-        save(&path, &accepted)?;
-    }
     Ok(true)
 }
 fn health(root: &Path, source: &str, state: &str, error: Option<&str>) -> Result<(), Error> {
@@ -683,14 +672,18 @@ fn accepted_status(root: &Path, name: &str, source: &Source) -> Result<Vec<Value
     let source_digest = digest(source);
     let limit = source.max_bytes as u64 + 65536;
     for path in accepted_paths(root, name)? {
-        let view = match crate::policy_feeds::status_projection::read(
+        let view = crate::policy_feeds::status_projection::read(
             &path,
             &status_path(root, name, &path),
             limit,
-        ) {
-            Some(view) => view,
-            None => read_accepted_file(&path, limit)?.status_projection(),
-        };
+            |value| {
+                let item: Accepted = serde_json::from_value(value)?;
+                let cacheable = item.source_digest == source_digest
+                    && matches!(item.update.evidence, Evidence::List { .. });
+                Ok((item.status_projection(), cacheable))
+            },
+        )?
+        .ok_or("accepted signal disappeared")?;
         if view.source_digest == source_digest {
             updates.push(json!({"evidence":view.update,"fresh":fresh(view.observed_at,view.expires_at,source,now())}));
         }
