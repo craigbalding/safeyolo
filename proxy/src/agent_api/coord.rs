@@ -1580,19 +1580,28 @@ fn attention_member(
     principal: &str,
     generation: i64,
 ) -> Result<bool, CoordError> {
+    Ok(receive_generations(conn, room, principal)?.contains(&generation))
+}
+
+fn receive_generations(
+    conn: &Connection,
+    room: &str,
+    principal: &str,
+) -> Result<Vec<i64>, CoordError> {
     Ok(crate::coord_rooms::membership::effective(conn, room)
         .map_err(|_| CoordError::Data)?
-        .iter()
-        .any(|member| {
+        .into_iter()
+        .filter(|member| {
             member.participant.principal_kind == "agent"
                 && member.participant.principal_id == principal
-                && member.receive_generations.contains(&generation)
                 && member
                     .participant
                     .permissions
                     .iter()
                     .any(|p| p == "receive")
-        }))
+        })
+        .flat_map(|member| member.receive_generations)
+        .collect())
 }
 
 fn read_attention_feed(
@@ -1636,10 +1645,19 @@ fn read_attention_feed(
         })
         .map_err(|_| CoordError::Data)?;
     let mut edges = Vec::new();
+    let mut rooms = HashMap::new();
     for row in rows {
         let (edge, generation) = row.map_err(|_| CoordError::Data)?;
         let permitted = match edge.room_id.as_deref() {
-            Some(room) => attention_member(&conn, room, principal, generation)?,
+            Some(room) => {
+                let generations = match rooms.entry(room.to_owned()) {
+                    std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+                    std::collections::hash_map::Entry::Vacant(entry) => {
+                        entry.insert(receive_generations(&conn, room, principal)?)
+                    }
+                };
+                generations.contains(&generation)
+            }
             None => matches!(
                 edge.kind.as_str(),
                 "approval_result" | "approval_review" | "operational_event"

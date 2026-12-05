@@ -211,13 +211,17 @@ pub(crate) fn issued_effective(
     policy: &crate::policy::Policy,
     issued: &crate::policy::delegation::IssuedAccess,
 ) -> Result<bool, Error> {
-    let (_, sources) = effective_with_sources(
-        &super::open(&root(policy)?)?,
-        issued.action["room_id"]
-            .as_str()
-            .ok_or("room unavailable")?,
-    )?;
-    Ok(sources.contains(&issued.approval_id))
+    let room = issued.action["room_id"]
+        .as_str()
+        .ok_or("room unavailable")?;
+    Ok(issued_sources(policy, room)?.contains(&issued.approval_id))
+}
+
+pub(crate) fn issued_sources(
+    policy: &crate::policy::Policy,
+    room: &str,
+) -> Result<Vec<String>, Error> {
+    Ok(effective_with_sources(&super::open(&root(policy)?)?, room)?.1)
 }
 
 fn effective_with_sources(

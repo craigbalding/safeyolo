@@ -3,9 +3,18 @@ use crate::expiring_access::{ExpiringAccess, Extension};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
 async fn list(config: &Path, agent: Option<&str>) -> Result<Vec<ExpiringAccess>, Error> {
+    let route = agent.map_or_else(
+        || "/admin/expiring-access".into(),
+        |name| {
+            format!(
+                "/admin/expiring-access?agent={}",
+                crate::coord_tools::segment(name)
+            )
+        },
+    );
     let value = native_client::admin(
         config,
-        "/admin/expiring-access",
+        &route,
         Method::GET,
         Value::Null,
         Duration::from_secs(5),
