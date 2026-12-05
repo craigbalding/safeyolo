@@ -87,6 +87,94 @@ class StreamFailures(BaseHTTPRequestHandler):
         self.wfile.flush()
 
 
+@pytest.mark.parametrize("legacy,page_size", [(False, 100), (False, 6), (True, 6)])
+def test_watch_batches_cold_and_changed_signals_and_skips_unchanged_revisions(tmp_path, legacy, page_size):
+    from urllib.parse import parse_qs, urlsplit
+
+    def record(index, revision):
+        signal = {"signal_id": f"signal-{index}", "room_id": "room", "revision": revision,
+                  "kind": "blocker", "author": {"kind": "agent", "id": "agent"}, "basis": "observed",
+                  "needs_operator": True, "state": "current"}
+        digest = f"hash-{index}-{revision}"
+        return dict(signal, content_hash=digest), {"signal": dict(signal, summary="recorded"), "content_hash": digest}
+
+    class Pending(StreamFailures):
+        def answer(self, value, status=200):
+            body = json.dumps(value).encode()
+            self.send_response(status)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self):
+            if self.path.startswith("/admin/coord/signals?"):
+                query = parse_qs(urlsplit(self.path).query)
+                if legacy and "total" in query:
+                    self.answer({"error": "invalid signal query"}, 400)
+                    return
+                assert query.get("total") == (None if legacy else ["false"])
+                after = query.get("after", [""])[0]
+                rows = [m for m in self.server.metadata if m["signal_id"] > after]
+                items = rows[:page_size]
+                page = {"items": items, "supports_revision_batch": True,
+                        "next_after": items[-1]["signal_id"] if len(rows) > page_size else None}
+                if legacy:
+                    page["total"] = len(self.server.metadata)
+                self.answer(page)
+            else:
+                super().do_GET()
+
+        def do_POST(self):
+            assert self.path == "/admin/coord/signals/revisions"
+            keys = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            self.server.batches.append(keys)
+            self.answer([self.server.revisions[key["signal_id"], key["revision"]] for key in keys])
+
+    peer = ThreadingHTTPServer(("127.0.0.1", 0), Pending)
+    peer.mode, peer.attachments, peer.approval_error = "live", 0, None
+    peer.reads, peer.actions, peer.batches = {"approvals": 0}, queue.Queue(), []
+    records = [record(i, revision) for revision in (1, 2) for i in range(10)]
+    peer.metadata = [meta for meta, _ in records[:10]]
+    peer.revisions = {(meta["signal_id"], meta["revision"]): value for meta, value in records}
+    config = tmp_path / "config.toml"
+    config.write_text(f'admin_port={peer.server_port}\nadmin_api_token_file="admin-token"\n')
+    (tmp_path / "admin-token").write_text("synthetic-watch-token")
+    thread = threading.Thread(target=peer.serve_forever, daemon=True)
+    thread.start()
+    process = subprocess.Popen([str(native_inputs()[0] / "safeyolo"), "--instance-dir", str(tmp_path),
+                                "watch", "--json"], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    try:
+        first_batches = [10] if page_size >= 10 else [6, 4]
+        wait_for(lambda: peer.reads["approvals"] >= 1)
+        assert [len(keys) for keys in peer.batches] == first_batches
+        # An unchanged refresh must finish without resolving any exact revision.
+        count = peer.reads["approvals"]
+        peer.actions.put({"type": "operator_state", "log": "following"})
+        wait_for(lambda: peer.reads["approvals"] > count)
+        assert [len(keys) for keys in peer.batches] == first_batches
+        # Four changed revisions, one cleared signal, and five unchanged.
+        peer.metadata = [meta for meta, _ in records[10:14] + records[4:9]]
+        peer.actions.put({"type": "operator_state", "log": "following"})
+        wait_for(lambda: len(peer.batches) == len(first_batches) + 1)
+        assert [key["revision"] for key in peer.batches[-1]] == [2] * 4
+        deadline = time.monotonic() + 5
+        raw = b""
+        while raw.count(b"\n") < 15:
+            assert time.monotonic() < deadline, raw
+            if select.select([process.stdout], [], [], 0.1)[0]:
+                raw += os.read(process.stdout.fileno(), 65536)
+        rows = [json.loads(line) for line in raw.splitlines()]
+        assert rows[-1] == {"signal_id": "signal-9", "needs_operator": False}
+        assert [row["signal"]["revision"] for row in rows[:-1]] == [1] * 10 + [2] * 4
+    finally:
+        process.terminate()
+        process.communicate(timeout=5)
+        peer.actions.put("close")
+        peer.shutdown()
+        peer.server_close()
+        thread.join()
+
+
 @pytest.mark.parametrize("interactive", [True, False])
 def test_watch_reports_stream_failure_episodes_and_keeps_retrying(tmp_path, interactive):
     with socket.socket() as reserved:

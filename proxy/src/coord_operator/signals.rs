@@ -67,10 +67,48 @@ async fn exact(config: &Path, expected: &Value) -> Result<Value, Error> {
         Duration::from_secs(5),
     )
     .await?;
+    verify_exact(value, expected)
+}
+
+fn verify_exact(value: Value, expected: &Value) -> Result<Value, Error> {
     if metadata(&value["signal"], &value["content_hash"]) != *expected {
         return Err("signal event metadata differs from the canonical immutable revision".into());
     }
     Ok(value)
+}
+
+async fn changed_revisions(
+    config: &Path,
+    changed: &[&Value],
+    batch_supported: bool,
+) -> Result<Vec<Value>, Error> {
+    if changed.len() > 1 && batch_supported {
+        let keys: Vec<_> = changed.iter().map(|m| json!({"signal_id":m["signal_id"], "room_id":m["room_id"], "revision":m["revision"]})).collect();
+        let reply = native_client::admin(
+            config,
+            "/admin/coord/signals/revisions",
+            Method::POST,
+            json!(keys),
+            Duration::from_secs(5),
+        )
+        .await?;
+        let Value::Array(values) = reply else {
+            return Err("invalid exact signal revision batch".into());
+        };
+        if values.len() != changed.len() {
+            return Err("incomplete exact signal revision batch".into());
+        }
+        return values
+            .into_iter()
+            .zip(changed)
+            .map(|(value, expected)| verify_exact(value, expected))
+            .collect();
+    }
+    let mut values = Vec::with_capacity(changed.len());
+    for item in changed {
+        values.push(exact(config, item).await?);
+    }
+    Ok(values)
 }
 
 pub(crate) fn json_text(value: &Value) -> Result<String, Error> {
@@ -434,18 +472,37 @@ async fn refresh_signals(
     let mut current = BTreeMap::new();
     let mut output = String::new();
     let mut after = String::new();
+    let mut request_total = false;
     loop {
-        let page = native_client::admin(
+        let path = format!(
+            "/admin/coord/signals?after={}&limit=100{}",
+            crate::coord_tools::segment(&after),
+            if request_total { "" } else { "&total=false" },
+        );
+        let page = match native_client::admin(
             config,
-            &format!(
-                "/admin/coord/signals?after={}&limit=100",
-                crate::coord_tools::segment(&after)
-            ),
+            &path,
             Method::GET,
             Value::Null,
             Duration::from_secs(5),
         )
-        .await?;
+        .await
+        {
+            Err(error)
+                if !request_total
+                    && error
+                        .downcast_ref::<native_client::ApiError>()
+                        .is_some_and(|e| {
+                            e.status == 400 && e.body["error"] == "invalid signal query"
+                        }) =>
+            {
+                // Older hosts reject the optional metadata query field.
+                request_total = true;
+                continue;
+            }
+            result => result?,
+        };
+        let mut changed = Vec::new();
         for item in page["items"]
             .as_array()
             .ok_or("invalid pending signal page")?
@@ -457,9 +514,14 @@ async fn refresh_signals(
                 .as_u64()
                 .ok_or("invalid pending signal revision")?;
             if seen.get(id) != Some(&rev) {
-                output.push_str(&render(&exact(config, item).await?, json, true)?);
+                changed.push(item);
             }
             current.insert(id.to_owned(), rev);
+        }
+        for revision in
+            changed_revisions(config, &changed, page["supports_revision_batch"] == true).await?
+        {
+            output.push_str(&render(&revision, json, true)?);
         }
         let Some(next) = page["next_after"].as_str() else {
             break;
