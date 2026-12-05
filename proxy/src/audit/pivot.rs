@@ -138,6 +138,27 @@ fn links<'a>(line: RecordLine, row: &'a Value, query: &Query<'a>) -> Vec<Link<'a
                 None,
                 None,
             );
+            if let (Some(request_id), Some(connection_id)) = (
+                details["connect_request_id"].as_str(),
+                details["client_connection_id"].as_str(),
+            ) {
+                result.push(Link {
+                    from_line: line,
+                    field: "details.connect_request_id",
+                    event: "traffic.flow",
+                    instance_id: query.instance,
+                    runtime_id: query.runtime,
+                    agent: row["agent"].as_str(),
+                    sandbox_run: &details["sandbox_run"],
+                    connection_id,
+                    request_id: Some(request_id),
+                    event_id: None,
+                    evidence_hash: None,
+                    status: "unavailable",
+                    record_lines: Vec::new(),
+                    conflicting_record_lines: Vec::new(),
+                });
+            }
         }
         Some("security.indicator") => {
             add(
@@ -530,7 +551,8 @@ pub(crate) fn read(
             candidates
                 .entry((link.event, link.connection_id))
                 .or_insert_with(Vec::new);
-            requested.push((link, decision, trusted_agent(row)));
+            let require_trusted_owner = decision || link.field == "details.connect_request_id";
+            requested.push((link, require_trusted_owner, trusted_agent(row)));
         }
     }
     if !requested.is_empty() {

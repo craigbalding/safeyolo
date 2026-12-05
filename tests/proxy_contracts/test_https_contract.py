@@ -21,6 +21,7 @@ from tests.blackbox.harness.sinkhole_parent import Parent, Request
 from tests.proxy_contracts.harness import launch_proxy, request
 from tests.proxy_contracts.scenarios import POLICY, Origin
 from tests.proxy_contracts.test_http2_contract import origin_certificate
+from tests.proxy_contracts.test_single_event_log import operator_request
 
 
 @contextmanager
@@ -229,6 +230,19 @@ def test_https_origin_verification(proxy_backend, tmp_path, certificate_host, tr
         assert inner["first_failure"]["category"] == ("certificate_name_mismatch" if trusted else "unknown_issuer")
     denied = next(flow for flow in flows.values() if flow["prepared_status"] == 403)
     assert denied["server_connection_id"] is None and denied["upstream_status"] is None
+    lookup = operator_request(proxy, inner_id)
+    records = [entry["record"] for entry in lookup["records"]]
+    assert {row["request_id"] for row in records if row["event"] == "traffic.flow"} == {
+        inner_id, inner["connect_request_id"]}
+    connect_link, = [link for link in lookup["links"] if link["field"] == "details.connect_request_id"]
+    assert connect_link["status"] == "available"
+    assert all(row["agent"] == "alice" for row in records)
+    assert any(row["event"] == "network.connection" for row in records)
+    # Text and JSON use the same scoped reader, after the producer has stopped.
+    rendered = operator_request(proxy, inner_id, structured=False)
+    assert inner_id in rendered
+    if status == 502:
+        assert "origin_tls" in rendered
 
 
 
@@ -780,3 +794,7 @@ def test_host_flow_records_direct_dial_refusal(proxy_backend, tmp_path):
         assert flow["first_failure"]["stage"] == "direct_tcp"
         assert flow["first_failure"]["category"] == "connection_refused"
         assert flow["route"] == "direct" and flow["upstream_status"] is None
+        lookup = operator_request(proxy, request_id)
+        looked_up, = [entry["record"]["details"] for entry in lookup["records"]
+                      if entry["record"]["event"] == "traffic.flow"]
+        assert looked_up == flow
