@@ -8,7 +8,7 @@ env:
   CARGO_PROFILE_TEST_DEBUG: '0'
   CARGO_PROFILE_DEV_DEBUG: '0'
   CARGO_INCREMENTAL: '0'
-  SAFEYOLO_BUILD_REVISION: '09338b5c443a777f9e7f6dcabee8a5e42a27153e'
+  SAFEYOLO_BUILD_REVISION: 'b682f8194f58a31f8a2918a26f7e2342c9bbef44'
   CARGO_BUILD_JOBS: '2'
 jobs:
   together:
@@ -23,7 +23,7 @@ jobs:
         run: cp .github/epic-1879/{installed_approvals.py,test_retained_coord.py} "$RUNNER_TEMP/"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 09338b5c443a777f9e7f6dcabee8a5e42a27153e
+          ref: b682f8194f58a31f8a2918a26f7e2342c9bbef44
           persist-credentials: false
       - name: Install uv
         uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d
@@ -80,7 +80,7 @@ jobs:
       - name: Check out trusted base
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: 5241f5a9f4aaf59b223fd89d3f1fbb8dcbf79656
+          ref: c8ef87dcca4a0b5abef623bb607a0966daafb880
           path: trusted
           persist-credentials: false
 
@@ -88,14 +88,14 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: craigbalding/safeyolo
-          ref: 09338b5c443a777f9e7f6dcabee8a5e42a27153e
+          ref: b682f8194f58a31f8a2918a26f7e2342c9bbef44
           path: candidate
           persist-credentials: false
 
       - name: Verify both revisions and trusted controls
         env:
-          EXPECTED_BASE: 5241f5a9f4aaf59b223fd89d3f1fbb8dcbf79656
-          EXPECTED_HEAD: 09338b5c443a777f9e7f6dcabee8a5e42a27153e
+          EXPECTED_BASE: c8ef87dcca4a0b5abef623bb607a0966daafb880
+          EXPECTED_HEAD: b682f8194f58a31f8a2918a26f7e2342c9bbef44
         run: |
           test "$(git -C trusted rev-parse HEAD)" = "$EXPECTED_BASE"
           test "$(git -C candidate rev-parse HEAD)" = "$EXPECTED_HEAD"
