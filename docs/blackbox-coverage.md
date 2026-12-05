@@ -2415,6 +2415,7 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 - [`tests/proxy_contracts/test_native_coord_operator.py::test_compact_watcher_matches_retained_python_sequences`](../tests/proxy_contracts/test_native_coord_operator.py#L1078)
 - [`tests/proxy_contracts/test_native_coord_operator.py::test_compact_rejects_conflicting_output_modes`](../tests/proxy_contracts/test_native_coord_operator.py#L1094)
 - [`tests/proxy_contracts/test_native_coord_operator.py::test_attention_recovers_unannounced_message_after_reconnect`](../tests/proxy_contracts/test_native_coord_operator.py#L1103)
+- [`tests/proxy_contracts/test_native_coord_operator.py::test_retained_membership_lookups_stay_bounded_after_bootstrap`](../tests/proxy_contracts/test_native_coord_operator.py#L1177)
 
 <a id="witness-tests-proxy-contracts-test-installed-coord-events-py"></a>
 ### [`tests/proxy_contracts/test_installed_coord_events.py`](../tests/proxy_contracts/test_installed_coord_events.py)
