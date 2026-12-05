@@ -893,7 +893,7 @@ nodes:
       obtain_from: "the exact operator-approved trusted-base SafeYolo Git object"
       sources:
         - path: cli/tests/test_codex_coord_supervisor.py
-          sha256: 94fccd37beffd28f0136b0976cd21b31ffa818b4c3a30ad518aaa3a95e76f122
+          sha256: 49bffcea0b27acc2ce5d5c351e7acd3c685e1543c9775198b05823ae3ecece17
         - path: cli/tests/test_agent_command_supervisor.py
           sha256: 241bf2aba99b2d5bb155773d239a9b15fe8a851306cf5b9297ae312e66f05fad
         - path: tests/proxy_contracts/test_native_factory_cli.py

@@ -210,6 +210,7 @@ def test_guided_owners_preserve_custody_denies_and_separate_readiness(tmp_path, 
             ]
             assert len({event["invocation"] for event in history}) == 4
             assert all(event["auth"] == "host_vault" for event in history)
+            assert all(event["provider_route"] == f"service:{client}" for event in history)
             assert "sgw_" not in json.dumps(history)
             assert "sgw_" not in "".join(result.stdout + result.stderr for result in (launched, relaunched, denied))
 
@@ -233,5 +234,6 @@ def test_guided_owners_preserve_custody_denies_and_separate_readiness(tmp_path, 
             assert round(timestamp.timestamp() * 1000) == history[0]["at_ms"]
             assert f"run={previous_run} (previous run)" in failure
             assert f"invocation={history[0]['invocation']}" in failure
+            assert f"provider_route=service:{client}" in failure
             assert any("setup_complete" in line and f"run={current_run} (current run)" in line
                        for line in plain.stdout.splitlines())

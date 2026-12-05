@@ -563,6 +563,8 @@ later successful launch can be distinguished from the original failure.
 The guest launcher reports `token_unavailable`
 when scoped token lookup failed before starting the client. A later
 `setup_complete` with `host_vault` means the gateway token was acquired.
+The diagnostic's `provider_route` identifies the selected `service:codex` or
+`service:claude` route, including when token acquisition failed.
 For client-managed authentication the effective provider route is unknown.
 
 Within an invocation, `turn_started`, `retrying`, and the reported terminal

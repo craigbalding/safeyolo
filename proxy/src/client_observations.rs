@@ -275,7 +275,18 @@ pub(crate) fn diagnose(dir: &Path, run: Option<&str>) -> Value {
             let (events, previous): (Vec<_>, Vec<_>) = history
                 .events
                 .into_iter()
-                .partition(|event| run.is_none_or(|id| id == event.run));
+                .map(|event| {
+                    // The launcher selects this fixed service before token lookup.
+                    // Client-managed configuration does not establish a route.
+                    let route = match event.auth {
+                        Auth::HostVault => format!("service:{}", event.client),
+                        _ => "unknown".into(),
+                    };
+                    let mut value = json!(event);
+                    value["provider_route"] = json!(route);
+                    value
+                })
+                .partition(|event| run.is_none_or(|id| event["run"] == id));
             json!({
                 "state": "retained", "evicted": history.evicted,
                 "events": events, "previous_run_events": previous,
@@ -319,12 +330,13 @@ pub(crate) fn print(value: &Value) {
                 None => "recorded run",
             };
             println!(
-                "  Client {}  {}  {}  {}  auth={}  run={} ({})  invocation={}  launch={}{}",
+                "  Client {}  {}  {}  {}  auth={}  provider_route={}  run={} ({})  invocation={}  launch={}{}",
                 source,
                 crate::operator_output::timeline_time(&e["at_ms"]),
                 e["client"].as_str().unwrap_or(""),
                 e["stage"].as_str().unwrap_or(""),
                 e["auth"].as_str().unwrap_or("unknown"),
+                e["provider_route"].as_str().unwrap_or("unknown"),
                 recorded,
                 relation,
                 e["invocation"].as_str().unwrap_or(""),

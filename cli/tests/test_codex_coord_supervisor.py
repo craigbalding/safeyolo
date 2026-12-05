@@ -1812,4 +1812,5 @@ assert attempt()==503
     operator = binary.with_name("safeyolo")
     command = [str(operator), "--dangerously-allow-root", "--instance-dir", str(instance), "agent", "diagnostics", "forge", "--json"]
     report = json.loads(subprocess.check_output(command, text=True))
-    assert report["client_observations"]["guest"]["events"] == events
+    diagnosed = report["client_observations"]["guest"]["events"]
+    assert diagnosed == [dict(event, provider_route="unknown") for event in events]
