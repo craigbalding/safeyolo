@@ -233,6 +233,12 @@ impl Store {
                approval_id TEXT PRIMARY KEY, authority_digest TEXT NOT NULL,
                status TEXT NOT NULL, record TEXT NOT NULL);
              CREATE INDEX IF NOT EXISTS equivalent_pending ON approvals(authority_digest, status);
+             CREATE INDEX IF NOT EXISTS approvals_host_operation_run
+               ON approvals(json_extract(record,'$.authority.action.run.run_id'))
+               WHERE json_extract(record,'$.authority.action.kind')='host_operation';
+             CREATE INDEX IF NOT EXISTS approvals_with_task_attempts
+               ON approvals(json_type(record,'$.result.task_action_attempts'))
+               WHERE json_type(record,'$.result.task_action_attempts')='object';
              CREATE TABLE IF NOT EXISTS approval_requests (
                request_id TEXT PRIMARY KEY, approval_id TEXT NOT NULL REFERENCES approvals(approval_id));
              CREATE TABLE IF NOT EXISTS policy_snapshots (
@@ -385,6 +391,7 @@ impl Store {
         self.claim_attention(id, &format!("reviewer:{reviewer}"), policy)
     }
 
+    #[cfg(test)]
     pub(crate) fn list(&self) -> Result<Vec<Record>> {
         let connection = self.connect()?;
         let mut statement = connection
@@ -395,6 +402,42 @@ impl Store {
             .map_err(unavailable)?
             .map(|row| decode_record(&row.map_err(unavailable)?))
             .collect()
+    }
+
+    pub(crate) fn challenged(&self, authority: &str) -> Result<Option<Record>> {
+        let encoded: Option<String> = self.connect()?.query_row(
+            "SELECT record FROM approvals WHERE authority_digest=?1 AND status='challenged' ORDER BY rowid LIMIT 1",
+            [authority], |row| row.get(0),
+        ).optional().map_err(unavailable)?;
+        encoded.map(|row| decode_record(&row)).transpose()
+    }
+
+    pub(crate) fn host_operation_history(
+        &self,
+        run: &crate::host_runs::AgentRun,
+        request_id: &str,
+    ) -> Result<(Vec<Record>, usize)> {
+        let connection = self.connect()?;
+        let mut query = connection.prepare(
+            "SELECT record FROM approvals WHERE json_extract(record,'$.authority.action.kind')='host_operation'
+             AND json_extract(record,'$.authority.action.run.run_id')=?1 ORDER BY rowid",
+        ).map_err(unavailable)?;
+        let mut rows = query.query([&run.run_id]).map_err(unavailable)?;
+        let mut recent = std::collections::VecDeque::with_capacity(16);
+        let mut omitted = 0;
+        let identity = json!(run);
+        while let Some(row) = rows.next().map_err(unavailable)? {
+            let record = decode_record(&row.get::<_, String>(0).map_err(unavailable)?)?;
+            let action = &record.authority.action;
+            if action["run"] == identity && action["request"]["request_id"] != request_id {
+                if recent.len() == 16 {
+                    recent.pop_front();
+                    omitted += 1;
+                }
+                recent.push_back(record);
+            }
+        }
+        Ok((recent.into(), omitted))
     }
 
     /// Reserve a model attempt in the existing approval transaction before
@@ -413,11 +456,17 @@ impl Store {
         let mut selected = None;
         let mut used = 0u64;
         {
-            let mut statement = transaction
-                .prepare("SELECT record FROM approvals ORDER BY rowid DESC")
-                .map_err(unavailable)?;
+            // Merge both candidate sets in episode order. An attempt can belong
+            // to a different authority, including the completion that resets
+            // this budget. A fresh challenge may have no attempt object yet.
+            let mut statement = transaction.prepare(
+                "SELECT rowid,record FROM approvals WHERE authority_digest=?1 AND status='challenged'
+                 AND json_type(record,'$.result.task_action_attempts') IS NOT 'object'
+                 UNION ALL SELECT rowid,record FROM approvals
+                 WHERE json_type(record,'$.result.task_action_attempts')='object' ORDER BY 1 DESC",
+            ).map_err(unavailable)?;
             let rows = statement
-                .query_map([], |row| row.get::<_, String>(0))
+                .query_map([authority], |row| row.get::<_, String>(1))
                 .map_err(unavailable)?;
             for row in rows {
                 let record = decode_record(&row.map_err(unavailable)?)?;
@@ -466,6 +515,17 @@ impl Store {
         state: Option<&crate::RuntimeState>,
         mut visit: impl FnMut(Value),
     ) -> Result<()> {
+        let mut saved = None;
+        self.for_each_stored_pending(|record| {
+            let view = current_view_with_saved(writer, policy, record, state, &mut saved)?;
+            if view["status"] == "pending" {
+                visit(view);
+            }
+            Ok(())
+        })
+    }
+
+    fn for_each_stored_pending(&self, mut visit: impl FnMut(&Record) -> Result<()>) -> Result<()> {
         let connection = self.connect()?;
         // Only a stored pending row can still appear pending. Saved authority,
         // expiry and supersession can still remove it from this list.
@@ -473,13 +533,9 @@ impl Store {
             .prepare("SELECT record FROM approvals WHERE status='pending' ORDER BY rowid")
             .map_err(unavailable)?;
         let mut rows = statement.query([]).map_err(unavailable)?;
-        let mut saved = None;
         while let Some(row) = rows.next().map_err(unavailable)? {
             let record = decode_record(&row.get::<_, String>(0).map_err(unavailable)?)?;
-            let view = current_view_with_saved(writer, policy, &record, state, &mut saved)?;
-            if view["status"] == "pending" {
-                visit(view);
-            }
+            visit(&record)?;
         }
         Ok(())
     }
