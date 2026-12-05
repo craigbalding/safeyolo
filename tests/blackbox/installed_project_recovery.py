@@ -3,7 +3,7 @@
 Run against an owned, running adopted shell agent with a tmux-window launcher
 and no fixed argument requirement. The caller owns guest startup and cleanup.
 Only the selected agent's arguments and identity-checked terminal are changed;
-the original arguments are restored through agent configure and policy apply.
+the original arguments are restored through agent config and policy apply.
 No Rust compilation or model request occurs.
 """
 
@@ -43,7 +43,7 @@ def run(cli: Path, root: Path, project: str, agent: str, output: Path) -> dict:
         return selected
 
     def arguments(value):
-        command("agent", "configure", agent, "--user-default-args", shlex.join(value))
+        command("agent", "config", agent, "--user-default-args", shlex.join(value))
         command("policy", "apply", str(root / "policy.toml"))
 
     initial = project_run()
