@@ -172,7 +172,10 @@ pub(crate) fn history(
     run: &crate::host_runs::AgentRun,
     request_id: &str,
 ) -> std::result::Result<Value, crate::Error> {
-    let (recent, omitted) = runtime.audit.approvals().host_operation_history(run, request_id)?;
+    let (recent, omitted) = runtime
+        .audit
+        .approvals()
+        .host_operation_history(run, request_id)?;
     let records = recent.into_iter()
         .map(|r| json!({"approval_id":r.approval_id,"authority_digest":r.authority_digest,
             "request_id":r.authority.action["request"]["request_id"],"status":r.status,
