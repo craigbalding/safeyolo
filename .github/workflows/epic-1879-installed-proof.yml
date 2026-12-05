@@ -13,9 +13,9 @@ jobs:
       matrix:
         include:
           - area: feed-status
-            revision: 50ae790c4148ec2b9de38a14d4e90e3f515270ae
-          - area: coord-pages
-            revision: 2c87b0bc44c035e6a457f19c13f9b898c6ec80ff
+            revision: ba6ddc1e3f9a71f4286213d66a5a2400c37ba3fb
+          - area: diagnostic-receipts
+            revision: 3c6b5c9c922803d45cf708ca5b2ce0ff982292a1
     name: ${{ matrix.area }}
     env:
       CARGO_PROFILE_TEST_DEBUG: '0'
