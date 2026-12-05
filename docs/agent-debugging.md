@@ -85,7 +85,7 @@ idle. The original observation time survives the retry. Pending observations
 can be lost if the process exits before storage recovers.
 
 The relay writes a fixed recording-state message to the existing guest boot
-log when a storage outage begins or ends. Host diagnostics display
+log after the first successful write and when a storage outage begins or ends. Host diagnostics display
 `impaired` or `restored` when the last 64 KiB of that log contain a matching
 run marker. If the boot log is unavailable, the recording state is unknown.
 The three retained observations remain individually readable.

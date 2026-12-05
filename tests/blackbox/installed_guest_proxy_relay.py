@@ -98,9 +98,12 @@ def verify(instance, project, codex, endpoint):
         listener = relay["listener"]
         assert listener["port"] == 8080 and listener["euid"] == 1000 and listener["outcome"] == "listening"
         assert guest("id -u; stat -c '%u %a' /safeyolo/proxy; cat /proc/1/comm; "
-                     f"awk '/^(Uid|PPid):/ {{print $2}}' /proc/{listener['pid']}/status").stdout.split() == [
-                         "1000", "1000", "700", "guest-init-per-", "1", "1000"]
+                     f"awk '/^PPid:/ {{print $2}} /^Uid:/ {{print $2, $3}}' /proc/{listener['pid']}/status").stdout.split() == [
+                         "1000", "1000", "700", "guest-init-per-", "1", "1000", "1000"]
         assert stat.S_IMODE(path.parent.stat().st_mode) == 0o700
+        sockets = guest("cat /proc/net/tcp").stdout.splitlines()[1:]
+        assert sum(row.split()[1] == "0100007F:1F90" and row.split()[3] == "0A" for row in sockets) == 1
+        print(f"Installed run {relay['run_id']}, one port 8080 listener, PID {listener['pid']}, UID 1000", flush=True)
         ids = set()
         for _ in range(12):
             reply = hit()
@@ -111,7 +114,7 @@ def verify(instance, project, codex, endpoint):
         provider = ("model_providers.proof={name='Controlled endpoint',wire_api='responses',"
                     "requires_openai_auth=false,supports_websockets=false,request_max_retries=0,"
                     f"stream_max_retries=0,base_url='{endpoint}/v1'}}")
-        turn = guest(shlex.join(["/workspace/codex", "exec", "--ephemeral", "--json", "--skip-git-repo-check",
+        turn = guest("NO_PROXY= no_proxy= " + shlex.join(["/workspace/codex", "exec", "--ephemeral", "--json", "--skip-git-repo-check",
                                  "-c", 'model_provider="proof"', "-c", provider, "Verify the relay."]))
         assert '"turn.completed"' in turn.stdout and "relay turn complete" in turn.stdout
         print("12 distinct request IDs and a completed Codex turn on the installed guest", flush=True)
@@ -180,7 +183,7 @@ def main():
         try:
             verify(args.instance, args.project, args.codex, f"http://127.0.0.3:{server.server_port}")
         except subprocess.CalledProcessError as error:
-            raise RuntimeError(f"fixture command exited {error.returncode}: {error.stderr[-3000:]}") from error
+            raise RuntimeError(f"fixture command exited {error.returncode}: {error.stdout[-2000:]} {error.stderr[-3000:]}") from error
         finally:
             server.shutdown()
             thread.join()

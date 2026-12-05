@@ -42,10 +42,17 @@ def test_current_guest_launcher_is_recognized(tmp_path, monkeypatch, platform):
     with tempfile.TemporaryDirectory(prefix="sy-relay-", dir="/tmp") as directory:
         path = Path(directory) / "proxy.sock"
         monkeypatch.setattr(installed_ingress, "GUEST_SOCKET", path)
+        # Both platforms stage a proxy directory. Only the Linux OCI launcher
+        # supplies a run ID, including before the socket is bound.
+        script.write_text(script.read_text().replace("/safeyolo/proxy", directory))
+        if platform == "systrap":
+            monkeypatch.setenv("SAFEYOLO_RELAY_RUN_ID", "ab" * 16)
+        else:
+            monkeypatch.delenv("SAFEYOLO_RELAY_RUN_ID", raising=False)
         with socket.socket(socket.AF_UNIX) as listener:
+            argv = json.loads(subprocess.check_output(["sh", str(script), "8080", str(path)], text=True))
             if platform == "systrap":
                 listener.bind(str(path))
-            argv = json.loads(subprocess.check_output(["sh", str(script), "8080", str(path)], text=True))
             _process(tmp_path / "proc", 42, argv)
             assert installed_ingress.bridge(platform, tmp_path / "proc") == {"pid": 42, "argv": argv}
 

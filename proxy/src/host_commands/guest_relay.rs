@@ -36,6 +36,7 @@ fn recording(status: &Path, generation: Option<&str>) -> &'static str {
     {
         if let Some(marker) = line.strip_prefix(prefix.as_bytes()) {
             match marker {
+                b"ready\n" => state = "ready",
                 b"impaired\n" => state = "impaired",
                 b"restored\n" => state = "restored",
                 _ => {}
@@ -95,7 +96,10 @@ pub(super) fn print(relay: &Value, attachment: &Value) {
         Some("restored") => println!(
             "  Recording     restored      Guest published pending observations after a storage failure."
         ),
-        _ => {}
+        Some("ready") => {
+            println!("  Recording     ready         Guest published the initial relay observation.")
+        }
+        _ => println!("  Recording     unverified    No retained recording status for this run."),
     }
     let listener = &relay["listener"];
     if listener["state"] == "observed" {
@@ -192,6 +196,25 @@ fn project(slot: &str, record: &Value) -> Option<Value> {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn recording_marker_selects_the_latest_complete_line_from_the_same_run() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("boot.log");
+        fs::write(&log, b"guest-proxy-recording a impaired\nguest-proxy-recording b restored\nguest-proxy-recording a restored").unwrap();
+        assert_eq!(recording(dir.path(), Some("a")), "impaired");
+        fs::write(
+            &log,
+            b"guest-proxy-recording a impaired\nguest-proxy-recording a restored\n",
+        )
+        .unwrap();
+        assert_eq!(recording(dir.path(), Some("a")), "restored");
+        assert_eq!(recording(dir.path(), Some("b")), "unknown");
+        assert_eq!(
+            observed_time(&json!({"observed_at":1.25})),
+            "1970-01-01T00:00:01.25Z"
+        );
+    }
 
     #[test]
     fn only_projects_bounded_current_run_observations() {

@@ -60,7 +60,7 @@ impl Relay {
     }
 
     fn writer(&self) {
-        let mut impaired = false;
+        let mut previous = None;
         loop {
             let pending = self.pending.lock().unwrap();
             drop(
@@ -69,9 +69,15 @@ impl Relay {
                     .unwrap(),
             );
             let failed = !self.publish();
-            if failed != impaired {
-                self.health(if failed { "impaired" } else { "restored" });
-                impaired = failed;
+            if previous != Some(failed) {
+                self.health(if failed {
+                    "impaired"
+                } else if previous.is_none() {
+                    "ready"
+                } else {
+                    "restored"
+                });
+                previous = Some(failed);
             }
             if failed {
                 thread::sleep(Duration::from_secs(1));
