@@ -207,8 +207,8 @@ async fn reconcile_one(
     adoption: &Adoption,
 ) -> Result<(), Error> {
     let source = &config.sources[&adoption.source];
-    let accepted = read_accepted(root, &adoption.source, source)?;
-    let announcement = accepted.iter().find(|a| a.update.id == adoption.key);
+    let accepted = accepted_key(root, &adoption.source, source, &adoption.key)?;
+    let announcement = accepted.as_ref();
     let runtime = state
         .read()
         .map_err(|_| "update runtime unavailable")?
@@ -404,12 +404,12 @@ async fn reconcile_one(
                 package::retain(&root_owned, &target_owned).map_err(approval_error)?;
                 let adoption = &config_owned.control_updates[&name_owned];
                 let source = &config_owned.sources[&adoption.source];
-                let accepted =
-                    read_accepted(&root_owned, &adoption.source, source).map_err(approval_error)?;
+                let accepted = accepted_key(&root_owned, &adoption.source, source, &adoption.key)
+                    .map_err(approval_error)?;
                 if adoption.pin.is_none()
                     && selected_announcement.as_ref().is_none_or(|selected| {
                         !selected.fresh(source, now())
-                            || !accepted.iter().any(|a| a.update == *selected)
+                            || accepted.as_ref().is_none_or(|a| a.update != *selected)
                     })
                 {
                     return Err(approvals::invalid(
@@ -575,8 +575,7 @@ pub(crate) fn approval_revision(policy: &Policy, action: &Value) -> Option<Strin
             .ok()?;
         pin.clone()
     } else {
-        let accepted = read_accepted(root, &adoption.source, source).ok()?;
-        let target = accepted.iter().find(|a| a.update.id == adoption.key)?;
+        let target = accepted_key(root, &adoption.source, source, &adoption.key).ok()??;
         let announced = match &target.update.evidence {
             Evidence::ControlUpdate { candidate } => {
                 serde_json::from_value::<SignedBundle>(candidate.clone()).ok()?

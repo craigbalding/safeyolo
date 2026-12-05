@@ -643,12 +643,30 @@ pub fn status(root: &Path) -> Result<Value, Error> {
         json!({"root":root,"read_at":now(),"response_observations":"recorded at each selection observed_at; reading status does not collect guest state","sources":sources,"responses":responses::status(root)?,"control_updates":control_updates::status(root)?,"automatic":"while the native proxy is running"}),
     )
 }
+fn accepted_key(
+    root: &Path,
+    source_name: &str,
+    source: &Source,
+    key: &str,
+) -> Result<Option<Accepted>, Error> {
+    name(key)?;
+    let path = accepted_path(root, source_name, key);
+    let Some(value) =
+        crate::guest_commands::read_state_bounded(&path, source.max_bytes as u64 + 65536)?
+    else {
+        return Ok(None);
+    };
+    let accepted: Accepted = serde_json::from_value(value)?;
+    Ok((accepted.source_digest == digest(source) && accepted.update.id == key).then_some(accepted))
+}
+
 fn read_accepted(root: &Path, name: &str, source: &Source) -> Result<Vec<Accepted>, Error> {
     let path = directory(root).join("accepted").join(name);
     if !path.try_exists()? {
         return Ok(vec![]);
     }
     let mut values = vec![];
+    let source_digest = digest(source);
     for entry in fs::read_dir(path)? {
         let entry = entry?;
         if entry.path().extension().is_none_or(|e| e != "json") {
@@ -660,7 +678,7 @@ fn read_accepted(root: &Path, name: &str, source: &Source) -> Result<Vec<Accepte
         )?
         .ok_or("accepted signal disappeared")?;
         let accepted: Accepted = serde_json::from_value(value)?;
-        if accepted.source_digest == digest(source) {
+        if accepted.source_digest == source_digest {
             values.push(accepted);
         }
     }
