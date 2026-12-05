@@ -4368,7 +4368,7 @@
       ],
       "aliases": [],
       "example": "host prepare",
-      "json": false,
+      "json": true,
       "handler": "HostPrepare",
       "effects": "Check and prepare the Ubuntu or Alpine host for rootless agents.\nInstall only missing host tools. Prepare an installation-scoped namespace entry and AppArmor profiles when required.",
       "positionals": [
