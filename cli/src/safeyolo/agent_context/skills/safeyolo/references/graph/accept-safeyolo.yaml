@@ -670,7 +670,7 @@ nodes:
         - path: proxy/src/coord_tools/sources.rs
           sha256: 52dc00c644c4b499c19a1f5dd652c2cd187352a7d82ecdf1a89e9dd85f4275a8
         - path: proxy/src/peer_support/audit_delivery.rs
-          sha256: 5fb644b28e9c01f3724e7dca5ede300701f1ed01b13035c064405a90ea67654f
+          sha256: 094266007f3c4ef2fda6afd5d011a5571afc5d655f0c5833e477f0e576cd71c7
         - path: proxy/src/peer_support/authority.rs
           sha256: accd051cfc9ad3aa2b18bfa5dc20a1b5456ce990c2bf2794826cbd67f14de979
         - path: proxy/src/peer_support/authority/collection.rs
@@ -706,7 +706,7 @@ nodes:
         - path: proxy/src/peer_support.rs
           sha256: a20b3b6a9c980aec09da90b41f35d7070351b4c60e09744dfd62df90159814f0
         - path: proxy/src/peer_support/operations.rs
-          sha256: 56d5c8e6e260a7a54ad99a6a0f5914b791d07b20eb438129a449014ad0795a27
+          sha256: 8d2ab404b8745255b65a56ed276910f0a7f89a51ffabc8dd52acb62478633e4d
         - path: proxy/src/peer_support/grants.rs
           sha256: 7a3347e7bf4ae084188edaf1b158ad014b2307b11d735ea6ec3e776c08949c4f
         - path: proxy/src/peer_support/events.rs
