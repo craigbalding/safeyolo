@@ -12,8 +12,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - area: coord-pages
-            revision: 6e3dedb5e91f1b1b69f075e34f0823ce59b82b72
+          - area: release-signals-base
+            revision: 1362f43e6689d89f544c55b719b0a9c91e6e1b7b
+          - area: release-signals-combined
+            revision: 2a03d4b87afa323b3282a606f0ed38224c17d055
     name: ${{ matrix.area }}
     env:
       CARGO_PROFILE_TEST_DEBUG: '0'
@@ -77,6 +79,11 @@ jobs:
             installed-approvals)
               cargo build --locked --bin safeyolo --bin safeyolo-proxy --bin safeyolo-coord
               REVIEW_PRODUCT_ROOT="$product" REVIEW_HOST_COUNT=25000 "$py" "$fixtures/installed_approvals.py" "$CARGO_TARGET_DIR/debug" | tee -a "$GITHUB_STEP_SUMMARY"
+              ;;
+            release-signals-*)
+              # The native fixture sets its own proxy for the remote feed.
+              unset NO_PROXY no_proxy
+              native_check test --release --locked -p safeyolo-proxy --test native_signals -- --include-ignored --test-threads=1
               ;;
             support-release-*)
               cargo build --release --locked --bin safeyolo --bin safeyolo-proxy
