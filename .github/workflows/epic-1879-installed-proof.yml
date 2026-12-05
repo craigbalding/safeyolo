@@ -28,11 +28,12 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: '0'
       CARGO_INCREMENTAL: '0'
       CARGO_BUILD_JOBS: '2'
-      CARGO_TARGET_DIR: ${{ runner.temp }}/epic1879-target
       SAFEYOLO_BUILD_REVISION: ${{ matrix.revision }}
       SAFEYOLO_NATS_TEST_INSTANCE: '1'
       AREA: ${{ matrix.area }}
     steps:
+      - name: Set the target directory on the selected runner
+        run: echo "CARGO_TARGET_DIR=$RUNNER_TEMP/epic1879-target" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           path: evidence
