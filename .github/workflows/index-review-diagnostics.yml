@@ -20,6 +20,9 @@ jobs:
             gh run download "$run" -p 'proxy-assurance-*' -D "$RUNNER_TEMP/$run"
           done
           gh run download 47539533974 -n native-policy-diagnostics -D "$RUNNER_TEMP/native"
+          for job in 145679065332 145734491575 145734489748 145736698861; do
+            gh api "repos/$GITHUB_REPOSITORY/actions/jobs/$job/logs" > "$RUNNER_TEMP/job-$job.log"
+          done
           python - <<'PY'
           import json,os,hashlib
           import xml.etree.ElementTree as ET
@@ -35,6 +38,13 @@ jobs:
                   h=hashlib.sha256(json.dumps(value,sort_keys=True,ensure_ascii=True).encode()).hexdigest()
                   if h!=v["digest"]:changed[k]=(v["count"],len(value))
               print(f"::notice::assurance {run} changed fields versus 1362f43e {changed}")
+          import re
+          for log in sorted(temp.glob("job-*.log")):
+              text=log.read_text(errors="replace").splitlines()
+              failed=[line.partition(" ")[-1] for line in text if re.search(r"^\S+ (?:FAILED|ERROR) (?:tests|cli)/",line)]
+              if not failed: failed=[line.partition(" ")[-1] for line in text if any(key in line for key in ["Cargo not started","Cargo reserve crossed","left on device"])][-3:]
+              for msg in failed:print("::notice::",log.stem,msg[:350].replace("::","/"))
+              if not failed:print("::notice::",log.stem,"no parsed failed-case line")
           for f in (temp/'native').rglob("*.xml"):
               for case in ET.parse(f).iter("testcase"):
                   failure=case.find("failure")
