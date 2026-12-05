@@ -1,0 +1,6 @@
+interface:
+  display_name: "Human Acceptance"
+  short_description: "Prepare and check real human acceptance tests"
+  default_prompt: "Use $human-acceptance to design or review this human acceptance test."
+policy:
+  allow_implicit_invocation: true

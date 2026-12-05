@@ -175,6 +175,10 @@ to silence an alert.
 
 ## Acceptance tooling
 
+Any agent creating or revising an acceptance test that a person will perform
+must use the [human-acceptance skill](cli/src/safeyolo/agent_context/skills/human-acceptance/SKILL.md)
+before drafting the steps and check the finished test against it before handoff.
+
 Use the [SafeYOLO acceptance graph](cli/src/safeyolo/agent_context/skills/safeyolo/references/graph/accept-safeyolo.yaml)
 to select tools and environments for the behavior under review. Its annotations
 explain how to obtain the tools and use them to create and run focused tests.
