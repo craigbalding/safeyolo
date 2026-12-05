@@ -175,11 +175,15 @@ def test_guided_owners_preserve_custody_denies_and_separate_readiness(tmp_path, 
         else:
             # The actual guest entry reads the active gateway grant and refuses
             # revoked access before starting its command. No model is invoked.
-            environment = {**os.environ, "HOME": str(home), "SAFEYOLO_COORD_SOCKET": instance.paths["alice"],
+            environment = {**os.environ, "SAFEYOLO_HOST_GENERATION": "c" * 32,
+                           "SAFEYOLO_GUEST_LAUNCH_ID": "launch-" + "d" * 32, "HOME": str(home), "SAFEYOLO_COORD_SOCKET": instance.paths["alice"],
                            "SAFEYOLO_COORD_TOKEN_PATH": str(instance.root / "data/agent_token")}
             command = [str(home / ".safeyolo/safeyolo-coord"), "client-exec", client, "--",
                        "/bin/sh", "-c", 'test -n "$SAFEYOLO_CODEX_GATEWAY_TOKEN" && '
                        'printf %s "$SAFEYOLO_CODEX_GATEWAY_TOKEN" | sha256sum']
+            unavailable = subprocess.run(command, env={**environment, "SAFEYOLO_COORD_SOCKET": str(tmp_path / "absent.sock")},
+                                         capture_output=True, text=True, timeout=20)
+            assert unavailable.returncode != 0 and not unavailable.stdout
             launched = subprocess.run(command, env=environment, capture_output=True, text=True, timeout=20)
             assert launched.returncode == 0 and len(launched.stdout.split()[0]) == 64
             with restart(instance) as restarted:
@@ -189,4 +193,13 @@ def test_guided_owners_preserve_custody_denies_and_separate_readiness(tmp_path, 
                 assert restarted.cli("services", "revoke", "alice", client).returncode == 0
                 denied = subprocess.run(command, env=environment, capture_output=True, text=True, timeout=20)
                 assert denied.returncode != 0 and denied.stdout == ""
+            diagnostic = instance.cli("agent", "diagnostics", "alice", "--json")
+            assert diagnostic.returncode == 0, diagnostic.stderr
+            history = json.loads(diagnostic.stdout)["client_observations"]["guest"]["events"]
+            assert [event["stage"] for event in history] == [
+                "token_unavailable", "setup_complete", "setup_complete", "authorization_missing",
+            ]
+            assert len({event["invocation"] for event in history}) == 4
+            assert all(event["auth"] == "host_vault" for event in history)
+            assert "sgw_" not in json.dumps(history)
             assert "sgw_" not in "".join(result.stdout + result.stderr for result in (launched, relaunched, denied))
