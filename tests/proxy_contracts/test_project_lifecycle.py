@@ -254,7 +254,7 @@ def test_factory_readiness_failure_is_one_project_json_result(tmp_path, _binary_
         lifecycle.write_text('{"mode":"on_demand","paused":true}')
         names = ("fixture-relay", "fixture-forge", "fixture-lens")
         for name in names:
-            configured = instance.cli("agent", "lifecycle", name, "configure", str(lifecycle))
+            configured = instance.cli("agent", "lifecycle", "configure", name, str(lifecycle))
             assert configured.returncode == 0, configured.stderr
         instance.apply(instance.policy.read_text())
         # A dormant role with retained attention needs its checkpoint recovered.

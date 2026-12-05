@@ -399,7 +399,7 @@ def test_factory_launch_retains_room_brief_review_and_explicit_start_boundary(tm
         paused.write_text('{"mode":"on_demand","paused":true}')
         names = ("fixture-relay", "fixture-forge", "fixture-lens")
         for name in names:
-            configured = instance.cli("agent", "lifecycle", name, "configure", str(paused))
+            configured = instance.cli("agent", "lifecycle", "configure", name, str(paused))
             assert configured.returncode == 0, configured.stderr
         instance.apply(instance.policy.read_text())
         sent = instance.cli("factory", "send", "fixture", "Retain pending direction.")
