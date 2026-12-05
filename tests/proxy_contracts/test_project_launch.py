@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import sqlite3
 import subprocess
 import tomllib
 
@@ -347,6 +348,101 @@ def test_scripted_launch_validates_explicit_authentication_in_existing_owner(ins
     assert outcome["workflow_status"] == "startup_failed"
     assert "authentication differs" in outcome["runtime"]["error"]
     assert tomllib.loads(instance.policy.read_text())["agents"]["alice"].get("authentication") is None
+
+
+@pytest.mark.parametrize("fault", ["coord_start", "room", "brief"])
+def test_coord_failure_retains_completed_effects_and_recovers_in_same_instance(instance, tmp_path, _binary_cache, fault):
+    from tests.proxy_contracts.test_native_project_cli import manifest
+    from tests.proxy_contracts.test_project_lifecycle import setup_existing
+
+    setup_existing(instance, tmp_path)
+    directory = tmp_path / "project"
+    directory.mkdir()
+    (directory / "access.toml").write_text('[agents.worker]\nmemory_mb=2048\n')
+    (directory / "first.md").write_text("First context.")
+    (directory / "second.md").write_text("Second context.")
+    path = manifest(directory, definition("access", "policy", "access.toml")
+                    + definition("first", "brief", "first.md")
+                    + definition("second", "brief", "second.md"))
+    reviewed = launch(instance, path, "--agent", "worker=alice", "--room", "first=first-room",
+                      "--room", "second=second-room", "--review-only")
+    adopted = instance.cli("project", "adopt", reviewed["approval_id"])
+    assert adopted.returncode == 0, (adopted.stdout, adopted.stderr)
+    staged = instance.root / "agents/alice/home/.safeyolo-command"
+    staged.unlink()
+    initialized = instance.cli("coord", "room", "list")
+    assert initialized.returncode == 0, initialized.stderr
+    instance.environment["SAFEYOLO_NATS_TEST_INSTANCE"] = "1"
+    database = instance.root / "data/coord/v0.db"
+    blocked = instance.root / "data/coord/nats"
+    if fault == "coord_start":
+        blocked.write_text("Owned fixture fault: NATS directory cannot be created.\n")
+    else:
+        # Fail at the real Coord storage boundary, after an earlier room/brief
+        # has completed. No production implementation is replaced by the test.
+        table, condition = (("rooms", "NEW.name='second-room'") if fault == "room"
+                            else ("coord_briefs", "NEW.markdown='Second context.'"))
+        with sqlite3.connect(database) as connection:
+            connection.execute(f"CREATE TRIGGER owned_fault BEFORE INSERT ON {table} "
+                               f"WHEN {condition} BEGIN SELECT RAISE(FAIL, 'owned Coord fault'); END")
+    try:
+        if fault != "coord_start":
+            started = instance.cli("coord", "start", "--binary", str(_binary_cache))
+            assert started.returncode == 0, started.stderr
+        failed = instance.cli("agent", "launch", "--operation-id", reviewed["operation_id"])
+        assert failed.returncode == 2, (failed.stdout, failed.stderr)
+        outcome = json.loads(failed.stdout)
+        runtime = outcome["runtime"]
+        assert outcome["adopted"] is True and outcome["workflow_status"] == "incomplete"
+        assert staged.is_file(), "Agent setup must complete before the Coord failure"
+        assert runtime["agents"][0]["preparation"]["state"] == "prepared"
+        assert runtime["agents"][0]["agent_id"] == "ag-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        assert runtime["failed_stage"] == "brief" and runtime["error"]
+        assert runtime["instance_dir"] == str(instance.root)
+        assert str(instance.root) in runtime["next_action"]
+        assert "prepare" in runtime["next_action"] and "project" in runtime["next_action"]
+        assert len(runtime["rooms"]) == {"coord_start": 0, "room": 1, "brief": 2}[fault]
+        assert len(runtime["briefs"]) == (1 if fault == "brief" else 0)
+        if fault == "brief":
+            assert runtime["briefs"][0]["definition"] == "first"
+            assert runtime["briefs"][0]["revision"] == 1
+        setup_count = (instance.root / "setup-count").read_bytes()
+        staged_time = staged.stat().st_mtime_ns
+        approvals = approval_count(instance)
+        with terminal(instance, ["agent", "launch", "--operation-id", reviewed["operation_id"]]) as (process, _, until):
+            output = until(b"Next:")
+            assert b"preparation=prepared" in output and b"Failed stage: brief" in output
+            assert str(instance.root).encode() in output
+            if fault == "room":
+                assert b"Room first-room: created=false" in output
+            if fault == "brief":
+                assert b"Brief first:" in output and b"revision=1" in output
+            assert process.wait(timeout=5) == 2
+        if fault == "coord_start":
+            blocked.unlink()
+            started = instance.cli("coord", "start", "--binary", str(_binary_cache))
+            assert started.returncode == 0, started.stderr
+        else:
+            with sqlite3.connect(database) as connection:
+                connection.execute("DROP TRIGGER owned_fault")
+        if fault == "brief":
+            changed = instance.cli("coord", "brief", "set", "first-room", "Live operator context.",
+                                   "--expected-revision", "1")
+            assert changed.returncode == 0, changed.stderr
+        # Resume the same adopted deployment through the preparation owner.
+        # This recovery check starts neither a guest nor a coding model.
+        prepared = instance.cli("project", "prepare", "project")
+        assert prepared.returncode == 0, (prepared.stdout, prepared.stderr)
+        prepared = json.loads(prepared.stdout)
+        assert prepared["status"] == "prepared"
+        assert prepared["agents"][0]["preparation"]["reused"] is True
+        assert prepared["agents"][0]["agent_id"] == runtime["agents"][0]["agent_id"]
+        assert [brief["revision"] for brief in prepared["briefs"]] == ([2, 1] if fault == "brief" else [1, 1])
+        assert (instance.root / "setup-count").read_bytes() == setup_count
+        assert staged.stat().st_mtime_ns == staged_time and approval_count(instance) == approvals
+    finally:
+        stopped = instance.cli("coord", "stop")
+        assert stopped.returncode == 0, stopped.stderr
 
 
 def test_multiple_roles_resume_preparation_through_launch_without_repeating_setup(instance, tmp_path):

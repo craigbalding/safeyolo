@@ -80,15 +80,14 @@ fn brief_input<'a>(project: &'a Adoption, definition: &str) -> Result<&'a str, E
     text(&file.bytes)
 }
 
-fn seed_briefs(root: &Path, project: &Adoption) -> Result<Vec<Value>, Error> {
-    let mut results = Vec::new();
+fn seed_briefs(root: &Path, project: &Adoption, results: &mut Vec<Value>) -> Result<(), Error> {
     for (name, key) in &project.candidate.definitions {
         if project.candidate.files[key].kind != Kind::Brief {
             continue;
         }
         let room = brief_room(project, name)?;
         let source = brief_input(project, name)?;
-        let current = coord_rooms::brief::read(root, room)?;
+        let mut current = coord_rooms::brief::read(root, room)?;
         if current["revision"] == 0 {
             let operation = format!(
                 "project-{}",
@@ -96,9 +95,8 @@ fn seed_briefs(root: &Path, project: &Adoption) -> Result<Vec<Value>, Error> {
                     &json!({"project":project.deployment.name,"brief":name,"room":room,"markdown":source,"expected_revision":0})
                 )?)
             );
-            coord_rooms::brief::set(root, room, source, 0, Some(&operation))?;
+            current = coord_rooms::brief::set(root, room, source, 0, Some(&operation))?;
         }
-        let mut current = coord_rooms::brief::read(root, room)?;
         current.as_object_mut().unwrap().remove("markdown");
         current["definition"] = json!(name);
         current["source"] =
@@ -123,7 +121,7 @@ fn seed_briefs(root: &Path, project: &Adoption) -> Result<Vec<Value>, Error> {
         current["source"] = json!(selection.origin);
         results.push(current);
     }
-    Ok(results)
+    Ok(())
 }
 
 pub(super) fn report(value: &Value) -> Result<i32, Error> {
@@ -148,6 +146,36 @@ pub(super) fn report(value: &Value) -> Result<i32, Error> {
                 crate::operator_output::text(&agent["readiness"]["running"]),
                 crate::operator_output::text(&agent["readiness"]["ready"]),
                 crate::operator_output::text(&agent["pending_restart"])
+            );
+        }
+        for factory in value["factories"].as_array().into_iter().flatten() {
+            println!(
+                "  Factory {}: prepared={}",
+                crate::operator_output::text(&factory["factory"]),
+                crate::operator_output::text(&factory["prepared"])
+            );
+        }
+        for room in value["rooms"].as_array().into_iter().flatten() {
+            println!(
+                "  Room {}: created={}",
+                crate::operator_output::text(&room["room_name"]),
+                crate::operator_output::text(&room["created"])
+            );
+        }
+        for brief in value["briefs"].as_array().into_iter().flatten() {
+            println!(
+                "  Brief {}: room={}, revision={}",
+                crate::operator_output::text(
+                    brief.get("definition").unwrap_or(&brief["requirement"])
+                ),
+                crate::operator_output::text(&brief["room_id"]),
+                crate::operator_output::text(&brief["revision"])
+            );
+        }
+        if let Some(stage) = value["failed_stage"].as_str() {
+            println!(
+                "Failed stage: {}",
+                crate::operator_output::text(&json!(stage))
             );
         }
         if let Some(error) = value["error"].as_str() {
@@ -225,7 +253,7 @@ pub(super) async fn execute(
         if !options.is_empty() && !fresh {return Err(if verb == "run" {crate::cli_spec::usage::PROJECT_RUN} else {crate::cli_spec::usage::PROJECT_PREPARE}.into());}
         let mut agents = selected_agents(&project,&identities)?;
         let mut value = json!({"project":name,"instance_dir":root,"candidate_id":project.candidate.candidate_id,
-            "approved_configuration":true,"status":"preparing","agents":[],"factories":[],"briefs":[],
+            "approved_configuration":true,"status":"preparing","agents":[],"factories":[],"rooms":[],"briefs":[],
             "selections":project.candidate.selections});
         // Check platform/workspace/mount requirements before the first setup effect.
         for (_,agent) in &agents {if let Err(error) = crate::host_boot::validate(agent) {
@@ -285,16 +313,23 @@ pub(super) async fn execute(
         // Ordinary projects may seed rooms too. Room creation and attribution stay
         // with Coord; an existing live brief is never an implicit replacement.
         if project.deployment.rooms.keys().any(|definition|project.candidate.definitions.get(definition).is_some_and(|key|project.candidate.files[key].kind == Kind::Brief)) {
-            coord_rooms::start(&root,None,None,None).await?;
+            if let Err(error) = coord_rooms::start(&root,None,None,None).await {
+                return incomplete(&mut value,"brief",error,format!("Inspect {} and repair the reported Coord error, then resume {}.",
+                    command(&config,&["coord","status"])?,command(&config,&["project","prepare",name])?));
+            }
         }
         for (definition,room) in &project.deployment.rooms {
             if project.candidate.definitions.get(definition).is_some_and(|key|project.candidate.files[key].kind == Kind::Brief) {
-                coord_rooms::create_room(&root,room).await?;
+                match coord_rooms::create_room(&root,room).await {
+                    Ok(created) => value["rooms"].as_array_mut().unwrap().push(created),
+                    Err(error) => return incomplete(&mut value,"brief",error,format!("Inspect {} for room {} and repair the reported error, then resume {}.",
+                        command(&config,&["coord","room","list"])?,host_lifecycle::shell_quote(room),command(&config,&["project","prepare",name])?)),
+                }
             }
         }
-        match seed_briefs(&root,&project) {
-            Ok(briefs) => value["briefs"] = json!(briefs),
-            Err(error) => return incomplete(&mut value,"brief",error,command(&config,&["project","show",name])?),
+        if let Err(error) = seed_briefs(&root,&project,value["briefs"].as_array_mut().unwrap()) {
+            return incomplete(&mut value,"brief",error,format!("Inspect the retained room/brief observations and {} in this same instance; repair the reported brief error before resuming {}.",
+                command(&config,&["project","show",name])?,command(&config,&["project","prepare",name])?));
         }
         if verb == "prepare" {value["status"]=json!("prepared");return Ok(value);}
         for snapshot in &factories {
