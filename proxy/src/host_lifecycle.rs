@@ -1146,6 +1146,10 @@ pub(crate) fn selected_launcher(agent: &Agent) -> Result<Value, Error> {
                 .default
         }
     };
+    launcher_selection(agent, configured)
+}
+
+fn launcher_selection(agent: &Agent, configured: Option<String>) -> Result<Value, Error> {
     let (value, source) = match configured {
         Some(value) if agent.launcher.is_some() => (value, "agent"),
         Some(value) => (value, "host default"),
@@ -1357,7 +1361,16 @@ fn confirm_observed_command(agent: &Agent, record: &Value, run_id: &Value) -> Re
 
 pub(crate) async fn runtime(agent: &Agent) -> Result<Value, Error> {
     let sandbox = crate::host_runs::observe(&agent.name).await;
-    let proxy_attachment = match crate::native_config::read(&crate::host_platform::config_path()) {
+    let config = crate::native_config::read(&crate::host_platform::config_path());
+    runtime_observation(agent, sandbox, &config).await
+}
+
+async fn runtime_observation(
+    agent: &Agent,
+    sandbox: Value,
+    config: &Result<crate::Config, Error>,
+) -> Result<Value, Error> {
+    let proxy_attachment = match config {
         Ok(config) => match config
             .listeners
             .iter()
@@ -1436,8 +1449,21 @@ pub(crate) async fn runtime(agent: &Agent) -> Result<Value, Error> {
         .and_then(|value| value.get("launcher"))
         .cloned()
         .unwrap_or_else(|| {
-            selected_launcher(agent)
-                .unwrap_or_else(|error| json!({"kind":"unknown","error":error.to_string()}))
+            match config
+                .as_ref()
+                .ok()
+                .and_then(|cfg| cfg.native_settings.as_ref())
+            {
+                Some(settings) => launcher_selection(
+                    agent,
+                    agent
+                        .launcher
+                        .clone()
+                        .or_else(|| settings.agent_launcher.default.clone()),
+                ),
+                None => selected_launcher(agent),
+            }
+            .unwrap_or_else(|error| json!({"kind":"unknown","error":error.to_string()}))
         });
     let mut state = "stopped".to_owned();
     let mut launch_id = Value::Null;
@@ -1622,9 +1648,11 @@ pub(crate) async fn runtime(agent: &Agent) -> Result<Value, Error> {
 pub(crate) async fn operate(operation: &str, agent_id: Option<&str>) -> Result<Value, Error> {
     let agents = crate::host_agents::list()?;
     if operation == "list" && agent_id.is_none() {
+        let config = crate::native_config::read(&crate::host_platform::config_path());
         let mut observed = Vec::with_capacity(agents.len());
         for agent in &agents {
-            let mut row = match runtime(agent).await {
+            let sandbox = crate::host_runs::observe(&agent.name).await;
+            let mut row = match runtime_observation(agent, sandbox, &config).await {
                 Ok(value) => value,
                 Err(error) => {
                     json!({"agent_id":agent.id,"name":agent.name,"sandbox_state":"unknown","runtime_state":"unknown","control_state":"unknown","agent_state":"unknown","terminal_state":"unknown","attachable":false,"exec":false,"error":error.to_string(),"next_action":"inspect agent diagnostics; existing runtime evidence is preserved"})
