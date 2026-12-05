@@ -9,6 +9,7 @@ import shutil
 import socket
 import stat
 import subprocess
+import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -70,7 +71,7 @@ def verify(instance, project, codex, endpoint):
     failure = status / "guest-proxy-failure.json"
 
     def run(*args, check=True, timeout=120):
-        return subprocess.run([*cli, *args], check=check, timeout=timeout, text=True, capture_output=True)
+        return subprocess.run([*cli, *args], check=check, timeout=timeout, text=True, capture_output=True, umask=0o077)
 
     def guest(command, **opts):
         return run("agent", "shell", name, "-c", command, **opts)
@@ -97,13 +98,20 @@ def verify(instance, project, codex, endpoint):
         assert relay["run_id"] == json.loads((agent / "runtime.json").read_text())["run_id"]
         listener = relay["listener"]
         assert listener["port"] == 8080 and listener["euid"] == 1000 and listener["outcome"] == "listening"
-        assert guest("id -u; stat -c '%u %a' /safeyolo/proxy; cat /proc/1/comm; "
-                     f"awk '/^PPid:/ {{print $2}} /^Uid:/ {{print $2, $3}}' /proc/{listener['pid']}/status").stdout.split() == [
-                         "1000", "1000", "700", "guest-init-per-", "1", "1000", "1000"]
+        # Match the private socket permissions in the reported incident. The
+        # installer and normal launchers own the workspace, mount and listener.
+        identity = guest("id -u; stat -c '%u %a' /safeyolo/proxy; "
+                         "tr '\\000' ' ' </proc/1/cmdline; echo; "
+                         f"awk '/^PPid:/ {{print $2}} /^Uid:/ {{print $2, $3}}' /proc/{listener['pid']}/status")
+        print(f"Installed run {relay['run_id']}, port 8080, PID {listener['pid']}. "
+              f"Guest UID, socket directory, PID 1 command, relay parent and UIDs:\n{identity.stdout}", flush=True)
+        lines = identity.stdout.strip().splitlines()
+        assert lines[0] == "1000" and lines[1] == "1000 700", lines
+        assert "guest-init-per-run" in lines[2], lines
+        assert lines[3:] == ["1", "1000 1000"], lines
         assert stat.S_IMODE(path.parent.stat().st_mode) == 0o700
         sockets = guest("cat /proc/net/tcp").stdout.splitlines()[1:]
-        assert sum(row.split()[1] == "0100007F:1F90" and row.split()[3] == "0A" for row in sockets) == 1
-        print(f"Installed run {relay['run_id']}, one port 8080 listener, PID {listener['pid']}, UID 1000", flush=True)
+        assert sum(row.split()[1] == "0100007F:1F90" and row.split()[3] == "0A" for row in sockets) == 1, sockets
         ids = set()
         for _ in range(12):
             reply = hit()
@@ -162,6 +170,10 @@ def verify(instance, project, codex, endpoint):
         assert len(records) == 3 and all(p.stat().st_size <= 2048 for p in records)
         assert all("private-sample-1870" not in p.read_text() for p in records)
         print(human, flush=True)
+    except (AssertionError, OSError, subprocess.SubprocessError):
+        report = run("agent", "diagnostics", name, check=False)
+        print(report.stdout, report.stderr, file=sys.stderr, flush=True)
+        raise
     finally:
         if failure.is_dir():
             failure.rmdir()
