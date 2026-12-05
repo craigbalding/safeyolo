@@ -1165,13 +1165,15 @@ pub(crate) fn recorded_launch(agent: &Agent) -> Result<Value, Error> {
         .as_str()
         .filter(|id| valid_launch_id(id))
         .ok_or("invalid launch identity")?;
-    let state = match record["state"].as_str() {
-        Some(
-            s @ ("starting" | "running" | "launching" | "stopping" | "stopped" | "exited"
-            | "failed"),
-        ) => s,
-        _ => "unknown",
-    };
+    let state = record["state"]
+        .as_str()
+        .filter(|s| {
+            matches!(
+                *s,
+                "starting" | "running" | "launching" | "stopping" | "stopped" | "exited" | "failed"
+            )
+        })
+        .unwrap_or("unknown");
     Ok(json!({"status":"recorded","launch_id":id,"state":state,
         "exit_code":record["exit_code"].as_i64()}))
 }
