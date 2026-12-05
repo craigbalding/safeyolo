@@ -11,7 +11,7 @@ import pytest
 
 from safeyolo.rust_proxy import _ensure_signing_ca
 from tests.proxy_contracts import test_authority_consistency as authority_fixture
-from tests.proxy_contracts.harness import launch_proxy, read_events, request
+from tests.proxy_contracts.harness import launch_proxy, read_events, request, request_log_report
 from tests.proxy_contracts.scenarios import origin_server, wait_for_reserved_audit
 from tests.proxy_contracts.test_http2_contract import origin_certificate
 from tests.proxy_contracts.test_tunnel_contract import read_all, read_exact, read_until
@@ -262,6 +262,23 @@ def test_configured_parent_http_connect_failure_and_direct_control(proxy_backend
             ]
             assert direct_origin.requests == [{"method": "GET", "target": "/direct"}]
             assert proxy.process.poll() is None
+
+        for row in proxy.events("traffic.flow"):
+            lookup = request_log_report(proxy, row, agent=row["agent"])
+            retained = [entry["record"] for entry in lookup["records"]]
+            assert row in retained
+            if row["details"]["prepared_status"] == 403:
+                assert any(event["event"] == "security.network_guard" and event["decision"] == "deny"
+                           for event in retained)
+        flows = [row["details"] for row in proxy.events("traffic.flow")]
+        failures = [flow for flow in flows if flow["prepared_status"] == 502]
+        assert len(failures) == 2
+        upstream_error, = [flow for flow in failures if flow["upstream_status"] == 502]
+        assert upstream_error["route"] == "parent" and upstream_error["first_failure"] is None
+        refusal, = [flow for flow in failures if flow["upstream_status"] is None]
+        assert refusal["first_failure"]["stage"] == "parent_connect"
+        assert refusal["first_failure"]["hop_status"] == 502
+
 
 
 @pytest.mark.parametrize("hosts", [None, [], ["LOCALHOST."]], ids=["agents-only", "hosts-empty", "both-filters"])

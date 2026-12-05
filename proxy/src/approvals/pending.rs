@@ -30,6 +30,9 @@ pub(crate) mod route_challenge;
 pub(crate) use explanation::{explain, explain_policy_changes};
 pub(crate) use gateway::{bind_agent_request, bind_risky};
 
+const PENDING_FINGERPRINT_ROWS: &str =
+    "SELECT record FROM approvals WHERE status='pending' ORDER BY approval_id";
+
 #[derive(Clone)]
 pub(crate) struct Store {
     path: PathBuf,
@@ -232,6 +235,7 @@ impl Store {
              CREATE TABLE IF NOT EXISTS approvals (
                approval_id TEXT PRIMARY KEY, authority_digest TEXT NOT NULL,
                status TEXT NOT NULL, record TEXT NOT NULL);
+             CREATE INDEX IF NOT EXISTS approvals_pending_status ON approvals(status) WHERE status='pending';
              CREATE INDEX IF NOT EXISTS equivalent_pending ON approvals(authority_digest, status);
              CREATE TABLE IF NOT EXISTS approval_requests (
                request_id TEXT PRIMARY KEY, approval_id TEXT NOT NULL REFERENCES approvals(approval_id));
@@ -476,7 +480,7 @@ impl Store {
             })
             .map_err(unavailable)?;
         let mut statement = connection
-            .prepare("SELECT record FROM approvals WHERE status='pending' ORDER BY approval_id")
+            .prepare(PENDING_FINGERPRINT_ROWS)
             .map_err(unavailable)?;
         let mut rows = statement.query([]).map_err(unavailable)?;
         let mut hash = ring::digest::Context::new(&ring::digest::SHA256);
@@ -1758,6 +1762,42 @@ pub(crate) fn resolve_as(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pending_reads_on_an_upgraded_store_skip_terminal_history() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::new(directory.path().join("approvals.sqlite3"));
+        store.initialize().unwrap();
+        let conn = store.connect().unwrap();
+        conn.execute_batch(
+            "DROP INDEX approvals_pending_status;
+             WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<2000)
+             INSERT INTO approvals SELECT printf('closed-%d',i),'d','rejected','{}' FROM n;
+             INSERT INTO approvals VALUES ('z','d','pending','1'),('a','d','pending','2');",
+        )
+        .unwrap();
+        drop(conn);
+
+        store.initialize().unwrap();
+        let conn = store.connect().unwrap();
+        for (sql, expected) in [
+            (PENDING_FINGERPRINT_ROWS, ["2", "1"]),
+            (
+                "SELECT record FROM approvals WHERE status='pending' ORDER BY rowid",
+                ["1", "2"],
+            ),
+        ] {
+            let mut query = conn.prepare(sql).unwrap();
+            let selected: Vec<String> = query
+                .query_map([], |row| row.get(0))
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap();
+            assert_eq!(selected, expected);
+            let steps = query.get_status(rusqlite::StatementStatus::VmStep);
+            assert!(steps < 200, "{sql} used {steps} SQLite VM steps");
+        }
+    }
 
     #[test]
     fn credential_binding_preserves_records_without_subscription_metadata() {

@@ -245,6 +245,8 @@ Metadata lives in [`controls.toml`](../tests/blackbox/controls.toml). The [assur
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-outbound-effects-py).
 - [tests/proxy_contracts/test_single_event_log.py](../tests/proxy_contracts/test_single_event_log.py#L40) — Native scoped evidence API; host identity. Evidence: Real policy traffic and scoped evidence readers.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-single-event-log-py).
+- [tests/proxy_contracts/test_request_diagnosis.py](../tests/proxy_contracts/test_request_diagnosis.py#L58) — Native scoped evidence API; host identity. Evidence: Real policy traffic and scoped evidence readers.
+  Exact identities: [source inventory](#witness-tests-proxy-contracts-test-request-diagnosis-py).
 - [proxy/tests/native_coord/diagnostics.rs](../proxy/tests/native_coord/diagnostics.rs#L123) — Native Agent API/MCP; host process; controlled HTTP failures. Evidence: Actual native client and scoped audit reader; canned body/deadline variants. These tests do not establish an installed guest or real-agent journey..
   Exact identities: [source inventory](#witness-proxy-tests-native-coord-diagnostics-rs).
 - [tests/proxy_contracts/test_native_desktop_approvals.py](../tests/proxy_contracts/test_native_desktop_approvals.py#L165) — Native Linux CLI/proxy processes and real owned namespaces; no installed guest or graphical presentation. Evidence: Controlled guest commands and opener; real PTY, authority, expiry and interrupted-outcome observations.
@@ -1943,9 +1945,10 @@ Selection: phase `proxy` (host); phase `package-tls` (host); [contracts](../.git
 - [`tests/proxy_contracts/test_https_contract.py::test_https_origin_verification`](../tests/proxy_contracts/test_https_contract.py#L154)
 Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
 
-- [`tests/proxy_contracts/test_https_contract.py::test_https_not_yet_valid_origin_certificate_is_rejected`](../tests/proxy_contracts/test_https_contract.py#L220)
-- [`tests/proxy_contracts/test_https_contract.py::test_https_origin_requires_client_certificate_before_http`](../tests/proxy_contracts/test_https_contract.py#L484)
-- [`tests/proxy_contracts/test_https_contract.py::test_https_tls12_origin_records_version_and_cipher`](../tests/proxy_contracts/test_https_contract.py#L624)
+- [`tests/proxy_contracts/test_https_contract.py::test_https_not_yet_valid_origin_certificate_is_rejected`](../tests/proxy_contracts/test_https_contract.py#L256)
+- [`tests/proxy_contracts/test_https_contract.py::test_https_origin_requires_client_certificate_before_http`](../tests/proxy_contracts/test_https_contract.py#L520)
+- [`tests/proxy_contracts/test_https_contract.py::test_https_tls12_origin_records_version_and_cipher`](../tests/proxy_contracts/test_https_contract.py#L660)
+- [`tests/proxy_contracts/test_https_contract.py::test_host_flow_records_direct_dial_refusal`](../tests/proxy_contracts/test_https_contract.py#L791)
 
 <a id="witness-tests-proxy-contracts-test-https-trust-continuity-py"></a>
 ### [`tests/proxy_contracts/test_https_trust_continuity.py`](../tests/proxy_contracts/test_https_trust_continuity.py)
@@ -2017,8 +2020,8 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 - [`tests/proxy_contracts/test_http2_contract.py::test_http2_mixed_stream_decisions_and_http1_control`](../tests/proxy_contracts/test_http2_contract.py#L872)
 - [`tests/proxy_contracts/test_http2_contract.py::test_h2_cancellation_origin_flushes_sibling_without_another_client_frame`](../tests/proxy_contracts/test_http2_contract.py#L997)
 - [`tests/proxy_contracts/test_http2_contract.py::test_http2_cancelled_stream_does_not_cancel_independent_stream`](../tests/proxy_contracts/test_http2_contract.py#L1043)
-- [`tests/proxy_contracts/test_http2_contract.py::test_https_protocol_negotiation_delivers_allowed_request`](../tests/proxy_contracts/test_http2_contract.py#L1206)
-- [`tests/proxy_contracts/test_http2_contract.py::test_http2_inner_authorities_cannot_change_destination`](../tests/proxy_contracts/test_http2_contract.py#L1241)
+- [`tests/proxy_contracts/test_http2_contract.py::test_https_protocol_negotiation_delivers_allowed_request`](../tests/proxy_contracts/test_http2_contract.py#L1212)
+- [`tests/proxy_contracts/test_http2_contract.py::test_http2_inner_authorities_cannot_change_destination`](../tests/proxy_contracts/test_http2_contract.py#L1247)
 
 <a id="witness-tests-proxy-contracts-test-http2-gate-py"></a>
 ### [`tests/proxy_contracts/test_http2_gate.py`](../tests/proxy_contracts/test_http2_gate.py)
@@ -2219,12 +2222,12 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
 
 - [`tests/proxy_contracts/test_configured_parent_boundary.py::test_configured_parent_http_connect_failure_and_direct_control`](../tests/proxy_contracts/test_configured_parent_boundary.py#L152)
-- [`tests/proxy_contracts/test_configured_parent_boundary.py::test_selected_parent_mixed_agents_http_connect_and_spoofed_headers`](../tests/proxy_contracts/test_configured_parent_boundary.py#L268)
-- [`tests/proxy_contracts/test_configured_parent_boundary.py::test_parent_agent_filter_default_keeps_global_parent`](../tests/proxy_contracts/test_configured_parent_boundary.py#L326)
-- [`tests/proxy_contracts/test_configured_parent_boundary.py::test_selected_parent_connection_failure_has_no_direct_fallback`](../tests/proxy_contracts/test_configured_parent_boundary.py#L351)
-- [`tests/proxy_contracts/test_configured_parent_boundary.py::test_destination_filter_mixed_http_and_verified_https`](../tests/proxy_contracts/test_configured_parent_boundary.py#L419)
-- [`tests/proxy_contracts/test_configured_parent_boundary.py::test_exact_destination_boundaries_and_connect_authority`](../tests/proxy_contracts/test_configured_parent_boundary.py#L492)
-- [`tests/proxy_contracts/test_configured_parent_boundary.py::test_selected_parent_tls_failure_and_unmatched_direct_control`](../tests/proxy_contracts/test_configured_parent_boundary.py#L540)
+- [`tests/proxy_contracts/test_configured_parent_boundary.py::test_selected_parent_mixed_agents_http_connect_and_spoofed_headers`](../tests/proxy_contracts/test_configured_parent_boundary.py#L285)
+- [`tests/proxy_contracts/test_configured_parent_boundary.py::test_parent_agent_filter_default_keeps_global_parent`](../tests/proxy_contracts/test_configured_parent_boundary.py#L343)
+- [`tests/proxy_contracts/test_configured_parent_boundary.py::test_selected_parent_connection_failure_has_no_direct_fallback`](../tests/proxy_contracts/test_configured_parent_boundary.py#L368)
+- [`tests/proxy_contracts/test_configured_parent_boundary.py::test_destination_filter_mixed_http_and_verified_https`](../tests/proxy_contracts/test_configured_parent_boundary.py#L436)
+- [`tests/proxy_contracts/test_configured_parent_boundary.py::test_exact_destination_boundaries_and_connect_authority`](../tests/proxy_contracts/test_configured_parent_boundary.py#L509)
+- [`tests/proxy_contracts/test_configured_parent_boundary.py::test_selected_parent_tls_failure_and_unmatched_direct_control`](../tests/proxy_contracts/test_configured_parent_boundary.py#L557)
 
 <a id="witness-tests-proxy-contracts-test-operator-budgets-py"></a>
 ### [`tests/proxy_contracts/test_operator_budgets.py`](../tests/proxy_contracts/test_operator_budgets.py)
@@ -3317,6 +3320,17 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 - [`tests/proxy_contracts/test_single_event_log.py::test_selected_route_reaches_operator_logs_and_scoped_explain`](../tests/proxy_contracts/test_single_event_log.py#L40)
 - [`tests/proxy_contracts/test_single_event_log.py::test_failed_direct_attempt_is_not_delivery_and_missing_evidence_has_no_route`](../tests/proxy_contracts/test_single_event_log.py#L90)
 - [`tests/proxy_contracts/test_single_event_log.py::test_retired_setting_does_not_touch_historical_files_during_reload`](../tests/proxy_contracts/test_single_event_log.py#L107)
+
+<a id="witness-tests-proxy-contracts-test-request-diagnosis-py"></a>
+### [`tests/proxy_contracts/test_request_diagnosis.py`](../tests/proxy_contracts/test_request_diagnosis.py)
+
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+
+- [`tests/proxy_contracts/test_request_diagnosis.py::test_offline_pre_response_failure_stage`](../tests/proxy_contracts/test_request_diagnosis.py#L58)
+- [`tests/proxy_contracts/test_request_diagnosis.py::test_client_tls_failure_has_no_invented_inner_request`](../tests/proxy_contracts/test_request_diagnosis.py#L79)
+- [`tests/proxy_contracts/test_request_diagnosis.py::test_offline_credential_decision_is_local`](../tests/proxy_contracts/test_request_diagnosis.py#L98)
+- [`tests/proxy_contracts/test_request_diagnosis.py::test_opaque_or_unparsed_tunnel_and_missing_request_have_limits`](../tests/proxy_contracts/test_request_diagnosis.py#L127)
+- [`tests/proxy_contracts/test_request_diagnosis.py::test_connect_join_rejects_other_owners_siblings_and_restart`](../tests/proxy_contracts/test_request_diagnosis.py#L154)
 
 <a id="witness-tests-proxy-contracts-test-public-arm-install-workflow-py"></a>
 ### [`tests/proxy_contracts/test_public_arm_install_workflow.py`](../tests/proxy_contracts/test_public_arm_install_workflow.py)
