@@ -1,0 +1,81 @@
+diff --git a/proxy/src/approvals.rs b/proxy/src/approvals.rs
+index 8f8c0955..3492c686 100644
+--- a/proxy/src/approvals.rs
++++ b/proxy/src/approvals.rs
+@@ -683,11 +683,15 @@ pub(crate) fn edit_policy<T>(
+         path,
+         skip_unchanged,
+         |original| {
+-            let (mut document, mut context) = crate::policy::parse_toml_for_edit(original)
++            let ep_start=std::time::Instant::now();
++let (mut document, mut context) = crate::policy::parse_toml_for_edit(original)
+                 .map_err(|error| invalid(error.to_string()))?;
+-            let result = mutate(&mut document, &mut context)?;
+-            let changed = restore_large_toml_integers(&document.to_string(), &context);
+-            Ok((result, changed))
++            eprintln!("EPSTAGE {:?} parse {}",std::thread::current().id(), ep_start.elapsed().as_nanos());
++let result = mutate(&mut document, &mut context)?;
++            let ep_start=std::time::Instant::now();
++let changed = restore_large_toml_integers(&document.to_string(), &context);
++            eprintln!("EPSTAGE {:?} serialize {}",std::thread::current().id(), ep_start.elapsed().as_nanos());
++Ok((result, changed))
+         },
+         activate,
+     )
+@@ -716,9 +720,13 @@ pub(crate) fn policy_transaction<T>(
+         .filter(|parent| !parent.as_os_str().is_empty())
+         .unwrap_or_else(|| Path::new("."));
+     std::fs::create_dir_all(parent)?;
+-    let lock = lock_policy(path)?;
+-    let original = std::fs::read_to_string(path)?;
+-    let (result, changed) = prepare(&original)?;
++    let ep_start=std::time::Instant::now();
++let lock = lock_policy(path)?;
++    eprintln!("EPSTAGE {:?} flock {}",std::thread::current().id(), ep_start.elapsed().as_nanos());
++let ep_start=std::time::Instant::now();
++let original = std::fs::read_to_string(path)?;
++    eprintln!("EPSTAGE {:?} read {}",std::thread::current().id(), ep_start.elapsed().as_nanos());
++let (result, changed) = prepare(&original)?;
+     if skip_unchanged && changed == original {
+         return Ok(result);
+     }
+diff --git a/proxy/src/grants.rs b/proxy/src/grants.rs
+index 75857d0b..d79aac68 100644
+--- a/proxy/src/grants.rs
++++ b/proxy/src/grants.rs
+@@ -446,9 +446,12 @@ impl Store {
+         })
+     }
+     fn lock(&self) -> Result<std::sync::MutexGuard<'_, Snapshot>> {
+-        self.state
++        let started=std::time::Instant::now();
++        let result=self.state
+             .lock()
+-            .map_err(|_| invalid("grant state lock poisoned"))
++            .map_err(|_| invalid("grant state lock poisoned"));
++        eprintln!("EPSTAGE {:?} mutex {}",std::thread::current().id(),started.elapsed().as_nanos());
++        result
+     }
+     pub fn load_problems(&self) -> Result<Vec<String>> {
+         Ok(self.lock()?.load_problems.clone())
+@@ -606,10 +609,16 @@ impl Store {
+             &self.path,
+             skip_unchanged,
+             |document, context| {
+-                normalize_legacy_records(document, now, context)?;
+-                let mut next = Snapshot::from_document(document, now, Some(&current), context)?;
+-                let result = mutate(document, &mut next, context)?;
+-                Ok((result, next))
++                let ep_start=std::time::Instant::now();
++normalize_legacy_records(document, now, context)?;
++                eprintln!("EPSTAGE {:?} normalize {}",std::thread::current().id(), ep_start.elapsed().as_nanos());
++let ep_start=std::time::Instant::now();
++let mut next = Snapshot::from_document(document, now, Some(&current), context)?;
++                eprintln!("EPSTAGE {:?} rebuild {}",std::thread::current().id(), ep_start.elapsed().as_nanos());
++let ep_start=std::time::Instant::now();
++let result = mutate(document, &mut next, context)?;
++                eprintln!("EPSTAGE {:?} apply {}",std::thread::current().id(), ep_start.elapsed().as_nanos());
++Ok((result, next))
+             },
+             activate,
+         )?;

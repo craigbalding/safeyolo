@@ -1,0 +1,74 @@
+name: Measure gateway owner stages and verify the assembled lookup changes
+on:
+  push:
+    branches: [codex/1879-native-proof]
+permissions:
+  contents: read
+env:
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  CARGO_BUILD_JOBS: '2'
+jobs:
+  owner:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: base
+            revision: 1362f43e6689d89f544c55b719b0a9c91e6e1b7b
+          - variant: candidate
+            revision: 3d70aad1c474a3dba66bcc655da4b204b0b243ea
+    name: Gateway owner (${{ matrix.variant }})
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: evidence
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: product
+          ref: ${{ matrix.revision }}
+          persist-credentials: false
+      - if: matrix.variant == 'base'
+        working-directory: product
+        run: git apply ../evidence/.github/epic-1879/base-stages.patch
+      - working-directory: product/proxy
+        run: |
+          cp ../../evidence/.github/epic-1879/gateway.rs tests/epic1879_gateway.rs
+          cargo test --locked --test epic1879_gateway -- --nocapture > "$RUNNER_TEMP/gateway.log" 2>&1 || { tail -100 "$RUNNER_TEMP/gateway.log"; exit 1; }
+          python3 ../../evidence/.github/epic-1879/stages.py "$RUNNER_TEMP/gateway.log" | tee -a "$GITHUB_STEP_SUMMARY"
+  together:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    name: Combined native contract tests
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Fetch pinned broker
+        env:
+          SAFEYOLO_NATS_TEST_INSTANCE: epic-1879
+          SAFEYOLO_COORD_DATA_DIR: ${{ runner.temp }}/nats-inputs
+        run: |
+          PYTHONPATH=tests/reference python3 - <<'PYTHON'
+          import os
+          from safeyolo.coord.nats_runtime import ensure_binary
+          with open(os.environ["GITHUB_ENV"], "a") as out:
+              print(f"SAFEYOLO_COORD_NATS_BINARY={ensure_binary()}", file=out)
+          PYTHON
+      - working-directory: proxy
+        name: Exercise joined owners and restart controls
+        run: |
+          failed=0
+          for filter in jobs::scheduled::tests automatic_tests task_action room_sections_batch_attestations; do
+            log="$RUNNER_TEMP/$filter.log"
+            cargo test --locked -p safeyolo-proxy --lib "$filter" -- --test-threads=1 > "$log" 2>&1 || failed=1
+            tail -15 "$log"
+            grep -E '^test result: (ok|FAILED)\. [1-9][0-9]* passed' "$log" | tee -a "$GITHUB_STEP_SUMMARY" || failed=1
+          done
+          cargo test --locked -p safeyolo-coord-timeline || failed=1
+          cargo test --locked -p safeyolo-proxy --test grants --test flow_store_query -- --test-threads=1 || failed=1
+          exit "$failed"
