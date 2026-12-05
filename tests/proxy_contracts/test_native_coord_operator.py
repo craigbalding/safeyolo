@@ -82,7 +82,7 @@ def cli(instance, *args, input=None):
 
 
 def history(instance, room=ROOM):
-    result = cli(instance, "history", room)
+    result = cli(instance, "history", room, "--json")
     assert result.returncode == 0, result.stderr
     return [json.loads(line) for line in result.stdout.splitlines()]
 
@@ -1097,3 +1097,78 @@ def test_compact_rejects_conflicting_output_modes(other):
                             input="", capture_output=True, text=True, timeout=10)
     assert result.returncode != 0
     assert "choose one of --raw, --json or --compact" in result.stderr
+
+
+@pytest.mark.parametrize("waiters,revoke", [(1, False), (3, False), (1, True)])
+def test_attention_recovers_unannounced_message_after_reconnect(instance, waiters, revoke):
+    import sqlite3
+    import uuid
+    from urllib.request import urlopen
+
+    first = agent_send(instance, "establish a projection frontier", notify=["bob"])
+    page = instance.agent_api("bob", "/api/coord/attention/wait?since=0&limit=5&timeout=0")
+    since = page["next_cursor"]
+    assert since > 0
+    assert instance.cli("coord", "stop").returncode == 0
+    resumed = instance.cli("coord", "start", "--client-port", str(instance.nats["client_port"]),
+                           "--monitor-port", str(instance.nats["monitor_port"]))
+    assert resumed.returncode == 0, resumed.stderr
+
+    ready = time.monotonic() + 8
+    while True:
+        status, _, raw = request(
+            instance.paths["bob"],
+            f"http://_safeyolo.proxy.internal/api/coord/rooms/{ROOM}/messages?since=0&limit=1",
+            headers={"Authorization": f"Bearer {(instance.root / 'data/agent_token').read_text().strip()}"},
+        )
+        if status == 200:
+            break
+        assert status == 503 and time.monotonic() < ready, (status, raw)
+        time.sleep(.05)
+
+    async def recover():
+        credential = (instance.root / "data/coord/nats/creds").read_text().strip()
+        connection = await nats.connect(f"nats://127.0.0.1:{instance.nats['client_port']}",
+                                        user="safeyolo", password=credential)
+        try:
+            js = connection.jetstream()
+            stream = next(s for s in await js.streams_info() if s.config.name.startswith("ROOM_"))
+            original = await js.get_msg(stream.config.name, seq=first["sequence"])
+            manifest = json.loads(original.headers["SafeYolo-Coord-Attention"])
+            recipient = manifest["recipients"][0]
+            waiter_subject = "coord.attention." + recipient["agent_id"]
+            path = f"/api/coord/attention/wait?since={since}&limit=5&timeout=3"
+            requests = [asyncio.create_task(asyncio.to_thread(instance.agent_api, "bob", path))
+                        for _ in range(waiters)]
+            # Wait for the agent to subscribe before changing its permissions
+            # or publishing directly to the room without an attention hint.
+            deadline = time.monotonic() + 2
+            while time.monotonic() < deadline:
+                with urlopen(f"http://127.0.0.1:{instance.nats['monitor_port']}/connz?subs=1",
+                             timeout=1) as response:
+                    connections = json.load(response)["connections"]
+                if sum(c.get("subscriptions_list", []).count(waiter_subject) for c in connections) >= waiters:
+                    break
+                await asyncio.sleep(.02)
+            else:
+                pytest.fail(f"waiters did not subscribe: {[r.result() for r in requests if r.done()]}")
+            if revoke:
+                with sqlite3.connect(instance.root / "data/coord/v0.db") as db:
+                    db.execute("UPDATE memberships SET revoked_at=granted_at+1 "
+                               "WHERE principal_kind='agent' AND principal_id=? AND revoked_at IS NULL",
+                               (recipient["agent_id"],))
+            envelope = json.loads(original.data)
+            envelope["msg_id"] = manifest["msg_id"] = "msg-" + uuid.uuid4().hex
+            recipient["attention_id"] = "attn-" + uuid.uuid4().hex
+            await js.publish(original.subject, json.dumps(envelope).encode(),
+                             headers={"SafeYolo-Coord-Attention": json.dumps(manifest)})
+            for result in await asyncio.gather(*requests):
+                assert result["next_cursor"] > since
+                if revoke:
+                    assert result["edges"] == []
+                else:
+                    assert [e["attention_id"] for e in result["edges"]] == [recipient["attention_id"]]
+        finally:
+            await connection.close()
+
+    asyncio.run(recover())

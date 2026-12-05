@@ -220,8 +220,12 @@ pub(crate) fn issued_effective(
 pub(crate) fn issued_sources(
     policy: &crate::policy::Policy,
     room: &str,
-) -> Result<Vec<String>, Error> {
-    Ok(effective_with_sources(&super::open(&root(policy)?)?, room)?.1)
+) -> Result<std::collections::HashSet<String>, Error> {
+    let mut conn = super::open(&root(policy)?)?;
+    let snapshot = conn.transaction()?;
+    let sources = effective_with_sources(&snapshot, room)?.1;
+    snapshot.commit()?;
+    Ok(sources.into_iter().collect())
 }
 
 fn effective_with_sources(
