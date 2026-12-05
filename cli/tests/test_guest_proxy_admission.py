@@ -6,16 +6,16 @@ privilege drop. Actual VZ allocation and guest identity need native acceptance.
 
 import os
 import select
-import shlex
 import shutil
 import signal
 import socket
 import subprocess
 import sys
 import time
-from pathlib import Path
 
 import pytest
+
+from tests.fixtures.native_guest import native_guest_binary, stage_guest_forwarder
 
 
 @pytest.mark.skipif(shutil.which("socat") is None, reason="real socat is required")
@@ -44,11 +44,9 @@ def test_forwarder_admission_and_slot_reuse(tmp_path, socket_dir, transport):
         f"os.execv({shutil.which('socat')!r}, ['socat', *args])\n"
     )
     adapter.chmod(0o755)
-    source = Path(__file__).parents[1] / "src/safeyolo/guest-proxy-forwarder.sh"
-    script = tmp_path / "guest-proxy-forwarder.sh"
-    script.write_text(source.read_text().replace(
-        "/run/sy-proxy-relay", shlex.quote(str(tmp_path / "sy-proxy-relay")),
-    ))
+    if transport == "uds":
+        (tmp_path / "safeyolo-guest").symlink_to(native_guest_binary())
+    script = stage_guest_forwarder(tmp_path)
     environment = dict(os.environ, PATH=f"{tmp_path}:{os.environ['PATH']}", SOCAT_TEST_UPSTREAM=str(upstream_path))
     selected_path = upstream_path if transport == "uds" else tmp_path / "absent.sock"
     clients = []

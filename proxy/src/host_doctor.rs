@@ -403,7 +403,7 @@ pub(crate) async fn report(path: &Path) -> Value {
             if no_listeners {
                 "No agent proxy listeners are configured; no requests were probed"
             } else {
-                "Local requests exercise the configured listeners and control trace; no external test traffic"
+                "Host requests exercise each configured Unix listener and its control trace"
             },
             &if no_listeners {
                 format!(
@@ -1031,6 +1031,7 @@ pub(crate) async fn pipeline(config_path: &Path) -> Value {
         };
         result["agent"] = json!(listener.agent_id);
         result["socket"] = json!(listener.socket_path);
+        result["probe_origin"] = json!("host to configured agent Unix socket");
         agents.push(result);
     }
     let verdict = if agents.iter().any(|agent| agent["verdict"] == "fail") {

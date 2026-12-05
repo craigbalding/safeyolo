@@ -8,12 +8,12 @@ import subprocess
 import sys
 import threading
 import time
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from tests.blackbox.installed_docker_preflight import gateway_management
+from tests.fixtures.native_guest import native_guest_binary, stage_guest_forwarder
 
 
 def provider_relay_command(root, monkeypatch):
@@ -67,9 +67,8 @@ def test_proxy_relays_keep_delayed_output_after_stdin_eof(tmp_path, monkeypatch,
     # No data or uncertain operation is replayed.
     response_path = tmp_path / "response.sock"
     if relay == "caller":
-        source = Path(__file__).resolve().parents[1] / "cli/src/safeyolo/guest-proxy-forwarder.sh"
-        script = tmp_path / "forwarder.sh"
-        script.write_text(source.read_text().replace("/run/sy-proxy-relay", str(tmp_path / "sy-proxy-relay")))
+        (tmp_path / "safeyolo-guest").symlink_to(native_guest_binary())
+        script = stage_guest_forwarder(tmp_path)
         command = ["sh", str(script), str(port), str(response_path)]
     else:
         provider = provider_relay_command(tmp_path, monkeypatch)

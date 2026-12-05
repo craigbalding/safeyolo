@@ -13,23 +13,15 @@ from pathlib import Path
 
 import pytest
 
+from tests.fixtures.native_guest import native_guest_binary
+
 ROOT = Path(__file__).resolve().parents[1]
 SKILL = ROOT / "cli/src/safeyolo/agent_context/skills/safeyolo-lab-controller"
 
 
 @pytest.fixture
 def guest_binary() -> Path:
-    # The shared Mac inputs include Linux guest bytes for staging. These tests
-    # execute the guest helper directly, which requires a Linux host.
-    if os.uname().sysname != "Linux":
-        pytest.skip("This fixture executes the Linux guest helper directly")
-    selected = os.environ.get("SAFEYOLO_TEST_GUEST_BINARY") or os.environ.get("SAFEYOLO_GUEST_HELPER")
-    binary = Path(selected) if selected else ROOT / "guest/command/target/release/safeyolo-guest"
-    if selected:
-        assert binary.is_file(), f"Selected native helper is missing: {binary}"
-    elif not binary.is_file():
-        pytest.skip("Build the native guest helper first")
-    return binary.resolve()
+    return native_guest_binary()
 
 
 @pytest.fixture
