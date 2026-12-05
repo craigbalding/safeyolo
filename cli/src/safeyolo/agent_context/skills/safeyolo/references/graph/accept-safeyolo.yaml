@@ -726,7 +726,7 @@ nodes:
         - path: proxy/tests/native_coord/federation.rs
           sha256: 7bfc83e871c120479782f1e0d027a6346de321b819e823d7f985a4d4509edcb7
         - path: proxy/src/agent_api/coord.rs
-          sha256: ba3a5a30e8d1add93b324cc1fb0d3c2c8c7b96e2d67b0dcd9a3d60202116ba62
+          sha256: 567a399383e569ab54d3dc75a34d04e9fbc3825f1d8a313ea59d762d10c0aad2
         - path: proxy/src/agent_api/coord/federation.rs
           sha256: 699b6103139e178606c5280d0e8ecd887de4629f13894edd69eb479e49991aef
         - path: proxy/src/agent_api/coord/federation/tests.rs
@@ -738,7 +738,7 @@ nodes:
         - path: proxy/src/coord_federation_schema.sql
           sha256: f584ae2f71bf5001e08c3a9398cf232236416f444cffab4b32c111881dd2ebc1
         - path: proxy/src/coord_rooms/membership.rs
-          sha256: 3c94188fd14b55e2e9516d85028bcfa7dea9c50f9050e2a560fe2971fdb8fb89
+          sha256: 0ad322f57fda9a8733bfd8e67211648889a5446bbfe78a7530838aafadd7ac7f
         - path: proxy/tests/native_coord/github.rs
           sha256: 64389ca82da25d1d86160a629c7820296d6fd7497f89307c798b100bb7d3621b
         - path: proxy/src/coord_rooms/work/github.rs

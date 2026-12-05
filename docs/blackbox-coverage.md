@@ -2412,6 +2412,8 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 - [`tests/proxy_contracts/test_native_coord_operator.py::test_retained_pi_event_formats`](../tests/proxy_contracts/test_native_coord_operator.py#L1069)
 - [`tests/proxy_contracts/test_native_coord_operator.py::test_compact_watcher_matches_retained_python_sequences`](../tests/proxy_contracts/test_native_coord_operator.py#L1078)
 - [`tests/proxy_contracts/test_native_coord_operator.py::test_compact_rejects_conflicting_output_modes`](../tests/proxy_contracts/test_native_coord_operator.py#L1094)
+- [`tests/proxy_contracts/test_native_coord_operator.py::test_attention_recovers_unannounced_message_after_reconnect`](../tests/proxy_contracts/test_native_coord_operator.py#L1103)
+- [`tests/proxy_contracts/test_native_coord_operator.py::test_retained_membership_lookups_stay_bounded_after_bootstrap`](../tests/proxy_contracts/test_native_coord_operator.py#L1177)
 
 <a id="witness-tests-proxy-contracts-test-installed-coord-events-py"></a>
 ### [`tests/proxy_contracts/test_installed_coord_events.py`](../tests/proxy_contracts/test_installed_coord_events.py)
@@ -3249,6 +3251,8 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 - [`tests/proxy_contracts/test_native_dispatch.py::test_invalid_request_and_corrupt_ledger_do_not_publish`](../tests/proxy_contracts/test_native_dispatch.py#L139)
 - [`tests/proxy_contracts/test_native_dispatch.py::test_installed_generation_and_site_consumers`](../tests/proxy_contracts/test_native_dispatch.py#L154)
 - [`tests/proxy_contracts/test_native_dispatch.py::test_installed_inert_generation_and_site_consumers`](../tests/proxy_contracts/test_native_dispatch.py#L175)
+- [`tests/proxy_contracts/test_native_dispatch.py::test_prepared_recovery_checks_order_and_never_resends`](../tests/proxy_contracts/test_native_dispatch.py#L237)
+- [`tests/proxy_contracts/test_native_dispatch.py::test_pending_recovery_requires_current_authority_and_broker`](../tests/proxy_contracts/test_native_dispatch.py#L272)
 
 <a id="witness-tests-proxy-contracts-test-native-mattermost-py"></a>
 ### [`tests/proxy_contracts/test_native_mattermost.py`](../tests/proxy_contracts/test_native_mattermost.py)
