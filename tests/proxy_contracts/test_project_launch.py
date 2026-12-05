@@ -1,0 +1,244 @@
+"""Project launch through the real native CLI, approval owner and terminal.
+
+Uses isolated proxy fixtures without guest/provider execution. Rust binaries are
+supplied once; changing these journeys invokes no Cargo. Lifecycle package and
+platform witnesses remain with their existing owners.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+import tomllib
+
+from tests.proxy_contracts.test_native_coord_operator import terminal
+from tests.proxy_contracts.test_native_project_cli import project_cli as source_check_cli
+from tests.proxy_contracts.test_project_adoption import (
+    BASE,
+    approval_count,
+    project,
+)
+from tests.proxy_contracts.test_project_adoption import (
+    instance as adoption_instance,
+)
+
+instance = adoption_instance
+project_cli = source_check_cli
+
+REQUIREMENTS = '''[requirements.checkout]
+kind="workspace"
+subject="worker"
+[requirements.memory]
+kind="memory_mb"
+subject="worker"
+choice="default"
+value=512
+[requirements.repository]
+kind="parameter"
+choice="fixed"
+value="selected/repository"
+'''
+
+
+def launch(instance, path, *args, code=0):
+    completed = instance.cli("agent", "launch", "--project", str(path), *args)
+    assert completed.returncode == code, (completed.stdout, completed.stderr)
+    return json.loads(completed.stdout)
+
+
+def selections(tmp_path, path):
+    bindings = tmp_path / "private.toml"
+    bindings.write_text('schema="safeyolo.project-bindings/v1"\n[values]\n'
+                        f'checkout={json.dumps(str(path.parent.parent))}\nmemory=1024\n')
+    return ["--agent", "worker=alice", "--bindings", str(bindings)]
+
+
+def test_first_review_has_fixed_default_local_values_and_selected_instance(instance, tmp_path):
+    path = project(tmp_path / "project", requirements=REQUIREMENTS)
+    # Repository configuration cannot select an installation.
+    (path.parent / "config.toml").write_text('instance_dir="/unrelated/private"\n')
+    view = launch(instance, path, *selections(tmp_path, path), "--review-only")
+    assert view["workflow_status"] == "reviewed"
+    assert view["instance"] == str(instance.root / "config.toml")
+    assert view["adopted"] is False and view["runtime"] == "unchecked"
+    selected = view["candidate"]["selections"]
+    assert selected["repository"]["origin"] == "fixed"
+    assert selected["memory"]["origin"] == "local_binding"
+    assert selected["memory"]["value"] == 1024
+    assert selected["checkout"]["value"] == str(path.parent.parent)
+    assert "inherited.test" in json.dumps(view["review"]["assessment"]["effective"])
+    assert instance.policy.read_text() == BASE
+    assert not (tmp_path / "unrelated").exists()
+    refused = instance.cli("agent", "launch", "--project", str(path), "--set", "repository=other")
+    assert refused.returncode == 1 and "fixed requirement" in refused.stderr
+    assert approval_count(instance) == 1
+
+
+def test_noninteractive_missing_choices_never_prompt_or_submit_review(instance, tmp_path):
+    path = project(tmp_path / "project", requirements=REQUIREMENTS)
+    result = launch(instance, path, code=2)
+    assert result["workflow_status"] == "unresolved"
+    assert result["candidate"]["selections"]["checkout"]["origin"] == "unresolved"
+    assert result["candidate"]["selections"]["memory"]["origin"] == "default"
+    assert approval_count(instance) == 0
+    assert instance.policy.read_text() == BASE
+    resolved = launch(instance, path, "--set", f"checkout={path.parent.parent}", code=2)
+    assert resolved["workflow_status"] == "agent_selection_required"
+    assert {a["name"] for a in resolved["available_agents"]} == {"alice", "bob"}
+    assert approval_count(instance) == 0
+
+
+def test_recovery_reuses_pending_choices_without_retyping_and_rejects_retarget(instance, tmp_path):
+    path = project(tmp_path / "project", requirements=REQUIREMENTS)
+    first = launch(instance, path, *selections(tmp_path, path), "--review-only")
+    operation = first["operation_id"]
+    resumed = instance.cli("agent", "launch", "--operation-id", operation, "--review-only")
+    assert resumed.returncode == 0, resumed.stderr
+    resumed = json.loads(resumed.stdout)
+    assert resumed["candidate"] == first["candidate"]
+    assert resumed["deployment"] == first["deployment"]
+    assert resumed["approval_id"] == first["approval_id"]
+    assert approval_count(instance) == 1
+    changed = launch(instance, path, "--operation-id", operation, "--agent", "worker=bob", "--review-only", code=2)
+    assert changed["workflow_status"] == "selection_changed"
+    assert "different source or selections" in changed["next_action"]
+    assert instance.policy.read_text() == BASE
+    assert approval_count(instance) == 1
+
+
+def test_unchanged_review_reuses_adopted_choices_and_code_edits(instance, tmp_path):
+    path = project(tmp_path / "project", requirements=REQUIREMENTS)
+    first = launch(instance, path, *selections(tmp_path, path), "--review-only")
+    adopted = instance.cli("project", "adopt", first["approval_id"])
+    assert adopted.returncode == 0, adopted.stderr
+    count = approval_count(instance)
+    (path.parent.parent / "app.py").write_text("print('ordinary edit')\n")
+    repeated = launch(instance, path, "--review-only")
+    assert repeated["workflow_status"] == "unchanged"
+    assert repeated["candidate"]["candidate_id"] == first["candidate"]["candidate_id"]
+    assert repeated["adopted"] is True and repeated["effective"] == "active"
+    assert repeated["runtime"] == "unchecked"
+    assert approval_count(instance) == count
+    (path.parent.parent / "access.toml").write_text('[hosts]\n"changed.test"={egress="allow"}\n')
+    changed = launch(instance, path, "--review-only")
+    assert changed["workflow_status"] == "reviewed"
+    assert changed["approval_id"] != first["approval_id"]
+    changes = changed["source_changes"]
+    assert len(changes) == 1
+    assert "project.test" in changes[0]["before"]["text"]
+    assert "changed.test" in changes[0]["after"]["text"]
+    assert "changed.test" not in instance.policy.read_text()
+
+
+def test_another_worktree_does_not_silently_reuse_same_named_deployment(instance, tmp_path):
+    path = project(tmp_path / "project")
+    first = launch(instance, path, "--agent", "worker=alice", "--review-only")
+    assert instance.cli("project", "adopt", first["approval_id"]).returncode == 0
+    other = tmp_path / "other"
+    other.mkdir()
+    copied = project(other / "project")
+    result = launch(instance, copied, "--review-only", code=2)
+    assert result["workflow_status"] == "deployment_selection_required"
+    assert approval_count(instance) == 1
+    deliberate = launch(instance, copied, "--project-name", "project", "--review-only")
+    assert deliberate["workflow_status"] == "reviewed"
+    assert deliberate["review"]["assessment"]["project"]["source_manifest"] == str(copied)
+
+
+def test_actual_terminal_choices_defer_and_resume_decline(instance, tmp_path):
+    path = project(tmp_path / "project", requirements=REQUIREMENTS)
+    with terminal(instance, ["agent", "launch"], cwd=path.parent.parent) as (process, fd, until):
+        output = until(b"local value")
+        assert b"checkout" in output and b"Enter selects" in output
+        os.write(fd, b"\n")
+        selected = until(b"Agent number")
+        assert b"alice" in selected and b"bob" in selected
+        os.write(fd, b"1\n")
+        review = until(b"Project decision")
+        assert b"fixed" in review and b"selected/repository" in review
+        assert b"memory" in review and b"default" in review
+        assert b"inherited.test" in review and b"Trusted policy consequences" in review
+        assert b"source diff" in review or b"exact diff" in review
+        operation = re.search(rb"Project review operation: (req-[a-f0-9]{32})", review).group(1).decode()
+        os.write(fd, b"d\n")
+        until(b"deferred")
+        assert process.wait(timeout=5) == 0
+    assert instance.policy.read_text() == BASE
+    with terminal(instance, ["agent", "launch", "--operation-id", operation]) as (process, fd, until):
+        output = until(b"Project decision")
+        assert b"Agent number" not in output and b"q cancels" not in output
+        os.write(fd, b"r\n")
+        until(b"rejected")
+        assert process.wait(timeout=5) == 0
+    assert instance.policy.read_text() == BASE
+    assert approval_count(instance) == 1
+
+
+def test_cancel_and_source_change_during_decision_do_not_apply(instance, tmp_path):
+    path = project(tmp_path / "project")
+    args = ["agent", "launch", "--project", str(path), "--agent", "worker=alice"]
+    with terminal(instance, args) as (process, fd, until):
+        until(b"Project decision")
+        os.write(fd, b"q\n")
+        until(b"cancelled")
+        assert process.wait(timeout=5) == 0
+    assert instance.policy.read_text() == BASE
+    with terminal(instance, args) as (process, fd, until):
+        until(b"Project decision")
+        (path.parent.parent / "access.toml").write_text('[hosts]\n"arrived.test"={egress="allow"}\n')
+        os.write(fd, b"a\n")
+        until(b"stale")
+        assert process.wait(timeout=5) == 2
+    assert instance.policy.read_text() == BASE
+
+
+def test_interrupted_terminal_resumes_original_review(instance, tmp_path):
+    path = project(tmp_path / "project", requirements=REQUIREMENTS)
+    with terminal(instance, ["agent", "launch", "--project", str(path), *selections(tmp_path, path)]) as (_, _, until):
+        output = until(b"Project decision")
+        operation = re.search(rb"Project review operation: (req-[a-f0-9]{32})", output).group(1).decode()
+        # Context-manager teardown interrupts the foreground CLI, leaving the
+        # canonical pending review, its operation and private choices retained.
+    resumed = instance.cli("agent", "launch", "--operation-id", operation, "--decision", "reject")
+    assert resumed.returncode == 0, resumed.stderr
+    result = json.loads(resumed.stdout)
+    assert result["workflow_status"] == "rejected"
+    assert approval_count(instance) == 1 and instance.policy.read_text() == BASE
+
+
+def test_approval_owner_revalidates_current_policy_during_terminal_decision(instance, tmp_path):
+    path = project(tmp_path / "project")
+    with terminal(instance, ["agent", "launch", "--project", str(path), "--agent", "worker=alice"]) as (process, fd, until):
+        until(b"Project decision")
+        instance.apply(BASE.replace('budget=12000', 'budget=11000'))
+        os.write(fd, b"a\n")
+        until(b"stale")
+        assert process.wait(timeout=5) == 2
+    assert tomllib.loads(instance.policy.read_text())["budget"] == 11000
+    assert "project.test" not in instance.policy.read_text()
+
+
+def test_approve_reports_retained_adoption_and_real_startup_failure(instance, tmp_path):
+    path = project(tmp_path / "project", requirements=REQUIREMENTS)
+    # This isolated process fixture has no guest/runtime assets. The existing
+    # lifecycle owner must report that actual failure after policy adoption.
+    outcome = launch(instance, path, *selections(tmp_path, path), "--decision", "approve", code=2)
+    assert outcome["workflow_status"] == "startup_failed"
+    assert outcome["adopted"] is True and outcome["effective"] == "active"
+    assert outcome["runtime"]["error"]
+    assert "alice" in outcome["next_action"]
+    assert "project_bindings" in tomllib.loads(instance.policy.read_text())
+
+
+def test_no_deployment_source_check_and_launch_findings_are_separate(project_cli, tmp_path):
+    path = project(tmp_path / "project", requirements=REQUIREMENTS)
+    checked = project_cli.run("check", str(path), code=2)
+    assert checked["status"] == "unresolved"
+    assert "target_checks" in checked["candidate"]
+    completed = subprocess.run([str(project_cli.executable), "agent", "launch", "--project", str(path), "--json"],
+                               env=project_cli.environment, input="", text=True, capture_output=True, timeout=10, check=False)
+    assert completed.returncode == 2, completed.stderr
+    assert json.loads(completed.stdout)["effective"] == "unchecked"
+    assert not (tmp_path / "absent-instance").exists()
+    assert not (tmp_path / "empty-home").exists()

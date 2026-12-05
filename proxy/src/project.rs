@@ -13,6 +13,9 @@ use std::{
 };
 use toml_edit::{DocumentMut, Item};
 
+mod workflow;
+pub(crate) use workflow::launch;
+
 struct Native;
 
 fn text(bytes: &[u8]) -> Result<&str, Error> {
@@ -376,9 +379,12 @@ pub(crate) struct Adoption {
     pub candidate: Candidate,
     pub deployment: safeyolo_project::adoption::Deployment,
     pub bindings: Bindings,
+    /// Host-selected discovery context; source cannot select an instance/root.
+    #[serde(default)]
+    pub source_manifest: Option<PathBuf>,
 }
 
-#[derive(serde::Deserialize)]
+#[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct AdoptionRequest {
     pub operation_id: String,
@@ -803,7 +809,7 @@ pub async fn run(config: &Path, args: &[String]) -> Result<i32, Error> {
             config,
             "/admin/project/review",
             hyper::Method::POST,
-            json!({"operation_id":operation,"project":Adoption {candidate, deployment, bindings}}),
+            json!({"operation_id":operation,"project":Adoption {candidate, deployment, bindings, source_manifest:Some(path)}}),
             std::time::Duration::from_secs(30),
         )
         .await?
