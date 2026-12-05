@@ -69,6 +69,7 @@ extension ModelTests {
 
     @MainActor
     static func testOperatorRecoveryControls() async throws {
+        try await measureTrackedOutcomes()
         try await testOperatorStateRecovery()
         try await testAttachedApprovalClearsDuringAuditOutage()
         try await testMultiplePendingApprovals()
@@ -76,6 +77,57 @@ extension ModelTests {
         try await testFailedHandshakeSnapshotRetriesPendingApproval()
         try await testAgentInventoryFailureDoesNotBlockApprovals()
         print("operator-recovery-tests: PASS current pending, suppression, stale reads, attach/reconnect, idle network")
+    }
+
+    @MainActor
+    private static func measureTrackedOutcomes() async throws {
+        for count in [1, 16, 64] {
+            snapshot()
+            let keys = (0..<count).map { String($0) }
+            StubURLProtocol.responsesByPath["/admin/approvals"] = (200, pendingApprovals(keys))
+            let client = try SafeYoloClient(adminURL: "http://127.0.0.1:19090", eventsURL: "ws://127.0.0.1:19091/admin/events",
+                token: "fixture-secret", expectedInstanceID: "sy-connection-test", session: stubSession())
+            var claims = 0
+            client.onNewApproval = { _ in claims += 1 }
+            let seeded = await client.refreshApprovals()
+            precondition(seeded && claims == count)
+            StubURLProtocol.responsesByPath["/admin/approvals"] = (200, pendingApprovals([]))
+            let fail = "/admin/approvals/apr-0"
+            let healthy = StubURLProtocol.responsesByPath[fail]!
+            StubURLProtocol.responsesByPath[fail] = (503, Data())
+            let unavailable = await client.refreshApprovals()
+            precondition(unavailable && client.unavailableApprovalOutcomes.contains("apr-0"))
+            StubURLProtocol.responsesByPath[fail] = healthy
+            for delay in [0, 5] {
+                var observations = [(Double, Double)]()
+                for _ in 0..<3 {
+                    let clock = ProcessInfo.processInfo
+                    var firstDetail: Double?
+                    var detailRequests = 0
+                    StubURLProtocol.requestHandler = { req in
+                        let path = req.url!.path
+                        if path != "/admin/approvals" {
+                            precondition(!path.hasSuffix("/attention"))
+                            if firstDetail == nil { firstDetail = clock.systemUptime }
+                            detailRequests += 1
+                            if delay > 0 { Thread.sleep(forTimeInterval: Double(delay) / 1000) }
+                        }
+                        return StubURLProtocol.responsesByPath[path]!
+                    }
+                    let start = clock.systemUptime
+                    let ready = await client.refreshApprovals()
+                    let end = clock.systemUptime
+                    precondition(ready && detailRequests == count && claims == count && client.unavailableApprovalOutcomes.isEmpty)
+                    observations.append(((firstDetail! - start) * 1000, (end - firstDetail!) * 1000))
+                }
+                let list = observations.map { $0.0 }.sorted()[1]
+                let details = observations.map { $0.1 }.sorted()[1]
+                print(String(format: "TIMING n=%d delay=%d list_ms=%.2f detail_ms=%.2f", count, delay, list, details))
+                StubURLProtocol.requestHandler = nil
+            }
+            client.stop()
+        }
+        snapshot()
     }
 
     @MainActor

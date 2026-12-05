@@ -1,0 +1,30 @@
+name: Measure approval client refresh
+on:
+  push:
+    branches: [codex/1880-mac-refresh-measurement]
+permissions:
+  contents: read
+jobs:
+  measure:
+    runs-on: macos-latest
+    timeout-minutes: 8
+    outputs:
+      timings: ${{ steps.run.outputs.timings }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - id: run
+        env:
+          SAFEYOLO_COMMAND_CENTRE_TEST_FILTER: operator-recovery
+        run: |
+          set -o pipefail
+          bash command-centre/macos/test.sh | tee "$RUNNER_TEMP/measure.log"
+          grep '^TIMING' "$RUNNER_TEMP/measure.log" >> "$GITHUB_STEP_SUMMARY"
+          echo "timings=$(grep '^TIMING' "$RUNNER_TEMP/measure.log" | sed 's/TIMING //g' | paste -sd '|' -)" >> "$GITHUB_OUTPUT"
+  evidence:
+    needs: measure
+    runs-on: ubuntu-latest
+    name: "${{ needs.measure.outputs.timings }}"
+    steps:
+      - run: echo "Mac client timing and recovery completed."
