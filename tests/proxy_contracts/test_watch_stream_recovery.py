@@ -13,6 +13,7 @@ import os
 import queue
 import select
 import socket
+import sqlite3
 import struct
 import subprocess
 import threading
@@ -23,7 +24,7 @@ from types import SimpleNamespace
 import pytest
 from websockets.sync.client import connect
 
-from tests.proxy_contracts.harness import launch_proxy
+from tests.proxy_contracts.harness import launch_proxy, request
 from tests.proxy_contracts.test_native_coord_operator import terminal
 from tests.proxy_contracts.test_native_policy_cli import native_inputs
 
@@ -119,7 +120,7 @@ def test_watch_reports_stream_failure_episodes_and_keeps_retrying(tmp_path, inte
         peer.mode = "live"
         output += until(b"Operator stream recovered;")
         if interactive:
-            current = b"PENDING APPROVALS: 0 (current state refreshed)"
+            current = b"No pending requests."
             if current not in output:
                 output += until(current)
             assert output.count(current) == 1, output
@@ -167,6 +168,7 @@ def test_watch_reports_stream_failure_episodes_and_keeps_retrying(tmp_path, inte
         peer.approval_error = None
         notices += until(b"Pending approvals recovered;")
         assert notices.count(b"Pending approvals unavailable;") == 1, notices
+        assert b"safeyolo approvals show ID" in notices
         if interactive:
             assert current in notices, notices
         assert process.poll() is None
@@ -205,6 +207,51 @@ def test_watch_reports_stream_failure_episodes_and_keeps_retrying(tmp_path, inte
         if started:
             peer.shutdown()
         peer.server_close()
+
+
+def test_populated_approval_list_keeps_only_effective_pending_requests(tmp_path):
+    token = tmp_path / "admin-token"
+    token.write_text("synthetic-approval-list-token")
+    root = tmp_path / "instance"
+    root.mkdir()
+    (root / "blocked.txt").write_text("".join(f"blocked-{n}.example.invalid\n" for n in range(25_000)))
+    worker = "ag-11111111111111111111111111111111"
+    policy = (f"budget=40\n[agents.worker]\nagent_id='{worker}'\n"
+              "[hosts]\n'127.0.0.1'={egress='prompt'}\n[lists]\nblocked='blocked.txt'\n"
+              "[hosts.'$blocked']\negress='deny'\n[controls.credentials]\nenabled=false\n")
+
+    def approvals(*arguments):
+        result = subprocess.run(
+            [str(native_inputs()[0] / "safeyolo"), "--instance-dir", str(root), "--json", "approvals", *arguments],
+            env={**os.environ, "SAFEYOLO_DANGEROUSLY_ALLOW_ROOT": "1"}, capture_output=True, text=True, timeout=15,
+        )
+        assert result.returncode == 0, result.stderr
+        return json.loads(result.stdout)
+
+    with launch_proxy("rust", root, policy, native_product=True, admin_port=0,
+                      admin_api_token_file=token, agents=("worker",)) as proxy:
+        assert request(proxy.paths["worker"], "http://127.0.0.1:14321/marker")[0] == 428
+        with sqlite3.connect(root / "data/approvals.sqlite3") as db:
+            template = json.loads(db.execute("SELECT record FROM approvals").fetchone()[0])
+            expected = [template["approval_id"]]
+            # Use canonical authority material and populate the installed incident's status mix.
+            for n in range(125):
+                status = "pending" if n < 3 else "challenged" if n < 28 else "rejected"
+                row = dict(template, approval_id=f"apr-{n:032x}", request_id=f"req-{n:032x}", status=status)
+                db.execute("INSERT INTO approvals(approval_id,authority_digest,status,record) VALUES(?,?,?,?)",
+                           (row["approval_id"], row["authority_digest"], status, json.dumps(row)))
+                if status == "pending":
+                    expected.append(row["approval_id"])
+        assert [row["approval_id"] for row in approvals("list")["approvals"]] == expected
+        # A saved change may supersede a stored pending row. Read it again on the next list.
+        (root / "policy.toml").write_text(policy.replace(worker, "ag-22222222222222222222222222222222"))
+        assert approvals("list")["approvals"] == []
+        assert approvals("show", expected[0])["status"] == "superseded"
+        (root / "policy.toml").write_text(policy)
+        wait_for(lambda: [row["approval_id"] for row in approvals("list")["approvals"]] == expected)
+        approvals("reject", expected[0])
+        assert approvals("show", expected[0])["status"] == "rejected"
+        assert [row["approval_id"] for row in approvals("list")["approvals"]] == expected[1:]
 
 
 def test_native_feed_distinguishes_new_gaps_with_the_same_reason(tmp_path):
