@@ -652,7 +652,7 @@
     },
     {
       "path": "agent launch",
-      "purpose": "Discover a project setup, review its authority and launch the selected agent, or guide ordinary harness setup.",
+      "purpose": "Discover a project setup, review its authority and launch its agents and optional Factory, or guide ordinary harness setup.",
       "args": "[FOLDER]",
       "options": [
         [
@@ -732,6 +732,17 @@
         ],
         [
           [
+            "--room"
+          ],
+          "LOGICAL=LOCAL",
+          "Bind a project brief or Factory room to its local room.",
+          {
+            "required": false,
+            "repeatable": true
+          }
+        ],
+        [
+          [
             "--set"
           ],
           "SETTING=VALUE",
@@ -771,6 +782,13 @@
         ],
         [
           [
+            "--confirm-fresh-identity"
+          ],
+          null,
+          "Explicitly permit fresh Factory role checkpoints through the existing startup owner."
+        ],
+        [
+          [
             "--no-project"
           ],
           null,
@@ -781,7 +799,7 @@
       "advanced": true,
       "trailing": "",
       "example": "agent launch",
-      "effects": "Project discovery reads only FOLDER/.safeyolo/project.toml, never parent directories or repository instance selectors. It applies nothing. Missing manifests preserve ordinary launch. A terminal offers exact existing-agent selections, typed local bindings and inline approve/decline/defer/cancel. Explicit --project, --project-name and instance selection remain available. Unchanged adopted controls reuse their choices and authority. New agents and Factory startup retain their project lifecycle owner. An ordinary successful coding-agent exit stops its owned sandbox; --keep-running preserves it. Detach and lost connections keep the run. With default tmux bindings, Ctrl-b then d detaches; from an enclosing tmux, press Ctrl-b twice then d.",
+      "effects": "Project discovery reads only FOLDER/.safeyolo/project.toml, never parent directories or repository instance selectors. It applies nothing. Missing manifests preserve ordinary launch. A terminal offers exact existing-agent selections, typed local bindings and inline approve/decline/defer/cancel. Explicit --project, --project-name and instance selection remain available. Unchanged adopted controls reuse their choices and authority. Multiple agents, Factory preparation/start and brief seeding use the project lifecycle owner. Existing live briefs and healthy roles are preserved. Fresh Factory checkpoints need --confirm-fresh-identity. A single ordinary agent retains its launch owner. New agent identities use the existing setup owner. An ordinary successful coding-agent exit stops its owned sandbox; --keep-running preserves it. Detach and lost connections keep the run. With default tmux bindings, Ctrl-b then d detaches; from an enclosing tmux, press Ctrl-b twice then d.",
       "json": true,
       "handler": "AgentLaunch",
       "passthrough": false,

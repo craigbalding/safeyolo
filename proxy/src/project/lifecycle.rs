@@ -126,7 +126,7 @@ fn seed_briefs(root: &Path, project: &Adoption) -> Result<Vec<Value>, Error> {
     Ok(results)
 }
 
-fn report(value: &Value) -> Result<i32, Error> {
+pub(super) fn report(value: &Value) -> Result<i32, Error> {
     if crate::operator_output::json_requested() {
         crate::operator_output::json(value)?;
     } else {
@@ -169,12 +169,12 @@ fn report(value: &Value) -> Result<i32, Error> {
     )
 }
 
-fn incomplete(value: &mut Value, stage: &str, error: Error, next: String) -> Result<i32, Error> {
+fn incomplete(value: &mut Value, stage: &str, error: Error, next: String) -> Result<Value, Error> {
     value["status"] = json!("incomplete");
     value["failed_stage"] = json!(stage);
     value["error"] = json!(error.to_string());
     value["next_action"] = json!(next);
-    report(value)
+    Ok(value.take())
 }
 
 async fn observe_agents(value: &mut Value, agents: &[(String, host_agents::Agent)]) {
@@ -194,6 +194,15 @@ async fn observe_agents(value: &mut Value, agents: &[(String, host_agents::Agent
 }
 
 pub(super) async fn run(config: &Path, words: &[String]) -> Result<i32, Error> {
+    report(&execute(config, words, false).await?)
+}
+
+/// Return the lifecycle observation to the caller before either CLI renders it.
+pub(super) async fn execute(
+    config: &Path,
+    words: &[String],
+    allow_unowned: bool,
+) -> Result<Value, Error> {
     let [verb, name, options @ ..] = words else {
         return Err(crate::cli_spec::usage::PROJECT_PREPARE.into());
     };
@@ -210,7 +219,7 @@ pub(super) async fn run(config: &Path, words: &[String]) -> Result<i32, Error> {
             let operation = format!("project-{}",safeyolo_project::digest(&serde_json::to_vec(&json!({"project":name,"brief":definition,"room":room,"expected_revision":expected,"markdown":source}))?));
             eprintln!("Brief operation: {operation}; inspect coord brief show {room} after an interrupted reply.");
             let result = coord_rooms::brief::set(&root,room,source,expected,Some(&operation))?;
-            return report(&json!({"project":name,"instance_dir":root,"status":"brief-updated","result":result}));
+            return Ok(json!({"project":name,"instance_dir":root,"status":"brief-updated","result":result}));
         }
         let fresh = options == ["--confirm-fresh-identity"] && verb == "run";
         if !options.is_empty() && !fresh {return Err(if verb == "run" {crate::cli_spec::usage::PROJECT_RUN} else {crate::cli_spec::usage::PROJECT_PREPARE}.into());}
@@ -287,7 +296,7 @@ pub(super) async fn run(config: &Path, words: &[String]) -> Result<i32, Error> {
             Ok(briefs) => value["briefs"] = json!(briefs),
             Err(error) => return incomplete(&mut value,"brief",error,command(&config,&["project","show",name])?),
         }
-        if verb == "prepare" {value["status"]=json!("prepared");return report(&value);}
+        if verb == "prepare" {value["status"]=json!("prepared");return Ok(value);}
         for snapshot in &factories {
             match factory::run_project(&root,snapshot,fresh).await {
                 Ok(ready) => {
@@ -306,7 +315,7 @@ pub(super) async fn run(config: &Path, words: &[String]) -> Result<i32, Error> {
         for (logical,agent) in &agents {
             if !supervised.contains(&agent.name) {
                 let check = || selected_agents(&project,&identities).map(|_|());
-                let started = host_lifecycle::start_authorized(agent,"start",None,None,false,&check).await.and_then(|observation| {
+                let started = host_lifecycle::start_authorized(agent,"start",None,None,allow_unowned,&check).await.and_then(|observation| {
                     if !host_lifecycle::reuses_current_launch(&observation)
                         && let Some(error)=observation["error"].as_str().filter(|error|!error.is_empty()) {return Err(error.to_owned().into());}
                     Ok(observation)
@@ -346,6 +355,6 @@ pub(super) async fn run(config: &Path, words: &[String]) -> Result<i32, Error> {
                 command(&config,&["agent","diagnostics",&agent.name])?
             } else {"Verify the selected resource references with their existing owner, then repeat this project run command.".into()});
         }
-        report(&value)
+        Ok(value)
     }).await
 }

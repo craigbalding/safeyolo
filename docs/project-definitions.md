@@ -69,13 +69,24 @@ that deployment. If controls, target and bindings are unchanged, that explicit
 selection reuses the adoption without another permission prompt. Names and
 copied source do not confer ownership.
 
-This path can adopt controls for existing agents and hand a single agent to its
-ordinary launch owner. New-agent preparation, multiple-agent launch and Factory
-activation need the project lifecycle owner; this build reports that integration
-need without claiming a running deployment. Configuration and service-definition
-changes retain their existing owners. A failed start retains the completed
-adoption and names the same agent's diagnostics action. Adoption alone does not
-establish running state or guest readiness.
+After adoption, launch prepares and starts multiple agents and optional factories
+through the same owner as `project prepare` and `project run`. A single ordinary
+agent retains its ordinary launch owner. Bind each declared role with `--agent
+ROLE=EXISTING`. Use `--room LOGICAL=LOCAL` to select a local Factory room or bind
+a committed brief to its room. Launch retains these choices with the review.
+Repeated launch reuses healthy roles and durable identities. Brief seeding
+preserves later live operator edits. Explicit brief replacement still uses
+`project brief` with the expected revision.
+
+Fresh Factory role checkpoints require the existing `--confirm-fresh-identity`
+selection. Adoption does not supply that selection. New agent identities use the
+existing setup owner. Configuration and service-definition changes retain their
+existing owners. A failed preparation or start retains the completed adoption
+and reports the reached lifecycle stage and next action for the same deployment.
+JSON contains one result with the lifecycle observation in `runtime`. Adoption,
+prepared content, running state and readiness remain distinct. After an
+interruption, inspect that deployment and its named diagnostics before resuming
+launch with the retained operation ID; healthy roles and live work are preserved.
 
 For automation, select the manifest, private bindings and existing agents
 explicitly. With a manifest at `/operator/project/.safeyolo/project.toml`, private

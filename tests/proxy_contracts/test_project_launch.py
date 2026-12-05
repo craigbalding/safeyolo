@@ -347,3 +347,105 @@ def test_scripted_launch_validates_explicit_authentication_in_existing_owner(ins
     assert outcome["workflow_status"] == "startup_failed"
     assert "authentication differs" in outcome["runtime"]["error"]
     assert tomllib.loads(instance.policy.read_text())["agents"]["alice"].get("authentication") is None
+
+
+def test_multiple_roles_resume_preparation_through_launch_without_repeating_setup(instance, tmp_path):
+    from tests.proxy_contracts.test_project_lifecycle import setup_existing
+
+    workspace, script = setup_existing(instance, tmp_path)
+    other = tmp_path / "other-setup.sh"
+    other.write_bytes(script.read_bytes())
+    other.chmod(0o700)
+    configured = instance.cli("agent", "configure", "bob", "--workspace", str(workspace),
+                              "--launcher", "tmux-window", "--host-script", str(other))
+    assert configured.returncode == 0, configured.stderr
+    instance.apply(instance.policy.read_text())
+    path = project(tmp_path / "project", '[agents.worker]\nmemory_mb=2048\n[agents.writer]\nmemory_mb=2048\n')
+    options = ["--agent", "worker=alice", "--agent", "writer=bob"]
+    for name in ("alice", "bob"):
+        (instance.root / f"agents/{name}/home/.safeyolo-command").unlink()
+    other.write_text("#!/bin/sh\nexit 23\n")
+    failed = launch(instance, path, *options, "--decision", "approve", code=2)
+    assert failed["adopted"] is True and failed["effective"] == "active"
+    assert failed["workflow_status"] == "incomplete"
+    runtime = failed["runtime"]
+    assert runtime["failed_stage"] == "agent preparation" and "23" in runtime["error"]
+    assert [entry["name"] for entry in runtime["agents"]] == ["alice", "bob"]
+    assert runtime["agents"][0]["preparation"]["state"] == "prepared"
+    assert "bob" in failed["next_action"]
+    count = approval_count(instance)
+    staged = instance.root / "agents/alice/home/.safeyolo-command"
+    before = staged.stat().st_mtime_ns
+    other.write_bytes(script.read_bytes())
+    with terminal(instance, ["agent", "launch", "--operation-id", failed["operation_id"]]) as (process, _, until):
+        output = until(b"Next:")
+        assert b"Project project: incomplete" in output
+        assert b"alice: preparation=prepared" in output and b"bob: preparation=prepared" in output
+        assert str(instance.root).encode() in output
+        assert b"Project decision" not in output
+        assert process.wait(timeout=5) == 2
+    assert staged.stat().st_mtime_ns == before
+    assert (instance.root / "agents/bob/home/.safeyolo-command").is_file()
+    assert approval_count(instance) == count
+    assert not list(instance.root.glob("agents/*/current-launch.json"))
+
+
+def test_factory_launch_retains_room_brief_review_and_explicit_start_boundary(tmp_path, _binary_cache):
+    from tests.proxy_contracts.test_native_factory_cli import prepared, roles
+    from tests.proxy_contracts.test_native_project_cli import manifest
+
+    with prepared(tmp_path, _binary_cache, source_fixture=True, link_binaries=True) as (instance, _):
+        paused = tmp_path / "paused.json"
+        paused.write_text('{"mode":"on_demand","paused":true}')
+        names = ("fixture-relay", "fixture-forge", "fixture-lens")
+        for name in names:
+            configured = instance.cli("agent", "lifecycle", name, "configure", str(paused))
+            assert configured.returncode == 0, configured.stderr
+        instance.apply(instance.policy.read_text())
+        sent = instance.cli("factory", "send", "fixture", "Retain pending direction.")
+        assert sent.returncode == 0, sent.stderr
+        directory = tmp_path / "project"
+        directory.mkdir()
+        for name in ("factory.toml", "role.md"):
+            (directory / name).write_bytes((tmp_path / "contract" / name).read_bytes())
+        (directory / "brief.md").write_text("Committed standing context.\n")
+        path = manifest(directory, definition("workers", "factory", "factory.toml")
+                        + definition("context", "brief", "brief.md"))
+        options = ["--room", "fixture-work=deployment-work", "--room", "context=deployment-work"]
+        for name in names:
+            options += ["--agent", f"{name}={name}"]
+        before = roles(instance)
+        reviewed = launch(instance, path, *options, "--review-only")
+        assert reviewed["runtime"] == "unchecked" and roles(instance) == before
+        assert reviewed["deployment"]["rooms"]["context"] == "deployment-work"
+        operation = reviewed["operation_id"]
+        retarget = instance.cli("agent", "launch", "--operation-id", operation,
+                                "--room", "context=other-room", "--review-only")
+        assert retarget.returncode == 2, (retarget.stdout, retarget.stderr)
+        assert json.loads(retarget.stdout)["workflow_status"] == "selection_changed"
+        activated = instance.cli("agent", "launch", "--operation-id", operation, "--decision", "approve", timeout=60)
+        assert activated.returncode == 2, (activated.stdout, activated.stderr)
+        activated = json.loads(activated.stdout)
+        assert activated["adopted"] is True and activated["workflow_status"] == "incomplete"
+        runtime = activated["runtime"]
+        assert runtime["failed_stage"] == "factory start"
+        assert "confirm-fresh-identity" in runtime["error"]
+        assert runtime["factories"][0]["prepared"] is True
+        assert runtime["factories"][0]["room"] == "deployment-work"
+        assert runtime["briefs"][0]["revision"] == 1
+        count = approval_count(instance)
+        changed = instance.cli("coord", "brief", "set", "deployment-work", "Later live operator direction.",
+                               "--expected-revision", "1")
+        assert changed.returncode == 0, changed.stderr
+        resumed = instance.cli("agent", "launch", "--operation-id", operation,
+                               "--confirm-fresh-identity", timeout=60)
+        assert resumed.returncode == 2, (resumed.stdout, resumed.stderr)
+        resumed = json.loads(resumed.stdout)
+        assert resumed["runtime"]["briefs"][0]["revision"] == 2
+        assert resumed["runtime"]["failed_stage"] == "factory start"
+        assert "confirm-fresh-identity" not in resumed["runtime"]["error"]
+        assert resumed["deployment"] == activated["deployment"]
+        live = instance.cli("coord", "brief", "show", "deployment-work")
+        assert json.loads(live.stdout)["markdown"] == "Later live operator direction."
+        assert roles(instance) == before and approval_count(instance) == count
+        assert not list(instance.root.glob("agents/*/current-launch.json"))

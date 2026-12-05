@@ -3994,6 +3994,8 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 - [`tests/proxy_contracts/test_project_launch.py::test_new_pending_arrival_cannot_retarget_the_terminal_decision`](../tests/proxy_contracts/test_project_launch.py#L301)
 - [`tests/proxy_contracts/test_project_launch.py::test_terminal_launch_carries_reviewed_workspace_into_existing_owner`](../tests/proxy_contracts/test_project_launch.py#L321)
 - [`tests/proxy_contracts/test_project_launch.py::test_scripted_launch_validates_explicit_authentication_in_existing_owner`](../tests/proxy_contracts/test_project_launch.py#L342)
+- [`tests/proxy_contracts/test_project_launch.py::test_multiple_roles_resume_preparation_through_launch_without_repeating_setup`](../tests/proxy_contracts/test_project_launch.py#L352)
+- [`tests/proxy_contracts/test_project_launch.py::test_factory_launch_retains_room_brief_review_and_explicit_start_boundary`](../tests/proxy_contracts/test_project_launch.py#L393)
 
 <a id="witness-proxy-project-src-choices-rs-choices-tests"></a>
 ### [`proxy/project/src/choices.rs`](../proxy/project/src/choices.rs)
