@@ -1,0 +1,54 @@
+name: Verify hot support recovery with mapped users
+on:
+  push:
+    branches: [codex/hot-support-recovery-proof]
+permissions:
+  contents: read
+jobs:
+  recovery:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 40
+    env:
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      SAFEYOLO_BUILD_REVISION: 6ac226d444b7052c6454c97c06c2ba6a65f471ed
+      SAFEYOLO_CARGO_RESERVE_GIB: '6'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 6ac226d444b7052c6454c97c06c2ba6a65f471ed
+          persist-credentials: false
+      - name: Prepare the native test owners
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends uidmap socat tmux
+          getsubids "$USER"
+          getsubids -g "$USER"
+      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d
+        with:
+          version: "0.12.8"
+      - name: Fetch and verify the pinned broker
+        env:
+          SAFEYOLO_NATS_TEST_INSTANCE: hot-support-proof
+          SAFEYOLO_COORD_DATA_DIR: ${{ runner.temp }}/nats-inputs
+        run: |
+          uv python install 3.12
+          uv sync --frozen --group dev --python 3.12
+          PYTHONPATH=tests/reference .venv/bin/python - <<'PYTHON'
+          import os
+          from safeyolo.coord.nats_runtime import ensure_binary
+          with open(os.environ["GITHUB_ENV"], "a") as out:
+              print(f"SAFEYOLO_COORD_NATS_BINARY={ensure_binary()}", file=out)
+          PYTHON
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
+        with:
+          workspaces: proxy -> target
+          cache-bin: false
+          save-if: false
+      - name: Recover finished and uncertain operations after queue failure and owner termination
+        working-directory: proxy
+        run: |
+          set -o pipefail
+          ../scripts/cargo_with_space.sh test --locked -p safeyolo-proxy --test native_coord federation::support::audit::remote_final_audit_recovers_after_queue_failure_and_owner_termination -- --exact --ignored --nocapture | tee "$RUNNER_TEMP/recovery.log"
+          grep -F '1 passed; 0 failed' "$RUNNER_TEMP/recovery.log" >> "$GITHUB_STEP_SUMMARY"
