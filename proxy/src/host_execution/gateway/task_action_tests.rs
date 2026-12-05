@@ -232,7 +232,7 @@ async fn large_task_action_history_respects_the_adopted_input_limit() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn task_action_racing_reservations_invalidate_an_inflight_model_reply() {
-    let mut f = configured_fixture().await;
+    let f = configured_fixture().await;
     let input = f.prepared("inflight", Some(5)).await;
     mode(&f, "hold");
     let compete = async {
@@ -274,7 +274,7 @@ async fn task_action_racing_reservations_invalidate_an_inflight_model_reply() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn task_action_retains_the_latest_sixteen_for_the_exact_run_and_omits_the_current_request() {
-    let mut f = configured_fixture().await;
+    let f = configured_fixture().await;
     let reply = f.call(f.prepared("history-base", Some(6)).await).await;
     assert_eq!(reply.status, 428);
     let base = record(&f, "history-base");
