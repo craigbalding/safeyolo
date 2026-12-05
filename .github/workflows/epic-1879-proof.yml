@@ -8,38 +8,9 @@ env:
   CARGO_PROFILE_TEST_DEBUG: '0'
   CARGO_PROFILE_DEV_DEBUG: '0'
   CARGO_INCREMENTAL: '0'
+  SAFEYOLO_BUILD_REVISION: '7e6bac2dbb0dce427a12e6f6a5225bec7b7555ca'
   CARGO_BUILD_JOBS: '2'
 jobs:
-  owner:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - variant: base
-            revision: 1362f43e6689d89f544c55b719b0a9c91e6e1b7b
-          - variant: candidate
-            revision: 3d70aad1c474a3dba66bcc655da4b204b0b243ea
-    name: Gateway owner (${{ matrix.variant }})
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          path: evidence
-          persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          path: product
-          ref: ${{ matrix.revision }}
-          persist-credentials: false
-      - if: matrix.variant == 'base'
-        working-directory: product
-        run: git apply ../evidence/.github/epic-1879/base-stages.patch
-      - working-directory: product/proxy
-        run: |
-          cp ../../evidence/.github/epic-1879/gateway.rs tests/epic1879_gateway.rs
-          cargo test --locked --test epic1879_gateway -- --nocapture > "$RUNNER_TEMP/gateway.log" 2>&1 || { tail -100 "$RUNNER_TEMP/gateway.log"; exit 1; }
-          python3 ../../evidence/.github/epic-1879/stages.py "$RUNNER_TEMP/gateway.log" | tee -a "$GITHUB_STEP_SUMMARY"
   together:
     runs-on: ubuntu-24.04
     timeout-minutes: 55
@@ -47,6 +18,12 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          persist-credentials: false
+      - name: Retain the independent installed witness
+        run: cp .github/epic-1879/installed_approvals.py "$RUNNER_TEMP/installed_approvals.py"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 7e6bac2dbb0dce427a12e6f6a5225bec7b7555ca
           persist-credentials: false
       - name: Fetch pinned broker
         env:
@@ -63,12 +40,86 @@ jobs:
         name: Exercise joined owners and restart controls
         run: |
           failed=0
-          for filter in jobs::scheduled::tests inventory_observes_current_receipts sweeps_legacy_changed_locked automatic_tests task_action room_sections_batch_attestations; do
+          for filter in jobs::scheduled::tests inventory_observes_current_receipts sweeps_legacy_changed_locked automatic_tests task_action room_sections_batch_attestations ten_timeline_summaries_do_not_scan_unrelated_room_history current_native_store_upgrade_keeps_claims_original_receipts_and_unknown_producers status_projection::tests; do
             log="$RUNNER_TEMP/$filter.log"
-            cargo test --locked -p safeyolo-proxy --lib "$filter" -- --test-threads=1 > "$log" 2>&1 || failed=1
-            tail -15 "$log"
+            cargo test --locked -p safeyolo-proxy --lib "$filter" -- --test-threads=1 --nocapture > "$log" 2>&1 || failed=1
+            tail -20 "$log"
+            grep -E "SQLite VM steps|room section SQL statements" "$log" | tee -a "$GITHUB_STEP_SUMMARY" || true
             grep -E '^test result: (ok|FAILED)\. [1-9][0-9]* passed' "$log" | tee -a "$GITHUB_STEP_SUMMARY" || failed=1
           done
           cargo test --locked -p safeyolo-coord-timeline || failed=1
           cargo test --locked -p safeyolo-proxy --test grants --test flow_store_query -- --test-threads=1 || failed=1
           exit "$failed"
+      - working-directory: proxy
+        name: Run installed approval recovery on the assembled product
+        run: |
+          cargo build --locked --bin safeyolo --bin safeyolo-proxy --bin safeyolo-coord
+          python3 -m venv "$RUNNER_TEMP/approval-env"
+          "$RUNNER_TEMP/approval-env/bin/pip" install --quiet tomlkit==0.14.0
+          REVIEW_PRODUCT_ROOT="$GITHUB_WORKSPACE" REVIEW_HOST_COUNT=25000 "$RUNNER_TEMP/approval-env/bin/python" "$RUNNER_TEMP/installed_approvals.py" "$GITHUB_WORKSPACE/proxy/target/debug" | tee -a "$GITHUB_STEP_SUMMARY"
+  source:
+    name: Compare exact assurance findings with the base
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - name: Check out trusted base
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: f854efe46e727f8f528ab8815a3c9fe642537fab
+          path: trusted
+          persist-credentials: false
+
+      - name: Check out exact candidate head
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: craigbalding/safeyolo
+          ref: 7e6bac2dbb0dce427a12e6f6a5225bec7b7555ca
+          path: candidate
+          persist-credentials: false
+
+      - name: Verify both revisions and trusted controls
+        env:
+          EXPECTED_BASE: f854efe46e727f8f528ab8815a3c9fe642537fab
+          EXPECTED_HEAD: 7e6bac2dbb0dce427a12e6f6a5225bec7b7555ca
+        run: |
+          test "$(git -C trusted rev-parse HEAD)" = "$EXPECTED_BASE"
+          test "$(git -C candidate rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test -f trusted/tools/assurance/check.py
+          test -f trusted/tools/assurance/accepted.json
+
+      - name: Install pinned analysis tools from trusted base
+        uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
+        with:
+          version: "0.9.24"
+          prune-cache: true
+
+      - name: Set up Python and Semgrep
+        run: |
+          uv python install 3.12
+          uv sync --frozen --group static --project trusted/tools/acceptance --python 3.12
+
+      - name: Record the base and candidate differences
+        run: |
+          for variant in trusted candidate; do
+            result=0
+            trusted/tools/acceptance/.venv/bin/python -I trusted/tools/assurance/check.py check --trusted-root trusted --candidate "$variant" --json "$RUNNER_TEMP/$variant.json" --markdown "$RUNNER_TEMP/$variant.md" || result=$?
+            test "$result" -lt 2
+          done
+          python3 - <<'PYTHON' | tee -a "$GITHUB_STEP_SUMMARY"
+          import json, os
+          from pathlib import Path
+          path = Path(os.environ["RUNNER_TEMP"])
+          before, after = [json.loads((path / (name + ".json")).read_text()) for name in ("trusted", "candidate")]
+          for k in before.keys() | after.keys():
+              a, b = before.get(k), after.get(k)
+              if isinstance(a, list) and isinstance(b, list):
+                  old = {json.dumps(item, sort_keys=True) for item in a}
+                  new = {json.dumps(item, sort_keys=True) for item in b}
+                  print(f"{k}: {len(a)} to {len(b)}, +{len(new-old)}, -{len(old-new)}")
+                  if k in ("errors", "control_changes", "mapped_decisions_changed", "operations_added", "operations_removed", "operations_moved", "source_files_added", "source_files_removed"):
+                      for sign, values in (("+", new-old), ("-", old-new)):
+                          for value in sorted(values):
+                              print(f"  {sign} {value}")
+              elif a != b or k == "status":
+                  print(f"{k}: {a} -> {b}")
+          PYTHON
