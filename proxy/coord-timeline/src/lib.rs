@@ -261,11 +261,13 @@ pub fn page(
             |r| r.get(0),
         )?;
         let current = decode(&current)?;
-        let last: i64 = conn.query_row("SELECT MAX(at) FROM (SELECT MAX(created_at) at FROM coord_work_revisions WHERE room_id=?1 UNION ALL SELECT MAX(observed_at) FROM coord_work_access WHERE room_id=?1 UNION ALL SELECT MAX(received_at) FROM coord_work_supervisor WHERE room_id=?1 UNION ALL SELECT MAX(o.created_at) FROM coord_operations o JOIN coord_work w ON w.work_id=json_extract(o.outcome_json,'$.action.work_id') WHERE w.room_id=?1 AND o.operation_type='coord.work.receive_action')", [room], |r|r.get::<_,Option<i64>>(0))?.unwrap_or(0);
-        let cutoff = cursor["cutoff"]
-            .as_i64()
-            .unwrap_or(if stale { last } else { now })
-            .min(if stale { last.min(now) } else { now });
+        let latest = if stale {
+            let last: i64 = conn.query_row("SELECT MAX(at) FROM (SELECT MAX(created_at) at FROM coord_work_revisions WHERE room_id=?1 UNION ALL SELECT MAX(observed_at) FROM coord_work_access WHERE room_id=?1 UNION ALL SELECT MAX(received_at) FROM coord_work_supervisor WHERE room_id=?1 UNION ALL SELECT MAX(o.created_at) FROM coord_operations o JOIN coord_work w ON w.work_id=json_extract(o.outcome_json,'$.action.work_id') WHERE w.room_id=?1 AND o.operation_type='coord.work.receive_action')", [room], |r|r.get::<_,Option<i64>>(0))?.unwrap_or(0);
+            last.min(now)
+        } else {
+            now
+        };
+        let cutoff = cursor["cutoff"].as_i64().unwrap_or(latest).min(latest);
         let instance: String = conn.query_row("SELECT id FROM instance", [], |r| r.get(0))?;
         let mut result = json!({"schema_version":1,"room_id":room,"room_name":name,"origin_instance_id":instance,"work_id":id,
             "observed_at":cutoff,"source":{"recorder":"coord","clock":"unix_ms","precision_ms":1,"freshness":if stale {"stale"} else if after.is_empty() {"current"} else {"cutoff"}},
