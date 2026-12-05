@@ -2519,8 +2519,8 @@ Selection: optional: select `SAFEYOLO_HERMES_ATTENTION_MODEL` explicitly (select
 Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
 
 - [`tests/proxy_contracts/test_watch_stream_recovery.py::test_watch_batches_cold_and_changed_signals_and_skips_unchanged_revisions`](../tests/proxy_contracts/test_watch_stream_recovery.py#L91)
-- [`tests/proxy_contracts/test_watch_stream_recovery.py::test_watch_reports_stream_failure_episodes_and_keeps_retrying`](../tests/proxy_contracts/test_watch_stream_recovery.py#L178)
-- [`tests/proxy_contracts/test_watch_stream_recovery.py::test_native_feed_distinguishes_new_gaps_with_the_same_reason`](../tests/proxy_contracts/test_watch_stream_recovery.py#L297)
+- [`tests/proxy_contracts/test_watch_stream_recovery.py::test_watch_reports_stream_failure_episodes_and_keeps_retrying`](../tests/proxy_contracts/test_watch_stream_recovery.py#L179)
+- [`tests/proxy_contracts/test_watch_stream_recovery.py::test_native_feed_distinguishes_new_gaps_with_the_same_reason`](../tests/proxy_contracts/test_watch_stream_recovery.py#L298)
 
 <a id="witness-tests-proxy-contracts-test-work-timeline-py"></a>
 ### [`tests/proxy_contracts/test_work_timeline.py`](../tests/proxy_contracts/test_work_timeline.py)
