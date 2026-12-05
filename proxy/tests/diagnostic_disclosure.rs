@@ -291,6 +291,8 @@ async fn resource_diagnosis_uses_the_operator_and_scoped_disclosure_boundaries()
                 .arg("resources");
             if structured {
                 cmd.arg("--json");
+            } else {
+                cmd.arg("--deep");
             }
             cmd.output().unwrap()
         })
@@ -1244,6 +1246,13 @@ async fn measure_diagnostic_query_and_continuation() {
         .unwrap()
         .to_string()
         + "\n";
+    let fixed = json!({"operation_id":"fixed-page","grant":id,"limit":1});
+    let first = query(&f, fixed.clone()).await;
+    assert_eq!(first.status, 200);
+    let first = first.json();
+    let mut fixed = fixed;
+    fixed["page_token"] = first["next_page_token"].clone();
+    assert!(fixed["page_token"].is_string());
     for (count, rotations, records) in [(30, 1, 100), (300, 4, 1000)] {
         for i in 0..count {
             let path = retained.join(format!("diagnostic-fixture-{i}.json"));
@@ -1251,6 +1260,20 @@ async fn measure_diagnostic_query_and_continuation() {
                 fs::write(path, &fixture).unwrap();
             }
         }
+        let mut elapsed = Vec::new();
+        for _ in 0..4 {
+            let start = Instant::now();
+            let page = query(&f, fixed.clone()).await;
+            elapsed.push(start.elapsed().as_micros());
+            assert_eq!(page.status, 200);
+            assert_eq!(page.json()["collection_id"], first["collection_id"]);
+            assert_eq!(page.json()["total_matches"], first["total_matches"]);
+        }
+        eprintln!(
+            "fixed page unrelated={count} cold_us={} warm_us={:?}",
+            elapsed[0],
+            &elapsed[1..]
+        );
         for r in 1..=rotations {
             fs::write(
                 audit.with_extension(format!("jsonl.{r}")),
@@ -1274,7 +1297,7 @@ async fn measure_diagnostic_query_and_continuation() {
             assert_eq!(page.json()["total_matches"], expected);
         }
         eprintln!(
-            "diagnostics unrelated={count} retained_bytes={} rotations={rotations} audit_rows={} fresh_cold_ms={} continuation_mean_ms={}",
+            "diagnostics unrelated={count} retained_bytes={} rotations={rotations} audit_rows={} fresh_ms={} continuation_mean_ms={}",
             fixture.len() * count,
             rotations * records,
             cold.as_millis(),

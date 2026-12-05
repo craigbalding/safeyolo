@@ -336,19 +336,12 @@ impl Retention {
                 {
                     observed.insert(path, (version, deadline));
                 }
-            } else {
-                // A concurrent retry can replace a receipt at the same path.
-                let _lock =
-                    match crate::host_platform::try_lock_host_state(&path.with_extension("lock")) {
-                        Ok(lock) => lock,
-                        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => continue,
-                        Err(e) => return Err(e.into()),
-                    };
-                if ReceiptVersion::read(&path).as_ref() == Some(&version) {
-                    match fs::remove_file(&path) {
-                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
-                        r => r?,
-                    }
+            } else if ReceiptVersion::read(&path).as_ref() == Some(&version) {
+                // Receipt locks govern collection and replay, not retention.
+                // Keep the existing on-use expiry even for an abandoned lock.
+                match fs::remove_file(&path) {
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+                    r => r?,
                 }
             }
         }
@@ -735,10 +728,8 @@ mod retention_tests {
         fs::write(&path, r#"{"retain_until":20}"#).unwrap();
         let lock = crate::host_platform::try_lock_host_state(&path.with_extension("lock")).unwrap();
         retained.sweep(dir.path(), 50).unwrap();
-        assert!(path.exists());
-        drop(lock);
-        retained.sweep(dir.path(), 50).unwrap();
         assert!(!path.exists());
+        drop(lock);
         fs::write(&path, r#"{"retain_until":60}"#).unwrap();
         let restarted = Retention::default();
         restarted.sweep(dir.path(), 60).unwrap();
