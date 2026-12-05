@@ -219,7 +219,7 @@ def test_bundled_runtime_access_preview_covers_new_paths_before_consent(native_c
         config.write(settings.read_text())
     # The installer publishes into a separate, private final root after init.
     root.chmod(0o700)
-    granted = command(native_cli, "--json", "--instance-dir", root, "host", "grant-runtime-access")
+    granted = command(native_cli, "--instance-dir", root, "host", "grant-runtime-access")
     assert granted.returncode == 0, granted.stderr
     for path, rights in [(root, "--x"), (root / "libexec", "--x"), (root / "libexec/gvisor-bin", "--x"),
                          *((root / "libexec" / name, "r-x") for name in FILES)]:
@@ -339,14 +339,14 @@ def test_runtime_access_keeps_mapped_uid_read_access_before_after_and_repeat(nat
                "-c", "import os,sys; print(sorted(os.listdir(sys.argv[1])))", parent)
     before = command("sudo", *listing)
     assert before.returncode == 0, before.stderr
-    grant = command(native_cli, "--json", "--instance-dir", root, "host", "grant-runtime-access")
+    grant = command(native_cli, "--instance-dir", root, "host", "grant-runtime-access")
     assert grant.returncode == 0, grant.stderr
     after = command("sudo", *listing)
     assert after.returncode == 0 and after.stdout == before.stdout, after.stderr
     selected_acl = command("getfacl", "-ncp", parent).stdout
     assert f"user:{mapping['uid_base']}:r-x" in selected_acl and "mask::r-x" in selected_acl
     assert ("user:42:---" if prior_access == "other" else "user:42:r--") in selected_acl
-    repeat = command(native_cli, "--json", "--instance-dir", root, "host", "grant-runtime-access")
+    repeat = command(native_cli, "--instance-dir", root, "host", "grant-runtime-access")
     assert repeat.returncode == 0, repeat.stderr
     assert command("getfacl", "-ncp", parent).stdout == selected_acl
     repeated_listing = command("sudo", *listing)
@@ -378,7 +378,7 @@ def test_mapping_remap_keeps_modes_links_and_guest_user_ids(native_cli, owned_st
     unrelated.mkdir()
     own(unrelated, 100000, 100000)
     inode = root_file.stat().st_ino
-    result = command("sudo", "-n", native_cli, "--json", "host", "remap-rootfs", tree,
+    result = command("sudo", "-n", native_cli, "host", "remap-rootfs", tree,
                      uid_base, gid_base, os.getuid(), os.getgid())
     assert result.returncode == 0, result.stderr
     assert (tree.stat().st_uid, tree.stat().st_gid) == (uid_base, gid_base)
@@ -413,7 +413,7 @@ def test_remap_preserves_unchanged_inode_metadata(native_cli, owned_stage):
         own(path, 100000, 100000)
     own(agent, 101000, 101000)
     before = {path: path.stat() for path in (tree, plain, attributed)}
-    result = command("sudo", "-n", native_cli, "--json", "host", "remap-rootfs", tree,
+    result = command("sudo", "-n", native_cli, "host", "remap-rootfs", tree,
                      100000, 100000, os.getuid(), os.getgid())
     assert result.returncode == 0, result.stderr
     for path, metadata in before.items():
@@ -442,7 +442,7 @@ def test_remap_nested_attributes_and_links_preserve_external_target(native_cli, 
     for path in paths:
         own(path, 100000, 100000)
     before = external.stat()
-    result = command("sudo", "-n", native_cli, "--json", "host", "remap-rootfs", tree,
+    result = command("sudo", "-n", native_cli, "host", "remap-rootfs", tree,
                      uid_base, gid_base, os.getuid(), os.getgid())
     assert result.returncode == 0, result.stderr
     assert attributed.stat().st_ino == (tree / "hard").stat().st_ino
@@ -470,7 +470,7 @@ def test_remap_refuses_live_tree_and_bad_owner_before_changing_files(native_cli,
     own(tree, 100000, 100000)
     if fault == "outside-link":
         subprocess.run(["sudo", "-n", "ln", str(child), str(parent / "outside")], check=True)
-    result = command("sudo", "-n", native_cli, "--json", "host", "remap-rootfs", tree,
+    result = command("sudo", "-n", native_cli, "host", "remap-rootfs", tree,
                      300000, 500000, os.getuid(), os.getgid())
     assert result.returncode != 0
     assert {"shared": "private extract-", "outside-owner": "outside the input ID range",
@@ -533,12 +533,12 @@ def test_denied_runtime_permission_reports_changes_and_retry_is_idempotent(nativ
         config.write(settings.read_text())
     base = json.loads(repeated.stdout)["linux"]["uid_base"]
     subprocess.run(["sudo", "-n", "setfacl", "-x", f"u:{base}", str(private)], check=True)
-    activation = command(native_cli, "--json", "--instance-dir", root, "host", "grant-runtime-access",
+    activation = command(native_cli, "--instance-dir", root, "host", "grant-runtime-access",
                          env={**os.environ, "PATH": f"{tools}:{os.environ['PATH']}"})
     assert activation.returncode != 0 and "fixture sudo denied" in activation.stderr
     assert "Host changes and attempted operations: attempted allow UID" in activation.stderr
     assert "retry the installer" in activation.stderr
-    recovery = command(native_cli, "--json", "--instance-dir", root, "host", "grant-runtime-access")
+    recovery = command(native_cli, "--instance-dir", root, "host", "grant-runtime-access")
     assert recovery.returncode == 0, recovery.stderr
 
 
@@ -626,7 +626,7 @@ def test_profile_load_failure_retains_only_its_complete_profile(native_cli, owne
     parser.chmod(0o755)
     subprocess.run(["sudo", "-n", "mkdir", "-p", str(profile.parent)], check=True)
     try:
-        arguments = ("-n", "env", f"PATH={tools}:{os.environ['PATH']}", native_cli, "--json",
+        arguments = ("-n", "env", f"PATH={tools}:{os.environ['PATH']}", native_cli,
                      "host", operation, runtime)
         result = command("sudo", *arguments)
         assert result.returncode != 0 and "profile file remains" in result.stderr
