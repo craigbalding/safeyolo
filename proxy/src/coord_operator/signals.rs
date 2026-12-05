@@ -18,6 +18,7 @@ pub(crate) enum WatchUpdate {
     StreamUnavailable(Option<String>),
     ApprovalsUnavailable(String),
     StreamRecovered(String),
+    ApprovalsRecovered(String),
     Notice(String),
 }
 
@@ -32,6 +33,7 @@ fn print_update(update: WatchUpdate) -> Result<(), Error> {
         }
         WatchUpdate::StreamUnavailable(Some(notice))
         | WatchUpdate::ApprovalsUnavailable(notice)
+        | WatchUpdate::ApprovalsRecovered(notice)
         | WatchUpdate::StreamRecovered(notice)
         | WatchUpdate::Notice(notice) => eprintln!("{notice}"),
         WatchUpdate::StreamUnavailable(None) => {}
@@ -415,7 +417,7 @@ async fn refresh_current(
             *approval_failure = Some(notice);
         }
     } else if approval_failure.take().is_some() {
-        emit(WatchUpdate::Notice(
+        emit(WatchUpdate::ApprovalsRecovered(
             "Pending approvals recovered; current approval state refreshed.".into(),
         ))?;
     }
@@ -487,14 +489,7 @@ async fn refresh_approvals(
     seen: &mut BTreeMap<String, Value>,
     emit: &mut impl FnMut(WatchUpdate) -> Result<(), Error>,
 ) -> Result<(), Error> {
-    let page = native_client::admin(
-        config,
-        "/admin/approvals",
-        Method::GET,
-        Value::Null,
-        Duration::from_secs(5),
-    )
-    .await?;
+    let page = native_client::pending_approvals(config).await?;
     let mut current = BTreeMap::new();
     let mut output = String::new();
     for item in page["approvals"]

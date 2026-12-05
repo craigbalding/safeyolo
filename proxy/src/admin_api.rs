@@ -1573,32 +1573,17 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
             // copying its expanded host lists into each listing worker.
             let (writer, policy, state) = (writer.clone(), Arc::clone(policy), task_state.cloned());
             return tokio::task::spawn_blocking(move || {
-                let records = match writer.approvals().list() {
-                    Ok(records) => records,
-                    Err(error) => {
-                        return Ok(response(
-                            StatusCode::SERVICE_UNAVAILABLE,
-                            json!({"error":error.to_string()}),
-                        ));
-                    }
-                };
                 let mut views = Vec::new();
-                for record in records {
-                    match crate::approvals::pending::current_view(
-                        &writer,
-                        &policy,
-                        &record,
-                        state.as_ref(),
-                    ) {
-                        Ok(view) if view["status"] == "pending" => views.push(view),
-                        Ok(_) => {}
-                        Err(error) => {
-                            return Ok(response(
-                                StatusCode::SERVICE_UNAVAILABLE,
-                                json!({"error":error.to_string()}),
-                            ));
-                        }
-                    }
+                if let Err(error) = writer.approvals().for_each_pending_view(
+                    &writer,
+                    &policy,
+                    state.as_ref(),
+                    |view| views.push(view),
+                ) {
+                    return Ok(response(
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        json!({"error":error.to_string()}),
+                    ));
                 }
                 Ok(response(StatusCode::OK, json!({"approvals":views})))
             })
