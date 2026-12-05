@@ -14,14 +14,22 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          fetch-depth: 2
       - id: run
         env:
           SAFEYOLO_COMMAND_CENTRE_TEST_FILTER: operator-recovery
         run: |
           set -o pipefail
-          bash command-centre/macos/test.sh | tee "$RUNNER_TEMP/measure.log"
+          cp command-centre/macos/Sources/Client.swift "$RUNNER_TEMP/parallel.swift"
+          git show HEAD^:command-centre/macos/Sources/Client.swift > command-centre/macos/Sources/Client.swift
+          bash command-centre/macos/test.sh | tee "$RUNNER_TEMP/serial.log"
+          cp "$RUNNER_TEMP/parallel.swift" command-centre/macos/Sources/Client.swift
+          bash command-centre/macos/test.sh | tee "$RUNNER_TEMP/parallel.log"
+          for variant in serial parallel; do
+            grep '^TIMING' "$RUNNER_TEMP/$variant.log" | sed "s/TIMING /TIMING $variant /"
+          done > "$RUNNER_TEMP/measure.log"
           grep '^TIMING' "$RUNNER_TEMP/measure.log" >> "$GITHUB_STEP_SUMMARY"
-          echo "timings=$(grep '^TIMING' "$RUNNER_TEMP/measure.log" | sed 's/TIMING //g' | paste -sd '|' -)" >> "$GITHUB_OUTPUT"
+          echo "timings=$(grep '^TIMING.*n=64' "$RUNNER_TEMP/measure.log" | sed 's/TIMING //g' | paste -sd '|' -)" >> "$GITHUB_OUTPUT"
   evidence:
     needs: measure
     runs-on: ubuntu-latest

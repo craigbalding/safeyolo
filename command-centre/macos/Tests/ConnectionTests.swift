@@ -104,13 +104,13 @@ extension ModelTests {
                     let clock = ProcessInfo.processInfo
                     var firstDetail: Double?
                     var detailRequests = 0
+                    StubURLProtocol.deferredOutcomeMilliseconds = delay
                     StubURLProtocol.requestHandler = { req in
                         let path = req.url!.path
                         if path != "/admin/approvals" {
                             precondition(!path.hasSuffix("/attention"))
                             if firstDetail == nil { firstDetail = clock.systemUptime }
                             detailRequests += 1
-                            if delay > 0 { Thread.sleep(forTimeInterval: Double(delay) / 1000) }
                         }
                         return StubURLProtocol.responsesByPath[path]!
                     }
@@ -124,6 +124,7 @@ extension ModelTests {
                 let details = observations.map { $0.1 }.sorted()[1]
                 print(String(format: "TIMING n=%d delay=%d list_ms=%.2f detail_ms=%.2f", count, delay, list, details))
                 StubURLProtocol.requestHandler = nil
+                StubURLProtocol.deferredOutcomeMilliseconds = 0
             }
             client.stop()
         }

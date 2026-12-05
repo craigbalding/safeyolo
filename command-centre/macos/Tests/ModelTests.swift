@@ -26,6 +26,7 @@ final class StubURLProtocol: URLProtocol {
     static var responseStatus = 200
     static var observedAuthorization: String?
     static var failuresRemaining = 0
+    static var deferredOutcomeMilliseconds = 0
     static var requestCount = 0
     static var responsesByPath: [String: (Int, Data)] = [:]
     static var requestHandler: ((URLRequest) throws -> (Int, Data))?
@@ -61,9 +62,18 @@ final class StubURLProtocol: URLProtocol {
             httpVersion: "HTTP/1.1",
             headerFields: ["Content-Type": "application/json"]
         )!
-        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        client?.urlProtocol(self, didLoad: data)
-        client?.urlProtocolDidFinishLoading(self)
+        func complete() {
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: data)
+            client?.urlProtocolDidFinishLoading(self)
+        }
+        if Self.deferredOutcomeMilliseconds > 0 && request.url!.path.hasPrefix("/admin/approvals/apr-") {
+            DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(Self.deferredOutcomeMilliseconds)) {
+                complete()
+            }
+        } else {
+            complete()
+        }
     }
 
     override func stopLoading() {}
