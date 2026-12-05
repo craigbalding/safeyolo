@@ -77,6 +77,9 @@ def test_first_review_has_fixed_default_local_values_and_selected_instance(insta
     assert identical["candidate"]["candidate_id"] == view["candidate"]["candidate_id"]
     assert identical["approval_id"] == view["approval_id"]
     assert approval_count(instance) == 1
+    conflicting = instance.cli("agent", "launch", "--project", str(path), "--agent", "worker=alice", "--name", "bob", "--review-only")
+    assert conflicting.returncode == 1 and "conflicting agent selections" in conflicting.stderr
+    assert approval_count(instance) == 1
 
 
 def test_noninteractive_missing_choices_never_prompt_or_submit_review(instance, tmp_path):
@@ -266,3 +269,24 @@ def test_new_pending_arrival_cannot_retarget_the_terminal_decision(instance, tmp
     assert original_view["status"] == "rejected"
     assert arrived_view["status"] == "pending"
     assert approval_count(instance) == 2 and instance.policy.read_text() == BASE
+
+
+def test_terminal_launch_carries_reviewed_workspace_into_existing_owner(instance, tmp_path):
+    path = project(tmp_path / "project", requirements=REQUIREMENTS)
+    workspace = tmp_path / "deliberately-selected-workspace"
+    workspace.mkdir()
+    bindings = tmp_path / "private.toml"
+    bindings.write_text('schema="safeyolo.project-bindings/v1"\n[values]\n'
+                        f'checkout={json.dumps(str(workspace))}\n')
+    with terminal(instance, ["agent", "launch", str(path.parent.parent), "--agent", "worker=alice",
+                             "--bindings", str(bindings)]) as (process, fd, until):
+        until(b"Project decision")
+        os.write(fd, b"a\n")
+        output = until(b"codex")
+        # The real launch owner has no installed harness assets in this fixture.
+        # It must reach that owner using the reviewed binding, rather than fail
+        # its workspace comparison against the source/discovery directory.
+        assert b"different workspace" not in output
+        assert b"codex" in output
+        assert process.wait(timeout=5) == 1
+    assert tomllib.loads(instance.policy.read_text())["agents"]["alice"]["folder"] == str(workspace)

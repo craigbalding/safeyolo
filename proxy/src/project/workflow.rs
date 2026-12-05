@@ -25,6 +25,7 @@ struct Options {
     review_only: bool,
     no_project: bool,
     workspace: Option<PathBuf>,
+    workspace_argument: Option<usize>,
     name: Option<String>,
     ordinary: Vec<String>,
 }
@@ -118,6 +119,7 @@ impl Options {
                     if options.workspace.replace(word.into()).is_some() {
                         return Err("launch accepts one workspace".into());
                     }
+                    options.workspace_argument = Some(options.ordinary.len());
                     options.ordinary.push(word.into());
                     rest = &rest[1..];
                 }
@@ -462,12 +464,23 @@ fn choose_agents(
         .unwrap_or_default();
     deployment.agents.extend(options.agents.clone());
     let mut roles = choices::agent_roles(candidate)?;
+    roles.extend(deployment.agents.keys().cloned());
     if roles.is_empty() && deployment.agents.is_empty() {
         roles.insert("agent".into());
+    }
+    if options.name.is_some() && roles.len() != 1 {
+        return Err("--name needs one project role; use --agent ROLE=EXISTING to select each role explicitly".into());
     }
     if roles.len() == 1
         && let Some(name) = &options.name
     {
+        if options
+            .agents
+            .get(roles.first().unwrap())
+            .is_some_and(|selected| selected != name)
+        {
+            return Err("conflicting agent selections: --name and --agent select different existing agents; choose one exact target before review".into());
+        }
         deployment
             .agents
             .insert(roles.first().unwrap().clone(), name.clone());
@@ -951,6 +964,11 @@ pub(crate) async fn launch(args: &[String]) -> Result<Option<i32>, Error> {
     outcome["next_action"] = Value::Null;
     show_result(&outcome)?;
     let mut ordinary = options.ordinary.clone();
+    // FOLDER selected discovery. The reviewed workspace may be a deliberately
+    // different private binding; ordinary launch must use that saved choice.
+    if let Some(index) = options.workspace_argument {
+        ordinary.remove(index);
+    }
     if options.name.as_ref().is_some_and(|name| name != selected) {
         return Err("selected --name differs from the reviewed agent; repeat launch with one exact selection".into());
     }
