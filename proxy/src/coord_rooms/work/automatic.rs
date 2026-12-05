@@ -908,9 +908,16 @@ fn update(
 /// nor retries dispatching effectful actions after a crash.
 fn retained(root: &Path, work_id: Option<&str>) -> Result<Vec<Work>, WorkError> {
     let conn = open(root)?;
-    let mut query = conn.prepare("SELECT document_json FROM coord_work WHERE (?1 IS NULL OR work_id=?1) AND json_array_length(json_extract(document_json,'$.automatic'))>0")?;
+    let scope = if work_id.is_some() {
+        "work_id=?1 AND"
+    } else {
+        ""
+    };
+    let mut query = conn.prepare(&format!("SELECT document_json FROM coord_work WHERE {scope} json_array_length(json_extract(document_json,'$.automatic'))>0"))?;
     query
-        .query_map([work_id], |r| r.get::<_, String>(0))?
+        .query_map(rusqlite::params_from_iter(work_id), |r| {
+            r.get::<_, String>(0)
+        })?
         .map(|r| Ok(serde_json::from_str::<Work>(&r?)?))
         .collect()
 }

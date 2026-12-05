@@ -48,3 +48,7 @@ BEGIN SELECT RAISE(ABORT, 'coord work revisions are immutable'); END;
 CREATE TRIGGER IF NOT EXISTS coord_work_revisions_immutable_delete
 BEFORE DELETE ON coord_work_revisions
 BEGIN SELECT RAISE(ABORT, 'coord work revisions are immutable'); END;
+
+-- Lookups select the latest retained version across principals by invocation ID.
+CREATE INDEX IF NOT EXISTS coord_prerequisite_operation ON coord_operations(operation_type, operation_id)
+WHERE operation_type='coord.work.prerequisite';
