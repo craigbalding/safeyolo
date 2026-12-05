@@ -28,18 +28,30 @@ jobs:
           ref: ${{ matrix.revision }}
           persist-credentials: false
       - run: df -h .
+      - name: Fetch the repository-pinned fixture broker
+        env:
+          SAFEYOLO_NATS_TEST_INSTANCE: approval-recovery
+          SAFEYOLO_COORD_DATA_DIR: ${{ runner.temp }}/nats-inputs
+        run: |
+          PYTHONPATH=tests/reference python3 - <<'PYTHON'
+          import os
+          from safeyolo.coord.nats_runtime import ensure_binary
+          with open(os.environ["GITHUB_ENV"], "a") as out:
+              print(f"SAFEYOLO_COORD_NATS_BINARY={ensure_binary()}", file=out)
+          PYTHON
       - id: tests
         working-directory: proxy
         run: |
           set -o pipefail
           cargo test --locked -p safeyolo-proxy --lib --test delegated_approvals --no-run
           set +e
-          cargo test --locked -p safeyolo-proxy --test delegated_approvals -- --test-threads=1 > "$RUNNER_TEMP/queue.log" 2>&1
+          cargo test --locked -p safeyolo-proxy --test delegated_approvals -- --include-ignored --test-threads=1 > "$RUNNER_TEMP/queue.log" 2>&1
           queue=$?
           cargo test --locked -p safeyolo-proxy --lib task_action -- --test-threads=1 > "$RUNNER_TEMP/challenge.log" 2>&1
           challenge=$?
           for suite in queue challenge; do
             grep 'test result:' "$RUNNER_TEMP/$suite.log" | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "::notice::$suite $(grep 'test result:' "$RUNNER_TEMP/$suite.log")"
             if grep 'test result: FAILED' "$RUNNER_TEMP/$suite.log"; then
               sed -n '/panicked at/{N;p;}' "$RUNNER_TEMP/$suite.log" | while read -r line; do echo "::error::$line"; done
             fi
