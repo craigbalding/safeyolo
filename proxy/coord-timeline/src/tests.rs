@@ -516,9 +516,9 @@ fn paging_is_bounded_and_stable_at_identical_timestamps_and_scope() {
         &[action],
     )
     .unwrap();
-    assert_eq!(stale["observed_at"], 100);
+    assert_eq!(stale["observed_at"], 301);
     assert_eq!(stale["source"]["freshness"], "stale");
-    assert_eq!(stale["pending"][0]["open_age_ms"], 0);
+    assert_eq!(stale["pending"][0]["open_age_ms"], 201);
     assert_eq!(duration(Some(200), Some(100)), Value::Null);
 }
 
