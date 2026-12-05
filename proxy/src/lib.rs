@@ -12,6 +12,7 @@ pub mod audit;
 mod circuit_runtime;
 pub mod circuits;
 pub use safeyolo_operator_cli::cli_spec;
+mod client_observations;
 pub mod codex_package;
 pub mod coding_client;
 mod command_centre;

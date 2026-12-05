@@ -99,6 +99,9 @@ class CoordFixture:
                 owner.requests.append(("POST", self.path))
                 args = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 path = urlsplit(self.path).path
+                if path == "/fixture-model-retry":
+                    attempts = owner.requests.count(("POST", path))
+                    return self.reply(503 if attempts == 1 else 200, {})
                 if path == "/v1/messages":
                     return self.reply(403, {"error": "fixture network destination denied"})
                 if path.endswith("/join"):
@@ -1761,3 +1764,52 @@ def test_claude_timeout_cleans_owned_descendants_and_retains_work(binary, fixtur
     assert saved["phase"] == "uncertain" and saved["in_flight"]
     assert saved["owned_process"] is None
     assert live_process_token(int((capture / "descendant").read_text())) is None
+
+
+@pytest.mark.parametrize("outcome", ["retry_then_complete", "failed", "interrupted"])
+def test_retained_client_turn_evidence(binary, fixture, outcome):
+    coord, env, config, _state, harness, capture = fixture
+    instance = config.parent / "instance"
+    home = instance / "agents/forge/home"
+    home.parent.mkdir(parents=True)
+    Path(env["HOME"]).rename(home)
+    env.update(HOME=str(home), CODEX_HOME=str(home / ".codex"))
+    (instance / "config.toml").write_text("admin_port=0\n")
+    (instance / "policy.toml").write_text('budget=12000\n[agents.forge]\nagent_id="ag-' + 'a' * 32 + '"\n')
+    env.update(SAFEYOLO_HOST_GENERATION="a" * 32, SAFEYOLO_GUEST_LAUNCH_ID="launch-" + "b" * 32)
+    harness_script(harness, binary, capture, terminal=outcome == "retry_then_complete")
+    source = harness.read_text()
+    marker = "for index in range("
+    # An owned endpoint returns a real 503, then a 200 only on retry.
+    fault = """import http.client, urllib.parse
+peer=urllib.parse.urlsplit(os.environ["HTTP_PROXY"])
+def attempt():
+    connection=http.client.HTTPConnection(peer.hostname,peer.port)
+    connection.request("POST","/fixture-model-retry",body=json.dumps({"prompt":"canary-request"}))
+    status=connection.getresponse().status
+    connection.close()
+    return status
+assert attempt()==503
+"""
+    if outcome == "retry_then_complete":
+        fault += 'print(json.dumps({"type":"error","message":"Reconnecting... 1/5 canary-response"}),flush=True)\nassert attempt()==200\n'
+    elif outcome == "failed":
+        fault += 'print(json.dumps({"type":"turn.failed","error":{"message":"canary-response"}}),flush=True)\nsys.exit(1)\n'
+    else:
+        fault += 'import signal\nos.kill(os.getpid(),signal.SIGTERM)\n'
+    harness.write_text(source.replace(marker, fault + marker, 1))
+    result = run(binary, fixture)
+    assert (result.returncode == 0) == (outcome == "retry_then_complete"), result.stderr
+    history = (Path(env["HOME"]) / ".safeyolo-client-events.json").read_text()
+    events = json.loads(history)["events"]
+    expected = {"retry_then_complete": ["retrying", "completed"],
+                "failed": ["failed"], "interrupted": ["interrupted"]}
+    assert [event["stage"] for event in events] == ["setup_complete", "turn_started", *expected[outcome]]
+    assert len({event["invocation"] for event in events}) == 1
+    assert {event["run"] for event in events} == {"a" * 32}
+    assert "canary-" not in history
+    assert coord.requests.count(("POST", "/fixture-model-retry")) == (2 if outcome == "retry_then_complete" else 1)
+    operator = binary.with_name("safeyolo")
+    command = [str(operator), "--dangerously-allow-root", "--instance-dir", str(instance), "agent", "diagnostics", "forge", "--json"]
+    report = json.loads(subprocess.check_output(command, text=True))
+    assert report["client_observations"]["guest"]["events"] == events

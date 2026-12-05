@@ -85,6 +85,7 @@ pub async fn run(arguments: &[OsString]) -> Result<(), Error> {
         println!("{HELP}");
         return Ok(());
     }
+    let mut trace = crate::client_observations::Trace::guest("codex", None);
     let mut connection = Connection {
         mode: Mode::Queue,
         cursor: 0,
@@ -157,6 +158,7 @@ pub async fn run(arguments: &[OsString]) -> Result<(), Error> {
                 line = native_output.next_line() => {
                     let Some(line) = line? else { return Err("Codex App Server closed; inspect native history before repeating uncertain input".into()); };
                     let value: Value = serde_json::from_str(&line)?;
+                    trace.native_codex_event(connection.thread.as_deref(), &value);
                     connection.consume_turn(&value);
                     // Native requests have their own ID namespace. An approval
                     // request may reuse a frontend request ID without answering it.

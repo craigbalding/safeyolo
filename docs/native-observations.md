@@ -553,3 +553,21 @@ storage, handshake ordering or export capacity is unavailable, the stream keeps
 the packet and emits an explicit decryption limitation. The agent traffic path
 does not wait for capture delivery. Captured content and key-log lines never
 enter ordinary errors. Classic PCAP streams contain no DSB material.
+
+### Coding-client incidents
+
+Run `safeyolo agent diagnostics NAME` on the owning host. The JSON view
+includes `client_observations`. Match the incident time (Unix milliseconds),
+run, launch and invocation. The guest launcher reports `token_unavailable`
+when scoped token lookup failed before starting the client. A later
+`setup_complete` with `host_vault` means the gateway token was acquired.
+For client-managed authentication the effective provider route is unknown.
+
+Within an invocation, `turn_started`, `retrying`, and the reported terminal
+state describe the harness's view. A reported delay appears as `backoff_ms`.
+An opaque interactive client may supply only its setup boundary. A proxy
+request ID, unreported retries, and receipt at the endpoint remain unknown.
+Guest-reported observations and host-supervisor observations have separate
+histories. Each holds the last 128 records across runs, with an eviction count.
+The host can read both with the proxy and guest offline. If the current run is
+unavailable, compare the recorded run on each row.
