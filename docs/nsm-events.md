@@ -1029,3 +1029,28 @@ must submit sparse connection records directly through the shared audit writer,
 outside the request logger's quiet-host decision. Quieting cannot suppress that
 underlying connection truth. Normal audit queue, sink-failure, and rotation
 behavior still applies; this contract does not promise lossless storage.
+
+### Diagnose an outbound request failure
+
+Start with `safeyolo logs list --agent NAME --lines 1000` on the owning host.
+Use the retained IDs with `safeyolo logs request REQUEST_ID --instance INSTANCE_ID --runtime RUNTIME_ID --agent NAME --json`.
+In the selected `traffic.flow`, `prepared_status` is the proxy's reply and
+`upstream_status` is the HTTP status observed from the actual next hop. The
+first observed setup or HTTP-header failure identifies the proxy as its observing
+component, with its stage, category and milliseconds since tracking began. A parent CONNECT refusal also carries
+the parent's status. Consult the scoped policy decisions for local denials.
+The plain request view prints both HTTP statuses and the first failure. Use
+`--json` for the complete original records and ownership links.
+
+The inner flow names its enclosing CONNECT and the upstream connection it
+actually acquired. The lookup includes the matching CONNECT flow only within
+the same instance, runtime, trusted agent, sandbox run and client connection.
+An unavailable or conflicting link cannot establish that relationship.
+The connection's later close errors remain in the lookup, in file order.
+A transport can serve several HTTP/2 streams. Use the selected flow's failure
+to attribute an error to that request. An opaque tunnel has no parsed inner
+HTTP exchange. A client TLS failure or an unparsed request may have only a
+CONNECT or connection record; it cannot supply an inner HTTP result. Missing
+records remain unavailable. Transport success alone leaves endpoint receipt
+unknown. A next-hop HTTP status confirms a response from that hop; a parent
+or provider route does not establish receipt by a further endpoint.

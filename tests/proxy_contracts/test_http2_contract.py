@@ -1199,6 +1199,12 @@ def test_http2_cancelled_stream_does_not_cancel_independent_stream(proxy_backend
                     if row["record"]["event"] == "traffic.response_progress"]
         assert retained == [observed]
         assert results[sibling]["request_id"] not in json.dumps(retained)
+        flows = [row["record"] for row in report["records"] if row["record"]["event"] == "traffic.flow"]
+        inner, = [flow for flow in flows if flow["request_id"] == observed["request_id"]]
+        assert {flow["request_id"] for flow in flows} == {
+            observed["request_id"], inner["details"]["connect_request_id"]}
+        assert inner["details"]["first_failure"] is None
+        assert inner["details"]["upstream_status"] == 200
 
 
 @pytest.mark.parametrize("protocols", [("h2",), ("http/1.1",)])

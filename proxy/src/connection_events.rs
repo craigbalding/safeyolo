@@ -710,6 +710,12 @@ pub(crate) struct Flow {
     identity: ConnectionIdentity,
     request_id: String,
     pub(crate) server_connection_id: Option<String>,
+    pub(crate) connect_request_id: Option<String>,
+    pub(crate) route: Option<&'static str>,
+    pub(crate) upstream_status: Option<u16>,
+    pub(crate) prepared_status: Option<u16>,
+    started: std::time::Instant,
+    first_failure: Option<Value>,
 }
 
 impl Flow {
@@ -723,7 +729,26 @@ impl Flow {
             identity: identity.clone(),
             request_id: request_id.to_owned(),
             server_connection_id: None,
+            connect_request_id: None,
+            route: None,
+            upstream_status: None,
+            prepared_status: None,
+            started: std::time::Instant::now(),
+            first_failure: None,
         })
+    }
+    pub(crate) fn failed(
+        &mut self,
+        stage: &'static str,
+        category: &'static str,
+        status: Option<u16>,
+    ) {
+        self.first_failure.get_or_insert_with(|| {
+            json!({
+                "component":"proxy","stage":stage,"category":category,"hop_status":status,
+                "elapsed_ms":self.started.elapsed().as_millis() as u64
+            })
+        });
     }
 }
 
@@ -742,6 +767,8 @@ impl Drop for Flow {
             json!({
                 "client_connection_id":self.identity.connection_id,
                 "server_connection_id":self.server_connection_id,
+                "connect_request_id":self.connect_request_id, "route":self.route,
+                "prepared_status":self.prepared_status, "upstream_status":self.upstream_status, "first_failure":self.first_failure,
             }),
         );
     }

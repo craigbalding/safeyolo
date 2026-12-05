@@ -2255,6 +2255,32 @@ fn show_log_record(record: &Value) -> Result<(), Error> {
     }
     let details = &record["details"];
     match record["event"].as_str() {
+        Some("traffic.flow") => {
+            print!(
+                " | Request: {} | Prepared HTTP: {} | Next hop HTTP: {}",
+                escaped_log_text(text(&record["request_id"]))?,
+                details["prepared_status"],
+                details["upstream_status"],
+            );
+            for (label, key) in [("Route", "route"), ("CONNECT", "connect_request_id")] {
+                if let Some(value) = details[key].as_str() {
+                    print!(" | {label}: {}", escaped_log_text(value)?);
+                }
+            }
+            if let Some(failure) = details
+                .get("first_failure")
+                .filter(|value| value.is_object())
+            {
+                print!(
+                    "\n    First setup/header failure: {} / {} / {} | Hop HTTP: {} | Elapsed: {} ms",
+                    escaped_log_text(text(&failure["component"]))?,
+                    escaped_log_text(text(&failure["stage"]))?,
+                    escaped_log_text(text(&failure["category"]))?,
+                    failure["hop_status"],
+                    failure["elapsed_ms"],
+                );
+            }
+        }
         Some("network.connection") => {
             for (label, key) in [
                 ("State", "state"),
