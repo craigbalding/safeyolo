@@ -12,6 +12,9 @@ import re
 import subprocess
 import tomllib
 
+import pytest
+import tomlkit
+
 from tests.proxy_contracts.test_native_coord_operator import terminal
 from tests.proxy_contracts.test_native_project_cli import SERVICE, definition
 from tests.proxy_contracts.test_native_project_cli import project_cli as source_check_cli
@@ -151,16 +154,24 @@ def test_unchanged_review_reuses_adopted_choices_and_code_edits(instance, tmp_pa
     assert "changed.test" not in instance.policy.read_text()
 
 
-def test_terminal_service_handoff_shows_assessment_source_and_selected_instance(instance, tmp_path):
+@pytest.mark.parametrize("saved_directory_changed", [False, True])
+def test_terminal_service_handoff_shows_assessment_source_and_selected_instance(instance, tmp_path, saved_directory_changed):
     directory = tmp_path / "project"
     path = project(directory, '[agents.worker.services]\nreports="read"\n')
     service = directory / "reports.yaml"
     service.write_text(SERVICE)
     path.write_text(path.read_text() + definition("reports", "service", "reports.yaml"))
+    if saved_directory_changed:
+        config = instance.root / "config.toml"
+        saved = tomlkit.parse(config.read_text())
+        saved["gateway_services_dir"] = str(tmp_path / "not-active-services")
+        config.write_text(tomlkit.dumps(saved))
     view = launch(instance, path, "--agent", "worker=alice", "--review-only", code=2)
     assert view["workflow_status"] == "dependency_adoption_required"
     assessment = view["review"]["assessment"]
     assert assessment["service_changes"][0]["after"]["default_host"] == "reports.example.test"
+    active_directory = assessment["deployment"]["active"]["operator_services"]
+    assert f"definitions in {active_directory}." in view["next_action"]
     with terminal(instance, ["agent", "launch", "--project", str(path), "--agent", "worker=alice"]) as (process, _, until):
         output = until(b"No dependent policy was activated")
         assert b"reports.example.test" in output and b"shared consumers" in output

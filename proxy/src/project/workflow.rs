@@ -262,17 +262,17 @@ fn summary(manifest: &Path, candidate: &Candidate, deployment: &Deployment) {
     }
 }
 
-fn service_handoff(project: &Adoption) -> Result<String, Error> {
+fn service_handoff(project: &Adoption, assessment: &Value) -> Result<String, Error> {
     use std::os::unix::ffi::OsStringExt;
     let config = host_platform::config_path();
-    let directory = crate::native_config::read(&config)?
-        .gateway_services_dir
-        .ok_or("selected instance's operator service directory is unavailable")?;
+    let directory = assessment["deployment"]["active"]["operator_services"]
+        .as_str()
+        .ok_or("active instance's operator service directory is unavailable")?;
     let command = operator_output::instance_command(&config)?;
     let mut next = format!(
         "Review service changes and shared consumers for instance {}. The existing operator catalogue owns these instance-wide definitions in {}.",
         config.display(),
-        directory.display()
+        directory
     );
     for file in project
         .candidate
@@ -860,7 +860,7 @@ pub(crate) async fn launch(args: &[String]) -> Result<Option<i32>, Error> {
         crate::operator_commands::show_policy_assessment(&view["assessment"]);
         if service_adoption_required {
             println!(
-                "Complete available control source (proposed data; no service has been adopted):"
+                "Complete available control source (proposed data; this launch has adopted no service):"
             );
             crate::operator_commands::show_evidence_fields(&outcome["source_changes"], 2);
         } else {
@@ -977,7 +977,7 @@ pub(crate) async fn launch(args: &[String]) -> Result<Option<i32>, Error> {
     }
     if outcome["adopted"] != true {
         outcome["next_action"] = if service_adoption_required {
-            json!(service_handoff(&input.project)?)
+            json!(service_handoff(&input.project, &view["assessment"])?)
         } else {
             view.get("next_action").or_else(||view["result"].get("next_action")).cloned().unwrap_or_else(||json!("Inspect this retained review in the same instance; no agent start was attempted."))
         };
