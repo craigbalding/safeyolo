@@ -1172,3 +1172,45 @@ def test_attention_recovers_unannounced_message_after_reconnect(instance, waiter
             await connection.close()
 
     asyncio.run(recover())
+
+
+def test_retained_membership_lookups_stay_bounded_after_bootstrap(instance):
+    import sqlite3
+
+    store = instance.root / "data/coord/v0.db"
+    with sqlite3.connect(store) as db:
+        # Simulate the previous operational schema, with retained records.
+        for index in ("memberships_live_agent_rooms", "coord_collaboration_live_agent_rooms",
+                      "coord_membership_live_agent_rooms", "coord_collaboration_room_sources",
+                      "coord_membership_live_room_sources"):
+            db.execute(f"DROP INDEX IF EXISTS {index}")
+        db.execute("""WITH RECURSIVE n(i) AS (VALUES(0) UNION ALL SELECT i+1 FROM n WHERE i<999)
+                      INSERT INTO rooms SELECT printf('growth-%04d',i), printf('growth-%04d',i), 0 FROM n""")
+        db.execute("""INSERT INTO memberships(room_id,principal_kind,principal_id,permissions,granted_at)
+                      SELECT room_id,'agent',room_id,'receive',1 FROM rooms WHERE room_id LIKE 'growth-%'""")
+        db.execute("""INSERT INTO coord_membership_grants
+                      SELECT room_id,room_id,room_id,'receive',1,'{}','hash','policy','root',NULL
+                      FROM rooms WHERE room_id LIKE 'growth-%'""")
+        db.execute("""INSERT INTO coord_collaboration_grants
+                      SELECT room_id,room_id,room_id,'owner',1,'hash','{}','policy','root',
+                             '2099-01-01T00:00:00Z',NULL FROM rooms WHERE room_id LIKE 'growth-%'""")
+    # The first native open that bootstraps Coord must upgrade populated stores.
+    opened = instance.cli("coord", "room", "list")
+    assert opened.returncode == 0, opened.stderr
+
+    selected = "growth-0999"
+    with sqlite3.connect(store) as db:
+        # Load the retained schema before counting instructions in each lookup.
+        db.execute("SELECT COUNT(*) FROM rooms").fetchone()
+        # Interrupt an unbounded table walk. Each source has just one matching row.
+        db.set_progress_handler(lambda: 1, 200)
+        for query in (
+            "SELECT room_id FROM memberships WHERE principal_id=? AND principal_kind='agent' AND revoked_at IS NULL",
+            "SELECT room_id FROM coord_membership_grants WHERE agent_id=? AND revoked_at IS NULL",
+            "SELECT room_id FROM coord_collaboration_grants WHERE agent_id=? AND revoked_at IS NULL",
+            "SELECT approval_id FROM coord_membership_grants WHERE room_id=? AND revoked_at IS NULL ORDER BY approval_id",
+            "SELECT approval_id FROM coord_collaboration_grants WHERE room_id=? AND revoked_at IS NULL",
+        ):
+            assert db.execute(query, (selected,)).fetchall() == [(selected,)]
+        assert db.execute("SELECT EXISTS(SELECT 1 FROM coord_collaboration_grants WHERE room_id=?)",
+                          ("unrelated",)).fetchone() == (0,)
