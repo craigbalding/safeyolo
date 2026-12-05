@@ -197,8 +197,8 @@ def terminal(instance, arguments=None, *, cwd=None, command=None, columns=80):
                     # Linux reports EIO when the PTY slave has closed. Expose
                     # captured diagnostics instead of losing the failure.
                     raise AssertionError(bytes(buffer)) from None
-            if marker not in buffer:
-                assert process.poll() is None, bytes(buffer)
+            # The child can exit with unread PTY bytes. Drain until the
+            # marker or EOF instead of treating process exit as end of output.
         assert marker in buffer, bytes(buffer)
         captured = bytes(buffer)
         buffer.clear()

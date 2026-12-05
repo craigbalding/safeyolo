@@ -455,7 +455,7 @@ fn show_context(view: &Value) -> Result<(), Error> {
 
 // Render canonical decision facts as readable fields, including nested effects,
 // alternatives and uncertainty. Requester prose is rendered separately below.
-fn show_evidence_fields(value: &Value, indent: usize) {
+pub(crate) fn show_evidence_fields(value: &Value, indent: usize) {
     let prefix = " ".repeat(indent);
     match value {
         Value::Object(fields) => {
@@ -1280,6 +1280,7 @@ pub fn show_policy_assessment(view: &Value) {
         "base",
         "current_state",
         "consequences",
+        "effective",
         "configured_agents",
         "deployment",
         "service_changes",
@@ -1752,7 +1753,7 @@ fn same_approval_review(current: &Value, reviewed: &Value) -> bool {
             .all(|field| current["result"][*field] == reviewed["result"][*field])
 }
 
-async fn resolve_preview(
+pub(crate) async fn resolve_preview(
     root: &Path,
     inspected: &Value,
     decision: &str,
