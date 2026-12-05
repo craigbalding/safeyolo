@@ -1,13 +1,14 @@
 //! Observe the actual guest connect before handing both connected sockets to socat.
 use super::{Error, Paths, generation, now, write_json};
 use serde_json::{Value, json};
-use std::io;
+use std::collections::BTreeMap;
+use std::io::{self, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -20,36 +21,71 @@ struct Relay {
     socket: PathBuf,
     pump: PathBuf,
     port: u16,
-    retention_error: Mutex<bool>,
+    pending: Mutex<BTreeMap<&'static str, Value>>,
+    wake: Condvar,
 }
 
 impl Relay {
-    fn record(&self, slot: &str, mut fields: Value) {
+    fn record(&self, slot: &'static str, mut fields: Value) {
         let Some(generation) = &self.generation else {
             return;
         };
-        // Serialize publication so concurrent attempts cannot reorder the slot
-        // timestamps or allocate more than one temporary observation at a time.
-        let mut warned = self
-            .retention_error
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let mut pending = self.pending.lock().unwrap();
         fields["generation"] = json!(generation);
         fields["observed_at"] = json!(now());
         fields["pid"] = json!(std::process::id());
         fields["euid"] = json!(unsafe { libc::geteuid() });
         fields["port"] = json!(self.port);
-        // Keep only the most recent record in each slot. A healthy request never
-        // clears a failure. Reporting is independent of the proxy and its audit.
-        let path = self.status.join(format!("guest-proxy-{slot}.json"));
-        if let Err(error) = write_json(&path, &fields) {
-            if !*warned {
-                eprintln!("could not retain guest relay {slot} observation: {error}");
-                *warned = true;
+        pending.insert(slot, fields);
+        self.wake.notify_one();
+    }
+
+    // Only the writer touches disk. During an outage, retain the newest
+    // occurrence in each slot, including its original observation time.
+    fn publish(&self) -> bool {
+        let batch = std::mem::take(&mut *self.pending.lock().unwrap());
+        let mut complete = true;
+        for (slot, fields) in batch {
+            if write_json(
+                &self.status.join(format!("guest-proxy-{slot}.json")),
+                &fields,
+            )
+            .is_err()
+            {
+                self.pending.lock().unwrap().entry(slot).or_insert(fields);
+                complete = false;
             }
-        } else {
-            *warned = false;
         }
+        complete
+    }
+
+    fn writer(&self) {
+        let mut impaired = false;
+        loop {
+            let pending = self.pending.lock().unwrap();
+            drop(
+                self.wake
+                    .wait_while(pending, |slots| slots.is_empty())
+                    .unwrap(),
+            );
+            let failed = !self.publish();
+            if failed != impaired {
+                self.health(if failed { "impaired" } else { "restored" });
+                impaired = failed;
+            }
+            if failed {
+                thread::sleep(Duration::from_secs(1));
+            }
+        }
+    }
+
+    fn health(&self, state: &str) {
+        // Only fixed metadata reaches the retained boot log.
+        let _ = writeln!(
+            io::stderr().lock(),
+            "guest-proxy-recording {} {state}",
+            self.generation.as_deref().unwrap_or("unknown")
+        );
     }
 
     fn forward(&self, client: TcpStream) {
@@ -104,7 +140,10 @@ impl Relay {
 
 pub(super) fn run(paths: &Paths, port: u16, socket: &Path, pump: &Path) -> Result<i32, Error> {
     let relay = Arc::new(Relay {
-        generation: generation(paths).ok(),
+        generation: std::env::var("SAFEYOLO_RELAY_RUN_ID")
+            .ok()
+            .or_else(|| generation(paths).ok())
+            .filter(|id| id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit())),
         status: paths
             .records
             .parent()
@@ -112,7 +151,8 @@ pub(super) fn run(paths: &Paths, port: u16, socket: &Path, pump: &Path) -> Resul
             .into(),
         socket: socket.into(),
         pump: pump.into(),
-        retention_error: Mutex::new(false),
+        pending: Mutex::default(),
+        wake: Condvar::new(),
         port,
     });
     // The listener has no child status to collect. Reap completed socat pumps in
@@ -122,12 +162,26 @@ pub(super) fn run(paths: &Paths, port: u16, socket: &Path, pump: &Path) -> Resul
     unsafe {
         libc::prctl(libc::PR_SET_NAME, c"sy-proxy-relay".as_ptr(), 0, 0, 0)
     };
+    if relay.generation.is_none() {
+        relay.health("missing-run-id");
+    }
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).inspect_err(|error| {
         relay.record(
             "listener",
             json!({"stage":"listen","outcome":"failed","errno":error.raw_os_error()}),
         );
+        if !relay.publish() {
+            relay.health("impaired");
+        }
     })?;
+    let recorder = Arc::clone(&relay);
+    if thread::Builder::new()
+        .name("proxy-records".into())
+        .spawn(move || recorder.writer())
+        .is_err()
+    {
+        relay.health("impaired");
+    }
     relay.record("listener", json!({"stage":"listen","outcome":"listening"}));
     for connection in listener.incoming() {
         let client = match connection {
@@ -167,7 +221,8 @@ mod tests {
             socket: dir.path().join("proxy.sock"),
             pump: "/bin/true".into(),
             port: 8080,
-            retention_error: Mutex::new(false),
+            pending: Mutex::default(),
+            wake: Condvar::new(),
         };
         // Drop the listener but leave its inode. This produces ECONNREFUSED.
         drop(UnixListener::bind(&relay.socket).unwrap());
@@ -179,6 +234,7 @@ mod tests {
         };
         let (_client, peer) = connect();
         relay.forward(peer);
+        assert!(relay.publish());
         let failure = dir.path().join("guest-proxy-failure.json");
         let failure_bytes = fs::read(&failure).unwrap();
         let record: Value = serde_json::from_slice(&failure_bytes).unwrap();
@@ -193,6 +249,7 @@ mod tests {
             let _upstream = UnixListener::bind(&relay.socket).unwrap();
             worker.join().unwrap();
         });
+        assert!(relay.publish());
         let recovered =
             super::super::read_json(&dir.path().join("guest-proxy-recovery.json"), 2048).unwrap();
         assert_eq!(recovered["outcome"], "recovered");

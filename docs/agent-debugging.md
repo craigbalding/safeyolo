@@ -77,7 +77,18 @@ in the instance directory, including when the proxy is down. Each record
 retains the latest observation of its kind. Diagnostics select the recorded
 run and show when evidence is missing or belongs to another run. A connection
 that fails at this hop has no proxy request ID. These guest observations contain
-connection metadata only and are writable by the guest.
+connection metadata only and are writable by the guest. The timestamps on the
+bind, failure and recovery lines are UTC observation times. On Linux the host
+passes the run ID at process launch. If the relay cannot publish an observation,
+it keeps the latest of each kind in memory and retries once per second while
+idle. The original observation time survives the retry. Pending observations
+can be lost if the process exits before storage recovers.
+
+The relay writes a fixed recording-state message to the existing guest boot
+log when a storage outage begins or ends. Host diagnostics display
+`impaired` or `restored` when the last 64 KiB of that log contain a matching
+run marker. If the boot log is unavailable, the recording state is unknown.
+The three retained observations remain individually readable.
 
 ## Philosophy
 

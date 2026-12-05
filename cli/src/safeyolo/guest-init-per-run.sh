@@ -150,7 +150,12 @@ echo 'export HOME=/home/agent' >> /etc/profile.d/safeyolo-proxy.sh
 # continues while the forwarder binds and accepts connections.
 # --------------------------------------------------------------------------
 if [ -x /safeyolo/guest-proxy-forwarder ]; then
-    setsid nohup /safeyolo/guest-proxy-forwarder >/dev/console 2>&1 </dev/null &
+    if [ -n "${SAFEYOLO_RELAY_RUN_ID:-}" ]; then
+        # Inherit the Linux boot log opened by PID 1 before dropping privileges.
+        setsid nohup /safeyolo/guest-proxy-forwarder </dev/null &
+    else
+        setsid nohup /safeyolo/guest-proxy-forwarder >/dev/console 2>&1 </dev/null &
+    fi
     echo "[per-run] started guest-proxy-forwarder (pid=$!)" > /dev/console 2>/dev/null || true
 fi
 

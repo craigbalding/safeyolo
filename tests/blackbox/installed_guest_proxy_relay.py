@@ -1,0 +1,190 @@
+"""Exercise the stock installed Linux proxy relay in a fresh, disposable instance."""
+
+import argparse
+import concurrent.futures
+import errno
+import json
+import shlex
+import shutil
+import socket
+import stat
+import subprocess
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+
+class Responses(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b"relay-ok")
+
+    def do_POST(self):
+        assert self.path == "/v1/responses"
+        request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        assert request["stream"]
+        message = {"type": "message", "id": "msg_relay", "role": "assistant", "status": "completed",
+                   "content": [{"type": "output_text", "text": "relay turn complete", "annotations": []}]}
+        response = {"id": "resp_relay", "object": "response", "model": request["model"], "created_at": 1,
+                    "status": "completed", "output": [message],
+                    "usage": {"input_tokens": 1, "output_tokens": 3, "total_tokens": 4}}
+        events = [
+            ("response.created", {"response": dict(response, status="in_progress", output=[])}),
+            ("response.output_item.added", {"output_index": 0, "item": dict(message, status="in_progress", content=[])}),
+            ("response.output_text.delta", {"output_index": 0, "content_index": 0, "item_id": message["id"],
+                                          "delta": "relay turn complete"}),
+            ("response.output_item.done", {"output_index": 0, "item": message}),
+            ("response.completed", {"response": response}),
+        ]
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        for number, (kind, fields) in enumerate(events):
+            event = dict(fields, type=kind, sequence_number=number)
+            self.wfile.write(f"event: {kind}\ndata: {json.dumps(event)}\n\n".encode())
+
+    def log_message(self, *_):
+        pass
+
+
+def wait_for(observe, description, timeout=30):
+    deadline = time.monotonic() + timeout
+    while True:
+        value = observe()
+        if value:
+            return value
+        if time.monotonic() >= deadline:
+            raise AssertionError(f"timed out waiting for {description}")
+        time.sleep(0.1)
+
+
+def verify(instance, project, codex, endpoint):
+    name = "relay-proof"
+    cli = [str(instance / "bin/safeyolo"), "--instance-dir", str(instance)]
+    agent = instance / "agents" / name
+    status = agent / "status"
+    path = agent / "proxy/proxy.sock"
+    saved = path.with_name("proof-live.sock")
+    failure = status / "guest-proxy-failure.json"
+
+    def run(*args, check=True, timeout=120):
+        return subprocess.run([*cli, *args], check=check, timeout=timeout, text=True, capture_output=True)
+
+    def guest(command, **opts):
+        return run("agent", "shell", name, "-c", command, **opts)
+
+    def diagnostics():
+        return json.loads(run("--json", "agent", "diagnostics", name).stdout)["guest_proxy_relay"]
+
+    def hit():
+        return guest("curl -fsS --noproxy '' --max-time 10 -D - -H 'X-Proof: private-sample-1870' "
+                     + shlex.quote(endpoint + "/health"), check=False)
+
+    def fixture_socket(mode):
+        with socket.socket(socket.AF_UNIX) as fixture:
+            fixture.bind(str(path))
+        path.chmod(mode)
+
+    project.mkdir(mode=0o700)
+    shutil.copy2(codex, project / "codex")
+    run("agent", "create", name, "--folder", str(project))
+    try:
+        run("agent", "start", name, "--sandbox-only", timeout=240)
+        relay = wait_for(lambda: (r if (r := diagnostics())["listener"]["state"] == "observed" else None),
+                         "guest bind")
+        assert relay["run_id"] == json.loads((agent / "runtime.json").read_text())["run_id"]
+        listener = relay["listener"]
+        assert listener["port"] == 8080 and listener["euid"] == 1000 and listener["outcome"] == "listening"
+        assert guest("id -u; stat -c '%u %a' /safeyolo/proxy; cat /proc/1/comm; "
+                     f"awk '/^(Uid|PPid):/ {{print $2}}' /proc/{listener['pid']}/status").stdout.split() == [
+                         "1000", "1000", "700", "guest-init-per-", "1", "1000"]
+        assert stat.S_IMODE(path.parent.stat().st_mode) == 0o700
+        ids = set()
+        for _ in range(12):
+            reply = hit()
+            assert reply.returncode == 0 and reply.stdout.endswith("relay-ok"), reply.stderr
+            ids.add(next(line.split()[-1] for line in reply.stdout.splitlines()
+                         if line.lower().startswith("x-safeyolo-request-id:")))
+        assert len(ids) == 12
+        provider = ("model_providers.proof={name='Controlled endpoint',wire_api='responses',"
+                    "requires_openai_auth=false,supports_websockets=false,request_max_retries=0,"
+                    f"stream_max_retries=0,base_url='{endpoint}/v1'}}")
+        turn = guest(shlex.join(["/workspace/codex", "exec", "--ephemeral", "--json", "--skip-git-repo-check",
+                                 "-c", 'model_provider="proof"', "-c", provider, "Verify the relay."]))
+        assert '"turn.completed"' in turn.stdout and "relay turn complete" in turn.stdout
+        print("12 distinct request IDs and a completed Codex turn on the installed guest", flush=True)
+
+        path.rename(saved)
+        fixture_socket(0o600)
+        assert hit().returncode != 0
+        refused = wait_for(lambda: (r if (r := diagnostics()["last_failure"]).get("errno") == errno.ECONNREFUSED
+                                    else None), "retained refused connection")
+        assert refused["retries"] == 20
+        path.unlink()
+        fixture_socket(0o400)
+        # A directory at the fixed record path prevents atomic replacement. The
+        # relay must recover the observation after storage returns while idle.
+        failure.unlink()
+        failure.mkdir()
+        assert hit().returncode != 0
+        wait_for(lambda: diagnostics()["recording"] == "impaired", "host-visible storage warning")
+        failure.rmdir()
+        wait_for(lambda: diagnostics()["recording"] == "restored", "idle recording recovery")
+        denied = diagnostics()["last_failure"]
+        assert denied["errno"] == errno.EACCES and denied["retries"] == 20
+        path.unlink()
+        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+            attempt = pool.submit(hit)
+            # Wait for the accepted guest TCP socket before scheduling the rebind.
+            wait_for(lambda: any(line.split()[1].endswith(":1F90") and line.split()[3] == "01"
+                                 for line in guest("cat /proc/net/tcp").stdout.splitlines()[1:]),
+                     "original TCP connection")
+            time.sleep(0.35)
+            saved.rename(path)
+            reply = attempt.result()
+        assert reply.returncode == 0 and reply.stdout.endswith("relay-ok"), reply.stderr
+        recovery = wait_for(lambda: (r if (r := diagnostics()["last_recovery"]).get("outcome") == "recovered"
+                                     else None), "original connection recovery")
+        assert recovery["first_errno"] == errno.ENOENT and recovery["retries"] > 0
+        assert recovery["observed_at"] > denied["observed_at"]
+        run("stop")
+        offline = diagnostics()
+        assert offline["last_failure"] == denied and offline["last_recovery"] == recovery
+        assert offline["listener"] == listener and not path.exists()
+        human = run("agent", "diagnostics", name).stdout
+        assert "Permission denied" in human and "20 retries" in human and "Last recovery" in human
+        records = list(status.glob("guest-proxy-*.json"))
+        assert len(records) == 3 and all(p.stat().st_size <= 2048 for p in records)
+        assert all("private-sample-1870" not in p.read_text() for p in records)
+        print(human, flush=True)
+    finally:
+        if failure.is_dir():
+            failure.rmdir()
+        if saved.exists():
+            saved.replace(path)
+        run("agent", "stop", name, check=False)
+        run("stop", check=False)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--instance", required=True, type=Path)
+    parser.add_argument("--project", required=True, type=Path)
+    parser.add_argument("--codex", required=True, type=Path)
+    args = parser.parse_args()
+    with ThreadingHTTPServer(("127.0.0.3", 0), Responses) as server:
+        thread = threading.Thread(target=server.serve_forever)
+        thread.start()
+        try:
+            verify(args.instance, args.project, args.codex, f"http://127.0.0.3:{server.server_port}")
+        except subprocess.CalledProcessError as error:
+            raise RuntimeError(f"fixture command exited {error.returncode}: {error.stderr[-3000:]}") from error
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+if __name__ == "__main__":
+    main()

@@ -423,6 +423,7 @@ pub async fn stage(agent: &Agent, ip: &str, run_id: &str) -> Result<Value, Error
         }
         let rootfs = rootfs.canonicalize()?;
         let spec = oci(
+            run_id,
             &root,
             &directory,
             &rootfs,
@@ -470,9 +471,31 @@ mod mount_tests {
         let root = fixture.path();
         let directory = root.join("agents/alice");
         fs::create_dir_all(&directory).unwrap();
-        let ordinary = oci(root, &directory, root, root, root, &[], false, false).unwrap();
+        let ordinary = oci(
+            "test-generation",
+            root,
+            &directory,
+            root,
+            root,
+            root,
+            &[],
+            false,
+            false,
+        )
+        .unwrap();
         assert_eq!(ordinary["hostname"], "alice");
-        let nested = oci(root, &directory, root, root, root, &[], false, true).unwrap();
+        let nested = oci(
+            "test-generation",
+            root,
+            &directory,
+            root,
+            root,
+            root,
+            &[],
+            false,
+            true,
+        )
+        .unwrap();
         let mut expected_mounts = ordinary["mounts"].as_array().unwrap().clone();
         expected_mounts.push(json!({"destination":"/sys/fs/cgroup","type":"cgroup","source":"cgroup","options":["nosuid","noexec","nodev","rw"]}));
         assert_eq!(nested["mounts"], json!(expected_mounts));
@@ -516,6 +539,7 @@ mod mount_tests {
             ),
         ];
         let spec = oci(
+            "test-generation",
             root,
             &directory,
             &root.join("rootfs"),
@@ -565,13 +589,30 @@ mod mount_tests {
         let root = fixture.path();
         let directory = root.join("agents/alice");
         fs::create_dir_all(&directory).unwrap();
-        let spec = oci(root, &directory, root, root, root, &[], false, false).unwrap();
+        let spec = oci(
+            "test-generation",
+            root,
+            &directory,
+            root,
+            root,
+            root,
+            &[],
+            false,
+            false,
+        )
+        .unwrap();
         assert!(
             spec["process"]["env"]
                 .as_array()
                 .unwrap()
                 .iter()
                 .any(|value| value == "BASH_ENV=")
+        );
+        assert!(
+            spec["process"]["env"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("SAFEYOLO_RELAY_RUN_ID=test-generation"))
         );
         let entry = spec["process"]["args"][2].as_str().unwrap();
         let prefix = entry.split_once("mkdir -p /var/log").unwrap().0;

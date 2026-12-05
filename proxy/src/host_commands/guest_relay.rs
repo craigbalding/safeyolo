@@ -1,6 +1,63 @@
 //! Offline, bounded observations from the guest-writable status share.
 use serde_json::{Value, json};
+use std::io::{Read, Seek, SeekFrom};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
+
+// The boot log fd was opened by guest init. It can still describe a failed
+// atomic status-file replacement. Treat the guest-controlled log as bytes.
+fn recording(status: &Path, generation: Option<&str>) -> &'static str {
+    let Some(id) = generation else {
+        return "unknown_run";
+    };
+    let read = || -> std::io::Result<(Vec<u8>, bool)> {
+        let mut file = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(status.join("boot.log"))?;
+        let meta = file.metadata()?;
+        if !meta.is_file() {
+            return Err(std::io::Error::other("expected regular boot log"));
+        }
+        let offset = meta.len().saturating_sub(65536);
+        file.seek(SeekFrom::Start(offset))?;
+        let mut bytes = Vec::new();
+        file.take(65536).read_to_end(&mut bytes)?;
+        Ok((bytes, offset != 0))
+    };
+    let Ok((bytes, truncated)) = read() else {
+        return "unknown";
+    };
+    let prefix = format!("guest-proxy-recording {id} ");
+    let mut state = "unknown";
+    for line in bytes
+        .split_inclusive(|b| *b == b'\n')
+        .skip(usize::from(truncated))
+    {
+        if let Some(marker) = line.strip_prefix(prefix.as_bytes()) {
+            match marker {
+                b"impaired\n" => state = "impaired",
+                b"restored\n" => state = "restored",
+                _ => {}
+            }
+        }
+    }
+    state
+}
+
+fn observed_time(record: &Value) -> String {
+    record["observed_at"]
+        .as_f64()
+        .and_then(|seconds| {
+            time::OffsetDateTime::from_unix_timestamp_nanos((seconds * 1_000_000_000.0) as i128)
+                .ok()
+        })
+        .and_then(|when| {
+            when.format(&time::format_description::well_known::Rfc3339)
+                .ok()
+        })
+        .unwrap_or_else(|| "time unavailable".into())
+}
 
 pub(super) fn observe(status: &Path, generation: Option<&str>) -> Value {
     let read = |slot: &str| {
@@ -21,7 +78,7 @@ pub(super) fn observe(status: &Path, generation: Option<&str>) -> Value {
     json!({
         "source":"guest relay observations retained on the host",
         "transport":"unix", "hop":"guest loopback TCP listener to per-agent Unix socket",
-        "boot_phase":"per-run", "run_id":generation,
+        "boot_phase":"per-run", "run_id":generation, "recording":recording(status, generation),
         "listener":read("listener"), "last_failure":read("failure"), "last_recovery":read("recovery")
     })
 }
@@ -31,10 +88,19 @@ pub(super) fn print(relay: &Value, attachment: &Value) {
         "  Host socket   {:<14}Host to configured agent Unix socket",
         attachment["state"].as_str().unwrap_or("unknown")
     );
+    match relay["recording"].as_str() {
+        Some("impaired") => println!(
+            "  Recording     impaired      Guest could not persist observations. Retained entries may be incomplete."
+        ),
+        Some("restored") => println!(
+            "  Recording     restored      Guest published pending observations after a storage failure."
+        ),
+        _ => {}
+    }
     let listener = &relay["listener"];
     if listener["state"] == "observed" {
         println!(
-            "  Guest relay   {:<14}Per-run TCP 127.0.0.1:{} (PID {}, effective UID {})",
+            "  Guest relay   {:<14}Per-run TCP 127.0.0.1:{} (PID {}, effective UID {}) at {}",
             if listener["outcome"] == "listening" {
                 "bound"
             } else {
@@ -42,7 +108,8 @@ pub(super) fn print(relay: &Value, attachment: &Value) {
             },
             listener["port"],
             listener["pid"],
-            listener["euid"]
+            listener["euid"],
+            observed_time(listener)
         );
         if let Some(error) = listener["error"].as_str() {
             println!("    Listen error: {error}");
@@ -68,10 +135,11 @@ pub(super) fn print(relay: &Value, attachment: &Value) {
             continue;
         }
         println!(
-            "  {label:<14}{:<14}Guest TCP to Unix socket, {}: {}",
+            "  {label:<14}{:<14}Guest TCP to Unix socket, {}: {} at {}",
             event["outcome"].as_str().unwrap_or("unknown"),
             event["stage"].as_str().unwrap_or("unknown"),
-            event["error"].as_str().unwrap_or("unknown")
+            event["error"].as_str().unwrap_or("unknown"),
+            observed_time(event)
         );
         if event["retries"].is_number() {
             println!(

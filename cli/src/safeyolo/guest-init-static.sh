@@ -419,7 +419,7 @@ echo 'export HOME=/home/agent' >> /etc/environment
 
 # VZ snapshots need the early vsock relay. On Linux the dedicated proxy
 # directory is mounted at boot and per-run init owns the single listener.
-if [ ! -d /safeyolo/proxy ] && [ -x /safeyolo/guest-proxy-forwarder ]; then
+if [ -z "${SAFEYOLO_RELAY_RUN_ID:-}" ] && [ ! -S /safeyolo/proxy/proxy.sock ] && [ -x /safeyolo/guest-proxy-forwarder ]; then
     setsid nohup /safeyolo/guest-proxy-forwarder >/dev/console 2>&1 </dev/null &
     echo "[static] started guest-proxy-forwarder (pid=$!)" > /dev/console 2>/dev/null || true
 fi

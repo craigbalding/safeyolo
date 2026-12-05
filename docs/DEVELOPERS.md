@@ -1118,7 +1118,10 @@ and terminal callbacks arriving after a timeout. The guest forwarder tests in
 `cli/tests/test_guest_proxy_admission.py` use real socat with a local Unix-socket
 substitute for VZ. The Linux case also executes the native guest helper. Build
 `guest/command` in release mode or set `SAFEYOLO_GUEST_HELPER` to a built Linux
-executable. The tests verify queueing, continued traffic on an existing flow,
+executable. The installed relay check in `tests/blackbox/installed_guest_proxy_relay.py`
+uses a disposable Linux instance and the packaged host launcher to exercise UID
+selection, port 8080, storage recovery, and a controlled Codex turn. The
+admission tests verify queueing, continued traffic on an existing flow,
 slot reuse, and Linux UDS admission. They do not establish the native
 framework's resource ceiling. See [connection admission](microvm-architecture.md#connection-admission-on-macos)
 for the shipped limits and their scope.

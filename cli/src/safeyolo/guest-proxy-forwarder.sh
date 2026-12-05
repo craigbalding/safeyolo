@@ -24,7 +24,7 @@ VSOCK_HOST_PORT=1080
 # Keep the Unix route during a rebind. Init prepares the process-name symlink
 # while privileged, then runs the listener and every upstream connect as agent.
 ln -sf "$(command -v socat)" /run/sy-proxy-relay
-if [ -d /safeyolo/proxy ] || [ -S "$UDS_PATH" ]; then
+if [ -n "${SAFEYOLO_RELAY_RUN_ID:-}" ] || [ -S "$UDS_PATH" ]; then
     helper="$(dirname "$0")/safeyolo-guest"
     if [ "$(id -u)" = 0 ]; then
         exec setpriv --reuid=agent --regid=agent --init-groups \

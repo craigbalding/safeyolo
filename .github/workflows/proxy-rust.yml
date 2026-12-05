@@ -33,6 +33,7 @@ on:
       - "scripts/build_guest_command.sh"
       - "tests/proxy_contracts/**"
       - "tests/blackbox/proxy_backend.py"
+      - "tests/blackbox/installed_guest_proxy_relay.py"
       - "tests/blackbox/run-tests.sh"
       - "tests/test_blackbox_harness.py"
       - "tests/test_proxy_rust_coord_fixture.py"
@@ -216,7 +217,7 @@ jobs:
             BASE=HEAD~1
           fi
           git diff --name-only "$BASE" HEAD > "$RUNNER_TEMP/changed-paths"
-          if grep -Eq '^(proxy/|host-executor/|jobs/|scripts/build_hyperlight_jobs\.py$|tests/proxy_contracts/test_(native_policy_cli|native_human_cli|first_agent_launch)\.py$|tests/test_proxy_rust_coord_fixture\.py$|scripts/(cargo_with_space|rust_cache_command)\.sh$|\.github/workflows/(proxy-rust|guest-test-inputs|ci)\.yml$)' "$RUNNER_TEMP/changed-paths"; then
+          if grep -Eq '^(tests/blackbox/installed_guest_proxy_relay\.py$|proxy/|host-executor/|jobs/|scripts/build_hyperlight_jobs\.py$|tests/proxy_contracts/test_(native_policy_cli|native_human_cli|first_agent_launch)\.py$|tests/test_proxy_rust_coord_fixture\.py$|scripts/(cargo_with_space|rust_cache_command)\.sh$|\.github/workflows/(proxy-rust|guest-test-inputs|ci)\.yml$)' "$RUNNER_TEMP/changed-paths"; then
             echo 'rust=true' >> "$GITHUB_OUTPUT"
           elif [ "$?" -ne 1 ]; then
             echo 'ERROR: changed-path matcher failed' >&2
@@ -228,7 +229,7 @@ jobs:
             echo 'ERROR: changed-path matcher failed' >&2
             exit 2
           fi
-          if grep -Eq '^(guest/command/|proxy/src/(guest_commands|host_lifecycle)|scripts/(build_guest_command|install_native)|cli/src/safeyolo/(guest-|vm\.py|agent_command_supervisor)|cli/tests/test_(agent_command_supervisor|guest_command_observation|vm_recovery_recipe))' "$RUNNER_TEMP/changed-paths"; then
+          if grep -Eq '^(tests/blackbox/installed_guest_proxy_relay\.py$|guest/command/|proxy/src/(guest_commands|host_lifecycle)|scripts/(build_guest_command|install_native)|cli/src/safeyolo/(guest-|vm\.py|agent_command_supervisor)|cli/tests/test_(agent_command_supervisor|guest_command_observation|vm_recovery_recipe))' "$RUNNER_TEMP/changed-paths"; then
             echo 'guest=true' >> "$GITHUB_OUTPUT"
           elif [ "$?" -ne 1 ]; then
             echo 'ERROR: changed-path matcher failed' >&2
@@ -486,6 +487,19 @@ jobs:
             guest/command/target/release/safeyolo-coord*
           retention-days: 7
           if-no-files-found: error
+
+      - name: Verify stock installed Linux guest proxy relay
+        if: github.event_name == 'pull_request' && needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.guest == 'true'
+        env:
+          RELAY_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          if git diff --quiet "$RELAY_BASE...HEAD" -- guest/command/src/proxy_forwarder.rs cli/src/safeyolo/guest-proxy-forwarder.sh proxy/src/host_commands/guest_relay.rs tests/blackbox/installed_guest_proxy_relay.py; then exit 0; fi
+          case_dir=$(mktemp -d "$HOME/relay.XXXXXX")
+          "$RUNNER_TEMP/uds-host-package/install.sh" --instance-dir "$case_dir/instance" --command-dir "$case_dir/bin" --yes
+          codex=$(find "$RUNNER_TEMP/codex-execpolicy/node_modules/@openai/codex-linux-x64" -type f -name codex -print -quit)
+          test -x "$codex"
+          .venv/bin/python tests/blackbox/installed_guest_proxy_relay.py --instance "$case_dir/instance" --project "$case_dir/project" --codex "$codex"
 
       - name: Verify production proxy diagnostics
         if: needs.native-changes.outputs.rust == 'true'
