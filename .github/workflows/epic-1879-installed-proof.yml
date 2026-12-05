@@ -1,0 +1,110 @@
+name: Verify installed approval recovery and retained lookup owners
+on:
+  push:
+    branches: [codex/1879-installed-proof]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - area: installed-approvals
+            revision: 9f61c6ac1d868cfa87fabd097c5ec8bdd4a55274
+          - area: feed-status
+            revision: 50ae790c4148ec2b9de38a14d4e90e3f515270ae
+          - area: diagnostic-receipts
+            revision: d198454d674b03cf7c7eec44d9d41b29a1d0cc96
+          - area: coord-pages
+            revision: 2ab89696cdfd28d0b967c87c795ceed589de37b0
+          - area: audit-explain
+            revision: c958d23e13f1e2f6d21dbd82e9dcc35581487b9f
+    name: ${{ matrix.area }}
+    env:
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      CARGO_BUILD_JOBS: '2'
+      CARGO_TARGET_DIR: ${{ runner.temp }}/epic1879-target
+      SAFEYOLO_BUILD_REVISION: ${{ matrix.revision }}
+      SAFEYOLO_NATS_TEST_INSTANCE: '1'
+      AREA: ${{ matrix.area }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: evidence
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: product
+          ref: ${{ matrix.revision }}
+          persist-credentials: false
+      - if: matrix.area == 'installed-approvals' || matrix.area == 'feed-status'
+        run: |
+          python3 -m venv "$RUNNER_TEMP/fixture-env"
+          "$RUNNER_TEMP/fixture-env/bin/pip" install --quiet tomlkit==0.14.0 pytest==9.0.3 PyYAML==6.0.3
+      - if: matrix.area != 'installed-approvals'
+        working-directory: product
+        env:
+          SAFEYOLO_COORD_DATA_DIR: ${{ runner.temp }}/nats-inputs
+        run: |
+          PYTHONPATH=tests/reference python3 - <<'PYTHON'
+          import os
+          from safeyolo.coord.nats_runtime import ensure_binary
+          with open(os.environ["GITHUB_ENV"], "a") as out:
+              print(f"SAFEYOLO_COORD_NATS_BINARY={ensure_binary()}", file=out)
+          PYTHON
+      - name: Run exact-revision proof
+        working-directory: product/proxy
+        run: |
+          set -o pipefail
+          count=0
+          failed=0
+          native_check() {
+            count=$((count+1))
+            log="$RUNNER_TEMP/native-$count.log"
+            if ! cargo "$@" > "$log" 2>&1; then
+              tail -120 "$log"
+              failed=1
+            fi
+            grep -E '^test result:|PROFILE|BENCH|profile |bytes=|rows=|read_ms=' "$log" | tee -a "$GITHUB_STEP_SUMMARY" || true
+          }
+          export NO_PROXY='*' no_proxy='*'
+          unset HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy
+          product="$GITHUB_WORKSPACE/product"
+          fixtures="$GITHUB_WORKSPACE/evidence/.github/epic-1879"
+          py="$RUNNER_TEMP/fixture-env/bin/python"
+          case "$AREA" in
+            installed-approvals)
+              cargo build --locked --bin safeyolo --bin safeyolo-proxy --bin safeyolo-coord
+              REVIEW_PRODUCT_ROOT="$product" REVIEW_HOST_COUNT=25000 "$py" "$fixtures/installed_approvals.py" "$CARGO_TARGET_DIR/debug" | tee -a "$GITHUB_STEP_SUMMARY"
+              ;;
+            feed-status)
+              native_check test --locked -p safeyolo-proxy --lib measure_retained_ -- --ignored --nocapture --test-threads=1
+              native_check test --locked -p safeyolo-proxy --lib policy_feeds:: -- --test-threads=1
+              native_check test --locked -p safeyolo-proxy --lib signals:: -- --test-threads=1
+              native_check test --locked -p safeyolo-proxy --test native_signals -- --include-ignored --test-threads=1
+              native_check test --locked -p safeyolo-proxy --test native_policy_feeds -- --test-threads=1
+              cargo build --locked --bin safeyolo --bin safeyolo-proxy
+              export PYTHONPATH="$product:$product/tests/reference" READ_PROFILE_CLI="$CARGO_TARGET_DIR/debug/safeyolo" READ_PROFILE_PROXY="$CARGO_TARGET_DIR/debug/safeyolo-proxy"
+              "$py" "$fixtures/named_feeds.py" | tee -a "$GITHUB_STEP_SUMMARY"
+              "$py" "$fixtures/response_status.py" | tee -a "$GITHUB_STEP_SUMMARY"
+              ;;
+            diagnostic-receipts)
+              native_check test --locked -p safeyolo-proxy --test diagnostic_disclosure -- --include-ignored --test-threads=1 --nocapture
+              native_check test --locked -p safeyolo-proxy --lib sweeps_legacy_changed_locked_and_expired_receipts_after_restart -- --test-threads=1
+              ;;
+            coord-pages)
+              native_check test --locked -p safeyolo-coord-timeline
+              for filter in room_sections_batch_attestations ten_timeline_summaries_do_not_scan_unrelated_room_history state_rechecks_authority_and_advertisements_after_paused_provider_io combined_status_refreshes_work_and_brief_during_provider_io; do
+                native_check test --locked -p safeyolo-proxy --lib "$filter" -- --test-threads=1
+              done
+              ;;
+            audit-explain)
+              native_check test --locked -p safeyolo-proxy --test agent_api_explain -- --test-threads=1
+              ;;
+          esac
+          exit "$failed"
