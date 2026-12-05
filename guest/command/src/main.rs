@@ -5,6 +5,7 @@ mod desktop_bridge;
 mod desktop_probe;
 mod extra_mount;
 mod git_credential;
+mod investigate;
 mod lab_evidence;
 mod observation;
 mod probe;
@@ -173,6 +174,7 @@ fn run() -> Result<i32, Error> {
         std::env::var_os("SAFEYOLO_COMMAND_SUPERVISOR_STOP"),
     )?;
     match args.as_slice() {
+        [cmd, entry, rest @ ..] if cmd == "investigate" => investigate::run(Path::new(entry), rest),
         [capture, action] if capture == "vmcore" && action == "prepare" => vmcore::prepare(&paths),
         [capture, action] if capture == "vmcore" && action == "status" => vmcore::status(&paths),
         [clock] if clock == "clock-sync" => clock::run(false),

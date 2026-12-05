@@ -1177,8 +1177,10 @@ the configured TTL limit. An explicit request header has no expiry.
 
 ## Recover from a failed operation
 
-If an agent can still respond, open a troubleshooting session on the host. For a
-running agent named `adviser`, use `safeyolo troubleshoot adviser`. If the main
+If an agent can still respond, describe the failure in its existing chat, for
+example “I can’t list SafeYOLO approvals.” When it needs host evidence, the
+agent can give you the command to share it. For a running agent named
+`adviser`, use `safeyolo troubleshoot adviser`. If the main
 CLI fails during startup, run `safeyolo-troubleshoot adviser` in the same shell.
 Both commands select the same instance and open the same kind of session. For an
 explicit instance, put `--instance-dir PATH` before the command or, with the
@@ -1186,8 +1188,8 @@ direct entry point, before the agent name. If you upgraded an older installation
 and the fallback is missing from your PATH, use the executable in the instance's
 `bin` directory, for example `~/.safeyolo/bin/safeyolo-troubleshoot adviser`.
 
-In the existing chat, ask “Investigate why my grant approval timed out,” or
-describe the failure you actually saw. The agent's SafeYOLO skill opens
+Continue the conversation after opening the session. The agent checks again
+on your next relevant message. Its SafeYOLO skill runs
 `/safeyolo/investigate` in its own sandbox, reads current observations, and
 follows relevant references. It can inspect host-observed runtime, recorded
 launches, saved support grants, recorded approvals, and retained Coord references
