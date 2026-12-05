@@ -843,39 +843,25 @@ fn measure_retained_feed_status() {
         let write = std::time::Instant::now();
         atomic(&path, &snapshot).unwrap();
         let write = write.elapsed();
-        let start = std::time::Instant::now();
-        for _ in 0..10 {
-            let view = status(root).unwrap();
-            assert_eq!(view["sources"]["test"]["snapshot"]["entries"], count);
-        }
-        let status_ms = start.elapsed().as_micros() / 10;
-        let publish = std::time::Instant::now();
-        save_accepted(&directory(root, "test"), &snapshot).unwrap();
-        let write_us = publish.elapsed().as_micros();
-        let start = std::time::Instant::now();
+        let hint = directory(root, "test").join("accepted.status");
+        assert!(!hint.exists());
+        let cold = std::time::Instant::now();
+        let view = status(root).unwrap();
+        let cold = cold.elapsed().as_micros();
+        assert_eq!(view["sources"]["test"]["snapshot"]["entries"], count);
+        let warm = std::time::Instant::now();
         for _ in 0..10 {
             assert_eq!(
                 status(root).unwrap()["sources"]["test"]["snapshot"]["entries"],
                 count
             );
         }
+        let warm = warm.elapsed().as_micros() / 10;
+        let size = fs::metadata(&hint).map_or(0, |m| m.len());
+        assert_eq!(size > 0, count == 50_000);
         eprintln!(
-            "feed compact status_us={} write_us={write_us} hint_bytes={}",
-            start.elapsed().as_micros() / 10,
-            fs::metadata(directory(root, "test").join("accepted.status"))
-                .map(|m| m.len())
-                .unwrap_or(0)
-        );
-        let small = serde_json::to_vec(&snapshot.status()).unwrap();
-        let start = std::time::Instant::now();
-        for _ in 0..10 {
-            std::hint::black_box(serde_json::from_slice::<Value>(&small).unwrap());
-        }
-        eprintln!(
-            "feed entries={count} accepted_bytes={} status_us={status_ms} compact_bytes={} compact_decode_us={} write_us={}",
+            "feed entries={count} accepted_bytes={} canonical_write_us={} cold_status_us={cold} warm_status_us={warm} hint_bytes={size}",
             fs::metadata(&path).unwrap().len(),
-            small.len(),
-            start.elapsed().as_micros() / 10,
             write.as_micros()
         );
     }
@@ -893,6 +879,7 @@ fn compact_status_tracks_canonical_versions_limits_and_legacy_files() {
     let mut old = accepted(&source, "first", "a.test", now());
     old.entries = (0..4000).map(|i| format!("{i}.example.test")).collect();
     atomic(&path, &old).unwrap();
+    assert!(!feed.join("accepted.status").exists());
     assert_eq!(
         status_snapshot(root, "test", &source)
             .unwrap()
@@ -900,7 +887,6 @@ fn compact_status_tracks_canonical_versions_limits_and_legacy_files() {
             .entries,
         4000
     );
-    save_accepted(&feed, &old).unwrap();
     assert!(feed.join("accepted.status").exists());
     let saved = fs::read(feed.join("accepted.status")).unwrap();
 
@@ -908,7 +894,7 @@ fn compact_status_tracks_canonical_versions_limits_and_legacy_files() {
     next.version = "second".into();
     next.entries.pop();
     next.expires_at = Some(now() - 1);
-    save_accepted(&feed, &next).unwrap();
+    atomic(&path, &next).unwrap();
     // An interrupted/out-of-order hint write cannot pair two revisions.
     fs::write(feed.join("accepted.status"), &saved).unwrap();
     let v = status(root).unwrap();
@@ -916,7 +902,14 @@ fn compact_status_tracks_canonical_versions_limits_and_legacy_files() {
     assert_eq!(report["snapshot"], next.status());
     assert_eq!(report["stale"], true);
 
-    save_accepted(&feed, &old).unwrap();
+    atomic(&path, &old).unwrap();
+    assert_eq!(
+        status_snapshot(root, "test", &source)
+            .unwrap()
+            .unwrap()
+            .entries,
+        4000
+    );
     let mut damaged: Value =
         serde_json::from_slice(&fs::read(feed.join("accepted.status")).unwrap()).unwrap();
     damaged["v1"][1]["entries"] = json!(12);
@@ -945,11 +938,12 @@ fn concurrent_status_never_pairs_count_and_digest_from_different_publications() 
     b.version = "second".into();
     b.source_sha256 = "second".into();
     b.entries.pop();
-    save_accepted(&feed, &a).unwrap();
+    let path = feed.join("accepted.json");
+    atomic(&path, &a).unwrap();
     std::thread::scope(|scope| {
         let writer = scope.spawn(|| {
             for snapshot in [&b, &a].into_iter().cycle().take(12) {
-                save_accepted(&feed, snapshot).unwrap();
+                atomic(&path, snapshot).unwrap();
             }
         });
         for _ in 0..40 {

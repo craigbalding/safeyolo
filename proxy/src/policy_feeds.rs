@@ -303,36 +303,36 @@ impl Snapshot {
     }
 }
 
-fn save_accepted(dir: &Path, snapshot: &Snapshot) -> Result<(), Error> {
-    crate::policy_feeds::status_projection::write(
-        &dir.join("accepted.json"),
-        &dir.join("accepted.status"),
-        snapshot,
-        || snapshot.summary(),
-    )
-}
-
 fn status_snapshot(
     root: &Path,
     name: &str,
     source: &Source,
 ) -> Result<Option<Snapshot<usize>>, Error> {
     let dir = directory(root, name);
-    if let Some(summary) = crate::policy_feeds::status_projection::read::<Snapshot<usize>>(
+    let identity = source.identity();
+    let summary = status_projection::read(
         &dir.join("accepted.json"),
         &dir.join("accepted.status"),
         source.max_bytes * 4 + 65536,
-    ) {
-        if summary.config_identity != source.identity() {
-            return Ok(None);
-        }
-        if summary.source != name || summary.entries > source.max_entries {
-            return Err("feed snapshot does not match its source".into());
-        }
-        Ok(Some(summary))
-    } else {
-        Ok(snapshot(root, name, source, "accepted.json")?.map(|snapshot| snapshot.summary()))
+        |value| {
+            let snapshot: Snapshot =
+                serde_json::from_value(value).map_err(|_| "invalid accepted feed snapshot")?;
+            let cacheable = snapshot.config_identity == identity
+                && snapshot.source == name
+                && snapshot.entries.len() <= source.max_entries;
+            Ok((snapshot.summary(), cacheable))
+        },
+    )?;
+    let Some(summary) = summary else {
+        return Ok(None);
+    };
+    if summary.config_identity != identity {
+        return Ok(None);
     }
+    if summary.source != name || summary.entries > source.max_entries {
+        return Err("feed snapshot does not match its source".into());
+    }
+    Ok(Some(summary))
 }
 
 fn snapshot(
@@ -518,7 +518,7 @@ pub async fn command(root: &Path, args: &[String]) -> Result<(), Error> {
             // Persist before selecting older data: interruption must not leave
             // the newer snapshot's validators attached to the rollback.
             atomic(&dir.join("state.json"), &state)?;
-            save_accepted(&dir,&previous)?;
+            atomic(&dir.join("accepted.json"), &previous)?;
             if let Some(current) = current {
                 atomic(&dir.join("previous.json"), &current)?;
             }
@@ -733,7 +733,7 @@ async fn update(root: &Path, name: &str, source: &Source, state: &mut State) -> 
     if let Some(current) = current {
         atomic(&dir.join("previous.json"), &current)?;
     }
-    save_accepted(&dir, &accepted)?;
+    atomic(&dir.join("accepted.json"), &accepted)?;
     state.etag = downloaded.etag;
     state.last_modified = downloaded.last_modified;
     state.cache_endpoint = Some(downloaded.endpoint);
@@ -815,7 +815,7 @@ pub(crate) fn adopt_signal(
     if let Some(current) = current {
         atomic(&dir.join("previous.json"), &current)?;
     }
-    save_accepted(&dir, &accepted)
+    atomic(&dir.join("accepted.json"), &accepted)
 }
 
 fn show_status(value: &Value) -> Result<(), Error> {
