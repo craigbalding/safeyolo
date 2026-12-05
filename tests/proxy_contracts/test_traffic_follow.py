@@ -1,0 +1,201 @@
+"""Exercise the installed traffic CLI against ordinary proxied HTTP exchanges.
+
+Select matching SAFEYOLO_NATIVE_CLI and SAFEYOLO_RUST_PROXY binaries. These
+contracts launch private instances and need no Rust test compilation.
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import os
+import pty
+import select
+import signal
+import socket
+import subprocess
+import time
+from contextlib import ExitStack, contextmanager
+from pathlib import Path
+
+import pytest
+
+from tests.proxy_contracts.harness import connection, launch_proxy, request
+from tests.proxy_contracts.test_websocket_contract import read_head
+
+POLICY = 'budget=12000\n[hosts]\n"*"={egress="allow"}\n'
+
+
+def command(root, *arguments):
+    proxy = Path(os.environ.get("SAFEYOLO_RUST_PROXY", "proxy/target/debug/safeyolo-proxy"))
+    cli = Path(os.environ.get("SAFEYOLO_NATIVE_CLI", proxy.with_name("safeyolo"))).resolve()
+    return [str(cli), "--instance-dir", str(root), "traffic", "follow", *arguments]
+
+
+@contextmanager
+def follower(root, *arguments):
+    process = subprocess.Popen(command(root, *arguments), stdout=subprocess.PIPE,
+                               stderr=subprocess.PIPE, bufsize=0)
+    try:
+        assert event(process)["event"] == "ready"
+        yield process
+    finally:
+        if process.poll() is None:
+            process.kill()
+        process.wait(timeout=5)
+        process.stdout.close()
+        process.stderr.close()
+
+
+def event(process):
+    assert select.select([process.stdout], [], [], 5)[0], "traffic event did not arrive"
+    line = process.stdout.readline()
+    assert line, process.stderr.read().decode()
+    return json.loads(line)
+
+
+@pytest.mark.parametrize("headers,body", [(False, False), (True, False), (False, True), (True, True)])
+@pytest.mark.parametrize("agent", [None, "alice"])
+def test_follow_selects_fields_and_agents_before_sse_completes(tmp_path, headers, body, agent):
+    root = tmp_path / "instance"
+    arguments = ["--json"]
+    if headers:
+        arguments.append("--headers")
+    if body:
+        arguments.append("--body")
+    if agent:
+        arguments += ["--agent", agent]
+    with ExitStack() as stack:
+        origin = stack.enter_context(socket.socket())
+        origin.bind(("127.0.0.1", 0))
+        origin.listen()
+        origin.settimeout(5)
+        target = f"http://127.0.0.1:{origin.getsockname()[1]}"
+        proxy = stack.enter_context(launch_proxy("rust", root, POLICY, native_product=True, admin_port=0))
+        # A completed exchange before subscription must not be replayed.
+        assert request(proxy.paths["alice"], "http://127.0.0.1:1/before-subscription")[0] == 502
+        following = stack.enter_context(follower(root, *arguments))
+        records = []
+        streams = {}
+        # Both requests remain open together. Headers cannot relabel Bob as Alice.
+        for name in ("alice", "bob"):
+            client = stack.enter_context(connection(proxy.paths[name]))
+            client.putrequest("POST", f"{target}/{name}")
+            client.putheader("X-SafeYolo-Agent", "alice")
+            client.putheader("X-Repeat", "one")
+            client.putheader("X-Repeat", "two")
+            client.putheader("Content-Length", "2")
+            client.endheaders(b"{}")
+            upstream, _ = origin.accept()
+            stack.enter_context(upstream)
+            read_head(upstream)
+            streams[name] = upstream
+            if agent is None or agent == name:
+                head = event(following)
+                assert head["event"] == "request" and head["method"] == "POST"
+                assert head["url"] == f"{target}/{name}"
+                assert ("headers" in head) == headers
+                if headers:
+                    repeated = [v for k, v in head["headers"] if k.lower() == "x-repeat"]
+                    assert repeated == ["one", "two"]
+                records.append(head)
+                if body:
+                    upload = event(following)
+                    assert upload["event"] == "body" and upload["side"] == "request"
+                    assert base64.b64decode(upload["data_base64"]) == b"{}"
+                    records.append(upload)
+        for name in ("bob", "alice"):
+            upstream = streams[name]
+            upstream.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n"
+                             b"X-Repeat: first\r\nX-Repeat: second\r\nConnection: close\r\n\r\n")
+            if agent is None or agent == name:
+                response = event(following)
+                assert response["event"] == "response" and response["status"] == 200
+                assert ("headers" in response) == headers
+                if headers:
+                    repeated = [v for k, v in response["headers"] if k.lower() == "x-repeat"]
+                    assert repeated == ["first", "second"]
+                records.append(response)
+            for payload in (b"data: first\n\n", b"data: second\n\n"):
+                upstream.sendall(payload)
+                if body and (agent is None or agent == name):
+                    chunk = event(following)
+                    assert chunk["event"] == "body" and chunk["side"] == "response"
+                    assert base64.b64decode(chunk["data_base64"]) == payload
+                    assert "headers" not in chunk
+                    records.append(chunk)
+        # Every assertion above precedes origin closure; no completed-body read
+        # can satisfy this test. Each side must use the same authoritative ID.
+        ids = {row["agent"]: row["id"] for row in records if row["event"] == "request"}
+        assert len(set(ids.values())) == (1 if agent else 2)
+        for row in records:
+            assert row["id"] == ids[row["agent"]]
+            assert isinstance(row["timestamp"], (int, float)) and row["timestamp"] > 0
+        assert not select.select([following.stdout], [], [], 0.1)[0], "unselected traffic leaked"
+
+
+def terminal_until(descriptor, needle):
+    output = bytearray()
+    deadline = time.monotonic() + 5
+    while needle not in output:
+        assert select.select([descriptor], [], [], max(0, deadline - time.monotonic()))[0], output
+        output.extend(os.read(descriptor, 65536))
+    return output.decode()
+
+
+def test_follow_terminal_escapes_payload_and_cancels_with_ctrl_c(tmp_path):
+    root = tmp_path / "instance"
+    with ExitStack() as stack:
+        origin = stack.enter_context(socket.socket())
+        origin.bind(("127.0.0.1", 0))
+        origin.listen()
+        origin.settimeout(5)
+        target = f"http://127.0.0.1:{origin.getsockname()[1]}/terminal"
+        proxy = stack.enter_context(launch_proxy("rust", root, POLICY, native_product=True, admin_port=0))
+        pid, terminal = pty.fork()
+        if pid == 0:
+            os.execv(command(root)[0], command(root, "--headers", "--body"))
+        reaped = False
+        try:
+            assert "all agents" in terminal_until(terminal, b"Ctrl-C to stop.")
+            client = stack.enter_context(connection(proxy.paths["alice"]))
+            client.request("GET", target, headers={"X-Terminal": "synthetic-terminal-value"})
+            upstream, _ = origin.accept()
+            stack.enter_context(upstream)
+            read_head(upstream)
+            upstream.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n"
+                             b"Connection: close\r\n\r\ndata: first\x1b[31m end\n\n")
+            display = terminal_until(terminal, b"end\\n\\n")
+            assert "alice" in display and f"> GET {target}" in display
+            assert "synthetic-terminal-value" in display and "< HTTP 200" in display
+            assert "\\u{1b}[31m" in display and "\x1b" not in display
+            print(display)
+            os.write(terminal, b"\x03")
+            terminal_until(terminal, b"^C")
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                found, status = os.waitpid(pid, os.WNOHANG)
+                if found:
+                    reaped = True
+                    assert os.waitstatus_to_exitcode(status) == 0
+                    break
+                time.sleep(0.01)
+            assert reaped, "Ctrl-C did not stop the terminal subscriber"
+        finally:
+            if not reaped:
+                os.kill(pid, signal.SIGKILL)
+                os.waitpid(pid, 0)
+            os.close(terminal)
+
+
+def test_follow_reports_disconnect_and_exits_when_idle_pipe_closes(tmp_path):
+    root = tmp_path / "instance"
+    with launch_proxy("rust", root, POLICY, native_product=True, admin_port=0) as proxy:
+        with follower(root, "--json") as following:
+            following.stdout.close()
+            assert following.wait(timeout=3) == 0
+        with follower(root, "--json") as following:
+            proxy.process.terminate()
+            assert following.wait(timeout=5) != 0
+            error = following.stderr.read().decode()
+            assert "Traffic stream disconnected" in error and "Events may be missing" in error

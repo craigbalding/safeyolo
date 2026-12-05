@@ -262,7 +262,7 @@ nodes:
         - path: proxy/src/audit/Cargo.toml
           sha256: 6ad2ec5bf41bf0cf7379fc25e8907b9c0f6ecbaa46f6a78b21688dd884a57874
         - path: proxy/src/audit/lib.rs
-          sha256: aca079503a92931e1b11b667b90ed43418b44d343ee597222c1918c62dd12085
+          sha256: ae88da4cd96329a6989f16ade9c49d00a074e74cb253f236a11f1172b50856ff
         - path: proxy/src/audit/file_lock.rs
           sha256: 591fd581ef764b0483a0b40ab4b4a55b9b9044642465d763cde795a3fa331d25
         - path: proxy/src/host_boot.rs
@@ -373,7 +373,7 @@ nodes:
         - path: proxy/src/audit/Cargo.toml
           sha256: 6ad2ec5bf41bf0cf7379fc25e8907b9c0f6ecbaa46f6a78b21688dd884a57874
         - path: proxy/src/audit/lib.rs
-          sha256: aca079503a92931e1b11b667b90ed43418b44d343ee597222c1918c62dd12085
+          sha256: ae88da4cd96329a6989f16ade9c49d00a074e74cb253f236a11f1172b50856ff
         - path: proxy/src/audit/file_lock.rs
           sha256: 591fd581ef764b0483a0b40ab4b4a55b9b9044642465d763cde795a3fa331d25
         - path: proxy/src/jobs.rs
@@ -838,7 +838,7 @@ nodes:
         - path: proxy/src/agent_api/coord/work.rs
           sha256: 542bcebf3f9b74cbe05255e4be26e9ffa7f92271d604092b6532eff71c2ec312
         - path: proxy/src/coord_work_schema.sql
-          sha256: 50131bed817beae456c0fbb34dc9f6dfc7d851854ad7bdbf83e680e3a81c7d13
+          sha256: 68a92d4dcd202f784b053adf5289b531366a4bcc7697532bcefe063c4d427fd5
         - path: proxy/src/coord_schema.sql
           sha256: 31b24a8423738d0d06fd5c6bbfe9a5d575738e25459cc6b1629899d3dc50f939
         - path: proxy/tests/native_coord/signals.rs

@@ -153,6 +153,13 @@ impl Completion {
     }
 
     fn apply(&self, observation: &mut Observation, result: Result<StatusCode, ()>) -> bool {
+        if let Some(progress) = self
+            .recording
+            .as_ref()
+            .and_then(|recording| recording.progress.get())
+        {
+            progress.protocol(result.is_ok());
+        }
         observation.terminal = Some(result);
         observation.applied = Some(true);
         observation.protocol = None;

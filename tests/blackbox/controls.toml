@@ -1167,11 +1167,18 @@ scope = "Native process; Linux; host tracer selection"
 adapter = "Independent syscall/DNS observation; tracer unavailable remains a required skip unless explicitly excluded"
 
 [[witnesses]]
-paths = ["tests/proxy_contracts/test_single_event_log.py"]
+paths = ["tests/proxy_contracts/test_single_event_log.py", "tests/proxy_contracts/test_request_diagnosis.py"]
 controls = ["BB-05"]
 kind = "pytest"
 scope = "Native scoped evidence API; host identity"
 adapter = "Real policy traffic and scoped evidence readers"
+
+[[witnesses]]
+paths = ["tests/proxy_contracts/test_traffic_follow.py"]
+controls = ["BB-05"]
+kind = "pytest"
+scope = "Native CLI and proxy; host PTY and pipes; controlled local origins"
+adapter = "Ordinary per-agent HTTP with an open SSE response; no guest or TestContext"
 
 [[witnesses]]
 paths = ["tests/proxy_contracts/test_public_arm_install_workflow.py"]

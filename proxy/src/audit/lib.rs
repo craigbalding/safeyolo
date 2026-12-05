@@ -114,4 +114,4 @@ pub use sanitize::{sanitize, sanitize_with_limit, unicode_range_contains, unicod
 mod command;
 pub use command::{display_command, shell_quote};
 
-pub use nsm::{is_request_decision, is_scoped};
+pub use nsm::{SocketProgress, is_request_decision, is_scoped};
