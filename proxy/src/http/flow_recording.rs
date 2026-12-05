@@ -65,6 +65,7 @@ pub(super) struct Recording {
     enabled_exchange: bool,
     state: Mutex<State>,
     connections: Mutex<Option<crate::connection_events::Flow>>,
+    pub(super) progress: std::sync::OnceLock<Arc<super::response_progress::Progress>>,
 }
 
 /// The service future owns this guard until a connection driver takes over.
@@ -90,6 +91,7 @@ impl Recording {
             request_id,
             enabled_exchange,
             connections: Mutex::new(None),
+            progress: Default::default(),
             state: Mutex::new(State {
                 record: Some(Record::default()),
                 deferred: false,

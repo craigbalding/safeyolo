@@ -12,7 +12,7 @@ use super::{Error, ErrorKind, Result};
 pub(super) fn is_event(name: &str) -> bool {
     matches!(
         name,
-        "network.connection" | "traffic.flow" | "security.indicator"
+        "network.connection" | "traffic.flow" | "traffic.response_progress" | "security.indicator"
     )
 }
 
@@ -99,6 +99,35 @@ enum Endpoint {
     Unix { path: Option<String> },
 }
 
+/// Transport-wide offsets from attachment of the socket observer.
+#[derive(Default, serde::Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SocketProgress {
+    pub read_bytes: u64,
+    pub written_bytes: u64,
+    pub last_read_ms: Option<u64>,
+    pub last_write_ms: Option<u64>,
+    pub read_eof_ms: Option<u64>,
+    pub write_shutdown_ms: Option<u64>,
+    pub elapsed_ms: u64,
+}
+
+impl SocketProgress {
+    fn valid(&self) -> bool {
+        (self.read_bytes > 0) == self.last_read_ms.is_some()
+            && (self.written_bytes > 0) == self.last_write_ms.is_some()
+            && [
+                self.last_read_ms,
+                self.last_write_ms,
+                self.read_eof_ms,
+                self.write_shutdown_ms,
+            ]
+            .into_iter()
+            .flatten()
+            .all(|ms| ms <= self.elapsed_ms)
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Connection {
@@ -123,6 +152,7 @@ struct Connection {
     tls_server_hello: Option<crate::schemas::tls::ServerHelloObservation>,
     tls_sessions: Option<Vec<crate::schemas::tls::TlsSession>>,
     ingress: String,
+    socket_progress: Option<SocketProgress>,
 }
 
 #[derive(Deserialize)]
@@ -151,6 +181,59 @@ struct Flow {
 
 fn http_status(status: Option<u16>) -> bool {
     status.is_none_or(|status| (100..=999).contains(&status))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ResponseProgress {
+    instance_id: String,
+    runtime_id: String,
+    client_connection_id: String,
+    phase: String,
+    upstream_status: u16,
+    prepared_status: Option<u16>,
+    headers_unix_ms: i64,
+    first_data_ms: Option<u64>,
+    last_data_ms: Option<u64>,
+    elapsed_ms: u64,
+    last_progress_age_ms: u64,
+    upstream_body_bytes: u64,
+    downstream_body_bytes: u64,
+    upstream_protocol: String,
+    downstream_body: String,
+    client_receipt: String,
+}
+
+impl ResponseProgress {
+    fn valid(&self) -> bool {
+        required(&[
+            &self.instance_id,
+            &self.runtime_id,
+            &self.client_connection_id,
+        ]) && matches!(
+            self.phase.as_str(),
+            "terminal" | "waiting_for_upstream_data"
+        ) && (100..=999).contains(&self.upstream_status)
+            && self
+                .prepared_status
+                .is_none_or(|s| (100..=999).contains(&s))
+            && self.headers_unix_ms >= 0
+            && self.first_data_ms.is_some() == (self.upstream_body_bytes > 0)
+            && self.first_data_ms.is_some() == self.last_data_ms.is_some()
+            && self.first_data_ms <= self.last_data_ms
+            && self.last_data_ms.unwrap_or(0) <= self.elapsed_ms
+            && self.last_progress_age_ms == self.elapsed_ms - self.last_data_ms.unwrap_or(0)
+            && (self.downstream_body_bytes == 0 || self.prepared_status.is_some())
+            && matches!(
+                self.upstream_protocol.as_str(),
+                "complete" | "aborted" | "unconfirmed"
+            )
+            && matches!(
+                self.downstream_body.as_str(),
+                "complete" | "body_error" | "released_before_eof" | "unobserved" | "in_progress"
+            )
+            && self.client_receipt == "unknown"
+    }
 }
 
 #[derive(Deserialize)]
@@ -190,6 +273,9 @@ fn decode<T: serde::de::DeserializeOwned>(value: Value) -> Result<T> {
 
 impl Connection {
     fn valid(&self) -> bool {
+        if self.socket_progress.as_ref().is_some_and(|p| !p.valid()) {
+            return false;
+        }
         let Ok(start) = OffsetDateTime::parse(&self.started_at, &Rfc3339) else {
             return false;
         };
@@ -258,7 +344,7 @@ pub(super) fn validate(record: &Value) -> Result<()> {
     let name = record["event"].as_str().ok_or_else(invalid)?;
     let expected_kind = match name {
         "network.connection" => "network",
-        "traffic.flow" => "traffic",
+        "traffic.flow" | "traffic.response_progress" => "traffic",
         "security.indicator" => "security",
         name if is_request_decision(name) => {
             if name.starts_with("gateway.") {
@@ -291,6 +377,12 @@ pub(super) fn validate(record: &Value) -> Result<()> {
     }
     let details = Value::Object(details);
     let valid = match name {
+        "traffic.response_progress" => {
+            decode::<ResponseProgress>(details)?.valid()
+                && record["request_id"]
+                    .as_str()
+                    .is_some_and(|id| required(&[id]))
+        }
         "network.connection" => decode::<Connection>(details)?.valid(),
         "traffic.flow" => {
             let flow: Flow = decode(details)?;

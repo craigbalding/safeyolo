@@ -607,6 +607,8 @@ impl Connection {
 struct ObservedStream {
     stream: Option<BoxStream>,
     connection: Connection,
+    attached: std::time::Instant,
+    progress: safeyolo_audit_log::SocketProgress,
 }
 
 pub(crate) fn observe(stream: BoxStream, connection: Option<Connection>) -> BoxStream {
@@ -614,6 +616,8 @@ pub(crate) fn observe(stream: BoxStream, connection: Option<Connection>) -> BoxS
         Some(connection) => Box::new(ObservedStream {
             stream: Some(crate::observations::observe(stream, connection.source())),
             connection,
+            attached: std::time::Instant::now(),
+            progress: Default::default(),
         }),
         None => stream,
     }
@@ -622,6 +626,13 @@ pub(crate) fn observe(stream: BoxStream, connection: Option<Connection>) -> BoxS
 impl Drop for ObservedStream {
     fn drop(&mut self) {
         drop(self.stream.take());
+        self.progress.elapsed_ms = self.attached.elapsed().as_millis() as u64;
+        self.connection
+            .0
+            .facts
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .details["socket_progress"] = json!(self.progress);
     }
 }
 
@@ -631,9 +642,23 @@ impl AsyncRead for ObservedStream {
         cx: &mut Context<'_>,
         buffer: &mut ReadBuf<'_>,
     ) -> Poll<std::io::Result<()>> {
+        let capacity = buffer.remaining();
+        let before = buffer.filled().len();
         let result = Pin::new(self.stream.as_mut().unwrap()).poll_read(cx, buffer);
-        if matches!(result, Poll::Ready(Err(_))) {
-            self.connection.failed("read_error");
+        match result {
+            Poll::Ready(Ok(())) if capacity > 0 => {
+                let elapsed = self.attached.elapsed().as_millis() as u64;
+                let count = buffer.filled().len() - before;
+                if count == 0 {
+                    self.progress.read_eof_ms.get_or_insert(elapsed);
+                } else {
+                    self.progress.read_bytes =
+                        self.progress.read_bytes.saturating_add(count as u64);
+                    self.progress.last_read_ms = Some(elapsed);
+                }
+            }
+            Poll::Ready(Err(_)) => self.connection.failed("read_error"),
+            _ => {}
         }
         result
     }
@@ -646,8 +671,14 @@ impl AsyncWrite for ObservedStream {
         bytes: &[u8],
     ) -> Poll<std::io::Result<usize>> {
         let result = Pin::new(self.stream.as_mut().unwrap()).poll_write(cx, bytes);
-        if matches!(result, Poll::Ready(Err(_))) {
-            self.connection.failed("write_error");
+        match result {
+            Poll::Ready(Ok(count)) if count > 0 => {
+                self.progress.written_bytes =
+                    self.progress.written_bytes.saturating_add(count as u64);
+                self.progress.last_write_ms = Some(self.attached.elapsed().as_millis() as u64);
+            }
+            Poll::Ready(Err(_)) => self.connection.failed("write_error"),
+            _ => {}
         }
         result
     }
@@ -660,8 +691,13 @@ impl AsyncWrite for ObservedStream {
     }
     fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
         let result = Pin::new(self.stream.as_mut().unwrap()).poll_shutdown(cx);
-        if matches!(result, Poll::Ready(Err(_))) {
-            self.connection.failed("write_error");
+        match result {
+            Poll::Ready(Ok(())) => {
+                let elapsed = self.attached.elapsed().as_millis() as u64;
+                self.progress.write_shutdown_ms.get_or_insert(elapsed);
+            }
+            Poll::Ready(Err(_)) => self.connection.failed("write_error"),
+            _ => {}
         }
         result
     }
