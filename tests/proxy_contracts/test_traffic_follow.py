@@ -21,7 +21,7 @@ from pathlib import Path
 import pytest
 
 from safeyolo.rust_proxy import _ensure_signing_ca
-from tests.proxy_contracts.harness import connection, launch_proxy, request
+from tests.proxy_contracts.harness import REPO, connection, launch_proxy, request
 from tests.proxy_contracts.test_http2_contract import origin_certificate
 from tests.proxy_contracts.test_https_contract import intercepted_request, mapped_https_origin
 from tests.proxy_contracts.test_request_diagnosis import initialize
@@ -31,7 +31,7 @@ POLICY = 'budget=12000\n[hosts]\n"*"={egress="allow"}\n'
 
 
 def command(root, *arguments):
-    proxy = Path(os.environ.get("SAFEYOLO_RUST_PROXY", "proxy/target/debug/safeyolo-proxy"))
+    proxy = Path(os.environ.get("SAFEYOLO_RUST_PROXY", REPO / "proxy/target/release/safeyolo-proxy"))
     cli = Path(os.environ.get("SAFEYOLO_NATIVE_CLI", proxy.with_name("safeyolo"))).resolve()
     return [str(cli), "--instance-dir", str(root), "traffic", "follow", *arguments]
 

@@ -676,6 +676,8 @@ Metadata lives in [`controls.toml`](../tests/blackbox/controls.toml). The [assur
 
 - [tests/blackbox/installed_peer_support.py::main](../tests/blackbox/installed_peer_support.py#L347) — Installed driver; actual backend and identities recorded in its own report. Evidence: Real installed process/guest where the driver boots one; owned endpoints; no assertion that manual execution recurs.
   Selection: default `systrap` section `peer-support`; [systrap](../.github/workflows/blackbox.yml) (scheduled/manual; default `systrap` sections); [retained](../.github/workflows/installed-arm64.yml) (conditional CI; default `systrap` sections).
+- [tests/proxy_contracts/test_support_audit_recovery.py](../tests/proxy_contracts/test_support_audit_recovery.py#L108) — Native Linux process; synthetic saved support receipts. Evidence: Real recovery worker and audit sink; kernel file-open observations; no guest execution or grant authorization proof.
+  Exact identities: [source inventory](#witness-tests-proxy-contracts-test-support-audit-recovery-py).
 
 ### BB-19 — Delegated approvals / route exceptions
 
@@ -3067,6 +3069,13 @@ Selection: [test-addons](../.github/workflows/ci.yml) (conditional CI; condition
 - [`tests/test_blackbox_catalogue.py::test_native_host_selection_retains_partial_observations`](../tests/test_blackbox_catalogue.py#L287)
 - [`tests/test_blackbox_catalogue.py::test_native_host_missing_input_is_incomplete_without_dispatch`](../tests/test_blackbox_catalogue.py#L349)
 - [`tests/test_blackbox_catalogue.py::test_native_case_requires_one_executed_test_instead_of_target_pass_text`](../tests/test_blackbox_catalogue.py#L366)
+
+<a id="witness-tests-proxy-contracts-test-support-audit-recovery-py"></a>
+### [`tests/proxy_contracts/test_support_audit_recovery.py`](../tests/proxy_contracts/test_support_audit_recovery.py)
+
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+
+- [`tests/proxy_contracts/test_support_audit_recovery.py::test_recurring_support_recovery_keeps_locks_and_rechecks_changed_generations`](../tests/proxy_contracts/test_support_audit_recovery.py#L108)
 
 <a id="witness-tests-proxy-contracts-test-shared-authority-assurance-py"></a>
 ### [`tests/proxy_contracts/test_shared_authority_assurance.py`](../tests/proxy_contracts/test_shared_authority_assurance.py)
