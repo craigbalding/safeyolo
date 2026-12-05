@@ -129,13 +129,14 @@ fn room_sections_batch_attestations_while_reading_current_linked_reviews() {
     use std::sync::{Arc, Mutex};
     let (root, mut conn, work) = fixture_output();
     let check = request(&mut conn, &work, "check");
-    submit(
+    let selected = submit(
         &mut conn,
         Actor::Agent("carol"),
         requirements(&work, std::slice::from_ref(&check), &[]),
         "link-check",
     )
-    .unwrap();
+    .unwrap()["work"]
+        .clone();
     let policy_path = root.path().join("policy.toml");
     std::fs::write(&policy_path, "[controls.network]\nenabled=false\n").unwrap();
     let policy = crate::policy::Policy::from_path(&policy_path).unwrap();
@@ -182,7 +183,18 @@ fn room_sections_batch_attestations_while_reading_current_linked_reviews() {
         linked, full,
         "adding ordinary displayed Work added statements"
     );
-    eprintln!("room section SQL statements: empty={empty} linked={linked} full={full}");
+    // A dense retained room can share the same review. Each requirement must
+    // still be reconciled with current policy, including a stale subject.
+    conn.execute(
+        "UPDATE coord_work SET document_json=json_set(document_json,'$.acceptance_requirements',json(?1))
+         WHERE json_extract(document_json,'$.title') LIKE 'unrelated-%'",
+        [selected["acceptance_requirements"].to_string()]
+    ).unwrap();
+    let review_heavy = measure(&conn, None, 50, 2);
+    assert!(review_heavy > full);
+    eprintln!(
+        "room section SQL statements: empty={empty} linked={linked} full={full} review-heavy={review_heavy}"
+    );
 }
 
 #[test]
