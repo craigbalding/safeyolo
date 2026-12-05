@@ -262,6 +262,60 @@ fn summary(manifest: &Path, candidate: &Candidate, deployment: &Deployment) {
     }
 }
 
+fn service_handoff(project: &Adoption) -> Result<String, Error> {
+    use std::os::unix::ffi::OsStringExt;
+    let config = host_platform::config_path();
+    let directory = crate::native_config::read(&config)?
+        .gateway_services_dir
+        .ok_or("selected instance's operator service directory is unavailable")?;
+    let command = operator_output::instance_command(&config)?;
+    let mut next = format!(
+        "Review service changes and shared consumers for instance {}. The existing operator catalogue owns these instance-wide definitions in {}.",
+        config.display(),
+        directory.display()
+    );
+    for file in project
+        .candidate
+        .files
+        .values()
+        .filter(|file| file.kind == Kind::Service)
+    {
+        let (source, path) = file
+            .reference
+            .split_once(':')
+            .ok_or("service source reference unavailable")?;
+        let source = percent_encoding::percent_decode_str(source).decode_utf8()?;
+        let root = if source == "project" {
+            safeyolo_project::source_root(
+                project
+                    .source_manifest
+                    .as_deref()
+                    .ok_or("project source unavailable")?,
+            )
+        } else {
+            project
+                .bindings
+                .sources
+                .get(source.as_ref())
+                .cloned()
+                .ok_or("selected service source unavailable")?
+        };
+        let path = root.canonicalize()?.join(std::ffi::OsString::from_vec(
+            percent_encoding::percent_decode_str(path).collect(),
+        ));
+        let service =
+            crate::services::ServiceDefinition::from_yaml(std::str::from_utf8(&file.bytes)?)?;
+        next.push_str(&format!(
+            " Check the reviewed source (SHA256 {}) with: {command} services check {}. After adopting those exact bytes in the operator directory, verify with: {command} services show {}.",
+            file.sha256,
+            crate::host_lifecycle::shell_quote(&path.to_string_lossy()),
+            crate::host_lifecycle::shell_quote(&service.name),
+        ));
+    }
+    next.push_str(" Then repeat agent launch for the same project and instance to prepare a fresh review. Independently adopted dependencies remain with their owners if later project adoption fails. No dependent policy was activated.");
+    Ok(next)
+}
+
 fn prompt(message: &str) -> Result<Option<String>, Error> {
     Ok(crate::terminal_input::prompt(message)?)
 }
@@ -801,9 +855,15 @@ pub(crate) async fn launch(args: &[String]) -> Result<Option<i32>, Error> {
     };
     outcome["review"] = view.clone();
     outcome["approval_id"] = view["approval_id"].clone();
-    if view["status"] == "pending" {
-        if terminal {
-            crate::operator_commands::show_policy_assessment(&view["assessment"]);
+    let service_adoption_required = view["status"] == "dependency_adoption_required";
+    if terminal && (view["status"] == "pending" || service_adoption_required) {
+        crate::operator_commands::show_policy_assessment(&view["assessment"]);
+        if service_adoption_required {
+            println!(
+                "Complete available control source (proposed data; no service has been adopted):"
+            );
+            crate::operator_commands::show_evidence_fields(&outcome["source_changes"], 2);
+        } else {
             println!(
                 "Changed control source (proposed data; v shows complete available before/after text):"
             );
@@ -817,6 +877,8 @@ pub(crate) async fn launch(args: &[String]) -> Result<Option<i32>, Error> {
                 );
             }
         }
+    }
+    if view["status"] == "pending" {
         let decision = if options.review_only {
             Some("defer".into())
         } else if let Some(decision) = &options.decision {
@@ -914,7 +976,11 @@ pub(crate) async fn launch(args: &[String]) -> Result<Option<i32>, Error> {
         return Ok(Some(2));
     }
     if outcome["adopted"] != true {
-        outcome["next_action"]=view.get("next_action").or_else(||view["result"].get("next_action")).cloned().unwrap_or_else(||json!("Inspect this retained review in the same instance; no agent start was attempted."));
+        outcome["next_action"] = if service_adoption_required {
+            json!(service_handoff(&input.project)?)
+        } else {
+            view.get("next_action").or_else(||view["result"].get("next_action")).cloned().unwrap_or_else(||json!("Inspect this retained review in the same instance; no agent start was attempted."))
+        };
         show_result(&outcome)?;
         return Ok(Some(if view["status"] == "rejected" { 0 } else { 2 }));
     }

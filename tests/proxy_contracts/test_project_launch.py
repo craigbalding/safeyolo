@@ -13,6 +13,7 @@ import subprocess
 import tomllib
 
 from tests.proxy_contracts.test_native_coord_operator import terminal
+from tests.proxy_contracts.test_native_project_cli import SERVICE, definition
 from tests.proxy_contracts.test_native_project_cli import project_cli as source_check_cli
 from tests.proxy_contracts.test_project_adoption import (
     BASE,
@@ -127,6 +128,18 @@ def test_unchanged_review_reuses_adopted_choices_and_code_edits(instance, tmp_pa
     assert repeated["adopted"] is True and repeated["effective"] == "active"
     assert repeated["runtime"] == "unchecked"
     assert approval_count(instance) == count
+    resumed = instance.cli("agent", "launch", "--operation-id", repeated["operation_id"], "--review-only")
+    assert resumed.returncode == 0, (resumed.stdout, resumed.stderr)
+    assert json.loads(resumed.stdout)["approval_id"] == first["approval_id"]
+    # Reconcile a lost unchanged-review reply through the caller's original ID.
+    operation = "req-77777777777777777777777777777777"
+    original = instance.cli("project", "review", str(path), "--agent", "worker=alice",
+                            "--bindings", str(tmp_path / "private.toml"), "--operation-id", operation)
+    assert original.returncode == 0, (original.stdout, original.stderr)
+    recovered = instance.cli("approvals", "show", operation)
+    assert recovered.returncode == 0, (recovered.stdout, recovered.stderr)
+    assert json.loads(recovered.stdout)["approval_id"] == first["approval_id"]
+    assert approval_count(instance) == count
     (path.parent.parent / "access.toml").write_text('[hosts]\n"changed.test"={egress="allow"}\n')
     changed = launch(instance, path, "--review-only")
     assert changed["workflow_status"] == "reviewed"
@@ -136,6 +149,27 @@ def test_unchanged_review_reuses_adopted_choices_and_code_edits(instance, tmp_pa
     assert "project.test" in changes[0]["before"]["text"]
     assert "changed.test" in changes[0]["after"]["text"]
     assert "changed.test" not in instance.policy.read_text()
+
+
+def test_terminal_service_handoff_shows_assessment_source_and_selected_instance(instance, tmp_path):
+    directory = tmp_path / "project"
+    path = project(directory, '[agents.worker.services]\nreports="read"\n')
+    service = directory / "reports.yaml"
+    service.write_text(SERVICE)
+    path.write_text(path.read_text() + definition("reports", "service", "reports.yaml"))
+    view = launch(instance, path, "--agent", "worker=alice", "--review-only", code=2)
+    assert view["workflow_status"] == "dependency_adoption_required"
+    assessment = view["review"]["assessment"]
+    assert assessment["service_changes"][0]["after"]["default_host"] == "reports.example.test"
+    with terminal(instance, ["agent", "launch", "--project", str(path), "--agent", "worker=alice"]) as (process, _, until):
+        output = until(b"No dependent policy was activated")
+        assert b"reports.example.test" in output and b"shared consumers" in output
+        assert b"Complete available control source" in output and b"reports.yaml" in output
+        assert str(instance.root / "config.toml").encode() in output
+        assert str(service).encode() in output
+        assert b"services check" in output and b"services show reports" in output
+        assert process.wait(timeout=5) == 2
+    assert instance.policy.read_text() == BASE and approval_count(instance) == 0
 
 
 def test_another_worktree_does_not_silently_reuse_same_named_deployment(instance, tmp_path):

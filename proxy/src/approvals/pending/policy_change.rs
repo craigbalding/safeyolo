@@ -588,6 +588,17 @@ pub(crate) fn prepare_project(
         if let Some(id) = previous {
             let mut view = operator_view(state, writer, &id)?;
             if view["result"]["status"] == "active" {
+                // Reconcile a lost unchanged-review reply through the new
+                // request as well as the original approved record. This adds
+                // no approval and does not replay the adopted policy.
+                writer
+                    .approvals()
+                    .connect()?
+                    .execute(
+                        "INSERT INTO approval_requests VALUES (?1,?2)",
+                        rusqlite::params![input.operation_id, id],
+                    )
+                    .map_err(unavailable)?;
                 view["project_status"] = json!("unchanged");
                 return Ok(view);
             }
