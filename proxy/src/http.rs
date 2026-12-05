@@ -54,6 +54,7 @@ mod policy_checks;
 mod probe;
 mod request_body;
 mod request_context;
+mod response_progress;
 mod selected_ip;
 mod test_context;
 #[cfg(test)]
@@ -5392,6 +5393,25 @@ where
             decision.decision,
         ));
     }
+    // Docker projection owns its own transformed upstream body.
+    if docker_project.is_none()
+        && let Some(events) = &runtime.connection_events
+    {
+        let progress = recording.progress.get_or_init(|| {
+            response_progress::Progress::new(
+                events.clone(),
+                identity,
+                request_id,
+                upstream.status().as_u16(),
+            )
+        });
+        // A short response can have reached parser EOM before header handling.
+        if completion.response_complete() {
+            progress.protocol(true);
+        } else if completion.response_incomplete() {
+            progress.protocol(false);
+        }
+    }
     let upstream = if let Some(project) = docker_project {
         match project
             .response(
@@ -5480,7 +5500,10 @@ where
         return Err("upstream transfer coding cannot be relayed to this client protocol".into());
     }
     let (mut parts, body) = upstream.into_parts();
-    let body = body.boxed();
+    let body = match recording.progress.get() {
+        Some(progress) => progress.upstream(body),
+        None => body,
+    };
     let ghcr_exchange = ghcr_exchange
         .filter(|_| parts.status == StatusCode::OK && !has_non_chunked_transfer_coding);
     let codex_exchange = codex_exchange
@@ -6168,6 +6191,10 @@ pub(crate) fn serve_request(
             .insert("x-safeyolo-request-id", request_id.parse().unwrap());
         if local_live_response && let Some(live) = &live {
             live_view::local_response(live, &reply);
+        }
+        let status = reply.status().as_u16();
+        if let Some(progress) = recording.progress.get() {
+            reply = reply.map(|body| progress.downstream(body, status));
         }
         Ok(reply)
     })
