@@ -191,3 +191,140 @@ fn changing_connection_settings_does_not_reset_revision_authority() {
     assert!(ingest(root, &source, &withdrawn).unwrap());
     assert!(!ingest(root, &source, &withdrawn).unwrap());
 }
+
+#[test]
+#[ignore = "manual retained-read scaling measurement"]
+fn measure_retained_signal_status() {
+    for (count, bytes) in [
+        (1, 100),
+        (30, 100),
+        (30, 16384),
+        (30, 32768),
+        (30, 65536),
+        (1, 262144),
+        (30, 262144),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let mut source = source();
+        source.max_bytes = 524288;
+        source.max_signals = 100;
+        setup(root, &source);
+        let mut size = 0;
+        let body = "x".repeat(bytes);
+        for i in 0..count {
+            let mut u = update(1, &body);
+            u.id = format!("lists.{i}");
+            let path = accepted_path(root, "test", &u.id);
+            save(
+                &path,
+                &Accepted {
+                    source_digest: digest(&source),
+                    update: u,
+                },
+            )
+            .unwrap();
+            size += fs::metadata(&path).unwrap().len();
+        }
+        let start = std::time::Instant::now();
+        for _ in 0..10 {
+            assert_eq!(
+                status(root).unwrap()["sources"]["test"]["accepted"]
+                    .as_array()
+                    .unwrap()
+                    .len(),
+                count
+            );
+        }
+        let status_us = start.elapsed().as_micros() / 10;
+        let start = std::time::Instant::now();
+        for _ in 0..10 {
+            assert!(
+                accepted_key(root, "test", &source, "lists.0")
+                    .unwrap()
+                    .is_some()
+            );
+        }
+        let key_us = start.elapsed().as_micros() / 10;
+        let start = std::time::Instant::now();
+        for _ in 0..10 * count {
+            std::hint::black_box(crate::policy::checks::content_digest(body.as_bytes()));
+        }
+        let hash_us = start.elapsed().as_micros() / 10;
+        let start = std::time::Instant::now();
+        let mut projection_bytes = 0;
+        for path in accepted_paths(root, "test").unwrap() {
+            let item = read_accepted_file(&path, source.max_bytes as u64 + 65536).unwrap();
+            let hint = status_path(root, "test", &path);
+            crate::policy_feeds::status_projection::write(&path, &hint, &item, || {
+                item.status_projection()
+            })
+            .unwrap();
+            projection_bytes += fs::metadata(hint).map(|m| m.len()).unwrap_or(0);
+        }
+        let write_us = start.elapsed().as_micros();
+        let start = std::time::Instant::now();
+        for _ in 0..10 {
+            assert_eq!(
+                status(root).unwrap()["sources"]["test"]["accepted"]
+                    .as_array()
+                    .unwrap()
+                    .len(),
+                count
+            );
+        }
+        eprintln!(
+            "signal compact status_us={} rewrite_all_us={write_us} hint_bytes={projection_bytes}",
+            start.elapsed().as_micros() / 10
+        );
+        eprintln!(
+            "signal count={count} body_bytes={bytes} canonical_bytes={size} status_us={status_us} key_us={key_us} hash_us={hash_us}"
+        );
+    }
+}
+
+#[test]
+fn status_rechecks_source_expiry_and_exact_key_on_large_accepted_list() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let mut source = source();
+    source.max_bytes = 128 * 1024;
+    setup(root, &source);
+    let body = "example.test\n".repeat(4096);
+    let mut u = update(7, &body);
+    u.expires_at = now() - 1;
+    let path = accepted_path(root, "test", &u.id);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let item = Accepted {
+        source_digest: digest(&source),
+        update: u,
+    };
+    let hint = status_path(root, "test", &path);
+    crate::policy_feeds::status_projection::write(&path, &hint, &item, || item.status_projection())
+        .unwrap();
+    assert!(hint.exists());
+    let view = accepted_status(root, "test", &source).unwrap().remove(0);
+    assert_eq!(view["fresh"], false);
+    assert_eq!(
+        view["evidence"]["evidence"]["body_sha256"],
+        crate::policy::checks::content_digest(body.as_bytes())
+    );
+    assert_eq!(view["evidence"]["evidence"]["body_bytes"], body.len());
+    assert!(view["evidence"]["evidence"].get("body").is_none());
+    fs::write(path.with_file_name("unrelated.json"), "{").unwrap();
+    assert_eq!(
+        accepted_key(root, "test", &source, &item.update.id)
+            .unwrap()
+            .unwrap()
+            .update,
+        item.update
+    );
+    fs::remove_file(path.with_file_name("unrelated.json")).unwrap();
+    source.retry_seconds += 1;
+    assert!(
+        accepted_key(root, "test", &source, &item.update.id)
+            .unwrap()
+            .is_none()
+    );
+    assert!(accepted_status(root, "test", &source).unwrap().is_empty());
+}
