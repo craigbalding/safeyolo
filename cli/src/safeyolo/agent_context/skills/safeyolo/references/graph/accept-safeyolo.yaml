@@ -266,7 +266,7 @@ nodes:
         - path: proxy/src/audit/file_lock.rs
           sha256: 591fd581ef764b0483a0b40ab4b4a55b9b9044642465d763cde795a3fa331d25
         - path: proxy/src/host_boot.rs
-          sha256: e56fc8351e36a2a9d0073be817ef842161d5095d7f80226d8e9b9df577b78d07
+          sha256: 5078d43b67061f4b563334597df6c468b011455804b30863dda5524dd8b0c4f3
         - path: guest/build-rootfs.sh
           sha256: ebb58e7846c94e308e5d1c8ba64380c5a5e52e6e5218d4609000698a8afb1612
         - path: proxy/src/jobs.rs
@@ -284,7 +284,7 @@ nodes:
         - path: proxy/src/lib.rs
           sha256: 140ed3da4d86ee4af396e9d2c6d10d1318f3dd9aaa4f176ba9aebc67b2cc030f
         - path: proxy/src/bin/safeyolo.rs
-          sha256: f9b6f65738ca30ee2e9a596964e68d9b63f87630f1fb5b007d8d76b9326e0cb1
+          sha256: 121a43cb3d427eb2b6428c93e4b98516d771dbcee93367e358414b368691ab00
         - path: scripts/run_claude_blackbox.py
           sha256: b876d251146193e999b4a8d163ccfedab2e5cb295220e92f169c64674fc530d6
         - path: tests/blackbox/claude_smoke.py
@@ -298,7 +298,7 @@ nodes:
         - path: tests/blackbox/isolation/installed_ingress.py
           sha256: f8294d354653e3e183e897b9609be21eb7eb977621a75a86663af1858edd9cad
         - path: tests/blackbox/retained_inputs.py
-          sha256: b4c92cd0c417f479eb43e5705b4648af4f9253c99fb8eb2a7b437aa7ac226899
+          sha256: 53f8c09a3d5c6f28253596582620e99ff6da7847ad615b032c773c2c2d4722a2
         - path: tests/blackbox/installed_boundaries.py
           sha256: 50d667952f5fa67ae308d522bb9835ca23fa3d386c32f657a357c32de5c89172
         - path: tests/blackbox/execution_receipt.py
@@ -393,7 +393,7 @@ nodes:
         - path: proxy/src/lib.rs
           sha256: 140ed3da4d86ee4af396e9d2c6d10d1318f3dd9aaa4f176ba9aebc67b2cc030f
         - path: proxy/src/bin/safeyolo.rs
-          sha256: f9b6f65738ca30ee2e9a596964e68d9b63f87630f1fb5b007d8d76b9326e0cb1
+          sha256: 121a43cb3d427eb2b6428c93e4b98516d771dbcee93367e358414b368691ab00
         - path: proxy/src/jobs/vz-guest-init.sh
           sha256: 7fc4a7442ccf50eea20dad24b7bb5659f69875f7853f11da2bb96665fc25dc4b
         - path: proxy/src/jobs/vz-exec.sh
