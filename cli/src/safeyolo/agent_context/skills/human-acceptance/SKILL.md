@@ -27,7 +27,8 @@ description: Use before designing, revising, or handing off any SafeYOLO accepta
 
 Assume the operator is busy and may return after doing other work. Give them a handoff they can use without reconstructing the conversation.
 
-- Keep the original entry point usable while the operator may still be using it. If the test moves, put a prominent pointer at the old entry point where you can safely edit it. Preserve an in-use fixture and its observations.
+- If the test moves, put a prominent pointer at the old entry point where you can safely edit it. Keep an in-use session in place until the operator exits or authorizes stopping it.
+- Before handing over a replacement, retain the previous observations and stop the retired fixture using its own instance controls. Verify its launchers, guest agents, proxies, and listeners have stopped. If it is still running, tell the operator which fixture is active and resolve the overlap before calling the replacement ready.
 - Lead any change notice with what moved or changed, including the directory, fixture, candidate, or command. For a move, print both the previous and current absolute paths. Print the full current path as visible text or inline code, even when you include a link. Name the shell or machine and show the next command in a copyable block.
 - When the operator returns, identify the current test and the next manual step. Explain which earlier observations still apply and any step that must be repeated because of the change.
 
