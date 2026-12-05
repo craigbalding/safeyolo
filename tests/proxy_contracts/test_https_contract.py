@@ -775,7 +775,7 @@ def test_host_flow_records_direct_dial_refusal(proxy_backend, tmp_path):
         with launch_proxy(proxy_backend, tmp_path / "direct", POLICY) as proxy:
             status, headers, _ = request(proxy.paths["alice"], url)
             assert status == 502
-        request_id = dict((k.lower(), v) for k, v in headers.items())["x-safeyolo-request-id"]
+        request_id = {k.lower(): v for k, v in headers.items()}["x-safeyolo-request-id"]
         flow, = [e["details"] for e in proxy.events("traffic.flow") if e["request_id"] == request_id]
         assert flow["first_failure"]["stage"] == "direct_tcp"
         assert flow["first_failure"]["category"] == "connection_refused"
