@@ -1,0 +1,48 @@
+name: Independent index acceptance
+on:
+  push:
+    branches: [codex/independent-index-evidence]
+permissions:
+  contents: read
+jobs:
+  obligations:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: edb52ca00457d079d4b5b335a8a045f22ffab3ef
+          persist-credentials: false
+      - working-directory: proxy
+        run: |
+          set -o pipefail
+          cargo test --locked -p safeyolo-proxy --lib coord_rooms::work::tests::automatic_tests -- --test-threads=1 2>&1 | tee "$RUNNER_TEMP/automatic.log"
+          echo "::notice::$(grep 'test result:' "$RUNNER_TEMP/automatic.log")"
+  adoption:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      SAFEYOLO_BUILD_PROFILE: debug
+      SAFEYOLO_RUST_PROXY: ${{ github.workspace }}/proxy/target/debug/safeyolo-proxy
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 43dcc22abee962e57abd02732c90d994f6e2df0d
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d
+        with:
+          version: "0.12.8"
+      - run: uv sync --frozen --group dev --python 3.12
+      - working-directory: proxy
+        run: cargo build --locked -p safeyolo-proxy --bin safeyolo --bin safeyolo-proxy
+      - run: |
+          set -o pipefail
+          uv run --frozen pytest -q tests/proxy_contracts/test_project_adoption.py | tee "$RUNNER_TEMP/adopt.log"
+          echo "::notice::$(tail -1 "$RUNNER_TEMP/adopt.log")"
