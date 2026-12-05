@@ -1186,17 +1186,21 @@ direct entry point, before the agent name. If you upgraded an older installation
 and the fallback is missing from your PATH, use the executable in the instance's
 `bin` directory, for example `~/.safeyolo/bin/safeyolo-troubleshoot adviser`.
 
-Opening the session lets the named sandbox read operational metadata across the
-selected instance until you press Ctrl-C. The terminal prints the guest query
-command. In the agent's existing conversation, ask it to list references and
-follow them. For example, it can follow a recorded approval's request ID to
-retained audit events and flow metadata while Admin is offline. A recorded
-approval alone does not establish that the policy change took effect.
+In the existing chat, ask “Investigate why my grant approval timed out,” or
+describe the failure you actually saw. The agent's SafeYOLO skill opens
+`/safeyolo/investigate` in its own sandbox, reads current observations, and
+follows relevant references. It can inspect host-observed runtime, recorded
+launches, saved support grants, recorded approvals, and retained Coord references
+even when Admin is offline. A request ID can also lead to retained audit events
+and flow metadata. Check the recorded instance and runtime before correlating
+events. Longer histories include continuation references. Captured bodies
+appear as sensitive references.
 
-The agent can also inspect saved agents and support grants, host observations of
-a sandbox, its recorded launch, and retained Coord membership and work references.
-Longer result sets include a continuation reference. Captured bodies appear as
-sensitive references and cannot be opened in an ordinary read.
+The host binds the session to the selected instance, durable agent ID and
+verified sandbox generation. Only that sandbox receives the session files
+through its private mounts. Processes that can act inside that sandbox share
+its access. Each read is checked before work and before delivery. Press Ctrl-C
+to close your session. Restarting or replacing the sandbox ends its access.
 
 Command Centre's agent and approval lists report each read separately. A list
 that has not loaded is unknown. A successful empty read says there are no entries

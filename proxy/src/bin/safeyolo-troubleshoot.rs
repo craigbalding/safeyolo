@@ -23,7 +23,7 @@ async fn run() -> Result<i32, Error> {
     }
     let mut json = false;
     let (selected, explicit_root) = selection::selection(&mut args, &mut json)?;
-    const HELP: &str = "Usage: safeyolo-troubleshoot [--instance-dir PATH | --config FILE] [--json] AGENT\nLet the running agent read instance-wide operational metadata. Press Ctrl-C to close.";
+    const HELP: &str = "Usage: safeyolo-troubleshoot [--instance-dir PATH | --config FILE] [--json] AGENT\nLet the running agent investigate instance-wide operational state. Describe the failure in its existing chat. Press Ctrl-C to close.";
     if matches!(args.as_slice(), [flag] if flag == "--help" || flag == "-h") {
         println!("{HELP}");
         return Ok(0);

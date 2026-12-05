@@ -7405,7 +7405,7 @@
     {
       "path": "troubleshoot",
       "args": "AGENT",
-      "purpose": "Let a running agent read instance-wide operational metadata until Ctrl-C. Use safeyolo-troubleshoot if the main CLI cannot start.",
+      "purpose": "Let a running agent investigate instance-wide operational state. Describe the failure in its existing chat. Press Ctrl-C to close. Use safeyolo-troubleshoot if the main CLI cannot start.",
       "options": [],
       "aliases": [],
       "example": "troubleshoot adviser",

@@ -14,6 +14,44 @@ use tokio::signal::unix::{SignalKind, signal};
 const SESSION_PREFIX: &str = ".safeyolo-troubleshoot-";
 const GUEST_HELPER: &str = include_str!("troubleshoot_guest.py");
 
+const INVESTIGATE: &str = "/safeyolo/investigate";
+const INVESTIGATION_GUIDE: &str = include_str!(
+    "../../../cli/src/safeyolo/agent_context/skills/safeyolo/references/investigate.md"
+);
+
+fn publish(path: &Path, contents: &str) -> Result<(), Error> {
+    let mut temporary = tempfile::NamedTempFile::new_in(path.parent().ok_or("missing share")?)?;
+    temporary.write_all(contents.as_bytes())?;
+    temporary
+        .as_file()
+        .set_permissions(fs::Permissions::from_mode(0o644))?;
+    temporary.persist(path)?;
+    Ok(())
+}
+
+// The harness skill links resolve into this host-owned read-only guest mount.
+// An upgrade can open a session long before the operator restarts the guest.
+fn refresh_investigation_guide(share: &Path) -> Result<(), Error> {
+    let skill = share.join("skills/safeyolo");
+    fs::create_dir_all(skill.join("references"))?;
+    publish(
+        &skill.join("references/investigate.md"),
+        INVESTIGATION_GUIDE,
+    )?;
+    let entry = skill.join("SKILL.md");
+    let mut text = match fs::read_to_string(&entry) {
+        Ok(text) => text,
+        Err(error) if error.kind() == ErrorKind::NotFound =>
+            "---\nname: safeyolo\ndescription: Help the operator investigate a SafeYOLO instance.\n---\n".to_owned(),
+        Err(error) => return Err(error.into()),
+    };
+    if !text.contains("(references/investigate.md)") {
+        text.push_str("\nWhen asked to investigate or troubleshoot this running instance, follow [Investigate a running SafeYOLO instance](references/investigate.md) and make the first read yourself.\n");
+        publish(&entry, &text)?;
+    }
+    Ok(())
+}
+
 pub(crate) fn clear_troubleshooting_sessions(
     share: &Path,
     status: &Path,
@@ -191,13 +229,18 @@ pub(super) async fn run(name: &str) -> Result<i32, Error> {
     )?;
     let inbox = files.tempfile_in(directory.join("status"))?;
     let helper = session.path().join("query");
-    fs::write(&helper, GUEST_HELPER.replace("@INBOX@", &inbox_name))?;
+    fs::write(&helper, GUEST_HELPER)?;
     fs::set_permissions(&helper, fs::Permissions::from_mode(0o644))?;
     inbox
         .as_file()
         .set_permissions(fs::Permissions::from_mode(0o666))?;
     fs::set_permissions(session.path(), fs::Permissions::from_mode(0o755))?;
-    let query = Path::new("/safeyolo").join(helper.strip_prefix(directory.join("config-share"))?);
+    publish(&share.join("investigate"), GUEST_HELPER)?;
+    if let Err(error) = refresh_investigation_guide(&share) {
+        eprintln!(
+            "Could not refresh the investigator’s skill guide: {error}. The guest entry point is {INVESTIGATE}."
+        );
+    }
     let check = || -> Result<(), Error> {
         if current().as_ref() != Some(&recipient) {
             return Err(format!(
@@ -211,14 +254,16 @@ pub(super) async fn run(name: &str) -> Result<i32, Error> {
     if operator_output::json_requested() {
         operator_output::json(
             &json!({"instance_dir":root,"agent":name,"agent_id":recipient.agent_id,
-            "run_id":recipient.run_id,"scope":"instance-wide operational metadata","guest_query":query}),
+            "run_id":recipient.run_id,"scope":"instance-wide operational metadata","guest_query":INVESTIGATE}),
         )?;
     } else {
         println!(
-            "Sharing instance-wide operational metadata from {} with {name}: agents, saved support grants, recorded approvals, audit, Coord and flows.",
+            "Sharing instance-wide operational metadata from {} with {name}: agents, launches, saved support grants, recorded approvals, audit, Coord and flows.",
             root.display()
         );
-        println!("Ask {name} to run: python3 {} list", query.display());
+        println!(
+            "In your existing chat with {name}, describe the failure and ask it to investigate."
+        );
         println!("Press Ctrl-C to close this session.");
     }
     std::io::stdout().flush()?;
@@ -271,6 +316,25 @@ mod tests {
     use std::time::Instant;
 
     #[test]
+    fn existing_guest_can_find_the_guide_without_restarting() {
+        let share = tempfile::tempdir().unwrap();
+        let skill = share.path().join("skills/safeyolo");
+        fs::create_dir_all(&skill).unwrap();
+        let path = skill.join("SKILL.md");
+        let prior = "---\nname: safeyolo\n---\nExisting installed guidance.\n";
+        fs::write(&path, prior).unwrap();
+        refresh_investigation_guide(share.path()).unwrap();
+        refresh_investigation_guide(share.path()).unwrap();
+        let updated = fs::read_to_string(path).unwrap();
+        assert!(updated.starts_with(prior));
+        assert_eq!(updated.matches("(references/investigate.md)").count(), 1);
+        assert_eq!(
+            fs::read_to_string(skill.join("references/investigate.md")).unwrap(),
+            INVESTIGATION_GUIDE
+        );
+    }
+
+    #[test]
     fn replacement_run_removes_only_previous_session_files() {
         let share = tempfile::tempdir().unwrap();
         let status = tempfile::tempdir().unwrap();
@@ -293,16 +357,39 @@ mod tests {
 
     #[tokio::test]
     async fn guest_helper_queries_the_host_and_cannot_reuse_a_stale_reply() {
-        let session = tempfile::tempdir().unwrap();
-        let inbox = tempfile::NamedTempFile::new().unwrap();
-        let helper = session.path().join("query");
+        let share = tempfile::tempdir().unwrap();
+        let status = tempfile::tempdir().unwrap();
+        let session = tempfile::Builder::new()
+            .prefix(SESSION_PREFIX)
+            .tempdir_in(share.path())
+            .unwrap();
+        let inbox =
+            fs::File::create_new(status.path().join(session.path().file_name().unwrap())).unwrap();
+        let helper = share.path().join("investigate");
+        let guest = GUEST_HELPER.replace(
+            "Path(\"/safeyolo-status\")",
+            &format!("Path({:?})", status.path()),
+        );
+        fs::write(&helper, &guest).unwrap();
+        fs::write(session.path().join("query"), &guest).unwrap();
+        fs::write(session.path().join(".recipient-generation"), "current").unwrap();
         fs::write(
-            &helper,
-            GUEST_HELPER.replace("/safeyolo-status/@INBOX@", inbox.path().to_str().unwrap()),
+            share.path().join("host-launch-context.json"),
+            r#"{"generation":"current","agent_id":"ag-adviser"}"#,
         )
         .unwrap();
+        // A killed host can leave a newer same-run directory behind.
+        // Discovery must still find the responder and send reads only there.
+        let abandoned = tempfile::Builder::new()
+            .prefix(SESSION_PREFIX)
+            .tempdir_in(share.path())
+            .unwrap();
+        fs::write(abandoned.path().join(".recipient-generation"), "current").unwrap();
+        let unused = status.path().join(abandoned.path().file_name().unwrap());
+        fs::write(&unused, "").unwrap();
         let mut previous = None;
         for args in [
+            vec![],
             vec!["list"],
             vec!["read", "proxy/process"],
             vec!["read", "proxy/process"],
@@ -317,7 +404,7 @@ mod tests {
             let deadline = Instant::now() + Duration::from_secs(8);
             while guest.try_wait().unwrap().is_none() {
                 reply_to_request(
-                    inbox.as_file(),
+                    &inbox,
                     session.path(),
                     &mut previous,
                     &|| Ok(()),
@@ -331,7 +418,11 @@ mod tests {
             let output = guest.wait_with_output().unwrap();
             assert!(output.status.success());
             let result: Value = serde_json::from_slice(&output.stdout).unwrap();
-            if args[0] == "list" {
+            if args.is_empty() {
+                assert!(result["observations"][0]["verified"].is_boolean());
+                assert_eq!(result["observations"][1]["reference"], "agents/ag-adviser");
+                assert!(result["references"].as_array().unwrap().len() >= 4);
+            } else if args[0] == "list" {
                 assert_eq!(result["references"][0], "proxy/process");
             } else {
                 assert_eq!(result["reference"], "proxy/process");
@@ -339,15 +430,30 @@ mod tests {
             }
             assert_ne!(previous, last);
         }
+        assert!(
+            fs::read_to_string(&unused)
+                .unwrap()
+                .lines()
+                .next()
+                .unwrap()
+                .ends_with(" list")
+        );
+        fs::write(
+            share.path().join("host-launch-context.json"),
+            r#"{"generation":"replacement","agent_id":"ag-adviser"}"#,
+        )
+        .unwrap();
+        let closed = Command::new("python3").arg(&helper).output().unwrap();
+        assert!(!closed.status.success());
+        assert!(String::from_utf8_lossy(&closed.stderr).contains("No troubleshooting session"));
         let reply = session.path().join("reply.json");
         let before = fs::read(&reply).unwrap();
         inbox
-            .as_file()
             .write_at(format!("{} list\n", uuid::Uuid::new_v4()).as_bytes(), 0)
             .unwrap();
         assert!(
             reply_to_request(
-                inbox.as_file(),
+                &inbox,
                 session.path(),
                 &mut previous,
                 &|| Err("recipient changed".into()),
@@ -360,7 +466,7 @@ mod tests {
         let valid = std::cell::Cell::new(true);
         assert!(
             reply_to_request(
-                inbox.as_file(),
+                &inbox,
                 session.path(),
                 &mut previous,
                 &|| if valid.get() {

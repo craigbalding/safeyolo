@@ -214,3 +214,7 @@ pub(super) async fn answer(query: &str) -> Value {
 #[cfg(test)]
 #[path = "state_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "inventory_tests.rs"]
+mod inventory_tests;
