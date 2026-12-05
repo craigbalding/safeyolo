@@ -46,8 +46,9 @@ jobs:
               text=log.read_text(errors="replace").splitlines()
               failed=[line[line.index(match.group(0)):] for line in text if (match:=re.search(r"(?:FAILED|ERROR) (?:tests|cli)/",line))]
               if not failed: failed=[line.partition(" ")[-1] for line in text if any(key in line for key in ["Cargo not started","Cargo reserve crossed","left on device","timed out","timed-out"])][-3:]
-              for msg in failed:print("::notice::",log.stem,msg[:350].replace("::","/"))
-              if not failed:print("::notice::",log.stem,"no parsed failed-case line")
+              cases=sorted(set(x.split(" - ",1)[0].split("[",1)[0].replace("::","/") for x in failed))
+              json_error=sum("does not support --json" in x for x in failed)
+              print(f"::notice::{log.stem} failures={len(failed)} json_error={json_error} cases={cases}"[:1900])
           for f in (temp/'native').rglob("*.xml"):
               for case in ET.parse(f).iter("testcase"):
                   failure=case.find("failure")
