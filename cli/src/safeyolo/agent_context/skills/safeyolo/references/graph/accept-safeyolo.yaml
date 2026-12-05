@@ -754,7 +754,7 @@ nodes:
         - path: proxy/tests/native_coord/stage0.rs
           sha256: 055d2ffb8e70aedf8544e46ea5d8c0f77983dddb7ea32c09f96f19ca2a0ddcef
         - path: proxy/src/coord_rooms.rs
-          sha256: db62352c3a2ced5760ecda6389cec84ea35540617f3d9bfb8de1c601be8f8294
+          sha256: 24f70c4d7fdca3ff6e8ded489639856dff8653d7c1097a149a78752d28a01aef
         - path: proxy/tests/native_coord/inventory.rs
           sha256: 1de6227ecdc2bbf2062f0e912c0c4ae7d6e149e2ea61837d75705393891b7276
         - path: proxy/src/agent_api/coord/inventory.rs
@@ -802,7 +802,7 @@ nodes:
         - path: proxy/src/coord_rooms/work/outputs.rs
           sha256: eb110ef75b44fa8c16252264418268924a7ae3b8f60ea59667463dac177104a9
         - path: proxy/src/coord_rooms/work/output_tests.rs
-          sha256: 05b31c7513227ab2451cedee276fa9fd3f75f135eba8df74c3d11340497ced96
+          sha256: 6aeb1e4de71f1fee13b2933cca837799abb9228a930eee75056b5e30f6ad3bec
         - path: proxy/tests/native_coord/outputs.rs
           sha256: a119e527d1af7d8772f22deba4b9aee28f46d5551b1a8f959b84f593059e1e22
         - path: proxy/src/coord_work_upgrade_6.sql

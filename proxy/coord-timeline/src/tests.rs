@@ -437,7 +437,7 @@ fn paging_is_bounded_and_stable_at_identical_timestamps_and_scope() {
                 limit: 1,
                 stale: false,
             },
-            300,
+            if after.is_empty() { 300 } else { 400 },
             &[],
         )
         .unwrap();
@@ -451,6 +451,12 @@ fn paging_is_bounded_and_stable_at_identical_timestamps_and_scope() {
         let Some(next) = result["next_after"].as_str() else {
             break;
         };
+        if after.is_empty() {
+            // A commit between requests advances the current Work. Continuation
+            // still uses the first page's cutoff, including ties at its cursor.
+            work["version"] = json!(3);
+            revision(&conn, &work, "worker", "continue", 301);
+        }
         assert_ne!(next, after);
         after = next.into();
     }
@@ -510,9 +516,9 @@ fn paging_is_bounded_and_stable_at_identical_timestamps_and_scope() {
         &[action],
     )
     .unwrap();
-    assert_eq!(stale["observed_at"], 100);
+    assert_eq!(stale["observed_at"], 301);
     assert_eq!(stale["source"]["freshness"], "stale");
-    assert_eq!(stale["pending"][0]["open_age_ms"], 0);
+    assert_eq!(stale["pending"][0]["open_age_ms"], 201);
     assert_eq!(duration(Some(200), Some(100)), Value::Null);
 }
 
