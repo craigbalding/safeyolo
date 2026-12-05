@@ -384,6 +384,17 @@ pub(crate) struct Adoption {
     pub source_manifest: Option<PathBuf>,
 }
 
+impl Adoption {
+    /// Discovery location carries context, not authority. Identical reviewed
+    /// controls, target and private bindings do not need another permission
+    /// decision solely because the operator selected a copied source path.
+    pub(crate) fn revision(&self) -> String {
+        crate::approvals::pending::digest(&json!({
+            "candidate":self.candidate,"deployment":self.deployment,"bindings":self.bindings
+        }))
+    }
+}
+
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct AdoptionRequest {
@@ -640,7 +651,7 @@ pub(crate) fn retains_review(policy: &Policy, record: &crate::approvals::pending
 
 pub(crate) fn retain_binding(source: &str, input: &AdoptionRequest) -> Result<String, Error> {
     let mut document: DocumentMut = source.parse()?;
-    let revision = crate::approvals::pending::digest(&json!(input.project));
+    let revision = input.project.revision();
     let previous = document
         .get("project_bindings")
         .and_then(|bindings| bindings.get(&input.project.deployment.name))

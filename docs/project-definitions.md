@@ -65,7 +65,9 @@ Private choices and the selected source path are retained with the canonical
 project review. An unchanged adopted setup and application-only edits reuse
 valid choices without another setup decision. If another directory has the same
 project name, launch requires an explicit `--project-name NAME` before updating
-that deployment. Names and copied source do not confer ownership.
+that deployment. If controls, target and bindings are unchanged, that explicit
+selection reuses the adoption without another permission prompt. Names and
+copied source do not confer ownership.
 
 This path can adopt controls for existing agents and hand a single agent to its
 ordinary launch owner. New-agent preparation, multiple-agent launch and Factory

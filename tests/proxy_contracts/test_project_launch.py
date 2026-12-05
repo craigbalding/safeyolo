@@ -149,8 +149,10 @@ def test_another_worktree_does_not_silently_reuse_same_named_deployment(instance
     assert result["workflow_status"] == "deployment_selection_required"
     assert approval_count(instance) == 1
     deliberate = launch(instance, copied, "--project-name", "project", "--review-only")
-    assert deliberate["workflow_status"] == "reviewed"
-    assert deliberate["review"]["assessment"]["project"]["source_manifest"] == str(copied)
+    assert deliberate["workflow_status"] == "unchanged"
+    assert deliberate["approval_id"] == first["approval_id"]
+    assert deliberate["manifest"] == str(copied)
+    assert approval_count(instance) == 1
 
 
 def test_actual_terminal_choices_defer_and_resume_decline(instance, tmp_path):
