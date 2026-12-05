@@ -44,7 +44,7 @@ All NSM payload fields below are in `details`, except `request_id`, which
 uses the existing envelope field. Existing `ts`, `event_id`, `severity`,
 `summary`, `agent`, and `addon`/`control` fields retain their envelope roles.
 `ts` is the record time; it does not replace a connection's observed start/end
-times. The three NSM contracts accept only their documented payload fields and
+times. The NSM contracts accept only their documented payload fields and
 existing envelope fields. Scoped request decisions preserve their existing
 decision-specific details in addition to the required binding below.
 
@@ -982,3 +982,38 @@ must submit sparse connection records directly through the shared audit writer,
 outside the request logger's quiet-host decision. Quieting cannot suppress that
 underlying connection truth. Normal audit queue, sink-failure, and rotation
 behavior still applies; this contract does not promise lossless storage.
+
+### Diagnose a partial reply
+
+On the owning host, select the agent and incident time with
+`safeyolo logs list --agent NAME --lines 1000`. Then run
+`safeyolo logs request REQUEST_ID --instance INSTANCE_ID --runtime RUNTIME_ID --agent NAME --json`.
+The same lookup accepts rotated audit files through `--file` and works with
+the proxy stopped. Check the returned search window and loss information.
+
+For parsed upstream HTTP, `traffic.response_progress` records the header time
+in Unix milliseconds and the first and last nonempty data observed by the
+proxy body reader as millisecond offsets. If the reader waits five seconds
+for a frame, one snapshot records the age and bytes observed so far. The
+terminal summary records the final counters, upstream protocol result,
+downstream body result and prepared status. A locally changed response can
+have a different status or byte count. One request produces at most one
+waiting snapshot and one terminal summary. Abrupt process loss can leave
+either missing. A later pause on the same live stream can postdate the waiting
+snapshot. Use its recorded time when reasoning about the age.
+
+Follow `traffic.flow` to the client and upstream `network.connection` records.
+On closure, `socket_progress` counts bytes actually read and written by
+the proxy on that transport and gives millisecond offsets from attachment for
+the last read, last write, read EOF and successful write shutdown. These
+totals can include TLS framing, HTTP headers and concurrent streams. The
+HTTP downstream byte counter measures data yielded to the writer. Actual
+client consumption requires a client report.
+
+For opaque CONNECT, use `traffic.tunnel` for the two transfer totals and
+the connection records for half-close. For upgraded WebSockets, consult
+`traffic.websocket.end` for the closing peer, outcome and drain status.
+Docker response projection owns its transformed body separately. For the
+guest leg, match the relay's run and launch in `agent diagnostics NAME`;
+on macOS use the VM helper's relay diagnostics. Where no relay-to-request
+binding exists, keep that evidence at connection scope.

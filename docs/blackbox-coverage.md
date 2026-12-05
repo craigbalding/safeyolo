@@ -512,7 +512,7 @@ Metadata lives in [`controls.toml`](../tests/blackbox/controls.toml). The [assur
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-tunnel-contract-py).
 - [tests/proxy_contracts/test_websocket_contract.py](../tests/proxy_contracts/test_websocket_contract.py#L263) — Native process; Linux/macOS; host identity. Evidence: Owned HTTP origins; real native executable.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-websocket-contract-py).
-- [tests/proxy_contracts/test_sse_shutdown.py](../tests/proxy_contracts/test_sse_shutdown.py#L98) — Native process; Linux/macOS; host identity. Evidence: Owned HTTP origins; real native executable.
+- [tests/proxy_contracts/test_sse_shutdown.py](../tests/proxy_contracts/test_sse_shutdown.py#L106) — Native process; Linux/macOS; host identity. Evidence: Owned HTTP origins; real native executable.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-sse-shutdown-py).
 - [tests/proxy_contracts/test_tunnel_audit_wait.py](../tests/proxy_contracts/test_tunnel_audit_wait.py#L14) — Native process; Linux/macOS; host identity. Evidence: Owned HTTP origins; real native executable.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-tunnel-audit-wait-py).
@@ -2015,8 +2015,8 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 - [`tests/proxy_contracts/test_http2_contract.py::test_http2_mixed_stream_decisions_and_http1_control`](../tests/proxy_contracts/test_http2_contract.py#L872)
 - [`tests/proxy_contracts/test_http2_contract.py::test_h2_cancellation_origin_flushes_sibling_without_another_client_frame`](../tests/proxy_contracts/test_http2_contract.py#L997)
 - [`tests/proxy_contracts/test_http2_contract.py::test_http2_cancelled_stream_does_not_cancel_independent_stream`](../tests/proxy_contracts/test_http2_contract.py#L1043)
-- [`tests/proxy_contracts/test_http2_contract.py::test_https_protocol_negotiation_delivers_allowed_request`](../tests/proxy_contracts/test_http2_contract.py#L1187)
-- [`tests/proxy_contracts/test_http2_contract.py::test_http2_inner_authorities_cannot_change_destination`](../tests/proxy_contracts/test_http2_contract.py#L1222)
+- [`tests/proxy_contracts/test_http2_contract.py::test_https_protocol_negotiation_delivers_allowed_request`](../tests/proxy_contracts/test_http2_contract.py#L1196)
+- [`tests/proxy_contracts/test_http2_contract.py::test_http2_inner_authorities_cannot_change_destination`](../tests/proxy_contracts/test_http2_contract.py#L1231)
 
 <a id="witness-tests-proxy-contracts-test-http2-gate-py"></a>
 ### [`tests/proxy_contracts/test_http2_gate.py`](../tests/proxy_contracts/test_http2_gate.py)
@@ -2152,19 +2152,19 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 - [`tests/proxy_contracts/test_tunnel_contract.py::test_http_method_spelling_still_requires_400_after_closed_write`](../tests/proxy_contracts/test_tunnel_contract.py#L930)
 - [`tests/proxy_contracts/test_tunnel_contract.py::test_connect_half_close_retains_the_opposite_direction`](../tests/proxy_contracts/test_tunnel_contract.py#L938)
 - [`tests/proxy_contracts/test_tunnel_contract.py::test_connect_server_first_then_client_half_close_keeps_final_response`](../tests/proxy_contracts/test_tunnel_contract.py#L992)
-- [`tests/proxy_contracts/test_tunnel_contract.py::test_repeated_raw_connect_cancellation_reclaims_origin_and_process_resources`](../tests/proxy_contracts/test_tunnel_contract.py#L1108)
-- [`tests/proxy_contracts/test_tunnel_contract.py::test_configured_passthrough_server_first_half_close_keeps_canonical_lifecycle`](../tests/proxy_contracts/test_tunnel_contract.py#L1295)
-- [`tests/proxy_contracts/test_tunnel_contract.py::test_configured_passthrough_denied_agent_has_no_origin_contact`](../tests/proxy_contracts/test_tunnel_contract.py#L1398)
-- [`tests/proxy_contracts/test_tunnel_contract.py::test_configured_passthrough_client_half_close_keeps_final_response`](../tests/proxy_contracts/test_tunnel_contract.py#L1443)
-- [`tests/proxy_contracts/test_tunnel_contract.py::test_configured_passthrough_refusal_records_error_after_no_accept`](../tests/proxy_contracts/test_tunnel_contract.py#L1528)
-- [`tests/proxy_contracts/test_tunnel_contract.py::test_configured_passthrough_graceful_shutdown_releases_live_socket`](../tests/proxy_contracts/test_tunnel_contract.py#L1573)
-- [`tests/proxy_contracts/test_tunnel_contract.py::test_denied_connect_does_not_contact_raw_origin`](../tests/proxy_contracts/test_tunnel_contract.py#L1647)
-- [`tests/proxy_contracts/test_tunnel_contract.py::test_incomplete_connect_client_half_close_does_not_dial_origin`](../tests/proxy_contracts/test_tunnel_contract.py#L1687)
-- [`tests/proxy_contracts/test_tunnel_contract.py::test_repeated_incomplete_connect_cancellation_reclaims_origin_and_process_resources`](../tests/proxy_contracts/test_tunnel_contract.py#L1833)
-- [`tests/proxy_contracts/test_tunnel_contract.py::test_concurrent_incomplete_connect_cancellation_records_resource_peak`](../tests/proxy_contracts/test_tunnel_contract.py#L2012)
+- [`tests/proxy_contracts/test_tunnel_contract.py::test_repeated_raw_connect_cancellation_reclaims_origin_and_process_resources`](../tests/proxy_contracts/test_tunnel_contract.py#L1116)
+- [`tests/proxy_contracts/test_tunnel_contract.py::test_configured_passthrough_server_first_half_close_keeps_canonical_lifecycle`](../tests/proxy_contracts/test_tunnel_contract.py#L1303)
+- [`tests/proxy_contracts/test_tunnel_contract.py::test_configured_passthrough_denied_agent_has_no_origin_contact`](../tests/proxy_contracts/test_tunnel_contract.py#L1406)
+- [`tests/proxy_contracts/test_tunnel_contract.py::test_configured_passthrough_client_half_close_keeps_final_response`](../tests/proxy_contracts/test_tunnel_contract.py#L1451)
+- [`tests/proxy_contracts/test_tunnel_contract.py::test_configured_passthrough_refusal_records_error_after_no_accept`](../tests/proxy_contracts/test_tunnel_contract.py#L1536)
+- [`tests/proxy_contracts/test_tunnel_contract.py::test_configured_passthrough_graceful_shutdown_releases_live_socket`](../tests/proxy_contracts/test_tunnel_contract.py#L1581)
+- [`tests/proxy_contracts/test_tunnel_contract.py::test_denied_connect_does_not_contact_raw_origin`](../tests/proxy_contracts/test_tunnel_contract.py#L1655)
+- [`tests/proxy_contracts/test_tunnel_contract.py::test_incomplete_connect_client_half_close_does_not_dial_origin`](../tests/proxy_contracts/test_tunnel_contract.py#L1695)
+- [`tests/proxy_contracts/test_tunnel_contract.py::test_repeated_incomplete_connect_cancellation_reclaims_origin_and_process_resources`](../tests/proxy_contracts/test_tunnel_contract.py#L1841)
+- [`tests/proxy_contracts/test_tunnel_contract.py::test_concurrent_incomplete_connect_cancellation_records_resource_peak`](../tests/proxy_contracts/test_tunnel_contract.py#L2020)
 Selection: optional: select `SAFEYOLO_RUN_SSH_CONTRACT` = `1` (Opt-in owned OpenSSH daemon; requires installed ssh, ssh-keygen and sshd); phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
 
-- [`tests/proxy_contracts/test_tunnel_contract.py::test_real_openssh_preserves_server_first_output_and_client_input`](../tests/proxy_contracts/test_tunnel_contract.py#L2240)
+- [`tests/proxy_contracts/test_tunnel_contract.py::test_real_openssh_preserves_server_first_output_and_client_input`](../tests/proxy_contracts/test_tunnel_contract.py#L2248)
 
 <a id="witness-tests-proxy-contracts-test-websocket-contract-py"></a>
 ### [`tests/proxy_contracts/test_websocket_contract.py`](../tests/proxy_contracts/test_websocket_contract.py)
@@ -2197,8 +2197,10 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 
 Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
 
-- [`tests/proxy_contracts/test_sse_shutdown.py::test_early_sse_disconnect_exits_and_restarts`](../tests/proxy_contracts/test_sse_shutdown.py#L98)
-- [`tests/proxy_contracts/test_sse_shutdown.py::test_live_sse_response_shutdown_behavior`](../tests/proxy_contracts/test_sse_shutdown.py#L156)
+- [`tests/proxy_contracts/test_sse_shutdown.py::test_early_sse_disconnect_exits_and_restarts`](../tests/proxy_contracts/test_sse_shutdown.py#L106)
+- [`tests/proxy_contracts/test_sse_shutdown.py::test_live_sse_response_shutdown_behavior`](../tests/proxy_contracts/test_sse_shutdown.py#L168)
+- [`tests/proxy_contracts/test_sse_shutdown.py::test_host_locates_quiet_sse_before_recovery`](../tests/proxy_contracts/test_sse_shutdown.py#L205)
+- [`tests/proxy_contracts/test_sse_shutdown.py::test_host_locates_truncated_upstream_body`](../tests/proxy_contracts/test_sse_shutdown.py#L235)
 
 <a id="witness-tests-proxy-contracts-test-tunnel-audit-wait-py"></a>
 ### [`tests/proxy_contracts/test_tunnel_audit_wait.py`](../tests/proxy_contracts/test_tunnel_audit_wait.py)

@@ -1093,7 +1093,9 @@ def test_http2_cancelled_stream_does_not_cancel_independent_stream(proxy_backend
                 assert data, results
                 for event in connection.receive_data(data):
                     if isinstance(event, h2.events.ResponseReceived):
-                        results[event.stream_id]["status"] = dict(event.headers)[":status"]
+                        received = dict(event.headers)
+                        results[event.stream_id]["status"] = received[":status"]
+                        results[event.stream_id]["request_id"] = received["x-safeyolo-request-id"]
                     elif isinstance(event, h2.events.DataReceived):
                         results[event.stream_id]["body"].extend(event.data)
                         connection.acknowledge_received_data(event.flow_controlled_length, event.stream_id)
@@ -1147,6 +1149,13 @@ def test_http2_cancelled_stream_does_not_cancel_independent_stream(proxy_backend
                         if event.get("details", {}).get("coverage") == "native_network_guard_circuits_and_test_context"]
         assert len(inner_events) == 2
         assert {int(event["details"]["status"]) for event in events} == {200}
+        progress = {e["request_id"]: e["details"] for e in proxy.events("traffic.response_progress")
+                    if e["details"]["phase"] == "terminal"}
+        canceled, healthy = (progress[results[stream_id]["request_id"]] for stream_id in (1, 3))
+        assert canceled["downstream_body"] == "released_before_eof"
+        assert canceled["downstream_body_bytes"] == origin.cancel_response_bytes
+        assert healthy["upstream_protocol"] == "complete" and healthy["downstream_body"] == "complete"
+        assert healthy["downstream_body_bytes"] == origin.keep_response_bytes
         evidence = {
             "backend": proxy_backend,
             "alpn": {"client_to_origin": client_alpn, "origin": origin.alpn},
