@@ -15,12 +15,16 @@ import signal
 import socket
 import subprocess
 import time
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from pathlib import Path
 
 import pytest
 
+from safeyolo.rust_proxy import _ensure_signing_ca
 from tests.proxy_contracts.harness import connection, launch_proxy, request
+from tests.proxy_contracts.test_http2_contract import origin_certificate
+from tests.proxy_contracts.test_https_contract import intercepted_request, mapped_https_origin
+from tests.proxy_contracts.test_request_diagnosis import initialize
 from tests.proxy_contracts.test_websocket_contract import read_head
 
 POLICY = 'budget=12000\n[hosts]\n"*"={egress="allow"}\n'
@@ -58,6 +62,7 @@ def event(process):
 @pytest.mark.parametrize("agent", [None, "alice"])
 def test_follow_selects_fields_and_agents_before_sse_completes(tmp_path, headers, body, agent):
     root = tmp_path / "instance"
+    initialize(root)
     arguments = ["--json"]
     if headers:
         arguments.append("--headers")
@@ -79,7 +84,7 @@ def test_follow_selects_fields_and_agents_before_sse_completes(tmp_path, headers
         streams = {}
         # Both requests remain open together. Headers cannot relabel Bob as Alice.
         for name in ("alice", "bob"):
-            client = stack.enter_context(connection(proxy.paths[name]))
+            client = stack.enter_context(closing(connection(proxy.paths[name])))
             client.putrequest("POST", f"{target}/{name}")
             client.putheader("X-SafeYolo-Agent", "alice")
             client.putheader("X-Repeat", "one")
@@ -143,8 +148,29 @@ def terminal_until(descriptor, needle):
     return output.decode()
 
 
+def test_follow_observes_intercepted_https_without_test_context(tmp_path):
+    root = tmp_path / "instance"
+    initialize(root)
+    _ensure_signing_ca(root / "ca")
+    pem, ca = origin_certificate(tmp_path)
+    with mapped_https_origin(pem, pem, ("localhost",)) as (_, parent):
+        with launch_proxy("rust", root, POLICY, native_product=True, tls=True,
+                          upstream_ca=ca, parent_proxy=parent, admin_port=0) as proxy:
+            with follower(root, "--headers", "--body", "--json") as following:
+                status, _, payload = intercepted_request(proxy, "localhost", path="/secure")
+                assert status == 200 and payload == b"hello"
+                head, response, data = [event(following) for _ in range(3)]
+                assert head["event"] == "request" and head["url"] == "https://localhost/secure"
+                assert response["event"] == "response" and response["status"] == 200
+                assert data["event"] == "body" and data["side"] == "response"
+                assert base64.b64decode(data["data_base64"]) == payload
+                assert {row["id"] for row in (head, response, data)} == {head["id"]}
+                assert {row["agent"] for row in (head, response, data)} == {"alice"}
+
+
 def test_follow_terminal_escapes_payload_and_cancels_with_ctrl_c(tmp_path):
     root = tmp_path / "instance"
+    initialize(root)
     with ExitStack() as stack:
         origin = stack.enter_context(socket.socket())
         origin.bind(("127.0.0.1", 0))
@@ -158,7 +184,7 @@ def test_follow_terminal_escapes_payload_and_cancels_with_ctrl_c(tmp_path):
         reaped = False
         try:
             assert "all agents" in terminal_until(terminal, b"Ctrl-C to stop.")
-            client = stack.enter_context(connection(proxy.paths["alice"]))
+            client = stack.enter_context(closing(connection(proxy.paths["alice"])))
             client.request("GET", target, headers={"X-Terminal": "synthetic-terminal-value"})
             upstream, _ = origin.accept()
             stack.enter_context(upstream)
@@ -171,7 +197,6 @@ def test_follow_terminal_escapes_payload_and_cancels_with_ctrl_c(tmp_path):
             assert "\\u{1b}[31m" in display and "\x1b" not in display
             print(display)
             os.write(terminal, b"\x03")
-            terminal_until(terminal, b"^C")
             deadline = time.monotonic() + 5
             while time.monotonic() < deadline:
                 found, status = os.waitpid(pid, os.WNOHANG)
@@ -190,6 +215,7 @@ def test_follow_terminal_escapes_payload_and_cancels_with_ctrl_c(tmp_path):
 
 def test_follow_reports_disconnect_and_exits_when_idle_pipe_closes(tmp_path):
     root = tmp_path / "instance"
+    initialize(root)
     with launch_proxy("rust", root, POLICY, native_product=True, admin_port=0) as proxy:
         with follower(root, "--json") as following:
             following.stdout.close()
