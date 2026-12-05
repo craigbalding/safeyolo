@@ -6,7 +6,9 @@ contracts launch private instances and need no Rust test compilation.
 
 from __future__ import annotations
 
+import array
 import base64
+import fcntl
 import json
 import os
 import pty
@@ -14,6 +16,7 @@ import select
 import signal
 import socket
 import subprocess
+import termios
 import time
 from contextlib import ExitStack, closing, contextmanager
 from pathlib import Path
@@ -225,3 +228,57 @@ def test_follow_reports_disconnect_and_exits_when_idle_pipe_closes(tmp_path):
             assert following.wait(timeout=5) != 0
             error = following.stderr.read().decode()
             assert "Traffic stream disconnected" in error and "Events may be missing" in error
+
+
+@pytest.mark.skipif(not hasattr(fcntl, "F_GETPIPE_SZ"), reason="pipe-capacity probe requires Linux")
+@pytest.mark.parametrize("action", ["sigint", "close", "resume"])
+def test_follow_handles_a_full_output_pipe(tmp_path, action):
+    root = tmp_path / "instance"
+    initialize(root)
+    with ExitStack() as stack:
+        origin = stack.enter_context(socket.socket())
+        origin.bind(("127.0.0.1", 0))
+        origin.listen()
+        origin.settimeout(5)
+        proxy = stack.enter_context(launch_proxy("rust", root, POLICY, native_product=True, admin_port=0))
+        following = stack.enter_context(follower(root, "--body", "--json"))
+        capacity = fcntl.fcntl(following.stdout, fcntl.F_GETPIPE_SZ)
+        client = stack.enter_context(closing(connection(proxy.paths["alice"])))
+        client.request("GET", f"http://127.0.0.1:{origin.getsockname()[1]}/blocked-output")
+        upstream, _ = origin.accept()
+        stack.enter_context(upstream)
+        read_head(upstream)
+        marker = b"body-under-backpressure\n"
+        payload = marker * max(4096, 2 * capacity // len(marker) + 1)
+        upstream.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: " + str(len(payload)).encode()
+                         + b"\r\n\r\n" + payload)
+        response = client.getresponse()
+        assert response.status == 200 and response.read() == payload
+        deadline = time.monotonic() + 3
+        while True:
+            queued = array.array("i", [0])
+            fcntl.ioctl(following.stdout, termios.FIONREAD, queued)
+            if queued[0] >= capacity:
+                break
+            assert time.monotonic() < deadline, (
+                f"stdout did not fill: capacity={capacity} queued={queued[0]} code={following.poll()}"
+            )
+            time.sleep(0.01)
+        assert following.poll() is None
+        started = time.monotonic()
+        if action == "close":
+            following.stdout.close()
+        else:
+            if action == "resume":
+                received = bytearray()
+                while len(received) < len(payload):
+                    record = event(following)
+                    if record["event"] == "body":
+                        assert record["side"] == "response"
+                        received.extend(base64.b64decode(record["data_base64"]))
+                assert received == payload
+            following.send_signal(signal.SIGINT)
+        assert following.wait(timeout=3) == 0
+        assert not following.stderr.read(), "successful cancellation must not report a failure"
+        print(f"full-pipe {action}: capacity={capacity} queued={queued[0]} "
+              f"body={len(payload)} elapsed={time.monotonic() - started:.3f}s")
