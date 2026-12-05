@@ -180,7 +180,24 @@ pub(crate) fn page(
         ));
     }
     let state = state.unwrap_or("current");
-    let sql = "FROM coord_signals s JOIN coord_signal_revisions r ON s.signal_id=r.signal_id AND s.revision=r.revision WHERE (?1 IS NULL OR s.room_id=?1) AND (?2='all' OR s.state=?2) AND (NOT ?3 OR s.needs_operator=1)";
+    let room_filter = if room_id.is_some() {
+        "s.room_id=?1"
+    } else {
+        "?1 IS NULL"
+    };
+    let state_filter = if state == "all" {
+        "?2='all'"
+    } else {
+        "s.state=?2"
+    };
+    let operator_filter = if needs_operator {
+        "s.needs_operator=?3"
+    } else {
+        "NOT ?3"
+    };
+    let sql = format!(
+        "FROM coord_signals s JOIN coord_signal_revisions r ON s.signal_id=r.signal_id AND s.revision=r.revision WHERE {room_filter} AND {state_filter} AND {operator_filter}"
+    );
     let total: i64 = conn.query_row(
         &format!("SELECT count(*) {sql}"),
         params![room_id, state, needs_operator],
