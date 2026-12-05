@@ -3,9 +3,9 @@ import argparse
 import fcntl
 import json
 import os
-from pathlib import Path
 import time
 import uuid
+from pathlib import Path
 
 parser = argparse.ArgumentParser(description=__doc__)
 commands = parser.add_subparsers(dest="action", required=True)
