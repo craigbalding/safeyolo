@@ -1441,7 +1441,9 @@ async fn runtime_observation(
         match crate::host_runs::read(&agent.name) {
             Ok(run) => run
                 .filter(|run| run["run_id"] == sandbox["run_id"])
-                .map_or(Value::Null, |run| crate::host_mounts::recorded(&run)),
+                .map_or(Value::Null, |run| {
+                    crate::host_mounts::observed(&agent.name, &run)
+                }),
             Err(error) => json!({"state":"unknown","error":error.to_string()}),
         }
     };
@@ -1678,7 +1680,7 @@ async fn runtime_observation(
         "exec":sandbox["exec"],"port_forward":sandbox["port_forward"],
         "proxy_attachment":proxy_attachment,"traffic":{"state":"unknown","source":"proxy traffic telemetry"},
         "effective_configuration":effective_configuration,
-        "live_mounts":live_mounts,"live_mounts_source":"current-run receipts; partial states require retry or explicit stop/start",
+        "live_mounts":live_mounts,"live_mounts_source":"current-run receipts and observed file-server availability; partial states require retry or explicit stop/start",
         "next_start_configuration":{"workspace":agent.folder,"memory_mb":agent.memory_mb.unwrap_or(4096),"mounts":agent.mounts},
         "terminal_state":if attachable {"running"} else {"absent"},
         "agent_state":state,"launcher":launcher,"attachable":attachable,
