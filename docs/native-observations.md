@@ -569,6 +569,12 @@ For client-managed authentication the effective provider route is unknown.
 
 Within an invocation, `turn_started`, `retrying`, and the reported terminal
 state describe the harness's view. A reported delay appears as `backoff_ms`.
+If a supervised client exits without a terminal event, `process_exit` retains
+the local exit code and signal. A local failure has stage `failed`; a signal or
+supervisor stop has stage `interrupted`. An exit with code zero has stage
+`process_exited`, without claiming a completed turn. These records mark
+`client_terminal_receipt` as `unavailable`. A local ending does not establish
+the remote result.
 An opaque interactive client may supply only its setup boundary. A proxy
 request ID, unreported retries, and receipt at the endpoint remain unknown.
 Guest-reported observations and host-supervisor observations have separate
