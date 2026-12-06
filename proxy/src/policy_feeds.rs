@@ -4,6 +4,7 @@
 pub mod checks;
 mod download;
 mod parse;
+pub(crate) mod status_projection;
 #[cfg(test)]
 pub(crate) mod tests;
 
@@ -236,7 +237,7 @@ fn atomic<T: Serialize>(path: &Path, value: &T) -> Result<(), Error> {
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
-pub struct Snapshot {
+pub struct Snapshot<T = Vec<String>> {
     pub source: String,
     pub endpoint: String,
     pub format: Format,
@@ -252,11 +253,11 @@ pub struct Snapshot {
     pub expires_at: Option<u64>,
     #[serde(default)]
     pub withdrawn: bool,
-    pub entries: Vec<String>,
+    pub entries: T,
     // Kept private on disk; never part of status or policy views.
     config_identity: String,
 }
-impl Snapshot {
+impl<T> Snapshot<T> {
     fn evidence_time(&self) -> u64 {
         self.provider_observed_at
             .unwrap_or(self.evidence_first_observed_at)
@@ -267,16 +268,73 @@ impl Snapshot {
             && at >= self.evidence_time()
             && at.saturating_sub(self.evidence_time()) < source.max_age_seconds
     }
-    pub(crate) fn status(&self) -> Value {
+    fn status_with_count(&self, count: usize) -> Value {
         json!({"source":self.source, "endpoint":self.endpoint, "format":self.format,
             "scope":self.scope, "version":self.version, "source_sha256":self.source_sha256,
             "acquired_at":self.acquired_at, "validated_at":self.validated_at,
             "evidence_first_observed_at":self.evidence_first_observed_at,
             "provider_observed_at":self.provider_observed_at, "provider_version":self.provider_version,
             "expires_at":self.expires_at,"withdrawn":self.withdrawn,
-            "entries":self.entries.len()})
+            "entries":count})
     }
 }
+impl Snapshot {
+    pub(crate) fn status(&self) -> Value {
+        self.status_with_count(self.entries.len())
+    }
+    fn summary(&self) -> Snapshot<usize> {
+        Snapshot {
+            source: self.source.clone(),
+            endpoint: self.endpoint.clone(),
+            format: self.format,
+            scope: self.scope,
+            version: self.version.clone(),
+            source_sha256: self.source_sha256.clone(),
+            acquired_at: self.acquired_at,
+            evidence_first_observed_at: self.evidence_first_observed_at,
+            validated_at: self.validated_at,
+            provider_observed_at: self.provider_observed_at,
+            provider_version: self.provider_version.clone(),
+            expires_at: self.expires_at,
+            withdrawn: self.withdrawn,
+            entries: self.entries.len(),
+            config_identity: self.config_identity.clone(),
+        }
+    }
+}
+
+fn status_snapshot(
+    root: &Path,
+    name: &str,
+    source: &Source,
+) -> Result<Option<Snapshot<usize>>, Error> {
+    let dir = directory(root, name);
+    let identity = source.identity();
+    let summary = status_projection::read(
+        &dir.join("accepted.json"),
+        &dir.join("accepted.status"),
+        source.max_bytes * 4 + 65536,
+        |value| {
+            let snapshot: Snapshot =
+                serde_json::from_value(value).map_err(|_| "invalid accepted feed snapshot")?;
+            let cacheable = snapshot.config_identity == identity
+                && snapshot.source == name
+                && snapshot.entries.len() <= source.max_entries;
+            Ok((snapshot.summary(), cacheable))
+        },
+    )?;
+    let Some(summary) = summary else {
+        return Ok(None);
+    };
+    if summary.config_identity != identity {
+        return Ok(None);
+    }
+    if summary.source != name || summary.entries > source.max_entries {
+        return Err("feed snapshot does not match its source".into());
+    }
+    Ok(Some(summary))
+}
+
 fn snapshot(
     root: &Path,
     name: &str,
@@ -473,13 +531,13 @@ pub async fn command(root: &Path, args: &[String]) -> Result<(), Error> {
 pub fn status(root: &Path) -> Result<Value, Error> {
     let mut sources = serde_json::Map::new();
     for (name, source) in configuration(root)?.sources {
-        let snapshot = snapshot(root, &name, &source, "accepted.json")?;
+        let snapshot = status_snapshot(root, &name, &source)?;
         let state = state(root, &name, &source)?;
         let at = now();
         sources.insert(name.clone(), json!({"identity":name, "endpoint":source.redacted_endpoint(),
             "format":source.format, "scope":source.scope, "cadence_seconds":source.cadence_seconds,
             "max_age_seconds":source.max_age_seconds, "on_stale":source.on_stale,
-            "on_unavailable":source.on_unavailable, "snapshot":snapshot.as_ref().map(Snapshot::status),
+            "on_unavailable":source.on_unavailable, "snapshot":snapshot.as_ref().map(|s| s.status_with_count(s.entries)),
             "evidence_age_seconds":snapshot.as_ref().map(|s| at.saturating_sub(s.evidence_time())),
             "stale":snapshot.as_ref().map(|s| !s.usable(&source, at)),
             "next_refresh":state.next_refresh, "last_attempt":state.last_attempt,

@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 use crate::{Error, host_platform, native_client, native_config, network_guard};
 
 mod configure;
+mod follow;
 mod observations;
 mod resources;
 mod support;
@@ -182,6 +183,8 @@ fn body_text(body: &mut Value) -> Result<(), Error> {
 
 #[derive(Default)]
 struct Options {
+    headers: bool,
+    body: bool,
     agent: Option<String>,
     factory: Option<String>,
     helper: Option<String>,
@@ -219,6 +222,8 @@ impl Options {
         while let Some(arg) = args.next() {
             match arg.as_str() {
                 "--json" => options.json = true,
+                "--headers" => options.headers = true,
+                "--body" => options.body = true,
                 "--raw" => options.raw_log = true,
                 "--deep" => options.deep = true,
                 "--output" => options.output = true,
@@ -1859,7 +1864,7 @@ async fn share(root: &Path, id: &str, helper: &str, agent: Option<&str>) -> Resu
 }
 
 pub(crate) async fn pending(root: &Path, agent: Option<&str>) -> Result<Value, Error> {
-    let mut value = admin(root, "/admin/approvals", Method::GET, Value::Null).await?;
+    let mut value = native_client::pending_approvals(&host_platform::config_path()).await?;
     let approvals = value["approvals"]
         .as_array_mut()
         .ok_or("pending approvals unavailable")?;
@@ -2255,6 +2260,32 @@ fn show_log_record(record: &Value) -> Result<(), Error> {
     }
     let details = &record["details"];
     match record["event"].as_str() {
+        Some("traffic.flow") => {
+            print!(
+                " | Request: {} | Prepared HTTP: {} | Next hop HTTP: {}",
+                escaped_log_text(text(&record["request_id"]))?,
+                details["prepared_status"],
+                details["upstream_status"],
+            );
+            for (label, key) in [("Route", "route"), ("CONNECT", "connect_request_id")] {
+                if let Some(value) = details[key].as_str() {
+                    print!(" | {label}: {}", escaped_log_text(value)?);
+                }
+            }
+            if let Some(failure) = details
+                .get("first_failure")
+                .filter(|value| value.is_object())
+            {
+                print!(
+                    "\n    First setup/header failure: {} / {} / {} | Hop HTTP: {} | Elapsed: {} ms",
+                    escaped_log_text(text(&failure["component"]))?,
+                    escaped_log_text(text(&failure["stage"]))?,
+                    escaped_log_text(text(&failure["category"]))?,
+                    failure["hop_status"],
+                    failure["elapsed_ms"],
+                );
+            }
+        }
         Some("network.connection") => {
             for (label, key) in [
                 ("State", "state"),
@@ -2265,6 +2296,35 @@ fn show_log_record(record: &Value) -> Result<(), Error> {
                     print!(" | {label}: {}", escaped_log_text(value)?);
                 }
             }
+            if let Some(progress) = details.get("socket_progress") {
+                print!(
+                    "\n    Socket totals: read {} B, wrote {} B | Last read/write: {}/{} ms | Read EOF: {} ms | Write shutdown: {} ms | Observed for: {} ms",
+                    progress["read_bytes"],
+                    progress["written_bytes"],
+                    progress["last_read_ms"],
+                    progress["last_write_ms"],
+                    progress["read_eof_ms"],
+                    progress["write_shutdown_ms"],
+                    progress["elapsed_ms"],
+                );
+            }
+        }
+        Some("traffic.response_progress") => {
+            print!(
+                " | {} | Upstream HTTP: {} | Prepared HTTP: {}\n    Upstream body: {} B, {} | Downstream body: {} B, {} | Client receipt: {}\n    Headers: {} Unix ms | First/last data: {}/{} ms after headers | Last progress age: {} ms at observation",
+                escaped_log_text(text(&details["phase"]))?,
+                details["upstream_status"],
+                details["prepared_status"],
+                details["upstream_body_bytes"],
+                escaped_log_text(text(&details["upstream_protocol"]))?,
+                details["downstream_body_bytes"],
+                escaped_log_text(text(&details["downstream_body"]))?,
+                escaped_log_text(text(&details["client_receipt"]))?,
+                details["headers_unix_ms"],
+                details["first_data_ms"],
+                details["last_data_ms"],
+                details["last_progress_age_ms"],
+            );
         }
         Some("security.network_guard.evaluated" | "security.credential_guard.evaluated") => {
             if let Some(outcome) = details["outcome"].as_str() {
@@ -2856,6 +2916,9 @@ async fn run_inner(root: &Path, args: &[String]) -> Result<(), Error> {
                 .any(|key| options.scope.contains_key(*key)))
     {
         return Err("These event filters apply to logs.".into());
+    }
+    if args[0] == "traffic" && options.positional == ["follow"] {
+        return follow::run(&options).await;
     }
     if args[0] == "resources" {
         let stream = match options

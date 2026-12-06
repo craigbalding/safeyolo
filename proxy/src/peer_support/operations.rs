@@ -274,13 +274,17 @@ fn authorize_target(
     Ok((grant, current))
 }
 
+fn receipt_filename(principal: &str, operation_id: &str) -> String {
+    let id = crate::approvals::pending::digest(&json!([principal, operation_id]));
+    format!("{id}.json")
+}
+
 fn receipt_path(run: &Caller, operation_id: &str) -> Result<PathBuf, Error> {
     if !valid_operation_id(operation_id) {
         return Err(super::refuse(400, "invalid support operation_id"));
     }
     let directory = super::audit_delivery::directory("support-operations")?;
-    let id = crate::approvals::pending::digest(&json!([run.principal(), operation_id]));
-    Ok(directory.join(format!("{id}.json")))
+    Ok(directory.join(receipt_filename(run.principal(), operation_id)))
 }
 
 fn reconcile(mut receipt: Value, active: bool) -> Value {
@@ -564,7 +568,7 @@ fn stage_final(receipt: &mut Value) -> Result<(), Error> {
 
 /// Called only with the operation lock held. Delivery retries an envelope,
 /// never the operation. Retain the receipt's execution result unchanged.
-async fn deliver_final(
+pub(super) async fn deliver_final(
     writer: &audit::Writer,
     path: &std::path::Path,
     receipt: &mut Value,
@@ -596,17 +600,6 @@ async fn deliver_final(
     delivered["audit_delivered"] = json!(true);
     crate::guest_commands::write_json(path, &delivered)?;
     *receipt = delivered;
-    Ok(())
-}
-
-pub(super) async fn recover_audit(
-    writer: &audit::Writer,
-    path: &std::path::Path,
-) -> Result<(), Error> {
-    let _lock = crate::host_platform::try_lock_host_state(&path.with_extension("lock"))?;
-    if let Some(mut receipt) = crate::guest_commands::read_state_bounded(path, 1024 * 1024)? {
-        deliver_final(writer, path, &mut receipt).await?;
-    }
     Ok(())
 }
 

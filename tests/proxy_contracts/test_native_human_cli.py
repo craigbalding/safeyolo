@@ -372,6 +372,43 @@ class TestCliDiscovery:
         assert runtime.read_bytes() == b"corrupt"
         assert not (root / "data/proxy-process.json").exists()
 
+    @pytest.mark.skipif(sys.platform != "linux", reason="Linux guest relay status share")
+    def test_offline_guest_relay_diagnostics_preserve_scope_times_and_recording_loss(self, tmp_path):
+        root = configured_discovery_instance(tmp_path, tmp_path / "project")
+        agent = root / "agents/demo"
+        run = "0123456789abcdef0123456789abcdef"
+        status = agent / "status"
+        status.mkdir(exist_ok=True)
+        (agent / "config-share").mkdir(exist_ok=True)
+        (agent / "config-share/host-launch-context.json").write_text(json.dumps({"generation": run}))
+        (agent / "runtime.json").write_text(json.dumps({"run_id": run, "state": "stopped"}))
+        failure = {"generation": run, "stage": "connect", "outcome": "exhausted", "pid": 42,
+                   "euid": 1000, "port": 8080, "observed_at": 1.25, "first_errno": 13,
+                   "errno": 13, "retries": 20, "elapsed_ms": 5001, "extra": "private-canary"}
+        (status / "guest-proxy-failure.json").write_text(json.dumps(failure))
+        (status / "boot.log").write_text(f"guest-proxy-recording {run} impaired\n")
+        connection = {"id": 4, "client_port": 21000, "phase": "closed", "opened_at": 1.0,
+                      "closed_at": 2.0, "to_guest_bytes": 14, "to_proxy_bytes": 4,
+                      "to_guest_final": True, "to_proxy_final": True, "extra": "private-canary"}
+        (status / "guest-proxy-transfers.json").write_text(json.dumps({
+            "generation": run, "pid": 42, "connections": [connection], "evicted": 1,
+            "unobserved": 2, "statistics_supported": True}))
+        observed = json.loads(discovery_cli(root, "agent", "diagnostics", "demo", "--json"))
+        relay = observed["guest_proxy_relay"]
+        assert observed["proxy_attachment"]["probe_origin"] == "host to configured agent Unix socket"
+        assert relay["last_failure"]["errno"] == 13 and relay["recording"] == "impaired"
+        assert relay["last_failure"]["observed_at"] == 1.25
+        assert relay["transfers"]["scope"] == "relay_connection"
+        assert relay["transfers"]["request_join"] == "unavailable"
+        assert relay["transfers"]["client_receipt"] == "unknown"
+        human = discovery_cli(root, "agent", "diagnostics", "demo")
+        for fact in ("Host to configured agent Unix socket", "Recording     impaired",
+                     "1970-01-01T00:00:01.25Z", "20 retries, 5001 ms", "evicted=1 unobserved=2",
+                     "including all HTTP/2 streams", "client receipt are unknown"):
+            assert fact in human
+        assert "private-canary" not in human + json.dumps(observed)
+        assert not (root / "data/proxy-process.json").exists()
+
     def test_discovery_precedes_instance_access_and_does_not_create_state(self, tmp_path):
         absent = tmp_path / "absent parent" / "instance"
         for arguments in (

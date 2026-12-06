@@ -1,11 +1,13 @@
 # Network Security Monitoring event contracts
 
-The native audit writer accepts three Network Security Monitoring (NSM)
-contracts: `network.connection`, `traffic.flow`, and `security.indicator`.
-They describe transport sessions, application transactions, and sensor
-indications respectively. Hypertext Transfer Protocol (HTTP) requests are not
+The native audit writer accepts four Network Security Monitoring (NSM)
+contracts: `network.connection`, `traffic.flow`, `traffic.response_progress`,
+and `security.indicator`. They describe transport sessions, application
+transactions, reply progress, and sensor indications respectively.
+Hypertext Transfer Protocol (HTTP) requests are not
 transport connections.
-Issue #582 defines these contracts. Issue #583 adds emission from actual
+Issue #582 covers the transport, flow and indicator contracts. Issue #1874
+covers reply progress. Issue #583 adds emission from actual
 client and upstream transport owners. Issue #584 adds native Transport Layer
 Security (TLS) client fingerprints and upstream certificate identity. Issue
 #585 adds the first reusable indicator producer and a bounded prompt-injection
@@ -44,7 +46,7 @@ All NSM payload fields below are in `details`, except `request_id`, which
 uses the existing envelope field. Existing `ts`, `event_id`, `severity`,
 `summary`, `agent`, and `addon`/`control` fields retain their envelope roles.
 `ts` is the record time; it does not replace a connection's observed start/end
-times. The three NSM contracts accept only their documented payload fields and
+times. The NSM contracts accept only their documented payload fields and
 existing envelope fields. Scoped request decisions preserve their existing
 decision-specific details in addition to the required binding below.
 
@@ -605,6 +607,51 @@ reuse their ingress connection; the current upstream HTTP/1.1 implementation
 opens an independent socket for each request. HTTP/2 streams within an admitted
 TLS tunnel can share both connection references.
 
+## Diagnose a partial reply
+
+On the owning host, select the agent and incident time with
+`safeyolo logs list --agent NAME --lines 1000`. Then run
+`safeyolo logs request REQUEST_ID --instance INSTANCE_ID --runtime RUNTIME_ID --agent NAME`.
+The text view shows the reply and socket summaries. Add `--json` for the
+structured records and supporting links. A `null` progress offset means
+that the owner did not observe that event.
+The same lookup accepts rotated audit files through `--file` and works with
+the proxy stopped. Check the returned search window and loss information.
+
+For parsed upstream HTTP, `traffic.response_progress` records the header time
+in Unix milliseconds and the first and last nonempty data observed by the
+proxy body reader as millisecond offsets. If the reader waits five seconds
+for a frame, one snapshot records the age and bytes observed so far. The
+terminal summary records the final counters, upstream protocol result,
+downstream body result and prepared status. A locally changed response can
+have a different status or byte count. One request produces at most one
+waiting snapshot and one terminal summary. Abrupt process loss can leave
+either missing. A later pause on the same live stream can postdate the waiting
+snapshot. Use its recorded time when reasoning about the age.
+
+Follow `traffic.flow` to the client and upstream `network.connection` records.
+On closure, `socket_progress` counts bytes actually read and written by
+the proxy on that transport and gives millisecond offsets from attachment for
+the last read, last write, read EOF and successful write shutdown. These
+totals can include TLS framing, HTTP headers and concurrent streams. The
+HTTP downstream byte counter measures data yielded to the writer. Actual
+client consumption requires a client report.
+
+For opaque CONNECT, use `traffic.tunnel` for the two transfer totals and
+the connection records for half-close. WebSocket close records use the
+ordinary log reader. On the owning host, run
+`safeyolo logs --agent NAME --request-id REQUEST_ID --event traffic.websocket.end --json`
+for the selected request's closing peer, outcome and drain status. Add
+`--file PATH` to select an archive. These records are outside the four NSM
+contracts and do not appear in the scoped `logs request` view.
+Docker response projection owns its transformed body separately. On macOS,
+the VM helper's relay diagnostics supply connection-wide transfer totals,
+last progress and a live half-closed phase. Those records do not identify which
+direction reached EOF or bind the relay to an HTTP request. The Linux guest
+forwarder does not retain directional transfer summaries. Proxy socket
+counters therefore do not establish guest TCP delivery. Keep these missing
+boundaries explicit when diagnosing the return path.
+
 ## `security.indicator`
 
 Use `kind: security`. Required payload fields are nonempty `indicator_type`,
@@ -982,3 +1029,28 @@ must submit sparse connection records directly through the shared audit writer,
 outside the request logger's quiet-host decision. Quieting cannot suppress that
 underlying connection truth. Normal audit queue, sink-failure, and rotation
 behavior still applies; this contract does not promise lossless storage.
+
+### Diagnose an outbound request failure
+
+Start with `safeyolo logs list --agent NAME --lines 1000` on the owning host.
+Use the retained IDs with `safeyolo logs request REQUEST_ID --instance INSTANCE_ID --runtime RUNTIME_ID --agent NAME --json`.
+In the selected `traffic.flow`, `prepared_status` is the proxy's reply and
+`upstream_status` is the HTTP status observed from the actual next hop. The
+first observed setup or HTTP-header failure identifies the proxy as its observing
+component, with its stage, category and milliseconds since tracking began. A parent CONNECT refusal also carries
+the parent's status. Consult the scoped policy decisions for local denials.
+The plain request view prints both HTTP statuses and the first failure. Use
+`--json` for the complete original records and ownership links.
+
+The inner flow names its enclosing CONNECT and the upstream connection it
+actually acquired. The lookup includes the matching CONNECT flow only within
+the same instance, runtime, trusted agent, sandbox run and client connection.
+An unavailable or conflicting link cannot establish that relationship.
+The connection's later close errors remain in the lookup, in file order.
+A transport can serve several HTTP/2 streams. Use the selected flow's failure
+to attribute an error to that request. An opaque tunnel has no parsed inner
+HTTP exchange. A client TLS failure or an unparsed request may have only a
+CONNECT or connection record; it cannot supply an inner HTTP result. Missing
+records remain unavailable. Transport success alone leaves endpoint receipt
+unknown. A next-hop HTTP status confirms a response from that hop; a parent
+or provider route does not establish receipt by a further endpoint.

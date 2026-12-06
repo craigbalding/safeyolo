@@ -1,6 +1,7 @@
 //! Linux invocation ownership, deadlines and native harness event consumption.
 
 use super::*;
+use crate::client_observations::{Stage, Trace};
 #[cfg(target_os = "linux")]
 use std::os::fd::FromRawFd;
 use std::{
@@ -804,6 +805,7 @@ async fn harness_command(
     args: &[OsString],
     thread: &mut Option<String>,
     resuming: bool,
+    trace: &mut Trace,
 ) -> Result<tokio::process::Command, Error> {
     let program = std::env::var_os(match config.harness.as_str() {
         "pi" => "SAFEYOLO_PI_BIN",
@@ -844,7 +846,7 @@ async fn harness_command(
     }
     command.current_dir(&config.workspace);
     if config.harness != "pi" {
-        crate::coding_client::authenticate(command.as_std_mut(), &config.harness).await?;
+        crate::coding_client::authenticate(command.as_std_mut(), &config.harness, trace).await?;
     }
     Ok(command)
 }
@@ -908,6 +910,12 @@ pub(super) async fn invoke(
         actions: supervisor.state.native_in_flight.clone(),
     });
     supervisor.state.save(&supervisor.state_path)?;
+    let id = &supervisor.state.invocation.as_ref().unwrap().observation.id;
+    let mut trace = if let Some(host) = &supervisor.host {
+        host.client_trace(id, &supervisor.config.harness)
+    } else {
+        Trace::guest(&supervisor.config.harness, Some(id))
+    };
     let mut child = if let Some(host) = &supervisor.host {
         host.spawn(
             &mut supervisor.state,
@@ -922,6 +930,7 @@ pub(super) async fn invoke(
             &args,
             &mut supervisor.state.thread_id,
             resuming,
+            &mut trace,
         )
         .await?;
         command
@@ -936,7 +945,9 @@ pub(super) async fn invoke(
                 Ok(())
             });
         }
-        command.spawn()?
+        command
+            .spawn()
+            .inspect_err(|_| trace.event(Stage::ExecFailed, None))?
     };
     let spawned_at = observed_at();
     let pid = child.id().ok_or("harness has no PID")? as i32;
@@ -965,6 +976,7 @@ pub(super) async fn invoke(
         supervisor,
         &json!({"type":"safeyolo.supervisor", "event":"start", "detail":"bounded harness invocation started; canonical work checkpointed"}),
     );
+    let mut client_terminal_reported = false;
     let result=async {
         let mut stdin=child.stdin.take().ok_or("harness stdin is missing")?;
         tokio::time::timeout_at(deadline,async{stdin.write_all(prompt.as_bytes()).await?;stdin.shutdown().await}).await??;
@@ -987,6 +999,9 @@ pub(super) async fn invoke(
                     if line.iter().all(u8::is_ascii_whitespace){line.clear();continue;}
                     match serde_json::from_slice::<Value>(&line) {
                         Ok(event)=>{
+                            if !claude || (event["parent_tool_use_id"].is_null() && event["session_id"].as_str()==supervisor.state.thread_id.as_deref()) {
+                                client_terminal_reported |= trace.client_event(&event);
+                            }
                             events.consume(supervisor,&event,&invoked)?;
                             if events.started && supervisor.state.invocation.as_ref().unwrap().observation.startup_at.is_none() {
                                 supervisor.state.invocation.as_mut().unwrap().observation.startup_at=Some(observed_at());
@@ -1034,6 +1049,10 @@ pub(super) async fn invoke(
     cleanup_result?;
     let exit_status = child.wait().await?;
     let exit_success = exit_status.success();
+    let exit_signal = std::os::unix::process::ExitStatusExt::signal(&exit_status);
+    if !client_terminal_reported {
+        trace.record_process_exit(exit_status.code(), exit_signal, !exited_before_cleanup);
+    }
     let observation = &mut supervisor.state.invocation.as_mut().unwrap().observation;
     observation.finished_at = Some(observed_at());
     observation.finish = Some(
@@ -1045,7 +1064,7 @@ pub(super) async fn invoke(
         .into(),
     );
     observation.exit_code = exit_status.code();
-    observation.exit_signal = std::os::unix::process::ExitStatusExt::signal(&exit_status);
+    observation.exit_signal = exit_signal;
     supervisor.state.save(&supervisor.state_path)?;
     telemetry.observations(supervisor);
     telemetry.push(
@@ -1146,7 +1165,11 @@ pub async fn harness_exec(args: Vec<OsString>) -> Result<i32, Error> {
         .ok()
         .filter(|s| !s.is_empty());
     let resuming = std::env::var("SAFEYOLO_HOST_RESUMING").as_deref() == Ok("1");
-    let command = harness_command(&config, &args, &mut thread, resuming).await?;
+    let mut trace = Trace::guest(
+        &config.harness,
+        std::env::var("SAFEYOLO_HOST_INVOCATION").ok().as_deref(),
+    );
+    let command = harness_command(&config, &args, &mut thread, resuming, &mut trace).await?;
     super::guest::execute(command).await
 }
 

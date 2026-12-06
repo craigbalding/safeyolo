@@ -8,6 +8,7 @@ mod git_credential;
 mod lab_evidence;
 mod observation;
 mod probe;
+mod proxy_forwarder;
 mod retained_state;
 mod supervision;
 mod vmcore;
@@ -189,6 +190,12 @@ fn run() -> Result<i32, Error> {
             );
             Ok(0)
         }
+        [forwarder, port, socket, pump] if forwarder == "proxy-forwarder" => proxy_forwarder::run(
+            &paths,
+            port.to_str().ok_or("invalid relay port")?.parse()?,
+            socket.as_ref(),
+            pump.as_ref(),
+        ),
         [desktop, rest @ ..] if desktop == "desktop-bridge" => desktop_bridge::run(rest),
         [desktop] if desktop == "desktop-probe" => desktop_probe::run(),
         [lab, rest @ ..] if lab == "lab-evidence" => lab_evidence::run(rest),

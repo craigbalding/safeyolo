@@ -173,6 +173,7 @@ pub enum ResponseOutcome {
 
 #[derive(Debug, Clone, Default)]
 struct Snapshot {
+    verified_policy: Option<(ring::digest::Digest, OffsetDateTime)>,
     grants: Vec<Grant>,
     bindings: Vec<StoredBinding>,
     ephemeral_grants: BTreeSet<String>,
@@ -599,19 +600,30 @@ impl Store {
         now: OffsetDateTime,
         skip_unchanged: bool,
         mutate: impl FnOnce(&mut DocumentMut, &mut Snapshot, &mut LargeIntegerContext) -> Result<T>,
-        activate: impl FnMut(&str) -> std::result::Result<(), String>,
+        mut activate: impl FnMut(&str) -> std::result::Result<(), String>,
     ) -> Result<T> {
         let mut current = self.lock()?;
-        let (result, next) = update_policy(
+        let (result, next) = crate::approvals::policy_transaction(
             &self.path,
             skip_unchanged,
-            |document, context| {
-                normalize_legacy_records(document, now, context)?;
-                let mut next = Snapshot::from_document(document, now, Some(&current), context)?;
-                let result = mutate(document, &mut next, context)?;
-                Ok((result, next))
+            |original| {
+                let ((result, mut next), source) =
+                    crate::approvals::prepare_policy_edit(original, |document, context| {
+                        normalize_legacy_records(document, now, context)?;
+                        let mut next =
+                            Snapshot::from_document(document, now, Some(&current), context)?;
+                        let result = mutate(document, &mut next, context)?;
+                        Ok((result, next))
+                    })?;
+                if source == original {
+                    next.verified_policy = Some((
+                        ring::digest::digest(&ring::digest::SHA256, source.as_bytes()),
+                        now,
+                    ));
+                }
+                Ok(((result, next), source))
             },
-            activate,
+            |source, _| activate(source),
         )?;
         *current = next;
         Ok(result)
@@ -1013,16 +1025,71 @@ impl Store {
         matches_authority: impl Fn(&Grant) -> bool,
         activate: impl FnMut(&str) -> std::result::Result<(), String>,
     ) -> Result<Option<GrantLease>> {
+        let lease = |(grant, reservation)| GrantLease {
+            grant,
+            reservation,
+            state: Arc::downgrade(&self.state),
+            release_on_drop: true,
+            consume_on_success: true,
+        };
+        let reserve = |state: &mut Snapshot| {
+            let grant = state
+                .grants
+                .iter()
+                .find(|grant| {
+                    grant.matches(scope, now)
+                        && matches_authority(grant)
+                        && match grant.delegated.as_deref() {
+                            None => true,
+                            Some(encoded) => {
+                                authority.is_some_and(|(policy, run, capability, binding)| {
+                                    let Ok(issued) = serde_json::from_str::<
+                                        crate::policy::delegation::IssuedAccess,
+                                    >(encoded) else {
+                                        return false;
+                                    };
+                                    issued.beneficiary == *run
+                                        && issued.active(policy)
+                                        && issued.action["capability"] == capability
+                                        && issued.action["binding_id"].as_str() == binding
+                                })
+                            }
+                        }
+                        && !state.reservations.contains_key(&grant.grant_id)
+                })
+                .cloned()?;
+            let reservation = identifier("use");
+            if grant.scope == GrantScope::Once {
+                state
+                    .reservations
+                    .insert(grant.grant_id.clone(), reservation.clone());
+            }
+            Some((grant, reservation))
+        };
         let expired: Vec<_> = {
-            let state = self.lock()?;
-            state
+            let mut state = self.lock()?;
+            let expired: Vec<_> = state
                 .grants
                 .iter()
                 .filter(|grant| {
                     grant.is_expired(now) && !state.reservations.contains_key(&grant.grant_id)
                 })
                 .cloned()
-                .collect()
+                .collect();
+            if expired.is_empty()
+                && let Some((expected, verified_at)) = state.verified_policy
+                && now >= verified_at
+            {
+                // Use the writer's lock and the actual bytes: an external edit or
+                // replacement must be visible even when size and mtime coincide.
+                let _lock = crate::approvals::lock_policy(&self.path)?;
+                let saved = zeroize::Zeroizing::new(std::fs::read(&self.path)?);
+                if ring::digest::digest(&ring::digest::SHA256, &saved).as_ref() == expected.as_ref()
+                {
+                    return Ok(reserve(&mut state).map(lease));
+                }
+            }
+            expired
         };
         let selected = self.transaction(
             now,
@@ -1051,53 +1118,11 @@ impl Store {
                     state.ephemeral_grants.remove(&expired.grant_id);
                     state.reservations.remove(&expired.grant_id);
                 }
-                let Some(grant) = state
-                    .grants
-                    .iter()
-                    .find(|grant| {
-                        grant.matches(scope, now)
-                            && matches_authority(grant)
-                            && match grant.delegated.as_deref() {
-                                None => true,
-                                Some(encoded) => {
-                                    authority.is_some_and(|(policy, run, capability, binding)| {
-                                        let Ok(issued) =
-                                            serde_json::from_str::<
-                                                crate::policy::delegation::IssuedAccess,
-                                            >(encoded)
-                                        else {
-                                            return false;
-                                        };
-                                        issued.beneficiary == *run
-                                            && issued.active(policy)
-                                            && issued.action["capability"] == capability
-                                            && issued.action["binding_id"].as_str() == binding
-                                    })
-                                }
-                            }
-                            && !state.reservations.contains_key(&grant.grant_id)
-                    })
-                    .cloned()
-                else {
-                    return Ok(None);
-                };
-                let reservation = identifier("use");
-                if grant.scope == GrantScope::Once {
-                    state
-                        .reservations
-                        .insert(grant.grant_id.clone(), reservation.clone());
-                }
-                Ok(Some((grant, reservation)))
+                Ok(reserve(state))
             },
             activate,
         )?;
-        Ok(selected.map(|(grant, reservation)| GrantLease {
-            grant,
-            reservation,
-            state: Arc::downgrade(&self.state),
-            release_on_drop: true,
-            consume_on_success: true,
-        }))
+        Ok(selected.map(lease))
     }
     pub fn finish_response(
         &self,

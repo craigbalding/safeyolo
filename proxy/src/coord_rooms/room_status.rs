@@ -151,57 +151,61 @@ pub(crate) fn work_page(
     terminal_state: Option<&str>,
     policy: Option<&crate::policy::Policy>,
 ) -> Result<Value, Error> {
+    // Keep these expressions aligned with coord_work_status_page. Active Work
+    // uses stable IDs; a terminal section uses latest update then durable ID.
+    let section = "room_id=?1 AND CASE WHEN state IN ('open','claimed') THEN 'active' ELSE state END=coalesce(?2,'active')";
     let total: i64 = conn.query_row(
-        "SELECT count(*) FROM coord_work WHERE room_id=?1 AND ((?2 IS NULL AND state IN ('open','claimed')) OR state=?2)",
+        &format!("SELECT count(*) FROM coord_work WHERE {section}"),
         params![room, terminal_state],
         |row| row.get(0),
     )?;
-    // Recent completions first; active work uses stable durable IDs. A claim's
-    // age never changes ownership. Released claims are already open in this table.
-    let mut query = conn.prepare("SELECT document_json FROM coord_work WHERE room_id=?1 AND ((?2 IS NULL AND state IN ('open','claimed')) OR state=?2) ORDER BY CASE WHEN ?2 IS NOT NULL THEN json_extract(document_json,'$.updated_at') ELSE 0 END DESC,work_id LIMIT ?3")?;
-    let items = query
-        .query_map(params![room, terminal_state, MAX_ITEMS as i64], |row| {
-            row.get::<_, String>(0)
-        })?
-        .map(|row| {
-            let mut work = work_summary(super::work::describe_with_policy(
-                conn,
-                serde_json::from_str(&row?)?,
-                policy,
-            )?);
-            let mut counts = attestations::counts(conn, &work)?;
-            let total =
-                counts["current_total"].as_u64().unwrap() + counts["stale_total"].as_u64().unwrap();
-            let items =
-                attestations::items(conn, room, work["work_id"].as_str().unwrap(), "", 8, true)?
-                    .into_iter()
-                    .map(|mut item| {
-                        let record = item["attestation"].as_object_mut().unwrap();
-                        let summary = record["summary"].as_str().unwrap();
-                        let excerpt = prefix(summary, 128).to_owned();
-                        let truncated = excerpt.len() < summary.len();
-                        record.insert("summary_truncated".into(), json!(truncated));
-                        record.insert("summary".into(), json!(excerpt));
-                        let refs = record.remove("evidence_refs").unwrap();
-                        record.insert(
-                            "evidence_ref_count".into(),
-                            json!(refs.as_array().unwrap().len()),
-                        );
-                        record.remove("target_ref");
-                        record.remove("room_id");
-                        record.remove("work_id");
-                        item
-                    })
-                    .collect();
-            let page = bounded_items(items, total as usize, 4096);
-            counts
-                .as_object_mut()
-                .unwrap()
-                .extend(page.as_object().unwrap().clone());
-            work["attestations"] = counts;
-            Ok(work)
-        })
-        .collect::<Result<Vec<_>, Error>>()?;
+    let mut query = conn.prepare(&format!("SELECT document_json FROM coord_work WHERE {section}
+        ORDER BY CASE WHEN state IN ('done','cancelled') THEN json_extract(document_json,'$.updated_at') ELSE 0 END DESC,work_id LIMIT ?3"))?;
+    let rows = query.query_map(params![room, terminal_state, MAX_ITEMS as i64], |row| {
+        row.get::<_, String>(0)
+    })?;
+    let mut items = Vec::new();
+    for row in rows {
+        items.push(work_summary(super::work::describe_with_policy(
+            conn,
+            serde_json::from_str(&row?)?,
+            policy,
+        )?));
+    }
+    let mut evidence = attestations::for_room_page(conn, room, &items)?;
+    for work in &mut items {
+        let (mut counts, records) = evidence
+            .remove(work["work_id"].as_str().unwrap())
+            .expect("selected work");
+        let total =
+            counts["current_total"].as_u64().unwrap() + counts["stale_total"].as_u64().unwrap();
+        let excerpts = records
+            .into_iter()
+            .map(|mut item| {
+                let record = item["attestation"].as_object_mut().unwrap();
+                let summary = record["summary"].as_str().unwrap();
+                let excerpt = prefix(summary, 128).to_owned();
+                let truncated = excerpt.len() < summary.len();
+                record.insert("summary_truncated".into(), json!(truncated));
+                record.insert("summary".into(), json!(excerpt));
+                let refs = record.remove("evidence_refs").unwrap();
+                record.insert(
+                    "evidence_ref_count".into(),
+                    json!(refs.as_array().unwrap().len()),
+                );
+                record.remove("target_ref");
+                record.remove("room_id");
+                record.remove("work_id");
+                item
+            })
+            .collect();
+        let page = bounded_items(excerpts, total as usize, 4096);
+        counts
+            .as_object_mut()
+            .unwrap()
+            .extend(page.as_object().unwrap().clone());
+        work["attestations"] = counts;
+    }
     Ok(bounded_items(items, total as usize, SECTION_BYTES))
 }
 

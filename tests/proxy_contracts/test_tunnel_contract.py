@@ -1100,6 +1100,14 @@ def test_connect_server_first_then_client_half_close_keeps_final_response(proxy_
                     },
                     "tunnel_events": events if proxy_backend == "rust" else [],
                 }, indent=2) + "\n")
+            if proxy_backend == "rust":
+                ingress_id = events[0]["details"]["connection_id"]
+                ingress, = [e["details"]["socket_progress"] for e in proxy.events("network.connection")
+                            if e["details"]["connection_id"] == ingress_id and "socket_progress" in e["details"]]
+                assert ingress["read_bytes"] >= len(payload)
+                assert ingress["written_bytes"] >= len(greeting) + len(final_response)
+                assert ingress["last_write_ms"] >= ingress["read_eof_ms"]
+                assert ingress["write_shutdown_ms"] >= ingress["last_write_ms"]
         finally:
             thread.join(timeout=6)
             assert not thread.is_alive()

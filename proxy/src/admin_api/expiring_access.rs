@@ -23,6 +23,14 @@ pub(super) async fn respond<B: Body<Data = Bytes>>(
         ));
     };
     if request.method() == Method::GET {
+        let agent = request
+            .uri()
+            .query()
+            .unwrap_or("")
+            .split('&')
+            .find_map(|field| field.strip_prefix("agent="))
+            .map(super::services::decode_name)
+            .transpose()?;
         let runtime = match state.read() {
             Ok(runtime) => runtime.clone(),
             Err(_) => {
@@ -42,7 +50,11 @@ pub(super) async fn respond<B: Body<Data = Bytes>>(
             ));
         };
         if let Some(policy) = &runtime.policy {
-            items.extend(crate::expiring_access::policy_grants(&runtime, policy));
+            items.extend(crate::expiring_access::policy_grants(
+                &runtime,
+                policy,
+                agent.as_deref(),
+            ));
             if let Some(store) = &runtime.gateway_grants {
                 match store.expiring_access(&runtime, policy) {
                     Ok(grants) => items.extend(grants),
@@ -56,6 +68,7 @@ pub(super) async fn respond<B: Body<Data = Bytes>>(
             }
         }
         items.extend(crate::desktop_present::expiring_access().await);
+        items.retain(|entry| agent.as_ref().is_none_or(|name| &entry.agent == name));
         items.sort_by_key(|item| item.expires_at);
         return Ok(response(StatusCode::OK, json!({"items":items})));
     }

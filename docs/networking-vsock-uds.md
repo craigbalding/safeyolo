@@ -321,7 +321,8 @@ safeyolo logs --lines 50
 `safeyolo logs` reads the JSON Lines file selected by `audit_log_path` in the
 configuration. The default is `logs/audit.jsonl` under the instance root.
 It is not a complete packet capture or a substitute for the diagnostic probes.
-On macOS, the VM helper's guest console and relay messages are in
+On native macOS, guest console output is in
+`~/.safeyolo/agents/<name>/console.log`. VM helper relay messages are in
 `~/.safeyolo/agents/<name>/serial.log`. On Linux, guest boot output is in
 `~/.safeyolo/agents/<name>/status/boot.log`. Setting `SAFEYOLO_VM_DEBUG=1`
 before starting the macOS helper enables its extra relay debug messages;
@@ -356,3 +357,51 @@ sources are [instance paths](../proxy/src/host_platform.rs),
 [listener reconciliation](../proxy/src/host_lifecycle.rs),
 [Rust listener ownership](../proxy/src/lib.rs), and the
 [macOS proxy relay](../vm/Sources/SafeYoloVM/VSockProxyRelay.swift).
+
+### Diagnose a partial reply on a shared connection
+
+On the owning Linux host, run `safeyolo agent diagnostics NAME`. Under
+**Guest transfers**, find the incident time and the guest TCP source port if
+the caller recorded it. The stock listener accepts on port 8080. Each row
+describes one bidirectional socat connection. It includes the last recorded
+phase, bytes written toward the guest and the proxy, and the time the
+observer saw each read EOF. Read EOF in one direction allows a later write
+in the reverse direction.
+
+For the request layer, use `safeyolo logs list --agent NAME` to find the
+request, instance and runtime IDs, then run
+`safeyolo logs request REQUEST_ID --instance INSTANCE_ID --runtime RUNTIME_ID --agent NAME`.
+Two requests with the same client connection ID share the proxy connection.
+Each request's response progress gives its own body byte count and protocol
+outcome. For example, one stream can end with `released_before_eof` while a
+sibling on the same connection completes. The relay totals include CONNECT,
+TLS, framing and every stream. A write to the guest TCP socket establishes
+only that socat handed those bytes to the socket. Client receipt requires
+evidence from the client.
+
+The Linux JSON view is `guest_proxy_relay.transfers`. The guest connection
+ID belongs to the recorded run and listener PID. The proxy uses its own
+connection ID. The host reports the request association as unavailable when
+the two layers have no shared identifier. A timestamp or similar byte count
+alone cannot establish that association.
+
+The listener retains up to 32 connection summaries per lifetime. Completed
+entries can be evicted. If all slots are active, new connections still
+forward and increment `unobserved`. Each direction's last progress time
+is when a larger byte count was observed. On Linux kernels with pidfd
+signal support, socat can supply a sample about every five seconds. At exit
+it reports its totals. Missing fields mean unknown. Older socat builds
+without statistics still forward. The host can read the last published
+history after shutdown and displays its run ID even after a restart. A new
+listener's first publication replaces the prior listener's history.
+
+On macOS, the native launcher puts the guest console in
+`agents/NAME/console.log` and the Swift helper's output in
+`agents/NAME/serial.log` under the instance root. For a guest socat build
+with statistics, look for `sy-proxy-relay[PID]` and `STATISTICS` at connection
+exit. Left to right is toward the proxy. Right to left is toward guest TCP.
+The helper's `event=relay_closed` line separately reports bytes written in
+both directions, last writes and read EOFs in milliseconds since acceptance.
+The helper's flow ID and the guest PID identify observations at different
+sockets. Their counts also cover the entire connection. The native launcher
+starts fresh console and helper logs on VM launch.
