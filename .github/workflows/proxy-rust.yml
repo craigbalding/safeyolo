@@ -520,7 +520,13 @@ jobs:
 
       - name: Build the native CLI for recovery and Dispatch checks
         if: needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.guest == 'true' || needs.native-changes.outputs.dispatch == 'true'
-        run: scripts/cargo_with_space.sh build --release --manifest-path proxy/Cargo.toml --locked --bin safeyolo
+        run: |
+          python3 tools/review_evidence.py build \
+            --binary "$PWD/proxy/target/release/safeyolo" \
+            --output "$PWD/proxy/target/release/review-build.json" \
+            --compiler "$(rustc -vV)" --profile production \
+            --target "$(rustc -vV | sed -n 's/^host: //p')" \
+            -- scripts/cargo_with_space.sh build --release --manifest-path proxy/Cargo.toml --locked --bin safeyolo
 
       - name: Test Python-compatible JSON component
         if: needs.native-changes.outputs.rust == 'true'
@@ -536,7 +542,25 @@ jobs:
 
       - name: Validate the Dispatch publication tree
         if: needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.dispatch == 'true'
-        run: proxy/target/release/safeyolo dispatch check-site
+        run: |
+          python3 tools/review_evidence.py test \
+            --build "$PWD/proxy/target/release/review-build.json" \
+            --output "$PWD/proxy/target/release/review-evidence.json" \
+            --actions-job 'Native platform validation (Ubuntu)' \
+            --actions-test-step 'Validate the Dispatch publication tree' \
+            -- '{binary}' dispatch check-site
+
+      - name: Retain the existing CLI and its recorded test
+        if: ${{ !cancelled() && (needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.dispatch == 'true') }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: review-evidence-linux-amd64
+          path: |
+            proxy/target/release/safeyolo
+            proxy/target/release/review-evidence.json
+            proxy/target/release/review-evidence.log
+          retention-days: 7
+          if-no-files-found: error
 
       - name: Test workflow, fixture, deletion, and blackbox runner boundaries
         run: |
@@ -566,21 +590,103 @@ jobs:
           uv run --frozen pytest -q cli/tests/test_agent_command_supervisor.py \
             cli/tests/test_vm_recovery_recipe.py
 
-      - name: Test installed native policy commands
+      - name: Build shared installed test binaries
+        id: installed_test_inputs
         if: needs.native-changes.outputs.rust == 'true'
+        run: scripts/cargo_with_space.sh build --release --manifest-path proxy/Cargo.toml --locked --bin safeyolo --bin safeyolo-coord --bin safeyolo-proxy
+
+      - name: Test installed native policy commands
+        id: installed_policy
+        if: "!cancelled() && steps.installed_test_inputs.outcome == 'success'"
         run: |
-          scripts/cargo_with_space.sh build --release --manifest-path proxy/Cargo.toml --locked --bin safeyolo --bin safeyolo-coord --bin safeyolo-proxy
           SAFEYOLO_NATIVE_BUNDLE="$RUNNER_TEMP/uds-host-package" \
           uv run --frozen pytest -v tests/proxy_contracts/test_native_policy_feeds.py tests/proxy_contracts/test_native_policy_cli.py \
             tests/proxy_contracts/test_first_agent_launch.py \
             cli/tests/test_host_setup_scripts.py::test_claude_host_state_choice_controls_auth_preferences_and_extensions \
             cli/tests/test_host_setup_scripts.py::test_claude_setup_does_not_write_through_guest_created_host_links \
             --basetemp "$RUNNER_TEMP/native-policy" --junitxml "$RUNNER_TEMP/native-policy.xml" -o junit_logging=system-out
+
+      - name: Record installed policy result
+        if: always() && needs.native-changes.outputs.rust == 'true'
+        shell: bash
+        env:
+          TEST_OUTCOME: ${{ steps.installed_policy.outcome }}
+        run: |
+          if [ "$TEST_OUTCOME" = skipped ]; then TEST_OUTCOME='never ran'; fi
+          printf '### Installed policy tests: %s\n\nCommit: `%s`\n\nRun: %s/%s/actions/runs/%s/attempts/%s\n\n' \
+            "$TEST_OUTCOME" "$SAFEYOLO_BUILD_REVISION" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" \
+            | tee "$RUNNER_TEMP/native-policy-result.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Retain installed policy result
+        if: always() && needs.native-changes.outputs.rust == 'true'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: native-policy-results
+          path: |
+            ${{ runner.temp }}/native-policy-result.md
+            ${{ runner.temp }}/native-policy.xml
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Test installed native factory commands
+        id: installed_factory
+        if: "!cancelled() && steps.installed_test_inputs.outcome == 'success'"
+        run: |
           uv run --frozen pytest -q tests/proxy_contracts/test_native_factory_cli.py::test_factory_run_requires_confirmation_before_any_role_starts \
             tests/proxy_contracts/test_native_factory_cli.py::test_installed_prepare_stages_codex_pi_and_retains_state_and_peer_grants \
             tests/proxy_contracts/test_native_factory_cli.py::test_doctor_rejects_failed_or_paused_command_with_a_healthy_runtime \
             --basetemp "$RUNNER_TEMP/native-factory" --junitxml "$RUNNER_TEMP/native-factory.xml" -o junit_logging=system-out
-          uv run --frozen pytest -q tests/test_guest_acquisition.py tests/test_guest_upgrade.py tests/test_component_upgrade.py tests/test_linux_host.py --basetemp "$RUNNER_TEMP/guest-selection"
+
+      - name: Record installed factory result
+        if: always() && needs.native-changes.outputs.rust == 'true'
+        shell: bash
+        env:
+          TEST_OUTCOME: ${{ steps.installed_factory.outcome }}
+        run: |
+          if [ "$TEST_OUTCOME" = skipped ]; then TEST_OUTCOME='never ran'; fi
+          printf '### Installed factory tests: %s\n\nCommit: `%s`\n\nRun: %s/%s/actions/runs/%s/attempts/%s\n\n' \
+            "$TEST_OUTCOME" "$SAFEYOLO_BUILD_REVISION" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" \
+            | tee "$RUNNER_TEMP/native-factory-result.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Retain installed factory result
+        if: always() && needs.native-changes.outputs.rust == 'true'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: native-factory-results
+          path: |
+            ${{ runner.temp }}/native-factory-result.md
+            ${{ runner.temp }}/native-factory.xml
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Test installed native host commands
+        id: installed_host
+        if: "!cancelled() && steps.installed_test_inputs.outcome == 'success'"
+        run: |
+          uv run --frozen pytest -q tests/test_guest_acquisition.py tests/test_guest_upgrade.py tests/test_component_upgrade.py tests/test_linux_host.py \
+            --basetemp "$RUNNER_TEMP/guest-selection" --junitxml "$RUNNER_TEMP/native-host.xml" -o junit_logging=system-out
+
+      - name: Record installed host result
+        if: always() && needs.native-changes.outputs.rust == 'true'
+        shell: bash
+        env:
+          TEST_OUTCOME: ${{ steps.installed_host.outcome }}
+        run: |
+          if [ "$TEST_OUTCOME" = skipped ]; then TEST_OUTCOME='never ran'; fi
+          printf '### Installed host tests: %s\n\nCommit: `%s`\n\nRun: %s/%s/actions/runs/%s/attempts/%s\n\n' \
+            "$TEST_OUTCOME" "$SAFEYOLO_BUILD_REVISION" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" \
+            | tee "$RUNNER_TEMP/native-host-result.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Retain installed host result
+        if: always() && needs.native-changes.outputs.rust == 'true'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: native-host-results
+          path: |
+            ${{ runner.temp }}/native-host-result.md
+            ${{ runner.temp }}/native-host.xml
+          retention-days: 7
+          if-no-files-found: error
 
       - name: Retain runtime preparation and installed policy diagnostics
         if: always() && needs.native-changes.outputs.rust == 'true'
@@ -600,6 +706,8 @@ jobs:
             ${{ runner.temp }}/native-discovery.xml
             ${{ runner.temp }}/native-policy.xml
             ${{ runner.temp }}/native-factory.xml
+            ${{ runner.temp }}/native-host.xml
+            ${{ runner.temp }}/native-*-result.md
           retention-days: 7
           if-no-files-found: ignore
 

@@ -1551,6 +1551,118 @@ candidate last; its hash must match the first candidate build, and mutant
 hashes must be distinct. Retire the disposable target after the disposition
 while preserving required binaries, patches, commands, hashes, and results.
 
+### Review evidence
+
+When a change needs a binary, record the existing build and focused test with
+`tools/review_evidence.py`. The recorder uses the author's ordinary environment.
+It does not need a GitHub check-writing credential. Keep the binary, build
+record, test record and log on the workers' shared storage until Lens consumes
+them. A verification run hashes the existing file and leaves it in place.
+
+In a clean, committed checkout on the build machine, wrap the build command
+you already need. Select the binary's existing output path. Use a readable
+shared output directory for the two records. In this example, the shared
+directory `/evidence/my-change` already exists. Its `target` directory is the
+selected shared Cargo target, so the binary and records are all readable by Lens:
+
+```sh
+python3 tools/review_evidence.py build \
+  --binary /evidence/my-change/target/release/safeyolo \
+  --output /evidence/my-change/build.json \
+  --compiler "$(rustc -vV)" --profile production --target "$(rustc -vV | sed -n 's/^host: //p')" \
+  -- env CARGO_TARGET_DIR=/evidence/my-change/target \
+     scripts/cargo_with_space.sh build --release --locked \
+     --manifest-path proxy/Cargo.toml --bin safeyolo
+```
+
+The recorder sets `SAFEYOLO_BUILD_REVISION` to the committed source for the
+build. It records that source, the binary SHA-256, build command, compiler,
+profile and target. For a compiled test executable, add `--test-binary` so
+changes to external test source also invalidate that executable. A production
+runtime can be reused after external tests change. Embedded tests, shipped
+skills, build scripts and `docs/AGENTS.md` remain build inputs.
+
+From the same checkout, record the focused test that exercises the change.
+Replace the example arguments after `--` with that test's arguments. The
+`{binary}` placeholder selects the recorded executable:
+
+```sh
+python3 tools/review_evidence.py test \
+  --build /evidence/my-change/build.json \
+  --output /evidence/my-change/review-evidence.json \
+  -- '{binary}' dispatch check-site
+```
+
+For a Python contract test that selects its binary through an environment
+variable, use the fixture's existing selector, for example
+`--binary-env SAFEYOLO_NATIVE_CLI`, followed by the existing Python test command.
+The recorder runs the command and retains its selector, source, selected binary
+checksum, exit code and log checksum. It returns the test's exit code and reports
+indirect binary use as unverified. A selector alone does not establish that the
+test ran the binary. The verifier therefore refuses indirect commands, including
+successful tests, until their actual binary use can be established. Direct
+commands beginning with `{binary}` remain verifiable. Lens must still check that
+the test exercises the changed behavior; metadata does not establish coverage or
+independent acceptance. A failed result remains available for diagnosis and
+cannot pass verification. Use a fresh output filename for each test attempt.
+
+In the PR's **Verification** section, include the printed source, checksum,
+command and result. Add one plain reference line:
+
+```text
+Review evidence: /evidence/my-change/review-evidence.json
+```
+
+For a hosted build, use the same recorder around its existing build and test.
+Pass the existing job display name in `--actions-job` and its test step name in
+`--actions-test-step`. The verifier checks that step's successful Actions result.
+Upload `review-evidence.json`, its `.log` file and the binary in the existing
+Actions artifact. Place the record at the artifact root and keep its binary
+path relative within that artifact. Use the resulting artifact link instead
+of a local reference:
+
+```text
+Review evidence: https://github.com/craigbalding/safeyolo/actions/runs/RUN_ID/artifacts/ARTIFACT_ID
+```
+
+The trusted factory verifier runs from an adopted checkout, outside the
+candidate's execution environment. Its Git object store must contain the PR's
+base/head and recorded build/test commits. Its shared root must be Lens's
+nonsecret evidence mount; its scratch directory must be disk-backed. Run:
+
+```sh
+python3 -I tools/review_evidence.py verify \
+  --repository /path/to/trusted-git --pr PR_NUMBER --head FULL_HEAD_SHA \
+  --shared-root /evidence --scratch /path/to/download-scratch
+```
+
+The verifier reads candidate Git objects and evidence as data. It does not
+check out, import or execute candidate code. Local paths cannot escape the
+selected share through links. Hosted verification checks GitHub's artifact
+digest, producer source/attempt, retained binary and test result. It can report
+when the artifact and passing test are available, while unrelated jobs continue.
+Missing files, changed bytes, missing or failed test results and changed build
+inputs fail verification. A new head needs a new verdict. Test-only changes
+can reuse the build but need the current test result. Unchanged test inputs
+permit reuse after a documentation edit.
+
+The command emits the check name, selected head, verdict, summary and evidence
+reference as JSON. It does not publish a GitHub check or change repository rules.
+The trusted publication route is a separate protected binding. That publisher
+must run an adopted verifier outside candidate execution and keep its credential
+outside author environments. It must confirm the current head before posting
+**Review evidence** and invoke verification for new heads, changed evidence and
+newly available Actions artifacts. Configure the required check with the selected
+App's `integration_id`; a same-name candidate-authored or GitHub Actions result
+does not satisfy that binding. Source publication alone does not establish this
+activation. The remaining live publication and author/consumer proof belong to
+[#1920](https://github.com/craigbalding/safeyolo/issues/1920).
+
+Documentation-only changes pass without a binary. For another change that
+needs no binary, the trusted reviewer can supply `--no-binary` with the reason;
+the candidate cannot select that option in its evidence. Lens still makes the
+independent acceptance decision through the normal review contract.
+
 ### Repository publication
 
 For SafeYOLO GitHub records, use operator-provisioned authenticated `gh` for
