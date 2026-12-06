@@ -918,16 +918,28 @@ impl FlowStore {
             }
         }
         selection.values.push(text_value(query));
+        let match_parameter = selection.values.len();
         selection.page(filters, 50, lookahead)?;
         let (table, column) = if request {
             ("flow_request_fts", "request_body_text")
         } else {
             ("flow_fts", "response_body_text")
         };
+        // A common term can match the entire history. Rank cheap IDs first so
+        // snippets and wide flow projections are computed only for the page.
+        // FTS rowid is distinct from flow_id when some flows have no indexed body.
         let sql = format!(
-            "SELECT {FTS_SUMMARY}, snippet({table}, 7, '<mark>', '</mark>', '...', 64) as snippet
-            FROM {table} fts JOIN flows f ON f.id = fts.flow_id WHERE {} AND fts.{column} MATCH ?
-            ORDER BY f.ts_start DESC, f.id DESC LIMIT ? OFFSET ?",
+            "WITH page AS MATERIALIZED (
+                SELECT f.id AS flow_id, fts.rowid AS fts_id
+                FROM {table} fts JOIN flows f ON f.id = fts.flow_id
+                WHERE {} AND fts.{column} MATCH ?
+                ORDER BY f.ts_start DESC, f.id DESC LIMIT ? OFFSET ?
+             )
+             SELECT {FTS_SUMMARY}, snippet({table}, 7, '<mark>', '</mark>', '...', 64) as snippet
+             FROM page CROSS JOIN flows f ON f.id = page.flow_id
+             CROSS JOIN {table} fts ON fts.rowid = page.fts_id
+             WHERE fts.{column} MATCH ?{match_parameter}
+             ORDER BY f.ts_start DESC, f.id DESC",
             selection.where_sql()
         );
         Ok(Value::Array(rows(

@@ -1864,7 +1864,7 @@ async fn share(root: &Path, id: &str, helper: &str, agent: Option<&str>) -> Resu
 }
 
 pub(crate) async fn pending(root: &Path, agent: Option<&str>) -> Result<Value, Error> {
-    let mut value = admin(root, "/admin/approvals", Method::GET, Value::Null).await?;
+    let mut value = native_client::pending_approvals(&host_platform::config_path()).await?;
     let approvals = value["approvals"]
         .as_array_mut()
         .ok_or("pending approvals unavailable")?;

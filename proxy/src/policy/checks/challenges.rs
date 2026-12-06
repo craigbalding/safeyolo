@@ -372,11 +372,7 @@ pub(crate) async fn assess(
                         let record = runtime
                             .audit
                             .approvals()
-                            .list()?
-                            .into_iter()
-                            .find(|r| {
-                                r.authority_digest == authority_digest && r.status == "challenged"
-                            })
+                            .challenged(authority_digest)?
                             .ok_or("canonical task/action challenge changed")?;
                         let context =
                             task_action::reconsideration_context(&record, check, &key, false);
@@ -415,9 +411,7 @@ pub(crate) async fn assess(
                     // Retain attempts/refusals with the canonical approval, including
                     // failed reconsideration. Agent answers cannot overwrite them.
                     let mut stale = iteration.is_some();
-                    if let Some(record) = runtime.audit.approvals().list()?.into_iter().find(|r| {
-                        r.authority_digest == authority_digest && r.status == "challenged"
-                    }) {
+                    if let Some(record) = runtime.audit.approvals().challenged(authority_digest)? {
                         runtime
                             .audit
                             .approvals()

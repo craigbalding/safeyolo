@@ -28,3 +28,18 @@ CREATE TABLE IF NOT EXISTS coord_collaboration_grants (
     revoked_at INTEGER,
     PRIMARY KEY(approval_id, agent_id)
 );
+
+-- Attention starts from the recipient, then revalidates every active source
+-- in each candidate room. Bootstrap applies these to retained stores too.
+CREATE INDEX IF NOT EXISTS memberships_live_agent_rooms
+    ON memberships(principal_id, room_id)
+    WHERE principal_kind = 'agent' AND revoked_at IS NULL;
+CREATE INDEX IF NOT EXISTS coord_collaboration_live_agent_rooms
+    ON coord_collaboration_grants(agent_id, room_id) WHERE revoked_at IS NULL;
+CREATE INDEX IF NOT EXISTS coord_membership_live_agent_rooms
+    ON coord_membership_grants(agent_id, room_id) WHERE revoked_at IS NULL;
+-- Historical collaboration records still identify collaboration rooms.
+CREATE INDEX IF NOT EXISTS coord_collaboration_room_sources
+    ON coord_collaboration_grants(room_id, revoked_at);
+CREATE INDEX IF NOT EXISTS coord_membership_live_room_sources
+    ON coord_membership_grants(room_id, approval_id) WHERE revoked_at IS NULL;

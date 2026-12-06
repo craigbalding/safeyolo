@@ -425,7 +425,7 @@ fn read_inventory(
         50,
         Some("current"),
         false,
-        false,
+        crate::coord_rooms::signals::PageView::Full,
     )
     .map_err(|_| CoordError::Data)?;
     let needs_operator = crate::coord_rooms::signals::page(
@@ -435,7 +435,7 @@ fn read_inventory(
         50,
         Some("current"),
         true,
-        false,
+        crate::coord_rooms::signals::PageView::Full,
     )
     .map_err(|_| CoordError::Data)?;
     let active_work = room_status::work_page(&conn, &access.room_id, None, active_policy)

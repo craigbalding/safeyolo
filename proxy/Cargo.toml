@@ -85,6 +85,7 @@ serde_json = { version = "1", features = ["preserve_order"] }
 sha2 = "0.11"
 
 [dev-dependencies]
+rusqlite = { version = "=0.41.0", default-features = false, features = ["trace"] }
 toml = { version = "1.1", features = ["preserve_order"] }
 tokio = { version = "1", features = ["test-util"] }
 

@@ -94,13 +94,13 @@ def frozen(tmp_path):
                 self.end_headers()
                 self.wfile.write(b'{"error":"fixture source unavailable"}')
                 return
-            if query.get('timeline') == ['true']:
-                reply = frozen_timeline(query['work_id'][0], snapshot)
+            def selected_timeline(identifier):
+                reply = frozen_timeline(identifier, snapshot)
                 if not state['labels']:
                     reply['current'].pop('title')
                 reply['current']['private_body'] = PRIVATE
                 reply['events'][0]['private_body'] = PRIVATE
-                if query['work_id'][0] != ROOT:
+                if identifier != ROOT:
                     reply['pending'] = []
                 elif state['new_attempt']:
                     reply['current']['claim_generation'] = 2
@@ -113,8 +113,17 @@ def frozen(tmp_path):
                                                                      'source': 'frozen-synthetic-coord', 'operation': 'read_work'}
                 if reply['pending'] and isinstance(reply['pending'][0]['cause'], dict):
                     reply['pending'][0]['cause']['private_body'] = PRIVATE
-                if query['work_id'][0] == ROOT:
+                if identifier == ROOT:
                     reply['pending'].extend(state.get('related_pending', []))
+                return reply
+
+            if 'timeline_ids' in query:
+                ids = json.loads(query['timeline_ids'][0])
+                reply = {'items': [{'work_id': wid, 'status': 403, 'error': 'restricted'}
+                                   if wid == state.get('restricted_work') else
+                                   {'work_id': wid, 'timeline': selected_timeline(wid)} for wid in ids]}
+            elif query.get('timeline') == ['true']:
+                reply = selected_timeline(query['work_id'][0])
             else:
                 rows = [{'work_id': ROOT, 'title': 'Installed policy fixtures', 'state': 'open',
                          'version': 1, 'claim_generation': 1, 'target_generation': 0,
@@ -133,6 +142,13 @@ def frozen(tmp_path):
                 next_after = rows[limit - 1]['work_id'] if len(rows) > limit else None
                 reply = {'items': [] if state['empty'] else rows[:limit], 'next_after': next_after, 'observed_at': CUTOFF,
                          'source': {'recorder': 'frozen-synthetic-coord'}}
+                if state.get('serve_batch') and query.get('factory_report') == ['true']:
+                    reply['supports_timeline_batch'] = True
+                if state.get('serve_summaries') and query.get('timeline_summaries') == ['true']:
+                    for work in reply['items']:
+                        detail = frozen_timeline(work['work_id'], snapshot)
+                        work['timeline_summary'] = {field: detail[field] for field in ('current', 'pending', 'observed_at', 'source')}
+                        work['timeline_summary']['status'] = 'partial'
             data = json.dumps(reply).encode()
             self.send_response(200)
             self.send_header('Content-Type', 'application/json')
@@ -158,6 +174,86 @@ def human(selected, *args, stdin=None):
     return subprocess.run([str(native_inputs()[0] / 'safeyolo'), '--instance-dir', str(selected.root), *args],
                           env=selected.environment, capture_output=True, text=True,
                           input=stdin, timeout=15)
+
+
+def test_ten_timeline_rows_use_one_admin_request(frozen):
+    selected, state, _ = frozen
+    state.update(serve_summaries=True, extra_rows=10)
+    read = selected.cli('coord', 'work', 'timeline', 'backlog')
+    assert read.returncode == 0, read.stderr
+    page = json.loads(read.stdout)
+    assert len(page['items']) == 10
+    assert len(state['requests']) == 1
+    assert parse_qs(urlsplit(state['requests'][0]).query)['timeline_summaries'] == ['true']
+    assert all(row['status'] == 'partial' for row in page['items'])
+
+
+def test_factory_batches_selected_work_and_follows_only_observed_blocker(frozen):
+    selected, state, _ = frozen
+    state.update(serve_batch=True, extra_rows=10)
+    read = selected.cli('factory', 'report', 'backlog')
+    assert read.returncode == 0, read.stderr
+    report = json.loads(read.stdout)
+    ids = [row['work_id'] for row in report['timelines']]
+    assert len(ids) == 10 and ROOT in ids and ids[-1] == BLOCKER
+    queries = [parse_qs(urlsplit(path).query) for path in state['requests']]
+    assert len(queries) == 3
+    assert json.loads(queries[1]['timeline_ids'][0]) == ids[:-1]
+    assert queries[2]['work_id'] == [BLOCKER]
+
+    state.update(serve_batch=False, requests=[])
+    legacy = selected.cli('factory', 'report', 'backlog')
+    assert legacy.returncode == 0, legacy.stderr
+    previous = json.loads(legacy.stdout)
+    assert report['timelines'] == previous['timelines']
+    assert len(state['requests']) == 11
+
+    state.update(serve_batch=True, requests=[], restricted_work=ids[1])
+    restricted = selected.cli('factory', 'report', 'backlog')
+    assert restricted.returncode == 0, restricted.stderr
+    private = next(row for row in json.loads(restricted.stdout)['timelines'] if row['work_id'] == ids[1])
+    assert private['status'] == 'restricted' and not private.get('pending') and not private.get('events')
+    assert len(state['requests']) == 3
+
+
+def test_admin_signal_batch_returns_exact_revisions_after_a_signal_changes(instance):
+    route = f'/api/coord/rooms/{ROOM}/signals'
+    for i in range(3):
+        instance.agent_api('alice', route, method='POST', body={
+            'action': 'create', 'kind': 'blocker', 'basis': 'observed',
+            'summary': f'Pending {i}', 'operation_id': f'pending-{i}'})
+    page = instance.admin('GET', '/admin/coord/signals?limit=2')
+    assert page['supports_revision_batch'] and page['total'] == 3
+    after = instance.admin('GET', '/admin/coord/signals?limit=2&after=' + page['next_after'])
+    assert len(after['items']) == 1 and after['total'] == 3
+    keys = [{k: row[k] for k in ('room_id', 'signal_id', 'revision')} for row in page['items']]
+    test_work_timeline.cli(instance, 'signal', 'resolve', ROOM, keys[0]['signal_id'],
+                           '--expected-revision', '1', '--operation-id', 'resolve-during-attach')
+    exact = instance.admin('POST', '/admin/coord/signals/revisions', list(reversed(keys)))
+    assert [row['signal']['signal_id'] for row in exact] == [key['signal_id'] for key in reversed(keys)]
+    assert [row['content_hash'] for row in exact] == [row['content_hash'] for row in reversed(page['items'])]
+    assert all(row['signal']['state'] == 'current' for row in exact)
+    assert instance.admin('GET', '/admin/coord/signals?limit=2')['total'] == 2
+    keys[0]['room_id'] = 'another-room'
+    instance.admin('POST', '/admin/coord/signals/revisions', keys, expected_status=404)
+
+
+def test_native_list_waits_match_the_same_current_work(instance):
+    work = create(instance)
+    route = f'/admin/coord/rooms/{ROOM}/work'
+    page = instance.admin('GET', route + '?timeline_summaries=true')
+    row = next(item for item in page['items'] if item['work_id'] == work['work_id'])
+    summary = row['timeline_summary']
+    detail = instance.admin('GET', route + '?timeline=true&limit=1&work_id=' + work['work_id'])
+    assert summary['current'] == {key: detail['current'][key] for key in summary['current']}
+    assert summary['source'] == detail['source']
+    assert summary['status'] == detail['coverage']['status']
+    # Ages advance between reads. The action, its authorization and timing basis must agree.
+    for waits in (summary['pending'], detail['pending']):
+        for wait in waits:
+            wait.pop('open_age_ms')
+            wait.pop('age_cutoff')
+    assert summary['pending'] == detail['pending']
 
 
 def test_frozen_explicit_and_redirected_reads_never_prompt(frozen):
@@ -230,8 +326,8 @@ def test_frozen_report_projection_formats_and_generated_reference(frozen, tmp_pa
     assert f'href="#{report["timelines"][0]["local_ref"]}"' in artifact.stdout
     assert 'Optional share diagnostic' in artifact.stdout
     refused = selected.cli('factory', 'report', 'backlog', '--html')
-    assert refused.returncode == 1 and refused.stdout == ''
-    assert 'mutually exclusive' in refused.stderr
+    assert refused.returncode == 2 and refused.stdout == ''
+    assert 'Choose one of --html, --json.' in refused.stderr
     missing = human(selected, 'factory', 'report', 'missing', '--html')
     assert missing.returncode == 1 and missing.stdout == ''
     reference = human(selected, 'cli', 'reference')

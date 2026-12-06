@@ -291,6 +291,8 @@ async fn resource_diagnosis_uses_the_operator_and_scoped_disclosure_boundaries()
                 .arg("resources");
             if structured {
                 cmd.arg("--json");
+            } else {
+                cmd.arg("--deep");
             }
             cmd.output().unwrap()
         })
@@ -330,23 +332,31 @@ async fn resource_diagnosis_uses_the_operator_and_scoped_disclosure_boundaries()
     let broad_id = broad["approval_id"].as_str().unwrap().to_owned();
     let root = f.root.path().to_owned();
     let shown_id = broad_id.clone();
-    let shown = tokio::task::spawn_blocking(move || {
-        std::process::Command::new(env!("CARGO_BIN_EXE_safeyolo"))
-            .env(safeyolo_proxy::host_root::ENVIRONMENT, "1")
-            .arg("--instance-dir")
-            .arg(root)
-            .args(["approvals", "show", &shown_id])
-            .output()
-            .unwrap()
+    let (shown, explained) = tokio::task::spawn_blocking(move || {
+        let run = |command: &str| {
+            let output = std::process::Command::new(env!("CARGO_BIN_EXE_safeyolo"))
+                .env(safeyolo_proxy::host_root::ENVIRONMENT, "1")
+                .arg("--instance-dir")
+                .arg(&root)
+                .args(["approvals", command, &shown_id])
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            String::from_utf8(output.stdout).unwrap()
+        };
+        (run("show"), run("explain"))
     })
     .await
     .unwrap();
     assert!(
-        shown.status.success(),
-        "{}",
-        String::from_utf8_lossy(&shown.stderr)
+        shown.contains("all instance agents' resource details"),
+        "{shown}"
     );
-    let explanation = String::from_utf8(shown.stdout).unwrap();
+    let explanation = explained;
     assert!(
         explanation.contains("All agents in this instance"),
         "{explanation}"
@@ -1217,5 +1227,90 @@ async fn operator_narrows_the_canonical_request_and_sources_fail_honestly_withou
     let loss = query(&f, json!({"operation_id":"lost-source","grant":missing})).await;
     assert_eq!(loss.status, 200, "{}", loss.json());
     assert_eq!(loss.json()["sources"][0]["status"], "unavailable");
+    f.stop().await;
+}
+
+#[tokio::test]
+#[ignore = "manual retained diagnostic scaling measurement"]
+async fn measure_diagnostic_query_and_continuation() {
+    use std::time::Instant;
+    let f = Fixture::with_installed_settings().await;
+    let _runs = runs(&f);
+    assert_eq!(f.network("worker", f.address).await.status, 428);
+    let mut definition = request("profile", false, vec!["worker", "helper"]);
+    definition["scope"]["runtime"] = json!(true);
+    let pending = submit(&f, definition).await;
+    let id = pending["approval_id"].as_str().unwrap();
+    approve(&f, id).await;
+    let retained = f.root.path().join("data/support-diagnostics");
+    fs::create_dir_all(&retained).unwrap();
+    let at = time::OffsetDateTime::now_utc().unix_timestamp();
+    let fixture = json!({"retain_until":at+50000,"rows":["x".repeat(32768)]}).to_string();
+    let audit = f.root.path().join("audit.jsonl");
+    let row = fs::read_to_string(&audit)
+        .unwrap()
+        .lines()
+        .find(|line| line.contains("worker"))
+        .unwrap()
+        .to_string()
+        + "\n";
+    let fixed = json!({"operation_id":"fixed-page","grant":id,"limit":1});
+    let first = query(&f, fixed.clone()).await;
+    assert_eq!(first.status, 200);
+    let first = first.json();
+    let mut fixed = fixed;
+    fixed["page_token"] = first["next_page_token"].clone();
+    assert!(fixed["page_token"].is_string());
+    for (count, rotations, records) in [(30, 1, 100), (300, 4, 1000)] {
+        for i in 0..count {
+            let path = retained.join(format!("diagnostic-fixture-{i}.json"));
+            if !path.exists() {
+                fs::write(path, &fixture).unwrap();
+            }
+        }
+        let mut elapsed = Vec::new();
+        for _ in 0..4 {
+            let start = Instant::now();
+            let page = query(&f, fixed.clone()).await;
+            elapsed.push(start.elapsed().as_micros());
+            assert_eq!(page.status, 200);
+            assert_eq!(page.json()["collection_id"], first["collection_id"]);
+            assert_eq!(page.json()["total_matches"], first["total_matches"]);
+        }
+        eprintln!(
+            "fixed page unrelated={count} cold_us={} warm_us={:?}",
+            elapsed[0],
+            &elapsed[1..]
+        );
+        for r in 1..=rotations {
+            fs::write(
+                audit.with_extension(format!("jsonl.{r}")),
+                row.repeat(records),
+            )
+            .unwrap();
+        }
+        let query_input = json!({"operation_id":format!("profile-{count}"),"grant":id,"limit":1});
+        let start = Instant::now();
+        let initial = query(&f, query_input.clone()).await;
+        assert_eq!(initial.status, 200, "{}", initial.json());
+        let cold = start.elapsed();
+        let initial = initial.json();
+        let expected = initial["total_matches"].clone();
+        let mut next = query_input;
+        next["page_token"] = initial["next_page_token"].clone();
+        let start = Instant::now();
+        for _ in 0..3 {
+            let page = query(&f, next.clone()).await;
+            assert_eq!(page.status, 200, "{}", page.json());
+            assert_eq!(page.json()["total_matches"], expected);
+        }
+        eprintln!(
+            "diagnostics unrelated={count} retained_bytes={} rotations={rotations} audit_rows={} fresh_ms={} continuation_mean_ms={}",
+            fixture.len() * count,
+            rotations * records,
+            cold.as_millis(),
+            start.elapsed().as_millis() / 3
+        );
+    }
     f.stop().await;
 }

@@ -16,6 +16,11 @@ fn setup() -> tempfile::TempDir {
     root
 }
 
+async fn reconcile_saved(root: &Path) -> Result<(), Error> {
+    let path = crate::host_agents::policy_path()?;
+    reconcile(root, &path, &configurations(&path)?).await
+}
+
 fn config() -> Configuration {
     configuration(&json!({"spec":"job.json","schedule":"@every 1s","window_seconds":1})).unwrap()
 }
@@ -101,7 +106,7 @@ async fn durable_claim_excludes_duplicates_stale_paused_and_expired_occurrences(
     let root = setup();
     host_platform::in_instance(root.path().to_owned(), async {
         let config = config();
-        let (_, revision) = adopted(&config).unwrap();
+        let (_, revision) = adopted(&root.path().join("policy.toml"), &config).unwrap();
         let occurrence = |sequence, at, revision: &str| json!({"sequence":sequence,"at":at,"configuration_revision":revision,"next":"later"});
         assert!(claim(root.path(), "report", &config, &revision, &occurrence(10, now(), &revision)).unwrap());
         assert!(!claim(root.path(), "report", &config, &revision, &occurrence(10, now(), &revision)).unwrap());
@@ -192,13 +197,17 @@ async fn native_broker_adopts_occurrences_timezone_pause_resume_and_exhaustion()
         .unwrap();
     let result =
         std::panic::AssertUnwindSafe(host_platform::in_instance(root.path().to_owned(), async {
-            reconcile(root.path()).await.unwrap();
+            reconcile_saved(root.path()).await.unwrap();
             let stream = broker::stream(root.path()).await.unwrap();
             let original = stream
                 .get_last_raw_message_by_subject(&subject("report"))
                 .await
                 .unwrap();
-            reconcile(root.path()).await.unwrap();
+            // A stable observation must coexist with another SQLite writer.
+            let mut writer = coord_rooms::open(root.path()).unwrap();
+            let held = writer.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).unwrap();
+            reconcile_saved(root.path()).await.unwrap();
+            drop(held);
             assert_eq!(
                 stream
                     .get_last_raw_message_by_subject(&subject("report"))
@@ -262,7 +271,7 @@ async fn native_broker_adopts_occurrences_timezone_pause_resume_and_exhaustion()
                 source("@every 1s", true, None),
             )
             .unwrap();
-            reconcile(root.path()).await.unwrap();
+            reconcile_saved(root.path()).await.unwrap();
             assert!(
                 stream
                     .get_last_raw_message_by_subject(&subject("report"))
@@ -274,7 +283,7 @@ async fn native_broker_adopts_occurrences_timezone_pause_resume_and_exhaustion()
                 source("*/2 * * * * *", false, Some("Europe/Budapest")),
             )
             .unwrap();
-            reconcile(root.path()).await.unwrap();
+            reconcile_saved(root.path()).await.unwrap();
             assert_eq!(
                 stream
                     .get_last_raw_message_by_subject(&subject("report"))
@@ -289,9 +298,9 @@ async fn native_broker_adopts_occurrences_timezone_pause_resume_and_exhaustion()
         let at = (time::OffsetDateTime::now_utc() + time::Duration::seconds(1))
             .format(&time::format_description::well_known::Rfc3339).unwrap();
         std::fs::write(root.path().join("policy.toml"), source(&format!("@at {at}"), false, None)).unwrap();
-        reconcile(root.path()).await.unwrap();
-        let config = configurations().unwrap().remove("report").unwrap();
-        let (_, revision) = adopted(&config).unwrap();
+        reconcile_saved(root.path()).await.unwrap();
+        let config = configurations(&root.path().join("policy.toml")).unwrap().remove("report").unwrap();
+        let (_, revision) = adopted(&root.path().join("policy.toml"), &config).unwrap();
         loop {
             let message = tokio::time::timeout(std::time::Duration::from_secs(5), messages.next()).await.unwrap().unwrap().unwrap();
             let event: Value = serde_json::from_slice(&message.payload).unwrap();
@@ -303,7 +312,7 @@ async fn native_broker_adopts_occurrences_timezone_pause_resume_and_exhaustion()
                 break;
             }
         }
-        reconcile(root.path()).await.unwrap();
+        reconcile_saved(root.path()).await.unwrap();
         assert!(stream.get_last_raw_message_by_subject(&subject("report")).await.is_err());
         assert_eq!(status(root.path(), "report", &config).unwrap()["next_occurrence"]["state"], "no_further_occurrence");
             std::fs::write(
@@ -311,7 +320,7 @@ async fn native_broker_adopts_occurrences_timezone_pause_resume_and_exhaustion()
                 source("* * * * * *", false, Some("Missing/Zone")),
             )
             .unwrap();
-            assert!(reconcile(root.path()).await.is_err());
+            assert!(reconcile_saved(root.path()).await.is_err());
             assert_eq!(
                 load(&coord_rooms::open(root.path()).unwrap(), "report").unwrap()["schedule_status"]
                     ["state"],
