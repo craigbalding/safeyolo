@@ -138,6 +138,27 @@ fn links<'a>(line: RecordLine, row: &'a Value, query: &Query<'a>) -> Vec<Link<'a
                 None,
                 None,
             );
+            if let (Some(request_id), Some(connection_id)) = (
+                details["connect_request_id"].as_str(),
+                details["client_connection_id"].as_str(),
+            ) {
+                result.push(Link {
+                    from_line: line,
+                    field: "details.connect_request_id",
+                    event: "traffic.flow",
+                    instance_id: query.instance,
+                    runtime_id: query.runtime,
+                    agent: row["agent"].as_str(),
+                    sandbox_run: &details["sandbox_run"],
+                    connection_id,
+                    request_id: Some(request_id),
+                    event_id: None,
+                    evidence_hash: None,
+                    status: "unavailable",
+                    record_lines: Vec::new(),
+                    conflicting_record_lines: Vec::new(),
+                });
+            }
         }
         Some("security.indicator") => {
             add(
@@ -352,6 +373,10 @@ fn search_window(
             "Only the retained window of the opened local audit file was searched. Rotated files are not searched. Queued, dropped, rotated-away, outside-window or agent-filtered evidence may be unavailable. No event is reconstructed; absence is not proof that nothing occurred. Supporting links are followed once; retained bodies require the existing traffic commands."
         );
     }
+    search["limits"] = json!(format!(
+        "{} Opaque or unparsed traffic cannot provide an inner HTTP result. CONNECT success records a prepared tunnel response, not an inner exchange. Connection-wide errors may concern several reused streams; a flow's first failure and scoped decisions identify request-specific evidence.",
+        search["limits"].as_str().unwrap_or_default()
+    ));
     (inputs, search)
 }
 
@@ -530,7 +555,8 @@ pub(crate) fn read(
             candidates
                 .entry((link.event, link.connection_id))
                 .or_insert_with(Vec::new);
-            requested.push((link, decision, trusted_agent(row)));
+            let require_trusted_owner = decision || link.field == "details.connect_request_id";
+            requested.push((link, require_trusted_owner, trusted_agent(row)));
         }
     }
     if !requested.is_empty() {

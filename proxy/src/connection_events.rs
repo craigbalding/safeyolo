@@ -607,6 +607,8 @@ impl Connection {
 struct ObservedStream {
     stream: Option<BoxStream>,
     connection: Connection,
+    attached: std::time::Instant,
+    progress: safeyolo_audit_log::SocketProgress,
 }
 
 pub(crate) fn observe(stream: BoxStream, connection: Option<Connection>) -> BoxStream {
@@ -614,6 +616,8 @@ pub(crate) fn observe(stream: BoxStream, connection: Option<Connection>) -> BoxS
         Some(connection) => Box::new(ObservedStream {
             stream: Some(crate::observations::observe(stream, connection.source())),
             connection,
+            attached: std::time::Instant::now(),
+            progress: Default::default(),
         }),
         None => stream,
     }
@@ -622,6 +626,13 @@ pub(crate) fn observe(stream: BoxStream, connection: Option<Connection>) -> BoxS
 impl Drop for ObservedStream {
     fn drop(&mut self) {
         drop(self.stream.take());
+        self.progress.elapsed_ms = self.attached.elapsed().as_millis() as u64;
+        self.connection
+            .0
+            .facts
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .details["socket_progress"] = json!(self.progress);
     }
 }
 
@@ -631,9 +642,23 @@ impl AsyncRead for ObservedStream {
         cx: &mut Context<'_>,
         buffer: &mut ReadBuf<'_>,
     ) -> Poll<std::io::Result<()>> {
+        let capacity = buffer.remaining();
+        let before = buffer.filled().len();
         let result = Pin::new(self.stream.as_mut().unwrap()).poll_read(cx, buffer);
-        if matches!(result, Poll::Ready(Err(_))) {
-            self.connection.failed("read_error");
+        match result {
+            Poll::Ready(Ok(())) if capacity > 0 => {
+                let elapsed = self.attached.elapsed().as_millis() as u64;
+                let count = buffer.filled().len() - before;
+                if count == 0 {
+                    self.progress.read_eof_ms.get_or_insert(elapsed);
+                } else {
+                    self.progress.read_bytes =
+                        self.progress.read_bytes.saturating_add(count as u64);
+                    self.progress.last_read_ms = Some(elapsed);
+                }
+            }
+            Poll::Ready(Err(_)) => self.connection.failed("read_error"),
+            _ => {}
         }
         result
     }
@@ -646,8 +671,14 @@ impl AsyncWrite for ObservedStream {
         bytes: &[u8],
     ) -> Poll<std::io::Result<usize>> {
         let result = Pin::new(self.stream.as_mut().unwrap()).poll_write(cx, bytes);
-        if matches!(result, Poll::Ready(Err(_))) {
-            self.connection.failed("write_error");
+        match result {
+            Poll::Ready(Ok(count)) if count > 0 => {
+                self.progress.written_bytes =
+                    self.progress.written_bytes.saturating_add(count as u64);
+                self.progress.last_write_ms = Some(self.attached.elapsed().as_millis() as u64);
+            }
+            Poll::Ready(Err(_)) => self.connection.failed("write_error"),
+            _ => {}
         }
         result
     }
@@ -660,8 +691,13 @@ impl AsyncWrite for ObservedStream {
     }
     fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
         let result = Pin::new(self.stream.as_mut().unwrap()).poll_shutdown(cx);
-        if matches!(result, Poll::Ready(Err(_))) {
-            self.connection.failed("write_error");
+        match result {
+            Poll::Ready(Ok(())) => {
+                let elapsed = self.attached.elapsed().as_millis() as u64;
+                self.progress.write_shutdown_ms.get_or_insert(elapsed);
+            }
+            Poll::Ready(Err(_)) => self.connection.failed("write_error"),
+            _ => {}
         }
         result
     }
@@ -674,6 +710,12 @@ pub(crate) struct Flow {
     identity: ConnectionIdentity,
     request_id: String,
     pub(crate) server_connection_id: Option<String>,
+    pub(crate) connect_request_id: Option<String>,
+    pub(crate) route: Option<&'static str>,
+    pub(crate) upstream_status: Option<u16>,
+    pub(crate) prepared_status: Option<u16>,
+    started: std::time::Instant,
+    first_failure: Option<Value>,
 }
 
 impl Flow {
@@ -687,7 +729,26 @@ impl Flow {
             identity: identity.clone(),
             request_id: request_id.to_owned(),
             server_connection_id: None,
+            connect_request_id: None,
+            route: None,
+            upstream_status: None,
+            prepared_status: None,
+            started: std::time::Instant::now(),
+            first_failure: None,
         })
+    }
+    pub(crate) fn failed(
+        &mut self,
+        stage: &'static str,
+        category: &'static str,
+        status: Option<u16>,
+    ) {
+        self.first_failure.get_or_insert_with(|| {
+            json!({
+                "component":"proxy","stage":stage,"category":category,"hop_status":status,
+                "elapsed_ms":self.started.elapsed().as_millis() as u64
+            })
+        });
     }
 }
 
@@ -706,6 +767,8 @@ impl Drop for Flow {
             json!({
                 "client_connection_id":self.identity.connection_id,
                 "server_connection_id":self.server_connection_id,
+                "connect_request_id":self.connect_request_id, "route":self.route,
+                "prepared_status":self.prepared_status, "upstream_status":self.upstream_status, "first_failure":self.first_failure,
             }),
         );
     }

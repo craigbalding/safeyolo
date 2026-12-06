@@ -744,13 +744,16 @@ pub(crate) struct OperatorEvents {
     write: crate::websocket::Writer<tokio::io::WriteHalf<TokioIo<hyper::upgrade::Upgraded>>>,
 }
 pub(crate) async fn operator_events(config: &Path) -> Result<OperatorEvents, Error> {
+    event_stream(config, "/admin/events").await
+}
+pub(crate) async fn event_stream(config: &Path, path: &str) -> Result<OperatorEvents, Error> {
     tokio::time::timeout(TIMEOUT, async {
         let (socket, host, token) = operator_socket(config).await?;
         let (mut client, connection) =
             hyper::client::conn::http1::handshake(TokioIo::new(socket)).await?;
         let driver = Connection(tokio::spawn(connection.with_upgrades()));
         let mut request = Request::builder()
-            .uri("/admin/events")
+            .uri(path)
             .header("host", host)
             .header("authorization", format!("Bearer {}", token.trim()))
             .header("connection", "upgrade")

@@ -940,6 +940,13 @@ scope = "Installed driver; actual backend and identities recorded in its own rep
 adapter = "Real installed process/guest where the driver boots one; owned endpoints; no assertion that manual execution recurs"
 
 [[witnesses]]
+paths = ["tests/proxy_contracts/test_support_audit_recovery.py"]
+controls = ["BB-18"]
+kind = "pytest"
+scope = "Native Linux process; synthetic saved support receipts"
+adapter = "Real recovery worker and audit sink; kernel file-open observations; no guest execution or grant authorization proof"
+
+[[witnesses]]
 paths = ["tests/blackbox/installed_shared_approvals.py::main"]
 controls = ["BB-15", "BB-19"]
 kind = "procedure"
@@ -1167,11 +1174,18 @@ scope = "Native process; Linux; host tracer selection"
 adapter = "Independent syscall/DNS observation; tracer unavailable remains a required skip unless explicitly excluded"
 
 [[witnesses]]
-paths = ["tests/proxy_contracts/test_single_event_log.py"]
+paths = ["tests/proxy_contracts/test_single_event_log.py", "tests/proxy_contracts/test_request_diagnosis.py"]
 controls = ["BB-05"]
 kind = "pytest"
 scope = "Native scoped evidence API; host identity"
 adapter = "Real policy traffic and scoped evidence readers"
+
+[[witnesses]]
+paths = ["tests/proxy_contracts/test_traffic_follow.py"]
+controls = ["BB-05"]
+kind = "pytest"
+scope = "Native CLI and proxy; host PTY and pipes; controlled local origins"
+adapter = "Ordinary per-agent HTTP with an open SSE response; no guest or TestContext"
 
 [[witnesses]]
 paths = ["tests/proxy_contracts/test_public_arm_install_workflow.py"]

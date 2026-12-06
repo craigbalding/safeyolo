@@ -262,7 +262,7 @@ nodes:
         - path: proxy/src/audit/Cargo.toml
           sha256: 6ad2ec5bf41bf0cf7379fc25e8907b9c0f6ecbaa46f6a78b21688dd884a57874
         - path: proxy/src/audit/lib.rs
-          sha256: aca079503a92931e1b11b667b90ed43418b44d343ee597222c1918c62dd12085
+          sha256: ae88da4cd96329a6989f16ade9c49d00a074e74cb253f236a11f1172b50856ff
         - path: proxy/src/audit/file_lock.rs
           sha256: 591fd581ef764b0483a0b40ab4b4a55b9b9044642465d763cde795a3fa331d25
         - path: proxy/src/host_boot.rs
@@ -282,7 +282,7 @@ nodes:
         - path: proxy/Cargo.lock
           sha256: fbe81a6618f9731bd95f9f4a1ce6a6d8f13a476093a10e1462ce3dc0d158384d
         - path: proxy/src/lib.rs
-          sha256: e5a97ef23a58b75f22850ce90034f71d366e73cc5e47d283d87dc33750d08e26
+          sha256: 284086e1023087a1ede879682f51d6fabf77a5da5dac52dd2620990f44c7e62a
         - path: proxy/src/bin/safeyolo.rs
           sha256: f9b6f65738ca30ee2e9a596964e68d9b63f87630f1fb5b007d8d76b9326e0cb1
         - path: scripts/run_claude_blackbox.py
@@ -373,7 +373,7 @@ nodes:
         - path: proxy/src/audit/Cargo.toml
           sha256: 6ad2ec5bf41bf0cf7379fc25e8907b9c0f6ecbaa46f6a78b21688dd884a57874
         - path: proxy/src/audit/lib.rs
-          sha256: aca079503a92931e1b11b667b90ed43418b44d343ee597222c1918c62dd12085
+          sha256: ae88da4cd96329a6989f16ade9c49d00a074e74cb253f236a11f1172b50856ff
         - path: proxy/src/audit/file_lock.rs
           sha256: 591fd581ef764b0483a0b40ab4b4a55b9b9044642465d763cde795a3fa331d25
         - path: proxy/src/jobs.rs
@@ -391,7 +391,7 @@ nodes:
         - path: proxy/Cargo.lock
           sha256: fbe81a6618f9731bd95f9f4a1ce6a6d8f13a476093a10e1462ce3dc0d158384d
         - path: proxy/src/lib.rs
-          sha256: e5a97ef23a58b75f22850ce90034f71d366e73cc5e47d283d87dc33750d08e26
+          sha256: 284086e1023087a1ede879682f51d6fabf77a5da5dac52dd2620990f44c7e62a
         - path: proxy/src/bin/safeyolo.rs
           sha256: f9b6f65738ca30ee2e9a596964e68d9b63f87630f1fb5b007d8d76b9326e0cb1
         - path: proxy/src/jobs/vz-guest-init.sh
@@ -670,7 +670,7 @@ nodes:
         - path: proxy/src/coord_tools/sources.rs
           sha256: 52dc00c644c4b499c19a1f5dd652c2cd187352a7d82ecdf1a89e9dd85f4275a8
         - path: proxy/src/peer_support/audit_delivery.rs
-          sha256: 5fb644b28e9c01f3724e7dca5ede300701f1ed01b13035c064405a90ea67654f
+          sha256: 094266007f3c4ef2fda6afd5d011a5571afc5d655f0c5833e477f0e576cd71c7
         - path: proxy/src/peer_support/authority.rs
           sha256: accd051cfc9ad3aa2b18bfa5dc20a1b5456ce990c2bf2794826cbd67f14de979
         - path: proxy/src/peer_support/authority/collection.rs
@@ -706,7 +706,7 @@ nodes:
         - path: proxy/src/peer_support.rs
           sha256: a20b3b6a9c980aec09da90b41f35d7070351b4c60e09744dfd62df90159814f0
         - path: proxy/src/peer_support/operations.rs
-          sha256: a27f40653f36cc688336f943c45cd460cc717d341a3469b59003070084c9b396
+          sha256: 6cc0504402e94443203aa905cf86bb4fb89482a5e832eddc95c0b8f17d3bdf88
         - path: proxy/src/peer_support/grants.rs
           sha256: 7a3347e7bf4ae084188edaf1b158ad014b2307b11d735ea6ec3e776c08949c4f
         - path: proxy/src/peer_support/events.rs
@@ -722,7 +722,7 @@ nodes:
         - path: proxy/tests/support/operator_pty.rs
           sha256: 23f744ba76d7b23007d33fcdd43a2dddae772298a262b1a43345cc90e055219a
         - path: proxy/tests/native_operator_cli.rs
-          sha256: a4d2415f5085b9cbf931c4d794ffcd0d37ce7924c7a513fcad8fd2d2dc60b44f
+          sha256: 1a94c95236c5cd20114574a2374a7891bb3e3c23b8bae34303372e377a97ce2a
         - path: proxy/tests/native_coord/federation.rs
           sha256: 7bfc83e871c120479782f1e0d027a6346de321b819e823d7f985a4d4509edcb7
         - path: proxy/src/agent_api/coord.rs
@@ -746,7 +746,7 @@ nodes:
         - path: proxy/src/coord_tools/github.rs
           sha256: da9e4c6e244c232da4aedf17d7f58484862743996c084317a37f4e602d70c164
         - path: proxy/src/native_client.rs
-          sha256: 921d0bafdb6752416ee93edc21bfb2573242c15fd29470f8b9d3225256c4c2da
+          sha256: ff4168d298ca671e2142b5607feb9db8a13d80e988591a77d36589579ff38e50
         - path: cli/src/safeyolo/services/github.yaml
           sha256: 46a9c62c0b30f2d61b06b1c2fc0c55fae20774a04567a908f61590a37fed7a5d
         - path: proxy/tests/native_coord/upgrade.rs
@@ -784,13 +784,13 @@ nodes:
         - path: proxy/tests/native_coord/supervision.rs
           sha256: c5ab9187ce88810f8bc8bdc067cfbe6f0e95e63b64d66a1f8cd2c3b908dfeb82
         - path: proxy/src/coord_supervisor/process.rs
-          sha256: fd1f2bbdd289a6d21d268a464482aff1720e1599866f305c96b4083afe3f1b78
+          sha256: 7c3a518eda6d78c06e4e8a363f7f75378c55e671a26b84d9511c47661ae857a2
         - path: proxy/src/coord_supervisor.rs
           sha256: ba5ae11dc9bfe4fe6a9b84f081465a5da07635f202264e17debb1c0f3edf0915
         - path: proxy/src/coord_supervisor/guest.rs
           sha256: dddfc7996a1151bd374f68e62c45a25d552776cf5ee366fcfb8d4c33e4deb794
         - path: proxy/src/coord_supervisor/host.rs
-          sha256: c9fb11e4760ff657226f75bf02cf3adf340346e2f66cfbe42c404ba697704646
+          sha256: 9a2ce08ea13d998f402137e7334e3eda067f567d4556e45a5b9ac7fc6bf13329
         - path: proxy/src/coord_supervisor/native.rs
           sha256: 29a630aed594a4f4e12b8e9379139662e563d89b4fbffdfe77b89a923669e847
         - path: proxy/src/coord_rooms/work/action_tests.rs
@@ -893,7 +893,7 @@ nodes:
       obtain_from: "the exact operator-approved trusted-base SafeYolo Git object"
       sources:
         - path: cli/tests/test_codex_coord_supervisor.py
-          sha256: e94eaef4a30e3b0db82e54687be717590be4efbd3acec1a4ea30e9db57f305d6
+          sha256: 267dcaffa71a34ee0d2f3ff85661bc880d94793910fe1e381b0b24bfe021a0ef
         - path: cli/tests/test_agent_command_supervisor.py
           sha256: 241bf2aba99b2d5bb155773d239a9b15fe8a851306cf5b9297ae312e66f05fad
         - path: tests/proxy_contracts/test_native_factory_cli.py

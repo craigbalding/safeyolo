@@ -1,5 +1,6 @@
 //! Native client configuration and fresh, agent-bound gateway authentication.
 
+use crate::client_observations::{Auth, Stage, Trace};
 use std::{ffi::OsString, os::unix::process::CommandExt, path::Path, time::Duration};
 
 use serde_json::{Value, json};
@@ -224,6 +225,7 @@ pub async fn exec(client: &str, command: &[OsString]) -> Result<(), Error> {
     let executable = command
         .first()
         .ok_or("client-exec needs a command after --")?;
+    let mut trace = Trace::guest(client, None);
     let mut process = std::process::Command::new(executable);
     // client-exec also accepts arbitrary credential-consuming commands. Only
     // the native Codex command understands this CLI configuration default.
@@ -232,11 +234,16 @@ pub async fn exec(client: &str, command: &[OsString]) -> Result<(), Error> {
             .file_name()
             .is_some_and(|name| name == "codex")
     {
-        process.args(codex_api_key_arguments(&command[1..])?);
+        process.args(
+            codex_api_key_arguments(&command[1..])
+                .inspect_err(|_| trace.event(Stage::SetupFailed, None))?,
+        );
     }
     process.args(&command[1..]);
-    authenticate(&mut process, client).await?;
-    Err(process.exec().into())
+    authenticate(&mut process, client, &mut trace).await?;
+    let error = process.exec();
+    trace.event(Stage::ExecFailed, None);
+    Err(error.into())
 }
 
 fn has_codex_profile_argument(args: &[OsString]) -> bool {
@@ -294,21 +301,27 @@ pub(crate) fn codex_api_key_arguments(args: &[OsString]) -> Result<&'static [&'s
 pub(crate) async fn authenticate(
     process: &mut std::process::Command,
     client: &str,
+    trace: &mut Trace,
 ) -> Result<(), Error> {
     let home = std::path::PathBuf::from(std::env::var_os("HOME").ok_or("HOME is missing")?);
-    if selected(&home, client)? {
-        if !conflicts(&home, client)?.is_empty() {
+    if selected(&home, client).inspect_err(|_| trace.event(Stage::SetupFailed, None))? {
+        trace.auth = Auth::HostVault;
+        if !conflicts(&home, client)
+            .inspect_err(|_| trace.event(Stage::SetupFailed, None))?
+            .is_empty()
+        {
+            trace.event(Stage::AuthConflict, None);
             return Err("retained client authentication needs an explicit host decision; stop the agent and run agent auth NAME, then relaunch".into());
         }
         let mut services = crate::coord_tools::Client::default().request(
             hyper::Method::GET, "/gateway/services", Value::Null, Duration::from_secs(15),
-        ).await.map_err(|_| "gateway token unavailable; inspect agent auth NAME --json and pending approvals on the host, then relaunch; no client request was sent")?;
+        ).await.inspect_err(|_|trace.event(Stage::TokenUnavailable,None)).map_err(|_| "gateway token unavailable; inspect agent auth NAME --json and pending approvals on the host, then relaunch; no client request was sent")?;
         let token = services["authorized"][client]["token"]
             .as_str()
             .filter(|token| token.starts_with("sgw_") && !token.chars().any(char::is_whitespace))
             .map(crate::credentials::Secret::new);
         crate::credentials::wipe_json(&mut services);
-        let token = token.ok_or("selected client service is not authorized; run agent auth NAME on the host, then relaunch")?;
+        let token = token.ok_or_else(|| { trace.event(Stage::AuthorizationMissing,None); "selected client service is not authorized; run agent auth NAME on the host, then relaunch" })?;
         if client == "codex" {
             for name in ["OPENAI_API_KEY", "CODEX_API_KEY", "OPENAI_BASE_URL"] {
                 process.env_remove(name);
@@ -323,6 +336,9 @@ pub(crate) async fn authenticate(
         eprintln!(
             "SafeYolo: current scoped {client} token loaded. Provider validity is unknown until a request succeeds. If access changes, stop/relaunch the client to fetch a new token. Inspect each pending network, credential or route approval separately; requests are never replayed."
         );
+    } else {
+        trace.auth = Auth::ClientManaged;
     }
+    trace.event(Stage::SetupComplete, None);
     Ok(())
 }
