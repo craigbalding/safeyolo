@@ -132,8 +132,12 @@ jobs:
           foreach ($name in @('RUSTFLAGS', 'CARGO_ENCODED_RUSTFLAGS', 'CARGO_BUILD_RUSTFLAGS', 'CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS')) {
             $flags[$name] = [Environment]::GetEnvironmentVariable($name)
           }
-          foreach ($operation in @('test', 'cli-test', 'check', 'build')) {
+          foreach ($operation in @('guest-test', 'check', 'test', 'cli-test', 'build')) {
             $arguments = @($operation, '--locked', '-p', 'safeyolo-proxy', '--bin', 'safeyolo-proxy', '--bin', 'safeyolo', '--target', 'x86_64-pc-windows-msvc')
+            if ($operation -eq 'check') { $arguments += '--keep-going' }
+            if ($operation -eq 'guest-test') {
+              $arguments = @('test', '--locked', '-p', 'safeyolo-guest-archive', '--lib', '--target', 'x86_64-pc-windows-msvc')
+            }
             if ($operation -eq 'test') {
               $arguments = @('test', '--locked', '-p', 'safeyolo-audit-log', '--test', 'windows_state', '--target', 'x86_64-pc-windows-msvc')
             }
@@ -155,6 +159,14 @@ jobs:
           }
           Get-FileHash "$env:CARGO_TARGET_DIR/x86_64-pc-windows-msvc/debug/safeyolo*.exe" -Algorithm SHA256 |
             ConvertTo-Json | Set-Content "$results/binaries.json"
+      - name: Retain original native Windows diagnostics
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: windows-proxy-${{ github.sha }}
+          path: ${{ runner.temp }}/windows-proxy-result
+          if-no-files-found: error
+          retention-days: 7
       - name: Retain native Windows build inputs
         if: always()
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
@@ -164,14 +176,6 @@ jobs:
             ~/.cargo/git
             proxy/target
           key: windows-msvc-dev-${{ hashFiles('proxy/rust-toolchain.toml', 'proxy/Cargo.lock', 'proxy/**/Cargo.toml', 'host-executor/Cargo.toml') }}-${{ github.sha }}
-      - name: Retain original native Windows diagnostics
-        if: always()
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
-        with:
-          name: windows-proxy-${{ github.sha }}
-          path: ${{ runner.temp }}/windows-proxy-result
-          if-no-files-found: error
-          retention-days: 7
 
   host-executor:
     name: Standalone executor (${{ matrix.target }})

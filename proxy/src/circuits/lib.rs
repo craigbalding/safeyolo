@@ -1014,6 +1014,7 @@ fn restore_inner(
     Ok(outcome((), Vec::new()))
 }
 
+#[cfg(unix)]
 fn close_snapshot(file: fs::File) -> std::io::Result<()> {
     use std::os::fd::IntoRawFd;
     let descriptor = file.into_raw_fd();
@@ -1024,6 +1025,11 @@ fn close_snapshot(file: fs::File) -> std::io::Result<()> {
     } else {
         Err(std::io::Error::last_os_error())
     }
+}
+
+#[cfg(windows)]
+fn close_snapshot(file: fs::File) -> std::io::Result<()> {
+    safeyolo_host_executor::windows::close_file(file)
 }
 
 fn state(record: &Record) -> Result<State> {

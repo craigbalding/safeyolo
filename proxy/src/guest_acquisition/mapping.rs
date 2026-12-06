@@ -10,6 +10,7 @@ pub struct Mapping {
 }
 
 impl Mapping {
+    #[cfg(unix)]
     pub fn for_bases(uid_base: u32, gid_base: u32) -> Self {
         Self {
             uid_base,

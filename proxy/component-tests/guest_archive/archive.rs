@@ -60,6 +60,7 @@ async fn download_decoder_reports_buffered_and_full_write_failures() {
 }
 
 #[tokio::test]
+#[cfg(unix)]
 async fn download_decoder_overlaps_output_with_bounded_input_and_cancels_pending_finish() {
     use std::{io::Read, os::fd::FromRawFd};
 
@@ -115,6 +116,7 @@ async fn download_decoder_overlaps_output_with_bounded_input_and_cancels_pending
 }
 
 #[test]
+#[cfg(unix)]
 fn package_guest_uses_the_existing_strict_fields() {
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join("package-info");
@@ -153,6 +155,22 @@ fn package_guest_uses_the_existing_strict_fields() {
             assert!(PackageGuest::read(&path, usage).is_err());
         }
     }
+}
+
+#[test]
+#[cfg(windows)]
+fn portable_guest_metadata_is_available_without_a_windows_backend() {
+    assert!(consumer_platform().is_err());
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("package-info");
+    fs::write(&path, format!("source_commit={}\nprofile=debug\nplatform=linux-amd64\nminimum_runtime=2.34\nguest_compatibility=v1\nguest_repository={}\nguest_discovery_tag=compat-v1\n", "a".repeat(40), guest_oci::REPOSITORY)).unwrap();
+    assert!(
+        PackageGuest::read(&path, PackageUse::NewTarget)
+            .unwrap_err()
+            .to_string()
+            .contains("unsupported guest consumer platform")
+    );
+    assert!(guest_oci::sha256_hex(&format!("sha256:{}", "a".repeat(64))).is_ok());
 }
 
 #[test]

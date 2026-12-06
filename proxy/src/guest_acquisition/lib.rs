@@ -4,9 +4,9 @@ mod archive;
 pub mod guest_oci;
 mod mapping;
 mod package;
-pub use archive::{
-    Commands, DirectCommands, DownloadDecoder, StageCleanupError, prepare, validate_assets,
-};
+pub use archive::DownloadDecoder;
+#[cfg(unix)]
+pub use archive::{Commands, DirectCommands, StageCleanupError, prepare, validate_assets};
 pub use mapping::{ARCHIVE_BASE, ID_COUNT, Mapping};
 pub use package::{PackageGuest, PackageUse, consumer_platform};
 #[cfg(test)]

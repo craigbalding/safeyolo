@@ -2649,6 +2649,7 @@ dependencies = [
  "libc",
  "num-bigint 0.4.8",
  "safeyolo-audit-log",
+ "safeyolo-host-executor",
  "safeyolo-python-json",
  "serde",
  "serde_json",
