@@ -272,7 +272,16 @@ def test_focused_pr_job_covers_fast_positive_and_negative_boundaries() -> None:
     site_check = steps["Validate the Dispatch publication tree"]
     assert "--bin safeyolo" in cli_build["run"]
     assert step_names.index(cli_build["name"]) < step_names.index(site_check["name"])
-    assert site_check["run"] == "proxy/target/release/safeyolo dispatch check-site"
+    assert "tools/review_evidence.py build" in cli_build["run"]
+    assert '--binary "$PWD/proxy/target/release/safeyolo"' in cli_build["run"]
+    assert "tools/review_evidence.py test" in site_check["run"]
+    assert "-- '{binary}' dispatch check-site" in site_check["run"]
+    evidence = steps["Retain the existing CLI and its recorded test"]
+    assert step_names.index(site_check["name"]) < step_names.index(evidence["name"])
+    assert set(evidence["with"]["path"].split()) == {
+        "proxy/target/release/safeyolo", "proxy/target/release/review-evidence.json",
+        "proxy/target/release/review-evidence.log",
+    }
     assert "--ignored" not in native["run"]
     runs = "\n".join(step.get("run", "") for step in job["steps"])
     for required in (
