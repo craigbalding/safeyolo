@@ -144,6 +144,32 @@ snapshot. Craig must review the exact source and delta before promoting a
 snapshot into the trusted base. A proposed file or successful local check does
 not approve that change or establish a new baseline.
 
+## Review an assurance map change
+
+Craig remains accountable for security controls. He delegates the analysis
+and sign-off for changes to `docs/assurance-map.toml` to Lens. Lens's sign-off
+also covers updating only `map_sha256` in `tools/assurance/accepted.json`
+to match the map in the same pull request (PR). Craig retains security policy
+decisions and approval of changes to the accepted source and operation
+baseline, including promotion of a new trusted snapshot.
+
+Before accepting a PR that changes the map, Lens must record its assessment
+in its independent review of the exact PR commit.
+
+- Name the author of the change, the affected control and the specific reason
+  the map entry changed.
+- Explain what Lens checked in the implementation, tests or existing controls,
+  and whether the edit weakens a control, hides a gap in coverage or duplicates
+  another control. Refer to the evidence that supports the finding.
+- State whether Lens approves the map change. If a security policy decision is
+  needed, refer it to Craig before signing off.
+
+Before merging, Relay must verify that the explanation and explicit approval
+come from Lens in the factory review record and cover the current PR head.
+Keep the PR open if either is missing or stale. If the head changes, Lens can
+reuse its findings, check the delta and sign off on the new head. The existing
+PR or issue review link gives Sylab a source for the health update.
+
 ## Current enforcement boundary
 
 [The PR workflow](../.github/workflows/proxy-assurance.yml) checks the exact
@@ -159,8 +185,8 @@ an independently approved merge gate. Inspect effective repository rules and
 the required-check principal before relying on approval separation. A workflow
 can reuse another job's check name, and an author's own pull-request approval
 does not establish independent approval. Operator authority selects and
-promotes trusted controls. This documentation does not enable an assurance
-gate or change release acceptance.
+promotes trusted controls. This documentation does not enable a GitHub
+assurance gate or change release acceptance.
 
 ## Assurance map checksum
 
