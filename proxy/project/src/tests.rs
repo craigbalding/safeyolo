@@ -238,14 +238,32 @@ fn parent_after_a_symlink_preserves_selected_filesystem_semantics() {
     let project = tempfile::tempdir().unwrap();
     let shared = tempfile::tempdir().unwrap();
     fs::create_dir(shared.path().join("child")).unwrap();
-    fs::write(project.path().join("role.md"), "wrong lexical target").unwrap();
+    fs::write(project.path().join("role.md"), "selected local target").unwrap();
     fs::write(shared.path().join("role.md"), "selected shared target").unwrap();
     symlink(shared.path().join("child"), project.path().join("link")).unwrap();
+    #[cfg(unix)]
+    let (expected, selected, other) = (
+        b"selected shared target".as_slice(),
+        "fixed:central:role.md",
+        "fixed:project:role.md",
+    );
+    #[cfg(windows)]
+    let (expected, selected, other) = (
+        b"selected local target".as_slice(),
+        "fixed:project:role.md",
+        "fixed:central:role.md",
+    );
+    // The Windows filesystem resolves `..` before following this link; Unix
+    // traverses the link first. Check the fixture against native file access.
+    assert_eq!(
+        fs::read(project.path().join("link/../role.md")).unwrap(),
+        expected
+    );
     let path = manifest(
         project.path(),
         &format!(
             "[[definitions]]\nname='role'\nkind='contract'\npath='link/../role.md'\nsha256='{}'\n",
-            digest(b"selected shared target")
+            digest(expected)
         ),
     );
     let bindings = Bindings {
@@ -254,11 +272,8 @@ fn parent_after_a_symlink_preserves_selected_filesystem_semantics() {
     };
     let result = check(&path, bindings, &Text);
     assert_eq!(result.status(), "resolved", "{:?}", result.diagnostics);
-    assert_eq!(
-        result.files["fixed:central:role.md"].bytes,
-        b"selected shared target"
-    );
-    assert!(!result.files.contains_key("fixed:project:role.md"));
+    assert_eq!(result.files[selected].bytes, expected);
+    assert!(!result.files.contains_key(other));
 }
 
 #[test]
