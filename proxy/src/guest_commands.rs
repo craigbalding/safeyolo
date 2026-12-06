@@ -56,6 +56,14 @@ pub fn read_state(path: &Path) -> Result<Option<Value>, Error> {
 }
 
 pub(crate) fn read_state_bounded(path: &Path, limit: u64) -> Result<Option<Value>, Error> {
+    let Some((file, _)) = open_state(path)? else {
+        return Ok(None);
+    };
+    read_open_state_bounded(&file, limit).map(Some)
+}
+
+/// Use the same no-follow regular-file boundary for descriptor-bound status reads.
+pub(crate) fn open_state(path: &Path) -> Result<Option<(fs::File, fs::Metadata)>, Error> {
     let file = match fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
@@ -65,16 +73,21 @@ pub(crate) fn read_state_bounded(path: &Path, limit: u64) -> Result<Option<Value
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error.into()),
     };
-    if !file.metadata()?.is_file() {
+    let metadata = file.metadata()?;
+    if !metadata.is_file() {
         return Err("command state must be a regular file; completion is unverified".into());
     }
+    Ok(Some((file, metadata)))
+}
+
+pub(crate) fn read_open_state_bounded(file: &fs::File, limit: u64) -> Result<Value, Error> {
     let mut source = Vec::new();
     file.take(limit.saturating_add(1))
         .read_to_end(&mut source)?;
     if source.len() as u64 > limit {
         return Err("command state exceeds the diagnostic limit".into());
     }
-    Ok(Some(serde_json::from_slice(&source)?))
+    Ok(serde_json::from_slice(&source)?)
 }
 
 pub(crate) fn copy_executable(source: &Path, destination: &Path, mode: u32) -> Result<(), Error> {

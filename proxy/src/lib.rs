@@ -12,6 +12,7 @@ pub mod audit;
 mod circuit_runtime;
 pub mod circuits;
 pub use safeyolo_operator_cli::cli_spec;
+mod client_observations;
 pub mod codex_package;
 pub mod coding_client;
 mod command_centre;
@@ -467,6 +468,7 @@ pub(crate) struct Runtime {
     /// Serialize project admission through durable effect recording. This is
     /// process-local; Docker's other administrators retain their own access.
     docker_projects: Arc<tokio::sync::Mutex<()>>,
+    diagnostic_retention: Arc<peer_support::diagnostics::Retention>,
     /// Keep cancelled check cleanup joined across policy reload and shutdown.
     check_tasks: Arc<std::sync::Mutex<tokio::task::JoinSet<()>>>,
     credential_guard: Option<credential_guard::CredentialGuard>,
@@ -878,6 +880,9 @@ impl Runtime {
                 gateway_grants,
                 check_tasks: previous
                     .map(|runtime| runtime.check_tasks.clone())
+                    .unwrap_or_default(),
+                diagnostic_retention: previous
+                    .map(|runtime| runtime.diagnostic_retention.clone())
                     .unwrap_or_default(),
                 docker_projects: previous
                     .map(|runtime| runtime.docker_projects.clone())

@@ -571,6 +571,14 @@ fn current_native_store_upgrade_keeps_claims_original_receipts_and_unknown_produ
             .unwrap(),
         super::super::super::SCHEMA_VERSION as i64
     );
+    for name in [
+        "coord_work_status_page",
+        "coord_work_room_state_id",
+        "coord_work_check_root",
+        "coord_work_challenge_root",
+    ] {
+        assert!(conn.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='index' AND tbl_name='coord_work' AND name=?1)",[name],|row| row.get::<_,bool>(0)).unwrap(),"missing {name} after first upgrade");
+    }
     assert_eq!(
         revision(&conn, "rm-owned", "work-retained", 2)
             .unwrap()

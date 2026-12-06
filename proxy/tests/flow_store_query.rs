@@ -251,3 +251,96 @@ fn context_queries_keep_expect_and_reject_unused_request_id() {
         Some("unknown facet filter(s): request_id")
     );
 }
+
+#[test]
+fn paged_snippets_follow_each_body_index_after_restart() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("flows.db");
+    let fixture = fixture();
+    let add = |store: &FlowStore,
+               id: &str,
+               owner: &str,
+               request: Option<&[u8]>,
+               response: Option<&[u8]>| {
+        let mut metadata = fixture["records"][0].as_object().unwrap().clone();
+        metadata.insert("request_id".into(), json!(id));
+        metadata.insert("evidence_owner".into(), json!(owner));
+        metadata.insert("ts_start".into(), json!(1000));
+        store
+            .record(
+                FlowRecord {
+                    metadata: &metadata,
+                    request_body: request.map(BodyInput::complete),
+                    response_body: response.map(BodyInput::complete),
+                },
+                1000,
+            )
+            .unwrap();
+    };
+    let store = FlowStore::open(&path, Settings::default()).unwrap();
+    add(&store, "empty", "alice", None, None);
+    add(
+        &store,
+        "request-only",
+        "alice",
+        Some(b"request needle"),
+        None,
+    );
+    add(
+        &store,
+        "response-only",
+        "alice",
+        None,
+        Some(b"response needle"),
+    );
+    drop(store);
+    let store = FlowStore::open(&path, Settings::default()).unwrap();
+    add(
+        &store,
+        "both",
+        "alice",
+        Some(b"both needle"),
+        Some(b"both needle"),
+    );
+    add(
+        &store,
+        "private",
+        "bob",
+        Some(b"secret needle"),
+        Some(b"secret needle"),
+    );
+    for (offset, request_id, response_id, request_snippet, response_snippet) in [
+        (
+            0,
+            "both",
+            "both",
+            "both <mark>needle</mark>",
+            "both <mark>needle</mark>",
+        ),
+        (
+            1,
+            "request-only",
+            "response-only",
+            "request <mark>needle</mark>",
+            "response <mark>needle</mark>",
+        ),
+    ] {
+        let filters = json!({"evidence_owner":"alice","engagement_id":"owned-run","query":"needle","limit":1,"offset":offset}).into();
+        for (page, id, snippet) in [
+            (
+                store.search_request_bodies(&filters).unwrap(),
+                request_id,
+                request_snippet,
+            ),
+            (
+                store.search_bodies(&filters).unwrap(),
+                response_id,
+                response_snippet,
+            ),
+        ] {
+            assert_eq!(page.as_array().unwrap().len(), 1);
+            assert_eq!(page[0]["request_id"], id);
+            assert_eq!(page[0]["snippet"], snippet);
+        }
+    }
+}

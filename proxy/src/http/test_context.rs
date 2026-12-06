@@ -505,6 +505,9 @@ impl ResponseCapture {
     }
 
     fn data(&self, payload: &[u8]) {
+        if let Some(live) = &self.live {
+            live.follow_body(crate::traffic_view::Side::Response, payload);
+        }
         let mut guard = self.capture.lock().unwrap_or_else(|e| e.into_inner());
         let Some(capture) = guard.as_mut() else {
             return;

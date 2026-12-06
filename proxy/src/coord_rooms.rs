@@ -143,11 +143,13 @@ pub fn bootstrap(root: &Path) -> Result<(), Error> {
         )
         .into());
     }
-    transaction.execute_batch(include_str!("coord_work_schema.sql"))?;
-    transaction.execute_batch(safeyolo_coord_timeline::SCHEMA)?;
     if version == 5 {
+        // This migration replaces coord_work. Install the current indexes only
+        // after the old projection and its indexes have been dropped.
         transaction.execute_batch(include_str!("coord_work_upgrade_6.sql"))?;
     }
+    transaction.execute_batch(include_str!("coord_work_schema.sql"))?;
+    transaction.execute_batch(safeyolo_coord_timeline::SCHEMA)?;
     transaction.execute_batch(include_str!("coord_signal_schema.sql"))?;
     transaction.execute_batch(include_str!("coord_operational_schema.sql"))?;
     transaction.execute_batch(include_str!("coord_lifecycle_schema.sql"))?;

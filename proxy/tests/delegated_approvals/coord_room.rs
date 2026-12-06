@@ -1153,13 +1153,39 @@ async fn renewed_room_access_keeps_original_membership_and_delegation_revocation
     let mut input = envelope();
     input["delegation"]["grant_seconds"] = json!(60);
     let (_, revision) = delegate(&f, input).await;
-    approve(&f, &["receive"], "renew-room").await;
+    let renewable = approve(&f, &["receive"], "renew-room").await;
+    approve(&f, &["send"], "additional-send-source").await;
+    approve(&f, &["page_operator"], "additional-page-source").await;
+    let observed_at = std::time::Instant::now();
     let listed = f.admin("GET", "/admin/expiring-access", None).await.json();
+    for name in ["worker", "helper", "absent"] {
+        let scoped = f
+            .admin("GET", &format!("/admin/expiring-access?agent={name}"), None)
+            .await
+            .json();
+        let expected = listed["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|item| item["agent"] == name)
+            .cloned()
+            .collect::<Vec<_>>();
+        let observed = scoped["items"].as_array().unwrap();
+        assert_eq!(observed.len(), expected.len());
+        for (actual, mut baseline) in observed.iter().zip(expected) {
+            // A rolling grant can be extended a second further as time passes.
+            let before = baseline["max_add_seconds"].as_u64().unwrap();
+            let after = actual["max_add_seconds"].as_u64().unwrap();
+            assert!((before..=before + observed_at.elapsed().as_secs() + 1).contains(&after));
+            baseline["max_add_seconds"] = json!(after);
+            assert_eq!(actual, &baseline);
+        }
+    }
     let item = listed["items"]
         .as_array()
         .unwrap()
         .iter()
-        .find(|item| item["kind"] == "coord_room_grant")
+        .find(|item| item["id"] == format!("policy-grant:{renewable}"))
         .unwrap();
     tokio::time::sleep(Duration::from_millis(1100)).await;
     let extended = f

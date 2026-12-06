@@ -682,15 +682,20 @@ pub(crate) fn edit_policy<T>(
     policy_transaction(
         path,
         skip_unchanged,
-        |original| {
-            let (mut document, mut context) = crate::policy::parse_toml_for_edit(original)
-                .map_err(|error| invalid(error.to_string()))?;
-            let result = mutate(&mut document, &mut context)?;
-            let changed = restore_large_toml_integers(&document.to_string(), &context);
-            Ok((result, changed))
-        },
+        |original| prepare_policy_edit(original, mutate),
         activate,
     )
+}
+
+pub(crate) fn prepare_policy_edit<T>(
+    original: &str,
+    mutate: impl FnOnce(&mut DocumentMut, &mut LargeIntegerContext) -> Result<T>,
+) -> Result<(T, String)> {
+    let (mut document, mut context) =
+        crate::policy::parse_toml_for_edit(original).map_err(|error| invalid(error.to_string()))?;
+    let result = mutate(&mut document, &mut context)?;
+    let changed = restore_large_toml_integers(&document.to_string(), &context);
+    Ok((result, changed))
 }
 
 #[derive(Clone, Copy)]

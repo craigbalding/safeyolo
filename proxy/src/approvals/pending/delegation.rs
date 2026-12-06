@@ -153,13 +153,27 @@ pub(crate) fn list(
     reviewer: &crate::peer_support::Caller,
 ) -> Result<Value> {
     let mut views = vec![];
-    for record in writer.approvals().list()? {
-        if !eligible(policy, &record, reviewer).is_empty()
-            && super::current_view(writer, policy, &record, Some(state))?["status"] == "pending"
-        {
-            views.push(view(writer, policy, &record, state, reviewer)?);
+    let mut saved = None;
+    writer.approvals().for_each_stored_pending(|record| {
+        let choices = eligible(policy, record, reviewer);
+        if choices.is_empty() {
+            return Ok(());
         }
-    }
+        let current =
+            super::current_view_with_saved(writer, policy, record, Some(state), &mut saved)?;
+        if current["status"] == "pending" {
+            views.push(reviewer_view(
+                writer,
+                policy,
+                record,
+                state,
+                reviewer,
+                &choices,
+                Some(&current),
+            )?);
+        }
+        Ok(())
+    })?;
     Ok(json!({"approvals":views}))
 }
 
@@ -177,7 +191,27 @@ pub(crate) fn view(
     if choices.is_empty() {
         return Err(invalid("approval unavailable"));
     }
-    let mut view = super::explain(writer, policy, record, Some(state), Some(&choices[0].1))?;
+    reviewer_view(writer, policy, record, state, reviewer, &choices, None)
+}
+
+fn reviewer_view(
+    writer: &crate::audit::Writer,
+    policy: &Policy,
+    record: &Record,
+    state: &crate::RuntimeState,
+    reviewer: &crate::peer_support::Caller,
+    choices: &[(String, String)],
+    current: Option<&Value>,
+) -> Result<Value> {
+    let option = Some(choices[0].1.as_str());
+    let mut view = match current {
+        Some(view) if record.authority.action["kind"] != "policy_change" => {
+            super::explanation::explain_view(writer, policy, record, Some(state), option, view)?
+        }
+        _ => super::explain(writer, policy, record, Some(state), option)?,
+    };
+    // Authority may change during explanation I/O. Recheck each offered choice
+    // immediately before returning its delegation-specific details.
     let choices: Vec<_>=choices.iter().map(|(name,option)| {
         let issued=authorize(policy,record,reviewer,name,option)?;
         let mut choice = json!({"delegation":name,"delegation_revision":issued.delegation_revision,"option":option,
