@@ -72,12 +72,20 @@ def installed_identity(runtime: dict, install_checkout: Path | None, *, expected
     root = Path(runtime["instance"]["config_dir"]).resolve()
     observations = {}
     for operation in ("status", "doctor"):
-        result = subprocess.run([cli["path"], "--instance-dir", str(root), operation],
+        result = subprocess.run([cli["path"], "--instance-dir", str(root), "--json", operation],
                                 capture_output=True, text=True, check=False, timeout=45)
         assert result.returncode == 0, f"installed {operation} failed: {result.stderr[-700:]}"
         value = json.loads(result.stdout)
-        assert value["proxy_state"] == "running" and Path(value["root"]).resolve() == root, (
+        assert Path(value["root"]).resolve() == root, (
             f"installed {operation} did not identify the selected running instance")
+        if operation == "status":
+            assert value["proxy_state"] == "running", "installed status did not identify a running proxy"
+        else:
+            assert value["exit_code"] == 0 and value["verdict"] in {"pass", "warn"}, value
+            checks = {check["name"]: check["status"] for check in value["checks"]}
+            assert all(checks.get(name) == "pass" for name in (
+                "Proxy process", "Admin API and runtime identity",
+            )), "installed doctor did not verify the selected running proxy and authenticated runtime"
         observations[operation] = value
     return {"cli": cli, "candidate": candidate, "build_identity": {
                 "source_revision": cli["source_revision"], "profile": cli["profile"]},

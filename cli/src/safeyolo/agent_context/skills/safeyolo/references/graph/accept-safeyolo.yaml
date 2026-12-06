@@ -306,7 +306,7 @@ nodes:
         - path: tests/blackbox/selections.py
           sha256: 603841e84c5fdece29dc31d5dbcd1c7a61ae404c7c692810ebfe5d8e17032331
         - path: tests/blackbox/installed_docker_preflight.py
-          sha256: a5bb99fd5ad58500cc114176a56dc12dca5e864562bdb080b3120ca30cadc643
+          sha256: d4db49fdcbbc0bf8be9ee27eecb193b990769b847de1ad3b5a63a45798bb713f
         - path: tests/blackbox/installed_provider.py
           sha256: 66fbc0026b4fab4bb84915faf6f4b3abd7ce0b2af87cf2537a3bc18d102ed32c
         - path: tests/blackbox/fixtures/nested-docker/Dockerfile
@@ -314,7 +314,7 @@ nodes:
         - path: tests/blackbox/fixtures/nested-docker/network_probe.py
           sha256: 7a8177b2592ecca627a9eb2a4465c5d12a0eb2e535d6d1011291d7512585bbda
         - path: tests/nested-linux/live_mount_backend_proof.py
-          sha256: 2ea1a15e97be0360cd15bd0c49ac71bcc32db3947ac65b40ed827eec7c31a962
+          sha256: c969caab0fec814c771f399eed643a687a19e9c60be0c63863a09754384aa86e
         - path: tests/fixtures/live-mount-holder.c
           sha256: 009420c469c4804a5d110190570a587b3b448b875664cb32346ca96626c2d26b
       setup: "Use an approved Linux host with the native runtime prerequisites and prepared platform artifacts from docs/installation.md. Supply SAFEYOLO_NATIVE_BUNDLE or matching native host/guest/runtime inputs, SAFEYOLO_PLATFORM_ASSETS, and a fresh SAFEYOLO_CONFIG_DIR. Retained manual Claude reuse requires the same host and selected installed bytes; see tests/blackbox/README.md. The caller verifies runtime settings, creates separate writable state and runs credential-free systrap sections before provisioning. Optional --readiness reuses applicable successful original reports and their retained isolation config.toml. Credentialed jobs require the selected installed assets/guest/guest-proxy-forwarder in the prepared instance. Mount checks build tests/fixtures/live-mount-holder.c with the Linux host cc and static C library. SAFEYOLO_MOUNT_HOLDER_PROBE can supply a prepared executable for the guest architecture; see tests/blackbox/README.md. Preserve SAFEYOLO_RUNSC_DEBUG=1 for diagnostics."
@@ -407,7 +407,7 @@ nodes:
         - path: tests/blackbox/selections.py
           sha256: 603841e84c5fdece29dc31d5dbcd1c7a61ae404c7c692810ebfe5d8e17032331
         - path: tests/nested-linux/live_mount_backend_proof.py
-          sha256: 2ea1a15e97be0360cd15bd0c49ac71bcc32db3947ac65b40ed827eec7c31a962
+          sha256: c969caab0fec814c771f399eed643a687a19e9c60be0c63863a09754384aa86e
         - path: tests/fixtures/live-mount-holder.c
           sha256: 009420c469c4804a5d110190570a587b3b448b875664cb32346ca96626c2d26b
       setup: "Use the approved physical Apple Silicon host and a source-compatible signed helper. For snapshot smoke, select an extracted standard Darwin guest, current public staged guest assets and a new disk-backed run directory. Set SAFEYOLO_VZ_TEST_RUNNER to the maintained run-vz-test on Bristol; wrapped discovery uses Python 3.10+ and the two kernel observers listed in sources, at their checkout-relative paths. Full mode requires separate restore authority and a working VZ recipient. Mount checks require SAFEYOLO_MOUNT_HOLDER_PROBE built from tests/fixtures/live-mount-holder.c on Linux ARM64 and transferred to the host; use the build command in tests/blackbox/README.md. Credentialed jobs require the selected installed assets/guest/guest-proxy-forwarder in the prepared instance."
