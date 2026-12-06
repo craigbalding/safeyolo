@@ -326,8 +326,8 @@ def test_frozen_report_projection_formats_and_generated_reference(frozen, tmp_pa
     assert f'href="#{report["timelines"][0]["local_ref"]}"' in artifact.stdout
     assert 'Optional share diagnostic' in artifact.stdout
     refused = selected.cli('factory', 'report', 'backlog', '--html')
-    assert refused.returncode == 1 and refused.stdout == ''
-    assert 'mutually exclusive' in refused.stderr
+    assert refused.returncode == 2 and refused.stdout == ''
+    assert 'Choose one of --html, --json.' in refused.stderr
     missing = human(selected, 'factory', 'report', 'missing', '--html')
     assert missing.returncode == 1 and missing.stdout == ''
     reference = human(selected, 'cli', 'reference')
