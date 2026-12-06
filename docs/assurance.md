@@ -147,11 +147,14 @@ not approve that change or establish a new baseline.
 ## Review an assurance map change
 
 Craig remains accountable for security controls. He delegates the analysis
-and sign-off for changes to `docs/assurance-map.toml` to Lens. Craig retains
-decisions about security policy and promotion of a new trusted snapshot.
+and sign-off for changes to `docs/assurance-map.toml` to Lens. Lens's sign-off
+also covers updating only `map_sha256` in `tools/assurance/accepted.json`
+to match the map in the same pull request (PR). Craig retains security policy
+decisions and approval of changes to the accepted source and operation
+baseline, including promotion of a new trusted snapshot.
 
-Before accepting a pull request (PR) that changes the map, Lens must record
-its assessment in its independent review of the exact PR commit.
+Before accepting a PR that changes the map, Lens must record its assessment
+in its independent review of the exact PR commit.
 
 - Name the author of the change, the affected control and the specific reason
   the map entry changed.
