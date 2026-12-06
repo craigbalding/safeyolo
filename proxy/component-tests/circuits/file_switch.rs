@@ -1,7 +1,6 @@
 //! File replacement must serialize with callers retaining an older core clone.
-#![cfg(target_os = "linux")]
-
 use super::*;
+#[cfg(target_os = "linux")]
 use std::{
     ffi::CString,
     os::unix::{ffi::OsStrExt, fs::MetadataExt},
@@ -11,8 +10,10 @@ use std::{
 };
 use tempfile::TempDir;
 
+#[cfg(target_os = "linux")]
 const LIMIT: Duration = Duration::from_secs(5);
 
+#[cfg(target_os = "linux")]
 fn fifo(path: &Path) {
     let name = CString::new(path.as_os_str().as_bytes()).unwrap();
     // SAFETY: the NUL-terminated path belongs to this TempDir and remains valid
@@ -20,6 +21,7 @@ fn fifo(path: &Path) {
     assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
 }
 
+#[cfg(target_os = "linux")]
 fn fifo_read_is_open(path: &Path) -> bool {
     let expected = fs::metadata(path).unwrap();
     // The test owns one read/write descriptor. A second descriptor for this
@@ -34,6 +36,7 @@ fn fifo_read_is_open(path: &Path) -> bool {
 }
 
 #[test]
+#[cfg(target_os = "linux")]
 fn reset_waits_for_selected_file_publication_and_cannot_be_undone_by_load() {
     let directory = TempDir::new().unwrap();
     let previous = directory.path().join("old.json");

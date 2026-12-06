@@ -4071,9 +4071,9 @@ Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; co
 - [`cargo test --manifest-path proxy/project/Cargo.toml --lib tests::symlinks_are_allowed_within_selected_roots_and_never_grant_a_new_root -- --exact`](../proxy/project/src/tests.rs#L174)
 - [`cargo test --manifest-path proxy/project/Cargo.toml --lib tests::schema_rejects_hooks_private_source_values_and_wrong_binding_types -- --exact`](../proxy/project/src/tests.rs#L213)
 - [`cargo test --manifest-path proxy/project/Cargo.toml --lib tests::parent_after_a_symlink_preserves_selected_filesystem_semantics -- --exact`](../proxy/project/src/tests.rs#L234)
-- [`cargo test --manifest-path proxy/project/Cargo.toml --lib tests::symlinked_project_imports_resolve_their_own_nested_source_and_detect_alias_cycles -- --exact`](../proxy/project/src/tests.rs#L262)
-- [`cargo test --manifest-path proxy/project/Cargo.toml --lib tests::file_identities_preserve_non_unicode_bytes_and_literal_percent_names -- --exact`](../proxy/project/src/tests.rs#L304) — `#[cfg(target_os = "linux")]`
-- [`cargo test --manifest-path proxy/project/Cargo.toml --lib tests::fixed_and_local_definitions_have_distinct_file_identity_scopes -- --exact`](../proxy/project/src/tests.rs#L333)
+- [`cargo test --manifest-path proxy/project/Cargo.toml --lib tests::symlinked_project_imports_resolve_their_own_nested_source_and_detect_alias_cycles -- --exact`](../proxy/project/src/tests.rs#L277)
+- [`cargo test --manifest-path proxy/project/Cargo.toml --lib tests::file_identities_preserve_non_unicode_bytes_and_literal_percent_names -- --exact`](../proxy/project/src/tests.rs#L319) — `#[cfg(target_os = "linux")]`
+- [`cargo test --manifest-path proxy/project/Cargo.toml --lib tests::fixed_and_local_definitions_have_distinct_file_identity_scopes -- --exact`](../proxy/project/src/tests.rs#L348)
 
 <a id="witness-tests-proxy-contracts-test-native-desktop-approvals-py"></a>
 ### [`tests/proxy_contracts/test_native_desktop_approvals.py`](../tests/proxy_contracts/test_native_desktop_approvals.py)

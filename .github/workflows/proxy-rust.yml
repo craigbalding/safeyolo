@@ -133,7 +133,7 @@ jobs:
             $flags[$name] = [Environment]::GetEnvironmentVariable($name)
           }
           $failed = 0
-          foreach ($operation in @('check', 'guest-test', 'project-test', 'test', 'cli-test', 'build')) {
+          foreach ($operation in @('check', 'guest-test', 'project-test', 'circuit-test', 'test', 'cli-test', 'build')) {
             # Keep changed component proof after a failed diagnostic. Reuse the
             # unchanged audit/CLI receipts during that iteration; link only on success.
             if ($failed -ne 0 -and $operation -in @('test', 'cli-test', 'build')) { continue }
@@ -145,19 +145,23 @@ jobs:
             if ($operation -eq 'project-test') {
               $arguments = @('test', '--locked', '-p', 'safeyolo-project', '--lib', '--target', 'x86_64-pc-windows-msvc')
             }
+            if ($operation -eq 'circuit-test') {
+              $arguments = @('test', '--locked', '-p', 'safeyolo-circuits', '--lib', '--target', 'x86_64-pc-windows-msvc')
+            }
             if ($operation -eq 'test') {
               $arguments = @('test', '--locked', '-p', 'safeyolo-audit-log', '--test', 'windows_state', '--target', 'x86_64-pc-windows-msvc')
             }
             if ($operation -eq 'cli-test') {
               $arguments = @('test', '--locked', '-p', 'safeyolo-operator-cli', '--lib', '--test', 'native_arguments', '--test', 'windows_terminal', '--target', 'x86_64-pc-windows-msvc')
             }
+            $profile = if ($arguments[0] -eq 'test') { 'test' } else { 'dev' }
             $timer = [Diagnostics.Stopwatch]::StartNew()
             & cargo @arguments 1> "$results/$operation.stdout.txt" 2> "$results/$operation.stderr.txt"
             $code = $LASTEXITCODE
             $timer.Stop()
             @{
               source = $env:SAFEYOLO_BUILD_REVISION; operation = $operation; arguments = $arguments
-              compiler = (rustc -Vv) -join "`n"; profile = 'dev'; target = 'x86_64-pc-windows-msvc'
+              compiler = (rustc -Vv) -join "`n"; profile = $profile; target = 'x86_64-pc-windows-msvc'
               features = 'default'; flags = $flags; exit_code = $code; seconds = $timer.Elapsed.TotalSeconds
             } | ConvertTo-Json -Depth 4 | Set-Content "$results/$operation.json"
             Get-Content "$results/$operation.json"
