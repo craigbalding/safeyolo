@@ -111,7 +111,7 @@ fn token_data(token: &Handle, kind: TOKEN_INFORMATION_CLASS) -> Result<Vec<usize
     )?;
     Ok(buffer)
 }
-fn sid(sid: PSID) -> Result<String, Refusal> {
+pub(super) fn sid(sid: PSID) -> Result<String, Refusal> {
     let mut result = null_mut();
     check(
         unsafe { ConvertSidToStringSidW(sid, &mut result) },
@@ -454,7 +454,7 @@ fn replacement_access(path: &Path) -> u32 {
     }
 }
 
-fn private_acl(file: &File, path: &Path, leaf: bool) -> Result<(), Refusal> {
+pub(super) fn private_acl(file: &File, path: &Path, leaf: bool) -> Result<(), Refusal> {
     let descriptor = descriptor(file.as_raw_handle())?;
     trusted_owner(&descriptor)?;
     let (mut present, mut defaulted, mut acl) = (0, 0, null_mut());
@@ -507,6 +507,12 @@ fn private_acl(file: &File, path: &Path, leaf: bool) -> Result<(), Refusal> {
     Ok(())
 }
 pub(crate) fn protected(path: &Path, directory: bool) -> Result<PathBuf, Refusal> {
+    protected_path(path, directory, true)
+}
+pub(super) fn protected_parent(path: &Path) -> Result<PathBuf, Refusal> {
+    protected_path(path, true, false)
+}
+fn protected_path(path: &Path, directory: bool, private_leaf: bool) -> Result<PathBuf, Refusal> {
     absolute_local(path)?;
     for (index, parent) in path.ancestors().enumerate() {
         let file = open_path(
@@ -516,7 +522,7 @@ pub(crate) fn protected(path: &Path, directory: bool) -> Result<PathBuf, Refusal
             OPEN_EXISTING,
             None,
         )?;
-        private_acl(&file, parent, index == 0)?;
+        private_acl(&file, parent, private_leaf && index == 0)?;
         if index == 0 {
             require(
                 file.metadata().map_err(native::unavailable)?.is_dir() == directory,
@@ -528,32 +534,7 @@ pub(crate) fn protected(path: &Path, directory: bool) -> Result<PathBuf, Refusal
     Ok(path.to_owned())
 }
 pub(crate) fn private_file(path: &Path) -> Result<File, Refusal> {
-    let descriptor = private_descriptor()?;
-    let attributes = SECURITY_ATTRIBUTES {
-        nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
-        lpSecurityDescriptor: descriptor.0,
-        bInheritHandle: 0,
-    };
-    let file = open_path(
-        path,
-        GENERIC_READ | GENERIC_WRITE | READ_CONTROL,
-        FILE_SHARE_READ | FILE_SHARE_WRITE,
-        OPEN_ALWAYS,
-        Some(&attributes),
-    )?;
-    let metadata = file.metadata().map_err(native::unavailable)?;
-    let mut info = unsafe { zeroed::<BY_HANDLE_FILE_INFORMATION>() };
-    check(
-        unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) },
-        "ledger link count",
-    )?;
-    require(
-        metadata.is_file() && info.nNumberOfLinks == 1,
-        RefusalCode::Unavailable,
-        "ledger requires a private regular file with one link",
-    )?;
-    private_acl(&file, path, true)?;
-    Ok(file)
+    super::state::open_private_state_file(path).map_err(native::unavailable)
 }
 fn granted(file: &File, token: &Handle) -> Result<u32, Refusal> {
     let descriptor = descriptor(file.as_raw_handle())?;

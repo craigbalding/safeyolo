@@ -4,9 +4,10 @@ pub(crate) use safeyolo_boot::stage_skills;
 
 use crate::{Error, host_agents::Agent, host_platform::config_dir};
 use serde_json::{Value, json};
+#[cfg(unix)]
+use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
 use std::{
     fs,
-    os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt},
     path::{Path, PathBuf},
 };
 
@@ -17,7 +18,11 @@ pub(crate) fn workspace(path: &Path, allow_unowned: bool) -> Result<PathBuf, Err
     if !metadata.is_dir() {
         return Err("workspace must be a directory".into());
     }
-    if !allow_unowned && metadata.uid() != unsafe { libc::geteuid() } {
+    #[cfg(unix)]
+    let owned = metadata.uid() == unsafe { libc::geteuid() };
+    #[cfg(windows)]
+    let owned = safeyolo_host_executor::windows::path_owned_by_current_user(&path)?;
+    if !allow_unowned && !owned {
         return Err("workspace is not owned by the operator; use --dangerously-allow-unowned to allow this explicit share".into());
     }
     Ok(path)

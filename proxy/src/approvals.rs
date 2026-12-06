@@ -4,9 +4,8 @@
 
 use std::{
     fmt,
-    fs::{File, OpenOptions},
+    fs::File,
     io::Write,
-    os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
 };
 
@@ -608,17 +607,17 @@ pub(crate) fn save_policy_with_metadata(
         TemporaryPolicy(parent.join(format!(".policy-{}.toml", uuid::Uuid::new_v4().simple())));
     let mut committed = false;
     let result = (|| -> std::io::Result<std::fs::Metadata> {
-        let mut file = OpenOptions::new()
-            .create_new(true)
-            .write(true)
-            .mode(0o600)
-            .open(&temporary.0)?;
+        let mut file = crate::host_files::create_private(&temporary.0)?;
         file.write_all(source.as_bytes())?;
         file.sync_all()?;
         let written = file.metadata()?;
         drop(file);
+        #[cfg(unix)]
         std::fs::rename(&temporary.0, path)?;
+        #[cfg(windows)]
+        safeyolo_host_executor::windows::replace_state_file(&temporary.0, path)?;
         committed = true;
+        #[cfg(unix)]
         File::open(parent)?.sync_all()?;
         Ok(written)
     })();
@@ -632,12 +631,15 @@ pub(crate) fn lock_policy(path: &Path) -> std::io::Result<File> {
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
-    let lock = OpenOptions::new()
+    #[cfg(unix)]
+    let lock = File::options()
         .create(true)
         .truncate(false)
         .read(true)
         .write(true)
         .open(parent.join(".policy.toml.lock"))?;
+    #[cfg(windows)]
+    let lock = crate::host_files::open_private(&parent.join(".policy.toml.lock"))?;
     #[cfg(test)]
     {
         let callback = BEFORE_NEXT_POLICY_LOCK.lock().unwrap().remove(path);

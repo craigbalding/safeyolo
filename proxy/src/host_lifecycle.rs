@@ -1221,6 +1221,15 @@ pub fn process_token(pid: i64) -> Option<String> {
     crate::host_platform::macos_process_token(pid)
 }
 
+#[cfg(windows)]
+pub fn process_token(pid: i64) -> Option<String> {
+    let process = safeyolo_host_executor::windows::HostProcess::open(pid.try_into().ok()?).ok()?;
+    if process.has_exited().ok()? {
+        return None;
+    }
+    process.token().ok()
+}
+
 pub(super) fn process_matches(record: &Value, pid_key: &str, token_key: &str) -> bool {
     let Some(pid) = record.get(pid_key).and_then(Value::as_i64) else {
         return false;

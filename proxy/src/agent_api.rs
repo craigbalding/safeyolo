@@ -11,14 +11,7 @@
 //! never lossy replacement. This is an incomplete development API slice.
 
 pub use coord::{CoordClient, CoordContext};
-use std::{
-    collections::HashMap,
-    fs,
-    io::Read,
-    os::unix::fs::{MetadataExt, OpenOptionsExt},
-    path::Path,
-    sync::Arc,
-};
+use std::{collections::HashMap, fs, io::Read, path::Path, sync::Arc};
 
 use serde_json::{Value, json};
 use subtle::ConstantTimeEq;
@@ -616,6 +609,9 @@ async fn authenticate_flow_read(token_path: &Path, supplied: &[u8]) -> bool {
     let path = token_path.with_file_name("flow_read_token");
     let supplied = Zeroizing::new(supplied.to_vec());
     tokio::task::spawn_blocking(move || {
+        #[cfg(unix)]
+        use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+        #[cfg(unix)]
         let file = match fs::OpenOptions::new()
             .read(true)
             .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
@@ -624,11 +620,20 @@ async fn authenticate_flow_read(token_path: &Path, supplied: &[u8]) -> bool {
             Ok(file) => file,
             Err(_) => return false,
         };
+        #[cfg(windows)]
+        let file = match crate::host_files::read_private(&path) {
+            Ok(file) => file,
+            Err(_) => return false,
+        };
         let metadata = match file.metadata() {
             Ok(metadata) => metadata,
             Err(_) => return false,
         };
-        if !metadata.is_file() || metadata.mode() & 0o077 != 0 {
+        if !metadata.is_file() {
+            return false;
+        }
+        #[cfg(unix)]
+        if metadata.mode() & 0o077 != 0 {
             return false;
         }
         let mut token = Zeroizing::new(Vec::new());

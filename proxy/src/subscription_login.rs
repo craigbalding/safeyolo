@@ -18,12 +18,9 @@ pub use crate::credentials::SubscriptionClient as Client;
 /// Inspect only the explicitly selected local file. Never expose its tokens,
 /// infer provider validity, or modify a source while building a login menu.
 pub fn inspect(path: &std::path::Path, client: Client) -> Value {
-    use std::{fs, io::Read, os::unix::fs::OpenOptionsExt};
+    use std::{fs, io::Read};
     let result = (|| -> Result<Value, Error> {
-        let mut file = fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-            .open(path)?;
+        let mut file = crate::host_files::read_regular(path)?;
         let metadata = file.metadata()?;
         if !metadata.is_file() || metadata.len() > 1024 * 1024 {
             return Ok(

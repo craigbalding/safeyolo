@@ -8,16 +8,25 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+mod host_process;
 mod process;
 pub(crate) mod security;
 pub(crate) mod service;
+mod state;
 pub(crate) mod transport;
+
+pub use host_process::{HostProcess, process_cpu};
+pub use state::{
+    create_private_state_directory, create_private_state_file, file_identity, open_regular_file,
+    path_owned_by_current_user, read_private_state_file, replace_state_file,
+    set_private_state_permissions,
+};
 
 /// Open host state with a private creation DACL and validate the actual handle.
 /// Existing files retain their ACL and must pass the same ownership, reparse,
 /// single-link and private-access checks as the executor ledger.
 pub fn open_private_state_file(path: &std::path::Path) -> Result<std::fs::File, std::io::Error> {
-    security::private_file(path).map_err(std::io::Error::other)
+    state::open_private_state_file(path)
 }
 
 /// Close the sole file handle and preserve the native close result.

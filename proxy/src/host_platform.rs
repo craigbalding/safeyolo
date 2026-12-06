@@ -468,7 +468,10 @@ pub fn config_dir() -> PathBuf {
     std::env::var_os("SAFEYOLO_CONFIG_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
-            PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".safeyolo")
+            let home = std::env::var_os("HOME");
+            #[cfg(windows)]
+            let home = home.or_else(|| std::env::var_os("USERPROFILE"));
+            PathBuf::from(home.unwrap_or_default()).join(".safeyolo")
         })
 }
 

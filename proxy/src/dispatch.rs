@@ -9,7 +9,6 @@ use std::{
     fs,
     io::Read,
     net::Ipv4Addr,
-    os::unix::fs::OpenOptionsExt,
     path::{Component, Path, PathBuf},
     sync::OnceLock,
 };
@@ -447,10 +446,7 @@ pub fn parse_manifest(source: &str) -> Result<Manifest, Error> {
 }
 
 pub fn read_regular(path: &Path, bound: usize) -> Result<String, Error> {
-    let file = fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path)?;
+    let file = crate::host_files::read_regular(path)?;
     if !file.metadata()?.is_file() {
         return Err("source must be a regular non-symlink file".into());
     }

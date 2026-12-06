@@ -186,6 +186,19 @@ pub(crate) fn process_is_absent(pid: i32) -> bool {
         && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
 }
 
+#[cfg(windows)]
+pub(crate) fn process_is_absent(pid: i32) -> bool {
+    let Some(pid) = u32::try_from(pid).ok().filter(|pid| *pid > 0) else {
+        return false;
+    };
+    match safeyolo_host_executor::windows::HostProcess::open(pid) {
+        Ok(process) => process.has_exited().unwrap_or(false),
+        // Windows reports ERROR_INVALID_PARAMETER for a PID which does not
+        // exist. Access denied and inspection failures are still unknown.
+        Err(error) => error.raw_os_error() == Some(87),
+    }
+}
+
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) fn saved_process_is_dead(run: &Value, key: &str) -> bool {
     let Some(pid) = run[format!("{key}_pid")]
