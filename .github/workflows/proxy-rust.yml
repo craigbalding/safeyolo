@@ -520,7 +520,13 @@ jobs:
 
       - name: Build the native CLI for recovery and Dispatch checks
         if: needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.guest == 'true' || needs.native-changes.outputs.dispatch == 'true'
-        run: scripts/cargo_with_space.sh build --release --manifest-path proxy/Cargo.toml --locked --bin safeyolo
+        run: |
+          python3 tools/review_evidence.py build \
+            --binary "$PWD/proxy/target/release/safeyolo" \
+            --output "$PWD/proxy/target/release/review-build.json" \
+            --compiler "$(rustc -vV)" --profile production \
+            --target "$(rustc -vV | sed -n 's/^host: //p')" \
+            -- scripts/cargo_with_space.sh build --release --manifest-path proxy/Cargo.toml --locked --bin safeyolo
 
       - name: Test Python-compatible JSON component
         if: needs.native-changes.outputs.rust == 'true'
@@ -536,7 +542,25 @@ jobs:
 
       - name: Validate the Dispatch publication tree
         if: needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.dispatch == 'true'
-        run: proxy/target/release/safeyolo dispatch check-site
+        run: |
+          python3 tools/review_evidence.py test \
+            --build "$PWD/proxy/target/release/review-build.json" \
+            --output "$PWD/proxy/target/release/review-evidence.json" \
+            --actions-job 'Native platform validation (Ubuntu)' \
+            --actions-test-step 'Validate the Dispatch publication tree' \
+            -- '{binary}' dispatch check-site
+
+      - name: Retain the existing CLI and its recorded test
+        if: ${{ !cancelled() && (needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.dispatch == 'true') }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: review-evidence-linux-amd64
+          path: |
+            proxy/target/release/safeyolo
+            proxy/target/release/review-evidence.json
+            proxy/target/release/review-evidence.log
+          retention-days: 7
+          if-no-files-found: error
 
       - name: Test workflow, fixture, deletion, and blackbox runner boundaries
         run: |

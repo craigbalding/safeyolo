@@ -1,0 +1,257 @@
+"""Exercise build/test reuse and the trusted check's candidate-as-data boundary."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import importlib.util
+import json
+import shutil
+import subprocess
+import sys
+import zipfile
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = ROOT / "tools/review_evidence.py"
+spec = importlib.util.spec_from_file_location("review_evidence", SCRIPT)
+review = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(review)
+
+
+def run(*arguments, **kwargs):
+    return subprocess.run([sys.executable, "-I", str(SCRIPT), *map(str, arguments)],
+                          capture_output=True, text=True, timeout=30, **kwargs)
+
+
+@pytest.fixture
+def built(tmp_path, monkeypatch):
+    repository = tmp_path / "source"
+    repository.mkdir()
+
+    def git(*args):
+        return subprocess.check_output(["git", "-C", str(repository), *args], text=True).strip()
+
+    git("init", "-q")
+    git("config", "user.name", "Evidence fixture")
+    git("config", "user.email", "evidence@example.invalid")
+    (repository / "native.c").write_text('#include <stdio.h>\nint main(void) { puts("exact-binary"); return 0; }\n')
+    for name in ("tests/test_contract.py", "proxy/tests/contract.rs", "docs/AGENTS.md", "README.md"):
+        path = repository / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("initial input\n")
+    git("add", ".")
+    git("commit", "-qm", "source")
+    share = tmp_path / "share"
+    share.mkdir()
+    binary = share / "binary"
+    build = share / "build.json"
+    compiler = shutil.which("cc")
+    assert compiler, "the existing native C compiler is needed for this small executable fixture"
+    result = run("build", "--repository", repository, "--binary", binary, "--output", build,
+                 "--compiler", compiler, "--profile", "debug", "--target", sys.platform,
+                 "--", compiler, "native.c", "-o", binary)
+    assert result.returncode == 0, result.stderr
+    monkeypatch.setenv("GITHUB_RUN_ID", "91")
+    monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "2")
+
+    def test(name=review.RECORD, *args):
+        output = share / name
+        result = run("test", "--repository", repository, "--build", build, "--output", output,
+                     "--actions-job", "Focused test", "--actions-test-step", "Run the test", *args, "--", "{binary}")
+        assert result.returncode == 0, result.stderr
+        assert "exact-binary" in output.with_suffix(".log").read_text()
+        return output
+
+    evidence = test()
+    return argparse.Namespace(repository=repository, git=git, head=git("rev-parse", "HEAD"),
+                              share=share, binary=binary, build=build, evidence=evidence, test=test)
+
+
+def verify(fixture, head=None):
+    return review.verify_local(fixture.repository, head or fixture.head, str(fixture.evidence), fixture.share)
+
+
+def test_local_binary_is_opened_hashed_and_left_on_the_share(built):
+    original = built.binary.read_bytes()
+    summary = verify(built)
+    assert built.head in summary and hashlib.sha256(original).hexdigest() in summary
+    assert built.binary.read_bytes() == original
+    assert "exact-binary" in subprocess.check_output([built.binary], text=True)
+
+
+def test_printing_a_binary_path_cannot_stand_in_for_running_it(built):
+    result = run("test", "--repository", built.repository, "--build", built.build,
+                 "--output", built.share / "printed.json", "--", "echo", "{binary}")
+    assert result.returncode == 1 and "run {binary} as the test command" in result.stderr
+
+
+def test_failed_test_returns_its_exit_code_and_keeps_the_result(built):
+    result = run("test", "--repository", built.repository, "--build", built.build,
+                 "--output", built.share / "failed.json", "--binary-env", "SAFEYOLO_NATIVE_CLI", "--",
+                 sys.executable, "-c", "import os,subprocess; subprocess.check_call([os.environ['SAFEYOLO_NATIVE_CLI']]); raise SystemExit(7)")
+    assert result.returncode == 7
+    built.evidence = built.share / "failed.json"
+    assert "exact-binary" in built.evidence.with_suffix(".log").read_text()
+    with pytest.raises(ValueError, match="test did not pass"):
+        verify(built)
+
+
+@pytest.mark.parametrize("damage", ["missing-binary", "changed-binary", "missing-log", "changed-log", "no-result", "failed-test", "unbound-command", "missing-build-command", "malformed-compiler"])
+def test_missing_changed_or_unbound_evidence_blocks(built, damage):
+    record = json.loads(built.evidence.read_text())
+    if damage == "missing-binary":
+        built.binary.unlink()
+    elif damage == "changed-binary":
+        built.binary.write_bytes(b"changed")
+    elif damage == "missing-log":
+        built.evidence.with_suffix(".log").unlink()
+    elif damage == "changed-log":
+        built.evidence.with_suffix(".log").write_text("replacement")
+    elif damage == "no-result":
+        del record["exit_code"]
+    elif damage == "failed-test":
+        record["exit_code"] = 1
+    elif damage == "missing-build-command":
+        record["build"]["command"] = []
+    elif damage == "malformed-compiler":
+        record["build"]["compiler"] = {"unusable": "compiler"}
+    else:
+        record["command"] = record["executed_command"] = ["true"]
+    built.evidence.write_text(json.dumps(record))
+    with pytest.raises((ValueError, KeyError, OSError)):
+        verify(built)
+
+
+def test_test_only_commit_reuses_runtime_but_requires_current_test_result(built):
+    before = built.binary.stat().st_mtime_ns
+    (built.repository / "tests/test_contract.py").write_text("changed contract\n")
+    built.git("add", ".")
+    built.git("commit", "-qm", "test change")
+    new_head = built.git("rev-parse", "HEAD")
+    with pytest.raises(ValueError, match="test result is stale"):
+        verify(built, new_head)
+    built.evidence = built.test("current.json")
+    assert new_head in verify(built, new_head)
+    assert built.binary.stat().st_mtime_ns == before
+    assert json.loads(built.evidence.read_text())["build"]["source_commit"] == built.head
+
+
+@pytest.mark.parametrize("name", ["native.c", "docs/AGENTS.md", "proxy/src/inline_tests.rs"])
+def test_changed_production_or_embedded_inputs_cannot_reuse_old_binary(built, name):
+    path = built.repository / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("changed build input\n")
+    built.git("add", ".")
+    built.git("commit", "-qm", "build input changed")
+    with pytest.raises(ValueError, match="binary build inputs differ"):
+        verify(built, built.git("rev-parse", "HEAD"))
+
+
+def test_compiled_test_input_is_kept_when_recording_a_test_executable(built):
+    data = json.loads(built.build.read_text())
+    data["test_binary"] = True
+    data["inputs_sha256"] = review.source_tree(built.repository, built.head, tests=True)
+    built.build.write_text(json.dumps(data))
+    (built.repository / "proxy/tests/contract.rs").write_text("new native assertion\n")
+    built.git("add", ".")
+    built.git("commit", "-qm", "compiled test changed")
+    result = run("test", "--repository", built.repository, "--build", built.build,
+                 "--output", built.share / "new.json", "--", "{binary}")
+    assert result.returncode == 1 and "build inputs changed" in result.stderr
+
+
+def test_docs_only_verdict_still_binds_current_head(built, monkeypatch):
+    (built.repository / "README.md").write_text("updated docs\n")
+    built.git("add", ".")
+    built.git("commit", "-qm", "documentation")
+    new_head = built.git("rev-parse", "HEAD")
+    pr = {"head": {"sha": new_head}, "base": {"sha": built.head}, "body": "",
+          "html_url": "https://github.com/craigbalding/safeyolo/pull/42"}
+    monkeypatch.setattr(review, "gh", lambda *a, **k: pr)
+    args = argparse.Namespace(repository=built.repository, pr=42, head=new_head, no_binary=None)
+    assert review.verify_pr(args)[0] is True
+    args.head = built.head
+    with pytest.raises(ValueError, match="head moved"):
+        review.verify_pr(args)
+
+
+@pytest.mark.parametrize("target", ["binary", "parent-link"])
+def test_candidate_links_cannot_make_the_publisher_read_outside_the_share(built, tmp_path, target):
+    outside = tmp_path / "private"
+    outside.mkdir()
+    shutil.copyfile(built.binary, outside / "binary")
+    built.binary.unlink()
+    if target == "binary":
+        built.binary.symlink_to(outside / "binary")
+    else:
+        (built.share / "parent").symlink_to(outside, target_is_directory=True)
+        record = json.loads(built.evidence.read_text())
+        record["build"]["binary"]["path"] = "parent/binary"
+        built.evidence.write_text(json.dumps(record))
+    with pytest.raises((ValueError, OSError)):
+        verify(built)
+
+
+def hosted(built, monkeypatch, tmp_path, *, damage=None):
+    archive = tmp_path / "artifact.zip"
+    record = json.loads(built.evidence.read_text())
+    if damage == "wrong-producer":
+        record["actions"]["GITHUB_RUN_ID"] = "92"
+    with zipfile.ZipFile(archive, "w") as package:
+        package.writestr(review.RECORD, json.dumps(record))
+        package.write(built.binary, "binary")
+        if damage != "missing-test-result":
+            package.write(built.evidence.with_suffix(".log"), "review-evidence.log")
+        # A candidate-authored verifier is data. Importing or extracting it
+        # would fail this control before any successful verdict.
+        package.writestr("tools/review_evidence.py", "raise RuntimeError('candidate code ran')")
+    metadata = {"expired": damage == "expired", "digest": "sha256:" + review.checksum(archive),
+                "workflow_run": {"id": 91, "head_sha": built.head}}
+    if damage == "changed-archive":
+        metadata["digest"] = "sha256:" + "0" * 64
+
+    def api(endpoint, *args, **kwargs):
+        if endpoint == "actions/artifacts/77":
+            return metadata
+        if endpoint == "actions/runs/91/attempts/2":
+            return {"head_sha": built.head, "status": "in_progress", "conclusion": None}
+        assert endpoint == "actions/runs/91/attempts/2/jobs?per_page=100&page=1"
+        return {"jobs": [{"name": "Focused test", "status": "in_progress", "steps": [
+            {"name": "Run the test", "conclusion": "failure" if damage == "failed-actions-step" else "success"},
+        ]}]}
+
+    original = subprocess.run
+
+    def download(argv, **kwargs):
+        if argv[:2] == ["gh", "api"]:
+            assert argv[-1].endswith("/artifacts/77/zip")
+            kwargs["stdout"].write(archive.read_bytes())
+            return subprocess.CompletedProcess(argv, 0)
+        return original(argv, **kwargs)
+
+    monkeypatch.setattr(review, "gh", api)
+    monkeypatch.setattr(review.subprocess, "run", download)
+
+
+def test_hosted_verifies_existing_bytes_before_unrelated_jobs_finish(built, monkeypatch, tmp_path):
+    hosted(built, monkeypatch, tmp_path)
+    assert built.head in review.verify_hosted(built.repository, built.head, 91, 77, tmp_path)
+    assert not list(tmp_path.glob("review-evidence-*"))
+
+
+@pytest.mark.parametrize("damage", ["changed-archive", "expired", "wrong-producer", "missing-test-result", "failed-actions-step"])
+def test_hosted_missing_or_mismatched_evidence_blocks(built, monkeypatch, tmp_path, damage):
+    hosted(built, monkeypatch, tmp_path, damage=damage)
+    with pytest.raises((ValueError, KeyError)):
+        review.verify_hosted(built.repository, built.head, 91, 77, tmp_path)
+
+
+def test_reference_must_be_in_verification_and_cannot_inject_commands():
+    assert review.evidence_reference("## Verification\nReview evidence: /share/result.json\n## Related\ntext") == "/share/result.json"
+    for body in ("Review evidence: /share/result.json", "## Change\nReview evidence: /share/result.json",
+                 "## Verification\nReview evidence: /share/a\nReview evidence: /share/b"):
+        with pytest.raises(ValueError):
+            review.evidence_reference(body)
