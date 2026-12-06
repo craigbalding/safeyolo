@@ -1596,12 +1596,15 @@ python3 tools/review_evidence.py test \
 For a Python contract test that selects its binary through an environment
 variable, use the fixture's existing selector, for example
 `--binary-env SAFEYOLO_NATIVE_CLI`, followed by the existing Python test command.
-The record retains the actual command, selector, source, binary checksum, exit
-code and log checksum. Lens must check that the selected test uses that selector
-and exercises the changed behavior. A metadata check does not establish test
-coverage or independent acceptance. The recorder returns the test's exit code.
-A failed result remains available for diagnosis and cannot pass verification.
-Use a fresh output filename for each test attempt.
+The recorder runs the command and retains its selector, source, selected binary
+checksum, exit code and log checksum. It returns the test's exit code and reports
+indirect binary use as unverified. A selector alone does not establish that the
+test ran the binary. The verifier therefore refuses indirect commands, including
+successful tests, until their actual binary use can be established. Direct
+commands beginning with `{binary}` remain verifiable. Lens must still check that
+the test exercises the changed behavior; metadata does not establish coverage or
+independent acceptance. A failed result remains available for diagnosis and
+cannot pass verification. Use a fresh output filename for each test attempt.
 
 In the PR's **Verification** section, include the printed source, checksum,
 command and result. Add one plain reference line:

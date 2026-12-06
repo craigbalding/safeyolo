@@ -153,7 +153,7 @@ def record_test(args: argparse.Namespace) -> int:
         "schema": TEST_SCHEMA, "build": build, "source_commit": source,
         "test_inputs_sha256": source_tree(repository, source, tests=True),
         "command": template, "executed_command": executed, "environment": environment,
-        "binary_used": str(binary), "binary_sha256": before,
+        "binary_selected": str(binary), "binary_sha256": before,
         "exit_code": result.returncode, "finished_at": datetime.now(UTC).isoformat(),
         "log": {"path": log.name, "sha256": checksum(log)},
         "actions": {key: os.environ.get(key) for key in ("GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT")},
@@ -162,6 +162,8 @@ def record_test(args: argparse.Namespace) -> int:
     write_record(args.output, record)
     print(f"Source: {source}; build: {build['source_commit']}; binary SHA-256: {before}")
     print(f"Test: {shlex.join(executed)}; exit {result.returncode}")
+    if template[0] != "{binary}":
+        print("Binary use is unverified for this indirect command; Review evidence cannot pass.")
     print(f"Review evidence: {args.output.resolve()}")
     return result.returncode
 
@@ -224,15 +226,16 @@ def verify_record(repository: Path, head: str, record: dict, file_checksum) -> s
         raise ValueError("binary checksum differs from build or test record")
     if type(record["exit_code"]) is not int or record["exit_code"] != 0:
         raise ValueError("the recorded test did not pass")
-    used = record["binary_used"]
-    expected = replace_binary(record["command"], used)
+    selected = record["binary_selected"]
+    expected = replace_binary(record["command"], selected)
     environment = record["environment"]
     if not isinstance(environment, dict):
         raise ValueError("test binary selectors must be an environment object")
-    selected = (record["command"][0] == "{binary}"
-                or any(re.fullmatch(r"SAFEYOLO_[A-Z0-9_]+", key) and value == used
-                       for key, value in environment.items()))
-    if not selected or record["executed_command"] != expected:
+    # Setting a fixture's selector does not establish that it consumed the
+    # binary. Only direct execution is established by this recorder.
+    if record["command"][0] != "{binary}":
+        raise ValueError("binary use is unverified for an indirect test command")
+    if record["executed_command"] != expected:
         raise ValueError("test command is not bound to the recorded binary")
     if file_checksum(record["log"]["path"]) != record["log"]["sha256"]:
         raise ValueError("test log is missing or changed")
@@ -366,7 +369,7 @@ def parser() -> argparse.ArgumentParser:
                 sub.add_argument("--" + name, required=True)
         else:
             sub.add_argument("--build", type=Path, required=True)
-            sub.add_argument("--binary-env")
+            sub.add_argument("--binary-env", help="set the fixture's binary selector; indirect binary use remains unverified")
             sub.add_argument("--actions-job", help="existing Actions job display name for hosted evidence")
             sub.add_argument("--actions-test-step", help="existing Actions test step name for hosted evidence")
         sub.add_argument("command", nargs=argparse.REMAINDER)

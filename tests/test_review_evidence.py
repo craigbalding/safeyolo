@@ -88,6 +88,32 @@ def test_printing_a_binary_path_cannot_stand_in_for_running_it(built):
     assert result.returncode == 1 and "run {binary} as the test command" in result.stderr
 
 
+@pytest.mark.parametrize("code,consumed", [
+    ("pass", False),
+    ("import os; print(os.environ['SAFEYOLO_A'])", False),
+    ("import os,subprocess; subprocess.check_call([os.environ['SAFEYOLO_A']])", True),
+])
+def test_indirect_binary_use_stays_unverified(built, monkeypatch, tmp_path, code, consumed):
+    built.evidence = built.share / "indirect.json"
+    result = run("test", "--repository", built.repository, "--build", built.build,
+                 "--output", built.evidence, "--binary-env", "SAFEYOLO_A",
+                 "--actions-job", "Focused test", "--actions-test-step", "Run the test", "--",
+                 sys.executable, "-c", code)
+    assert result.returncode == 0, result.stderr
+    assert "Binary use is unverified" in result.stdout
+    assert ("exact-binary" in built.evidence.with_suffix(".log").read_text()) is consumed
+    with pytest.raises(ValueError, match="binary use is unverified"):
+        verify(built)
+    hosted(built, monkeypatch, tmp_path)
+    with pytest.raises(ValueError, match="binary use is unverified"):
+        review.verify_hosted(built.repository, built.head, 91, 77, tmp_path)
+
+
+def test_direct_execution_stays_verifiable_with_an_environment_selector(built):
+    built.evidence = built.test("direct.json", "--binary-env", "SAFEYOLO_A")
+    assert built.head in verify(built)
+
+
 def test_failed_test_returns_its_exit_code_and_keeps_the_result(built):
     result = run("test", "--repository", built.repository, "--build", built.build,
                  "--output", built.share / "failed.json", "--binary-env", "SAFEYOLO_NATIVE_CLI", "--",
@@ -204,7 +230,7 @@ def hosted(built, monkeypatch, tmp_path, *, damage=None):
         package.writestr(review.RECORD, json.dumps(record))
         package.write(built.binary, "binary")
         if damage != "missing-test-result":
-            package.write(built.evidence.with_suffix(".log"), "review-evidence.log")
+            package.write(built.evidence.with_suffix(".log"), record["log"]["path"])
         # A candidate-authored verifier is data. Importing or extracting it
         # would fail this control before any successful verdict.
         package.writestr("tools/review_evidence.py", "raise RuntimeError('candidate code ran')")
