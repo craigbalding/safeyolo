@@ -171,6 +171,7 @@ jobs:
           name: windows-proxy-${{ github.sha }}
           path: ${{ runner.temp }}/windows-proxy-result
           if-no-files-found: error
+          retention-days: 7
 
   host-executor:
     name: Standalone executor (${{ matrix.target }})
