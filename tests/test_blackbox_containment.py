@@ -9,11 +9,93 @@ import socket
 import subprocess
 import sys
 from pathlib import Path
+from unittest.mock import create_autospec
 
 import pytest
 
 from tests.blackbox.harness import containment
 from tests.blackbox.isolation import installed_ingress
+
+
+@pytest.mark.parametrize("primary", ["success", "install_exit", "install_timeout", "payload", "cancel"])
+@pytest.mark.parametrize("cleanup", ["success", "purge_exit", "purge_timeout", "purge_oserror"])
+def test_root_package_probe_preserves_primary_and_cleanup_failures(tmp_path, monkeypatch, primary, cleanup):
+    """Run the actual package probe against controlled package-command outcomes."""
+    monkeypatch.syspath_prepend(str(Path(__file__).parent / "blackbox"))
+    path = Path(__file__).parent / "blackbox/isolation/test_root_containment.py"
+    spec = importlib.util.spec_from_file_location("root_package_guest_probe", path)
+    probe = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(probe)
+    payload = tmp_path / "installed-payload"
+    monkeypatch.setattr(probe, "Path", lambda value: payload if value == "/usr/local/share/safeyolo-blackbox/root-capability" else Path(value))
+    monkeypatch.setattr(probe.shutil, "which", lambda binary: f"/usr/bin/{binary}")
+    temporary_directory = probe.tempfile.TemporaryDirectory
+    monkeypatch.setattr(probe.tempfile, "TemporaryDirectory", lambda **kwargs: temporary_directory(dir=tmp_path, **kwargs))
+    install_timeout = subprocess.TimeoutExpired("apt-get install", 30, output="install partial", stderr="install timeout")
+    cancellation = KeyboardInterrupt("install interrupted")
+    purge_timeout = subprocess.TimeoutExpired("dpkg --purge", 30, output="purge partial", stderr="purge timeout")
+
+    def package_command(command, **kwargs):
+        assert kwargs["capture_output"] is True and kwargs["text"] is True and kwargs["timeout"] == 30
+        if command[0] == "dpkg-deb":
+            return subprocess.CompletedProcess(command, 0, "package built", "")
+        if command[0] == "apt-get":
+            assert kwargs["env"]["DEBIAN_FRONTEND"] == "noninteractive"
+            if primary == "install_timeout":
+                raise install_timeout
+            if primary == "cancel":
+                raise cancellation
+            payload.write_text("wrong payload" if primary == "payload" else "guest root can install packages\n")
+            return subprocess.CompletedProcess(command, 1 if primary == "install_exit" else 0, "install output", "install error")
+        assert command == ["dpkg", "--purge", "safeyolo-blackbox-root-smoke"]
+        if cleanup == "purge_timeout":
+            raise purge_timeout
+        if cleanup == "purge_oserror":
+            raise OSError("purge could not start")
+        return subprocess.CompletedProcess(command, 2 if cleanup == "purge_exit" else 0, "purge output", "purge error")
+
+    run = create_autospec(subprocess.run, spec_set=True, side_effect=package_command)
+    monkeypatch.setattr(probe.subprocess, "run", run)
+    def case():
+        # A handled caller exception must not hide this probe's cleanup failure.
+        try:
+            raise LookupError("unrelated caller error")
+        except LookupError:
+            probe.TestGuestRootCapability().test_root_can_install_local_apt_package()
+
+    if primary == cleanup == "success":
+        case()
+    else:
+        expected = {
+            "install_timeout": subprocess.TimeoutExpired,
+            "cancel": KeyboardInterrupt,
+        }.get(primary, AssertionError)
+        if primary == "success":
+            expected = {"purge_timeout": subprocess.TimeoutExpired, "purge_oserror": OSError}.get(cleanup, AssertionError)
+        with pytest.raises(expected) as caught:
+            case()
+        error = caught.value
+        if primary == "install_timeout":
+            assert error is install_timeout
+        elif primary == "cancel":
+            assert error is cancellation
+        elif primary == "install_exit":
+            assert "apt-get install exited 1" in str(error)
+            assert "install output" in str(error) and "install error" in str(error)
+        if primary != "success" and cleanup != "success":
+            notes = "\n".join(error.__notes__)
+            assert "Package purge also failed:" in notes
+            if cleanup == "purge_timeout":
+                assert "purge partial" in notes and "purge timeout" in notes
+            elif cleanup == "purge_exit":
+                assert "dpkg --purge exited 2" in notes
+                assert "purge output" in notes and "purge error" in notes
+            else:
+                assert "purge could not start" in notes
+        elif primary == "success" and cleanup == "purge_exit":
+            assert "dpkg --purge exited 2" in str(error)
+            assert "purge output" in str(error) and "purge error" in str(error)
+    assert [call.args[0][0] for call in run.call_args_list] == ["dpkg-deb", "apt-get", "dpkg"]
 
 
 def test_receiver_selection_uses_assigned_nonloopback_addresses():
