@@ -1,0 +1,39 @@
+name: Assurance map checksum
+
+on:
+  pull_request_target:
+    branches: [master]
+    types: [opened, reopened, synchronize, edited, ready_for_review]
+
+permissions:
+  contents: read
+
+jobs:
+  checksum:
+    name: Assurance map checksum
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      # pull_request_target supplies the default branch's workflow. Both the
+      # invocation and verifier must be trusted; candidate workflows cannot
+      # choose a different verifier or skip this job with a path filter.
+      - name: Check out the trusted base verifier
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: trusted
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check the exact PR head as data
+        env:
+          EXPECTED_BASE: ${{ github.event.pull_request.base.sha }}
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          test "$(git -C trusted rev-parse HEAD)" = "$EXPECTED_BASE"
+          # Fetch by immutable SHA from the base repository's PR objects.
+          # No candidate checkout, imports, dependencies or code execution.
+          git -C trusted fetch --no-tags origin "$EXPECTED_HEAD"
+          test "$(git -C trusted rev-parse --verify "$EXPECTED_HEAD^{commit}")" = "$EXPECTED_HEAD"
+          python3 -I trusted/tools/assurance/check_map_checksum.py \
+            --repository trusted --base "$EXPECTED_BASE" --head "$EXPECTED_HEAD"
