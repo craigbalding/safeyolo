@@ -1,35 +1,64 @@
-//! Reap the namespace launcher even after the mount command has exited.
+//! Fork the gofer into the PID namespace prepared by unshare and reap it directly.
 use safeyolo_proxy::Error;
 use serde_json::{Value, json};
 use std::{
     ffi::OsString,
     fs::{self, File},
-    io::{Read, Write},
+    io::{self, Read, Write},
     os::{
-        fd::{FromRawFd, RawFd},
-        unix::process::ExitStatusExt,
+        fd::{AsRawFd, FromRawFd, OwnedFd, RawFd},
+        unix::process::{CommandExt, ExitStatusExt},
     },
-    path::Path,
     process::Command,
 };
 
-pub(super) fn watch(mut args: impl Iterator<Item = OsString>) -> Result<(), Error> {
-    if unsafe { libc::getuid() } == 0 {
-        return Err("run the share launcher as the host account".into());
-    }
-    let bundle = args.next().ok_or("missing share bundle")?;
-    let report: RawFd = args
-        .next()
-        .and_then(|fd| fd.into_string().ok())
-        .ok_or("missing launcher report descriptor")?
+fn private_fd(arg: Option<OsString>) -> Result<File, Error> {
+    let fd: RawFd = arg
+        .and_then(|s| s.into_string().ok())
+        .ok_or("missing share launcher descriptor")?
         .parse()?;
-    if report < 3 || unsafe { libc::fcntl(report, libc::F_SETFD, libc::FD_CLOEXEC) } < 0 {
-        return Err("invalid launcher report descriptor".into());
+    if fd < 3
+        || unsafe { libc::fcntl(fd, libc::F_GETFD) } != 0
+        || unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) } < 0
+    {
+        return Err("invalid share launcher descriptor".into());
     }
-    let mut report = unsafe { File::from_raw_fd(report) };
-    let program = args.next().ok_or("missing share launcher")?;
-    // Only the child needs the inherited namespace, source and gofer descriptors.
-    // Collect them before spawning so the child's own wait handle stays intact.
+    Ok(unsafe { File::from_raw_fd(fd) })
+}
+
+pub(super) fn watch(mut args: impl Iterator<Item = OsString>) -> Result<(), Error> {
+    let executable = private_fd(args.next())?;
+    let report = private_fd(args.next())?;
+    let mut exit = private_fd(args.next())?;
+    drop(executable);
+    // Keep unshare --kill-child semantics. The child is PID 1 in its new
+    // namespace, so getppid() cannot identify its parent across this boundary.
+    let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, libc::getpid(), 0) };
+    if fd < 0 {
+        return Err(io::Error::last_os_error().into());
+    }
+    let parent = unsafe { OwnedFd::from_raw_fd(fd as RawFd) };
+    let mut command = Command::new("/bin/sh");
+    command.args(args);
+    unsafe {
+        command.pre_exec(move || {
+            if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            let mut poll = libc::pollfd {
+                fd: parent.as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            };
+            match libc::poll(&mut poll, 1, 0) {
+                0 => Ok(()),
+                -1 => Err(io::Error::last_os_error()),
+                _ => Err(io::Error::from_raw_os_error(libc::ESRCH)),
+            }
+        });
+    }
+    // Only the child needs the inherited namespace, source and gofer
+    // descriptors. Close the launcher's copies so disconnects still propagate.
     let mut inherited = Vec::new();
     for entry in fs::read_dir("/proc/self/fd")? {
         let fd: RawFd = entry?.file_name().to_string_lossy().parse()?;
@@ -37,40 +66,28 @@ pub(super) fn watch(mut args: impl Iterator<Item = OsString>) -> Result<(), Erro
             inherited.push(fd);
         }
     }
-    let mut child = Command::new(program).args(args).spawn()?;
+    let mut child = command.spawn()?;
     for fd in inherited {
         unsafe { libc::close(fd) };
     }
-    let pid = child.id();
-    let identity = (|| -> Result<Value, Error> {
-        report.write_all(&pid.to_ne_bytes())?;
-        let identity: Value = serde_json::from_reader((&report).take(64 * 1024))?;
-        if identity["launcher_pid"] != pid || !identity["gofer_token"].is_string() {
-            return Err("invalid gofer launch acknowledgement".into());
-        }
-        Ok(identity)
-    })();
+    let identity: Result<Value, _> = serde_json::from_reader(report.take(64 * 1024));
     let mut observation = match identity {
-        Ok(identity) => identity,
-        Err(error) => {
+        Ok(identity)
+            if identity["gofer_pid"] == child.id()
+                && identity["launcher_pid"] == std::process::id() =>
+        {
+            identity
+        }
+        _ => {
             let _ = child.kill();
             let _ = child.wait();
-            return Err(error);
+            return Err("missing or mismatched gofer launch acknowledgement".into());
         }
     };
-    drop(report);
-    // util-linux unshare propagates its child's exit status or terminating
-    // signal. Record the process we actually waited for, which could also
-    // have been signalled directly.
     let status = child.wait()?;
     observation["exit_code"] = json!(status.code());
     observation["signal"] = json!(status.signal());
     observation["observed_at"] = time::OffsetDateTime::now_utc().unix_timestamp().into();
-    // Each run and attachment owns a unique bundle. Never race a later
-    // attach/remove by rewriting runtime.json from this independent process.
-    safeyolo_proxy::guest_commands::write_json(
-        &Path::new(&bundle).join("launcher-exit.json"),
-        &observation,
-    )?;
+    exit.write_all(&serde_json::to_vec(&observation)?)?;
     Ok(())
 }

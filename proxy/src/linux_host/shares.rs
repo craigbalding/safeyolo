@@ -703,33 +703,27 @@ pub(crate) async fn attach(
     let (connection, gofer) = std::os::unix::net::UnixStream::pair()?;
     let (_rpc_host, rpc_gofer) = std::os::unix::net::UnixStream::pair()?;
     let (mounts, mounts_gofer) = pipe()?;
-    let launcher = gofer_command(&run)?;
-    let (launcher_pid, report_pid) = std::os::unix::net::UnixStream::pair()?;
-    let mut command = Command::new(host_platform::config_dir().join("bin/safeyolo"));
-    command
-        .arg("--wait-share-launcher")
-        .arg(&bundle)
-        .arg(report_pid.as_raw_fd().to_string())
-        .arg(launcher.as_std().get_program())
-        .args(launcher.as_std().get_args());
+    let mut command = gofer_command(&run)?;
+    let launcher = File::open(host_platform::config_dir().join("bin/safeyolo"))?;
+    let exit = OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .mode(0o600)
+        .open(bundle.join("gofer-exit.json"))?;
+    let (ack, report) = std::os::unix::net::UnixStream::pair()?;
     host_platform::pin_namespace_arguments(name, &mut command)?;
+    // unshare prepares the same namespaces. Our launcher makes the first fork
+    // itself so it receives the gofer's kernel wait status on every util-linux version.
     command
         .args([
-            "unshare",
-            "--mount",
-            "--ipc",
-            "--uts",
-            "--pid",
-            "--net",
-            "--fork",
-            "--kill-child=SIGKILL",
-            "--",
-            "/bin/sh",
-            "-eu",
-            "-c",
-            PIN_GOFER_SOURCE,
-            "share-gofer-source",
+            "unshare", "--mount", "--ipc", "--uts", "--pid", "--net", "--",
         ])
+        .arg(format!("/proc/self/fd/{}", launcher.as_raw_fd()))
+        .arg("--wait-share-gofer")
+        .arg(launcher.as_raw_fd().to_string())
+        .arg(report.as_raw_fd().to_string())
+        .arg(exit.as_raw_fd().to_string())
+        .args(["-eu", "-c", PIN_GOFER_SOURCE, "share-gofer-source"])
         .arg(&source)
         .arg(if worker_metadata { "worker" } else { "root" })
         .arg(super::runtime_path()?)
@@ -758,7 +752,9 @@ pub(crate) async fn attach(
     inherit(
         &mut command,
         vec![
-            report_pid.as_raw_fd(),
+            launcher.as_raw_fd(),
+            report.as_raw_fd(),
+            exit.as_raw_fd(),
             config.as_raw_fd(),
             gofer.as_raw_fd(),
             rpc_gofer.as_raw_fd(),
@@ -766,19 +762,13 @@ pub(crate) async fn attach(
         ],
     );
     let mut child = command.spawn()?;
-    drop(report_pid);
-    launcher_pid.set_nonblocking(true)?;
-    let mut launcher_pid = tokio::net::UnixStream::from_std(launcher_pid)?;
-    let mut bytes = [0; 4];
-    tokio::time::timeout(Duration::from_secs(5), launcher_pid.read_exact(&mut bytes)).await??;
-    let pid = u32::from_ne_bytes(bytes);
-    let saved = (|| {
-        let share = json!({"id":id,"host_path":source,"guest_path":target,"resolved_path":guest.resolved,"read_only":read_only,
-            "launcher_pid":pid,"launcher_token":crate::host_lifecycle::process_token(i64::from(pid)).ok_or("share Gofer launcher identity is unavailable")?,"state":"preparing"});
-        run.save_share(&share)?;
-        Ok::<_, Error>(share)
-    })();
-    let mut share = saved?;
+    drop((launcher, report, exit));
+    ack.set_nonblocking(true)?;
+    let mut ack = tokio::net::UnixStream::from_std(ack)?;
+    let pid = child.id().ok_or("share Gofer launcher has no PID")?;
+    let mut share = json!({"id":id,"host_path":source,"guest_path":target,"resolved_path":guest.resolved,"read_only":read_only,
+        "launcher_pid":pid,"launcher_token":crate::host_lifecycle::process_token(i64::from(pid)).ok_or("share Gofer launcher identity is unavailable")?,"state":"preparing"});
+    run.save_share(&share)?;
     drop((config, gofer, rpc_gofer, mounts_gofer));
     let prepared = async {
         let mut mounts = tokio::fs::File::from_std(mounts);
@@ -790,8 +780,8 @@ pub(crate) async fn attach(
         share["gofer_token"] = token.into();
         share["state"] = "mounting".into();
         run.save_share(&share)?;
-        launcher_pid.write_all(&serde_json::to_vec(&gofer_identity(name, expected, &share))?).await?;
-        launcher_pid.shutdown().await?;
+        ack.write_all(&serde_json::to_vec(&gofer_identity(name, expected, &share))?).await?;
+        ack.shutdown().await?;
         let data = if worker_metadata {
             "cache=remote_revalidating"
         } else {
@@ -805,7 +795,7 @@ pub(crate) async fn attach(
         share["state"] = "mounted".into();
         Ok::<_, Error>(())
     }.await;
-    drop((launcher_pid, connection));
+    drop((ack, connection));
     let close = guest.close().await;
     run.save_share(&share)?;
     if let Err(error) = prepared {
@@ -1024,20 +1014,39 @@ fn observe_share(name: &str, generation: &str, share: &mut Value) {
             Err(error) => evidence["retention_error"] = error.to_string().into(),
         }
         evidence["directory"] = json!(bundle);
-        match crate::guest_commands::read_state(&bundle.join("launcher-exit.json")) {
+        // An empty file is the outstanding wait. The launcher owns the only
+        // writable descriptor and the gofer closes it on exec.
+        let exit =
+            crate::guest_commands::open_state(&bundle.join("gofer-exit.json")).and_then(|opened| {
+                match opened {
+                    Some((file, metadata)) if metadata.len() > 0 => {
+                        crate::guest_commands::read_open_state_bounded(&file, 64 * 1024).map(Some)
+                    }
+                    _ => Ok(None),
+                }
+            });
+        match exit {
             Ok(Some(exit))
                 if exit["gofer_token"] == share["gofer_token"]
                     && exit["launcher_token"] == share["launcher_token"] =>
             {
                 termination = exit["signal"]
                     .as_i64()
-                    .map(|n| format!("The gofer launcher reported signal {n}"))
+                    .map(|n| format!("The gofer exited on signal {n}"))
                     .or_else(|| {
                         exit["exit_code"]
                             .as_i64()
-                            .map(|n| format!("The gofer launcher reported exit status {n}"))
+                            .map(|n| format!("The gofer exited with status {n}"))
                     });
-                evidence["launcher_exit"] = exit;
+                if termination.is_some() {
+                    evidence["cause"] = if exit["signal"].is_i64() {
+                        "signal"
+                    } else {
+                        "exit_code"
+                    }
+                    .into();
+                }
+                evidence["exit"] = exit;
             }
             Err(error) => evidence["exit_read_error"] = error.to_string().into(),
             _ => {}
@@ -1108,13 +1117,16 @@ async fn release_launcher(share: &Value, bundle: &Path) -> Result<(), Error> {
     }
     let command = fs::read(format!("/proc/{pid}/cmdline"))?;
     let arguments = command.split(|byte| *byte == 0).collect::<Vec<_>>();
-    if !arguments.first().is_some_and(|argument| {
+    let legacy_unshare = arguments.first().is_some_and(|argument| {
         Path::new(std::ffi::OsStr::from_bytes(argument))
             .file_name()
             .is_some_and(|name| name == "unshare")
-    }) || !arguments
-        .windows(2)
-        .any(|pair| pair[0] == b"--bundle" && pair[1] == bundle.as_os_str().as_bytes())
+    });
+    let gofer_launcher = arguments.get(1).copied() == Some(b"--wait-share-gofer");
+    if !(legacy_unshare || gofer_launcher)
+        || !arguments
+            .windows(2)
+            .any(|pair| pair[0] == b"--bundle" && pair[1] == bundle.as_os_str().as_bytes())
     {
         return Err("share Gofer command ownership is unverified; no process was signalled".into());
     }
@@ -1213,11 +1225,11 @@ mod tests {
             assert_eq!(retained["cause"], "unknown");
             let mut exit = gofer_identity("fixture", &generation, &share);
             exit["exit_code"] = 137.into();
-            crate::guest_commands::write_json(&bundle.join("launcher-exit.json"), &exit).unwrap();
-            assert_eq!(observe()["gofer_observation"]["launcher_exit"]["exit_code"], 137);
+            crate::guest_commands::write_json(&bundle.join("gofer-exit.json"), &exit).unwrap();
+            assert_eq!(observe()["gofer_observation"]["exit"]["exit_code"], 137);
             exit["gofer_token"] = "other".into();
-            crate::guest_commands::write_json(&bundle.join("launcher-exit.json"), &exit).unwrap();
-            assert!(observe()["gofer_observation"]["launcher_exit"].is_null());
+            crate::guest_commands::write_json(&bundle.join("gofer-exit.json"), &exit).unwrap();
+            assert!(observe()["gofer_observation"]["exit"].is_null());
         }).await;
     }
 

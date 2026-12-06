@@ -669,7 +669,7 @@ fn main() {
     #[cfg(target_os = "linux")]
     {
         let mut args = std::env::args_os().skip(1);
-        if args.next().as_deref() == Some(std::ffi::OsStr::new("--wait-share-launcher")) {
+        if args.next().as_deref() == Some(std::ffi::OsStr::new("--wait-share-gofer")) {
             if let Err(error) = share_launcher::watch(args) {
                 eprintln!("share launcher observation failed: {error}");
                 std::process::exit(1);
