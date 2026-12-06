@@ -126,6 +126,7 @@ pub(crate) fn print(value: &Value) -> Result<(), Error> {
         field("Activation", &value["scope"]);
         field("Error", &value["error"]);
         if value["ok"] != true {
+            field("Recovery", &value["recovery"]);
             println!(
                 "Inspect: {} agent status {}",
                 host_lifecycle::current_instance_command()?,
@@ -286,6 +287,15 @@ pub(crate) fn print(value: &Value) -> Result<(), Error> {
         }
     } else if value.get("runtime_state").is_some() {
         let name = text(&value["name"]);
+        if let Some(mounts) = value["live_mounts"].as_array() {
+            for mount in mounts
+                .iter()
+                .filter(|mount| mount["state"] == "unavailable")
+            {
+                field("Mount", &mount["diagnostic"]);
+                field("Recovery", &mount["recovery"]);
+            }
+        }
         let diagnostics = value.get("diagnostic_commands").is_some();
         let agent_state = if value["agent_state"] == "exited" && value["exit_code"].is_number() {
             format!("exited ({})", value["exit_code"])

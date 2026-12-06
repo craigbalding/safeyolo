@@ -25,6 +25,9 @@ mod credential_commands;
 mod handlers;
 #[path = "safeyolo/help.rs"]
 mod help;
+#[cfg(target_os = "linux")]
+#[path = "safeyolo/share_launcher.rs"]
+mod share_launcher;
 use handlers::Owner;
 use safeyolo_proxy::cli_spec::Handler;
 
@@ -660,8 +663,25 @@ async fn builtin(
     }
 }
 
+fn main() {
+    // The per-share waiter inherits only the mount launch descriptors. Run it
+    // before creating any async worker threads or opening an instance.
+    #[cfg(target_os = "linux")]
+    {
+        let mut args = std::env::args_os().skip(1);
+        if args.next().as_deref() == Some(std::ffi::OsStr::new("--wait-share-gofer")) {
+            if let Err(error) = share_launcher::watch(args) {
+                eprintln!("share launcher observation failed: {error}");
+                std::process::exit(1);
+            }
+            return;
+        }
+    }
+    operator_main();
+}
+
 #[tokio::main]
-async fn main() {
+async fn operator_main() {
     if let Err(error) = run().await {
         if error
             .downcast_ref::<std::io::Error>()
