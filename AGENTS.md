@@ -150,6 +150,10 @@ Existing repository documentation, [security boundaries](SECURITY.md), operator
 instructions, and SafeYOLO sandbox instructions still apply. Identify the exact
 branch and commit, and the PR when one exists, for work implemented or reviewed.
 
+If a PR changes `docs/assurance-map.toml`, Lens must explain and sign off on
+the map change before Relay may merge it. Follow the
+[assurance map review procedure](docs/assurance.md#review-an-assurance-map-change).
+
 ## Technical writing
 
 For releases and other multi-issue work, follow the
