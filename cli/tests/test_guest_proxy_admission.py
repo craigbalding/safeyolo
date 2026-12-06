@@ -4,6 +4,7 @@ The test adapter replaces AF_VSOCK with AF_UNIX and omits the guest-only
 privilege drop. Actual VZ allocation and guest identity need native acceptance.
 """
 
+import json
 import os
 import select
 import shutil
@@ -44,10 +45,11 @@ def test_forwarder_admission_and_slot_reuse(tmp_path, socket_dir, transport):
         f"os.execv({shutil.which('socat')!r}, ['socat', *args])\n"
     )
     adapter.chmod(0o755)
-    if transport == "uds":
-        (tmp_path / "safeyolo-guest").symlink_to(native_guest_binary())
-    script = stage_guest_forwarder(tmp_path)
+    binary = native_guest_binary() if transport == "uds" else None
+    script = stage_guest_forwarder(tmp_path, guest_binary=binary)
     environment = dict(os.environ, PATH=f"{tmp_path}:{os.environ['PATH']}", SOCAT_TEST_UPSTREAM=str(upstream_path))
+    # The VZ case must take the script's vsock branch even inside a Linux guest.
+    environment.pop("SAFEYOLO_RELAY_RUN_ID", None)
     selected_path = upstream_path if transport == "uds" else tmp_path / "absent.sock"
     clients = []
     peers = []
@@ -86,6 +88,12 @@ def test_forwarder_admission_and_slot_reuse(tmp_path, socket_dir, transport):
             peers.append(admitted)
             assert admitted.recv(6) == b"queued"
             assert process.poll() is None
+            if transport == "uds":
+                generation = json.loads((tmp_path / "host-launch-context.json").read_text())["generation"]
+                for slot in ("listener", "transfers"):
+                    record = json.loads((tmp_path / f"guest-proxy-{slot}.json").read_text())
+                    assert record["generation"] == generation
+                    assert record["pid"] == process.pid
         finally:
             print((tmp_path / "forwarder.log").read_text(), end="")
             for peer in clients + peers:
