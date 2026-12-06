@@ -335,14 +335,22 @@ pub(crate) fn absolute_local(path: &Path) -> Result<(), Refusal> {
         RefusalCode::Unavailable, "Windows paths require absolute local drive paths without relative components, alternate streams, trailing-dot/space aliases or UNC/device aliases")
 }
 
-fn open_path(path: &Path, access: u32, share: u32, disposition: u32) -> Result<File, Refusal> {
+fn open_path(
+    path: &Path,
+    access: u32,
+    share: u32,
+    disposition: u32,
+    attributes: Option<&SECURITY_ATTRIBUTES>,
+) -> Result<File, Refusal> {
     absolute_local(path)?;
+    // SAFETY: the UTF-16 path and optional security attributes stay live for
+    // CreateFileW; their descriptor is copied by Windows during creation.
     let handle = unsafe {
         CreateFileW(
             path_wide(path)?.as_ptr(),
             access,
             share,
-            null(),
+            attributes.map_or(null(), std::ptr::from_ref),
             disposition,
             FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS,
             null_mut(),
@@ -369,6 +377,7 @@ pub(crate) fn read_file(path: &Path) -> Result<File, Refusal> {
         GENERIC_READ | READ_CONTROL,
         FILE_SHARE_READ,
         OPEN_EXISTING,
+        None,
     )
 }
 fn descriptor(handle: HANDLE) -> Result<Local, Refusal> {
@@ -505,6 +514,7 @@ pub(crate) fn protected(path: &Path, directory: bool) -> Result<PathBuf, Refusal
             READ_CONTROL,
             FILE_SHARE_READ | FILE_SHARE_WRITE,
             OPEN_EXISTING,
+            None,
         )?;
         private_acl(&file, parent, index == 0)?;
         if index == 0 {
@@ -518,11 +528,18 @@ pub(crate) fn protected(path: &Path, directory: bool) -> Result<PathBuf, Refusal
     Ok(path.to_owned())
 }
 pub(crate) fn private_file(path: &Path) -> Result<File, Refusal> {
+    let descriptor = private_descriptor()?;
+    let attributes = SECURITY_ATTRIBUTES {
+        nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+        lpSecurityDescriptor: descriptor.0,
+        bInheritHandle: 0,
+    };
     let file = open_path(
         path,
         GENERIC_READ | GENERIC_WRITE | READ_CONTROL,
         FILE_SHARE_READ | FILE_SHARE_WRITE,
         OPEN_ALWAYS,
+        Some(&attributes),
     )?;
     let metadata = file.metadata().map_err(native::unavailable)?;
     let mut info = unsafe { zeroed::<BY_HANDLE_FILE_INFORMATION>() };
@@ -584,6 +601,7 @@ pub(crate) fn deny_workload_write(path: &Path, token: &Handle) -> Result<(), Ref
             READ_CONTROL,
             FILE_SHARE_READ | FILE_SHARE_WRITE,
             OPEN_EXISTING,
+            None,
         )?;
         require(
             granted(&file, token)?
@@ -609,6 +627,7 @@ pub(crate) fn deny_workload_read(path: &Path, token: &Handle) -> Result<(), Refu
         READ_CONTROL,
         FILE_SHARE_READ | FILE_SHARE_WRITE,
         OPEN_EXISTING,
+        None,
     )?;
     require(
         granted(&file, token)? & FILE_READ_DATA == 0,
@@ -634,6 +653,7 @@ pub(crate) fn executable(
             READ_CONTROL,
             FILE_SHARE_READ | FILE_SHARE_WRITE,
             OPEN_EXISTING,
+            None,
         )?);
     }
     let mut file = read_file(path)?;

@@ -13,6 +13,24 @@ pub(crate) mod security;
 pub(crate) mod service;
 pub(crate) mod transport;
 
+/// Open host state with a private creation DACL and validate the actual handle.
+/// Existing files retain their ACL and must pass the same ownership, reparse,
+/// single-link and private-access checks as the executor ledger.
+pub fn open_private_state_file(path: &std::path::Path) -> Result<std::fs::File, std::io::Error> {
+    security::private_file(path).map_err(std::io::Error::other)
+}
+
+/// Close the sole file handle and preserve the native close result.
+pub fn close_file(file: std::fs::File) -> std::io::Result<()> {
+    use std::os::windows::io::IntoRawHandle;
+    // SAFETY: File transfers its sole handle owner; close exactly once.
+    if unsafe { windows_sys::Win32::Foundation::CloseHandle(file.into_raw_handle()) } != 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct WindowsRuntime {

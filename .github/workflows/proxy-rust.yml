@@ -118,7 +118,9 @@ jobs:
             ~/.cargo/git
             proxy/target
           key: windows-msvc-dev-${{ hashFiles('proxy/rust-toolchain.toml', 'proxy/Cargo.lock', 'proxy/**/Cargo.toml', 'host-executor/Cargo.toml') }}-${{ github.sha }}
-          restore-keys: windows-msvc-dev-${{ hashFiles('proxy/rust-toolchain.toml', 'proxy/Cargo.lock', 'proxy/**/Cargo.toml', 'host-executor/Cargo.toml') }}-
+          restore-keys: |
+            windows-msvc-dev-${{ hashFiles('proxy/rust-toolchain.toml', 'proxy/Cargo.lock', 'proxy/**/Cargo.toml', 'host-executor/Cargo.toml') }}-
+            windows-msvc-dev-
       - name: Check and link the real proxy and CLI
         run: |
           $ErrorActionPreference = 'Stop'
@@ -128,8 +130,11 @@ jobs:
           foreach ($name in @('RUSTFLAGS', 'CARGO_ENCODED_RUSTFLAGS', 'CARGO_BUILD_RUSTFLAGS', 'CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS')) {
             $flags[$name] = [Environment]::GetEnvironmentVariable($name)
           }
-          foreach ($operation in @('check', 'build')) {
+          foreach ($operation in @('test', 'check', 'build')) {
             $arguments = @($operation, '--locked', '-p', 'safeyolo-proxy', '--bin', 'safeyolo-proxy', '--bin', 'safeyolo', '--target', 'x86_64-pc-windows-msvc')
+            if ($operation -eq 'test') {
+              $arguments = @('test', '--locked', '-p', 'safeyolo-audit-log', '--test', 'windows_state', '--target', 'x86_64-pc-windows-msvc')
+            }
             $timer = [Diagnostics.Stopwatch]::StartNew()
             & cargo @arguments 1> "$results/$operation.stdout.txt" 2> "$results/$operation.stderr.txt"
             $code = $LASTEXITCODE
