@@ -166,7 +166,8 @@ gate or change release acceptance.
 
 The [checksum workflow](../.github/workflows/assurance-map-checksum.yml) uses
 `pull_request_target` so the default branch supplies the invocation. The
-verifier comes from the exact PR base. Candidate changes cannot select a
+verifier comes from the commit that supplied the trusted workflow. An existing
+PR's recorded base can predate the verifier. Candidate changes cannot select a
 different verifier in that run. The job fetches the exact PR head without
 checking it out. It reads `docs/assurance-map.toml` and
 `tools/assurance/accepted.json` as Git data from that same head.

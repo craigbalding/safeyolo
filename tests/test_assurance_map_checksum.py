@@ -31,18 +31,23 @@ def source(tmp_path):
     git("init", "-q")
     git("config", "user.name", "Checksum fixture")
     git("config", "user.email", "checksum@example.invalid")
-    for name in (MAP, ACCEPTED, VERIFIER, WORKFLOW):
+    for name in (MAP, ACCEPTED):
         path = repository / name
         path.parent.mkdir(parents=True, exist_ok=True)
-        if name in (VERIFIER, WORKFLOW):
-            shutil.copyfile(ROOT / name, path)
     (repository / MAP).write_bytes(b"# Reviewed assurance map\n")
     snapshot = {"map_sha256": hashlib.sha256((repository / MAP).read_bytes()).hexdigest(),
                 "source_revision": "a" * 40, "operations": ["retained baseline"]}
     (repository / ACCEPTED).write_text(json.dumps(snapshot))
     git("add", ".")
-    git("commit", "-qm", "trusted base")
-    return repository, git, git("rev-parse", "HEAD")
+    git("commit", "-qm", "PR base before the verifier was installed")
+    base = git("rev-parse", "HEAD")
+    for name in (VERIFIER, WORKFLOW):
+        path = repository / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(ROOT / name, path)
+    git("add", ".")
+    git("commit", "-qm", "install trusted workflow and verifier")
+    return repository, git, base
 
 
 def commit(git, message="candidate"):
@@ -154,39 +159,58 @@ def test_workflow_invocation_is_trusted_and_always_reports_for_master_prs():
     assert "if" not in job and "permissions" not in job
     assert job["name"] == "Assurance map checksum"
     checkout, verify = job["steps"]
-    assert checkout["with"]["ref"] == "${{ github.event.pull_request.base.sha }}"
+    assert checkout["with"]["ref"] == "${{ github.workflow_sha }}"
     assert checkout["with"]["persist-credentials"] == "false"
     assert "repository" not in checkout["with"]
-    assert verify["env"] == {"EXPECTED_BASE": "${{ github.event.pull_request.base.sha }}",
+    assert verify["env"] == {"EXPECTED_TRUSTED": "${{ github.workflow_sha }}",
+                             "EXPECTED_BASE": "${{ github.event.pull_request.base.sha }}",
                              "EXPECTED_HEAD": "${{ github.event.pull_request.head.sha }}"}
     assert "if" not in verify and "continue-on-error" not in verify
     assert f"python3 -I trusted/{VERIFIER}" in verify["run"]
 
 
-@pytest.mark.parametrize("wrong_base", [False, True])
-def test_actual_workflow_shell_ignores_candidate_workflow_and_verifier(source, tmp_path, wrong_base):
+@pytest.mark.parametrize("wrong_trusted", [False, True])
+def test_actual_workflow_shell_ignores_candidate_workflow_and_verifier(source, tmp_path, wrong_trusted):
     repository, git, base = source
+    trusted_source = git("rev-parse", "HEAD")
+    assert git("ls-tree", base, "--", VERIFIER) == ""
     marker = tmp_path / "candidate-executed"
     (repository / VERIFIER).write_text(f"from pathlib import Path\nPath({str(marker)!r}).touch()\n")
     (repository / WORKFLOW).write_text("on: push\njobs: {}\n")
     (repository / "json.py").write_text(f"raise RuntimeError({str(marker)!r})\n")
     (repository / MAP).write_bytes(b"# A stale candidate map\n")
     head = commit(git)
-    # Model checkout's base selection, then execute the workflow's actual shell.
+    # The PR base predates the verifier, as in hosted run 47639626387. Model
+    # checkout of the workflow's own source, then execute its actual shell.
     subprocess.run(["git", "clone", "-q", "--no-hardlinks", str(repository), str(tmp_path / "trusted")], check=True)
-    subprocess.run(["git", "-C", str(tmp_path / "trusted"), "checkout", "-q", "--detach", base], check=True)
+    subprocess.run(["git", "-C", str(tmp_path / "trusted"), "checkout", "-q", "--detach", trusted_source], check=True)
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     (bin_dir / "python3").symlink_to(sys.executable)
-    environment = os.environ | {"EXPECTED_BASE": head if wrong_base else base, "EXPECTED_HEAD": head,
+    environment = os.environ | {"EXPECTED_BASE": base,
+                                "EXPECTED_TRUSTED": head if wrong_trusted else trusted_source,
                                 "PATH": str(bin_dir) + os.pathsep + os.environ["PATH"]}
-    result = subprocess.run(["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c",
-                             workflow()["jobs"]["checksum"]["steps"][1]["run"]], cwd=tmp_path,
-                            env=environment, capture_output=True, text=True, timeout=30)
+
+    def run_shell(selected_head):
+        return subprocess.run(["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c",
+                               workflow()["jobs"]["checksum"]["steps"][1]["run"]], cwd=tmp_path,
+                              env=environment | {"EXPECTED_HEAD": selected_head},
+                              capture_output=True, text=True, timeout=30)
+
+    result = run_shell(head)
     assert result.returncode != 0
     assert not marker.exists()
-    if wrong_base:
+    if wrong_trusted:
         assert "Calculated map SHA-256" not in result.stdout
     else:
         assert "Checksum mismatch" in result.stdout and head in result.stdout
         assert "Calculated map SHA-256" in result.stdout
+        snapshot = json.loads((repository / ACCEPTED).read_text())
+        snapshot["map_sha256"] = hashlib.sha256((repository / MAP).read_bytes()).hexdigest()
+        (repository / ACCEPTED).write_text(json.dumps(snapshot))
+        corrected = commit(git, "update only map checksum")
+        assert git("diff", "--name-only", head, corrected) == ACCEPTED
+        passed = run_shell(corrected)
+        assert passed.returncode == 0, passed.stderr
+        assert "matches map_sha256" in passed.stdout and corrected in passed.stdout
+        assert not marker.exists()
