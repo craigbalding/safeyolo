@@ -188,6 +188,33 @@ does not establish independent approval. Operator authority selects and
 promotes trusted controls. This documentation does not enable a GitHub
 assurance gate or change release acceptance.
 
+## Assurance map checksum
+
+The [checksum workflow](../.github/workflows/assurance-map-checksum.yml) uses
+`pull_request_target` so the default branch supplies the invocation. The
+verifier comes from the commit that supplied the trusted workflow. An existing
+PR's recorded base can predate the verifier. Candidate changes cannot select a
+different verifier in that run. The job fetches the exact PR head without
+checking it out. It reads `docs/assurance-map.toml` and
+`tools/assurance/accepted.json` as Git data from that same head.
+
+When either file differs from the base, the job compares the map's SHA-256
+with `map_sha256`. The log identifies the base and head and prints both values.
+A mismatch, missing file or unreadable checksum fails the job. A PR that
+changes neither file receives a successful unchanged result. The job requests
+only `contents: read`; it executes no candidate code or dependencies.
+
+Repository setup must permit this workflow's `pull_request_target` event and
+require **Assurance map checksum** from GitHub Actions in the rules for
+`master`. Adding the workflow file alone does not activate a merge requirement.
+Verify the effective rule and exact-head run before relying on enforcement.
+Do not substitute a candidate-controlled job with the same name.
+
+Passing this check establishes checksum agreement only. Lens must separately
+explain and approve a map change for the current PR head. Relay verifies that
+review before merging. Changes to the accepted source and operation baseline
+still require Craig's approval.
+
 ## Blackbox assurance change notices
 
 The [blackbox change workflow](../.github/workflows/blackbox-changes.yml) reports
