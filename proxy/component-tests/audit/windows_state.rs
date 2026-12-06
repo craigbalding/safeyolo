@@ -32,6 +32,24 @@ fn native_lock_rejects_a_reparse_point_without_changing_its_target() {
 }
 
 #[test]
+fn native_lock_creation_does_not_inherit_public_readers() {
+    let root = tempfile::tempdir().unwrap();
+    let grant = Command::new("icacls.exe")
+        .arg(root.path())
+        .args(["/grant", "*S-1-1-0:(OI)(CI)(R)"])
+        .output()
+        .unwrap();
+    assert!(
+        grant.status.success(),
+        "{}",
+        String::from_utf8_lossy(&grant.stderr)
+    );
+    // Reopening validates the created file's DACL. Inheriting the parent's
+    // public reader would make this fail instead of returning a lock.
+    drop(host_state_lock(&root.path().join("state.lock"), false).unwrap());
+}
+
+#[test]
 fn native_lock_rejects_another_accounts_write_access() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("state.lock");

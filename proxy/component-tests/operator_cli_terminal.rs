@@ -1,3 +1,5 @@
+#![cfg(unix)]
+
 use safeyolo_operator_cli::terminal_input::read_line;
 use std::{
     fs::File,

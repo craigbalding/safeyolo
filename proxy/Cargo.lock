@@ -2734,6 +2734,7 @@ dependencies = [
  "shlex",
  "syn 2.0.119",
  "time",
+ "windows-sys 0.61.2",
  "zeroize",
 ]
 

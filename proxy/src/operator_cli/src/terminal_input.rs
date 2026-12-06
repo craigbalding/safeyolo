@@ -14,12 +14,83 @@ impl std::fmt::Display for Cancelled {
 }
 impl std::error::Error for Cancelled {}
 
+#[cfg(unix)]
 struct Restore(libc::termios);
 
+#[cfg(unix)]
 impl Drop for Restore {
     fn drop(&mut self) {
         unsafe { libc::tcsetattr(libc::STDIN_FILENO, libc::TCSANOW, &self.0) };
     }
+}
+
+#[cfg(unix)]
+fn prepare_terminal() -> io::Result<(Restore, bool)> {
+    let mut original = std::mem::MaybeUninit::<libc::termios>::uninit();
+    if unsafe { libc::tcgetattr(libc::STDIN_FILENO, original.as_mut_ptr()) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let original = unsafe { original.assume_init() };
+    let mut line = original;
+    line.c_iflag &= !(libc::ICRNL | libc::IGNCR | libc::INLCR);
+    // Read cancellation ourselves, so every owner can report retained state
+    // and restore hidden input before returning exit 130. No signal handler
+    // is installed over Tokio's process-wide handlers.
+    line.c_lflag &= !(libc::ICANON | libc::ISIG | libc::ECHO);
+    line.c_cc[libc::VMIN] = 1;
+    line.c_cc[libc::VTIME] = 0;
+    if unsafe { libc::tcsetattr(libc::STDIN_FILENO, libc::TCSANOW, &line) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok((Restore(original), original.c_lflag & libc::ECHO != 0))
+}
+
+#[cfg(windows)]
+struct Restore {
+    handle: windows_sys::Win32::Foundation::HANDLE,
+    mode: u32,
+}
+
+#[cfg(windows)]
+impl Drop for Restore {
+    fn drop(&mut self) {
+        // SAFETY: this borrows the live standard-input handle; it never closes it.
+        unsafe { windows_sys::Win32::System::Console::SetConsoleMode(self.handle, self.mode) };
+    }
+}
+
+#[cfg(windows)]
+fn prepare_terminal() -> io::Result<(Restore, bool)> {
+    use windows_sys::Win32::System::Console::*;
+    let mut mode = 0;
+    // SAFETY: GetConsoleMode initializes mode on success. The standard handle
+    // remains owned by the process throughout this prompt and its restoration.
+    let handle = unsafe { GetStdHandle(STD_INPUT_HANDLE) };
+    if unsafe { GetConsoleMode(handle, &mut mode) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let line = mode & !(ENABLE_LINE_INPUT | ENABLE_PROCESSED_INPUT | ENABLE_ECHO_INPUT);
+    if unsafe { SetConsoleMode(handle, line) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok((Restore { handle, mode }, mode & ENABLE_ECHO_INPUT != 0))
+}
+
+#[cfg(unix)]
+fn read_terminal_byte(byte: &mut u8) -> io::Result<usize> {
+    let read = unsafe { libc::read(libc::STDIN_FILENO, std::ptr::from_mut(byte).cast(), 1) };
+    if read < 0 {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(read as usize)
+    }
+}
+
+#[cfg(windows)]
+fn read_terminal_byte(byte: &mut u8) -> io::Result<usize> {
+    // Rust's console reader preserves UTF-16 surrogate pairs and supplies UTF-8
+    // without changing the console's process-shared input code page.
+    io::Read::read(&mut io::stdin(), std::slice::from_mut(byte))
 }
 
 /// Accept the terminal's Return key and restore the caller's input settings.
@@ -30,33 +101,13 @@ pub fn read_line(
     show_prompt: impl FnOnce() -> io::Result<()>,
 ) -> io::Result<usize> {
     if io::stdin().is_terminal() {
-        let mut original = std::mem::MaybeUninit::<libc::termios>::uninit();
-        if unsafe { libc::tcgetattr(libc::STDIN_FILENO, original.as_mut_ptr()) } != 0 {
-            return Err(io::Error::last_os_error());
-        }
-        let original = unsafe { original.assume_init() };
-        let mut line = original;
-        line.c_iflag &= !(libc::ICRNL | libc::IGNCR | libc::INLCR);
-        // Read cancellation ourselves, so every owner can report retained state
-        // and restore hidden input before returning exit 130. No signal handler
-        // is installed over Tokio's process-wide handlers.
-        line.c_lflag &= !(libc::ICANON | libc::ISIG | libc::ECHO);
-        line.c_cc[libc::VMIN] = 1;
-        line.c_cc[libc::VTIME] = 0;
-        if unsafe { libc::tcsetattr(libc::STDIN_FILENO, libc::TCSANOW, &line) } != 0 {
-            return Err(io::Error::last_os_error());
-        }
-        let _restore = Restore(original);
+        let (_restore, echo) = prepare_terminal()?;
         show_prompt()?;
-        let echo = original.c_lflag & libc::ECHO != 0;
         static SKIP_LF: AtomicBool = AtomicBool::new(false);
         let mut bytes = zeroize::Zeroizing::new(Vec::new());
         loop {
             let mut byte = 0u8;
-            let read = unsafe { libc::read(libc::STDIN_FILENO, (&mut byte as *mut u8).cast(), 1) };
-            if read < 0 {
-                return Err(io::Error::last_os_error());
-            }
+            let read = read_terminal_byte(&mut byte)?;
             if read == 0 {
                 return Ok(0);
             }

@@ -94,6 +94,8 @@ jobs:
           if ((git rev-parse HEAD) -ne $env:SAFEYOLO_BUILD_REVISION) { throw 'Source HEAD differs from the selected revision' }
           Get-CimInstance Win32_OperatingSystem | Select-Object Caption, Version, BuildNumber, OSArchitecture
           whoami /user
+          whoami /groups
+          Get-CimInstance Win32_Processor | Select-Object Name, NumberOfCores, NumberOfLogicalProcessors
           $vswhere = "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe"
           $visualStudio = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
           if (-not $visualStudio) { throw 'MSVC x64 tools are unavailable' }
@@ -130,10 +132,13 @@ jobs:
           foreach ($name in @('RUSTFLAGS', 'CARGO_ENCODED_RUSTFLAGS', 'CARGO_BUILD_RUSTFLAGS', 'CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS')) {
             $flags[$name] = [Environment]::GetEnvironmentVariable($name)
           }
-          foreach ($operation in @('test', 'check', 'build')) {
+          foreach ($operation in @('test', 'cli-test', 'check', 'build')) {
             $arguments = @($operation, '--locked', '-p', 'safeyolo-proxy', '--bin', 'safeyolo-proxy', '--bin', 'safeyolo', '--target', 'x86_64-pc-windows-msvc')
             if ($operation -eq 'test') {
               $arguments = @('test', '--locked', '-p', 'safeyolo-audit-log', '--test', 'windows_state', '--target', 'x86_64-pc-windows-msvc')
+            }
+            if ($operation -eq 'cli-test') {
+              $arguments = @('test', '--locked', '-p', 'safeyolo-operator-cli', '--lib', '--test', 'native_arguments', '--test', 'windows_terminal', '--target', 'x86_64-pc-windows-msvc')
             }
             $timer = [Diagnostics.Stopwatch]::StartNew()
             & cargo @arguments 1> "$results/$operation.stdout.txt" 2> "$results/$operation.stderr.txt"

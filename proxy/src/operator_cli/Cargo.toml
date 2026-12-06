@@ -14,12 +14,26 @@ libc = "0.2"
 zeroize = "1"
 serde_json = { version = "1", features = ["preserve_order", "arbitrary_precision", "raw_value"] }
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_System_Console"] }
+
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { version = "=0.61.2", features = ["Win32_System_Threading"] }
+
 [build-dependencies]
 serde_json = { version = "1", features = ["preserve_order"] }
 
 [[test]]
 name = "terminal_input"
 path = "../../component-tests/operator_cli_terminal.rs"
+
+[[test]]
+name = "windows_terminal"
+path = "../../component-tests/operator_cli_windows_terminal.rs"
+
+[[test]]
+name = "native_arguments"
+path = "../../component-tests/operator_cli_arguments.rs"
 
 [dev-dependencies]
 proc-macro2 = { version = "1", features = ["span-locations"] }

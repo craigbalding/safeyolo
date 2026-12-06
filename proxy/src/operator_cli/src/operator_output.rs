@@ -103,15 +103,36 @@ pub fn evidence(value: &Value, indent: usize) {
     }
 }
 
-pub fn table(headers: &[&str], rows: &[Vec<String>]) {
+#[cfg(unix)]
+fn terminal_columns() -> usize {
     let mut size = std::mem::MaybeUninit::<libc::winsize>::zeroed();
-    let columns =
-        if unsafe { libc::ioctl(libc::STDOUT_FILENO, libc::TIOCGWINSZ, size.as_mut_ptr()) } == 0 {
-            usize::from(unsafe { size.assume_init() }.ws_col).max(1)
-        } else {
-            100
-        };
-    print!("{}", table_text(headers, rows, columns));
+    if unsafe { libc::ioctl(libc::STDOUT_FILENO, libc::TIOCGWINSZ, size.as_mut_ptr()) } == 0 {
+        usize::from(unsafe { size.assume_init() }.ws_col).max(1)
+    } else {
+        100
+    }
+}
+
+#[cfg(windows)]
+fn terminal_columns() -> usize {
+    use windows_sys::Win32::System::Console::*;
+    let mut info = std::mem::MaybeUninit::<CONSOLE_SCREEN_BUFFER_INFO>::uninit();
+    // SAFETY: Windows initializes info only on success. Redirected output
+    // retains the same fallback width as the Unix implementation.
+    if unsafe { GetConsoleScreenBufferInfo(GetStdHandle(STD_OUTPUT_HANDLE), info.as_mut_ptr()) }
+        != 0
+    {
+        let window = unsafe { info.assume_init() }.srWindow;
+        usize::try_from(i32::from(window.Right) - i32::from(window.Left) + 1)
+            .unwrap_or(1)
+            .max(1)
+    } else {
+        100
+    }
+}
+
+pub fn table(headers: &[&str], rows: &[Vec<String>]) {
+    print!("{}", table_text(headers, rows, terminal_columns()));
 }
 
 fn table_text(headers: &[&str], rows: &[Vec<String>], columns: usize) -> String {
