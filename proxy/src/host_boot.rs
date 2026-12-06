@@ -273,7 +273,26 @@ pub(crate) async fn setup(
         )
         .into());
     }
+    crate::coord_supervisor::atomic_write(
+        &root
+            .join("agents")
+            .join(&agent.name)
+            .join("host-setup.json"),
+        &serde_json::to_vec(&setup_identity(agent)?)?,
+        0o600,
+    )?;
     Ok(())
+}
+
+pub(crate) fn setup_identity(agent: &Agent) -> Result<Value, Error> {
+    let script = std::fs::canonicalize(
+        agent
+            .host_script
+            .as_deref()
+            .ok_or("host script is missing")?,
+    )?;
+    Ok(json!({"agent_id":agent.id,"script":script,
+        "sha256":crate::coord_setup::sha256(&std::fs::read(&script)?)}))
 }
 
 pub async fn stage(agent: &Agent, ip: &str, run_id: &str) -> Result<Value, Error> {

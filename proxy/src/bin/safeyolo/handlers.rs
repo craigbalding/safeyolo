@@ -262,7 +262,8 @@ pub(super) fn owner(handler: Handler) -> Owner {
         | HostValidateGuestImport
         | HostArchiveProfileTree
         | HostRemapRootfs => Owner::LinuxHost,
-        ProjectCheck | ProjectSchema | ProjectReview | ProjectAdopt | ProjectShow => Owner::Project,
+        ProjectCheck | ProjectSchema | ProjectReview | ProjectAdopt | ProjectShow
+        | ProjectPrepare | ProjectRun | ProjectBrief => Owner::Project,
         CliSpec | CliReference | CliRust | CliInstallHandoff => Owner::Cli,
         JobRun | JobValidate | JobScheduleConfigure | JobScheduleStatus | JobSchedulePause
         | JobScheduleResume => Owner::Jobs,

@@ -1674,6 +1674,7 @@ async fn runtime_observation(
         "terminal_state":if attachable {"running"} else {"absent"},
         "agent_state":state,"launcher":launcher,"attachable":attachable,
         "launch_id":launch_id,"exit_code":exit_code,"error":error,
+        "launch_configuration":record.as_ref().and_then(|record|record.get("configuration")),
         "hook_errors":hook_errors,"harness":harness(agent)
     }))
 }
@@ -1917,6 +1918,7 @@ pub(super) async fn start_inner(
         "launcher":launcher,"workspace":workspace,"mode":if foreground {"foreground"} else {"background"},
         "command":command,"state":"starting","tmux_session":session,
         "started_at":timestamp,"requester_pid":std::process::id(),
+        "configuration":serde_json::to_value(agent)?,
         "requester_token":process_token(std::process::id() as i64)
     });
     if let Some(config) = host_config {

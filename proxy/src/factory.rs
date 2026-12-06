@@ -13,7 +13,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
     io::{Read, Write},
-    os::unix::fs::{OpenOptionsExt, PermissionsExt},
+    os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -249,6 +249,85 @@ pub(crate) fn check_project(
     .id()?;
     Ok(())
 }
+
+/// Resolve the exact adopted contract through the ordinary Factory parser.
+/// Local names do not rewrite the retained Markdown or harness/model arguments.
+pub(crate) fn project_snapshot(
+    root: &Path,
+    candidate: &safeyolo_project::Candidate,
+    reference: &str,
+    deployment: &safeyolo_project::adoption::Deployment,
+) -> Result<Snapshot, Error> {
+    let file = candidate
+        .files
+        .get(reference)
+        .ok_or("adopted Factory input missing")?;
+    let mut snapshot = definition(std::str::from_utf8(&file.bytes)?, |path| {
+        let selected = candidate
+            .dependencies
+            .get(reference)
+            .and_then(|edges| edges.get(path))
+            .and_then(|key| candidate.files.get(key))
+            .ok_or("adopted Factory contract missing")?;
+        Ok(String::from_utf8(selected.bytes.clone())?)
+    })?;
+    let requested = safeyolo_project::lifecycle::agent_settings(candidate, deployment)?;
+    for role in snapshot.roles.values_mut() {
+        role.agent = deployment
+            .agents
+            .get(&role.agent)
+            .ok_or_else(|| {
+                format!(
+                    "bind logical Factory agent {} through project review --agent",
+                    role.agent
+                )
+            })?
+            .clone();
+        for (field, value) in role_settings(root, role)? {
+            if requested[&role.agent]
+                .get(&field)
+                .is_some_and(|fixed| *fixed != value)
+            {
+                return Err(format!("Factory setting {field} for agent {} conflicts with the adopted fixed requirement; correct and readopt the definitions before preparation",role.agent).into());
+            }
+        }
+    }
+    if let Some(room) = deployment.rooms.get(&snapshot.room) {
+        snapshot.room = room.clone();
+    }
+    snapshot.validate()?;
+    Ok(snapshot)
+}
+
+pub(crate) async fn prepare_project(root: &Path, snapshot: &Snapshot) -> Result<Value, Error> {
+    let same = approved(root, &snapshot.name)
+        .is_ok_and(|(current, _)| current.id().ok() == snapshot.id().ok());
+    let path = if same {
+        approved(root, &snapshot.name)?.1
+    } else {
+        approve(root, snapshot)?
+    };
+    let choices = Preparation {
+        workspaces: BTreeMap::new(),
+        allow_unowned: false,
+    };
+    prepare_roles(root, snapshot, &path, &choices, false, true).await?;
+    Ok(
+        json!({"factory":snapshot.name,"room":snapshot.room,"snapshot":snapshot.id()?,
+        "approved":true,"prepared":true,"readiness":doctor(root,snapshot).await?}),
+    )
+}
+
+pub(crate) async fn run_project(
+    root: &Path,
+    snapshot: &Snapshot,
+    fresh: bool,
+) -> Result<Value, Error> {
+    if approved(root, &snapshot.name)?.0.id()? != snapshot.id()? {
+        return Err("Factory approval changed; inspect factory doctor before starting".into());
+    }
+    start_roles(root, snapshot, fresh, false).await
+}
 fn directory(root: &Path, name: &str) -> Result<PathBuf, Error> {
     named(name)?;
     for path in [
@@ -264,7 +343,10 @@ fn approve(root: &Path, snapshot: &Snapshot) -> Result<PathBuf, Error> {
     let id = snapshot.id()?;
     let directory = directory(root, &snapshot.name)?;
     let snapshots = directory.join("snapshots");
-    fs::create_dir_all(&snapshots)?;
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&snapshots)?;
     let path = snapshots.join(format!("{id}.json"));
     let bytes = snapshot.bytes()?;
     match fs::OpenOptions::new()
@@ -415,6 +497,25 @@ fn setup_script(root: &Path, harness: &str) -> Result<PathBuf, Error> {
     }
     Ok(path)
 }
+
+fn role_settings(root: &Path, role: &Role) -> Result<Vec<(String, Value)>, Error> {
+    let mut fields = vec![
+        ("launcher".into(), json!("supervisor")),
+        (
+            "host_script".into(),
+            json!(
+                setup_script(root, &role.harness)?
+                    .to_str()
+                    .ok_or("setup path must be UTF-8")?
+            ),
+        ),
+    ];
+    if let Some(args) = &role.args {
+        fields.push(("user_default_args".into(), json!(args)));
+    }
+    Ok(fields)
+}
+
 async fn prepare_roles(
     root: &Path,
     snapshot: &Snapshot,
@@ -466,16 +567,16 @@ async fn prepare_roles(
             continue;
         }
         let existing = configured.iter().find(|agent| agent.name == role.agent);
-        let mut fields = vec![
-            ("launcher".into(), "supervisor".into()),
-            (
-                "host_script".into(),
-                setup_script(root, &role.harness)?
-                    .to_str()
-                    .ok_or("setup path must be UTF-8")?
-                    .into(),
-            ),
-        ];
+        let mut fields: Vec<_> = role_settings(root, role)?
+            .into_iter()
+            .map(|(field, value)| {
+                let value = value
+                    .as_str()
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| value.to_string());
+                (field, value)
+            })
+            .collect();
         if let Some(folder) = options.workspaces.get(name) {
             fields.push((
                 "folder".into(),
@@ -487,9 +588,6 @@ async fn prepare_roles(
         }
         if options.allow_unowned {
             fields.push(("dangerously_allow_unowned".into(), "true".into()));
-        }
-        if let Some(args) = &role.args {
-            fields.push(("user_default_args".into(), serde_json::to_string(args)?));
         }
         host_agents::configure(&role.agent, &fields, existing.is_none(), Some((path, name.as_str(), !require_login))).await.map_err(|error| format!("role {name} agent {} setup failed: {error}; use factory prepare and factory login for agent-local authentication", role.agent))?;
     }
@@ -744,7 +842,7 @@ async fn guest_preflight(role: &Role, args: &[String]) -> Result<(), Error> {
     Ok(())
 }
 
-async fn doctor(root: &Path, snapshot: &Snapshot) -> Result<Value, Error> {
+pub(crate) async fn doctor(root: &Path, snapshot: &Snapshot) -> Result<Value, Error> {
     let mut checks = Vec::new();
     checks.push(json!({"component":"snapshot","status":"PASS","snapshot":snapshot.id()?}));
     checks.push(json!({"component":"proxy","status":if crate::host_commands::proxy_live() {"PASS"} else {"FAIL"},"recovery":"safeyolo start"}));
@@ -839,6 +937,7 @@ async fn start_roles(
     root: &Path,
     snapshot: &Snapshot,
     confirm_fresh_identity: bool,
+    print_failure: bool,
 ) -> Result<Value, Error> {
     let agents = host_agents::list()?;
     for (name, role) in &snapshot.roles {
@@ -890,7 +989,9 @@ async fn start_roles(
             return Ok(report);
         }
         if tokio::time::Instant::now() >= deadline {
-            show_report(&report)?;
+            if print_failure {
+                show_report(&report)?;
+            }
             return Err("Factory did not become ready; inspect factory doctor. Started roles and checkpoints are preserved".into());
         }
         tokio::time::sleep(Duration::from_millis(250)).await;
@@ -1139,7 +1240,7 @@ pub async fn run(config: &Path, args: &[String]) -> Result<(), Error> {
                         if !options.is_empty() { return Err("stop the Factory roles before changing preparation choices".into()); }
                         for (role_name,role) in &snapshot.roles { staged(&root,&snapshot,role_name,role)?; }
                     } else { prepare_roles(&root,&snapshot,&path,&choices,true,false).await?; }
-                    let report=start_roles(&root,&snapshot,confirm_fresh_identity).await?;
+                    let report=start_roles(&root,&snapshot,confirm_fresh_identity,true).await?;
                     if crate::operator_output::json_requested() { show_report(&report)?; }
                     else { println!("{}", crate::cli_spec::template("factory", "running", &[("factory", name)])); }
                 }

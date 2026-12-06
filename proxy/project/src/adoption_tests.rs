@@ -35,6 +35,7 @@ fn selected(scope: Scope) -> Deployment {
         name: "example".into(),
         agents: BTreeMap::from([("worker".into(), "alice".into())]),
         services: BTreeMap::new(),
+        rooms: BTreeMap::new(),
         scope,
     }
 }
@@ -107,6 +108,10 @@ fn local_workspace_mount_and_default_memory_use_the_same_composition() {
         ]),
     );
     let result = parse(&compose(&input, BASE, &selected(Scope::Agents)).unwrap());
+    let settings = crate::lifecycle::agent_settings(&input, &selected(Scope::Agents)).unwrap();
+    assert_eq!(settings["alice"]["folder"], "/operator/work");
+    assert!(settings["alice"].get("memory_mb").is_none());
+    assert!(settings["alice"].get("agent_id").is_none());
     assert_eq!(
         result["agents"]["alice"]["folder"].as_str(),
         Some("/operator/work")

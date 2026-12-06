@@ -82,8 +82,8 @@ def cli(instance, *arguments):
 
 
 @contextmanager
-def prepared(directory, nats_binary, *, source_fixture=False, claude=False):
-    with native_instance(directory, source=None, agent_api=True, source_fixture=source_fixture) as instance:
+def prepared(directory, nats_binary, *, source_fixture=False, claude=False, link_binaries=False):
+    with native_instance(directory, source=None, agent_api=True, source_fixture=source_fixture, link_binaries=link_binaries) as instance:
         # Ordinary shell utilities are production prerequisites. No Python,
         # package import path or source-checkout helper is in the command PATH.
         tools = directory / "tools"

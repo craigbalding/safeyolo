@@ -69,13 +69,24 @@ that deployment. If controls, target and bindings are unchanged, that explicit
 selection reuses the adoption without another permission prompt. Names and
 copied source do not confer ownership.
 
-This path can adopt controls for existing agents and hand a single agent to its
-ordinary launch owner. New-agent preparation, multiple-agent launch and Factory
-activation need the project lifecycle owner; this build reports that integration
-need without claiming a running deployment. Configuration and service-definition
-changes retain their existing owners. A failed start retains the completed
-adoption and names the same agent's diagnostics action. Adoption alone does not
-establish running state or guest readiness.
+After adoption, launch prepares and starts multiple agents and optional factories
+through the same owner as `project prepare` and `project run`. A single ordinary
+agent retains its ordinary launch owner. Bind each declared role with `--agent
+ROLE=EXISTING`. Use `--room LOGICAL=LOCAL` to select a local Factory room or bind
+a committed brief to its room. Launch retains these choices with the review.
+Repeated launch reuses healthy roles and durable identities. Brief seeding
+preserves later live operator edits. Explicit brief replacement still uses
+`project brief` with the expected revision.
+
+Fresh Factory role checkpoints require the existing `--confirm-fresh-identity`
+selection. Adoption does not supply that selection. New agent identities use the
+existing setup owner. Configuration and service-definition changes retain their
+existing owners. A failed preparation or start retains the completed adoption
+and reports the reached lifecycle stage and next action for the same deployment.
+JSON contains one result with the lifecycle observation in `runtime`. Adoption,
+prepared content, running state and readiness remain distinct. After an
+interruption, inspect that deployment and its named diagnostics before resuming
+launch with the retained operation ID; healthy roles and live work are preserved.
 
 For automation, select the manifest, private bindings and existing agents
 explicitly. With a manifest at `/operator/project/.safeyolo/project.toml`, private
@@ -356,8 +367,8 @@ safeyolo --instance-dir /operator/instance project adopt APPROVAL_ID
 This explicit operator action uses the existing policy approval and
 save/activation transaction. Ordinary `approvals show`, `explain`, `approve` and
 `reject` remain available. Omit adoption to defer. JSON output uses `--json`.
-Project commands do not start an agent, apply running mounts or launch a Factory.
-Those effects retain their setup/start owners.
+Review and adoption do not start an agent, apply running mounts or launch a
+Factory. The preparation and run commands below use the existing lifecycle owners.
 
 The default scope is `agents`. Top-level host requests become requests for each
 explicitly bound agent. A logical agent's native settings affect only its chosen
@@ -434,3 +445,66 @@ budget consumption, live briefs, expiry, revocation or later owner decisions.
 Resource and live-brief references are retained local selections for their
 lifecycle consumers; project adoption does not acquire a lease or replace a
 live brief.
+
+## Prepare and run an adopted deployment
+
+On the owning host, keep the same instance and adopted project name. The
+following commands use the retained adopted controls, not the current checkout's
+control files. They use the existing agent setup, start and readiness paths.
+For the preceding `project` deployment, run:
+
+```sh
+safeyolo --instance-dir /operator/instance project prepare project
+safeyolo --instance-dir /operator/instance project run project --json
+```
+
+Preparation reuses the selected durable identities, homes, authentication
+choices and completed setup. A missing command uses the agent's saved host setup
+script. If setup is missing or fails, the result names the completed stage and
+the agent to inspect. Ordinary application-code edits need no new adoption.
+Unadopted control edits do not change preparation or running authority.
+
+An optional Factory definition binds each logical `roles.ROLE.agent` through
+the deployment's agent selections. Its exact Markdown and harness arguments use
+the existing immutable Factory snapshot, room grants and supervisor. Preparation
+starts no model. Run retains the Factory checkpoint guard. Use
+`--confirm-fresh-identity` only under the existing
+[fresh-identity conditions](factories.md). Repeated runs reuse healthy launches;
+they do not submit Work or another task. Existing Factory and agent diagnostics,
+stop and start commands remain available.
+
+The result separates adopted configuration, staged setup, current runtime and
+readiness. Fixed arguments, including a declared model, cannot be replaced by a
+local run option. Permitted resource defaults retain their selected value and
+origin. Saved settings that differ from a live launch require an explicit stop
+and start; preparation does not restart healthy agents. Missing or unverified
+authentication and named resource availability cannot establish readiness. A
+running client does not establish provider validity or a completed model request.
+When startup fails or is interrupted, inspect the named agent or Factory before
+repeating the command. Completed setup and current processes remain with their
+existing owners.
+
+### Committed and live briefs
+
+A brief is optional. During review, `--room LOGICAL=LOCAL` selects a local room
+for a Factory's logical room name or a committed brief definition name. To bind
+a brief definition called `context` to `project-work`, add
+`--room context=project-work` to the project review before adoption. Preparation
+creates that room when needed and seeds a missing brief at expected revision 0.
+Existing room access remains with Coord's membership owner. A `brief` requirement
+instead selects an existing live room brief through private local bindings.
+
+Preparation and reapplication preserve later live operator edits. To replace
+the room's brief deliberately with the currently adopted `context` bytes, first
+read the live revision. On the same host and instance, if that revision is 4:
+
+```sh
+safeyolo --instance-dir /operator/instance coord brief show project-work
+safeyolo --instance-dir /operator/instance project brief project context --expected-revision 4
+```
+
+The existing Coord owner records operator attribution and refuses a stale
+revision without changing the brief. The command prints a stable operation ID
+before writing. Repeating the exact replacement returns its original result;
+it does not overwrite a later live revision. A source change to the committed
+brief needs project review/adoption before those new bytes can be selected.
