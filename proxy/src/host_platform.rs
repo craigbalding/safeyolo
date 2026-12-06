@@ -2600,8 +2600,7 @@ mod tests {
             tokio::net::UnixListener::bind(root.join("data/vm-control/alice.sock")).unwrap();
         let _shell =
             tokio::net::UnixListener::bind(root.join("data/shell-sockets/alice.sock")).unwrap();
-        let mut terminate =
-            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).unwrap();
+        let mut terminate = safeyolo_operator_cli::process_signals::terminate().unwrap();
         let mut connections = 0;
         std::fs::write(root.join("helper.ready"), "ready").unwrap();
         loop {

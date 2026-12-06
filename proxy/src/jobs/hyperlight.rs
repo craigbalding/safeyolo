@@ -537,8 +537,8 @@ pub(super) async fn run(
         spec.max_input_bytes,
         spec.max_input_entries,
     )?;
-    let mut interrupt = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
-    let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+    let mut interrupt = safeyolo_operator_cli::process_signals::interrupt()?;
+    let mut terminate = safeyolo_operator_cli::process_signals::terminate()?;
     let started_unix_ms = now()?;
     let deadline_monotonic_ms = monotonic_ms()?
         .checked_add(

@@ -450,10 +450,8 @@ async fn acquire(
         let namespace_root = namespace_root.to_owned();
         let cancelled = Arc::new(AtomicBool::new(false));
         let worker_cancelled = cancelled.clone();
-        let mut terminate =
-            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
-        let mut interrupt =
-            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
+        let mut terminate = safeyolo_operator_cli::process_signals::terminate()?;
+        let mut interrupt = safeyolo_operator_cli::process_signals::interrupt()?;
         let preparation = tokio::task::spawn_blocking(move || {
             archive::prepare(
                 input,
@@ -502,8 +500,8 @@ async fn prepare_downloaded_guest(
     store: &Path,
     guest: (&Descriptor, ConsumerPlatform),
     namespace_root: &Path,
-    terminate: &mut tokio::signal::unix::Signal,
-    interrupt: &mut tokio::signal::unix::Signal,
+    terminate: &mut safeyolo_operator_cli::process_signals::Signal,
+    interrupt: &mut safeyolo_operator_cli::process_signals::Signal,
 ) -> Result<(), Error> {
     let (descriptor, platform) = guest;
     // Only existing validated mappings are eligible. The ordinary installer
@@ -562,8 +560,8 @@ async fn prepare_downloaded_guest(
 async fn finish_preparation(
     mut preparation: tokio::task::JoinHandle<Result<(), Error>>,
     cancelled: Arc<AtomicBool>,
-    terminate: &mut tokio::signal::unix::Signal,
-    interrupt: &mut tokio::signal::unix::Signal,
+    terminate: &mut safeyolo_operator_cli::process_signals::Signal,
+    interrupt: &mut safeyolo_operator_cli::process_signals::Signal,
 ) -> Result<(), Error> {
     tokio::select! {
         result = &mut preparation => return result?,
@@ -791,10 +789,8 @@ pub async fn run(root: &Path, arguments: &[OsString]) -> Result<(), Error> {
         let store = guest_store_directory(store)?;
         fs::create_dir_all(&store)?;
         let _store_lock = crate::host_platform::lock_host_state(&store.join("acquire.lock"))?;
-        let mut terminate =
-            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
-        let mut interrupt =
-            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
+        let mut terminate = safeyolo_operator_cli::process_signals::terminate()?;
+        let mut interrupt = safeyolo_operator_cli::process_signals::interrupt()?;
         let client = registry_client()?;
         let (index, child) = tokio::select! {
             result = resolve_guest(&client, &package, &store, index) => result,

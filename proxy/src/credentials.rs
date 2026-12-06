@@ -6,8 +6,6 @@
 //! Clones share snapshots and OAuth revisions. A file lock serializes native
 //! command writes with refresh publication across processes.
 
-#[cfg(test)]
-use std::fs;
 use std::{
     collections::HashMap,
     fmt,

@@ -390,6 +390,29 @@ mod tests {
     }
 
     #[test]
+    fn private_lock_keeps_its_name_and_excludes_another_open() {
+        let root = Scratch::new();
+        let path = root.0.join("host-setup.lock");
+        let first = open_private_state_file(&path).unwrap();
+        let second = open_private_state_file(&path).unwrap();
+        first.lock().unwrap();
+        let error: io::Error = second.try_lock().unwrap_err().into();
+        assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
+        assert!(std::fs::remove_file(&path).is_err());
+        assert_eq!(
+            create_private_state_file(&path).unwrap_err().kind(),
+            io::ErrorKind::AlreadyExists
+        );
+        let duplicate = first.try_clone().unwrap();
+        drop(duplicate);
+        assert!(second.try_lock().is_err());
+        drop(first);
+        second.try_lock().unwrap();
+        drop(second);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
     fn private_creation_and_existing_state_acl_are_distinct() {
         let root = Scratch::new();
         grant_public_read(&root.0);

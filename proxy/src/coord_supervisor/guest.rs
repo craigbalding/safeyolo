@@ -118,8 +118,8 @@ pub(super) async fn execute(mut command: tokio::process::Command) -> Result<i32,
         descendants: BTreeMap::new(),
     });
     save(&path, &state)?;
-    let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
-    let mut interrupt = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
+    let mut terminate = safeyolo_operator_cli::process_signals::terminate()?;
+    let mut interrupt = safeyolo_operator_cli::process_signals::interrupt()?;
     command
         .stdin(Stdio::inherit())
         .stdout(Stdio::inherit())

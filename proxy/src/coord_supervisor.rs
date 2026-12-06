@@ -16,12 +16,13 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
 use std::{
     collections::{BTreeMap, BTreeSet},
     ffi::OsString,
     fs,
     io::Write,
-    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -740,23 +741,34 @@ pub fn atomic_write(path: &Path, bytes: &[u8], mode: u32) -> Result<(), Error> {
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
+    #[cfg(unix)]
     fs::create_dir_all(parent)?;
+    #[cfg(windows)]
+    crate::host_files::create_private_directory(parent)?;
     let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
+    #[cfg(unix)]
     temporary
         .as_file()
         .set_permissions(fs::Permissions::from_mode(mode))?;
+    #[cfg(windows)]
+    {
+        let _ = mode;
+        crate::host_files::restrict_private(temporary.as_file(), temporary.path())?;
+    }
     temporary.write_all(bytes)?;
     temporary.as_file().sync_all()?;
-    temporary.persist(path)?;
+    let published = crate::host_files::persist(temporary, path)?;
+    #[cfg(unix)]
     fs::File::open(parent)?.sync_all()?;
+    #[cfg(windows)]
+    published.sync_all()?;
+    #[cfg(unix)]
+    drop(published);
     Ok(())
 }
 fn read(path: &Path) -> Result<Value, Error> {
-    use std::{io::Read, os::unix::fs::OpenOptionsExt};
-    let file = fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path)?;
+    use std::io::Read;
+    let file = crate::host_files::read_regular(path)?;
     if !file.metadata()?.is_file() {
         return Err("checkpoint/config must be a regular file".into());
     }
@@ -1524,8 +1536,8 @@ pub(super) async fn run_supervisor(supervisor: &mut Supervisor, once: bool) -> R
     supervisor.state.save(state_path)?;
     process::replay_observations(supervisor).await;
     process::notice(supervisor, "ready", "supervisor started; checkpoint loaded").await;
-    let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
-    let mut interrupt = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
+    let mut terminate = safeyolo_operator_cli::process_signals::terminate()?;
+    let mut interrupt = safeyolo_operator_cli::process_signals::interrupt()?;
     loop {
         if let Some(host) = &supervisor.host {
             host.verify()?;

@@ -107,7 +107,7 @@ def record_build(args: argparse.Namespace) -> int:
         "command": argv, "compiler": args.compiler, "profile": args.profile, "target": args.target,
         "test_binary": args.test_binary,
         "built_at": datetime.now(UTC).isoformat(),
-        "binary": {"path": os.path.relpath(binary, args.output.resolve().parent), "sha256": checksum(binary)},
+        "binary": {"path": Path(os.path.relpath(binary, args.output.resolve().parent)).as_posix(), "sha256": checksum(binary)},
     }
     write_record(args.output, record)
     return 0
@@ -148,7 +148,7 @@ def record_test(args: argparse.Namespace) -> int:
     after = checksum(binary)
     if before != after or clean_source(repository) != source:
         raise ValueError("source or binary changed during the test")
-    build["binary"]["path"] = os.path.relpath(binary, args.output.resolve().parent)
+    build["binary"]["path"] = Path(os.path.relpath(binary, args.output.resolve().parent)).as_posix()
     record = {
         "schema": TEST_SCHEMA, "build": build, "source_commit": source,
         "test_inputs_sha256": source_tree(repository, source, tests=True),

@@ -13,6 +13,7 @@ time = { version = "0.3", features = ["formatting"] }
 libc = "0.2"
 zeroize = "1"
 serde_json = { version = "1", features = ["preserve_order", "arbitrary_precision", "raw_value"] }
+tokio = { version = "1", features = ["signal", "macros"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_System_Console"] }
@@ -35,7 +36,12 @@ path = "../../component-tests/operator_cli_windows_terminal.rs"
 name = "native_arguments"
 path = "../../component-tests/operator_cli_arguments.rs"
 
+[[test]]
+name = "process_signals"
+path = "../../component-tests/operator_cli_signals.rs"
+
 [dev-dependencies]
 proc-macro2 = { version = "1", features = ["span-locations"] }
 quote = "1"
 syn = { version = "2", features = ["full", "visit"] }
+tokio = { version = "1", features = ["rt", "time"] }

@@ -110,8 +110,8 @@ async fn obtain(store: &Path, subject: &str) -> Result<PathBuf, Error> {
     if assets.try_exists()? {
         return Ok(assets);
     }
-    let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
-    let mut interrupt = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
+    let mut terminate = safeyolo_operator_cli::process_signals::terminate()?;
+    let mut interrupt = safeyolo_operator_cli::process_signals::interrupt()?;
     eprintln!("SafeYolo: obtaining kernel analysis for recorded Image {subject}.");
     let input = tokio::select! {
         result = download(store, subject, &directory) => result,

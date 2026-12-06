@@ -17,7 +17,6 @@ use std::{
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpListener,
-    signal::unix::{SignalKind, signal},
     sync::mpsc,
     task::{JoinHandle, JoinSet},
 };
@@ -1079,8 +1078,8 @@ pub async fn run(config: &Path, args: &[String]) -> Result<(), Error> {
             }
         }
         println!("{}", human(if options.keep { "cleanup_keep" } else { "cleanup" }));
-        let mut interrupt = signal(SignalKind::interrupt())?;
-        let mut terminate = signal(SignalKind::terminate())?;
+        let mut interrupt = safeyolo_operator_cli::process_signals::interrupt()?;
+        let mut terminate = safeyolo_operator_cli::process_signals::terminate()?;
         let mut demo = Demo::prepare(&options).await?;
         // Finish native boot ownership publication before handling cancellation.
         let mut result;

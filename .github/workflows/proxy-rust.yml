@@ -10,7 +10,7 @@ on:
         type: boolean
         default: false
       windows_component_tests_only:
-        description: With windows_proxy_only, test native host state and containment components
+        description: With windows_proxy_only, test native host state, containment and operator components
         type: boolean
         default: false
       packages_only:
@@ -91,6 +91,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
+      - name: Install uv
+        uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
+        with:
+          version: "0.12.8"
+          prune-cache: true
+      - name: Select Python for review evidence
+        run: |
+          uv python install 3.12
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $python = uv python find 3.12
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "SAFEYOLO_EVIDENCE_PYTHON=$python" >> $env:GITHUB_ENV
       - name: Record the native compiler and host
         run: |
           $ErrorActionPreference = 'Stop'
@@ -137,12 +149,12 @@ jobs:
             $flags[$name] = [Environment]::GetEnvironmentVariable($name)
           }
           $failed = 0
+          $testBinaries = @()
           $componentsOnly = '${{ inputs.windows_component_tests_only }}' -eq 'true'
-          $operations = if ($componentsOnly) { @('host-state-test', 'admin-shield-test', 'test', 'project-test', 'circuit-test') } else { @('host-state-test', 'admin-shield-test', 'check', 'guest-test', 'project-test', 'circuit-test', 'test', 'cli-test', 'build') }
+          $operations = if ($componentsOnly) { @('host-state-test', 'admin-shield-test', 'cli-test', 'test', 'project-test', 'circuit-test') } else { @('host-state-test', 'admin-shield-test', 'cli-test', 'check', 'guest-test', 'project-test', 'circuit-test', 'test', 'build') }
           foreach ($operation in $operations) {
-            # Keep changed component proof after a failed proxy diagnostic.
-            # Reuse unchanged CLI receipts during that iteration; link only on success.
-            if ($failed -ne 0 -and $operation -in @('cli-test', 'build')) { continue }
+            # Keep component proof after a failed proxy diagnostic; link only on success.
+            if ($failed -ne 0 -and $operation -eq 'build') { continue }
             $arguments = @($operation, '--locked', '-p', 'safeyolo-proxy', '--bin', 'safeyolo-proxy', '--bin', 'safeyolo', '--target', 'x86_64-pc-windows-msvc')
             if ($operation -eq 'check') { $arguments += '--keep-going' }
             if ($operation -eq 'host-state-test') {
@@ -166,6 +178,7 @@ jobs:
             if ($operation -eq 'cli-test') {
               $arguments = @('test', '--locked', '-p', 'safeyolo-operator-cli', '--lib', '--test', 'native_arguments', '--test', 'windows_terminal', '--target', 'x86_64-pc-windows-msvc')
             }
+            if ($arguments[0] -eq 'test') { $arguments += '--message-format=json' }
             $profile = if ($arguments[0] -eq 'test') { 'test' } else { 'dev' }
             $timer = [Diagnostics.Stopwatch]::StartNew()
             & cargo @arguments 1> "$results/$operation.stdout.txt" 2> "$results/$operation.stderr.txt"
@@ -178,6 +191,24 @@ jobs:
             } | ConvertTo-Json -Depth 4 | Set-Content "$results/$operation.json"
             Get-Content "$results/$operation.json"
             Get-Content "$results/$operation.stderr.txt" -Tail 160
+            if ($arguments[0] -eq 'test') {
+              New-Item -ItemType Directory -Force "$results/bin" | Out-Null
+              foreach ($line in Get-Content "$results/$operation.stdout.txt") {
+                # Cargo's JSON records share stdout with the test executable.
+                if (-not $line.StartsWith('{')) { continue }
+                try { $row = $line | ConvertFrom-Json -ErrorAction Stop }
+                catch { continue } # Test output beginning with a brace need not be JSON.
+                if ($row.reason -eq 'compiler-artifact' -and $row.profile.test -and $row.executable) {
+                  $name = [IO.Path]::GetFileName($row.executable)
+                  Copy-Item -LiteralPath $row.executable -Destination "$results/bin/$name"
+                  $testBinaries += @{
+                    source = $env:SAFEYOLO_BUILD_REVISION; operation = $operation
+                    path = "bin/$name"; sha256 = (Get-FileHash "$results/bin/$name" -Algorithm SHA256).Hash.ToLowerInvariant()
+                  }
+                }
+              }
+              $testBinaries | ConvertTo-Json -Depth 4 | Set-Content "$results/test-binaries.json"
+            }
             if ($code -ne 0 -and $failed -eq 0) { $failed = $code }
           }
           if ($failed -ne 0) { exit $failed }
@@ -185,6 +216,35 @@ jobs:
             Get-FileHash "$env:CARGO_TARGET_DIR/x86_64-pc-windows-msvc/debug/safeyolo*.exe" -Algorithm SHA256 |
               ConvertTo-Json | Set-Content "$results/binaries.json"
           }
+      - name: Record native process event proof
+        if: ${{ always() && !cancelled() }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $results = "$env:RUNNER_TEMP/windows-proxy-result"
+          New-Item -ItemType Directory -Force "$results/bin" | Out-Null
+          $buildScript = @'
+          $ErrorActionPreference = 'Stop'
+          & cargo test --locked --manifest-path proxy/Cargo.toml -p safeyolo-operator-cli --test process_signals --target x86_64-pc-windows-msvc --no-run --message-format=json > "$env:RUNNER_TEMP/windows-proxy-result/process-signals-build.jsonl"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $executables = @(Get-Content "$env:RUNNER_TEMP/windows-proxy-result/process-signals-build.jsonl" | ConvertFrom-Json | Where-Object { $_.reason -eq 'compiler-artifact' -and $_.target.name -eq 'process_signals' -and $_.executable })
+          if ($executables.Count -ne 1) { throw 'Expected one native process-signals test executable' }
+          Copy-Item -LiteralPath $executables[0].executable -Destination "$env:RUNNER_TEMP/windows-proxy-result/bin/process_signals.exe"
+          '@
+          $timer = [Diagnostics.Stopwatch]::StartNew()
+          & $env:SAFEYOLO_EVIDENCE_PYTHON ../tools/review_evidence.py build --repository .. --test-binary `
+            --binary "$results/bin/process_signals.exe" --output "$results/build-process-signals.json" `
+            --compiler ((rustc -Vv) -join "`n") --profile test --target x86_64-pc-windows-msvc `
+            -- pwsh -NoProfile -Command $buildScript
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $env:SAFEYOLO_EVIDENCE_PYTHON ../tools/review_evidence.py test --repository .. --build "$results/build-process-signals.json" `
+            --output "$results/review-evidence.json" --actions-job 'Experimental native Windows proxy' `
+            --actions-test-step 'Record native process event proof' -- '{binary}'
+          $code = $LASTEXITCODE
+          $timer.Stop()
+          @{ source = $env:SAFEYOLO_BUILD_REVISION; seconds = $timer.Elapsed.TotalSeconds; exit_code = $code } |
+            ConvertTo-Json | Set-Content "$results/process-signals-timing.json"
+          Get-Content "$results/review-evidence.log"
+          exit $code
       - name: Retain original native Windows diagnostics
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0

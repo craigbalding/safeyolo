@@ -556,8 +556,8 @@ async fn run_inner(
     if console.is_some() {
         return Err("--console-file requires a Hyperlight engine".into());
     }
-    let mut interrupt = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
-    let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+    let mut interrupt = safeyolo_operator_cli::process_signals::interrupt()?;
+    let mut terminate = safeyolo_operator_cli::process_signals::terminate()?;
     let config = config.canonicalize()?;
     let installation = config.parent().ok_or("job instance config has no parent")?;
     let (host, guest) = crate::guest_acquisition::selected_boot_inputs(installation)?;

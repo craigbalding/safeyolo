@@ -9,6 +9,14 @@ use std::{
     path::Path,
 };
 
+pub(crate) fn lock_state_file(file: &File, nonblocking: bool) -> io::Result<()> {
+    if nonblocking {
+        file.try_lock().map_err(Into::into)
+    } else {
+        file.lock()
+    }
+}
+
 pub(crate) fn create_private(path: &Path) -> io::Result<File> {
     #[cfg(unix)]
     {

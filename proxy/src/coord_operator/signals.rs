@@ -279,7 +279,7 @@ pub(super) async fn watch(config: &Path, args: &[String]) -> Result<(), Error> {
     if interactive {
         return crate::operator_commands::watch_approvals(config, no_color, false).await;
     }
-    let mut interrupt = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
+    let mut interrupt = safeyolo_operator_cli::process_signals::interrupt()?;
     tokio::select! {
         _ = interrupt.recv() => Ok(()),
         result = follow(config, json, print_update) => result,

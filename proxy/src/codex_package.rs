@@ -152,8 +152,8 @@ pub async fn prefetch(output: &Path) -> Result<(), Error> {
     {
         return Ok(());
     }
-    let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
-    let mut interrupt = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
+    let mut terminate = safeyolo_operator_cli::process_signals::terminate()?;
+    let mut interrupt = safeyolo_operator_cli::process_signals::interrupt()?;
     let interrupted = || -> Error { "Codex prefetch interrupted; no package imported".into() };
     let response = tokio::select! {
         result = curl("https://api.github.com/repos/openai/codex/releases?per_page=30")

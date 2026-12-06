@@ -1,14 +1,15 @@
 //! Installed Command Centre agent state and fixed lifecycle operations.
 
+#[cfg(unix)]
+use std::os::{
+    fd::{AsRawFd, FromRawFd},
+    unix::ffi::OsStrExt,
+    unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
+};
 use std::{
     collections::BTreeSet,
     fs::{File, OpenOptions},
     io::Write,
-    os::{
-        fd::{AsRawFd, FromRawFd},
-        unix::ffi::OsStrExt,
-        unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
-    },
     path::{Path, PathBuf},
 };
 
@@ -49,13 +50,13 @@ impl SetupLock {
     pub(crate) async fn acquire_in_async(directory: &std::path::Path) -> Result<Self, Error> {
         let file = Self::open_in(directory)?;
         loop {
-            if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
-                rename::check_pending(directory)?;
-                return Ok(Self { _file: file });
-            }
-            let error = std::io::Error::last_os_error();
-            if error.kind() != std::io::ErrorKind::WouldBlock {
-                return Err(error.into());
+            match crate::host_files::lock_state_file(&file, true) {
+                Ok(()) => {
+                    rename::check_pending(directory)?;
+                    return Ok(Self { _file: file });
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
+                Err(error) => return Err(error.into()),
             }
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
@@ -71,6 +72,7 @@ impl SetupLock {
         Ok(Self { _file: file })
     }
 
+    #[cfg(unix)]
     pub(crate) fn inherit_in(directory: &std::path::Path, descriptor: i32) -> Result<Self, Error> {
         let expected = Self::open_in(directory)?;
         // Keep inherited workflow locks out of proxy, terminal and guest
@@ -91,11 +93,17 @@ impl SetupLock {
         if (actual.dev(), actual.ino()) != (expected.dev(), expected.ino()) {
             return Err("inherited setup lock does not belong to the selected agent".into());
         }
-        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
-            return Err(std::io::Error::last_os_error().into());
-        }
+        crate::host_files::lock_state_file(&file, true)?;
         rename::check_pending(directory)?;
         Ok(Self { _file: file })
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn inherit_in(
+        _directory: &std::path::Path,
+        _descriptor: i32,
+    ) -> Result<Self, Error> {
+        Err("inherited Unix setup-lock descriptors are unavailable on Windows; unset SAFEYOLO_HOST_SETUP_LOCK_FD before a native lifecycle command".into())
     }
 
     fn open_in(directory: &std::path::Path) -> Result<File, Error> {
@@ -109,6 +117,7 @@ impl SetupLock {
         Ok(Self { _file: file })
     }
 
+    #[cfg(unix)]
     fn open_directory(directory: &std::path::Path) -> Result<File, Error> {
         // Agent home is writable by the guest UID. Keeping this host lock
         // there lets the guest unlink it and make concurrent host callers
@@ -159,6 +168,17 @@ impl SetupLock {
         file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
         Ok(file)
     }
+
+    #[cfg(windows)]
+    fn open_directory(directory: &std::path::Path) -> Result<File, Error> {
+        crate::host_files::create_private_directory(directory)?;
+        if !safeyolo_host_executor::windows::path_owned_by_current_user(directory)? {
+            return Err("host setup state must belong to the current Windows account".into());
+        }
+        Ok(crate::host_files::open_private(
+            &directory.join("host-setup.lock"),
+        )?)
+    }
 }
 
 struct LaunchLock(File);
@@ -173,6 +193,7 @@ impl LaunchLock {
         deadline: Option<std::time::Instant>,
     ) -> Result<Self, Error> {
         let path = directory.join("current-launch.lock");
+        #[cfg(unix)]
         let file = OpenOptions::new()
             .create(true)
             .read(true)
@@ -180,6 +201,8 @@ impl LaunchLock {
             .mode(0o600)
             .truncate(false)
             .open(path)?;
+        #[cfg(windows)]
+        let file = crate::host_files::open_private(&path)?;
         lock_until(&file, deadline)?;
         Ok(Self(file))
     }
@@ -187,13 +210,10 @@ impl LaunchLock {
 
 fn lock_until(file: &File, deadline: Option<std::time::Instant>) -> Result<(), Error> {
     loop {
-        let flags = libc::LOCK_EX | if deadline.is_some() { libc::LOCK_NB } else { 0 };
-        if unsafe { libc::flock(file.as_raw_fd(), flags) } == 0 {
-            return Ok(());
-        }
-        let error = std::io::Error::last_os_error();
-        if error.kind() != std::io::ErrorKind::WouldBlock {
-            return Err(error.into());
+        match crate::host_files::lock_state_file(file, deadline.is_some()) {
+            Ok(()) => return Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
+            Err(error) => return Err(error.into()),
         }
         if deadline.is_some_and(|deadline| std::time::Instant::now() >= deadline) {
             return Err("host recovery deadline expired while acquiring the agent lock; guest completion is unverified".into());
@@ -355,9 +375,7 @@ pub(crate) fn recover_guest_probe_authorized(
 
 impl Drop for LaunchLock {
     fn drop(&mut self) {
-        unsafe {
-            libc::flock(self.0.as_raw_fd(), libc::LOCK_UN);
-        }
+        let _ = self.0.unlock();
     }
 }
 
@@ -513,9 +531,9 @@ async fn run_entrypoint_inner(name: &str, launch_id: &str) -> Result<i32, Error>
         run_hook(name, &record, "on_exit").await;
         return result;
     }
-    let mut interrupt = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
-    let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
-    let mut hangup = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup())?;
+    let mut interrupt = safeyolo_operator_cli::process_signals::interrupt()?;
+    let mut terminate = safeyolo_operator_cli::process_signals::terminate()?;
+    let mut hangup = safeyolo_operator_cli::process_signals::reload()?;
     let mut child = crate::host_platform::spawn_guest_command(name, &command, true).await?;
     let child_pid = i64::from(child.id().ok_or("guest transport has no PID")?);
     let child_token = process_token(child_pid);

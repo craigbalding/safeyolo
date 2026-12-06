@@ -524,8 +524,8 @@ impl Drop for CommandGroup {
 
 async fn command(
     mut command: Command,
-    interrupt: &mut tokio::signal::unix::Signal,
-    terminate: &mut tokio::signal::unix::Signal,
+    interrupt: &mut safeyolo_operator_cli::process_signals::Signal,
+    terminate: &mut safeyolo_operator_cli::process_signals::Signal,
 ) -> Result<i32, Error> {
     use futures_util::FutureExt;
     if interrupt.recv().now_or_never().is_some() {
@@ -647,8 +647,8 @@ pub async fn run(source: &Path, args: &[OsString]) -> Result<i32, Error> {
     let runtime = runtime.canonicalize()?;
     let directory = tempfile::Builder::new().prefix("sy-").tempdir_in(&parent)?;
     let root = directory.path().canonicalize()?;
-    let mut interrupt = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
-    let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+    let mut interrupt = safeyolo_operator_cli::process_signals::interrupt()?;
+    let mut terminate = safeyolo_operator_cli::process_signals::terminate()?;
     check_agent_socket_paths(&root, "test")?;
     stage(&root, &runtime, reuse.as_deref())?;
     // From publication of identity onward, cleanup errors retain evidence.
