@@ -323,7 +323,7 @@ Metadata lives in [`controls.toml`](../tests/blackbox/controls.toml). The [assur
 
 - [tests/proxy_contracts/test_gateway_redirect.py](../tests/proxy_contracts/test_gateway_redirect.py#L193) — Native process; Linux/macOS; host identity. Evidence: Owned HTTP origins; real native executable.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-gateway-redirect-py).
-- [tests/proxy_contracts/test_coding_client_auth.py](../tests/proxy_contracts/test_coding_client_auth.py#L88) — Native process; Linux/macOS; host identity. Evidence: Owned HTTP origins; real native executable.
+- [tests/proxy_contracts/test_coding_client_auth.py](../tests/proxy_contracts/test_coding_client_auth.py#L90) — Native process; Linux/macOS; host identity. Evidence: Owned HTTP origins; real native executable.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-coding-client-auth-py).
 - [tests/proxy_contracts/test_native_credentials_cli.py](../tests/proxy_contracts/test_native_credentials_cli.py#L134) — Native process; Linux/macOS; host identity. Evidence: Owned HTTP origins; real native executable.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-native-credentials-cli-py).
@@ -424,7 +424,7 @@ Metadata lives in [`controls.toml`](../tests/blackbox/controls.toml). The [assur
 
 - [tests/proxy_contracts/test_gateway_redirect.py](../tests/proxy_contracts/test_gateway_redirect.py#L193) — Native process; Linux/macOS; host identity. Evidence: Owned HTTP origins; real native executable.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-gateway-redirect-py).
-- [tests/proxy_contracts/test_coding_client_auth.py](../tests/proxy_contracts/test_coding_client_auth.py#L88) — Native process; Linux/macOS; host identity. Evidence: Owned HTTP origins; real native executable.
+- [tests/proxy_contracts/test_coding_client_auth.py](../tests/proxy_contracts/test_coding_client_auth.py#L90) — Native process; Linux/macOS; host identity. Evidence: Owned HTTP origins; real native executable.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-coding-client-auth-py).
 - [tests/proxy_contracts/test_native_credentials_cli.py](../tests/proxy_contracts/test_native_credentials_cli.py#L134) — Native process; Linux/macOS; host identity. Evidence: Owned HTTP origins; real native executable.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-native-credentials-cli-py).
@@ -1793,7 +1793,7 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 
 Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
 
-- [`tests/proxy_contracts/test_coding_client_auth.py::test_guided_owners_preserve_custody_denies_and_separate_readiness`](../tests/proxy_contracts/test_coding_client_auth.py#L88)
+- [`tests/proxy_contracts/test_coding_client_auth.py::test_guided_owners_preserve_custody_denies_and_separate_readiness`](../tests/proxy_contracts/test_coding_client_auth.py#L90)
 
 <a id="witness-tests-proxy-contracts-test-native-credentials-cli-py"></a>
 ### [`tests/proxy_contracts/test_native_credentials_cli.py`](../tests/proxy_contracts/test_native_credentials_cli.py)

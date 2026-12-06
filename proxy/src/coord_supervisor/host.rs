@@ -150,6 +150,16 @@ impl Host {
         Ok(())
     }
 
+    pub(super) fn client_trace(&self, id: &str, client: &str) -> crate::client_observations::Trace {
+        crate::client_observations::Trace::new(
+            Some(self.root.join("agents").join(&self.name)),
+            self.generation.clone(),
+            Some(self.launch_id.clone()),
+            Some(id),
+            client,
+        )
+    }
+
     pub(super) fn generation(&self) -> &str {
         &self.generation
     }
@@ -179,7 +189,8 @@ impl Host {
             .collect::<Result<Vec<_>, _>>()?
             .join(" ");
         let command = format!(
-            "export SAFEYOLO_GUEST_LAUNCH_ID={} SAFEYOLO_HOST_INVOCATION={} SAFEYOLO_HOST_THREAD={} SAFEYOLO_HOST_RESUMING={} SAFEYOLO_HOST_GENERATION={}; exec /home/agent/.safeyolo-command {args}",
+            "export SAFEYOLO_CLIENT_LAUNCH_ID={} SAFEYOLO_GUEST_LAUNCH_ID={} SAFEYOLO_HOST_INVOCATION={} SAFEYOLO_HOST_THREAD={} SAFEYOLO_HOST_RESUMING={} SAFEYOLO_HOST_GENERATION={}; exec /home/agent/.safeyolo-command {args}",
+            quote(&self.launch_id),
             quote(&invocation),
             quote(&invocation),
             quote(state.thread_id.as_deref().unwrap_or("")),

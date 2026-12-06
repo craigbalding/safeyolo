@@ -140,7 +140,8 @@ pub(super) async fn check(config: &Config, args: &[OsString]) -> Result<(), Erro
             .args(["auth", "status", "--json"])
             .stdin(Stdio::null())
             .kill_on_drop(true);
-        crate::coding_client::authenticate(command.as_std_mut(), "claude").await?;
+        let mut trace = crate::client_observations::Trace::guest("claude", None);
+        crate::coding_client::authenticate(command.as_std_mut(), "claude", &mut trace).await?;
         let status = tokio::time::timeout(Duration::from_secs(20), command.output())
             .await
             .map_err(|_| "Claude authentication preflight deadline expired")??;

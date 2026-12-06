@@ -99,6 +99,9 @@ class CoordFixture:
                 owner.requests.append(("POST", self.path))
                 args = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 path = urlsplit(self.path).path
+                if path == "/fixture-model-retry":
+                    attempts = owner.requests.count(("POST", path))
+                    return self.reply(503 if attempts == 1 else 200, {})
                 if path == "/v1/messages":
                     return self.reply(403, {"error": "fixture network destination denied"})
                 if path.endswith("/join"):
@@ -1761,3 +1764,171 @@ def test_claude_timeout_cleans_owned_descendants_and_retains_work(binary, fixtur
     assert saved["phase"] == "uncertain" and saved["in_flight"]
     assert saved["owned_process"] is None
     assert live_process_token(int((capture / "descendant").read_text())) is None
+
+
+@pytest.mark.parametrize("outcome", ["retry_then_complete", "failed", "interrupted"])
+@pytest.mark.parametrize("pi", [False, True])
+def test_retained_client_turn_evidence(binary, fixture, outcome, pi):
+    coord, env, config, _state, harness, capture = fixture
+    instance = config.parent / "instance"
+    home = instance / "agents/forge/home"
+    home.parent.mkdir(parents=True)
+    Path(env["HOME"]).rename(home)
+    env.update(HOME=str(home), CODEX_HOME=str(home / ".codex"))
+    (instance / "config.toml").write_text("admin_port=0\n")
+    (instance / "policy.toml").write_text('budget=12000\n[agents.forge]\nagent_id="ag-' + 'a' * 32 + '"\n')
+    env.update(SAFEYOLO_HOST_GENERATION="a" * 32, SAFEYOLO_GUEST_LAUNCH_ID="launch-" + "b" * 32)
+    settings = json.loads(config.read_text())
+    settings["harness"] = "pi" if pi else "codex"
+    config.write_text(json.dumps(settings))
+    harness_script(harness, binary, capture, terminal=outcome == "retry_then_complete", pi=pi)
+    source = harness.read_text()
+    if pi:
+        source = source.replace('print(json.dumps({"type": \'agent_end\'}),flush=True)',
+                                'print(json.dumps({"type":"agent_end","messages":[{"role":"assistant","stopReason":"stop"}]}),flush=True)')
+    marker = "for index in range("
+    # An owned endpoint returns a real 503, then a 200 only on retry.
+    fault = """import http.client, urllib.parse
+peer=urllib.parse.urlsplit(os.environ["HTTP_PROXY"])
+def attempt():
+    connection=http.client.HTTPConnection(peer.hostname,peer.port)
+    connection.request("POST","/fixture-model-retry",body=json.dumps({"prompt":"canary-request"}))
+    status=connection.getresponse().status
+    connection.close()
+    return status
+assert attempt()==503
+"""
+    if outcome == "retry_then_complete":
+        retry = {"type": "auto_retry_start", "delayMs": 125, "errorMessage": "canary-response"} if pi else {
+            "type": "error", "message": "Reconnecting... 1/5 canary-response",
+        }
+        fault += f'print(json.dumps({retry!r}),flush=True)\nassert attempt()==200\n'
+    elif outcome == "failed":
+        failed = {"type": "agent_end", "messages": [{"role": "assistant", "stopReason": "error", "content": "canary-response"}]} if pi else {
+            "type": "turn.failed", "error": {"message": "canary-response"},
+        }
+        fault += f'print(json.dumps({failed!r}),flush=True)\nsys.exit(1)\n'
+    else:
+        fault += 'import signal\nos.kill(os.getpid(),signal.SIGTERM)\n'
+    harness.write_text(source.replace(marker, fault + marker, 1))
+    result = run(binary, fixture, *(["--provider", "fixture", "--model", "fixture"] if pi else []))
+    assert (result.returncode == 0) == (outcome == "retry_then_complete"), result.stderr
+    history = (Path(env["HOME"]) / ".safeyolo-client-events.json").read_text()
+    events = json.loads(history)["events"]
+    expected = {"retry_then_complete": ["retrying", "completed"],
+                "failed": ["failed"], "interrupted": ["interrupted"]}
+    setup = [] if pi else ["setup_complete"]
+    assert [event["stage"] for event in events] == [*setup, "turn_started", *expected[outcome]]
+    assert [event["backoff_ms"] for event in events if "backoff_ms" in event] == ([125] if pi and outcome == "retry_then_complete" else [])
+    assert len({event["invocation"] for event in events}) == 1
+    assert {event["run"] for event in events} == {"a" * 32}
+    assert "canary-" not in history
+    assert coord.requests.count(("POST", "/fixture-model-retry")) == (2 if outcome == "retry_then_complete" else 1)
+    operator = binary.with_name("safeyolo")
+    command = [str(operator), "--dangerously-allow-root", "--instance-dir", str(instance), "agent", "diagnostics", "forge", "--json"]
+    report = json.loads(subprocess.check_output(command, text=True))
+    diagnosed = report["client_observations"]["guest"]["events"]
+    assert diagnosed == [dict(event, provider_route="unknown", **(
+        {"client_terminal_receipt": "unavailable"} if "process_exit" in event else {}
+    )) for event in events]
+
+
+@pytest.mark.parametrize("ending", ["completed", "signal", "exit_error", "deadline", "malformed", "exit_zero"])
+def test_host_diagnostic_retains_unreported_process_ending(binary, fixture, ending):
+    """Offline diagnosis separates a known local ending from an unavailable client result."""
+    _coord, env, config, state, harness, capture = fixture
+    instance = config.parent / "instance"
+    home = instance / "agents/forge/home"
+    home.parent.mkdir(parents=True)
+    Path(env["HOME"]).rename(home)
+    env.update(HOME=str(home), CODEX_HOME=str(home / ".codex"),
+               SAFEYOLO_HOST_GENERATION="a" * 32, SAFEYOLO_GUEST_LAUNCH_ID="launch-" + "b" * 32)
+    (instance / "config.toml").write_text("admin_port=0\n")
+    (instance / "policy.toml").write_text('budget=12000\n[agents.forge]\nagent_id="ag-' + "a" * 32 + '"\n')
+    harness_script(harness, binary, capture)
+    faults = {"signal": "os.kill(os.getpid(),15)", "exit_error": "sys.exit(1)",
+              "deadline": "time.sleep(90)", "malformed": "print('canary-malformed',flush=True);sys.exit(1)",
+              "exit_zero": "sys.exit(0)"}
+    if ending != "completed":
+        harness.write_text(harness.read_text().replace("for index in range(", faults[ending] + "\nfor index in range(", 1))
+    result = run(binary, fixture, timeout=40)
+    saved = json.loads(state.read_text())
+    command = [str(binary.with_name("safeyolo")), "--dangerously-allow-root", "--instance-dir",
+               str(instance), "agent", "diagnostics", "forge", "--json"]
+    report = subprocess.run(command, capture_output=True, text=True, timeout=10)
+    assert report.returncode == 0, report.stderr
+    (config.parent / "diagnostic.json").write_text(report.stdout)
+    history = json.loads(report.stdout)["client_observations"]["guest"]["events"]
+    last = history[-1]
+    assert {event["run"] for event in history} == {"a" * 32}
+    assert {event["launch"] for event in history} == {"launch-" + "b" * 32}
+    assert {event["invocation"] for event in history} == {saved["invocation"]["observation"]["id"].removeprefix("invocation-")}
+    assert "canary-" not in report.stdout
+    if ending == "completed":
+        assert result.returncode == 0, result.stderr
+        assert last["stage"] == "completed" and "process_exit" not in last
+        assert "client_terminal_receipt" not in last
+    else:
+        assert result.returncode != 0
+        expected = {"signal": "interrupted", "exit_error": "failed", "deadline": "interrupted",
+                    "malformed": "failed", "exit_zero": "process_exited"}
+        assert last["stage"] == expected[ending], result.stderr
+        assert last["client_terminal_receipt"] == "unavailable"
+        observed = saved["invocation"]["observation"]
+        assert last["process_exit"] == {"code": observed["exit_code"], "signal": observed["exit_signal"]}
+        if ending in {"signal", "deadline"}:
+            assert last["process_exit"] == {"code": None, "signal": 15}
+        else:
+            assert last["process_exit"] == {"code": 0 if ending == "exit_zero" else 1, "signal": None}
+        assert observed["finish"] == ("interrupted" if ending == "deadline" else "exit")
+        assert saved["phase"] == "uncertain"
+        assert saved["owned_process"] is None
+
+
+def test_native_turn_history_separates_threads_turns_and_reported_backoff(binary, fixture):
+    """The real App Server adapter retains metadata from interleaved native events."""
+    from tests.proxy_contracts.test_native_harness_attention import events_until
+
+    _coord, env, _config, _state, harness, capture = fixture
+    env.update(SAFEYOLO_HOST_GENERATION="a" * 32, SAFEYOLO_GUEST_LAUNCH_ID="launch-" + "b" * 32)
+    notifications = [
+        {"method": "turn/started", "params": {"threadId": "other-thread", "turn": {"id": "first"}}},
+        {"method": "turn/started", "params": {"threadId": "bound", "turn": {"id": "first"}}},
+        {"method": "turn/started", "params": {"threadId": "bound", "turn": {"id": "second"}}},
+        {"method": "error", "params": {"threadId": "bound", "willRetry": True, "message": "canary-startup"}},
+        {"method": "error", "params": {"threadId": "bound", "turnId": "first", "willRetry": True,
+                                         "retryAfterMs": 250, "message": "canary-response"}},
+        {"method": "turn/completed", "params": {"threadId": "bound", "turn": {"id": "second", "status": "failed"}}},
+        {"method": "turn/completed", "params": {"threadId": "bound", "turn": {"id": "first", "status": "completed"}}},
+        {"method": "fixture/done"},
+    ]
+    harness.write_text(f"#!{sys.executable}\nimport json,sys\n"
+                       f"events={notifications!r}\n"
+                       "for line in sys.stdin:\n"
+                       "    for event in events: print(json.dumps(event),flush=True)\n")
+    harness.chmod(0o755)
+    with subprocess.Popen([str(binary), "codex-attention", "--thread", "bound"], env=env,
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as process:
+        try:
+            process.stdin.write(b'{"method":"fixture/emit"}\n')
+            process.stdin.flush()
+            with (capture / "native-events.jsonl").open("wb") as log:
+                events_until(process, log, lambda event: event.get("method") == "fixture/done", timeout=10)
+        finally:
+            process.stdin.close()
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait(timeout=5)
+    assert process.returncode == 0
+    history = (Path(env["HOME"]) / ".safeyolo-client-events.json").read_text()
+    events = json.loads(history)["events"]
+    assert len(events) == 5
+    grouped = {}
+    for event in events:
+        grouped.setdefault(event["invocation"], []).append(event["stage"])
+    assert sorted(grouped.values()) == [["turn_started", "failed"], ["turn_started", "retrying", "completed"]]
+    assert [event["backoff_ms"] for event in events if "backoff_ms" in event] == [250]
+    assert {event["run"] for event in events} == {"a" * 32}
+    assert "canary-" not in history and "bound" not in history and "other-thread" not in history
