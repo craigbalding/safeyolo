@@ -1,5 +1,6 @@
 """Real socket controls for output that begins after the client's stdin EOF."""
 
+import json
 import os
 import shutil
 import signal
@@ -8,12 +9,12 @@ import subprocess
 import sys
 import threading
 import time
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from tests.blackbox.installed_docker_preflight import gateway_management
+from tests.fixtures.native_guest import native_guest_binary, stage_guest_forwarder
 
 
 def provider_relay_command(root, monkeypatch):
@@ -59,7 +60,8 @@ def test_proxy_relays_keep_delayed_output_after_stdin_eof(tmp_path, monkeypatch,
     sudo = tools / "sudo"
     sudo.write_text('#!/bin/sh\n[ "$1" = -n ] || exit 1\nshift\nexec "$@"\n')
     sudo.chmod(0o700)
-    environment = os.environ | {"PATH": str(tools) + ":" + os.environ["PATH"], "BASH_ENV": ""}
+    environment = os.environ | {"PATH": str(tools) + ":" + os.environ["PATH"], "BASH_ENV": "",
+                                "SAFEYOLO_RELAY_RUN_ID": "ff" * 16}
     with socket.socket() as port_reservation:
         port_reservation.bind(("127.0.0.1", 0))
         port = port_reservation.getsockname()[1]
@@ -67,9 +69,7 @@ def test_proxy_relays_keep_delayed_output_after_stdin_eof(tmp_path, monkeypatch,
     # No data or uncertain operation is replayed.
     response_path = tmp_path / "response.sock"
     if relay == "caller":
-        source = Path(__file__).resolve().parents[1] / "cli/src/safeyolo/guest-proxy-forwarder.sh"
-        script = tmp_path / "forwarder.sh"
-        script.write_text(source.read_text().replace("/run/sy-proxy-relay", str(tmp_path / "sy-proxy-relay")))
+        script = stage_guest_forwarder(tmp_path, guest_binary=native_guest_binary())
         command = ["sh", str(script), str(port), str(response_path)]
     else:
         provider = provider_relay_command(tmp_path, monkeypatch)
@@ -125,6 +125,12 @@ def test_proxy_relays_keep_delayed_output_after_stdin_eof(tmp_path, monkeypatch,
         assert not server.is_alive() and not errors, errors
         assert received == [payload]
         assert bytes(reply) == output
+        if relay == "caller":
+            generation = json.loads((tmp_path / "host-launch-context.json").read_text())["generation"]
+            for slot in ("listener", "transfers"):
+                record = json.loads((tmp_path / f"guest-proxy-{slot}.json").read_text())
+                assert record["generation"] == generation != environment["SAFEYOLO_RELAY_RUN_ID"]
+                assert record["pid"] == child.pid
     finally:
         # Each fork belongs to this test's process group, including after an
         # assertion or a relay-parent exit. Never signal unrelated relays.

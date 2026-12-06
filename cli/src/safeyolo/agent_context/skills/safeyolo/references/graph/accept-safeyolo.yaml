@@ -258,7 +258,7 @@ nodes:
         - path: proxy/src/host_boot/Cargo.toml
           sha256: cb287be7a8e48897d84b63a549bf4da7248d8bada62c614c4df802c9c6aa9899
         - path: proxy/src/host_boot/lib.rs
-          sha256: 38e15459f5ecbede71c65a01e2774db63e777eed94210260401b65b060db81d6
+          sha256: a0abf85b94ce20e3cba110a500a8c05ef4e22ffada90daeb70f589fdfbce9862
         - path: proxy/src/audit/Cargo.toml
           sha256: 6ad2ec5bf41bf0cf7379fc25e8907b9c0f6ecbaa46f6a78b21688dd884a57874
         - path: proxy/src/audit/lib.rs
@@ -266,7 +266,7 @@ nodes:
         - path: proxy/src/audit/file_lock.rs
           sha256: 591fd581ef764b0483a0b40ab4b4a55b9b9044642465d763cde795a3fa331d25
         - path: proxy/src/host_boot.rs
-          sha256: e56fc8351e36a2a9d0073be817ef842161d5095d7f80226d8e9b9df577b78d07
+          sha256: ca7ef886d89b0f35bca653f367968bd25723932e9a2edc2c0ba2db71e5b70f8e
         - path: guest/build-rootfs.sh
           sha256: ebb58e7846c94e308e5d1c8ba64380c5a5e52e6e5218d4609000698a8afb1612
         - path: proxy/src/jobs.rs
@@ -296,7 +296,7 @@ nodes:
         - path: tests/blackbox/installed_storage.py
           sha256: d57c6cd5962abe79914288cb939a8be4bf74b25b3b590f04a302eb0176ec8494
         - path: tests/blackbox/isolation/installed_ingress.py
-          sha256: f8294d354653e3e183e897b9609be21eb7eb977621a75a86663af1858edd9cad
+          sha256: d66798a454cfdd72e59780d12db861862d2e455158adacba1c50a1efd1aabf12
         - path: tests/blackbox/retained_inputs.py
           sha256: b4c92cd0c417f479eb43e5705b4648af4f9253c99fb8eb2a7b437aa7ac226899
         - path: tests/blackbox/installed_boundaries.py
@@ -369,7 +369,7 @@ nodes:
         - path: proxy/src/host_boot/Cargo.toml
           sha256: cb287be7a8e48897d84b63a549bf4da7248d8bada62c614c4df802c9c6aa9899
         - path: proxy/src/host_boot/lib.rs
-          sha256: 38e15459f5ecbede71c65a01e2774db63e777eed94210260401b65b060db81d6
+          sha256: a0abf85b94ce20e3cba110a500a8c05ef4e22ffada90daeb70f589fdfbce9862
         - path: proxy/src/audit/Cargo.toml
           sha256: 6ad2ec5bf41bf0cf7379fc25e8907b9c0f6ecbaa46f6a78b21688dd884a57874
         - path: proxy/src/audit/lib.rs

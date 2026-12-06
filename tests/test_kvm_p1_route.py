@@ -13,6 +13,7 @@ from tests.blackbox import installed_ingress as host_ingress
 from tests.blackbox import installed_workloads as host_workloads
 from tests.blackbox.isolation import installed_ingress
 from tests.blackbox.isolation.installed_ingress import forwarder_identity
+from tests.fixtures.native_guest import stage_guest_forwarder
 
 BLACKBOX = Path(__file__).parent / "blackbox"
 LISTENER = "TCP-LISTEN:8080,bind=127.0.0.1,reuseaddr,fork,su=agent"
@@ -31,21 +32,27 @@ def _process(proc_root: Path, pid: int, argv: list[str]) -> None:
 def test_current_guest_launcher_is_recognized(tmp_path, monkeypatch, platform):
     """Capture the real launch command without starting a network relay."""
     socat = tmp_path / "socat"
-    socat.write_text(f"#!{sys.executable}\nimport json,sys\nprint(json.dumps(sys.argv))\n")
+    socat.write_text(f"#!{sys.executable}\nimport json,sys\nprint('--statistics' if sys.argv[1:] == ['-h'] else json.dumps(sys.argv))\n")
     socat.chmod(0o700)
+    (tmp_path / "safeyolo-guest").symlink_to(socat)
     monkeypatch.setenv("PATH", str(tmp_path), prepend=":")
     monkeypatch.setenv("HTTP_PROXY", installed_ingress.GUEST_PROXY)
-    source = BLACKBOX.parents[1] / "cli/src/safeyolo/guest-proxy-forwarder.sh"
-    script = tmp_path / "forwarder.sh"
-    script.write_text(source.read_text().replace("/run/sy-proxy-relay", str(tmp_path / "sy-proxy-relay")))
+    script = stage_guest_forwarder(tmp_path)
     # Keep the real UDS within macOS's sockaddr_un path limit.
     with tempfile.TemporaryDirectory(prefix="sy-relay-", dir="/tmp") as directory:
         path = Path(directory) / "proxy.sock"
         monkeypatch.setattr(installed_ingress, "GUEST_SOCKET", path)
+        # Both platforms stage a proxy directory. Only the Linux OCI launcher
+        # supplies a run ID, including before the socket is bound.
+        script.write_text(script.read_text().replace("/safeyolo/proxy", directory))
+        if platform == "systrap":
+            monkeypatch.setenv("SAFEYOLO_RELAY_RUN_ID", "ab" * 16)
+        else:
+            monkeypatch.delenv("SAFEYOLO_RELAY_RUN_ID", raising=False)
         with socket.socket(socket.AF_UNIX) as listener:
+            argv = json.loads(subprocess.check_output(["sh", str(script), "8080", str(path)], text=True))
             if platform == "systrap":
                 listener.bind(str(path))
-            argv = json.loads(subprocess.check_output(["sh", str(script), "8080", str(path)], text=True))
             _process(tmp_path / "proc", 42, argv)
             assert installed_ingress.bridge(platform, tmp_path / "proc") == {"pid": 42, "argv": argv}
 

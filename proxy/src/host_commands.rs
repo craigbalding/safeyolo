@@ -371,6 +371,10 @@ pub(crate) fn print(value: &Value) -> Result<(), Error> {
                 let evidence = evidence.replace('\n', &format!("\n{}", " ".repeat(30)));
                 println!("  {label:<14}{state:<14}{evidence}");
             }
+            #[cfg(target_os = "linux")]
+            if let Some(relay) = value.get("guest_proxy_relay") {
+                guest_relay::print(relay, &value["proxy_attachment"]);
+            }
             if value["runtime_state"] == "unknown" {
                 println!(
                     "{}",
@@ -930,6 +934,9 @@ pub(crate) fn diagnostic_commands(agent: Option<&str>) -> Value {
     guidance
 }
 
+#[cfg(target_os = "linux")]
+mod guest_relay;
+
 pub(crate) async fn diagnostics(agent: &host_agents::Agent) -> Result<Value, Error> {
     let mut observed = Box::pin(host_lifecycle::operate("status", Some(&agent.id))).await?;
     observed["diagnostic_commands"] = diagnostic_commands(Some(&agent.name));
@@ -968,6 +975,30 @@ pub(crate) async fn diagnostics(agent: &host_agents::Agent) -> Result<Value, Err
     }
     #[cfg(target_os = "linux")]
     {
+        let status = host_platform::config_dir()
+            .join("agents")
+            .join(&agent.name)
+            .join("status");
+        // An offline backend may have no live observation. Match its retained
+        // host runtime record to the host-issued launch context before using it.
+        let saved_id = host_runs::id(&agent.name).ok();
+        let saved_run = host_runs::read(&agent.name).ok().flatten();
+        let recorded_generation = saved_id
+            .as_deref()
+            .and_then(|id| id.strip_prefix("safeyolo-"))
+            .filter(|generation| {
+                saved_run.as_ref().and_then(|run| run["run_id"].as_str()) == Some(*generation)
+            });
+        let live_run = observed["run_id"].as_str();
+        let mut relay = guest_relay::observe(&status, live_run.or(recorded_generation));
+        relay["run_source"] = json!(if live_run.is_some() {
+            "sandbox status"
+        } else if recorded_generation.is_some() {
+            "matching host runtime record and launch context"
+        } else {
+            "unknown"
+        });
+        observed["guest_proxy_relay"] = relay;
         observed["shell"] = json!({"state":if observed["exec"]==true {"ready"} else {"unavailable"},"transport":"runsc exec in the recorded namespaces","evidence":"Derived from this status operation's exec observation; no separate shell probe was run."});
     }
     Ok(observed)

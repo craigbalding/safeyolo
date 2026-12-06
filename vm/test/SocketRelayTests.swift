@@ -112,6 +112,10 @@ struct SocketRelayTests {
         precondition(receive(client, count: 18) == Data("response after EOF".utf8))
         precondition(Darwin.read(client, &byte, 1) == 0)
         wait("half-close drains both directions") { !ledger.snapshot().active.contains { $0.id == id } }
+        let closed = ledger.snapshot().recent.first { $0.id == id }!
+        precondition(closed.bytesIn == UInt64(payload.count) && closed.bytesOut == 18)
+        precondition(closed.incomingReadEOFMs != nil && closed.outgoingReadEOFMs != nil)
+        precondition(closed.lastWriteInMs != nil && closed.lastWriteOutMs! >= closed.incomingReadEOFMs!)
         Darwin.close(client); Darwin.close(server)
         print("PASS backpressure, partial writes, 4 MiB integrity and half-close response")
 

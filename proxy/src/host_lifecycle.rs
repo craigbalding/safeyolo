@@ -1403,7 +1403,7 @@ async fn runtime_observation(
     sandbox: Value,
     config: &Result<crate::Config, Error>,
 ) -> Result<Value, Error> {
-    let proxy_attachment = match config {
+    let mut proxy_attachment = match config {
         Ok(config) => match config
             .listeners
             .iter()
@@ -1425,6 +1425,7 @@ async fn runtime_observation(
         },
         Err(error) => json!({"state":"unknown","error":error.to_string()}),
     };
+    proxy_attachment["probe_origin"] = json!("host to configured agent Unix socket");
     let live_mounts = if sandbox["runtime_state"] == "stopped" {
         json!([])
     } else {
