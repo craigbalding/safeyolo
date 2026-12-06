@@ -611,14 +611,18 @@ pub(crate) fn save_policy_with_metadata(
         file.write_all(source.as_bytes())?;
         file.sync_all()?;
         let written = file.metadata()?;
-        drop(file);
         #[cfg(unix)]
-        std::fs::rename(&temporary.0, path)?;
+        {
+            drop(file);
+            std::fs::rename(&temporary.0, path)?;
+        }
         #[cfg(windows)]
-        safeyolo_host_executor::windows::replace_state_file(&temporary.0, path)?;
+        safeyolo_host_executor::windows::replace_state_file(&file, path)?;
         committed = true;
         #[cfg(unix)]
         File::open(parent)?.sync_all()?;
+        #[cfg(windows)]
+        file.sync_all()?;
         Ok(written)
     })();
     result.map_err(|error| SaveError { error, committed })

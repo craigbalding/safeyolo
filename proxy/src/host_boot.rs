@@ -18,12 +18,14 @@ pub(crate) fn workspace(path: &Path, allow_unowned: bool) -> Result<PathBuf, Err
     if !metadata.is_dir() {
         return Err("workspace must be a directory".into());
     }
-    #[cfg(unix)]
-    let owned = metadata.uid() == unsafe { libc::geteuid() };
-    #[cfg(windows)]
-    let owned = safeyolo_host_executor::windows::path_owned_by_current_user(&path)?;
-    if !allow_unowned && !owned {
-        return Err("workspace is not owned by the operator; use --dangerously-allow-unowned to allow this explicit share".into());
+    if !allow_unowned {
+        #[cfg(unix)]
+        let owned = metadata.uid() == unsafe { libc::geteuid() };
+        #[cfg(windows)]
+        let owned = safeyolo_host_executor::windows::path_owned_by_current_user(&path)?;
+        if !owned {
+            return Err("workspace is not owned by the operator; use --dangerously-allow-unowned to allow this explicit share".into());
+        }
     }
     Ok(path)
 }

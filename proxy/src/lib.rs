@@ -3,7 +3,7 @@
 
 pub mod admin_api;
 mod admin_listener;
-pub mod admin_shield;
+pub use safeyolo_admin_shield as admin_shield;
 pub mod agent_activity;
 pub mod agent_api;
 mod agent_watch;

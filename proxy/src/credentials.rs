@@ -1104,10 +1104,11 @@ fn save_atomic(path: &Path, bytes: &[u8]) -> std::result::Result<Stamp, SaveErro
         temporary.as_file().sync_all()?;
         let file = crate::host_files::persist(temporary, path)?;
         committed = true;
-        // Windows publication already uses MOVEFILE_WRITE_THROUGH. Unix needs
-        // the directory fsync after the rename has crossed the commit boundary.
+        // Flush the rename after recording its commit, including on Windows.
         #[cfg(unix)]
         File::open(parent)?.sync_all()?;
+        #[cfg(windows)]
+        file.sync_all()?;
         stamp(&file)
     })();
     operation.map_err(|error| SaveError { error, committed })

@@ -112,7 +112,7 @@ pub(crate) fn create_private_directory(path: &Path) -> io::Result<()> {
     }
 }
 
-/// Publish flushed bytes through the host's durability operation.
+/// Rename flushed bytes. Callers record the commit before flushing metadata.
 pub(crate) fn persist(temporary: tempfile::NamedTempFile, path: &Path) -> io::Result<File> {
     #[cfg(unix)]
     {
@@ -120,7 +120,7 @@ pub(crate) fn persist(temporary: tempfile::NamedTempFile, path: &Path) -> io::Re
     }
     #[cfg(windows)]
     {
-        safeyolo_host_executor::windows::replace_state_file(temporary.path(), path)?;
+        safeyolo_host_executor::windows::replace_state_file(temporary.as_file(), path)?;
         // The rename consumed the temporary path; retain this same file handle.
         Ok(temporary.into_file())
     }

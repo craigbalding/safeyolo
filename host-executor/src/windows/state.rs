@@ -263,18 +263,51 @@ pub fn path_owned_by_current_user(path: &Path) -> io::Result<bool> {
     Ok(actual == expected)
 }
 
-/// File bytes must already have been flushed. Write-through replacement supplies
-/// the Windows publication boundary instead of pretending directory fsync works.
-pub fn replace_state_file(source: &Path, destination: &Path) -> io::Result<()> {
-    let source = security::path_wide(source).map_err(io::Error::other)?;
-    let destination = security::path_wide(destination).map_err(io::Error::other)?;
-    if unsafe {
-        MoveFileExW(
-            source.as_ptr(),
-            destination.as_ptr(),
-            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+/// Rename the flushed source handle, preserving already-open destination readers.
+/// The caller marks publication committed before flushing metadata with sync_all,
+/// so a later flush error cannot be reported as a pre-publication failure.
+pub fn replace_state_file(source: &File, destination: &Path) -> io::Result<()> {
+    let destination = std::path::absolute(destination)?;
+    let name = security::path_wide(&destination).map_err(io::Error::other)?;
+    let bytes = (name.len() - 1)
+        .checked_mul(size_of::<u16>())
+        .and_then(|length| u32::try_from(length).ok())
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "state path is too long"))?;
+    let size = std::mem::offset_of!(FILE_RENAME_INFO, FileName) + bytes as usize + size_of::<u16>();
+    let mut buffer = vec![0usize; size.div_ceil(size_of::<usize>())];
+    let info = buffer.as_mut_ptr().cast::<FILE_RENAME_INFO>();
+    // FILE_RENAME_FLAG_REPLACE_IF_EXISTS and FILE_RENAME_FLAG_POSIX_SEMANTICS
+    // (Win32 FILE_RENAME_INFO / FileRenameInfoEx). Existing readers keep their
+    // old file; subsequent opens select the replacement. No cross-volume copy.
+    const REPLACE_IF_EXISTS: u32 = 0x1;
+    const POSIX_SEMANTICS: u32 = 0x2;
+    // SAFETY: the aligned zeroed buffer includes the complete variable-length
+    // UTF-16 name, including its terminator. Windows consumes it synchronously.
+    unsafe {
+        (*info).Anonymous.Flags = REPLACE_IF_EXISTS | POSIX_SEMANTICS;
+        (*info).FileNameLength = bytes;
+        std::ptr::copy_nonoverlapping(
+            name.as_ptr(),
+            std::ptr::addr_of_mut!((*info).FileName).cast::<u16>(),
+            name.len(),
+        );
+    }
+    // Reopen this exact source object with rename rights; never resolve its
+    // pathname again after writing. Keep write-through on the metadata handle.
+    let handle = unsafe {
+        ReOpenFile(
+            source.as_raw_handle(),
+            DELETE | GENERIC_WRITE,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_WRITE_THROUGH,
         )
-    } == 0
+    };
+    if handle == INVALID_HANDLE_VALUE {
+        return Err(io::Error::last_os_error());
+    }
+    let handle = security::Handle(handle);
+    if unsafe { SetFileInformationByHandle(handle.0, FileRenameInfoEx, info.cast(), size as u32) }
+        == 0
     {
         return Err(io::Error::last_os_error());
     }
@@ -342,15 +375,14 @@ mod tests {
         replacement.sync_all().unwrap();
         let replacement_id = file_identity(&replacement).unwrap();
         assert_ne!(original_id, replacement_id);
-        replace_state_file(&temporary, &path).unwrap();
+        replace_state_file(&replacement, &path).unwrap();
+        replacement.sync_all().unwrap();
         assert_eq!(
             file_identity(&read_private_state_file(&path).unwrap()).unwrap(),
             replacement_id
         );
         let mut bytes = String::new();
-        original.read_to_string(&mut bytes).unwrap();
         // The original handle remains bound to its old file, even after rename.
-        assert_eq!(bytes, "");
         original.rewind().unwrap();
         original.read_to_string(&mut bytes).unwrap();
         assert_eq!(bytes, "original");

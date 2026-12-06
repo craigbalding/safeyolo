@@ -10,7 +10,7 @@ on:
         type: boolean
         default: false
       windows_component_tests_only:
-        description: With windows_proxy_only, test project and circuits using the retained full diagnostic
+        description: With windows_proxy_only, test native host state and containment components
         type: boolean
         default: false
       packages_only:
@@ -138,15 +138,18 @@ jobs:
           }
           $failed = 0
           $componentsOnly = '${{ inputs.windows_component_tests_only }}' -eq 'true'
-          $operations = if ($componentsOnly) { @('project-test', 'circuit-test') } else { @('host-state-test', 'check', 'guest-test', 'project-test', 'circuit-test', 'test', 'cli-test', 'build') }
+          $operations = if ($componentsOnly) { @('host-state-test', 'admin-shield-test', 'test', 'project-test', 'circuit-test') } else { @('host-state-test', 'admin-shield-test', 'check', 'guest-test', 'project-test', 'circuit-test', 'test', 'cli-test', 'build') }
           foreach ($operation in $operations) {
-            # Keep changed component proof after a failed diagnostic. Reuse the
-            # unchanged audit/CLI receipts during that iteration; link only on success.
-            if ($failed -ne 0 -and $operation -in @('test', 'cli-test', 'build')) { continue }
+            # Keep changed component proof after a failed proxy diagnostic.
+            # Reuse unchanged CLI receipts during that iteration; link only on success.
+            if ($failed -ne 0 -and $operation -in @('cli-test', 'build')) { continue }
             $arguments = @($operation, '--locked', '-p', 'safeyolo-proxy', '--bin', 'safeyolo-proxy', '--bin', 'safeyolo', '--target', 'x86_64-pc-windows-msvc')
             if ($operation -eq 'check') { $arguments += '--keep-going' }
             if ($operation -eq 'host-state-test') {
               $arguments = @('test', '--locked', '-p', 'safeyolo-host-executor', '--lib', 'windows::', '--target', 'x86_64-pc-windows-msvc')
+            }
+            if ($operation -eq 'admin-shield-test') {
+              $arguments = @('test', '--locked', '-p', 'safeyolo-admin-shield', '--lib', '--target', 'x86_64-pc-windows-msvc')
             }
             if ($operation -eq 'guest-test') {
               $arguments = @('test', '--locked', '-p', 'safeyolo-guest-archive', '--lib', '--target', 'x86_64-pc-windows-msvc')

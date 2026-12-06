@@ -539,7 +539,7 @@ def test_init_and_read_only_commands_defer_storage_until_a_valid_secret_write(tm
     command("init")
     for arguments, valid in [
         (("credentials", "list"), True),
-        (("credentials", "remove", "missing"), False),
+        (("credentials", "remove", "missing"), True),
         (("credentials", "invalid"), False),
         (("credentials", "add", "invalid", "--storage", "local", "--type", "unsupported"), False),
         (("credentials", "import-codex", "invalid"), False),
@@ -586,22 +586,28 @@ def test_first_storage_choice_and_hidden_passphrase_input(tmp_path, selection, o
     protected = "synthetic-manual-storage-passphrase"
     arguments = ["credentials", "init"] if operation == "init" else ["credentials", "add", "local", "--value-file", str(value_file)]
     with terminal(instance, arguments) as (process, master, until):
-        output = until(b"Choose credential storage")
+        output = until(b"Storage [1/2/d/q]: ")
         assert not (root / "data/credentials.key").exists()
-        os.write(master, ("q" if selection == "cancel" else "local" if selection == "local" else "passphrase").encode() + b"\n")
+        os.write(master, ("q" if selection == "cancel" else "1" if selection == "local" else "2").encode() + b"\n")
         if selection == "eof":
-            output += until(b"Storage passphrase:")
+            output += until(b"New passphrase (input hidden): ")
             os.write(master, b"\x04")
         if selection in ("passphrase", "mismatch"):
-            output += until(b"Storage passphrase:")
+            output += until(b"New passphrase (input hidden): ")
             os.write(master, protected.encode() + b"\n")
-            output += until(b"Confirm storage passphrase:")
+            output += until(b"Repeat passphrase (input hidden): ")
             os.write(master, (protected if selection == "passphrase" else "different").encode() + b"\n")
+            if selection == "mismatch":
+                retry = until(b"New passphrase (input hidden): ")
+                assert b"Passphrases do not match." in retry
+                output += retry
+                assert not (root / "data/credentials.key").exists()
+                os.write(master, b"\x04")
         output = bytearray(output)
         code = wait_terminal_exit(process, master, output, timeout=5)
-        success = b"Credential storage is ready" if operation == "init" else b"Credential stored:"
+        success = b"Vault ready." if operation == "init" else b"Stored local ("
         assert (success if selection in ("local", "passphrase") else b"cancelled" if selection in ("cancel", "eof") else b"do not match") in output
-        assert (code == 0) == (selection in ("local", "passphrase"))
+        assert code == 0
         assert protected.encode() not in output and LOCAL.encode() not in output
     if selection in ("cancel", "mismatch", "eof"):
         assert not (root / "data/credentials.key").exists()
