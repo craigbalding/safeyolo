@@ -1,0 +1,27 @@
+   Compiling safeyolo-host-executor v0.1.0 (/workspace/safeyolo/host-executor)
+   Compiling safeyolo-audit-log v0.1.0 (/workspace/safeyolo/proxy/src/audit)
+   Compiling safeyolo-circuits v0.1.0 (/workspace/safeyolo/proxy/src/circuits)
+   Compiling safeyolo-guest-archive v0.1.0 (/workspace/safeyolo/proxy/src/guest_acquisition)
+   Compiling safeyolo-operator-cli v0.1.0 (/workspace/safeyolo/proxy/src/operator_cli)
+   Compiling safeyolo-proxy v0.1.0 (/workspace/safeyolo/proxy)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2m 51s
+     Running unittests src/lib.rs (proxy/target/debug/deps/safeyolo_proxy-4467f1aca5224e63)
+
+running 14 tests
+test linux_host::shares::tests::destinations_preserve_static_mounts_and_valid_children ... ok
+test linux_host::shares::tests::gofer_discovery_labels_a_missing_or_invalid_child_report ... ok
+test linux_host::shares::tests::gofer_stat_preserves_kernel_command_spelling ... ok
+test linux_host::shares::tests::gofer_source_selection_checks_identity_and_closes_the_host_descriptor ... ok
+test linux_host::shares::tests::guest_target_refuses_incomplete_or_invalid_descriptor_fields ... ok
+test linux_host::shares::tests::installed_share_operation ... ignored, requires the owned real Linux fixture selected by the existing backend driver
+test linux_host::shares::tests::scope_join_checks_placement_before_exec_and_preserves_descriptors ... ok
+test linux_host::shares::tests::gofer_discovery_verifies_the_reported_child_and_owned_cleanup ... ok
+test linux_host::shares::tests::stale_incarnations_do_not_change_receipts_or_clean_a_live_process ... ok
+test linux_host::shares::tests::urpc_donates_an_actual_descriptor_and_reads_a_fragmented_response ... ok
+test linux_host::shares::tests::status_links_dead_gofer_to_its_own_run_and_keeps_unknown_exits_unknown ... ok
+test linux_host::shares::tests::guest_target_decoder_preserves_names_and_pinned_descriptors ... ok
+test linux_host::shares::tests::urpc_preserves_refusal_and_rejects_incomplete_or_oversized_responses ... ok
+test linux_host::shares::tests::gofer_cleanup_refuses_a_stale_birth_and_an_unrelated_command ... ok
+
+test result: ok. 13 passed; 0 failed; 1 ignored; 0 measured; 1207 filtered out; finished in 2.10s
+

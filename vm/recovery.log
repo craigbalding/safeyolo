@@ -1,0 +1,20 @@
+/home/ubuntu/sy/policy.toml: OK
+/home/ubuntu/sy/agents/fixture1907/config.json: OK
+
+Independent share read and removed successfully.
+fixture1907 - sandbox stopped; coding agent stopped; terminal absent.
+Guest control: stopped
+
+fixture1907 - sandbox running; coding agent stopped; terminal absent.
+Guest control: ready
+
+Traceback (most recent call last):
+  File "/workspace/scratch/issue-1907/vm/verify-recovery.py", line 42, in <module>
+    print(ssh('sha256sum -c /home/ubuntu/policy-before-fault.sha256'), output, flush=True)
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/scratch/issue-1907/vm/verify-recovery.py", line 8, in ssh
+    return subprocess.run(['ssh', '-F', 'ssh.conf', 'sy1907', command], check=True, capture_output=True, text=True, timeout=260).stdout
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/subprocess.py", line 571, in run
+    raise CalledProcessError(retcode, process.args,
+subprocess.CalledProcessError: Command '['ssh', '-F', 'ssh.conf', 'sy1907', 'sha256sum -c /home/ubuntu/policy-before-fault.sha256']' returned non-zero exit status 1.

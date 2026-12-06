@@ -1,0 +1,7 @@
+   Compiling safeyolo-host-executor v0.1.0 (/workspace/safeyolo/host-executor)
+   Compiling safeyolo-proxy v0.1.0 (/workspace/safeyolo/proxy)
+   Compiling safeyolo-audit-log v0.1.0 (/workspace/safeyolo/proxy/src/audit)
+   Compiling safeyolo-circuits v0.1.0 (/workspace/safeyolo/proxy/src/circuits)
+   Compiling safeyolo-guest-archive v0.1.0 (/workspace/safeyolo/proxy/src/guest_acquisition)
+   Compiling safeyolo-operator-cli v0.1.0 (/workspace/safeyolo/proxy/src/operator_cli)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 2m 31s

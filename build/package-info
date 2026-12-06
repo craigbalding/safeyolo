@@ -1,0 +1,10 @@
+source_commit=455f22dcd4c54cad63133a6b6bfc20635a86f415
+profile=production
+platform=linux-amd64
+minimum_runtime=2.39
+guest_compatibility=v1
+guest_repository=ghcr.io/craigbalding/safeyolo-guest
+guest_discovery_tag=compat-v1
+runsc_version=release-20261109.0-safeyolo.1
+runsc_source=https://github.com/google/gvisor/commit/a0e6be6fb5e03d8ebea13592f36a097c7e9a41b9
+runsc_origin=bundled

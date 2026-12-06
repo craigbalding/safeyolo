@@ -1,0 +1,14 @@
+Selected lines transcribed from the author's original Cloud command transcript.
+Each pair is the version on the Cloud host followed by the version printed through
+SSH inside the disposable VM. The drivers show the strip, copy and version commands.
+The version check identifies the CLI. The same driver transferred the proxy.
+
+Direct-wait installation, bash test-committed-build.sh, session 13763, chunk ab985c
+safeyolo 0.1.0 commit=2e9dfe5160c370076b6fd4e54a167b66e91db2fc profile=debug
+safeyolo 0.1.0 commit=2e9dfe5160c370076b6fd4e54a167b66e91db2fc profile=debug
+
+Final inspection installation, bash install-final.sh, session 90295
+Cloud host, chunk d7d341
+safeyolo 0.1.0 commit=0ee90ae0c53a77c0f9122b23984ba12a754ca43a profile=debug
+Ubuntu VM, chunk 294bab
+safeyolo 0.1.0 commit=0ee90ae0c53a77c0f9122b23984ba12a754ca43a profile=debug

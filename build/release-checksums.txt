@@ -1,0 +1,4 @@
+275dfb232553ec6849627b6965f0f9982d3631c52e11f30434ff192cdfb0ebd4  ./bin/safeyolo
+c8193b39f3d0d9ceecde06a4af9b078f30eb5e95b7351cffc18fb2dfb52457a3  ./bin/safeyolo-proxy
+9555c32dfe049e3609dda66ce904eaeb049c45670113eaf624f87de511533a74  ./libexec/gvisor-bin/gvisor_sentry
+9bb1bee7f1061afc8fa59445c271ee945bdd361433dbb5b3138a0b2e32254b4a  ./libexec/runsc

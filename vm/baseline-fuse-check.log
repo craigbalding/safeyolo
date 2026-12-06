@@ -1,0 +1,3 @@
+Stopped the verified fixture gofer using its pidfd.
+
+guest {'code': 1, 'out': '1000\n', 'err': 'cat: /evidence/after-exit-baseline-fuse-1796555743542792189: Input/output error\n'} status {'id': '259547316e594c9da1abc967ee6e96b8', 'host_path': '/home/ubuntu/fixture/fuse', 'guest_path': '/evidence', 'resolved_path': '/evidence', 'read_only': True, 'launcher_pid': 5311, 'launcher_token': 'linux:37a15f4e-6274-44f7-b68c-649a95fac486:5311:228377', 'state': 'mounted', 'gofer_pid': 5313, 'gofer_token': 'linux:37a15f4e-6274-44f7-b68c-649a95fac486:5313:228401', 'mount_id': 33} removal extra mount removal refused; share remains available: "failed to unmount /proc/321/fd/3/evidence: input/output error"

@@ -1,0 +1,83 @@
+{
+  "ok": false,
+  "operation": "unmount",
+  "root": "/home/ubuntu/sy",
+  "agent": "fixture1907",
+  "agent_id": "ag-e610250e86d6470a9667faed91c6fc06",
+  "run_id": "ed93ba59e9d74c9f9bb0b79eb6a347d4",
+  "share": null,
+  "error": "Agent fixture1907 mount /evidence is unavailable. Gofer PID 6425 is missing. The gofer exited on signal 9. extra mount removal refused for agent fixture1907 at /evidence: \"failed to unmount /proc/304/fd/3/evidence: input/output error\"",
+  "destination": "/evidence",
+  "live_mounts": [
+    {
+      "id": "4ac018643c1d4fe198363577a64217d8",
+      "host_path": "/home/ubuntu/fixture/fuse",
+      "guest_path": "/evidence",
+      "resolved_path": "/evidence",
+      "read_only": true,
+      "launcher_pid": 6423,
+      "launcher_token": "linux:37a15f4e-6274-44f7-b68c-649a95fac486:6423:254195",
+      "state": "unavailable",
+      "gofer_pid": 6425,
+      "gofer_token": "linux:37a15f4e-6274-44f7-b68c-649a95fac486:6425:254226",
+      "mount_id": 33,
+      "diagnostic": "Agent fixture1907 mount /evidence is unavailable. Gofer PID 6425 is missing. The gofer exited on signal 9.",
+      "recovery": "At an idle boundary, run agent stop fixture1907, then agent start fixture1907 in the same instance. Use --sandbox-only for a sandbox-only run. Saved mounts return on start. Re-add any live-only mounts.",
+      "gofer_observation": {
+        "agent": "fixture1907",
+        "run_id": "ed93ba59e9d74c9f9bb0b79eb6a347d4",
+        "share_id": "4ac018643c1d4fe198363577a64217d8",
+        "guest_path": "/evidence",
+        "gofer_pid": 6425,
+        "gofer_token": "linux:37a15f4e-6274-44f7-b68c-649a95fac486:6425:254226",
+        "launcher_pid": 6423,
+        "launcher_token": "linux:37a15f4e-6274-44f7-b68c-649a95fac486:6423:254195",
+        "observation": "is missing",
+        "cause": "signal",
+        "observed_at": 1796555973,
+        "directory": "/home/ubuntu/sy/agents/fixture1907/extra-shares/ed93ba59e9d74c9f9bb0b79eb6a347d4/4ac018643c1d4fe198363577a64217d8",
+        "exit": {
+          "agent": "fixture1907",
+          "run_id": "ed93ba59e9d74c9f9bb0b79eb6a347d4",
+          "share_id": "4ac018643c1d4fe198363577a64217d8",
+          "guest_path": "/evidence",
+          "gofer_pid": 6425,
+          "gofer_token": "linux:37a15f4e-6274-44f7-b68c-649a95fac486:6425:254226",
+          "launcher_pid": 6423,
+          "launcher_token": "linux:37a15f4e-6274-44f7-b68c-649a95fac486:6423:254195",
+          "exit_code": null,
+          "signal": 9,
+          "observed_at": 1796555947
+        }
+      },
+      "availability": "unavailable"
+    },
+    {
+      "id": "75cf3be4dea4422386098b53a3a1ae03",
+      "host_path": "/home/ubuntu/fixture/child",
+      "guest_path": "/evidence/forge",
+      "resolved_path": "/evidence/forge",
+      "read_only": false,
+      "launcher_pid": 6553,
+      "launcher_token": "linux:37a15f4e-6274-44f7-b68c-649a95fac486:6553:259791",
+      "state": "mounted",
+      "gofer_pid": 6555,
+      "gofer_token": "linux:37a15f4e-6274-44f7-b68c-649a95fac486:6555:259826",
+      "mount_id": 34
+    }
+  ],
+  "saved_mounts": [
+    "/home/ubuntu/fixture/fuse:/evidence:ro"
+  ],
+  "saved_configuration_changed": false,
+  "next_start_configuration": {
+    "workspace": "/home/ubuntu/fixture/work",
+    "memory_mb": 512,
+    "mounts": [
+      "/home/ubuntu/fixture/fuse:/evidence:ro"
+    ]
+  },
+  "saved_mount_returns_on_restart": true,
+  "scope": "current sandbox only; this saved mount returns on the next explicit start. Use agent mounts remove to remove its saved entry.",
+  "recovery": "At an idle boundary, run agent stop fixture1907, then agent start fixture1907 in the same instance. Use --sandbox-only for a sandbox-only run. Saved mounts return on start. Re-add any live-only mounts."
+}

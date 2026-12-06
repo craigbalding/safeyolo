@@ -1,0 +1,23 @@
+{
+  "old_run": "ed93ba59e9d74c9f9bb0b79eb6a347d4",
+  "new_run": "bf92b6f6e660413d95d29a77986b3a10",
+  "saved_policy_digest": "b71e6b970ecb6d0a6e25c9a3b58ee90fcee276e8dbe81f799a4310855bc4835c",
+  "saved_mounts": [
+    "/home/ubuntu/fixture/fuse:/evidence:ro"
+  ],
+  "persisted_gofer_exit": {
+    "agent": "fixture1907",
+    "run_id": "ed93ba59e9d74c9f9bb0b79eb6a347d4",
+    "share_id": "4ac018643c1d4fe198363577a64217d8",
+    "guest_path": "/evidence",
+    "gofer_pid": 6425,
+    "gofer_token": "linux:37a15f4e-6274-44f7-b68c-649a95fac486:6425:254226",
+    "launcher_pid": 6423,
+    "launcher_token": "linux:37a15f4e-6274-44f7-b68c-649a95fac486:6423:254195",
+    "exit_code": null,
+    "signal": 9,
+    "observed_at": 1796555947
+  },
+  "guest": "1000\na775da22ab6c0b82b4f3c48dbf802e7d84144c3abbbad6511ee36a0c1659453d  /evidence/marker\n",
+  "source_sha256": "a775da22ab6c0b82b4f3c48dbf802e7d84144c3abbbad6511ee36a0c1659453d"
+}

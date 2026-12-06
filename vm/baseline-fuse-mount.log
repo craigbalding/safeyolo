@@ -1,0 +1,49 @@
+Selecting previously unselected package bindfs.
+(Reading database ... 8589 files and directories currently installed.)
+Preparing to unpack .../bindfs_1.14.7-1.1build2_amd64.deb ...
+Unpacking bindfs (1.14.7-1.1build2) ...
+Selecting previously unselected package fuse3.
+Preparing to unpack .../fuse3_3.14.0-5build1_amd64.deb ...
+Unpacking fuse3 (3.14.0-5build1) ...
+Selecting previously unselected package libfuse2t64:amd64.
+Preparing to unpack .../libfuse2t64_2.9.9-8.1build1_amd64.deb ...
+Unpacking libfuse2t64:amd64 (2.9.9-8.1build1) ...
+Selecting previously unselected package libfuse3-3:amd64.
+Preparing to unpack .../libfuse3-3_3.14.0-5build1_amd64.deb ...
+Unpacking libfuse3-3:amd64 (3.14.0-5build1) ...
+Setting up libfuse2t64:amd64 (2.9.9-8.1build1) ...
+Setting up libfuse3-3:amd64 (3.14.0-5build1) ...
+Setting up fuse3 (3.14.0-5build1) ...
+update-initramfs: deferring update (trigger activated)
+Setting up bindfs (1.14.7-1.1build2) ...
+Processing triggers for initramfs-tools (0.142ubuntu25.8) ...
+update-initramfs: Generating /boot/initrd.img-6.8.0-155-generic
+W: No zstd in /usr/bin:/sbin:/bin, using gzip
+Processing triggers for libc-bin (2.39-0ubuntu8.12) ...
+fuseblk
+Instance: /home/ubuntu/sy
+Agent: fixture1907
+Mount operation: add
+Completed: yes
+Guest path: /evidence
+Saved configuration changed: yes
+Activation: saved configuration only; the current sandbox is unchanged. The next explicit start uses saved mounts.
+Use --json for the saved, live and next-start mount details.
+Instance: /home/ubuntu/sy
+Agent: fixture1907
+Mount operation: mount
+Completed: yes
+Guest path: /evidence
+Saved configuration changed: no
+Activation: current sandbox only; saved mounts are unchanged. The next explicit start uses saved mounts; unsaved live additions disappear.
+Use --json for the saved, live and next-start mount details.
+Instance: /home/ubuntu/sy
+Agent: fixture1907
+Mount operation: mount
+Completed: yes
+Guest path: /evidence/forge
+Saved configuration changed: no
+Activation: current sandbox only; saved mounts are unchanged. The next explicit start uses saved mounts; unsaved live additions disappear.
+Use --json for the saved, live and next-start mount details.
+1000
+issue-1907

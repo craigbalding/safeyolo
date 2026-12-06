@@ -1,0 +1,59 @@
+{
+  "recorded_at_utc": "2026-12-06T15:27:31.355989+00:00",
+  "source": {
+    "baseline": {
+      "commit": "455f22dcd4c54cad63133a6b6bfc20635a86f415"
+    },
+    "first_launcher": {
+      "commit": "a444b6dceea558578674b8e9e160a1f27c3e5acb"
+    },
+    "direct_wait": {
+      "commit": "2e9dfe5160c370076b6fd4e54a167b66e91db2fc",
+      "native_trees": {
+        "proxy": "f34aebc1a41f7bea6269b4f5fee7be13c7293f85",
+        "host-executor": "726b12459adfa8cf57f17f2af9b61a42086e2f3e",
+        "guest": "f67c63c723dd6696b8728a0f1475ece53b7cd380"
+      },
+      "launcher_blob": "d87ea646da55784220a5cf159af37d33263ae2e8",
+      "native_files_changed_to_pr_head": [
+        "proxy/src/host_mounts.rs"
+      ]
+    },
+    "final_inspection": {
+      "commit": "0ee90ae0c53a77c0f9122b23984ba12a754ca43a",
+      "native_trees": {
+        "proxy": "a4623a2d8c4463db9f5578d22ecf0bf1347cf010",
+        "host-executor": "726b12459adfa8cf57f17f2af9b61a42086e2f3e",
+        "guest": "f67c63c723dd6696b8728a0f1475ece53b7cd380"
+      },
+      "launcher_blob": "d87ea646da55784220a5cf159af37d33263ae2e8",
+      "native_files_changed_to_pr_head": []
+    },
+    "pr_head": {
+      "commit": "42b5b522798ac559e2b5fadd0593c670706ee3be",
+      "native_trees": {
+        "proxy": "a4623a2d8c4463db9f5578d22ecf0bf1347cf010",
+        "host-executor": "726b12459adfa8cf57f17f2af9b61a42086e2f3e",
+        "guest": "f67c63c723dd6696b8728a0f1475ece53b7cd380"
+      },
+      "launcher_blob": "d87ea646da55784220a5cf159af37d33263ae2e8",
+      "native_files_changed_to_pr_head": []
+    }
+  },
+  "retained_unstripped_cloud_files": [
+    {
+      "path": "/workspace/safeyolo/proxy/target/debug/safeyolo",
+      "version": "safeyolo 0.1.0 commit=0ee90ae0c53a77c0f9122b23984ba12a754ca43a profile=debug",
+      "size_bytes": 638766088,
+      "sha256_measured_at_handoff": "dcea6b72bc66c7cffd3326e8f8fa738dcc443d1b96a6cd780c588ec2e3424082",
+      "file_description": "ELF 64-bit LSB pie executable, x86-64, version 1 (SYSV), dynamically linked, interpreter /lib64/ld-linux-x86-64.so.2, for GNU/Linux 3.2.0, BuildID[sha1]=b1fc74fe09b632854f15647a6e42be6ad485174d, with debug_info, not stripped"
+    },
+    {
+      "path": "/workspace/safeyolo/proxy/target/debug/safeyolo-proxy",
+      "version": "safeyolo-proxy 0.1.0 commit=0ee90ae0c53a77c0f9122b23984ba12a754ca43a profile=debug",
+      "size_bytes": 682137256,
+      "sha256_measured_at_handoff": "abddbf682bb72d2e4f3173221e152fb96f4bafa5533d3bbe91b83491a612041e",
+      "file_description": "ELF 64-bit LSB pie executable, x86-64, version 1 (SYSV), dynamically linked, interpreter /lib64/ld-linux-x86-64.so.2, for GNU/Linux 3.2.0, BuildID[sha1]=081ee8e2011028682d1afab0deb6fd8af519b6a8, with debug_info, not stripped"
+    }
+  ]
+}

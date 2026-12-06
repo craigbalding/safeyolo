@@ -1,0 +1,8 @@
+Stopped the verified fixture gofer using its pidfd.
+
+guest {'code': 0, 'out': '1000\nissue-1907\n', 'err': ''} status {'id': '5ab4a4ebae8f4d0da57c2f1e3cc8701f', 'host_path': '/home/ubuntu/fixture/share', 'guest_path': '/evidence', 'resolved_path': '/evidence', 'read_only': True, 'launcher_pid': 945, 'launcher_token': 'linux:37a15f4e-6274-44f7-b68c-649a95fac486:945:43708', 'state': 'mounted', 'gofer_pid': 946, 'gofer_token': 'linux:37a15f4e-6274-44f7-b68c-649a95fac486:946:43721', 'mount_id': 33} removal None
+Traceback (most recent call last):
+  File "/workspace/scratch/issue-1907/vm/check-fixture.py", line 29, in <module>
+    assert rows['guest']['code'] != 0 and not removal['ok']
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError

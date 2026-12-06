@@ -1,0 +1,31 @@
+sudo: unable to resolve host localhost: Temporary failure in name resolution
+0: ubuntu 100000 65536
+0: ubuntu 100000 65536
+SafeYolo: checking the host package.
+Verified SafeYolo package: 455f22dcd4c54cad63133a6b6bfc20635a86f415 linux-amd64 production
+Linux sandbox access
+  Guest-root UID 100000: traverse ~, ~/sy/libexec, ~/sy, ~/sy/libexec/gvisor-bin.
+  Runtime files in ~/sy/libexec, ~/sy/libexec/gvisor-bin: read and execute the selected gVisor payload.
+  Directory traversal does not permit listing or reading other home files.
+  ACL changes persist. Other users' effective ACL permissions are preserved.
+  Host proxy: your account. Guest preparation: no host sudo.
+Host command: setfacl --no-mask -m user:100000:--x,m::rwx /home/ubuntu
+  allow UID 100000 to traverse this directory (not list it or read its files); this applies to the whole named directory, not only SafeYolo: /home/ubuntu. This ACL persists until removed; other principals keep their effective permissions
+SafeYolo: acquiring and verifying the compatible guest.
+SafeYolo: guest archive prepared in 44.791s.
+Prepared guest guest-2026-10-18.39102025920001 sha256:1fb64d224df243e24bddbab42a4b1c12b876712270ae5eb59822cdb4c5f8febe
+SafeYolo: initializing configuration, identity and trust.
+SafeYolo: activating the verified installation at /home/ubuntu/sy.
+Host command: setfacl --no-mask -m user:100000:r-x,m::rwx /home/ubuntu/sy/libexec/runsc
+  allow UID 100000 to read and execute this runtime file: /home/ubuntu/sy/libexec/runsc. This ACL persists until removed; other principals keep their effective permissions
+Host command: setfacl --no-mask -m user:100000:r-x,m::rwx /home/ubuntu/sy/libexec/gvisor-bin/gvisor-sentry-prewarmer
+  allow UID 100000 to read and execute this runtime file: /home/ubuntu/sy/libexec/gvisor-bin/gvisor-sentry-prewarmer. This ACL persists until removed; other principals keep their effective permissions
+Host command: setfacl --no-mask -m user:100000:r-x,m::rwx /home/ubuntu/sy/libexec/gvisor-bin/gvisor_sentry
+  allow UID 100000 to read and execute this runtime file: /home/ubuntu/sy/libexec/gvisor-bin/gvisor_sentry. This ACL persists until removed; other principals keep their effective permissions
+Host command: setfacl --no-mask -m user:100000:r-x,m::rwx /home/ubuntu/sy/libexec/gvisor-bin/runsc-fd-parking
+  allow UID 100000 to read and execute this runtime file: /home/ubuntu/sy/libexec/gvisor-bin/runsc-fd-parking. This ACL persists until removed; other principals keep their effective permissions
+Host command: setfacl --no-mask -m user:100000:r-x,m::rwx /home/ubuntu/sy/libexec/gvisor-bin/gvisor-proc-umounter
+  allow UID 100000 to read and execute this runtime file: /home/ubuntu/sy/libexec/gvisor-bin/gvisor-proc-umounter. This ACL persists until removed; other principals keep their effective permissions
+Installed SafeYOLO in ~/sy.
+From your project directory: /home/ubuntu/sy/bin/safeyolo agent launch
+Inspect state: /home/ubuntu/sy/bin/safeyolo status

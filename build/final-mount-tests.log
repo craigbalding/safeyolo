@@ -1,0 +1,9 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.18s
+     Running unittests src/lib.rs (proxy/target/debug/deps/safeyolo_proxy-4467f1aca5224e63)
+
+running 2 tests
+test host_mounts::tests::live_actions_preserve_saved_intent_and_unverified_run_receipts ... ok
+test host_mounts::tests::live_rw_shares_preserve_other_agents_host_script_boundary ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 1219 filtered out; finished in 0.06s
+

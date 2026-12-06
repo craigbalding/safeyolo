@@ -1,0 +1,2 @@
+Agent fixture1907 mount /evidence is unavailable. Gofer PID 5313 is missing. exit cause unknown.
+At an idle boundary, run agent stop fixture1907, then agent start fixture1907 in the same instance. Use --sandbox-only for a sandbox-only run. Saved mounts return on start. Re-add any live-only mounts.

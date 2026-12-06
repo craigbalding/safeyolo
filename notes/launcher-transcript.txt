@@ -1,0 +1,9 @@
+Original Codex Cloud command transcript, transcribed during the evidence handoff.
+Source: successful tool result with chunk ID 283e38, during the 2e9dfe51 build phase.
+Working directory: /workspace/scratch/issue-1907
+Command: python3 direct-wait-smoke.py /workspace/safeyolo/proxy/target/debug/safeyolo
+Exit code: 0
+
+exit 137 137 None
+kill -KILL $$ None 9
+parent-death signal stopped the child

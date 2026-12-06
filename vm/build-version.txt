@@ -1,0 +1,1 @@
+safeyolo 0.1.0 commit=0ee90ae0c53a77c0f9122b23984ba12a754ca43a profile=debug
