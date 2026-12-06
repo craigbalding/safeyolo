@@ -1,5 +1,22 @@
 use super::*;
-use std::{fs, os::unix::fs::symlink};
+use std::fs;
+#[cfg(unix)]
+use std::os::unix::fs::symlink;
+#[cfg(windows)]
+fn symlink(source: impl AsRef<Path>, destination: impl AsRef<Path>) -> std::io::Result<()> {
+    let source = source.as_ref();
+    let destination = destination.as_ref();
+    let selected = if source.is_absolute() {
+        source.to_owned()
+    } else {
+        destination.parent().unwrap().join(source)
+    };
+    if selected.is_dir() {
+        std::os::windows::fs::symlink_dir(source, destination)
+    } else {
+        std::os::windows::fs::symlink_file(source, destination)
+    }
+}
 
 struct Text;
 impl Definitions for Text {

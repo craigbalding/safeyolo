@@ -20,13 +20,12 @@ pub const SCHEMA: &str = "safeyolo.project/v1";
 pub const BINDINGS_SCHEMA: &str = "safeyolo.project-bindings/v1";
 
 fn file_reference(source: &str, path: &Path) -> String {
-    use std::os::unix::ffi::OsStrExt;
     const SOURCE: &AsciiSet = &CONTROLS.add(b'%').add(b':');
     const PATH: &AsciiSet = &CONTROLS.add(b'%');
     format!(
         "{}:{}",
         utf8_percent_encode(source, SOURCE),
-        percent_encode(path.as_os_str().as_bytes(), PATH)
+        percent_encode(path.as_os_str().as_encoded_bytes(), PATH)
     )
 }
 

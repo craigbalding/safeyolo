@@ -1004,7 +1004,7 @@ Metadata lives in [`controls.toml`](../tests/blackbox/controls.toml). The [assur
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-project-launch-py).
 - [proxy/project/src/choices.rs](../proxy/project/src/choices.rs#L100) — Production project component; read-only selected-directory discovery and typed choices. Evidence: Private component tests; actual directories and fixed/default/local requirement values.
   Exact identities: [source inventory](#witness-proxy-project-src-choices-rs-choices-tests).
-- [proxy/project/src/tests.rs](../proxy/project/src/tests.rs#L23) — Production resolver component; Linux/macOS host filesystem. Evidence: Private resolver tests; real selected roots, symlinks, fixed content and local values.
+- [proxy/project/src/tests.rs](../proxy/project/src/tests.rs#L40) — Production resolver component; Linux/macOS host filesystem. Evidence: Private resolver tests; real selected roots, symlinks, fixed content and local values.
   Exact identities: [source inventory](#witness-proxy-project-src-tests-rs).
 - [proxy/project/src/adoption_tests.rs](../proxy/project/src/adoption_tests.rs#L45) — Production project component; selected deployment composition. Evidence: Private composition tests; retained controls, scope, local choices and unchanged unrelated fields.
   Exact identities: [source inventory](#witness-proxy-project-src-adoption-tests-rs).
@@ -4063,17 +4063,17 @@ Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; co
 
 Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
-- [`cargo test --manifest-path proxy/project/Cargo.toml --lib tests::minimal_and_application_edits_need_neither_git_nor_deployment -- --exact`](../proxy/project/src/tests.rs#L23)
-- [`cargo test --manifest-path proxy/project/Cargo.toml --lib tests::shared_pinned_content_reproduces_without_copying_and_refuses_substitution -- --exact`](../proxy/project/src/tests.rs#L42)
-- [`cargo test --manifest-path proxy/project/Cargo.toml --lib tests::unpinned_external_input_is_retained_and_explicitly_needs_a_source_pin -- --exact`](../proxy/project/src/tests.rs#L77)
-- [`cargo test --manifest-path proxy/project/Cargo.toml --lib tests::imports_detect_cycles_duplicate_names_and_unknown_versions -- --exact`](../proxy/project/src/tests.rs#L99)
-- [`cargo test --manifest-path proxy/project/Cargo.toml --lib tests::private_bindings_change_candidate_but_keep_portable_identity -- --exact`](../proxy/project/src/tests.rs#L121)
-- [`cargo test --manifest-path proxy/project/Cargo.toml --lib tests::symlinks_are_allowed_within_selected_roots_and_never_grant_a_new_root -- --exact`](../proxy/project/src/tests.rs#L157)
-- [`cargo test --manifest-path proxy/project/Cargo.toml --lib tests::schema_rejects_hooks_private_source_values_and_wrong_binding_types -- --exact`](../proxy/project/src/tests.rs#L196)
-- [`cargo test --manifest-path proxy/project/Cargo.toml --lib tests::parent_after_a_symlink_preserves_selected_filesystem_semantics -- --exact`](../proxy/project/src/tests.rs#L217)
-- [`cargo test --manifest-path proxy/project/Cargo.toml --lib tests::symlinked_project_imports_resolve_their_own_nested_source_and_detect_alias_cycles -- --exact`](../proxy/project/src/tests.rs#L245)
-- [`cargo test --manifest-path proxy/project/Cargo.toml --lib tests::file_identities_preserve_non_unicode_bytes_and_literal_percent_names -- --exact`](../proxy/project/src/tests.rs#L287) — `#[cfg(target_os = "linux")]`
-- [`cargo test --manifest-path proxy/project/Cargo.toml --lib tests::fixed_and_local_definitions_have_distinct_file_identity_scopes -- --exact`](../proxy/project/src/tests.rs#L316)
+- [`cargo test --manifest-path proxy/project/Cargo.toml --lib tests::minimal_and_application_edits_need_neither_git_nor_deployment -- --exact`](../proxy/project/src/tests.rs#L40)
+- [`cargo test --manifest-path proxy/project/Cargo.toml --lib tests::shared_pinned_content_reproduces_without_copying_and_refuses_substitution -- --exact`](../proxy/project/src/tests.rs#L59)
+- [`cargo test --manifest-path proxy/project/Cargo.toml --lib tests::unpinned_external_input_is_retained_and_explicitly_needs_a_source_pin -- --exact`](../proxy/project/src/tests.rs#L94)
+- [`cargo test --manifest-path proxy/project/Cargo.toml --lib tests::imports_detect_cycles_duplicate_names_and_unknown_versions -- --exact`](../proxy/project/src/tests.rs#L116)
+- [`cargo test --manifest-path proxy/project/Cargo.toml --lib tests::private_bindings_change_candidate_but_keep_portable_identity -- --exact`](../proxy/project/src/tests.rs#L138)
+- [`cargo test --manifest-path proxy/project/Cargo.toml --lib tests::symlinks_are_allowed_within_selected_roots_and_never_grant_a_new_root -- --exact`](../proxy/project/src/tests.rs#L174)
+- [`cargo test --manifest-path proxy/project/Cargo.toml --lib tests::schema_rejects_hooks_private_source_values_and_wrong_binding_types -- --exact`](../proxy/project/src/tests.rs#L213)
+- [`cargo test --manifest-path proxy/project/Cargo.toml --lib tests::parent_after_a_symlink_preserves_selected_filesystem_semantics -- --exact`](../proxy/project/src/tests.rs#L234)
+- [`cargo test --manifest-path proxy/project/Cargo.toml --lib tests::symlinked_project_imports_resolve_their_own_nested_source_and_detect_alias_cycles -- --exact`](../proxy/project/src/tests.rs#L262)
+- [`cargo test --manifest-path proxy/project/Cargo.toml --lib tests::file_identities_preserve_non_unicode_bytes_and_literal_percent_names -- --exact`](../proxy/project/src/tests.rs#L304) — `#[cfg(target_os = "linux")]`
+- [`cargo test --manifest-path proxy/project/Cargo.toml --lib tests::fixed_and_local_definitions_have_distinct_file_identity_scopes -- --exact`](../proxy/project/src/tests.rs#L333)
 
 <a id="witness-tests-proxy-contracts-test-native-desktop-approvals-py"></a>
 ### [`tests/proxy_contracts/test_native_desktop_approvals.py`](../tests/proxy_contracts/test_native_desktop_approvals.py)

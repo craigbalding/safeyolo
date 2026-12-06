@@ -132,11 +132,18 @@ jobs:
           foreach ($name in @('RUSTFLAGS', 'CARGO_ENCODED_RUSTFLAGS', 'CARGO_BUILD_RUSTFLAGS', 'CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS')) {
             $flags[$name] = [Environment]::GetEnvironmentVariable($name)
           }
-          foreach ($operation in @('guest-test', 'check', 'test', 'cli-test', 'build')) {
+          $failed = 0
+          foreach ($operation in @('check', 'guest-test', 'project-test', 'test', 'cli-test', 'build')) {
+            # Keep changed component proof after a failed diagnostic. Reuse the
+            # unchanged audit/CLI receipts during that iteration; link only on success.
+            if ($failed -ne 0 -and $operation -in @('test', 'cli-test', 'build')) { continue }
             $arguments = @($operation, '--locked', '-p', 'safeyolo-proxy', '--bin', 'safeyolo-proxy', '--bin', 'safeyolo', '--target', 'x86_64-pc-windows-msvc')
             if ($operation -eq 'check') { $arguments += '--keep-going' }
             if ($operation -eq 'guest-test') {
               $arguments = @('test', '--locked', '-p', 'safeyolo-guest-archive', '--lib', '--target', 'x86_64-pc-windows-msvc')
+            }
+            if ($operation -eq 'project-test') {
+              $arguments = @('test', '--locked', '-p', 'safeyolo-project', '--lib', '--target', 'x86_64-pc-windows-msvc')
             }
             if ($operation -eq 'test') {
               $arguments = @('test', '--locked', '-p', 'safeyolo-audit-log', '--test', 'windows_state', '--target', 'x86_64-pc-windows-msvc')
@@ -155,8 +162,9 @@ jobs:
             } | ConvertTo-Json -Depth 4 | Set-Content "$results/$operation.json"
             Get-Content "$results/$operation.json"
             Get-Content "$results/$operation.stderr.txt" -Tail 160
-            if ($code -ne 0) { exit $code }
+            if ($code -ne 0 -and $failed -eq 0) { $failed = $code }
           }
+          if ($failed -ne 0) { exit $failed }
           Get-FileHash "$env:CARGO_TARGET_DIR/x86_64-pc-windows-msvc/debug/safeyolo*.exe" -Algorithm SHA256 |
             ConvertTo-Json | Set-Content "$results/binaries.json"
       - name: Retain original native Windows diagnostics
