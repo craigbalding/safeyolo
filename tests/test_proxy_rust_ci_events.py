@@ -8,6 +8,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import pytest
@@ -436,10 +437,19 @@ def test_focused_native_boundaries_preserve_component_and_caller_failures(tmp_pa
     assert any("command_centre_lifecycle" in line for line in executed) == (failure is None)
 
 
-@pytest.mark.parametrize("failure", [None, "build", "tests"])
-def test_installed_linux_tests_keep_their_failure_after_build_separation(tmp_path, failure):
+@pytest.mark.parametrize("failure", [None, "preparation", "build", "policy", "factory", "host", "cancelled"])
+def test_installed_linux_groups_retain_results_before_later_failures(tmp_path, failure):
+    run_installed_group_controls(tmp_path, failure)
+
+
+def run_installed_group_controls(tmp_path, failure, retained_reports=None):
+    """Exercise the workflow shell and upload inputs without compiling or running the product.
+
+    A caller may supply retained policy/factory reports for the original-run
+    visibility demonstration. Those bytes remain original evidence, not a new test run.
+    """
     steps = rust_workflow()["jobs"]["focused-pr"]["steps"]
-    build = next(step for step in steps if step.get("id") == "linux_host_inputs")
+    build = next(step for step in steps if step.get("id") == "installed_test_inputs")
     tests = next(step for step in steps if step.get("name") == "Test installed native policy commands")
     assert steps.index(build) < steps.index(tests)
     diagnostics = next(step for step in steps if step.get("name") == "Retain runtime preparation and installed policy diagnostics")
@@ -448,12 +458,11 @@ def test_installed_linux_tests_keep_their_failure_after_build_separation(tmp_pat
     discovery = next(step for step in steps if step.get("name") == "Test native human CLI contracts")
     cli_build = next(step for step in steps if step.get("name") == "Build the native CLI for recovery and Dispatch checks")
     assert steps.index(cli_build) < steps.index(discovery) < steps.index(tests)
-    assert discovery["if"] == tests["if"]
+    assert discovery["if"] == build["if"] == "needs.native-changes.outputs.rust == 'true'"
     assert discovery["run"].startswith(
         "uv run --frozen pytest -v tests/proxy_contracts/test_native_human_cli.py "
     )
     assert "native-discovery.xml" in diagnostics["with"]["path"]
-    assert not tests.get("continue-on-error")
     assert "strategy" not in rust_workflow()["jobs"]["focused-pr"]
     commands = tmp_path / "commands"
     commands.mkdir()
@@ -464,46 +473,115 @@ def test_installed_linux_tests_keep_their_failure_after_build_separation(tmp_pat
     cargo.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$FIXTURE_BUILD_CALLS"\nexit ' + ("29" if failure == "build" else "0") + '\n')
     cargo.chmod(0o755)
     uv = commands / "uv"
-    uv.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$FIXTURE_UV_CALLS"\n'
-                  'printf "%s\\n" "${SAFEYOLO_NATIVE_BUNDLE-unset}" >> "$FIXTURE_BUNDLE_CALLS"\n'
-                  + ("exit 23\n" if failure == "tests" else "exit 0\n"))
+    uv.write_text(f'#!{sys.executable}\n' + '''import json, os, shutil, sys
+from pathlib import Path
+args = sys.argv[1:]
+report = Path(args[args.index("--junitxml") + 1])
+group = report.stem.removeprefix("native-")
+with open(os.environ["FIXTURE_UV_CALLS"], "a") as stream:
+    stream.write(json.dumps({"args": args, "bundle": os.environ.get("SAFEYOLO_NATIVE_BUNDLE")}) + "\\n")
+original = Path(os.environ["FIXTURE_RETAINED_REPORTS"]) / report.name
+if os.environ["FIXTURE_RETAINED_REPORTS"] and original.exists():
+    shutil.copyfile(original, report)
+else:
+    count = 7 if group == "factory" else 1
+    failed = int(os.environ["FIXTURE_FAILURE"] == group)
+    report.write_text(f'<testsuites><testsuite tests="{count}" failures="{failed}" errors="0" skipped="0"/></testsuites>')
+if group == "host":
+    print("host running", flush=True)
+    input()
+sys.exit(23 if os.environ["FIXTURE_FAILURE"] == group else 0)
+''')
     uv.chmod(0o755)
     calls = tmp_path / "uv-calls"
-    bundles = tmp_path / "bundle-calls"
-    script = tmp_path / "installed-tests.sh"
-    script.write_text(tests["run"])
-    # Hosted Bash has no sandbox startup file that replaces the fixture PATH.
     environment = dict(os.environ, PATH=f"{commands}:{os.environ['PATH']}",
                        BASH_ENV=os.devnull, RUNNER_TEMP=str(tmp_path),
                        FIXTURE_BUILD_CALLS=str(build_calls), FIXTURE_UV_CALLS=str(calls),
-                       FIXTURE_BUNDLE_CALLS=str(bundles))
+                       FIXTURE_FAILURE=failure or "", FIXTURE_RETAINED_REPORTS=str(retained_reports or ""),
+                       SAFEYOLO_BUILD_REVISION="c77128a96b7e70cebbafd0eb3a2c63380a461363",
+                       GITHUB_SERVER_URL="https://github.com", GITHUB_REPOSITORY="craigbalding/safeyolo",
+                       GITHUB_RUN_ID="47519667490", GITHUB_RUN_ATTEMPT="1",
+                       GITHUB_STEP_SUMMARY=str(tmp_path / "summary.md"))
     environment.pop("SAFEYOLO_NATIVE_BUNDLE", None)
-    result = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", str(script)], cwd=tmp_path,
-                            capture_output=True, text=True,
-                            env=environment)
-    assert build_calls.read_text().splitlines() == [
-        "build --release --manifest-path proxy/Cargo.toml --locked --bin safeyolo --bin safeyolo-coord --bin safeyolo-proxy"
-    ]
-    if failure == "build":
-        assert result.returncode == 29, result.stderr
-        assert not calls.exists()
-    else:
-        assert result.returncode == (23 if failure == "tests" else 0), result.stderr
-        assert calls.read_text().splitlines()[0] == (
-            "run --frozen pytest -v tests/proxy_contracts/test_native_policy_feeds.py tests/proxy_contracts/test_native_policy_cli.py "
-            "tests/proxy_contracts/test_first_agent_launch.py "
-            "cli/tests/test_host_setup_scripts.py::test_claude_host_state_choice_controls_auth_preferences_and_extensions "
-            "cli/tests/test_host_setup_scripts.py::test_claude_setup_does_not_write_through_guest_created_host_links "
-            f"--basetemp {tmp_path}/native-policy --junitxml {tmp_path}/native-policy.xml -o junit_logging=system-out"
-        )
-        assert bundles.read_text().splitlines() == [str(tmp_path / "uds-host-package")] + (
-            [] if failure == "tests" else ["unset", "unset"]
-        )
-        if failure is None:
-            assert len(calls.read_text().splitlines()) == 3
-            assert f"{tmp_path}/native-factory.xml -o junit_logging=system-out" in calls.read_text()
-    assert "native-policy.xml" in diagnostics["with"]["path"]
-    assert "native-factory.xml" in diagnostics["with"]["path"]
+    outcomes = {}
+    failed = failure == "preparation"
+    artifacts = tmp_path / "artifacts"
+    early_factory = None
+    for step in steps[steps.index(build):steps.index(diagnostics)]:
+        assert not step.get("continue-on-error")
+        condition = step["if"]
+        if step.get("id", "").startswith("installed_") and step is not build:
+            assert condition == "!cancelled() && steps.installed_test_inputs.outcome == 'success'"
+        # Actions adds success() only when there is no explicit status function.
+        admitted = not failed or "cancelled()" in condition or "always()" in condition
+        condition = condition.replace("!cancelled()", shlex.quote(str(failure != "cancelled")) + " == 'True'")
+        condition = condition.replace("always()", "'true' == 'true'")
+        condition = condition.replace("needs.native-changes.outputs.rust", "'true'")
+        for step_id, outcome in outcomes.items():
+            condition = condition.replace(f"steps.{step_id}.outcome", shlex.quote(outcome))
+        check = subprocess.run(["bash", "-e", "-c", f"[[ {condition} ]]"],
+                               capture_output=True, text=True, env=environment)
+        assert check.returncode in (0, 1), check.stderr
+        if not admitted or check.returncode:
+            if "id" in step:
+                outcomes[step["id"]] = "skipped"
+            continue
+        if "uses" in step:
+            assert step["uses"].startswith("actions/upload-artifact@")
+            assert step["with"]["if-no-files-found"] == "error"
+            target = artifacts / step["with"]["name"]
+            target.mkdir(parents=True)
+            # Retain exactly the action's inputs at this workflow position.
+            for path in step["with"]["path"].splitlines():
+                source = Path(path.replace("${{ runner.temp }}", str(tmp_path)))
+                if source.exists():
+                    shutil.copyfile(source, target / source.name)
+            assert list(target.glob("*-result.md"))
+            continue
+        script = tmp_path / "installed-step.sh"
+        script.write_text(step["run"])
+        step_env = dict(environment)
+        if "env" in step:
+            reference = step["env"]["TEST_OUTCOME"].removeprefix("${{ steps.").removesuffix(".outcome }}")
+            step_env["TEST_OUTCOME"] = outcomes[reference]
+        # Default hosted Linux shell is bash -e; explicit bash adds pipefail.
+        shell = ["bash", "--noprofile", "--norc", "-eo", "pipefail"] if step.get("shell") == "bash" else ["bash", "-e"]
+        with subprocess.Popen(shell + [str(script)], cwd=tmp_path, env=step_env,
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as process:
+            if step.get("id") == "installed_host":
+                assert process.stdout.readline() == "host running\n"
+                assert process.poll() is None
+                report = artifacts / "native-factory-results" / "native-factory.xml"
+                early_factory = report.read_bytes()
+                suites = ET.fromstring(early_factory).findall("testsuite")
+                assert sum(int(suite.attrib["tests"]) for suite in suites) == 7
+                assert (artifacts / "native-factory-results" / "native-factory-result.md").exists()
+            _, stderr = process.communicate("finish\n", timeout=10)
+            status = process.returncode
+        if "id" in step:
+            outcomes[step["id"]] = "success" if status == 0 else "failure"
+        failed = failed or status != 0
+        assert status == (29 if step is build and failure == "build" else
+                          23 if step.get("id") == f"installed_{failure}" else 0), stderr
+    assert failed == (failure not in (None, "cancelled"))
+    actual_builds = build_calls.read_text().splitlines() if build_calls.exists() else []
+    assert actual_builds == [build["run"].removeprefix("scripts/cargo_with_space.sh ")] * (failure != "preparation")
+    selected = failure not in ("preparation", "build", "cancelled")
+    executed = [json.loads(line) for line in calls.read_text().splitlines()] if calls.exists() else []
+    assert len(executed) == (3 if selected else 0)
+    if selected:
+        assert [row["bundle"] for row in executed] == [str(tmp_path / "uds-host-package"), None, None]
+    for group in ("policy", "factory", "host"):
+        report_name = f"native-{group}.xml"
+        assert report_name in diagnostics["with"]["path"]
+        result = artifacts / f"native-{group}-results" / f"native-{group}-result.md"
+        assert ("never ran" in result.read_text()) == (not selected)
+        assert environment["SAFEYOLO_BUILD_REVISION"] in result.read_text()
+        assert "/actions/runs/47519667490/attempts/1" in result.read_text()
+        assert (result.parent / report_name).exists() == selected
+        if selected:
+            assert ("failure" if failure == group else "success") in result.read_text()
+    return early_factory, outcomes
 
 
 @pytest.mark.parametrize("failure", [None, "build", "fixture"])
@@ -1189,7 +1267,7 @@ def test_pr_change_selection_runs_the_matching_platform_checks(tmp_path, path, e
         )
     if matcher != "available" or expected.get("guest") or expected.get("dispatch"):
         return
-    installed = next(step for step in steps if step.get("name") == "Test installed native policy commands")
+    installed = next(step for step in steps if step.get("id") == "installed_test_inputs")
     for name in (
         "Install the pinned Rust toolchain", "Restore Rust dependency cache", "Install Linux guest build tools",
         "Build the native guest command artifact", "Build Linux production inputs",
