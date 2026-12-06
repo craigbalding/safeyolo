@@ -138,16 +138,19 @@ pub(crate) async fn operate(
         return Err("sandbox incarnation changed while waiting for its lifecycle lock; no mount was changed".into());
     }
     let observed = host_runs::observe(&agent.name).await;
-    if observed["runtime_state"] != "running"
-        || observed["run_id"] != run["run_id"]
-        || run["agent_id"] != agent.id
-    {
-        return Err("live mounts require this agent's verified running sandbox; inspect agent status. No mount or saved configuration was changed".into());
+    const VERIFY_RUN: &str = "live mounts require this agent's verified running sandbox; inspect agent status. No mount or saved configuration was changed";
+    if observed["run_id"] != run["run_id"] || run["agent_id"] != agent.id {
+        return Err(VERIFY_RUN.into());
     }
     let generation = run["run_id"]
         .as_str()
         .ok_or("sandbox generation is missing")?;
     let change = async {
+        // Even when guest control is unavailable, the host can report a
+        // dead gofer for this same run without attempting a mount mutation.
+        if observed["runtime_state"] != "running" {
+            return Err(VERIFY_RUN.into());
+        }
         if operation == "mount" {
             let (source, target, read_only) = host_boot::mount(operand)?;
             // Preserve the existing host-launcher boundary when a live share
