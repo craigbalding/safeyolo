@@ -9,6 +9,10 @@ on:
         description: Run only the experimental native Windows MSVC proxy diagnostic
         type: boolean
         default: false
+      windows_component_tests_only:
+        description: With windows_proxy_only, test project and circuits using the retained full diagnostic
+        type: boolean
+        default: false
       packages_only:
         description: Retain production packages without running the contract matrix
         type: boolean
@@ -133,7 +137,9 @@ jobs:
             $flags[$name] = [Environment]::GetEnvironmentVariable($name)
           }
           $failed = 0
-          foreach ($operation in @('check', 'guest-test', 'project-test', 'circuit-test', 'test', 'cli-test', 'build')) {
+          $componentsOnly = '${{ inputs.windows_component_tests_only }}' -eq 'true'
+          $operations = if ($componentsOnly) { @('project-test', 'circuit-test') } else { @('check', 'guest-test', 'project-test', 'circuit-test', 'test', 'cli-test', 'build') }
+          foreach ($operation in $operations) {
             # Keep changed component proof after a failed diagnostic. Reuse the
             # unchanged audit/CLI receipts during that iteration; link only on success.
             if ($failed -ne 0 -and $operation -in @('test', 'cli-test', 'build')) { continue }
@@ -169,8 +175,10 @@ jobs:
             if ($code -ne 0 -and $failed -eq 0) { $failed = $code }
           }
           if ($failed -ne 0) { exit $failed }
-          Get-FileHash "$env:CARGO_TARGET_DIR/x86_64-pc-windows-msvc/debug/safeyolo*.exe" -Algorithm SHA256 |
-            ConvertTo-Json | Set-Content "$results/binaries.json"
+          if (-not $componentsOnly) {
+            Get-FileHash "$env:CARGO_TARGET_DIR/x86_64-pc-windows-msvc/debug/safeyolo*.exe" -Algorithm SHA256 |
+              ConvertTo-Json | Set-Content "$results/binaries.json"
+          }
       - name: Retain original native Windows diagnostics
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
