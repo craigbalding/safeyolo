@@ -5,6 +5,10 @@ on:
     - cron: "23 3 * * *"
   workflow_dispatch:
     inputs:
+      windows_proxy_only:
+        description: Run only the experimental native Windows MSVC proxy diagnostic
+        type: boolean
+        default: false
       packages_only:
         description: Retain production packages without running the contract matrix
         type: boolean
@@ -62,14 +66,105 @@ permissions:
 
 concurrency:
   # Keep scheduled and manual contracts independent of quick branch/PR updates.
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}-${{ inputs.packages_only && inputs.package_architecture || '' }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}-${{ inputs.packages_only && inputs.package_architecture || '' }}${{ inputs.windows_proxy_only && '-windows-proxy' || '' }}
   # A feature PR's ready transition has no job; keep its in-flight focused check.
   cancel-in-progress: ${{ github.event.action != 'ready_for_review' }}
 
 jobs:
+  windows-proxy:
+    name: Experimental native Windows proxy
+    if: github.event_name == 'workflow_dispatch' && inputs.windows_proxy_only
+    runs-on: windows-2022
+    timeout-minutes: 20
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/proxy/target
+      SAFEYOLO_BUILD_REVISION: ${{ github.sha }}
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: proxy
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+      - name: Record the native compiler and host
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory "$env:RUNNER_TEMP/windows-proxy-result" | Out-Null
+          if ((git rev-parse HEAD) -ne $env:SAFEYOLO_BUILD_REVISION) { throw 'Source HEAD differs from the selected revision' }
+          Get-CimInstance Win32_OperatingSystem | Select-Object Caption, Version, BuildNumber, OSArchitecture
+          whoami /user
+          $vswhere = "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe"
+          $visualStudio = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $visualStudio) { throw 'MSVC x64 tools are unavailable' }
+          & "$visualStudio/Common7/Tools/Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
+          # Carry the selected MSVC environment into the next Actions step.
+          foreach ($name in @('PATH', 'INCLUDE', 'LIB', 'LIBPATH')) {
+            "$name=$([Environment]::GetEnvironmentVariable($name))" >> $env:GITHUB_ENV
+          }
+          rustup show active-toolchain
+          rustc -Vv
+          cargo -V
+          & cl 2>&1 | Out-String | Write-Output
+          Get-PSDrive -PSProvider FileSystem | Select-Object Name, Root, Used, Free
+          if ((Get-PSDrive ([IO.Path]::GetPathRoot($env:CARGO_TARGET_DIR).Substring(0, 1))).Free -lt 5GB) { throw 'Target is below the 5 GiB build floor' }
+          cargo fmt --all -- --check
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Restore native Windows build inputs
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            proxy/target
+          key: windows-msvc-dev-${{ hashFiles('proxy/rust-toolchain.toml', 'proxy/Cargo.lock', 'proxy/**/Cargo.toml', 'host-executor/Cargo.toml') }}-${{ github.sha }}
+          restore-keys: windows-msvc-dev-${{ hashFiles('proxy/rust-toolchain.toml', 'proxy/Cargo.lock', 'proxy/**/Cargo.toml', 'host-executor/Cargo.toml') }}-
+      - name: Check and link the real proxy and CLI
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
+          $results = "$env:RUNNER_TEMP/windows-proxy-result"
+          $flags = @{}
+          foreach ($name in @('RUSTFLAGS', 'CARGO_ENCODED_RUSTFLAGS', 'CARGO_BUILD_RUSTFLAGS', 'CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS')) {
+            $flags[$name] = [Environment]::GetEnvironmentVariable($name)
+          }
+          foreach ($operation in @('check', 'build')) {
+            $arguments = @($operation, '--locked', '-p', 'safeyolo-proxy', '--bin', 'safeyolo-proxy', '--bin', 'safeyolo', '--target', 'x86_64-pc-windows-msvc')
+            $timer = [Diagnostics.Stopwatch]::StartNew()
+            & cargo @arguments 1> "$results/$operation.stdout.txt" 2> "$results/$operation.stderr.txt"
+            $code = $LASTEXITCODE
+            $timer.Stop()
+            @{
+              source = $env:SAFEYOLO_BUILD_REVISION; operation = $operation; arguments = $arguments
+              compiler = (rustc -Vv) -join "`n"; profile = 'dev'; target = 'x86_64-pc-windows-msvc'
+              features = 'default'; flags = $flags; exit_code = $code; seconds = $timer.Elapsed.TotalSeconds
+            } | ConvertTo-Json -Depth 4 | Set-Content "$results/$operation.json"
+            Get-Content "$results/$operation.json"
+            Get-Content "$results/$operation.stderr.txt" -Tail 160
+            if ($code -ne 0) { exit $code }
+          }
+          Get-FileHash "$env:CARGO_TARGET_DIR/x86_64-pc-windows-msvc/debug/safeyolo*.exe" -Algorithm SHA256 |
+            ConvertTo-Json | Set-Content "$results/binaries.json"
+      - name: Retain native Windows build inputs
+        if: always()
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            proxy/target
+          key: windows-msvc-dev-${{ hashFiles('proxy/rust-toolchain.toml', 'proxy/Cargo.lock', 'proxy/**/Cargo.toml', 'host-executor/Cargo.toml') }}-${{ github.sha }}
+      - name: Retain original native Windows diagnostics
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: windows-proxy-${{ github.sha }}
+          path: ${{ runner.temp }}/windows-proxy-result
+          if-no-files-found: error
+
   host-executor:
     name: Standalone executor (${{ matrix.target }})
-    if: github.event.action != 'ready_for_review' && !inputs.packages_only
+    if: github.event.action != 'ready_for_review' && !inputs.packages_only && !inputs.windows_proxy_only
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     strategy:
@@ -137,7 +232,7 @@ jobs:
           if-no-files-found: error
 
   package-inputs:
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.windows_proxy_only)
     runs-on: ubuntu-latest
     outputs:
       architectures: ${{ steps.select.outputs.architectures }}
@@ -169,7 +264,7 @@ jobs:
           printf 'architectures=%s\n' "$architectures" >> "$GITHUB_OUTPUT"
 
   guest-inputs:
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.windows_proxy_only)
     permissions:
       contents: read
       actions: read
@@ -763,7 +858,7 @@ jobs:
     env:
       SAFEYOLO_BUILD_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
     # Package dispatch reuses the producer without starting full regression.
-    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)
     strategy:
       fail-fast: false
       matrix:

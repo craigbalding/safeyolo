@@ -853,7 +853,7 @@ Metadata lives in [`controls.toml`](../tests/blackbox/controls.toml). The [assur
 - [tests/blackbox/installed_access.py::main](../tests/blackbox/installed_access.py#L704) — Installed driver; actual backend and identities recorded in its own report. Evidence: Real installed process/guest where the driver boots one; owned endpoints; no assertion that manual execution recurs.
   Selection: default `systrap` section `access`; [systrap](../.github/workflows/blackbox.yml) (scheduled/manual; default `systrap` sections); [retained](../.github/workflows/installed-arm64.yml) (conditional CI; default `systrap` sections); default `vz` section `access`.
 - [tests/blackbox/native_authority.py::main](../tests/blackbox/native_authority.py#L149) — Curated Coord cases on Linux or explicitly selected installed host-executor cases on Unix. Evidence: Per-control procedure receipts and exact executed cases with separate test/product/probe identities; process evidence without whole-workflow or Windows acceptance.
-  Selection: [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only); step matrix.os == 'ubuntu-latest'`).
+  Selection: [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only); step matrix.os == 'ubuntu-latest'`).
 - [proxy/tests/native_coord/reviews.rs](../proxy/tests/native_coord/reviews.rs#L100) — Native Rust; host OS/cfg and ignore attributes are retained per source. Evidence: Real instances/NATS; controlled run adapters.
   Exact identities: [source inventory](#witness-proxy-tests-native-coord-reviews-rs).
 - [proxy/tests/native_coord/work.rs](../proxy/tests/native_coord/work.rs#L39) — Native Rust; host OS/cfg and ignore attributes are retained per source. Evidence: Real instances/NATS; controlled run adapters.
@@ -908,7 +908,7 @@ Metadata lives in [`controls.toml`](../tests/blackbox/controls.toml). The [assur
 **Current existence:** resolved witnesses listed below; no current run inferred.
 
 - [tests/blackbox/native_authority.py::main](../tests/blackbox/native_authority.py#L149) — Curated Coord cases on Linux or explicitly selected installed host-executor cases on Unix. Evidence: Per-control procedure receipts and exact executed cases with separate test/product/probe identities; process evidence without whole-workflow or Windows acceptance.
-  Selection: [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only); step matrix.os == 'ubuntu-latest'`).
+  Selection: [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only); step matrix.os == 'ubuntu-latest'`).
 - [tests/blackbox/installed_federation.py::main](../tests/blackbox/installed_federation.py#L188) — Two actual systrap guests and a separate destination instance on the same Linux host. Evidence: Real TLS/NATS, destination operator history, exact delivery, wrong principal/instance and trust revocation; no live Tailscale claim.
   Selection: default `systrap` section `federation`; [systrap](../.github/workflows/blackbox.yml) (scheduled/manual; default `systrap` sections); [retained](../.github/workflows/installed-arm64.yml) (conditional CI; default `systrap` sections).
 - [proxy/tests/native_coord/federation.rs](../proxy/tests/native_coord/federation.rs#L267) — Native Rust; host OS/cfg and ignore attributes are retained per source. Evidence: Real instances/NATS; controlled run adapters.
@@ -1343,7 +1343,7 @@ Metadata lives in [`controls.toml`](../tests/blackbox/controls.toml). The [assur
 - [proxy/src/host_execution/gateway/task_action_tests.rs](../proxy/src/host_execution/gateway/task_action_tests.rs#L89) — Configured task/action admission and bounded checker fixtures. Evidence: Controlled check results and upstream dispatch counts; model measurements remain separate supplementary evidence.
   Exact identities: [source inventory](#witness-proxy-src-host-execution-gateway-task-action-tests-rs).
 - [tests/blackbox/native_authority.py::main](../tests/blackbox/native_authority.py#L149) — Curated Coord cases on Linux or explicitly selected installed host-executor cases on Unix. Evidence: Per-control procedure receipts and exact executed cases with separate test/product/probe identities; process evidence without whole-workflow or Windows acceptance.
-  Selection: [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only); step matrix.os == 'ubuntu-latest'`).
+  Selection: [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only); step matrix.os == 'ubuntu-latest'`).
 
 ### BB-39 — Lookalike destination names
 
@@ -1475,7 +1475,7 @@ Python identities name pytest functions/methods; a phase receipt expands paramet
 <a id="witness-host-executor-tests-unix-native-rs"></a>
 ### [`host-executor/tests/unix_native.rs`](../host-executor/tests/unix_native.rs)
 
-Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`cargo test --manifest-path host-executor/Cargo.toml --test unix_native host_receiver_positive_control_waits_for_readiness -- --exact`](../host-executor/tests/unix_native.rs#L269) — `#![cfg(unix)]`
 Selection: ignored by default.
@@ -1533,7 +1533,7 @@ Selection: ignored by default.
 <a id="witness-proxy-tests-host-execution-rs"></a>
 ### [`proxy/tests/host_execution.rs`](../proxy/tests/host_execution.rs)
 
-Selection: manual native phase `host-execution` (named execution receipt; ignored cases remain incomplete); [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: manual native phase `host-execution` (named execution receipt; ignored cases remain incomplete); [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`cargo test --manifest-path proxy/Cargo.toml --test host_execution durable_admission_replay_restart_and_uncertain_process_reservation -- --exact`](../proxy/tests/host_execution.rs#L175)
 - [`cargo test --manifest-path proxy/Cargo.toml --test host_execution durable_cancellation_output_limits_ownership_and_fresh_authority -- --exact`](../proxy/tests/host_execution.rs#L263)
@@ -1542,7 +1542,7 @@ Selection: manual native phase `host-execution` (named execution receipt; ignore
 Selection: child helper: Executed by durable_process_failure_after_committed_admission with its private child environment; no separate phase obligation..
 
 - [`cargo test --manifest-path proxy/Cargo.toml --test host_execution durable_crash_child -- --exact --ignored`](../proxy/tests/host_execution.rs#L431) — `#[ignore = "child process for durable_process_failure_after_committed_admission"]`
-Selection: manual native phase `host-execution` (named execution receipt; ignored cases remain incomplete); [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: manual native phase `host-execution` (named execution receipt; ignored cases remain incomplete); [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`cargo test --manifest-path proxy/Cargo.toml --test host_execution durable_process_failure_after_committed_admission -- --exact`](../proxy/tests/host_execution.rs#L456)
 - [`cargo test --manifest-path proxy/Cargo.toml --test host_execution durable_storage_failure_rolls_back_call_and_replay_reservations -- --exact`](../proxy/tests/host_execution.rs#L478)
@@ -1563,7 +1563,7 @@ Selection: manual native phase `host-execution` (named execution receipt; ignore
 <a id="witness-proxy-src-policy-adoption-tests-rs"></a>
 ### [`proxy/src/policy_adoption_tests.rs`](../proxy/src/policy_adoption_tests.rs)
 
-Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`cargo test --manifest-path proxy/Cargo.toml --lib policy_adoption_tests::catalogue_discovery_uses_actual_bytes_and_activates_coherent_gateway_definitions -- --exact`](../proxy/src/policy_adoption_tests.rs#L20)
 - [`cargo test --manifest-path proxy/Cargo.toml --lib policy_adoption_tests::adoption_save_failure_preserves_saved_and_active_policy -- --exact`](../proxy/src/policy_adoption_tests.rs#L287)
@@ -1572,7 +1572,7 @@ Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; co
 <a id="witness-proxy-src-host-execution-gateway-tests-rs"></a>
 ### [`proxy/src/host_execution/gateway/tests.rs`](../proxy/src/host_execution/gateway/tests.rs)
 
-Selection: manual native phase `host-execution` (named execution receipt; ignored cases remain incomplete); [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: manual native phase `host-execution` (named execution receipt; ignored cases remain incomplete); [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`cargo test --manifest-path proxy/Cargo.toml --lib host_execution::gateway::tests::first_host_binding_builds_a_policy_without_precreated_tables -- --exact`](../proxy/src/host_execution/gateway/tests.rs#L433)
 - [`cargo test --manifest-path proxy/Cargo.toml --lib host_execution::gateway::tests::first_trust_preparation_retains_one_private_key_and_original_public_request -- --exact`](../proxy/src/host_execution/gateway/tests.rs#L628)
@@ -1597,7 +1597,7 @@ Selection: manual native phase `host-execution` (named execution receipt; ignore
 <a id="witness-proxy-src-host-execution-gateway-task-action-tests-rs"></a>
 ### [`proxy/src/host_execution/gateway/task_action_tests.rs`](../proxy/src/host_execution/gateway/task_action_tests.rs)
 
-Selection: manual native phase `host-execution` (named execution receipt; ignored cases remain incomplete); [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: manual native phase `host-execution` (named execution receipt; ignored cases remain incomplete); [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`cargo test --manifest-path proxy/Cargo.toml --lib host_execution::gateway::tests::configured_task_action::task_action_history_filters_before_selecting_the_bounded_tail -- --exact`](../proxy/src/host_execution/gateway/task_action_tests.rs#L89)
 - [`cargo test --manifest-path proxy/Cargo.toml --lib host_execution::gateway::tests::configured_task_action::large_task_action_history_respects_the_adopted_input_limit -- --exact`](../proxy/src/host_execution/gateway/task_action_tests.rs#L161)
@@ -1609,7 +1609,7 @@ Selection: manual native phase `host-execution` (named execution receipt; ignore
 <a id="witness-tests-proxy-contracts-test-local-api-authorization-py"></a>
 ### [`tests/proxy_contracts/test_local_api_authorization.py`](../tests/proxy_contracts/test_local_api_authorization.py)
 
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_local_api_authorization.py::test_reserved_routes_stay_local_when_agent_api_unavailable`](../tests/proxy_contracts/test_local_api_authorization.py#L18)
 - [`tests/proxy_contracts/test_local_api_authorization.py::test_agent_cannot_reach_operator_listener_through_proxy`](../tests/proxy_contracts/test_local_api_authorization.py#L64)
@@ -1620,7 +1620,7 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 <a id="witness-tests-proxy-contracts-test-agent-api-contract-py"></a>
 ### [`tests/proxy_contracts/test_agent_api_contract.py`](../tests/proxy_contracts/test_agent_api_contract.py)
 
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_agent_api_contract.py::test_agent_api_authentication`](../tests/proxy_contracts/test_agent_api_contract.py#L82)
 - [`tests/proxy_contracts/test_agent_api_contract.py::test_agent_api_method_checks_precede_authentication`](../tests/proxy_contracts/test_agent_api_contract.py#L88)
@@ -1638,7 +1638,7 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 <a id="witness-tests-proxy-contracts-test-agent-egress-scope-py"></a>
 ### [`tests/proxy_contracts/test_agent_egress_scope.py`](../tests/proxy_contracts/test_agent_egress_scope.py)
 
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_agent_egress_scope.py::test_agent_and_destination_precedence_on_concurrent_reused_connections`](../tests/proxy_contracts/test_agent_egress_scope.py#L76)
 - [`tests/proxy_contracts/test_agent_egress_scope.py::test_permitted_local_endpoint_overrides_host_prompt`](../tests/proxy_contracts/test_agent_egress_scope.py#L204)
@@ -1648,7 +1648,7 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 <a id="witness-tests-proxy-contracts-test-agent-api-test-context-py"></a>
 ### [`tests/proxy_contracts/test_agent_api_test_context.py`](../tests/proxy_contracts/test_agent_api_test_context.py)
 
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_agent_api_test_context.py::test_native_declaration_api_identity_lifecycle_and_early_body_checks`](../tests/proxy_contracts/test_agent_api_test_context.py#L175)
 - [`tests/proxy_contracts/test_agent_api_test_context.py::test_native_declaration_api_byte_bodies_and_failed_mutation_retention`](../tests/proxy_contracts/test_agent_api_test_context.py#L220)
@@ -1657,7 +1657,7 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 <a id="witness-tests-proxy-contracts-test-native-network-policy-py"></a>
 ### [`tests/proxy_contracts/test_native_network_policy.py`](../tests/proxy_contracts/test_native_network_policy.py)
 
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_native_network_policy.py::test_native_policy_two_agent_http_and_forged_identity`](../tests/proxy_contracts/test_native_network_policy.py#L191)
 - [`tests/proxy_contracts/test_native_network_policy.py::test_native_policy_runtime_guard_modes`](../tests/proxy_contracts/test_native_network_policy.py#L231)
@@ -1675,7 +1675,7 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 <a id="witness-tests-proxy-contracts-test-agent-api-policy-py"></a>
 ### [`tests/proxy_contracts/test_agent_api_policy.py`](../tests/proxy_contracts/test_agent_api_policy.py)
 
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_agent_api_policy.py::test_agent_api_policy_canonical_baseline_is_shared`](../tests/proxy_contracts/test_agent_api_policy.py#L121)
 - [`tests/proxy_contracts/test_agent_api_policy.py::test_agent_api_policy_read_uses_last_valid_reload`](../tests/proxy_contracts/test_agent_api_policy.py#L137)
@@ -1685,7 +1685,7 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 <a id="witness-tests-proxy-contracts-test-agent-api-policy-yaml-py"></a>
 ### [`tests/proxy_contracts/test_agent_api_policy_yaml.py`](../tests/proxy_contracts/test_agent_api_policy_yaml.py)
 
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_agent_api_policy_yaml.py::test_agent_api_yaml_temporal_values_preserve_source_types`](../tests/proxy_contracts/test_agent_api_policy_yaml.py#L51)
 - [`tests/proxy_contracts/test_agent_api_policy_yaml.py::test_agent_api_yaml_serialization_failure_keeps_loaded_enforcement`](../tests/proxy_contracts/test_agent_api_policy_yaml.py#L98)
@@ -1693,25 +1693,25 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 <a id="witness-tests-proxy-contracts-test-policy-authoring-py"></a>
 ### [`tests/proxy_contracts/test_policy_authoring.py`](../tests/proxy_contracts/test_policy_authoring.py)
 
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_policy_authoring.py::test_author_preserves_inline_identity_controls_and_rejects_changed_owned_blocks`](../tests/proxy_contracts/test_policy_authoring.py#L93)
 - [`tests/proxy_contracts/test_policy_authoring.py::test_generator_keeps_nondefault_policy_paths_and_sources_private`](../tests/proxy_contracts/test_policy_authoring.py#L122)
-Selection: phase `proxy` (host); phase `policy-recipe` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); phase `policy-recipe` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_policy_authoring.py::test_installed_authoring_feed_rdap_preview_activation_and_adverse_cases`](../tests/proxy_contracts/test_policy_authoring.py#L225)
-Selection: optional: select `SAFEYOLO_REAL_RESEARCH` = `1` (explicit bounded real provider/research run); phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: optional: select `SAFEYOLO_REAL_RESEARCH` = `1` (explicit bounded real provider/research run); phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_policy_authoring.py::test_installed_real_provider_and_research_run`](../tests/proxy_contracts/test_policy_authoring.py#L326)
 
 <a id="witness-tests-proxy-contracts-test-native-policy-cli-py"></a>
 ### [`tests/proxy_contracts/test_native_policy_cli.py`](../tests/proxy_contracts/test_native_policy_cli.py)
 
-Selection: phase `proxy` (host); phase `policy-recipe` (host); [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step !cancelled() && steps.installed_test_inputs.outcome == 'success'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); phase `policy-recipe` (host); [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step !cancelled() && steps.installed_test_inputs.outcome == 'success'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_native_policy_cli.py::test_candidate_evaluation_reports_actions_without_destination_contact`](../tests/proxy_contracts/test_native_policy_cli.py#L54)
 - [`tests/proxy_contracts/test_native_policy_cli.py::test_candidate_evaluation_preserves_captured_scores`](../tests/proxy_contracts/test_native_policy_cli.py#L129)
-Selection: phase `proxy` (host); [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step !cancelled() && steps.installed_test_inputs.outcome == 'success'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step !cancelled() && steps.installed_test_inputs.outcome == 'success'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_native_policy_cli.py::test_candidate_evaluation_uses_time_after_all_evidence_reads`](../tests/proxy_contracts/test_native_policy_cli.py#L223)
 - [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_stop_cleanup_accepts_inactive_native_process_record`](../tests/proxy_contracts/test_native_policy_cli.py#L565)
@@ -1749,7 +1749,7 @@ Selection: phase `proxy` (host); [focused-pr](../.github/workflows/proxy-rust.ym
 <a id="witness-tests-proxy-contracts-test-service-effect-assessment-py"></a>
 ### [`tests/proxy_contracts/test_service_effect_assessment.py`](../tests/proxy_contracts/test_service_effect_assessment.py)
 
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_service_effect_assessment.py::test_host_assessment_cli_reports_full_proposal_current_ceiling_and_unavailable_authority`](../tests/proxy_contracts/test_service_effect_assessment.py#L36)
 - [`tests/proxy_contracts/test_service_effect_assessment.py::test_host_package_guidance_is_shared_by_challenge_private_and_operator_review`](../tests/proxy_contracts/test_service_effect_assessment.py#L95)
@@ -1772,7 +1772,7 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 <a id="witness-tests-proxy-contracts-test-project-adoption-py"></a>
 ### [`tests/proxy_contracts/test_project_adoption.py`](../tests/proxy_contracts/test_project_adoption.py)
 
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_project_adoption.py::test_scoped_adoption_retains_same_candidate_bindings_and_full_inherited_authority`](../tests/proxy_contracts/test_project_adoption.py#L76)
 - [`tests/proxy_contracts/test_project_adoption.py::test_denial_changes_need_operator_owner_and_instance_scope_is_explicit`](../tests/proxy_contracts/test_project_adoption.py#L123)
@@ -1791,7 +1791,7 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 <a id="witness-tests-proxy-contracts-test-gateway-redirect-py"></a>
 ### [`tests/proxy_contracts/test_gateway_redirect.py`](../tests/proxy_contracts/test_gateway_redirect.py)
 
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_gateway_redirect.py::test_client_followed_gateway_redirect_keeps_vault_credential_at_owned_origin`](../tests/proxy_contracts/test_gateway_redirect.py#L193)
 - [`tests/proxy_contracts/test_gateway_redirect.py::test_client_that_reapplies_gateway_token_on_redirect_cannot_reach_new_authority`](../tests/proxy_contracts/test_gateway_redirect.py#L342)
@@ -1799,14 +1799,14 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 <a id="witness-tests-proxy-contracts-test-coding-client-auth-py"></a>
 ### [`tests/proxy_contracts/test_coding_client_auth.py`](../tests/proxy_contracts/test_coding_client_auth.py)
 
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_coding_client_auth.py::test_guided_owners_preserve_custody_denies_and_separate_readiness`](../tests/proxy_contracts/test_coding_client_auth.py#L90)
 
 <a id="witness-tests-proxy-contracts-test-native-credentials-cli-py"></a>
 ### [`tests/proxy_contracts/test_native_credentials_cli.py`](../tests/proxy_contracts/test_native_credentials_cli.py)
 
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_native_credentials_cli.py::test_surfaces_tolerates_atomic_snapshot_rename`](../tests/proxy_contracts/test_native_credentials_cli.py#L134)
 - [`tests/proxy_contracts/test_native_credentials_cli.py::test_surfaces_detects_credentials_in_present_files`](../tests/proxy_contracts/test_native_credentials_cli.py#L157)
@@ -1826,14 +1826,14 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 <a id="witness-tests-proxy-contracts-test-native-onepassword-cli-py"></a>
 ### [`tests/proxy_contracts/test_native_onepassword_cli.py`](../tests/proxy_contracts/test_native_onepassword_cli.py)
 
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_native_onepassword_cli.py::test_real_onepassword_resolves_only_after_host_approval`](../tests/proxy_contracts/test_native_onepassword_cli.py#L39)
 
 <a id="witness-tests-proxy-contracts-test-codex-approval-fallback-py"></a>
 ### [`tests/proxy_contracts/test_codex_approval_fallback.py`](../tests/proxy_contracts/test_codex_approval_fallback.py)
 
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_codex_approval_fallback.py::test_codex_routing_continues_after_explicit_approval`](../tests/proxy_contracts/test_codex_approval_fallback.py#L131)
 - [`tests/proxy_contracts/test_codex_approval_fallback.py::test_codex_routing_wait_keeps_refusal_and_cancellation`](../tests/proxy_contracts/test_codex_approval_fallback.py#L165)
@@ -1844,7 +1844,7 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 <a id="witness-tests-proxy-contracts-test-gateway-scope-py"></a>
 ### [`tests/proxy_contracts/test_gateway_scope.py`](../tests/proxy_contracts/test_gateway_scope.py)
 
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_gateway_scope.py::test_default_catalogue_credentials_reach_only_their_provider`](../tests/proxy_contracts/test_gateway_scope.py#L82)
 - [`tests/proxy_contracts/test_gateway_scope.py::test_installed_access_flow_probes_use_real_native_owner_scoping`](../tests/proxy_contracts/test_gateway_scope.py#L134)
@@ -1857,7 +1857,7 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 <a id="witness-tests-proxy-contracts-test-gateway-risk-approval-py"></a>
 ### [`tests/proxy_contracts/test_gateway_risk_approval.py`](../tests/proxy_contracts/test_gateway_risk_approval.py)
 
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_gateway_risk_approval.py::test_running_gateway_prompt_requires_audit_append`](../tests/proxy_contracts/test_gateway_risk_approval.py#L224)
 - [`tests/proxy_contracts/test_gateway_risk_approval.py::test_running_gateway_risk_approval_and_once_grant`](../tests/proxy_contracts/test_gateway_risk_approval.py#L311)
@@ -1866,7 +1866,7 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 <a id="witness-tests-proxy-contracts-test-service-route-challenge-py"></a>
 ### [`tests/proxy_contracts/test_service_route_challenge.py`](../tests/proxy_contracts/test_service_route_challenge.py)
 
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_service_route_challenge.py::test_adopted_questions_bind_pending_answers_and_operator_decisions`](../tests/proxy_contracts/test_service_route_challenge.py#L126)
 - [`tests/proxy_contracts/test_service_route_challenge.py::test_completed_check_survives_run_approval_and_receipt`](../tests/proxy_contracts/test_service_route_challenge.py#L163)
@@ -1882,7 +1882,7 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 <a id="witness-tests-proxy-contracts-test-shared-operator-approval-py"></a>
 ### [`tests/proxy_contracts/test_shared_operator_approval.py`](../tests/proxy_contracts/test_shared_operator_approval.py)
 
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_shared_operator_approval.py::test_continuity_wrong_port_skips_the_approved_vz_tls_authority`](../tests/proxy_contracts/test_shared_operator_approval.py#L133)
 - [`tests/proxy_contracts/test_shared_operator_approval.py::test_shared_operator_approval_is_scoped_and_retried`](../tests/proxy_contracts/test_shared_operator_approval.py#L164)
@@ -1893,7 +1893,7 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 <a id="witness-tests-proxy-contracts-test-operator-consumer-approval-py"></a>
 ### [`tests/proxy_contracts/test_operator_consumer_approval.py`](../tests/proxy_contracts/test_operator_consumer_approval.py)
 
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_operator_consumer_approval.py::test_retained_operator_client_approves_exact_native_network_scope`](../tests/proxy_contracts/test_operator_consumer_approval.py#L171)
 - [`tests/proxy_contracts/test_operator_consumer_approval.py::test_retained_operator_client_approves_and_denies_native_credentials`](../tests/proxy_contracts/test_operator_consumer_approval.py#L263)
@@ -1906,7 +1906,7 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 <a id="witness-tests-proxy-contracts-test-installed-shared-approvals-py"></a>
 ### [`tests/proxy_contracts/test_installed_shared_approvals.py`](../tests/proxy_contracts/test_installed_shared_approvals.py)
 
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_installed_shared_approvals.py::test_fresh_reviewer_attention_cutoff_records_all_prior_edges`](../tests/proxy_contracts/test_installed_shared_approvals.py#L32)
 - [`tests/proxy_contracts/test_installed_shared_approvals.py::test_helper_consumer_refuses_unowned_runtime_before_guest_effects`](../tests/proxy_contracts/test_installed_shared_approvals.py#L95)
@@ -1915,14 +1915,14 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 <a id="witness-tests-proxy-contracts-test-guard-approval-audit-py"></a>
 ### [`tests/proxy_contracts/test_guard_approval_audit.py`](../tests/proxy_contracts/test_guard_approval_audit.py)
 
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_guard_approval_audit.py::test_guard_prompt_waits_for_audit_append`](../tests/proxy_contracts/test_guard_approval_audit.py#L39)
 
 <a id="witness-tests-proxy-contracts-test-github-factory-access-py"></a>
 ### [`tests/proxy_contracts/test_github_factory_access.py`](../tests/proxy_contracts/test_github_factory_access.py)
 
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_github_factory_access.py::test_github_https_transport_and_enclosed_scope`](../tests/proxy_contracts/test_github_factory_access.py#L93)
 - [`tests/proxy_contracts/test_github_factory_access.py::test_github_binding_denies_unselected_operations`](../tests/proxy_contracts/test_github_factory_access.py#L144)
@@ -1931,14 +1931,14 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 <a id="witness-tests-proxy-contracts-test-media-recipe-gateway-py"></a>
 ### [`tests/proxy_contracts/test_media_recipe_gateway.py`](../tests/proxy_contracts/test_media_recipe_gateway.py)
 
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_media_recipe_gateway.py::test_media_dispatch_cannot_change_source_destination_job_or_command`](../tests/proxy_contracts/test_media_recipe_gateway.py#L28)
 
 <a id="witness-tests-proxy-contracts-test-control-updates-py"></a>
 ### [`tests/proxy_contracts/test_control_updates.py`](../tests/proxy_contracts/test_control_updates.py)
 
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_control_updates.py::test_signed_cli_push_receipt_is_separate_from_adoption`](../tests/proxy_contracts/test_control_updates.py#L111)
 - [`tests/proxy_contracts/test_control_updates.py::test_installed_signed_v1_v2_updates_enforce_checks_and_recover`](../tests/proxy_contracts/test_control_updates.py#L149)
@@ -1946,14 +1946,14 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 <a id="witness-tests-proxy-contracts-test-https-contract-py"></a>
 ### [`tests/proxy_contracts/test_https_contract.py`](../tests/proxy_contracts/test_https_contract.py)
 
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_https_contract.py::test_preserved_upstream_chain_variants`](../tests/proxy_contracts/test_https_contract.py#L86)
 - [`tests/proxy_contracts/test_https_contract.py::test_connect_has_no_http_path`](../tests/proxy_contracts/test_https_contract.py#L106)
-Selection: phase `proxy` (host); phase `package-tls` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); phase `package-tls` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_https_contract.py::test_https_origin_verification`](../tests/proxy_contracts/test_https_contract.py#L154)
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_https_contract.py::test_https_not_yet_valid_origin_certificate_is_rejected`](../tests/proxy_contracts/test_https_contract.py#L256)
 - [`tests/proxy_contracts/test_https_contract.py::test_https_origin_requires_client_certificate_before_http`](../tests/proxy_contracts/test_https_contract.py#L520)
@@ -1963,14 +1963,14 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 <a id="witness-tests-proxy-contracts-test-https-trust-continuity-py"></a>
 ### [`tests/proxy_contracts/test_https_trust_continuity.py`](../tests/proxy_contracts/test_https_trust_continuity.py)
 
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_https_trust_continuity.py::test_upstream_tls_uses_logical_name_sni_and_additional_ca`](../tests/proxy_contracts/test_https_trust_continuity.py#L152)
 
 <a id="witness-tests-proxy-contracts-test-raw-http-gateway-boundary-py"></a>
 ### [`tests/proxy_contracts/test_raw_http_gateway_boundary.py`](../tests/proxy_contracts/test_raw_http_gateway_boundary.py)
 
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_raw_http_gateway_boundary.py::test_raw_headers_framing_and_gateway_route_agree_with_forwarded_bytes`](../tests/proxy_contracts/test_raw_http_gateway_boundary.py#L216)
 - [`tests/proxy_contracts/test_raw_http_gateway_boundary.py::test_conflicting_request_framing_cannot_reinterpret_the_next_request`](../tests/proxy_contracts/test_raw_http_gateway_boundary.py#L414)
@@ -1979,14 +1979,14 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 <a id="witness-tests-proxy-contracts-test-allowed-chunked-framing-py"></a>
 ### [`tests/proxy_contracts/test_allowed_chunked_framing.py`](../tests/proxy_contracts/test_allowed_chunked_framing.py)
 
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_allowed_chunked_framing.py::test_allowed_chunked_request_finishes_at_origin`](../tests/proxy_contracts/test_allowed_chunked_framing.py#L187)
 
 <a id="witness-tests-proxy-contracts-test-authority-consistency-py"></a>
 ### [`tests/proxy_contracts/test_authority_consistency.py`](../tests/proxy_contracts/test_authority_consistency.py)
 
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_authority_consistency.py::test_absolute_authority_and_host_keep_credential_on_one_route`](../tests/proxy_contracts/test_authority_consistency.py#L356)
 - [`tests/proxy_contracts/test_authority_consistency.py::test_absolute_root_dot_host_and_userinfo_do_not_change_route`](../tests/proxy_contracts/test_authority_consistency.py#L414)
@@ -1999,7 +1999,7 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 <a id="witness-tests-proxy-contracts-test-authority-parent-fixture-py"></a>
 ### [`tests/proxy_contracts/test_authority_parent_fixture.py`](../tests/proxy_contracts/test_authority_parent_fixture.py)
 
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_authority_parent_fixture.py::test_established_connect_client_close_is_clean`](../tests/proxy_contracts/test_authority_parent_fixture.py#L59)
 - [`tests/proxy_contracts/test_authority_parent_fixture.py::test_established_connect_upstream_reset_is_still_an_error`](../tests/proxy_contracts/test_authority_parent_fixture.py#L73)
@@ -2010,7 +2010,7 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 <a id="witness-tests-proxy-contracts-test-http1-handoff-contract-py"></a>
 ### [`tests/proxy_contracts/test_http1_handoff_contract.py`](../tests/proxy_contracts/test_http1_handoff_contract.py)
 
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_http1_handoff_contract.py::test_http1_handoff_preserves_expect_and_bodyless_followups`](../tests/proxy_contracts/test_http1_handoff_contract.py#L294)
 - [`tests/proxy_contracts/test_http1_handoff_contract.py::test_http1_response_cancel_keeps_next_request_and_agent_decision_clean`](../tests/proxy_contracts/test_http1_handoff_contract.py#L357)
@@ -2020,7 +2020,7 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 <a id="witness-tests-proxy-contracts-test-http2-contract-py"></a>
 ### [`tests/proxy_contracts/test_http2_contract.py`](../tests/proxy_contracts/test_http2_contract.py)
 
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_http2_contract.py::test_h2_requests_rejection_closes_before_settings_ack`](../tests/proxy_contracts/test_http2_contract.py#L531)
 - [`tests/proxy_contracts/test_http2_contract.py::test_upload_response_wait_requires_origin_progress`](../tests/proxy_contracts/test_http2_contract.py#L592)
@@ -2036,7 +2036,7 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 <a id="witness-tests-proxy-contracts-test-http2-gate-py"></a>
 ### [`tests/proxy_contracts/test_http2_gate.py`](../tests/proxy_contracts/test_http2_gate.py)
 
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_http2_gate.py::test_early_response_retains_validated_upload_evidence`](../tests/proxy_contracts/test_http2_gate.py#L129)
 - [`tests/proxy_contracts/test_http2_gate.py::test_cold_and_warm_h2_streams_reach_origin_before_gate`](../tests/proxy_contracts/test_http2_gate.py#L196)
@@ -2059,20 +2059,20 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 <a id="witness-tests-proxy-contracts-test-http2-gate-timing-py"></a>
 ### [`tests/proxy_contracts/test_http2_gate_timing.py`](../tests/proxy_contracts/test_http2_gate_timing.py)
 
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_http2_gate_timing.py::test_gated_race_overlaps_direct_and_intercepted_but_serial_control_does_not`](../tests/proxy_contracts/test_http2_gate_timing.py#L67)
-Selection: optional: select `SAFEYOLO_H2_GATE_LIFECYCLE` = `1` (real idle timeout witness is opt-in); phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: optional: select `SAFEYOLO_H2_GATE_LIFECYCLE` = `1` (real idle timeout witness is opt-in); phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_http2_gate_timing.py::test_idle_session_closes_at_origin_and_next_stream_reconnects`](../tests/proxy_contracts/test_http2_gate_timing.py#L88)
-Selection: optional: select `SAFEYOLO_H2_GATE_BENCHMARK` = `1` (controlled timing lane is opt-in); phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: optional: select `SAFEYOLO_H2_GATE_BENCHMARK` = `1` (controlled timing lane is opt-in); phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_http2_gate_timing.py::test_100_warm_batches_direct_and_intercepted`](../tests/proxy_contracts/test_http2_gate_timing.py#L122)
 
 <a id="witness-tests-proxy-contracts-test-http-contract-py"></a>
 ### [`tests/proxy_contracts/test_http_contract.py`](../tests/proxy_contracts/test_http_contract.py)
 
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_http_contract.py::test_two_agent_http_policy_and_attribution`](../tests/proxy_contracts/test_http_contract.py#L44)
 - [`tests/proxy_contracts/test_http_contract.py::test_generated_request_ids_follow_owned_effects`](../tests/proxy_contracts/test_http_contract.py#L48)
@@ -2094,7 +2094,7 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 <a id="witness-tests-proxy-contracts-test-http-test-context-py"></a>
 ### [`tests/proxy_contracts/test_http_test_context.py`](../tests/proxy_contracts/test_http_test_context.py)
 
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_http_test_context.py::test_missing_context_blocks_before_parent_accept_without_waiting_for_body`](../tests/proxy_contracts/test_http_test_context.py#L171)
 - [`tests/proxy_contracts/test_http_test_context.py::test_valid_explicit_context_preserves_bodies_and_trusted_source_phases`](../tests/proxy_contracts/test_http_test_context.py#L193)
@@ -2106,14 +2106,14 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 <a id="witness-tests-proxy-contracts-test-request-headers-py"></a>
 ### [`tests/proxy_contracts/test_request_headers.py`](../tests/proxy_contracts/test_request_headers.py)
 
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_request_headers.py::test_source_header_hygiene_reaches_owned_origin`](../tests/proxy_contracts/test_request_headers.py#L52)
 
 <a id="witness-tests-proxy-contracts-test-request-streaming-inspection-py"></a>
 ### [`tests/proxy_contracts/test_request_streaming_inspection.py`](../tests/proxy_contracts/test_request_streaming_inspection.py)
 
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_request_streaming_inspection.py::test_request_inspection_before_and_after_streaming_boundary`](../tests/proxy_contracts/test_request_streaming_inspection.py#L289)
 - [`tests/proxy_contracts/test_request_streaming_inspection.py::test_log_only_body_rules_preserve_streaming_bytes_and_evidence`](../tests/proxy_contracts/test_request_streaming_inspection.py#L357)
@@ -2124,7 +2124,7 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 <a id="witness-tests-proxy-contracts-test-selected-ip-py"></a>
 ### [`tests/proxy_contracts/test_selected_ip.py`](../tests/proxy_contracts/test_selected_ip.py)
 
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_selected_ip.py::test_numeric_connect_selects_hostname_parent_and_linked_explain`](../tests/proxy_contracts/test_selected_ip.py#L89)
 - [`tests/proxy_contracts/test_selected_ip.py::test_ambiguous_connect_ends_without_any_outbound_attempt`](../tests/proxy_contracts/test_selected_ip.py#L143)
@@ -2146,7 +2146,7 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 <a id="witness-tests-proxy-contracts-test-te-gzip-handoff-py"></a>
 ### [`tests/proxy_contracts/test_te_gzip_handoff.py`](../tests/proxy_contracts/test_te_gzip_handoff.py)
 
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_te_gzip_handoff.py::test_transfer_coding_and_next_response`](../tests/proxy_contracts/test_te_gzip_handoff.py#L232)
 - [`tests/proxy_contracts/test_te_gzip_handoff.py::test_native_http10_rejects_unrepresentable_transfer_coding`](../tests/proxy_contracts/test_te_gzip_handoff.py#L267)
@@ -2156,7 +2156,7 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 <a id="witness-tests-proxy-contracts-test-tunnel-contract-py"></a>
 ### [`tests/proxy_contracts/test_tunnel_contract.py`](../tests/proxy_contracts/test_tunnel_contract.py)
 
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_tunnel_contract.py::test_parent_connect_failure_never_falls_back_to_direct_origin`](../tests/proxy_contracts/test_tunnel_contract.py#L227)
 - [`tests/proxy_contracts/test_tunnel_contract.py::test_parent_connect_failure_does_not_retry_same_request`](../tests/proxy_contracts/test_tunnel_contract.py#L350)
@@ -2177,14 +2177,14 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 - [`tests/proxy_contracts/test_tunnel_contract.py::test_incomplete_connect_client_half_close_does_not_dial_origin`](../tests/proxy_contracts/test_tunnel_contract.py#L1695)
 - [`tests/proxy_contracts/test_tunnel_contract.py::test_repeated_incomplete_connect_cancellation_reclaims_origin_and_process_resources`](../tests/proxy_contracts/test_tunnel_contract.py#L1841)
 - [`tests/proxy_contracts/test_tunnel_contract.py::test_concurrent_incomplete_connect_cancellation_records_resource_peak`](../tests/proxy_contracts/test_tunnel_contract.py#L2020)
-Selection: optional: select `SAFEYOLO_RUN_SSH_CONTRACT` = `1` (Opt-in owned OpenSSH daemon; requires installed ssh, ssh-keygen and sshd); phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: optional: select `SAFEYOLO_RUN_SSH_CONTRACT` = `1` (Opt-in owned OpenSSH daemon; requires installed ssh, ssh-keygen and sshd); phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_tunnel_contract.py::test_real_openssh_preserves_server_first_output_and_client_input`](../tests/proxy_contracts/test_tunnel_contract.py#L2248)
 
 <a id="witness-tests-proxy-contracts-test-websocket-contract-py"></a>
 ### [`tests/proxy_contracts/test_websocket_contract.py`](../tests/proxy_contracts/test_websocket_contract.py)
 
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_websocket_contract.py::test_d32_teardown_requires_proxy_control_delivery`](../tests/proxy_contracts/test_websocket_contract.py#L264)
 - [`tests/proxy_contracts/test_websocket_contract.py::test_complete_fragmented_messages`](../tests/proxy_contracts/test_websocket_contract.py#L298)
@@ -2210,7 +2210,7 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 <a id="witness-tests-proxy-contracts-test-sse-shutdown-py"></a>
 ### [`tests/proxy_contracts/test_sse_shutdown.py`](../tests/proxy_contracts/test_sse_shutdown.py)
 
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_sse_shutdown.py::test_early_sse_disconnect_exits_and_restarts`](../tests/proxy_contracts/test_sse_shutdown.py#L109)
 - [`tests/proxy_contracts/test_sse_shutdown.py::test_live_sse_response_shutdown_behavior`](../tests/proxy_contracts/test_sse_shutdown.py#L176)
@@ -2221,7 +2221,7 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 <a id="witness-tests-proxy-contracts-test-tunnel-audit-wait-py"></a>
 ### [`tests/proxy_contracts/test_tunnel_audit_wait.py`](../tests/proxy_contracts/test_tunnel_audit_wait.py)
 
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_tunnel_audit_wait.py::test_http_audit_wait_reads_delayed_complete_record`](../tests/proxy_contracts/test_tunnel_audit_wait.py#L14)
 - [`tests/proxy_contracts/test_tunnel_audit_wait.py::test_http_audit_wait_fails_for_missing_evidence`](../tests/proxy_contracts/test_tunnel_audit_wait.py#L36)
@@ -2229,7 +2229,7 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 <a id="witness-tests-proxy-contracts-test-configured-parent-boundary-py"></a>
 ### [`tests/proxy_contracts/test_configured_parent_boundary.py`](../tests/proxy_contracts/test_configured_parent_boundary.py)
 
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_configured_parent_boundary.py::test_configured_parent_http_connect_failure_and_direct_control`](../tests/proxy_contracts/test_configured_parent_boundary.py#L152)
 - [`tests/proxy_contracts/test_configured_parent_boundary.py::test_selected_parent_mixed_agents_http_connect_and_spoofed_headers`](../tests/proxy_contracts/test_configured_parent_boundary.py#L285)
@@ -2242,7 +2242,7 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 <a id="witness-tests-proxy-contracts-test-operator-budgets-py"></a>
 ### [`tests/proxy_contracts/test_operator_budgets.py`](../tests/proxy_contracts/test_operator_budgets.py)
 
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_operator_budgets.py::test_network_request_limit_scope_and_recovery`](../tests/proxy_contracts/test_operator_budgets.py#L197)
 - [`tests/proxy_contracts/test_operator_budgets.py::test_network_request_limit_recovers_after_refill`](../tests/proxy_contracts/test_operator_budgets.py#L277)
@@ -2254,7 +2254,7 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 <a id="witness-tests-proxy-contracts-test-agent-api-budgets-py"></a>
 ### [`tests/proxy_contracts/test_agent_api_budgets.py`](../tests/proxy_contracts/test_agent_api_budgets.py)
 
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_agent_api_budgets.py::test_agent_api_budgets_empty_schema_is_shared`](../tests/proxy_contracts/test_agent_api_budgets.py#L57)
 - [`tests/proxy_contracts/test_agent_api_budgets.py::test_agent_api_budgets_reuses_local_auth_and_method_checks`](../tests/proxy_contracts/test_agent_api_budgets.py#L71)
@@ -2266,7 +2266,7 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 <a id="witness-tests-proxy-contracts-test-connect-budgets-py"></a>
 ### [`tests/proxy_contracts/test_connect_budgets.py`](../tests/proxy_contracts/test_connect_budgets.py)
 
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_connect_budgets.py::test_network_connect_limit_recovers_after_refill`](../tests/proxy_contracts/test_connect_budgets.py#L77)
 - [`tests/proxy_contracts/test_connect_budgets.py::test_network_limits_count_reused_requests_and_fresh_tunnels`](../tests/proxy_contracts/test_connect_budgets.py#L197)
@@ -2275,7 +2275,7 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 <a id="witness-tests-proxy-contracts-test-circuit-bypass-py"></a>
 ### [`tests/proxy_contracts/test_circuit_bypass.py`](../tests/proxy_contracts/test_circuit_bypass.py)
 
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_circuit_bypass.py::test_policy_bypass_skips_request_checks_but_records_completed_failure`](../tests/proxy_contracts/test_circuit_bypass.py#L52)
 - [`tests/proxy_contracts/test_circuit_bypass.py::test_required_circuit_overrides_domain_and_client_bypass`](../tests/proxy_contracts/test_circuit_bypass.py#L85)
@@ -2284,7 +2284,7 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 <a id="witness-tests-proxy-contracts-test-circuit-completion-py"></a>
 ### [`tests/proxy_contracts/test_circuit_completion.py`](../tests/proxy_contracts/test_circuit_completion.py)
 
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_circuit_completion.py::test_only_complete_upstream_responses_change_live_failure_state`](../tests/proxy_contracts/test_circuit_completion.py#L115)
 - [`tests/proxy_contracts/test_circuit_completion.py::test_outer_connect_has_no_circuit_response_hook`](../tests/proxy_contracts/test_circuit_completion.py#L170)
@@ -2292,14 +2292,14 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 <a id="witness-tests-proxy-contracts-test-circuit-failure-recovery-py"></a>
 ### [`tests/proxy_contracts/test_circuit_failure_recovery.py`](../tests/proxy_contracts/test_circuit_failure_recovery.py)
 
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_circuit_failure_recovery.py::test_parent_failure_opens_only_its_host_and_half_open_probe_recovers`](../tests/proxy_contracts/test_circuit_failure_recovery.py#L85)
 
 <a id="witness-tests-proxy-contracts-test-circuit-reload-py"></a>
 ### [`tests/proxy_contracts/test_circuit_reload.py`](../tests/proxy_contracts/test_circuit_reload.py)
 
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_circuit_reload.py::test_policy_reload_preserves_live_circuit_state_and_uses_new_settings`](../tests/proxy_contracts/test_circuit_reload.py#L89)
 - [`tests/proxy_contracts/test_circuit_reload.py::test_old_admitted_response_uses_current_policy_after_reload`](../tests/proxy_contracts/test_circuit_reload.py#L151)
@@ -2308,7 +2308,7 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 <a id="witness-tests-proxy-contracts-test-operator-circuits-py"></a>
 ### [`tests/proxy_contracts/test_operator_circuits.py`](../tests/proxy_contracts/test_operator_circuits.py)
 
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_operator_circuits.py::test_operator_reset_reopens_admission_for_shared_completed_failures`](../tests/proxy_contracts/test_operator_circuits.py#L211)
 - [`tests/proxy_contracts/test_operator_circuits.py::test_circuit_controls_do_not_count_failures`](../tests/proxy_contracts/test_operator_circuits.py#L255)
@@ -2316,7 +2316,7 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 <a id="witness-tests-proxy-contracts-test-native-blackbox-lifecycle-py"></a>
 ### [`tests/proxy_contracts/test_native_blackbox_lifecycle.py`](../tests/proxy_contracts/test_native_blackbox_lifecycle.py)
 
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_native_blackbox_lifecycle.py::test_native_lifecycle_observes_changed_policy_while_admitted_sse_stays_live`](../tests/proxy_contracts/test_native_blackbox_lifecycle.py#L36)
 - [`tests/proxy_contracts/test_native_blackbox_lifecycle.py::test_native_lifecycle_load_observation_distinguishes_old_rejected_and_unapplied_policy`](../tests/proxy_contracts/test_native_blackbox_lifecycle.py#L83)
@@ -2330,14 +2330,14 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 <a id="witness-tests-proxy-contracts-test-lifecycle-batch-py"></a>
 ### [`tests/proxy_contracts/test_lifecycle_batch.py`](../tests/proxy_contracts/test_lifecycle_batch.py)
 
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_lifecycle_batch.py::test_mixed_cancellation_batches_drain_and_restart_same_listener`](../tests/proxy_contracts/test_lifecycle_batch.py#L258)
 
 <a id="witness-tests-proxy-contracts-test-readiness-py"></a>
 ### [`tests/proxy_contracts/test_readiness.py`](../tests/proxy_contracts/test_readiness.py)
 
-Selection: phase `proxy` (host); [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review')`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review')`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_readiness.py::test_readiness_waits_for_this_child`](../tests/proxy_contracts/test_readiness.py#L13)
 - [`tests/proxy_contracts/test_readiness.py::test_readiness_rejects_wrong_backend_marker`](../tests/proxy_contracts/test_readiness.py#L44)
@@ -2347,7 +2347,7 @@ Selection: phase `proxy` (host); [focused-pr](../.github/workflows/proxy-rust.ym
 <a id="witness-tests-proxy-contracts-test-first-agent-launch-py"></a>
 ### [`tests/proxy_contracts/test_first_agent_launch.py`](../tests/proxy_contracts/test_first_agent_launch.py)
 
-Selection: phase `proxy` (host); [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step !cancelled() && steps.installed_test_inputs.outcome == 'success'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step !cancelled() && steps.installed_test_inputs.outcome == 'success'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_first_agent_launch.py::test_first_run_numbered_decisions_show_and_enforce_their_real_scope`](../tests/proxy_contracts/test_first_agent_launch.py#L59)
 - [`tests/proxy_contracts/test_first_agent_launch.py::test_credential_picker_does_not_attribute_old_requests_to_a_recreated_name`](../tests/proxy_contracts/test_first_agent_launch.py#L95)
@@ -2376,7 +2376,7 @@ Selection: phase `proxy` (host); [focused-pr](../.github/workflows/proxy-rust.ym
 <a id="witness-tests-proxy-contracts-test-gateway-provider-py"></a>
 ### [`tests/proxy_contracts/test_gateway_provider.py`](../tests/proxy_contracts/test_gateway_provider.py)
 
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_gateway_provider.py::test_native_service_tokens_reach_gateway_with_credential_guard_enabled`](../tests/proxy_contracts/test_gateway_provider.py#L61)
 - [`tests/proxy_contracts/test_gateway_provider.py::test_native_unmapped_gateway_token_cannot_reach_parent`](../tests/proxy_contracts/test_gateway_provider.py#L166)
@@ -2387,14 +2387,14 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 <a id="witness-tests-proxy-contracts-test-native-provider-recovery-py"></a>
 ### [`tests/proxy_contracts/test_native_provider_recovery.py`](../tests/proxy_contracts/test_native_provider_recovery.py)
 
-Selection: optional: select `SAFEYOLO_971_RUNSC` explicitly (Explicit prepared provider-recovery Linux venue.); phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: optional: select `SAFEYOLO_971_RUNSC` explicitly (Explicit prepared provider-recovery Linux venue.); phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_native_provider_recovery.py::test_authorized_provider_survives_only_its_holder_loss`](../tests/proxy_contracts/test_native_provider_recovery.py#L109)
 
 <a id="witness-tests-proxy-contracts-test-desktop-waiting-page-py"></a>
 ### [`tests/proxy_contracts/test_desktop_waiting_page.py`](../tests/proxy_contracts/test_desktop_waiting_page.py)
 
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_desktop_waiting_page.py::test_silent_listener_recovers_in_same_page_with_live_history`](../tests/proxy_contracts/test_desktop_waiting_page.py#L128)
 - [`tests/proxy_contracts/test_desktop_waiting_page.py::test_hints_stalls_assets_access_and_log_bounds`](../tests/proxy_contracts/test_desktop_waiting_page.py#L161)
@@ -2407,7 +2407,7 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 <a id="witness-tests-proxy-contracts-test-native-coord-operator-py"></a>
 ### [`tests/proxy_contracts/test_native_coord_operator.py`](../tests/proxy_contracts/test_native_coord_operator.py)
 
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_native_coord_operator.py::test_installed_continuity_setup_uses_native_room_grants_and_readers`](../tests/proxy_contracts/test_native_coord_operator.py#L99)
 - [`tests/proxy_contracts/test_native_coord_operator.py::test_human_membership_and_signal_receipts_retain_the_canonical_effect`](../tests/proxy_contracts/test_native_coord_operator.py#L118)
@@ -2436,7 +2436,7 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 <a id="witness-tests-proxy-contracts-test-installed-coord-events-py"></a>
 ### [`tests/proxy_contracts/test_installed_coord_events.py`](../tests/proxy_contracts/test_installed_coord_events.py)
 
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_installed_coord_events.py::test_approval_event_allows_intervening_frames_and_still_matches_key`](../tests/proxy_contracts/test_installed_coord_events.py#L24)
 - [`tests/proxy_contracts/test_installed_coord_events.py::test_unrelated_event_traffic_cannot_extend_approval_deadline`](../tests/proxy_contracts/test_installed_coord_events.py#L40)
@@ -2445,7 +2445,7 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 <a id="witness-tests-proxy-contracts-test-native-factory-cli-py"></a>
 ### [`tests/proxy_contracts/test_native_factory_cli.py`](../tests/proxy_contracts/test_native_factory_cli.py)
 
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_native_factory_cli.py::test_setup_preview_keeps_exact_contract_and_approval_separate`](../tests/proxy_contracts/test_native_factory_cli.py#L152)
 - [`tests/proxy_contracts/test_native_factory_cli.py::test_setup_resumes_prepared_roles_without_reapplying_or_initializing_checkpoints`](../tests/proxy_contracts/test_native_factory_cli.py#L175)
@@ -2453,90 +2453,90 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 - [`tests/proxy_contracts/test_native_factory_cli.py::test_setup_approval_and_workspace_requirements_do_not_launch_roles`](../tests/proxy_contracts/test_native_factory_cli.py#L226)
 - [`tests/proxy_contracts/test_native_factory_cli.py::test_setup_keeps_explicit_codex_adoption_before_runtime_start`](../tests/proxy_contracts/test_native_factory_cli.py#L242)
 - [`tests/proxy_contracts/test_native_factory_cli.py::test_setup_repairs_stopped_staging_and_explicitly_changed_workspace`](../tests/proxy_contracts/test_native_factory_cli.py#L256)
-Selection: phase `proxy` (host); [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step !cancelled() && steps.installed_test_inputs.outcome == 'success'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step !cancelled() && steps.installed_test_inputs.outcome == 'success'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_native_factory_cli.py::test_installed_prepare_stages_codex_pi_and_retains_state_and_peer_grants`](../tests/proxy_contracts/test_native_factory_cli.py#L276)
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_native_factory_cli.py::test_installed_repo_map_reads_working_tree_and_reports_guidance`](../tests/proxy_contracts/test_native_factory_cli.py#L361)
 - [`tests/proxy_contracts/test_native_factory_cli.py::test_installed_doctor_checks_actual_direct_and_wrapped_role_commands`](../tests/proxy_contracts/test_native_factory_cli.py#L399)
-Selection: phase `proxy` (host); [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step !cancelled() && steps.installed_test_inputs.outcome == 'success'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step !cancelled() && steps.installed_test_inputs.outcome == 'success'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_native_factory_cli.py::test_doctor_rejects_failed_or_paused_command_with_a_healthy_runtime`](../tests/proxy_contracts/test_native_factory_cli.py#L475)
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_native_factory_cli.py::test_native_release_preserves_other_work_and_requires_canonical_audit`](../tests/proxy_contracts/test_native_factory_cli.py#L598)
 - [`tests/proxy_contracts/test_native_factory_cli.py::test_doctor_names_missing_role_executable_and_room_permission`](../tests/proxy_contracts/test_native_factory_cli.py#L637)
 - [`tests/proxy_contracts/test_native_factory_cli.py::test_factory_stop_interprets_lifecycle_errors`](../tests/proxy_contracts/test_native_factory_cli.py#L680)
 - [`tests/proxy_contracts/test_native_factory_cli.py::test_factory_run_does_not_boot_workers_without_coord`](../tests/proxy_contracts/test_native_factory_cli.py#L703)
 - [`tests/proxy_contracts/test_native_factory_cli.py::test_factory_run_does_not_boot_workers_when_room_provisioning_fails`](../tests/proxy_contracts/test_native_factory_cli.py#L716)
-Selection: phase `proxy` (host); [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step !cancelled() && steps.installed_test_inputs.outcome == 'success'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step !cancelled() && steps.installed_test_inputs.outcome == 'success'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_native_factory_cli.py::test_factory_run_requires_confirmation_before_any_role_starts`](../tests/proxy_contracts/test_native_factory_cli.py#L728)
-Selection: optional: select `SAFEYOLO_FACTORY_ACCEPTANCE_SOURCE` explicitly (Explicit disposable installed guided-setup acceptance root.); phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: optional: select `SAFEYOLO_FACTORY_ACCEPTANCE_SOURCE` explicitly (Explicit disposable installed guided-setup acceptance root.); phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_native_factory_cli.py::test_factory_setup_interruption_preserves_prepared_roles`](../tests/proxy_contracts/test_native_factory_cli.py#L755)
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_native_factory_cli.py::test_installed_claude_direction_reads_exact_envelope`](../tests/proxy_contracts/test_native_factory_cli.py#L839)
 - [`tests/proxy_contracts/test_native_factory_cli.py::test_installed_claude_direction_rejects_unmatched_envelope`](../tests/proxy_contracts/test_native_factory_cli.py#L861)
 - [`tests/proxy_contracts/test_native_factory_cli.py::test_installed_claude_direction_native_readback`](../tests/proxy_contracts/test_native_factory_cli.py#L872)
 - [`tests/proxy_contracts/test_native_factory_cli.py::test_pending_claude_caller_refuses_replaying_started_work`](../tests/proxy_contracts/test_native_factory_cli.py#L1189)
 - [`tests/proxy_contracts/test_native_factory_cli.py::test_pending_claude_caller_observes_setup_recovery_and_scoped_grants`](../tests/proxy_contracts/test_native_factory_cli.py#L1216)
-Selection: optional: select `SAFEYOLO_FACTORY_ACCEPTANCE_ROOT` explicitly (Explicit disposable installed Factory acceptance root.); phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: optional: select `SAFEYOLO_FACTORY_ACCEPTANCE_ROOT` explicitly (Explicit disposable installed Factory acceptance root.); phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_native_factory_cli.py::test_factory_pending_claude_work_survives_restart`](../tests/proxy_contracts/test_native_factory_cli.py#L1339)
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_native_factory_cli.py::test_pending_claude_case_preserves_other_factory_selections`](../tests/proxy_contracts/test_native_factory_cli.py#L1356)
-Selection: optional: select `SAFEYOLO_FACTORY_ACCEPTANCE_ROOT` explicitly (Explicit disposable installed Factory acceptance root.); phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: optional: select `SAFEYOLO_FACTORY_ACCEPTANCE_ROOT` explicitly (Explicit disposable installed Factory acceptance root.); phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_native_factory_cli.py::test_factory_run_executes_staged_worker_commands`](../tests/proxy_contracts/test_native_factory_cli.py#L1379)
 
 <a id="witness-tests-proxy-contracts-test-native-harness-attention-py"></a>
 ### [`tests/proxy_contracts/test_native_harness_attention.py`](../tests/proxy_contracts/test_native_harness_attention.py)
 
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_native_harness_attention.py::test_claude_streaming_refusal_keeps_native_connection`](../tests/proxy_contracts/test_native_harness_attention.py#L87)
-Selection: optional: select `SAFEYOLO_CLAUDE_ATTENTION_MODEL` explicitly (select an authorized real native Claude model explicitly); phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: optional: select `SAFEYOLO_CLAUDE_ATTENTION_MODEL` explicitly (select an authorized real native Claude model explicitly); phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_native_harness_attention.py::test_claude_streaming_idle_busy_recovery_and_attribution`](../tests/proxy_contracts/test_native_harness_attention.py#L124)
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_native_harness_attention.py::test_native_rpc_reader_retains_partial_and_complete_suffixes`](../tests/proxy_contracts/test_native_harness_attention.py#L438)
 - [`tests/proxy_contracts/test_native_harness_attention.py::test_native_requests_cannot_complete_frontend_or_attention_requests`](../tests/proxy_contracts/test_native_harness_attention.py#L462)
 - [`tests/proxy_contracts/test_native_harness_attention.py::test_claude_channel_canonical_submission_keeps_existing_tools`](../tests/proxy_contracts/test_native_harness_attention.py#L543)
 - [`tests/proxy_contracts/test_native_harness_attention.py::test_unsupported_attention_mode_fails_before_native_launch`](../tests/proxy_contracts/test_native_harness_attention.py#L599)
-Selection: optional: select `SAFEYOLO_PI_ATTENTION_MODEL` explicitly (select an authorized real Pi model explicitly); phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: optional: select `SAFEYOLO_PI_ATTENTION_MODEL` explicitly (select an authorized real Pi model explicitly); phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_native_harness_attention.py::test_pi_canonical_event_wakes_idle_native_session`](../tests/proxy_contracts/test_native_harness_attention.py#L609)
 - [`tests/proxy_contracts/test_native_harness_attention.py::test_pi_delivery_during_a_controlled_native_tool`](../tests/proxy_contracts/test_native_harness_attention.py#L649)
 - [`tests/proxy_contracts/test_native_harness_attention.py::test_pi_context_canonical_restart_and_operator_attribution`](../tests/proxy_contracts/test_native_harness_attention.py#L692)
-Selection: optional: select `SAFEYOLO_CODEX_ATTENTION_MODEL` explicitly (select an authorized real Codex model explicitly); phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: optional: select `SAFEYOLO_CODEX_ATTENTION_MODEL` explicitly (select an authorized real Codex model explicitly); phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_native_harness_attention.py::test_codex_canonical_event_wakes_idle_native_session`](../tests/proxy_contracts/test_native_harness_attention.py#L764)
 - [`tests/proxy_contracts/test_native_harness_attention.py::test_codex_delivery_during_a_controlled_native_tool`](../tests/proxy_contracts/test_native_harness_attention.py#L844)
 - [`tests/proxy_contracts/test_native_harness_attention.py::test_codex_context_canonical_restart_and_operator_attribution`](../tests/proxy_contracts/test_native_harness_attention.py#L923)
-Selection: optional: select `SAFEYOLO_GEMINI_ATTENTION_MODEL` explicitly (select an authorized real Gemini model explicitly); phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: optional: select `SAFEYOLO_GEMINI_ATTENTION_MODEL` explicitly (select an authorized real Gemini model explicitly); phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_native_harness_attention.py::test_gemini_canonical_event_wakes_idle_native_session`](../tests/proxy_contracts/test_native_harness_attention.py#L994)
 - [`tests/proxy_contracts/test_native_harness_attention.py::test_gemini_delivery_during_a_controlled_native_tool`](../tests/proxy_contracts/test_native_harness_attention.py#L1020)
 - [`tests/proxy_contracts/test_native_harness_attention.py::test_gemini_explicit_fallback_without_inference`](../tests/proxy_contracts/test_native_harness_attention.py#L1073)
 - [`tests/proxy_contracts/test_native_harness_attention.py::test_gemini_canonical_restart_duplicates_and_operator_attribution`](../tests/proxy_contracts/test_native_harness_attention.py#L1089)
-Selection: optional: select `SAFEYOLO_HERMES_ATTENTION_MODEL` explicitly (select an authorized real Hermes model explicitly); phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: optional: select `SAFEYOLO_HERMES_ATTENTION_MODEL` explicitly (select an authorized real Hermes model explicitly); phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_native_harness_attention.py::test_hermes_canonical_event_wakes_idle_native_session`](../tests/proxy_contracts/test_native_harness_attention.py#L1168)
 - [`tests/proxy_contracts/test_native_harness_attention.py::test_hermes_delivery_during_a_controlled_native_tool`](../tests/proxy_contracts/test_native_harness_attention.py#L1195)
 - [`tests/proxy_contracts/test_native_harness_attention.py::test_hermes_canonical_restart_and_operator_attribution`](../tests/proxy_contracts/test_native_harness_attention.py#L1254)
-Selection: optional: select `SAFEYOLO_HERMES_ATTENTION_MODEL` explicitly (select a configured native Hermes profile explicitly); phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: optional: select `SAFEYOLO_HERMES_ATTENTION_MODEL` explicitly (select a configured native Hermes profile explicitly); phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_native_harness_attention.py::test_hermes_explicit_fallback_and_scoped_catalog_without_inference`](../tests/proxy_contracts/test_native_harness_attention.py#L1311)
 
 <a id="witness-tests-proxy-contracts-test-watch-stream-recovery-py"></a>
 ### [`tests/proxy_contracts/test_watch_stream_recovery.py`](../tests/proxy_contracts/test_watch_stream_recovery.py)
 
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_watch_stream_recovery.py::test_watch_batches_cold_and_changed_signals_and_skips_unchanged_revisions`](../tests/proxy_contracts/test_watch_stream_recovery.py#L92)
 - [`tests/proxy_contracts/test_watch_stream_recovery.py::test_watch_reports_stream_failure_episodes_and_keeps_retrying`](../tests/proxy_contracts/test_watch_stream_recovery.py#L180)
@@ -2546,7 +2546,7 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 <a id="witness-tests-proxy-contracts-test-work-timeline-py"></a>
 ### [`tests/proxy_contracts/test_work_timeline.py`](../tests/proxy_contracts/test_work_timeline.py)
 
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_work_timeline.py::test_host_capacity`](../tests/proxy_contracts/test_work_timeline.py#L244)
 - [`tests/proxy_contracts/test_work_timeline.py::test_host_restart`](../tests/proxy_contracts/test_work_timeline.py#L311)
@@ -2561,7 +2561,7 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 <a id="witness-tests-proxy-contracts-test-timeline-journey-py"></a>
 ### [`tests/proxy_contracts/test_timeline_journey.py`](../tests/proxy_contracts/test_timeline_journey.py)
 
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_timeline_journey.py::test_ten_timeline_rows_use_one_admin_request`](../tests/proxy_contracts/test_timeline_journey.py#L179)
 - [`tests/proxy_contracts/test_timeline_journey.py::test_factory_batches_selected_work_and_follows_only_observed_blocker`](../tests/proxy_contracts/test_timeline_journey.py#L191)
@@ -2584,7 +2584,7 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 <a id="witness-tests-proxy-contracts-test-factory-monitor-py"></a>
 ### [`tests/proxy_contracts/test_factory_monitor.py`](../tests/proxy_contracts/test_factory_monitor.py)
 
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_factory_monitor.py::test_retained_attempts_and_audience_bytes`](../tests/proxy_contracts/test_factory_monitor.py#L45)
 - [`tests/proxy_contracts/test_factory_monitor.py::test_two_identities_report_effect_and_revocation`](../tests/proxy_contracts/test_factory_monitor.py#L87)
@@ -2593,7 +2593,7 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 <a id="witness-tests-proxy-contracts-test-native-ingress-observer-py"></a>
 ### [`tests/proxy_contracts/test_native_ingress_observer.py`](../tests/proxy_contracts/test_native_ingress_observer.py)
 
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_native_ingress_observer.py::test_ingress_native_defaults_trace_and_origin`](../tests/proxy_contracts/test_native_ingress_observer.py#L24)
 - [`tests/proxy_contracts/test_native_ingress_observer.py::test_ingress_refuses_native_disabled_or_warn_control`](../tests/proxy_contracts/test_native_ingress_observer.py#L74)
@@ -2602,7 +2602,7 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 <a id="witness-tests-proxy-contracts-test-native-managed-state-py"></a>
 ### [`tests/proxy_contracts/test_native_managed_state.py`](../tests/proxy_contracts/test_native_managed_state.py)
 
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_native_managed_state.py::test_installed_callers_keep_unavailable_managed_state_unverified`](../tests/proxy_contracts/test_native_managed_state.py#L22)
 
@@ -3007,7 +3007,7 @@ Selection: [test-addons](../.github/workflows/ci.yml) (conditional CI; condition
 <a id="witness-proxy-src-jobs-proxy-stream-rs-jobs-proxy-stream-tests"></a>
 ### [`proxy/src/jobs/proxy_stream.rs`](../proxy/src/jobs/proxy_stream.rs)
 
-Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`cargo test --manifest-path proxy/Cargo.toml --lib jobs::proxy_stream::tests::guest_cannot_select_host_transport_or_forge_authority -- --exact`](../proxy/src/jobs/proxy_stream.rs#L147)
 - [`cargo test --manifest-path proxy/Cargo.toml --lib jobs::proxy_stream::tests::gateway_header_preserves_the_services_selected_authentication -- --exact`](../proxy/src/jobs/proxy_stream.rs#L168)
@@ -3089,21 +3089,21 @@ Selection: [test-addons](../.github/workflows/ci.yml) (conditional CI; condition
 <a id="witness-tests-proxy-contracts-test-support-audit-recovery-py"></a>
 ### [`tests/proxy_contracts/test_support_audit_recovery.py`](../tests/proxy_contracts/test_support_audit_recovery.py)
 
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_support_audit_recovery.py::test_recurring_support_recovery_keeps_locks_and_rechecks_changed_generations`](../tests/proxy_contracts/test_support_audit_recovery.py#L108)
 
 <a id="witness-tests-proxy-contracts-test-shared-authority-assurance-py"></a>
 ### [`tests/proxy_contracts/test_shared_authority_assurance.py`](../tests/proxy_contracts/test_shared_authority_assurance.py)
 
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_shared_authority_assurance.py::test_deterministic_controller_observes_native_decisions_and_origin_effects`](../tests/proxy_contracts/test_shared_authority_assurance.py#L28)
 
 <a id="witness-proxy-tests-credential-http-codex-rs"></a>
 ### [`proxy/tests/credential_http/codex.rs`](../proxy/tests/credential_http/codex.rs)
 
-Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`cargo test --manifest-path proxy/Cargo.toml --test credential_http codex::imported_login_two_rotations_reload_restart_and_redaction -- --exact`](../proxy/tests/credential_http/codex.rs#L279)
 - [`cargo test --manifest-path proxy/Cargo.toml --test credential_http codex::credentials_do_not_inherit_other_origins_routes_clients_or_beneficiaries -- --exact`](../proxy/tests/credential_http/codex.rs#L393)
@@ -3121,7 +3121,7 @@ Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; co
 <a id="witness-proxy-tests-native-coord-reviews-rs"></a>
 ### [`proxy/tests/native_coord/reviews.rs`](../proxy/tests/native_coord/reviews.rs)
 
-Selection: ignored by default; [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only); step matrix.os == 'ubuntu-latest'`).
+Selection: ignored by default; [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only); step matrix.os == 'ubuntu-latest'`).
 
 - [`cargo test --manifest-path proxy/Cargo.toml --test native_coord reviews::code_and_report_checks_challenges_corrections_and_independent_dispositions -- --exact --ignored`](../proxy/tests/native_coord/reviews.rs#L100) — `#[ignore = "requires pinned NATS; real assigned checks, challenges and attributed dispositions"]`
 
@@ -3132,28 +3132,28 @@ Selection: ignored by default.
 
 - [`cargo test --manifest-path proxy/Cargo.toml --test native_coord work::self_stop_api_refuses_scope_bypass_and_retains_original_request -- --exact --ignored`](../proxy/tests/native_coord/work.rs#L39) — `#[cfg(target_os = "linux")]`; `#[ignore = "requires pinned NATS; controlled run authority, not an installed sandbox witness"]`
 - [`cargo test --manifest-path proxy/Cargo.toml --test native_coord work::commissioning_observation_and_followup_use_separate_selected_permissions -- --exact --ignored`](../proxy/tests/native_coord/work.rs#L196) — `#[ignore = "requires pinned NATS"]`
-Selection: ignored by default; [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only); step matrix.os == 'ubuntu-latest'`).
+Selection: ignored by default; [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only); step matrix.os == 'ubuntu-latest'`).
 
 - [`cargo test --manifest-path proxy/Cargo.toml --test native_coord work::native_work_claims_replay_identity_revocation_and_crash_recovery -- --exact --ignored`](../proxy/tests/native_coord/work.rs#L293) — `#[ignore = "requires pinned NATS; set SAFEYOLO_WORK_RETAIN_SECONDS=1800 for real duration proof"]`
 
 <a id="witness-proxy-tests-native-coord-outputs-rs"></a>
 ### [`proxy/tests/native_coord/outputs.rs`](../proxy/tests/native_coord/outputs.rs)
 
-Selection: ignored by default; [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only); step matrix.os == 'ubuntu-latest'`).
+Selection: ignored by default; [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only); step matrix.os == 'ubuntu-latest'`).
 
 - [`cargo test --manifest-path proxy/Cargo.toml --test native_coord outputs::retained_external_outputs_recover_once_or_reject_stale_publication -- --exact --ignored`](../proxy/tests/native_coord/outputs.rs#L23) — `#[ignore = "requires pinned NATS; isolated real publication, cancellation and restart boundaries"]`
 
 <a id="witness-proxy-tests-native-coord-attestations-rs"></a>
 ### [`proxy/tests/native_coord/attestations.rs`](../proxy/tests/native_coord/attestations.rs)
 
-Selection: ignored by default; [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only); step matrix.os == 'ubuntu-latest'`).
+Selection: ignored by default; [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only); step matrix.os == 'ubuntu-latest'`).
 
 - [`cargo test --manifest-path proxy/Cargo.toml --test native_coord attestations::native_attestations_exact_candidate_authorship_replay_and_recovery -- --exact --ignored`](../proxy/tests/native_coord/attestations.rs#L43) — `#[ignore = "requires pinned NATS; exact-target identity, authenticated evidence and interruption controls"]`
 
 <a id="witness-proxy-tests-native-coord-federation-rs"></a>
 ### [`proxy/tests/native_coord/federation.rs`](../proxy/tests/native_coord/federation.rs)
 
-Selection: ignored by default; [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only); step matrix.os == 'ubuntu-latest'`).
+Selection: ignored by default; [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only); step matrix.os == 'ubuntu-latest'`).
 
 - [`cargo test --manifest-path proxy/Cargo.toml --test native_coord federation::two_safeyolos_share_only_home_authority_across_partition_restart_and_revocation -- --exact --ignored`](../proxy/tests/native_coord/federation.rs#L267) — `#![cfg(target_os = "linux")]`; `#[ignore = "requires pinned NATS; two real owned native SafeYolo instances"]`
 Selection: ignored by default.
@@ -3163,14 +3163,14 @@ Selection: ignored by default.
 <a id="witness-proxy-src-coord-rooms-federation-tailscale-rs-coord-rooms-federation-tailscale-tests"></a>
 ### [`proxy/src/coord_rooms/federation/tailscale.rs`](../proxy/src/coord_rooms/federation/tailscale.rs)
 
-Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`cargo test --manifest-path proxy/Cargo.toml --lib coord_rooms::federation::tailscale::tests::a_private_address_or_subnet_route_does_not_identify_a_node -- --exact`](../proxy/src/coord_rooms/federation/tailscale.rs#L162)
 
 <a id="witness-proxy-src-external-ingress-tests-rs"></a>
 ### [`proxy/src/external_ingress/tests.rs`](../proxy/src/external_ingress/tests.rs)
 
-Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`cargo test --manifest-path proxy/Cargo.toml --lib external_ingress::tests::curl_http_connect_reuses_policy_credentials_budgets_and_scoped_store -- --exact`](../proxy/src/external_ingress/tests.rs#L247)
 - [`cargo test --manifest-path proxy/Cargo.toml --lib external_ingress::tests::occupied_bind_missing_replaced_target_remove_and_restart_preserve_owners -- --exact`](../proxy/src/external_ingress/tests.rs#L438)
@@ -3182,7 +3182,7 @@ Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; co
 <a id="witness-proxy-src-http-policy-checks-execution-tests-rs"></a>
 ### [`proxy/src/http/policy_checks/execution_tests.rs`](../proxy/src/http/policy_checks/execution_tests.rs)
 
-Selection: manual native phase `named-checks` (named execution receipt; ignored cases remain incomplete); [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: manual native phase `named-checks` (named execution receipt; ignored cases remain incomplete); [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`cargo test --manifest-path proxy/Cargo.toml --lib http::policy_checks::execution_tests::named_invocation_enforces_adoption_input_and_pending_authority -- --exact`](../proxy/src/http/policy_checks/execution_tests.rs#L127)
 - [`cargo test --manifest-path proxy/Cargo.toml --lib http::policy_checks::execution_tests::native_live_service_preserves_typed_results_cache_freshness_and_offline_preview -- --exact`](../proxy/src/http/policy_checks/execution_tests.rs#L253)
@@ -3194,7 +3194,7 @@ Selection: manual native phase `named-checks` (named execution receipt; ignored 
 Selection: manual native phase `named-checks` (named execution receipt; ignored cases remain incomplete); ignored by default.
 
 - [`cargo test --manifest-path proxy/Cargo.toml --lib http::policy_checks::execution_tests::native_installed_job_check_binds_observed_execution_and_reuses_only_valid_evidence -- --exact --ignored`](../proxy/src/http/policy_checks/execution_tests.rs#L847) — `#[ignore = "requires SAFEYOLO_POLICY_CHECK_PREPARED pointing to a prepared native instance"]`
-Selection: manual native phase `named-checks` (named execution receipt; ignored cases remain incomplete); [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: manual native phase `named-checks` (named execution receipt; ignored cases remain incomplete); [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`cargo test --manifest-path proxy/Cargo.toml --lib http::policy_checks::execution_tests::native_shutdown_joins_cancelled_check_transport_and_removes_its_listener -- --exact`](../proxy/src/http/policy_checks/execution_tests.rs#L1033)
 - [`cargo test --manifest-path proxy/Cargo.toml --lib http::policy_checks::execution_tests::native_service_check_keeps_scoped_credentials_and_saved_authority -- --exact`](../proxy/src/http/policy_checks/execution_tests.rs#L1081)
@@ -3203,7 +3203,7 @@ Selection: manual native phase `named-checks` (named execution receipt; ignored 
 <a id="witness-proxy-src-jobs-hyperlight-tests-rs"></a>
 ### [`proxy/src/jobs/hyperlight/tests.rs`](../proxy/src/jobs/hyperlight/tests.rs)
 
-Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`cargo test --manifest-path proxy/Cargo.toml --lib jobs::hyperlight::tests::live_console_precedes_completion_and_survives_cancellation -- --exact`](../proxy/src/jobs/hyperlight/tests.rs#L71)
 - [`cargo test --manifest-path proxy/Cargo.toml --lib jobs::hyperlight::tests::console_command_refuses_a_previous_invocations_file_before_spawn -- --exact`](../proxy/src/jobs/hyperlight/tests.rs#L132)
@@ -3233,7 +3233,7 @@ Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; co
 <a id="witness-tests-proxy-contracts-test-agent-api-config-py"></a>
 ### [`tests/proxy_contracts/test_agent_api_config.py`](../tests/proxy_contracts/test_agent_api_config.py)
 
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_agent_api_config.py::test_agent_api_config_fields_and_hash_are_shared`](../tests/proxy_contracts/test_agent_api_config.py#L64)
 - [`tests/proxy_contracts/test_agent_api_config.py::test_agent_api_config_reuses_local_auth_and_method_checks`](../tests/proxy_contracts/test_agent_api_config.py#L78)
@@ -3244,14 +3244,14 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 <a id="witness-tests-proxy-contracts-test-agent-api-status-py"></a>
 ### [`tests/proxy_contracts/test_agent_api_status.py`](../tests/proxy_contracts/test_agent_api_status.py)
 
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_agent_api_status.py::test_agent_api_status_counts_real_requests_and_preserves_state_on_reload`](../tests/proxy_contracts/test_agent_api_status.py#L33)
 
 <a id="witness-tests-proxy-contracts-test-operator-modes-and-listeners-py"></a>
 ### [`tests/proxy_contracts/test_operator_modes_and_listeners.py`](../tests/proxy_contracts/test_operator_modes_and_listeners.py)
 
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_operator_modes_and_listeners.py::test_retained_admin_client_mode_change_reaches_live_enforcement`](../tests/proxy_contracts/test_operator_modes_and_listeners.py#L36)
 - [`tests/proxy_contracts/test_operator_modes_and_listeners.py::test_retained_ignore_host_consumer_publishes_and_clears_native_entries`](../tests/proxy_contracts/test_operator_modes_and_listeners.py#L91)
@@ -3259,14 +3259,14 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 <a id="witness-tests-proxy-contracts-test-operator-task-api-py"></a>
 ### [`tests/proxy_contracts/test_operator_task_api.py`](../tests/proxy_contracts/test_operator_task_api.py)
 
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_operator_task_api.py::test_operator_client_registers_activates_and_clears_task_policy`](../tests/proxy_contracts/test_operator_task_api.py#L25)
 
 <a id="witness-tests-proxy-contracts-test-github-git-py"></a>
 ### [`tests/proxy_contracts/test_github_git.py`](../tests/proxy_contracts/test_github_git.py)
 
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_github_git.py::test_basic_git_password_is_substituted_by_the_native_gateway`](../tests/proxy_contracts/test_github_git.py#L49)
 - [`tests/proxy_contracts/test_github_git.py::test_real_git_fetch_push_approval_retry_and_provider_failure`](../tests/proxy_contracts/test_github_git.py#L196)
@@ -3274,7 +3274,7 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 <a id="witness-tests-proxy-contracts-test-native-dispatch-py"></a>
 ### [`tests/proxy_contracts/test_native_dispatch.py`](../tests/proxy_contracts/test_native_dispatch.py)
 
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_native_dispatch.py::test_native_request_authority_duplicate_and_durable_restart`](../tests/proxy_contracts/test_native_dispatch.py#L47)
 - [`tests/proxy_contracts/test_native_dispatch.py::test_withheld_ack_reconciles_same_envelope_without_second_publication`](../tests/proxy_contracts/test_native_dispatch.py#L87)
@@ -3288,7 +3288,7 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 <a id="witness-tests-proxy-contracts-test-native-mattermost-py"></a>
 ### [`tests/proxy_contracts/test_native_mattermost.py`](../tests/proxy_contracts/test_native_mattermost.py)
 
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_native_mattermost.py::test_native_foreground_recovers_verification_and_poll_failures`](../tests/proxy_contracts/test_native_mattermost.py#L392)
 - [`tests/proxy_contracts/test_native_mattermost.py::test_native_outage_diagnostics_are_strict_and_stale_authority_cannot_accept`](../tests/proxy_contracts/test_native_mattermost.py#L449)
@@ -3315,7 +3315,7 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 <a id="witness-tests-proxy-contracts-test-operational-events-py"></a>
 ### [`tests/proxy_contracts/test_operational_events.py`](../tests/proxy_contracts/test_operational_events.py)
 
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_operational_events.py::test_selected_attention_loss_restart_and_current_observation`](../tests/proxy_contracts/test_operational_events.py#L122)
 - [`tests/proxy_contracts/test_operational_events.py::test_audit_directory_sync_failure_stays_pending_then_retries_same_event`](../tests/proxy_contracts/test_operational_events.py#L207)
@@ -3326,7 +3326,7 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 <a id="witness-tests-proxy-contracts-test-outbound-effects-py"></a>
 ### [`tests/proxy_contracts/test_outbound_effects.py`](../tests/proxy_contracts/test_outbound_effects.py)
 
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_outbound_effects.py::test_completed_connect_trace_accepts_padded_pid`](../tests/proxy_contracts/test_outbound_effects.py#L83)
 - [`tests/proxy_contracts/test_outbound_effects.py::test_reserved_and_denied_requests_make_no_ip_connect`](../tests/proxy_contracts/test_outbound_effects.py#L91)
@@ -3335,7 +3335,7 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 <a id="witness-tests-proxy-contracts-test-single-event-log-py"></a>
 ### [`tests/proxy_contracts/test_single_event_log.py`](../tests/proxy_contracts/test_single_event_log.py)
 
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_single_event_log.py::test_selected_route_reaches_operator_logs_and_scoped_explain`](../tests/proxy_contracts/test_single_event_log.py#L40)
 - [`tests/proxy_contracts/test_single_event_log.py::test_failed_direct_attempt_is_not_delivery_and_missing_evidence_has_no_route`](../tests/proxy_contracts/test_single_event_log.py#L90)
@@ -3344,7 +3344,7 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 <a id="witness-tests-proxy-contracts-test-request-diagnosis-py"></a>
 ### [`tests/proxy_contracts/test_request_diagnosis.py`](../tests/proxy_contracts/test_request_diagnosis.py)
 
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_request_diagnosis.py::test_offline_pre_response_failure_stage`](../tests/proxy_contracts/test_request_diagnosis.py#L58)
 - [`tests/proxy_contracts/test_request_diagnosis.py::test_client_tls_failure_has_no_invented_inner_request`](../tests/proxy_contracts/test_request_diagnosis.py#L79)
@@ -3355,7 +3355,7 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 <a id="witness-tests-proxy-contracts-test-traffic-follow-py"></a>
 ### [`tests/proxy_contracts/test_traffic_follow.py`](../tests/proxy_contracts/test_traffic_follow.py)
 
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_traffic_follow.py::test_follow_selects_fields_and_agents_before_sse_completes`](../tests/proxy_contracts/test_traffic_follow.py#L68)
 - [`tests/proxy_contracts/test_traffic_follow.py::test_follow_observes_intercepted_https_without_test_context`](../tests/proxy_contracts/test_traffic_follow.py#L156)
@@ -3366,7 +3366,7 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 <a id="witness-tests-proxy-contracts-test-public-arm-install-workflow-py"></a>
 ### [`tests/proxy_contracts/test_public_arm_install_workflow.py`](../tests/proxy_contracts/test_public_arm_install_workflow.py)
 
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_public_arm_install_workflow.py::test_public_mode_selects_one_arm_job_and_keeps_old_mode`](../tests/proxy_contracts/test_public_arm_install_workflow.py#L40)
 - [`tests/proxy_contracts/test_public_arm_install_workflow.py::test_staged_onboarding_restores_checkout_imports`](../tests/proxy_contracts/test_public_arm_install_workflow.py#L171)
@@ -3388,14 +3388,14 @@ Selection: ignored by default.
 <a id="witness-proxy-tests-native-coord-continuation-rs"></a>
 ### [`proxy/tests/native_coord/continuation.rs`](../proxy/tests/native_coord/continuation.rs)
 
-Selection: ignored by default; [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only); step matrix.os == 'ubuntu-latest'`).
+Selection: ignored by default; [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only); step matrix.os == 'ubuntu-latest'`).
 
 - [`cargo test --manifest-path proxy/Cargo.toml --test native_coord continuation::continuation_recovers_once_and_retains_delivery_across_restart -- --exact --ignored`](../proxy/tests/native_coord/continuation.rs#L14) — `#[ignore = "requires pinned NATS; real commit interruption, discarded response and restart delivery"]`
 
 <a id="witness-proxy-tests-native-coord-diagnostics-rs"></a>
 ### [`proxy/tests/native_coord/diagnostics.rs`](../proxy/tests/native_coord/diagnostics.rs)
 
-Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`cargo test --manifest-path proxy/Cargo.toml --test native_coord diagnostics::failed_attention_resolution_preserves_each_source_position_and_its_failure -- --exact`](../proxy/tests/native_coord/diagnostics.rs#L123)
 - [`cargo test --manifest-path proxy/Cargo.toml --test native_coord diagnostics::tool_failure_preserves_original_and_bounded_reader_states -- --exact`](../proxy/tests/native_coord/diagnostics.rs#L174)
@@ -3410,7 +3410,7 @@ Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; co
 <a id="witness-proxy-tests-native-coord-factory-rs"></a>
 ### [`proxy/tests/native_coord/factory.rs`](../proxy/tests/native_coord/factory.rs)
 
-Selection: ignored by default; [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only); step matrix.os == 'ubuntu-latest'`).
+Selection: ignored by default; [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only); step matrix.os == 'ubuntu-latest'`).
 
 - [`cargo test --manifest-path proxy/Cargo.toml --test native_coord factory::factory_selection_enforces_native_obligations_for_direct_callers -- --exact --ignored`](../proxy/tests/native_coord/factory.rs#L69) — `#[ignore = "requires pinned NATS; real approved Factory and authenticated public API"]`
 Selection: ignored by default.
@@ -3430,7 +3430,7 @@ Selection: ignored by default.
 <a id="witness-proxy-tests-native-coord-federation-modes-rs"></a>
 ### [`proxy/tests/native_coord/federation/modes.rs`](../proxy/tests/native_coord/federation/modes.rs)
 
-Selection: ignored by default; [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only); step matrix.os == 'ubuntu-latest'`).
+Selection: ignored by default; [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only); step matrix.os == 'ubuntu-latest'`).
 
 - [`cargo test --manifest-path proxy/Cargo.toml --test native_coord federation::modes::renewal_and_explicit_rotation_preserve_retained_state_and_report_activation -- --exact --ignored`](../proxy/tests/native_coord/federation/modes.rs#L44) — `#![cfg(target_os = "linux")]`; `#[ignore = "requires pinned NATS; actual native certificate lifecycle"]`
 - [`cargo test --manifest-path proxy/Cargo.toml --test native_coord federation::modes::same_path_peer_rotation_reports_restart_until_broker_loads_new_credentials -- --exact --ignored`](../proxy/tests/native_coord/federation/modes.rs#L296) — `#![cfg(target_os = "linux")]`; `#[ignore = "requires pinned NATS; actual same-path credential rotation and activation"]`
@@ -3438,7 +3438,7 @@ Selection: ignored by default; [contracts](../.github/workflows/proxy-rust.yml) 
 <a id="witness-proxy-tests-native-coord-federation-operator-rs"></a>
 ### [`proxy/tests/native_coord/federation/operator.rs`](../proxy/tests/native_coord/federation/operator.rs)
 
-Selection: ignored by default; [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only); step matrix.os == 'ubuntu-latest'`).
+Selection: ignored by default; [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only); step matrix.os == 'ubuntu-latest'`).
 
 - [`cargo test --manifest-path proxy/Cargo.toml --test native_coord federation::operator::remote_saved_deciding_authority_preserves_the_canonical_pending_record -- --exact --ignored`](../proxy/tests/native_coord/federation/operator.rs#L44) — `#![cfg(target_os = "linux")]`; `#[ignore = "requires pinned NATS; two independently initialized native owners"]`
 Selection: ignored by default.
@@ -3459,13 +3459,13 @@ Selection: ignored by default.
 <a id="witness-proxy-tests-native-coord-federation-support-rs"></a>
 ### [`proxy/tests/native_coord/federation/support.rs`](../proxy/tests/native_coord/federation/support.rs)
 
-Selection: ignored by default; [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only); step matrix.os == 'ubuntu-latest'`).
+Selection: ignored by default; [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only); step matrix.os == 'ubuntu-latest'`).
 
 - [`cargo test --manifest-path proxy/Cargo.toml --test native_coord federation::support::authenticated_mutation_misrouted_to_another_trusted_instance_has_no_effect -- --exact --ignored`](../proxy/tests/native_coord/federation/support.rs#L197) — `#![cfg(target_os = "linux")]`; `#[ignore = "requires pinned NATS; deliberately route a mutation to another trusted owner"]`
 Selection: ignored by default.
 
 - [`cargo test --manifest-path proxy/Cargo.toml --test native_coord federation::support::core_support_survives_notification_outage_and_local_owner_can_restore_core -- --exact --ignored`](../proxy/tests/native_coord/federation/support.rs#L263) — `#![cfg(target_os = "linux")]`; `#[ignore = "requires pinned NATS; independently fail JetStream and Core"]`
-Selection: ignored by default; [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only); step matrix.os == 'ubuntu-latest'`).
+Selection: ignored by default; [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only); step matrix.os == 'ubuntu-latest'`).
 
 - [`cargo test --manifest-path proxy/Cargo.toml --test native_coord federation::support::remote_support_uses_owner_grants_receipts_and_independent_attention_sources -- --exact --ignored`](../proxy/tests/native_coord/federation/support.rs#L433) — `#![cfg(target_os = "linux")]`; `#[ignore = "requires pinned NATS; independent roots and controlled ingress runs"]`
 
@@ -3494,7 +3494,7 @@ Selection: ignored by default.
 <a id="witness-proxy-tests-native-coord-inventory-rs"></a>
 ### [`proxy/tests/native_coord/inventory.rs`](../proxy/tests/native_coord/inventory.rs)
 
-Selection: ignored by default; [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: ignored by default; [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`cargo test --manifest-path proxy/Cargo.toml --test native_coord inventory::native_inventory_uses_current_grants_and_fixture_provider_evidence_across_restart -- --exact --ignored`](../proxy/tests/native_coord/inventory.rs#L67) — `#[ignore = "requires pinned NATS; owns disposable native services"]`
 
@@ -3508,7 +3508,7 @@ Selection: ignored by default.
 <a id="witness-proxy-tests-native-coord-signals-rs"></a>
 ### [`proxy/tests/native_coord/signals.rs`](../proxy/tests/native_coord/signals.rs)
 
-Selection: ignored by default; [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: ignored by default; [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`cargo test --manifest-path proxy/Cargo.toml --test native_coord signals::native_watch_clears_signal_attached_between_host_checks_during_audit_outage -- --exact --ignored`](../proxy/tests/native_coord/signals.rs#L229) — `#[ignore = "requires pinned NATS for setup; attachment runs with audit and broker unavailable"]`
 - [`cargo test --manifest-path proxy/Cargo.toml --test native_coord signals::native_watch_clears_approval_attached_between_host_checks_during_audit_outage -- --exact --ignored`](../proxy/tests/native_coord/signals.rs#L235) — `#[ignore = "requires pinned NATS for setup; attachment runs with audit and broker unavailable"]`
@@ -3544,7 +3544,7 @@ Selection: ignored by default.
 <a id="witness-proxy-tests-credential-http-boundary-rs"></a>
 ### [`proxy/tests/credential_http/boundary.rs`](../proxy/tests/credential_http/boundary.rs)
 
-Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`cargo test --manifest-path proxy/Cargo.toml --test credential_http boundary::repeated_h1_fields_keep_credential_decisions_and_forwarding -- --exact`](../proxy/tests/credential_http/boundary.rs#L55)
 - [`cargo test --manifest-path proxy/Cargo.toml --test credential_http boundary::repeated_h2_fields_and_head_refusals_stay_at_proxy -- --exact`](../proxy/tests/credential_http/boundary.rs#L268)
@@ -3552,7 +3552,7 @@ Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; co
 <a id="witness-proxy-tests-credential-http-ghcr-rs"></a>
 ### [`proxy/tests/credential_http/ghcr.rs`](../proxy/tests/credential_http/ghcr.rs)
 
-Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`cargo test --manifest-path proxy/Cargo.toml --test credential_http ghcr::repeated_public_pull_reuse_concurrency_replacement_and_restart -- --exact`](../proxy/tests/credential_http/ghcr.rs#L287)
 - [`cargo test --manifest-path proxy/Cargo.toml --test credential_http ghcr::learned_tokens_keep_repeated_field_inspection_approvals_and_budgets -- --exact`](../proxy/tests/credential_http/ghcr.rs#L391)
@@ -3570,7 +3570,7 @@ Selection: ignored by default.
 <a id="witness-proxy-src-jobs-mediated-tests-rs"></a>
 ### [`proxy/src/jobs/mediated/tests.rs`](../proxy/src/jobs/mediated/tests.rs)
 
-Selection: manual native phase `mediated-services` (named execution receipt; ignored cases remain incomplete); [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: manual native phase `mediated-services` (named execution receipt; ignored cases remain incomplete); [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`cargo test --manifest-path proxy/Cargo.toml --lib jobs::mediated::tests::complete_large_evidence_is_chunked_and_off_scope_calls_are_denied -- --exact`](../proxy/src/jobs/mediated/tests.rs#L31)
 - [`cargo test --manifest-path proxy/Cargo.toml --lib jobs::mediated::tests::adopted_authentication_reaches_the_gateway_without_guest_override_or_token_evidence -- --exact`](../proxy/src/jobs/mediated/tests.rs#L149)
@@ -3605,7 +3605,7 @@ Selection: [test-addons](../.github/workflows/ci.yml) (conditional CI; condition
 <a id="witness-proxy-src-policy-checks-rs-policy-checks-tests"></a>
 ### [`proxy/src/policy/checks.rs`](../proxy/src/policy/checks.rs)
 
-Selection: manual native phase `named-checks` (named execution receipt; ignored cases remain incomplete); [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: manual native phase `named-checks` (named execution receipt; ignored cases remain incomplete); [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`cargo test --manifest-path proxy/Cargo.toml --lib policy::checks::tests::scoped_ipv6_keeps_required_checks_and_normalization_failure_uses_fallback -- --exact`](../proxy/src/policy/checks.rs#L1551)
 - [`cargo test --manifest-path proxy/Cargo.toml --lib policy::checks::tests::validation_rejects_unknown_types_scales_stages_and_influence -- --exact`](../proxy/src/policy/checks.rs#L1625)
@@ -3622,7 +3622,7 @@ Selection: manual native phase `named-checks` (named execution receipt; ignored 
 <a id="witness-proxy-src-policy-checks-rs-policy-checks-fixture-tests"></a>
 ### [`proxy/src/policy/checks.rs`](../proxy/src/policy/checks.rs)
 
-Selection: manual native phase `named-checks` (named execution receipt; ignored cases remain incomplete); [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: manual native phase `named-checks` (named execution receipt; ignored cases remain incomplete); [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`cargo test --manifest-path proxy/Cargo.toml --lib policy::checks::fixture_tests::reusable_fixture_preserves_allow_deny_unknown_and_expiry -- --exact`](../proxy/src/policy/checks.rs#L2161)
 - [`cargo test --manifest-path proxy/Cargo.toml --lib policy::checks::fixture_tests::preview_uses_native_warn_and_bypass_and_never_charges_network_budget -- --exact`](../proxy/src/policy/checks.rs#L2190)
@@ -3630,14 +3630,14 @@ Selection: manual native phase `named-checks` (named execution receipt; ignored 
 <a id="witness-proxy-src-policy-checks-rs-policy-checks-composition-edge-tests"></a>
 ### [`proxy/src/policy/checks.rs`](../proxy/src/policy/checks.rs)
 
-Selection: manual native phase `named-checks` (named execution receipt; ignored cases remain incomplete); [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: manual native phase `named-checks` (named execution receipt; ignored cases remain incomplete); [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`cargo test --manifest-path proxy/Cargo.toml --lib policy::checks::composition_edge_tests::non_finite_aggregate_cannot_assert_a_positive_condition -- --exact`](../proxy/src/policy/checks.rs#L2254)
 
 <a id="witness-proxy-src-policy-checks-execution-tests-rs"></a>
 ### [`proxy/src/policy/checks/execution/tests.rs`](../proxy/src/policy/checks/execution/tests.rs)
 
-Selection: manual native phase `named-checks` (named execution receipt; ignored cases remain incomplete); [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: manual native phase `named-checks` (named execution receipt; ignored cases remain incomplete); [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`cargo test --manifest-path proxy/Cargo.toml --lib policy::checks::execution::tests::returned_job_metadata_does_not_disclose_host_retained_dependency_bodies -- --exact`](../proxy/src/policy/checks/execution/tests.rs#L1)
 - [`cargo test --manifest-path proxy/Cargo.toml --lib policy::checks::execution::tests::admission_consumes_one_complete_host_capture_not_caller_normalized_facts -- --exact`](../proxy/src/policy/checks/execution/tests.rs#L32)
@@ -3649,14 +3649,14 @@ Selection: manual native phase `named-checks` (named execution receipt; ignored 
 <a id="witness-proxy-tests-native-policy-feeds-rs"></a>
 ### [`proxy/tests/native_policy_feeds.rs`](../proxy/tests/native_policy_feeds.rs)
 
-Selection: manual native phase `managed-feeds` (named execution receipt; ignored cases remain incomplete); [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: manual native phase `managed-feeds` (named execution receipt; ignored cases remain incomplete); [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`cargo test --manifest-path proxy/Cargo.toml --test native_policy_feeds assessment_keeps_adopted_feed_scope_and_expiry_without_reloading_its_path -- --exact`](../proxy/tests/native_policy_feeds.rs#L208)
 
 <a id="witness-tests-proxy-contracts-test-native-policy-feeds-py"></a>
 ### [`tests/proxy_contracts/test_native_policy_feeds.py`](../tests/proxy_contracts/test_native_policy_feeds.py)
 
-Selection: phase `proxy` (host); [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step !cancelled() && steps.installed_test_inputs.outcome == 'success'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step !cancelled() && steps.installed_test_inputs.outcome == 'success'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_native_policy_feeds.py::test_installed_refresh_preserves_literal_initial_and_redirect_endpoints`](../tests/proxy_contracts/test_native_policy_feeds.py#L188)
 - [`tests/proxy_contracts/test_native_policy_feeds.py::test_installed_refresh_after_rollback_recovers_unchanged_provider_membership`](../tests/proxy_contracts/test_native_policy_feeds.py#L203)
@@ -3670,7 +3670,7 @@ Selection: phase `proxy` (host); [focused-pr](../.github/workflows/proxy-rust.ym
 <a id="witness-proxy-src-coord-rooms-work-automatic-tests-rs"></a>
 ### [`proxy/src/coord_rooms/work/automatic_tests.rs`](../proxy/src/coord_rooms/work/automatic_tests.rs)
 
-Selection: manual native phase `before-after` (named execution receipt; ignored cases remain incomplete); [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: manual native phase `before-after` (named execution receipt; ignored cases remain incomplete); [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`cargo test --manifest-path proxy/Cargo.toml --lib coord_rooms::work::tests::automatic_tests::prerequisite_is_durable_before_creation_and_dispatches_once_under_concurrency -- --exact`](../proxy/src/coord_rooms/work/automatic_tests.rs#L514)
 - [`cargo test --manifest-path proxy/Cargo.toml --lib coord_rooms::work::tests::automatic_tests::prerequisite_success_survives_failed_protected_commit_and_exact_restart_replay -- --exact`](../proxy/src/coord_rooms/work/automatic_tests.rs#L648)
@@ -3699,35 +3699,35 @@ Selection: manual native phase `before-after` (named execution receipt; ignored 
 <a id="witness-tests-proxy-contracts-test-local-api-authorization-py-test-invalid-policy-startup-refuses-and-reload-keeps-denial"></a>
 ### [`tests/proxy_contracts/test_local_api_authorization.py::test_invalid_policy_startup_refuses_and_reload_keeps_denial`](../tests/proxy_contracts/test_local_api_authorization.py::test_invalid_policy_startup_refuses_and_reload_keeps_denial)
 
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_local_api_authorization.py::test_invalid_policy_startup_refuses_and_reload_keeps_denial`](../tests/proxy_contracts/test_local_api_authorization.py#L321)
 
 <a id="witness-tests-proxy-contracts-test-native-network-policy-py-test-native-policy-homoglyph-checks-the-source-matching-host"></a>
 ### [`tests/proxy_contracts/test_native_network_policy.py::test_native_policy_homoglyph_checks_the_source_matching_host`](../tests/proxy_contracts/test_native_network_policy.py::test_native_policy_homoglyph_checks_the_source_matching_host)
 
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_native_network_policy.py::test_native_policy_homoglyph_checks_the_source_matching_host`](../tests/proxy_contracts/test_native_network_policy.py#L270)
 
 <a id="witness-tests-proxy-contracts-test-native-network-policy-py-test-native-policy-homoglyph-authority-forms"></a>
 ### [`tests/proxy_contracts/test_native_network_policy.py::test_native_policy_homoglyph_authority_forms`](../tests/proxy_contracts/test_native_network_policy.py::test_native_policy_homoglyph_authority_forms)
 
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_native_network_policy.py::test_native_policy_homoglyph_authority_forms`](../tests/proxy_contracts/test_native_network_policy.py#L295)
 
 <a id="witness-tests-proxy-contracts-test-native-network-policy-py-test-native-policy-raw-decodable-mixed-script-ace"></a>
 ### [`tests/proxy_contracts/test_native_network_policy.py::test_native_policy_raw_decodable_mixed_script_ace`](../tests/proxy_contracts/test_native_network_policy.py::test_native_policy_raw_decodable_mixed_script_ace)
 
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_native_network_policy.py::test_native_policy_raw_decodable_mixed_script_ace`](../tests/proxy_contracts/test_native_network_policy.py#L385)
 
 <a id="witness-proxy-tests-network-guard-rs"></a>
 ### [`proxy/tests/network_guard.rs`](../proxy/tests/network_guard.rs)
 
-Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`cargo test --manifest-path proxy/Cargo.toml --test network_guard submission_exception_preserves_only_preceding_source_effects -- --exact`](../proxy/tests/network_guard.rs#L24)
 - [`cargo test --manifest-path proxy/Cargo.toml --test network_guard transport_ace_inspection_preserves_policy_host_and_precedes_budget -- --exact`](../proxy/tests/network_guard.rs#L122)
@@ -3744,14 +3744,14 @@ Selection: ignored by default.
 <a id="witness-proxy-tests-host-names-rs"></a>
 ### [`proxy/tests/host_names.rs`](../proxy/tests/host_names.rs)
 
-Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`cargo test --manifest-path proxy/Cargo.toml --test host_names decoded_punycode_keeps_network_guard_inspection -- --exact`](../proxy/tests/host_names.rs#L1)
 
 <a id="witness-proxy-component-tests-inspection-host-names-rs"></a>
 ### [`proxy/component-tests/inspection/host_names.rs`](../proxy/component-tests/inspection/host_names.rs)
 
-Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`cargo test --manifest-path proxy/src/inspection/Cargo.toml --lib host_names_tests::source_ace_case_and_ascii_fast_paths_remain_explicit -- --exact`](../proxy/component-tests/inspection/host_names.rs#L3)
 - [`cargo test --manifest-path proxy/src/inspection/Cargo.toml --lib host_names_tests::nameprep_uses_pinned_mapping_normalization_composition_and_bidi -- --exact`](../proxy/component-tests/inspection/host_names.rs#L34)
@@ -3768,7 +3768,7 @@ Selection: ignored by default.
 <a id="witness-proxy-tests-credentials-rs"></a>
 ### [`proxy/tests/credentials.rs`](../proxy/tests/credentials.rs)
 
-Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`cargo test --manifest-path proxy/Cargo.toml --test credentials native_open_ignores_old_vault_files_and_persists_only_an_external_reference -- --exact`](../proxy/tests/credentials.rs#L29)
 - [`cargo test --manifest-path proxy/Cargo.toml --test credentials native_storage_is_created_only_for_writers_and_uses_a_marked_random_key -- --exact`](../proxy/tests/credentials.rs#L76)
@@ -3794,7 +3794,7 @@ Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; co
 <a id="witness-proxy-component-tests-inspection-credential-detection-rs"></a>
 ### [`proxy/component-tests/inspection/credential_detection.rs`](../proxy/component-tests/inspection/credential_detection.rs)
 
-Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`cargo test --manifest-path proxy/src/inspection/Cargo.toml --lib credential_detection_tests::defaults_rules_extract_basic_bearer_and_preserve_fingerprints_without_secrets -- --exact`](../proxy/component-tests/inspection/credential_detection.rs#L12)
 - [`cargo test --manifest-path proxy/src/inspection/Cargo.toml --lib credential_detection_tests::default_huggingface_rule_requires_a_complete_credential -- --exact`](../proxy/component-tests/inspection/credential_detection.rs#L59)
@@ -3802,7 +3802,7 @@ Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; co
 Selection: ignored by default.
 
 - [`cargo test --manifest-path proxy/src/inspection/Cargo.toml --lib credential_detection_tests::header_detection_catalogue_entropy_and_extraction_match_python -- --exact --ignored`](../proxy/component-tests/inspection/credential_detection.rs#L190) — `#[ignore = "historical Python oracle; set SAFEYOLO_POLICY_PYTHON"]`
-Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`cargo test --manifest-path proxy/src/inspection/Cargo.toml --lib credential_detection_tests::empty_regex_truthiness_and_empty_entropy_failure_remain_distinct -- --exact`](../proxy/component-tests/inspection/credential_detection.rs#L323)
 - [`cargo test --manifest-path proxy/src/inspection/Cargo.toml --lib credential_detection_tests::configured_credential_headers_are_ineligible_subscription_companions_even_when_detection_is_disabled -- --exact`](../proxy/component-tests/inspection/credential_detection.rs#L393)
@@ -3810,7 +3810,7 @@ Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; co
 <a id="witness-proxy-tests-credential-guard-rs"></a>
 ### [`proxy/tests/credential_guard.rs`](../proxy/tests/credential_guard.rs)
 
-Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`cargo test --manifest-path proxy/Cargo.toml --test credential_guard nonempty_bearers_are_credentials_independent_of_entropy -- --exact`](../proxy/tests/credential_guard.rs#L79)
 - [`cargo test --manifest-path proxy/Cargo.toml --test credential_guard source_order_charges_credential_then_baseline_network_for_each_detection -- --exact`](../proxy/tests/credential_guard.rs#L135)
@@ -3821,14 +3821,14 @@ Selection: ignored by default.
 
 - [`cargo test --manifest-path proxy/Cargo.toml --test credential_guard addon_wire_audit_trace_and_repeated_budget_charges_match_python -- --exact --ignored`](../proxy/tests/credential_guard.rs#L355) — `#[ignore = "historical Python oracle; set SAFEYOLO_POLICY_PYTHON"]`
 - [`cargo test --manifest-path proxy/Cargo.toml --test credential_guard policy_hash_reload_and_cached_failures_match_live_python_guard -- --exact --ignored`](../proxy/tests/credential_guard.rs#L476) — `#[ignore = "historical Python oracle; set SAFEYOLO_POLICY_PYTHON"]`
-Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`cargo test --manifest-path proxy/Cargo.toml --test credential_guard clones_share_violation_counters_and_invalid_events_do_not_spend_budget -- --exact`](../proxy/tests/credential_guard.rs#L546)
 
 <a id="witness-proxy-src-http-flow-recording-tests-rs"></a>
 ### [`proxy/src/http/flow_recording/tests.rs`](../proxy/src/http/flow_recording/tests.rs)
 
-Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`cargo test --manifest-path proxy/Cargo.toml --lib http::flow_recording::tests::gateway_header_redaction_matches_existing_flow_recorder_contract -- --exact`](../proxy/src/http/flow_recording/tests.rs#L25)
 - [`cargo test --manifest-path proxy/Cargo.toml --lib http::flow_recording::tests::record_builder_matches_fourteen_actual_source_projections -- --exact`](../proxy/src/http/flow_recording/tests.rs#L116)
@@ -3840,7 +3840,7 @@ Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; co
 Selection: ignored by default.
 
 - [`cargo test --manifest-path proxy/Cargo.toml --lib http::flow_recording::tests::production_container_source_dispatch_stays_reproducible -- --exact --ignored`](../proxy/src/http/flow_recording/tests.rs#L936) — `#[ignore = "requires the retained Python 3.12 mitmproxy environment"]`
-Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`cargo test --manifest-path proxy/Cargo.toml --lib http::flow_recording::tests::circuit_response_exception_stops_later_hooks_but_keeps_wire_and_committed_state -- --exact`](../proxy/src/http/flow_recording/tests.rs#L961)
 - [`cargo test --manifest-path proxy/Cargo.toml --lib http::flow_recording::tests::probe_reached_terminals_skip_once_without_capturing_evidence -- --exact`](../proxy/src/http/flow_recording/tests.rs#L1113)
@@ -3850,7 +3850,7 @@ Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; co
 <a id="witness-proxy-src-observations-tests-rs"></a>
 ### [`proxy/src/observations/tests.rs`](../proxy/src/observations/tests.rs)
 
-Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`cargo test --manifest-path proxy/Cargo.toml --lib observations::tests::item_and_byte_limits_report_exact_canonical_loss_including_tail -- --exact`](../proxy/src/observations/tests.rs#L133)
 - [`cargo test --manifest-path proxy/Cargo.toml --lib observations::tests::a_slow_consumer_loses_only_its_own_sequences -- --exact`](../proxy/src/observations/tests.rs#L182)
@@ -3873,7 +3873,7 @@ Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; co
 <a id="witness-proxy-src-packet-capture-tests-rs"></a>
 ### [`proxy/src/packet_capture/tests.rs`](../proxy/src/packet_capture/tests.rs)
 
-Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`cargo test --manifest-path proxy/Cargo.toml --lib packet_capture::tests::compat_projection_is_deterministic_segmented_and_self_identifying -- --exact`](../proxy/src/packet_capture/tests.rs#L92)
 - [`cargo test --manifest-path proxy/Cargo.toml --lib packet_capture::tests::refused_profiles_remote_tcp_and_secret_config_remain_explicit -- --exact`](../proxy/src/packet_capture/tests.rs#L162)
@@ -3899,7 +3899,7 @@ Selection: ignored by default.
 <a id="witness-proxy-component-tests-audit-nsm-rs"></a>
 ### [`proxy/component-tests/audit/nsm.rs`](../proxy/component-tests/audit/nsm.rs)
 
-Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`cargo test --manifest-path proxy/src/audit/Cargo.toml --lib nsm::tests::response_and_socket_progress_preserve_metadata_without_accepting_content -- --exact`](../proxy/component-tests/audit/nsm.rs#L79)
 - [`cargo test --manifest-path proxy/src/audit/Cargo.toml --lib nsm::tests::writer_and_reader_preserve_namespace_and_many_to_one_correlation -- --exact`](../proxy/component-tests/audit/nsm.rs#L138)
@@ -3921,7 +3921,7 @@ Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; co
 <a id="witness-proxy-src-connection-events-novelty-tests-rs"></a>
 ### [`proxy/src/connection_events/novelty/tests.rs`](../proxy/src/connection_events/novelty/tests.rs)
 
-Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`cargo test --manifest-path proxy/Cargo.toml --lib connection_events::novelty::tests::fifo_repeats_eviction_and_tls_after_eviction_are_bounded -- --exact`](../proxy/src/connection_events/novelty/tests.rs#L48)
 - [`cargo test --manifest-path proxy/Cargo.toml --lib connection_events::novelty::tests::only_comparable_full_origin_certificates_advance_the_baseline -- --exact`](../proxy/src/connection_events/novelty/tests.rs#L112)
@@ -3947,7 +3947,7 @@ Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; co
 <a id="witness-proxy-src-signals-control-updates-tests-rs"></a>
 ### [`proxy/src/signals/control_updates/tests.rs`](../proxy/src/signals/control_updates/tests.rs)
 
-Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`cargo test --manifest-path proxy/Cargo.toml --lib signals::control_updates::tests::signed_native_update_rejects_tamper_wrong_publisher_and_unknown_primitive -- --exact`](../proxy/src/signals/control_updates/tests.rs#L115)
 - [`cargo test --manifest-path proxy/Cargo.toml --lib signals::control_updates::tests::receipt_does_not_adopt_automatic_revisions_are_coherent_and_withdrawal_does_not_oscillate -- --exact`](../proxy/src/signals/control_updates/tests.rs#L145)
@@ -3958,10 +3958,10 @@ Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; co
 <a id="witness-proxy-tests-native-signals-rs"></a>
 ### [`proxy/tests/native_signals.rs`](../proxy/tests/native_signals.rs)
 
-Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`cargo test --manifest-path proxy/Cargo.toml --test native_signals advisory_numeric_wire_round_trips_with_the_current_json_features -- --exact`](../proxy/tests/native_signals.rs#L283)
-Selection: ignored by default; [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: ignored by default; [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`cargo test --manifest-path proxy/Cargo.toml --test native_signals renewed_finding_refreshes_the_list_without_repeating_approval -- --exact --ignored`](../proxy/tests/native_signals.rs#L299) — `#[ignore = "requires the approved NATS binary via SAFEYOLO_COORD_NATS_BINARY"]`
 - [`cargo test --manifest-path proxy/Cargo.toml --test native_signals push_two_instances_recovery_local_changes_and_real_scoped_response -- --exact --ignored`](../proxy/tests/native_signals.rs#L428) — `#[ignore = "requires the approved NATS binary via SAFEYOLO_COORD_NATS_BINARY"]`
@@ -3969,14 +3969,14 @@ Selection: ignored by default; [contracts](../.github/workflows/proxy-rust.yml) 
 <a id="witness-tests-proxy-contracts-test-codex-approval-fallback-py-test-codex-routing-wait-timeout-leaves-approval-pending-without-replay"></a>
 ### [`tests/proxy_contracts/test_codex_approval_fallback.py::test_codex_routing_wait_timeout_leaves_approval_pending_without_replay`](../tests/proxy_contracts/test_codex_approval_fallback.py::test_codex_routing_wait_timeout_leaves_approval_pending_without_replay)
 
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_codex_approval_fallback.py::test_codex_routing_wait_timeout_leaves_approval_pending_without_replay`](../tests/proxy_contracts/test_codex_approval_fallback.py#L202)
 
 <a id="witness-proxy-tests-native-operator-cli-rs"></a>
 ### [`proxy/tests/native_operator_cli.rs`](../proxy/tests/native_operator_cli.rs)
 
-Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`cargo test --manifest-path proxy/Cargo.toml --test native_operator_cli requesting_context_rejects_forged_authority_and_contains_terminal_spoofing -- --exact`](../proxy/tests/native_operator_cli.rs#L185)
 - [`cargo test --manifest-path proxy/Cargo.toml --test native_operator_cli context_timeout_offline_and_changed_identity_leave_decisions_available -- --exact`](../proxy/tests/native_operator_cli.rs#L412)
@@ -3984,7 +3984,7 @@ Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; co
 Selection: ignored by default.
 
 - [`cargo test --manifest-path proxy/Cargo.toml --test native_operator_cli requesting_context_uses_real_coord_attention_and_the_authenticated_reply -- --exact --ignored`](../proxy/tests/native_operator_cli.rs#L571) — `#[ignore = "requires the reviewed NATS binary; run the focused approval context witness"]`
-Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`cargo test --manifest-path proxy/Cargo.toml --test native_operator_cli docker_file_access_approval_shows_the_enforced_source_and_write_bounds -- --exact`](../proxy/tests/native_operator_cli.rs#L723)
 - [`cargo test --manifest-path proxy/Cargo.toml --test native_operator_cli pending_gateway_approval_uses_existing_grants_and_survives_restart_without_replay -- --exact`](../proxy/tests/native_operator_cli.rs#L786)
@@ -4013,7 +4013,7 @@ Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; co
 <a id="witness-tests-proxy-contracts-test-native-project-cli-py"></a>
 ### [`tests/proxy_contracts/test_native_project_cli.py`](../tests/proxy_contracts/test_native_project_cli.py)
 
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_native_project_cli.py::test_minimal_no_deployment_uncommitted_source_and_declared_diff`](../tests/proxy_contracts/test_native_project_cli.py#L92)
 - [`tests/proxy_contracts/test_native_project_cli.py::test_full_native_composition_and_local_values`](../tests/proxy_contracts/test_native_project_cli.py#L114)
@@ -4029,7 +4029,7 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 <a id="witness-tests-proxy-contracts-test-project-launch-py"></a>
 ### [`tests/proxy_contracts/test_project_launch.py`](../tests/proxy_contracts/test_project_launch.py)
 
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_project_launch.py::test_first_review_has_fixed_default_local_values_and_selected_instance`](../tests/proxy_contracts/test_project_launch.py#L62)
 - [`tests/proxy_contracts/test_project_launch.py::test_noninteractive_missing_choices_never_prompt_or_submit_review`](../tests/proxy_contracts/test_project_launch.py#L90)
@@ -4053,7 +4053,7 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 <a id="witness-proxy-project-src-choices-rs-choices-tests"></a>
 ### [`proxy/project/src/choices.rs`](../proxy/project/src/choices.rs)
 
-Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`cargo test --manifest-path proxy/project/Cargo.toml --lib choices::tests::discovery_stays_in_the_selected_directory -- --exact`](../proxy/project/src/choices.rs#L100)
 - [`cargo test --manifest-path proxy/project/Cargo.toml --lib choices::tests::choices_keep_types_and_fixed_requirements -- --exact`](../proxy/project/src/choices.rs#L116)
@@ -4061,7 +4061,7 @@ Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; co
 <a id="witness-proxy-project-src-tests-rs"></a>
 ### [`proxy/project/src/tests.rs`](../proxy/project/src/tests.rs)
 
-Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`cargo test --manifest-path proxy/project/Cargo.toml --lib tests::minimal_and_application_edits_need_neither_git_nor_deployment -- --exact`](../proxy/project/src/tests.rs#L23)
 - [`cargo test --manifest-path proxy/project/Cargo.toml --lib tests::shared_pinned_content_reproduces_without_copying_and_refuses_substitution -- --exact`](../proxy/project/src/tests.rs#L42)
@@ -4078,7 +4078,7 @@ Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; co
 <a id="witness-tests-proxy-contracts-test-native-desktop-approvals-py"></a>
 ### [`tests/proxy_contracts/test_native_desktop_approvals.py`](../tests/proxy_contracts/test_native_desktop_approvals.py)
 
-Selection: phase `proxy` (host); [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_native_desktop_approvals.py::test_typed_desktop_action_binds_approval_and_keeps_preview_access_with_operator`](../tests/proxy_contracts/test_native_desktop_approvals.py#L165)
 - [`tests/proxy_contracts/test_native_desktop_approvals.py::test_interrupted_desktop_action_reports_unknown_without_replaying`](../tests/proxy_contracts/test_native_desktop_approvals.py#L333)
@@ -4086,7 +4086,7 @@ Selection: phase `proxy` (host); [focused-pr](../.github/workflows/proxy-rust.ym
 <a id="witness-tests-proxy-contracts-test-native-expiry-py"></a>
 ### [`tests/proxy_contracts/test_native_expiry.py`](../tests/proxy_contracts/test_native_expiry.py)
 
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_native_expiry.py::test_mattermost_expiry_and_stale_duplicate_without_watch_or_command_centre`](../tests/proxy_contracts/test_native_expiry.py#L47)
 - [`tests/proxy_contracts/test_native_expiry.py::test_mattermost_reports_audit_failure_without_repeating_renewal`](../tests/proxy_contracts/test_native_expiry.py#L58)
@@ -4096,7 +4096,7 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 <a id="witness-proxy-project-src-adoption-tests-rs"></a>
 ### [`proxy/project/src/adoption_tests.rs`](../proxy/project/src/adoption_tests.rs)
 
-Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`cargo test --manifest-path proxy/project/Cargo.toml --lib adoption::tests::scoped_composition_preserves_inherited_authority_identities_and_unrelated_source -- --exact`](../proxy/project/src/adoption_tests.rs#L45)
 - [`cargo test --manifest-path proxy/project/Cargo.toml --lib adoption::tests::instance_scope_is_operator_selected_and_changes_are_explicit -- --exact`](../proxy/project/src/adoption_tests.rs#L76)
@@ -4114,7 +4114,7 @@ Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; co
 <a id="witness-tests-proxy-contracts-test-project-lifecycle-py"></a>
 ### [`tests/proxy_contracts/test_project_lifecycle.py`](../tests/proxy_contracts/test_project_lifecycle.py)
 
-Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`tests/proxy_contracts/test_project_lifecycle.py::test_prepare_uses_adopted_bytes_and_reuses_identity_setup_and_authentication`](../tests/proxy_contracts/test_project_lifecycle.py#L53)
 - [`tests/proxy_contracts/test_project_lifecycle.py::test_preparation_failure_reports_reached_state_and_resumes_same_owner`](../tests/proxy_contracts/test_project_lifecycle.py#L87)
@@ -4133,7 +4133,7 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 <a id="witness-proxy-project-src-lifecycle-rs-lifecycle-tests"></a>
 ### [`proxy/project/src/lifecycle.rs`](../proxy/project/src/lifecycle.rs)
 
-Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
 - [`cargo test --manifest-path proxy/project/Cargo.toml --lib lifecycle::tests::fresh_identity_confirmation_does_not_make_an_unchanged_factory_need_restart -- --exact`](../proxy/project/src/lifecycle.rs#L147)
 - [`cargo test --manifest-path proxy/project/Cargo.toml --lib lifecycle::tests::identity_and_fixed_model_are_checked_without_narrowing_other_authority -- --exact`](../proxy/project/src/lifecycle.rs#L170)

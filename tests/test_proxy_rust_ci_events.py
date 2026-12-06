@@ -179,6 +179,7 @@ def test_ready_transition_does_not_cancel_the_same_head_focused_run() -> None:
     assert workflow["concurrency"]["group"] == (
         "${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}-"
         "${{ inputs.packages_only && inputs.package_architecture || '' }}"
+        "${{ inputs.windows_proxy_only && '-windows-proxy' || '' }}"
     )
     assert workflow["concurrency"]["cancel-in-progress"] == "${{ github.event.action != 'ready_for_review' }}"
     assert "ready_for_review" in workflow[True]["pull_request"]["types"]
@@ -189,14 +190,17 @@ def test_ready_transition_does_not_cancel_the_same_head_focused_run() -> None:
 
 def cancels_run(workflow: dict, running_event: str, incoming_event: str,
                 ref: str = "refs/heads/master", action: str = "",
-                running_packages: str = "", incoming_packages: str = "") -> bool:
+                running_packages: str = "", incoming_packages: str = "",
+                running_windows: bool = False, incoming_windows: bool = False) -> bool:
     concurrency = workflow["concurrency"]
 
-    def group(event: str, packages: str) -> str:
+    def group(event: str, packages: str, windows: bool) -> str:
         rendered = concurrency["group"]
         for key, value in (("workflow", workflow["name"]), ("ref", ref), ("event_name", event)):
             rendered = rendered.replace("${{ github." + key + " }}", value)
         rendered = rendered.replace("${{ inputs.packages_only && inputs.package_architecture || '' }}", packages)
+        rendered = rendered.replace("${{ inputs.windows_proxy_only && '-windows-proxy' || '' }}",
+                                    "-windows-proxy" if windows else "")
         assert "${{" not in rendered, rendered
         return rendered
 
@@ -205,7 +209,24 @@ def cancels_run(workflow: dict, running_event: str, incoming_event: str,
         assert cancel == "${{ github.event.action != 'ready_for_review' }}"
         cancel = action != "ready_for_review"
     assert isinstance(cancel, bool)
-    return cancel and group(running_event, running_packages) == group(incoming_event, incoming_packages)
+    return cancel and group(running_event, running_packages, running_windows) == group(incoming_event, incoming_packages, incoming_windows)
+
+
+def test_windows_diagnostic_does_not_cancel_normal_dispatches():
+    workflow = rust_workflow()
+    assert not cancels_run(workflow, "workflow_dispatch", "workflow_dispatch", incoming_windows=True)
+    assert not cancels_run(workflow, "workflow_dispatch", "workflow_dispatch", running_windows=True)
+    assert cancels_run(workflow, "workflow_dispatch", "workflow_dispatch", running_windows=True, incoming_windows=True)
+
+
+@pytest.mark.parametrize("job_name", ["host-executor", "package-inputs", "guest-inputs", "contracts"])
+def test_windows_diagnostic_excludes_other_manual_work(job_name):
+    condition = rust_workflow()["jobs"][job_name]["if"]
+    condition = condition.replace("github.event_name", repr("workflow_dispatch"))
+    condition = condition.replace("github.event.action", repr(""))
+    condition = condition.replace("inputs.windows_proxy_only", "True").replace("inputs.packages_only", "False")
+    condition = condition.replace("&&", " and ").replace("||", " or ").replace("!True", "not True").replace("!False", "not False")
+    assert not eval(condition, {"__builtins__": {}})
 
 
 def test_package_dispatch_does_not_cancel_contracts_or_another_package_group():
@@ -716,7 +737,7 @@ def test_linux_input_callers_pin_the_supported_ubuntu_runtime_baseline(workflow_
 def test_full_matrix_is_overnight_or_explicit_and_uses_the_exact_head() -> None:
     job = rust_workflow()["jobs"]["contracts"]
     assert " ".join(job["if"].split()) == (
-        "github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)"
+        "github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)"
     )
     assert job["strategy"]["matrix"]["os"] == ["ubuntu-latest", "macos-latest"]
     checkout = job["steps"][0]
