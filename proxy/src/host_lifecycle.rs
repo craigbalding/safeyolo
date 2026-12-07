@@ -2688,7 +2688,7 @@ async fn invoke_launcher(agent: &Agent, record: &Value) -> Result<(), Error> {
 }
 
 pub(crate) fn validate_host_script(path: &std::path::Path) -> Result<(), Error> {
-    if !crate::host_files::is_executable(&path) {
+    if !crate::host_files::is_executable(path) {
         return Err("Host launcher is missing or not executable".into());
     }
     validate_host_path(path)

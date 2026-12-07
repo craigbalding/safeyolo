@@ -226,11 +226,7 @@ pub(crate) async fn run(root: &Path, arguments: &[String]) -> Result<Value, Erro
         }
         [command, path] if command == "credential" => {
             use std::io::Write;
-            let mut file = fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .mode(0o600)
-                .open(path)?;
+            let mut file = crate::host_files::create_private(Path::new(path))?;
             let secret = zeroize::Zeroizing::new(format!(
                 "{}{}",
                 uuid::Uuid::new_v4().simple(),

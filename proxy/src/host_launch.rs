@@ -958,6 +958,8 @@ async fn run_inner(args: &[String]) -> Result<i32, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
+    use std::os::unix::fs::PermissionsExt;
 
     #[cfg(target_os = "linux")]
     #[tokio::test]

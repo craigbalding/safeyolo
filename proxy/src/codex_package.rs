@@ -288,6 +288,8 @@ fn stage(package: &Path, home: &Path) -> Result<(), Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
+    use std::os::unix::fs::PermissionsExt;
 
     #[test]
     fn extract_preserves_complete_package_and_rejects_damaged_archives() {

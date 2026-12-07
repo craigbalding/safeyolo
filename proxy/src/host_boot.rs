@@ -91,6 +91,13 @@ pub(crate) fn mount(spec: &str) -> Result<(PathBuf, String, bool), Error> {
     let host = Path::new(parts[0]).canonicalize()?;
     let source_type = host.metadata()?.file_type();
     if !source_type.is_dir() {
+        #[cfg(windows)]
+        let kind = if source_type.is_file() {
+            "regular file"
+        } else {
+            "non-directory filesystem entry"
+        };
+        #[cfg(unix)]
         let kind = if source_type.is_file() {
             "regular file"
         } else if source_type.is_fifo() {
@@ -368,6 +375,7 @@ pub async fn stage(agent: &Agent, ip: &str, run_id: &str) -> Result<Value, Error
         };
         if source.is_file() {
             fs::copy(source, share.join(name))?;
+            #[cfg(unix)]
             fs::set_permissions(share.join(name), fs::Permissions::from_mode(0o644))?;
         }
     }
@@ -377,11 +385,11 @@ pub async fn stage(agent: &Agent, ip: &str, run_id: &str) -> Result<Value, Error
     )?;
     let guest_sudo = host_package.join("assets/guest/guest-sudo");
     if guest_sudo.is_file() {
-        crate::guest_commands::copy_executable(
-            &guest_sudo,
-            &share.join("guest-sudo"),
-            guest_sudo.metadata()?.permissions().mode(),
-        )?;
+        #[cfg(unix)]
+        let mode = guest_sudo.metadata()?.permissions().mode();
+        #[cfg(windows)]
+        let mode = 0o755;
+        crate::guest_commands::copy_executable(&guest_sudo, &share.join("guest-sudo"), mode)?;
     }
     fs::write(share.join("agent-name"), &agent.name)?;
     fs::write(

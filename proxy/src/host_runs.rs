@@ -351,7 +351,10 @@ pub(crate) async fn control(name: &str, mut request: Value) -> Result<Value, Err
             }
             pid
         };
+        #[cfg(unix)]
         let (reader, mut writer) = socket.into_split();
+        #[cfg(windows)]
+        let (reader, mut writer) = tokio::io::split(socket);
         writer.write_all(&bytes).await?;
         writer.write_all(b"\n").await?;
         let mut reader = tokio::io::BufReader::new(reader);

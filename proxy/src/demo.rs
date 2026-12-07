@@ -399,7 +399,15 @@ impl Demo {
                 return Err(error);
             }
         };
-        let metadata = workspace.metadata()?;
+        #[cfg(unix)]
+        let workspace_identity = {
+            let metadata = workspace.metadata()?;
+            (metadata.dev(), metadata.ino())
+        };
+        #[cfg(windows)]
+        let workspace_identity = crate::host_files::identity(
+            &safeyolo_host_executor::windows::open_metadata(&workspace)?,
+        )?;
         Ok(Self {
             agent,
             original,
@@ -409,7 +417,7 @@ impl Demo {
             destination: None,
             proxy_record: None,
             run_id: None,
-            workspace_identity: (metadata.dev(), metadata.ino()),
+            workspace_identity,
         })
     }
     async fn boot(&mut self) -> Result<(), Error> {
@@ -538,7 +546,13 @@ impl Demo {
             return Err("Demo guest stop is unverified; files were preserved".into());
         }
         let metadata = fs::symlink_metadata(&self.workspace)?;
-        if !metadata.is_dir() || (metadata.dev(), metadata.ino()) != self.workspace_identity {
+        #[cfg(unix)]
+        let same_identity = (metadata.dev(), metadata.ino()) == self.workspace_identity;
+        #[cfg(windows)]
+        let same_identity = crate::host_files::identity(
+            &safeyolo_host_executor::windows::open_metadata(&self.workspace)?,
+        )? == self.workspace_identity;
+        if !metadata.is_dir() || !same_identity {
             return Err("Demo workspace was replaced; its files were preserved".into());
         }
         #[cfg(target_os = "linux")]

@@ -266,11 +266,11 @@ nodes:
         - path: proxy/src/audit/file_lock.rs
           sha256: 9bf1d87db423bd9a75a498ef73d5868f84558711c903b346763299d5c4bd2cba
         - path: proxy/src/host_boot.rs
-          sha256: c00010b35268f09fd909e0ea59e6ab953e44b1e274be2b3f1cc6cf44d9d5b328
+          sha256: d1e2c72e8ef71dbad7cb2b9f2955f2a6be9d5036db654c16176a284b20cf7767
         - path: guest/build-rootfs.sh
           sha256: ebb58e7846c94e308e5d1c8ba64380c5a5e52e6e5218d4609000698a8afb1612
         - path: proxy/src/jobs.rs
-          sha256: 10468e13597620789e318676c5589b700299d9abe757c601f0da6cf826874d92
+          sha256: 60d74124e13d2f5b0c08eabd2952cf33a9032926afa0b9e8c1e8785486432f07
         - path: proxy/src/jobs/input.rs
           sha256: d7127ef7c4535bb999e3334fce663ee476de785bf9fffd86c4a0ac7382757599
         - path: tests/blackbox/host/job_sandbox.py
@@ -377,7 +377,7 @@ nodes:
         - path: proxy/src/audit/file_lock.rs
           sha256: 9bf1d87db423bd9a75a498ef73d5868f84558711c903b346763299d5c4bd2cba
         - path: proxy/src/jobs.rs
-          sha256: 10468e13597620789e318676c5589b700299d9abe757c601f0da6cf826874d92
+          sha256: 60d74124e13d2f5b0c08eabd2952cf33a9032926afa0b9e8c1e8785486432f07
         - path: proxy/src/jobs/input.rs
           sha256: d7127ef7c4535bb999e3334fce663ee476de785bf9fffd86c4a0ac7382757599
         - path: proxy/src/jobs/macos.rs
@@ -732,7 +732,7 @@ nodes:
         - path: proxy/src/agent_api/coord/federation/tests.rs
           sha256: 1bd1a7bb1b05f9c8672679b4abc354946887c5fd23c07e8e5695f6bd380cbb5f
         - path: proxy/src/coord_rooms/federation.rs
-          sha256: b31ae297fa729774a7855868b216e270d4141711f7528123d549ff702c6e4528
+          sha256: bd23918e2a14c012a0aaa7093a20f62e5dc6aa7036a25765cec4bd002d6c5e5c
         - path: proxy/src/coord_rooms/federation/tests.rs
           sha256: 4571c76b42f2c8559a653fc73c947504bd054250ffadb02211a421bc4b555adc
         - path: proxy/src/coord_federation_schema.sql

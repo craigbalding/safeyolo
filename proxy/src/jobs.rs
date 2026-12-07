@@ -852,14 +852,18 @@ pub async fn command(config: &Path, args: &[String]) -> Result<i32, Error> {
         if matches!(spec.engine, JobEngine::Platform) {
             return Err("--console-file requires a Hyperlight engine".into());
         }
-        Some(
+        #[cfg(unix)]
+        let file = {
             tokio::fs::OpenOptions::new()
                 .write(true)
                 .create_new(true)
                 .mode(0o600)
                 .open(path)
-                .await?,
-        )
+                .await?
+        };
+        #[cfg(windows)]
+        let file = tokio::fs::File::from_std(crate::host_files::create_private(Path::new(path))?);
+        Some(file)
     } else {
         None
     };

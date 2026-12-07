@@ -513,11 +513,15 @@ async fn prepare_downloaded_guest(
     // allocates missing ranges after consent and uses its saved host settings.
     #[cfg(target_os = "linux")]
     let mapping = crate::linux_host::current_mapping();
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "macos")]
     let mapping = Ok::<_, Error>(crate::linux_host::Mapping::for_bases(
         crate::linux_host::ARCHIVE_BASE,
         crate::linux_host::ARCHIVE_BASE,
     ));
+    #[cfg(windows)]
+    let mapping = Err::<crate::linux_host::Mapping, Error>(
+        "Linux guest import mapping is unavailable on native Windows".into(),
+    );
     let mapping = match mapping {
         Ok(mapping) => mapping,
         Err(error) => {
