@@ -180,6 +180,7 @@ def test_ready_transition_does_not_cancel_the_same_head_focused_run() -> None:
         "${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}-"
         "${{ inputs.packages_only && inputs.package_architecture || '' }}"
         "${{ inputs.windows_proxy_only && '-windows-proxy' || '' }}"
+        "${{ inputs.windows_proxy_reuse_run && '-runtime-only' || '' }}"
     )
     assert workflow["concurrency"]["cancel-in-progress"] == "${{ github.event.action != 'ready_for_review' }}"
     assert "ready_for_review" in workflow[True]["pull_request"]["types"]
@@ -191,16 +192,19 @@ def test_ready_transition_does_not_cancel_the_same_head_focused_run() -> None:
 def cancels_run(workflow: dict, running_event: str, incoming_event: str,
                 ref: str = "refs/heads/master", action: str = "",
                 running_packages: str = "", incoming_packages: str = "",
-                running_windows: bool = False, incoming_windows: bool = False) -> bool:
+                running_windows: bool = False, incoming_windows: bool = False,
+                running_runtime: bool = False, incoming_runtime: bool = False) -> bool:
     concurrency = workflow["concurrency"]
 
-    def group(event: str, packages: str, windows: bool) -> str:
+    def group(event: str, packages: str, windows: bool, runtime: bool) -> str:
         rendered = concurrency["group"]
         for key, value in (("workflow", workflow["name"]), ("ref", ref), ("event_name", event)):
             rendered = rendered.replace("${{ github." + key + " }}", value)
         rendered = rendered.replace("${{ inputs.packages_only && inputs.package_architecture || '' }}", packages)
         rendered = rendered.replace("${{ inputs.windows_proxy_only && '-windows-proxy' || '' }}",
                                     "-windows-proxy" if windows else "")
+        rendered = rendered.replace("${{ inputs.windows_proxy_reuse_run && '-runtime-only' || '' }}",
+                                    "-runtime-only" if runtime else "")
         assert "${{" not in rendered, rendered
         return rendered
 
@@ -209,7 +213,12 @@ def cancels_run(workflow: dict, running_event: str, incoming_event: str,
         assert cancel == "${{ github.event.action != 'ready_for_review' }}"
         cancel = action != "ready_for_review"
     assert isinstance(cancel, bool)
-    return cancel and group(running_event, running_packages, running_windows) == group(incoming_event, incoming_packages, incoming_windows)
+    return cancel and group(running_event, running_packages, running_windows, running_runtime) == group(incoming_event, incoming_packages, incoming_windows, incoming_runtime)
+
+
+def test_windows_runtime_reuse_preserves_the_in_flight_build() -> None:
+    assert not cancels_run(rust_workflow(), "workflow_dispatch", "workflow_dispatch",
+                           running_windows=True, incoming_windows=True, incoming_runtime=True)
 
 
 def test_windows_diagnostic_does_not_cancel_normal_dispatches():

@@ -13,6 +13,10 @@ on:
         description: With windows_proxy_only, test native host state, containment and operator components
         type: boolean
         default: false
+      windows_proxy_reuse_run:
+        description: With windows_proxy_only, run Python journeys against linked binaries from this run (no Rust build)
+        type: string
+        default: ''
       packages_only:
         description: Retain production packages without running the contract matrix
         type: boolean
@@ -70,14 +74,14 @@ permissions:
 
 concurrency:
   # Keep scheduled and manual contracts independent of quick branch/PR updates.
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}-${{ inputs.packages_only && inputs.package_architecture || '' }}${{ inputs.windows_proxy_only && '-windows-proxy' || '' }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}-${{ inputs.packages_only && inputs.package_architecture || '' }}${{ inputs.windows_proxy_only && '-windows-proxy' || '' }}${{ inputs.windows_proxy_reuse_run && '-runtime-only' || '' }}
   # A feature PR's ready transition has no job; keep its in-flight focused check.
   cancel-in-progress: ${{ github.event.action != 'ready_for_review' }}
 
 jobs:
   windows-proxy:
     name: Experimental native Windows proxy
-    if: github.event_name == 'workflow_dispatch' && inputs.windows_proxy_only
+    if: github.event_name == 'workflow_dispatch' && inputs.windows_proxy_only && inputs.windows_proxy_reuse_run == ''
     runs-on: windows-2022
     timeout-minutes: 20
     env:
@@ -277,6 +281,85 @@ jobs:
             ~/.cargo/git
             proxy/target
           key: windows-msvc-dev-${{ hashFiles('proxy/rust-toolchain.toml', 'proxy/Cargo.lock', 'proxy/**/Cargo.toml', 'host-executor/Cargo.toml') }}-${{ github.sha }}
+
+  windows-proxy-runtime:
+    name: Native Windows runtime (retained binaries)
+    if: github.event_name == 'workflow_dispatch' && inputs.windows_proxy_only && inputs.windows_proxy_reuse_run != ''
+    runs-on: windows-2022
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SAFEYOLO_BUILD_REVISION: ${{ github.sha }}
+      SAFEYOLO_WINDOWS_PROXY_RESULT: ${{ runner.temp }}/windows-runtime-result
+      SAFEYOLO_NATIVE_ARTIFACTS: ${{ runner.temp }}/windows-retained/bin
+      WINDOWS_PROXY_REUSE_RUN: ${{ inputs.windows_proxy_reuse_run }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install uv
+        uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
+        with:
+          version: "0.12.8"
+          prune-cache: true
+      - name: Select Python
+        run: |
+          uv python install 3.12
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $python = uv python find 3.12
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "SAFEYOLO_EVIDENCE_PYTHON=$python" >> $env:GITHUB_ENV
+      - name: Verify and consume the retained Windows binaries
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:WINDOWS_PROXY_REUSE_RUN -notmatch '^[0-9]+$') { throw 'Expected an existing run ID' }
+          $source = gh run view $env:WINDOWS_PROXY_REUSE_RUN --repo $env:GITHUB_REPOSITORY --json headSha --jq .headSha
+          if ($LASTEXITCODE -ne 0 -or $source -notmatch '^[0-9a-f]{40}$') { throw 'Cannot identify retained source' }
+          git fetch --no-tags --depth=1 origin $source
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $changed = @(git diff --name-only $source HEAD)
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # Only external tests, their generated coverage prose and this test
+          # workflow may differ. Every production/build input stays identical.
+          foreach ($path in $changed) {
+            if ($path -notmatch '^tests/' -and $path -ne 'docs/blackbox-coverage.md' -and $path -ne '.github/workflows/proxy-rust.yml') {
+              throw "Retained binaries do not match production input $path"
+            }
+          }
+          $retained = "$env:RUNNER_TEMP/windows-retained"
+          gh run download $env:WINDOWS_PROXY_REUSE_RUN --repo $env:GITHUB_REPOSITORY --name "windows-proxy-$source" --dir $retained
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $build = Get-Content "$retained/build.json" -Raw | ConvertFrom-Json
+          if ($build.source -ne $source -or $build.exit_code -ne 0 -or $build.target -ne 'x86_64-pc-windows-msvc') { throw 'Retained build did not link the matching native binaries' }
+          $identities = @()
+          foreach ($name in @('safeyolo', 'safeyolo-proxy')) {
+            $recorded = @(Get-Content "$retained/binaries.json" -Raw | ConvertFrom-Json | Where-Object { [IO.Path]::GetFileName($_.Path) -eq "$name.exe" })
+            $actual = (Get-FileHash "$retained/bin/$name.exe" -Algorithm SHA256).Hash
+            if ($recorded.Count -ne 1 -or $actual -ne $recorded[0].Hash) { throw "Retained binary digest mismatch: $name" }
+            $identities += @{ name = $name; sha256 = $actual.ToLowerInvariant() }
+          }
+          New-Item -ItemType Directory -Force $env:SAFEYOLO_WINDOWS_PROXY_RESULT | Out-Null
+          @{ test_source = $env:SAFEYOLO_BUILD_REVISION; binary_source = $source; run = $env:WINDOWS_PROXY_REUSE_RUN; build = $build; binaries = $identities; rust_compilation = $false } |
+            ConvertTo-Json -Depth 8 | Set-Content "$env:SAFEYOLO_WINDOWS_PROXY_RESULT/inputs.json"
+          "SAFEYOLO_WINDOWS_PROXY_BINARY_REVISION=$source" >> $env:GITHUB_ENV
+      - name: Exercise the real Windows proxy and CLI
+        run: |
+          & $env:SAFEYOLO_EVIDENCE_PYTHON tests/proxy_contracts/test_native_windows_proxy.py *> "$env:SAFEYOLO_WINDOWS_PROXY_RESULT/runtime-test.log"
+          $code = $LASTEXITCODE
+          Get-Content "$env:SAFEYOLO_WINDOWS_PROXY_RESULT/runtime-test.log"
+          exit $code
+      - name: Retain native Windows runtime results
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: windows-runtime-${{ github.sha }}
+          path: ${{ runner.temp }}/windows-runtime-result
+          if-no-files-found: error
+          retention-days: 7
 
   host-executor:
     name: Standalone executor (${{ matrix.target }})

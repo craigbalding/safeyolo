@@ -39,7 +39,7 @@ class NativeWindowsProxy(unittest.TestCase):
     def test_startup_administration_storage_reload_and_shutdown(self):
         binaries = Path(os.environ["SAFEYOLO_NATIVE_ARTIFACTS"])
         proxy, cli = binaries / "safeyolo-proxy.exe", binaries / "safeyolo.exe"
-        expected = os.environ["SAFEYOLO_BUILD_REVISION"]
+        expected = os.environ.get("SAFEYOLO_WINDOWS_PROXY_BINARY_REVISION", os.environ["SAFEYOLO_BUILD_REVISION"])
         for binary in (proxy, cli):
             version = subprocess.run([binary, "--version"], capture_output=True, text=True,
                                      check=True, timeout=15)
@@ -48,7 +48,6 @@ class NativeWindowsProxy(unittest.TestCase):
         results.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix="sy-proxy-") as temporary:
             root = Path(temporary) / "instance"
-            root.mkdir()
 
             def command(*arguments, value=None, valid=True):
                 result = subprocess.run([cli, "--instance-dir", root, "--json", *arguments],
