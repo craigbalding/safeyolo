@@ -744,7 +744,12 @@ pub(super) async fn invoke(
     ]))?);
     // Serialize the external effect for this App/name/head in the existing ledger.
     // There is no separate publisher task or retry queue.
-    let key = content_digest(&serde_json::to_vec(&json!([p.binding, s]))?);
+    let key = content_digest(&serde_json::to_vec(&json!([
+        p.binding.repository,
+        p.binding.app_id,
+        p.binding.check_name,
+        s.head_sha
+    ]))?);
     let maximum = match &check.source {
         EvidenceSource::Job { limits, .. } => limits.max_pending,
         _ => 0,
@@ -775,6 +780,13 @@ pub(super) async fn invoke(
         .acquire_owned()
         .await
         .map_err(|_| "publication capacity unavailable")?;
+    // Keep the same target serialized across policy replacement and callers
+    // using different PRs/bindings for the same App/name/head.
+    let lock_path = crate::coord_rooms::directory(root)?.join(format!("publication-{key}.lock"));
+    let _target_lock =
+        tokio::task::spawn_blocking(move || crate::host_platform::lock_host_state(&lock_path))
+            .await??;
+    current(runtime, state)?;
     let previous = {
         let conn = crate::coord_rooms::open(root)?;
         latest(&conn, &key)?
