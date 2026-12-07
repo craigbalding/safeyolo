@@ -574,10 +574,14 @@ def test_status_logger_drains_unrecorded_lines_while_state_is_locked(guest):
     }
     (state / "state.json").write_text(json.dumps(record))
     with (state / "lock").open("w") as lock, os.fdopen(write_fd, "wb", buffering=0) as stream:
-        fcntl.flock(lock, fcntl.LOCK_EX)
         process = subprocess.Popen([*command, "dpkg-status"], stdin=read_fd,
                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         os.close(read_fd)
+        stream.write(b"processing: configure: fixture\n")
+        eventually(lambda: saved(state)["transactions"][owner].get("last_processing") == "processing: configure: fixture")
+        record = saved(state)
+        inode = (state / "state.json").stat().st_ino
+        fcntl.flock(lock, fcntl.LOCK_EX)
         # More than a pipe buffer: an irrelevant line must not wait for the
         # shared lock and back up the package process's status pipe.
         def write_status():
@@ -595,15 +599,18 @@ def test_status_logger_drains_unrecorded_lines_while_state_is_locked(guest):
             writer.join(timeout=5)
             assert not writer.is_alive(), "irrelevant status lines blocked on retained-state lock"
             assert saved(state) == record
+            fcntl.flock(lock, fcntl.LOCK_UN)
+            time.sleep(0.2)
+            assert (state / "state.json").stat().st_ino == inode
+            assert saved(state) == record
+            stream.write(b"status: fixture : error : configuration failed\n")
+            eventually(lambda: saved(state)["transactions"][owner].get("error_seen"))
         finally:
             fcntl.flock(lock, fcntl.LOCK_UN)
             writer.join(timeout=5)
             if writer.is_alive():
                 process.kill()
                 writer.join(timeout=5)
-            else:
-                stream.write(b"processing: configure: fixture\nstatus: fixture : error : configuration failed\n")
-                eventually(lambda: saved(state)["transactions"][owner].get("error_seen"))
             stream.close()
             stdout, stderr = process.communicate(timeout=10)
         assert process.returncode == 0, (stdout, stderr)
@@ -649,14 +656,15 @@ def test_transient_package_status_does_not_infer_removal(guest, tmp_path, packag
 def test_status_logger_retains_package_identity_after_dpkg_exits(guest, tmp_path):
     root, state, command = guest
     archive = make_deb(tmp_path, "1.0")
-    gate, ready, done = (tmp_path / name for name in ("release-dpkg", "dpkg-ready", "logger-exit"))
+    gate, ready, done, logger_gate = (tmp_path / name for name in ("release-dpkg", "dpkg-ready", "logger-exit", "release-logger"))
     os.mkfifo(gate)
+    os.mkfifo(logger_gate)
     postinst = tmp_path / "package-1.0/DEBIAN/postinst"
     postinst.write_text(f"#!/bin/sh\ntouch {shlex.quote(str(ready))}\nread -r permit < {shlex.quote(str(gate))}\n")
     postinst.chmod(0o755)
     run("dpkg-deb", "--root-owner-group", "--build", str(postinst.parents[1]), str(archive))
     wrapper = tmp_path / "status-logger"
-    wrapper.write_text(f"#!/bin/sh\n{shlex.join(command)} dpkg-status\nprintf '%s' \"$?\" > {shlex.quote(str(done))}\n")
+    wrapper.write_text(f"#!/bin/sh\n{{ printf 'status: sy-retention-fixture: half-installed\\n'; read -r permit < {shlex.quote(str(logger_gate))}; cat; }} | {shlex.join(command)} dpkg-status\nprintf '%s' \"$?\" > {shlex.quote(str(done))}\n")
     wrapper.chmod(0o755)
     with (tmp_path / "dpkg-output").open("w") as log, (state / "lock").open("w") as lock:
         process = subprocess.Popen(["dpkg", "--root=" + str(root), "--force-not-root",
@@ -664,6 +672,13 @@ def test_status_logger_retains_package_identity_after_dpkg_exits(guest, tmp_path
                                     "--status-logger=" + str(wrapper), "--install", str(archive)],
                                    stdout=log, stderr=log, start_new_session=True)
         try:
+            # No pre-hook in this real dpkg invocation: its first ordinary
+            # status line must establish the correct process transaction.
+            transaction = eventually(lambda: next(iter(saved(state)["transactions"].values()), None))
+            assert transaction["owner"].startswith(f"{process.pid}/")
+            assert "last_processing" not in transaction
+            with logger_gate.open("w") as stream:
+                stream.write("release\n")
             eventually(lambda: ready.exists() and any(tx.get("last_processing")
                        for tx in saved(state)["transactions"].values()))
             # First input has reached the native logger. Hold later writes
@@ -679,16 +694,17 @@ def test_status_logger_retains_package_identity_after_dpkg_exits(guest, tmp_path
                        for tx in saved(state)["transactions"].values())
         finally:
             fcntl.flock(lock, fcntl.LOCK_UN)
-            fd = os.open(gate, os.O_RDWR | os.O_NONBLOCK)
-            os.write(fd, b"release\n")
-            os.close(fd)
+            for path in (gate, logger_gate):
+                fd = os.open(path, os.O_RDWR | os.O_NONBLOCK)
+                os.write(fd, b"release\n")
+                os.close(fd)
             if process.poll() is None:
                 os.killpg(process.pid, signal.SIGKILL)
                 process.wait(timeout=5)
 
 
 @pytest.mark.parametrize("recorder,package_exit", [
-    ("healthy", 0), ("changed-base", 0), ("reconcile", 0),
+    ("healthy", 0), ("healthy", 17), ("changed-base", 0), ("reconcile", 0),
     ("unavailable-state", 0), ("missing-helper", 0), ("restore-active", 0),
     ("changed-base", 17),
 ])
@@ -722,9 +738,54 @@ def test_dpkg_logger_failure_preserves_package_outcome(guest, tmp_path, recorder
     hooks = ["--" + setting + "=" + shlex.join([str(wrapper), event]) for setting, event in (
         ("pre-invoke", "dpkg-pre"), ("post-invoke", "dpkg-post"), ("status-logger", "dpkg-status"))]
     env = {**os.environ, "SAFEYOLO_RESTORE_ACTIVE": "1" if recorder == "restore-active" else "0"}
-    result = run("dpkg", "--root=" + str(root), "--force-not-root", "--force-script-chrootless",
-                 "--log=" + str(root / "var/log/dpkg.log"),
-                 *hooks, "--install", str(archive), env=env, check=False)
+    if recorder == "healthy" and package_exit:
+        post_gate, eof_gate, post_ready, logger_done = (tmp_path / name for name in (
+            "release-post", "release-eof", "post-ready", "logger-done"))
+        for gate in (post_gate, eof_gate):
+            os.mkfifo(gate)
+        gated = tmp_path / "gated-hook"
+        gated.write_text(
+            f'#!/bin/sh\nif [ "$1" = dpkg-post ]; then touch {shlex.quote(str(post_ready))}; read -r permit < {shlex.quote(str(post_gate))}; fi\n'
+            f'if [ "$1" = dpkg-status ]; then {{ cat; read -r permit < {shlex.quote(str(eof_gate))}; }} | {shlex.quote(str(wrapper))} "$@"; '
+            f'printf done > {shlex.quote(str(logger_done))}; else exec {shlex.quote(str(wrapper))} "$@"; fi\n')
+        gated.chmod(0o755)
+        hooks = [setting.replace(str(wrapper), str(gated)) for setting in hooks]
+        argv = ["dpkg", "--root=" + str(root), "--force-not-root", "--force-script-chrootless",
+                "--log=" + str(root / "var/log/dpkg.log"), *hooks, "--install", str(archive)]
+        with (tmp_path / "dpkg-output").open("w") as log:
+            process = subprocess.Popen(argv, env=env, stdout=log, stderr=log, start_new_session=True)
+            try:
+                eventually(lambda: post_ready.exists())
+                owner, transaction = eventually(lambda: next(((key, tx) for key, tx in saved(state)["transactions"].items()
+                                                              if tx.get("error_seen")), None))
+                assert owner.startswith(f"{process.pid}/")
+                assert transaction["outcome"] == "error_observed"
+                assert not transaction["post_hook_seen"]
+                assert transaction["requested_archives"] == [{"package": "sy-retention-fixture", "version": "1.0", "architecture": "all"}]
+                assert not logger_done.exists()  # The native logger's pipe is still open.
+                with post_gate.open("w") as stream:
+                    stream.write("release\n")
+                exit_code = process.wait(timeout=10)
+                transaction = saved(state)["transactions"][owner]
+                assert transaction["post_hook_seen"]
+                assert transaction["error_seen"] and transaction["outcome"] == "error_observed"
+                assert not logger_done.exists()
+                with eof_gate.open("w") as stream:
+                    stream.write("release\n")
+                eventually(lambda: logger_done.exists())
+                result = subprocess.CompletedProcess(argv, exit_code, "", (tmp_path / "dpkg-output").read_text())
+            finally:
+                for gate in (post_gate, eof_gate):
+                    fd = os.open(gate, os.O_RDWR | os.O_NONBLOCK)
+                    os.write(fd, b"release\n")
+                    os.close(fd)
+                if process.poll() is None:
+                    os.killpg(process.pid, signal.SIGKILL)
+                    process.wait(timeout=5)
+    else:
+        result = run("dpkg", "--root=" + str(root), "--force-not-root", "--force-script-chrootless",
+                     "--log=" + str(root / "var/log/dpkg.log"),
+                     *hooks, "--install", str(archive), env=env, check=False)
     observed = run("dpkg-query", "--admindir=" + str(root / "var/lib/dpkg"), "--show",
                    "--showformat=${Status}\t${Version}", "sy-retention-fixture", check=False)
     assert result.returncode == (1 if package_exit else 0), (result, observed)

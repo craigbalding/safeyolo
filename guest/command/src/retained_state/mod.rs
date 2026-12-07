@@ -206,11 +206,11 @@ pub(super) fn run(args: &[OsString]) -> Result<i32, Error> {
         // Capture the package identity before queued status lines or the state
         // lock can outlive dpkg. Later lines still belong to this same pipe.
         let package_process = packages::status_owner(&store)?;
-        for line in std::io::stdin().lock().lines() {
+        for (index, line) in std::io::stdin().lock().lines().enumerate() {
             let line = line?;
-            // Most dpkg status lines do not change the retained record. Drain
-            // them without contending with package hooks or the watcher.
-            if !packages::retains_status(&line) {
+            // The first line establishes the transaction even without a pre
+            // hook. Later ordinary lines do not change its retained fields.
+            if index != 0 && !packages::retains_status(&line) {
                 continue;
             }
             let _lock = store.lock()?;
