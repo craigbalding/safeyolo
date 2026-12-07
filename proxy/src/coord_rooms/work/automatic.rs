@@ -46,7 +46,7 @@ pub(crate) struct Obligation {
 }
 
 pub(crate) struct Configuration {
-    policy: Option<Arc<Policy>>,
+    pub(super) policy: Option<Arc<Policy>>,
     root: Option<PathBuf>,
 }
 

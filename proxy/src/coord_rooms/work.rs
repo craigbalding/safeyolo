@@ -1003,6 +1003,7 @@ fn prepare_change(
                     evidence_refs,
                     changed_at,
                     validation,
+                    configured.policy.as_deref(),
                 )?,
                 Mutation::AnswerCheck {
                     verdict,

@@ -1065,7 +1065,7 @@ Metadata lives in [`controls.toml`](../tests/blackbox/controls.toml). The [assur
   Exact identities: [source inventory](#witness-proxy-src-coord-rooms-work-automatic-tests-rs).
 - [tests/proxy_contracts/test_check_publication_work.py](../tests/proxy_contracts/test_check_publication_work.py#L83) — Native Work API and installed proxy; controlled missing service grants. Evidence: Execution completion, generated independent review and held publication acceptance; upstream contact counter.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-check-publication-work-py).
-- [tests/proxy_contracts/test_check_publication_recovery.py](../tests/proxy_contracts/test_check_publication_recovery.py#L298) — Native Work API, prepared Linux process jobs and owned HTTPS provider; requires SAFEYOLO_PUBLICATION_JOB_ROOT. Evidence: Qualifying and failing verifier findings, exact receipts, independent acceptance, changes during provider I/O, duplicate delivery, lost acknowledgment/restart and failed local commit; local contract evidence, no live GitHub enforcement.
+- [tests/proxy_contracts/test_check_publication_recovery.py](../tests/proxy_contracts/test_check_publication_recovery.py#L305) — Native Work API, prepared Linux process jobs and owned HTTPS provider; requires SAFEYOLO_PUBLICATION_JOB_ROOT. Evidence: Qualifying and failing verifier findings, exact receipts, independent acceptance, changes during provider I/O, duplicate delivery, lost acknowledgment/restart and failed local commit; local contract evidence, no live GitHub enforcement.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-check-publication-recovery-py).
 
 ### BB-30 — Managed feeds
@@ -1188,7 +1188,7 @@ Metadata lives in [`controls.toml`](../tests/blackbox/controls.toml). The [assur
   Exact identities: [source inventory](#witness-proxy-src-coord-rooms-work-automatic-tests-rs).
 - [tests/proxy_contracts/test_check_publication_work.py](../tests/proxy_contracts/test_check_publication_work.py#L83) — Native Work API and installed proxy; controlled missing service grants. Evidence: Execution completion, generated independent review and held publication acceptance; upstream contact counter.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-check-publication-work-py).
-- [tests/proxy_contracts/test_check_publication_recovery.py](../tests/proxy_contracts/test_check_publication_recovery.py#L298) — Native Work API, prepared Linux process jobs and owned HTTPS provider; requires SAFEYOLO_PUBLICATION_JOB_ROOT. Evidence: Qualifying and failing verifier findings, exact receipts, independent acceptance, changes during provider I/O, duplicate delivery, lost acknowledgment/restart and failed local commit; local contract evidence, no live GitHub enforcement.
+- [tests/proxy_contracts/test_check_publication_recovery.py](../tests/proxy_contracts/test_check_publication_recovery.py#L305) — Native Work API, prepared Linux process jobs and owned HTTPS provider; requires SAFEYOLO_PUBLICATION_JOB_ROOT. Evidence: Qualifying and failing verifier findings, exact receipts, independent acceptance, changes during provider I/O, duplicate delivery, lost acknowledgment/restart and failed local commit; local contract evidence, no live GitHub enforcement.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-check-publication-recovery-py).
 - [tests/proxy_contracts/test_native_expiry.py](../tests/proxy_contracts/test_native_expiry.py#L47) — Native Linux CLI/proxy; controlled owned guest and Mattermost; no installed guest or macOS UI. Evidence: Existing PTY, NATS and HTTP drivers; current expiry, cancelled/stale confirmations, duplicate clicks and audit.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-native-expiry-py).
@@ -3718,10 +3718,10 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 
 Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
 
-- [`tests/proxy_contracts/test_check_publication_recovery.py::test_native_publication_receipt_controls_independent_acceptance`](../tests/proxy_contracts/test_check_publication_recovery.py#L298)
-- [`tests/proxy_contracts/test_check_publication_recovery.py::test_native_publication_revalidates_changes_during_provider_io`](../tests/proxy_contracts/test_check_publication_recovery.py#L342)
-- [`tests/proxy_contracts/test_check_publication_recovery.py::test_native_publication_lost_ack_reconciles_after_restart_without_second_create`](../tests/proxy_contracts/test_check_publication_recovery.py#L368)
-- [`tests/proxy_contracts/test_check_publication_recovery.py::test_native_publication_confirmed_effect_survives_failed_work_commit`](../tests/proxy_contracts/test_check_publication_recovery.py#L389)
+- [`tests/proxy_contracts/test_check_publication_recovery.py::test_native_publication_receipt_controls_independent_acceptance`](../tests/proxy_contracts/test_check_publication_recovery.py#L305)
+- [`tests/proxy_contracts/test_check_publication_recovery.py::test_native_publication_revalidates_changes_during_provider_io`](../tests/proxy_contracts/test_check_publication_recovery.py#L349)
+- [`tests/proxy_contracts/test_check_publication_recovery.py::test_native_publication_lost_ack_reconciles_after_restart_without_second_create`](../tests/proxy_contracts/test_check_publication_recovery.py#L375)
+- [`tests/proxy_contracts/test_check_publication_recovery.py::test_native_publication_confirmed_effect_survives_failed_work_commit`](../tests/proxy_contracts/test_check_publication_recovery.py#L398)
 
 <a id="witness-tests-proxy-contracts-test-local-api-authorization-py-test-invalid-policy-startup-refuses-and-reload-keeps-denial"></a>
 ### [`tests/proxy_contracts/test_local_api_authorization.py::test_invalid_policy_startup_refuses_and_reload_keeps_denial`](../tests/proxy_contracts/test_local_api_authorization.py::test_invalid_policy_startup_refuses_and_reload_keeps_denial)

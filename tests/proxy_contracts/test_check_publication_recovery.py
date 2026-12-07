@@ -206,6 +206,12 @@ def reconcile(instance, work):
 @contextmanager
 def publication_work(directory, *, positive=True):
     settings, service = publication_settings(directory, "available")
+    # Author stable contract metadata before the first policy compilation.
+    # Grant-store initialization otherwise fills these fields only on disk,
+    # making a later restart observe a different authority from the first run.
+    for gate in ("metadata", "publisher"):
+        binding = settings["agents"]["gate:" + gate]["contract_bindings"][0]
+        binding.update(binding_id="cbs_fixture_" + gate, created="2026-12-01T00:00:00Z")
     # The credential guard also checks the provider token's type/destination;
     # Gateway operation grants do not replace that distinct host permission.
     settings["hosts"]["api.github.com"]["allow"] = ["github:*"]
@@ -246,9 +252,10 @@ def publication_work(directory, *, positive=True):
         provider.next_head = next_head
         # PATH is deliberately limited by native_instance. Supply the actual
         # host tools used by the product, without replacing their behavior.
-        for name in ("git", "newuidmap", "newgidmap"):
-            if executable := shutil.which(name):
-                (instance.root / "bin" / name).symlink_to(executable)
+        for name in ("git", "newuidmap", "newgidmap", "getent", "setfacl", "unshare", "tail", "nsenter", "ip", "tar"):
+            executable = shutil.which(name)
+            assert executable, f"prepared process-job host requires {name}"
+            (instance.root / "bin" / name).symlink_to(executable)
         assert prepared != instance.root
         # Individual runtime links keep fixture teardown from mutating a
         # shared libexec directory through a directory symlink.
@@ -377,8 +384,10 @@ def test_native_publication_lost_ack_reconciles_after_restart_without_second_cre
         assert provider.runs[0]["external_id"] == invocation
         work = independent_review(instance, work)
         approve(instance, work, status=409)
+        authority = work["automatic"][0]["policy_hash"]
         with restarted_proxy(instance):
             work = reconcile(instance, work)
+            assert work["automatic"][0]["policy_hash"] == authority, "restart must retain the authored authority"
             receipt = work["automatic"][0]["evidence"]["execution"]["publication"]
             assert receipt["invocation_id"] == invocation
             assert receipt["check_run_id"] == provider.runs[0]["id"]

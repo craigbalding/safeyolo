@@ -391,6 +391,7 @@ pub(super) fn decide(
     evidence_refs: Vec<String>,
     at: i64,
     validation: Validation,
+    policy: Option<&crate::policy::Policy>,
 ) -> Result<(), WorkError> {
     let requirements = work
         .acceptance_requirements
@@ -417,7 +418,7 @@ pub(super) fn decide(
     if work.output.is_none() {
         return Err(conflict("acceptance decision requires a published output"));
     }
-    let observations = obligations(conn, work, requirements, None)?;
+    let observations = obligations(conn, work, requirements, policy)?;
     // Preflight must allow acquisition of automatic evidence. Participant
     // reviews still apply, and commit requires every observation to be satisfied.
     if matches!(verdict, attestations::Verdict::Approve)
