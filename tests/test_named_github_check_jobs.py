@@ -16,10 +16,14 @@ pytest_plugins = ["tests.test_review_evidence"]
 REPO = Path(__file__).resolve().parents[1]
 
 
-def stage(tmp_path, fixture, name, body):
-    root = tmp_path / "input"
+def stage(tmp_path, fixture, name, body, *, input_alias=False):
+    input_root = tmp_path / "input"
+    root = tmp_path / "workspace" if input_alias else input_root
     checks = root / "checks"
     checks.mkdir(parents=True)
+    if input_alias:
+        # Native platform jobs expose /input as an alias of /workspace.
+        input_root.symlink_to(root, target_is_directory=True)
     files = {
         "job_input.py": REPO / "jobs/checks/job_input.py",
         "review_evidence.py": REPO / "jobs/checks/review_evidence.py",
@@ -44,7 +48,7 @@ def stage(tmp_path, fixture, name, body):
     work = tmp_path / "work"
     command = [sys.executable, "-I", "-c",
                "import runpy,sys;sys.path.insert(0,sys.argv.pop(1));runpy.run_module(sys.argv.pop(1),run_name='__main__')",
-               str(checks), name, "--input", str(root), "--work", str(work)]
+               str(checks), name, "--input", str(input_root), "--work", str(work)]
     return root, command
 
 
@@ -58,11 +62,12 @@ def production_comparison(built):
     built.head, built.comparison_base = head, base
 
 
-@pytest.mark.parametrize("damage", [None, "missing", "changed", "failed", "indirect"])
-def test_review_job_consumes_existing_binary_as_data(built, tmp_path, damage):
+@pytest.mark.parametrize("input_alias", [False, True])
+@pytest.mark.parametrize("damage", [None, "missing", "changed", "failed", "indirect", "binary-link", "parent-link"])
+def test_review_job_consumes_existing_binary_as_data(built, tmp_path, damage, input_alias):
     production_comparison(built)
     body = f"## Verification\nReview evidence: /evidence/checks/{built.head}/{built.evidence.name}\n"
-    root, command = stage(tmp_path, built, "review_evidence", body)
+    root, command = stage(tmp_path, built, "review_evidence", body, input_alias=input_alias)
     record_path = root / "evidence/local" / built.evidence.name
     if damage == "missing":
         record_path.unlink()
@@ -75,6 +80,19 @@ def test_review_job_consumes_existing_binary_as_data(built, tmp_path, damage):
         else:
             record["command"] = ["echo", "{binary}"]
         record_path.write_text(json.dumps(record))
+    elif damage in {"binary-link", "parent-link"}:
+        outside = tmp_path / "private"
+        outside.mkdir()
+        shutil.copyfile(built.binary, outside / "binary")
+        if damage == "binary-link":
+            binary = root / "evidence/local/binary"
+            binary.unlink()
+            binary.symlink_to(outside / "binary")
+        else:
+            (root / "evidence/local/parent").symlink_to(outside, target_is_directory=True)
+            record = json.loads(record_path.read_text())
+            record["build"]["binary"]["path"] = "parent/binary"
+            record_path.write_text(json.dumps(record))
     before = built.binary.read_bytes()
     result = subprocess.run(command, capture_output=True, text=True, timeout=30, env={**os.environ, "GH_TOKEN": ""})
     if damage is None:
@@ -114,10 +132,11 @@ def test_assurance_job_reports_stale_map_and_checksum_only_correction(built, tmp
     assert json.loads(result.stdout)["finding"]["positive"] is True
 
 
+@pytest.mark.parametrize("input_alias", [False, True])
 @pytest.mark.parametrize("damage", [None, "head", "failed", "author", "symlink"])
-def test_review_job_uses_only_the_staged_trusted_reviewers_no_binary_decision(built, tmp_path, damage):
+def test_review_job_uses_only_the_staged_trusted_reviewers_no_binary_decision(built, tmp_path, damage, input_alias):
     production_comparison(built)
-    root, command = stage(tmp_path, built, "review_evidence", "## Verification\nNo binary needed: caller assertion\n")
+    root, command = stage(tmp_path, built, "review_evidence", "## Verification\nNo binary needed: caller assertion\n", input_alias=input_alias)
     reviewer = root / "evidence" / ("local" if damage == "author" else "reviewer")
     reviewer.mkdir(exist_ok=True)
     decision = {"check_name": "Review evidence", "head": "1" * 40 if damage == "head" else built.head,

@@ -15,6 +15,9 @@ def load() -> tuple[Path, Path, dict, dict]:
     parser.add_argument("--input", type=Path, default=Path("/input"))
     parser.add_argument("--work", type=Path, default=Path("/work"))
     args = parser.parse_args()
+    # Platform jobs alias /input to /workspace. Pair evidence roots and paths
+    # in that canonical namespace; descendants still use no-follow opens.
+    args.input = args.input.resolve(strict=True)
     request = json.loads((args.input / "request.json").read_bytes())
     pr = json.loads((args.input / "pr.json").read_bytes())
     for field in (pr["head"]["sha"], pr["base"]["sha"]):
