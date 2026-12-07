@@ -13,7 +13,7 @@ fn limits() -> ServiceLimits {
 }
 
 async fn rpc(path: &Path, value: Value) -> Value {
-    let mut stream = UnixStream::connect(path).await.unwrap();
+    let mut stream = LocalStream::connect(path).await.unwrap();
     let bytes = serde_json::to_vec(&value).unwrap();
     stream.write_u32(bytes.len() as u32).await.unwrap();
     stream.write_all(&bytes).await.unwrap();
@@ -71,7 +71,7 @@ async fn complete_large_evidence_is_chunked_and_off_scope_calls_are_denied() {
     let captures = Captures::default();
     let socket = root.path().join("bridge.sock");
     let bridge = Bridge::new(
-        UnixListener::bind(&socket).unwrap(),
+        LocalListener::bind(&socket).unwrap(),
         &client,
         limits(),
         captures.clone(),
@@ -235,7 +235,7 @@ async fn adopted_authentication_reaches_the_gateway_without_guest_override_or_to
         let mut selected = limits();
         selected.max_calls = 1;
         let bridge = Bridge::new(
-            UnixListener::bind(&socket).unwrap(),
+            LocalListener::bind(&socket).unwrap(),
             &client,
             selected,
             captures.clone(),
@@ -308,7 +308,7 @@ async fn held_response_cleanup(shutdown: bool) {
     let captures = Captures::default();
     let socket = root.path().join("bridge.sock");
     let bridge = Bridge::new(
-        UnixListener::bind(&socket).unwrap(),
+        LocalListener::bind(&socket).unwrap(),
         &client,
         limits(),
         captures.clone(),
@@ -438,7 +438,7 @@ async fn oversized_provider_evidence_is_unavailable_and_never_truncated() {
     selected.max_calls = 1;
     selected.max_response_bytes = 4;
     let bridge = Bridge::new(
-        UnixListener::bind(root.path().join("bridge.sock")).unwrap(),
+        LocalListener::bind(root.path().join("bridge.sock")).unwrap(),
         &client,
         selected,
         captures.clone(),
@@ -510,7 +510,7 @@ async fn interrupted_effect_retains_uncertainty_separately_from_findings() {
     .unwrap();
     let captures = Captures::default();
     let bridge = Bridge::new(
-        UnixListener::bind(root.path().join("bridge.sock")).unwrap(),
+        LocalListener::bind(root.path().join("bridge.sock")).unwrap(),
         &client,
         limits(),
         captures.clone(),

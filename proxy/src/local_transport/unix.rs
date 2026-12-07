@@ -80,7 +80,7 @@ impl Drop for SocketPath {
 pub struct DisconnectProbe(OwnedFd);
 impl<T: AsRawFd> crate::DisconnectSource for T {
     fn disconnect_probe(&self) -> io::Result<DisconnectProbe> {
-        let raw = unsafe { libc::dup(self.as_raw_fd()) };
+        let raw = unsafe { libc::fcntl(self.as_raw_fd(), libc::F_DUPFD_CLOEXEC, 0) };
         if raw < 0 {
             return Err(io::Error::last_os_error());
         }
@@ -107,5 +107,19 @@ impl DisconnectProbe {
             )
         } == 0;
         Ok(poll.revents & (libc::POLLHUP | libc::POLLERR) != 0 || eof)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn disconnect_probe_cannot_escape_through_child_exec() {
+        let (socket, _peer) = Stream::pair().unwrap();
+        let probe = crate::disconnect_probe(&socket).unwrap();
+        let flags = unsafe { libc::fcntl(probe.0.as_raw_fd(), libc::F_GETFD) };
+        assert!(flags >= 0);
+        assert_ne!(flags & libc::FD_CLOEXEC, 0);
     }
 }
