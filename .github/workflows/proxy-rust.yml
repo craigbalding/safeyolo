@@ -293,8 +293,6 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       SAFEYOLO_BUILD_REVISION: ${{ github.sha }}
-      SAFEYOLO_WINDOWS_PROXY_RESULT: ${{ runner.temp }}/windows-runtime-result
-      SAFEYOLO_NATIVE_ARTIFACTS: ${{ runner.temp }}/windows-retained/bin
       WINDOWS_PROXY_REUSE_RUN: ${{ inputs.windows_proxy_reuse_run }}
     defaults:
       run:
@@ -313,6 +311,8 @@ jobs:
           $python = uv python find 3.12
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           "SAFEYOLO_EVIDENCE_PYTHON=$python" >> $env:GITHUB_ENV
+          "SAFEYOLO_WINDOWS_PROXY_RESULT=$env:RUNNER_TEMP/windows-runtime-result" >> $env:GITHUB_ENV
+          "SAFEYOLO_NATIVE_ARTIFACTS=$env:RUNNER_TEMP/windows-retained/bin" >> $env:GITHUB_ENV
       - name: Verify and consume the retained Windows binaries
         run: |
           $ErrorActionPreference = 'Stop'
