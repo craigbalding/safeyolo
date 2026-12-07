@@ -179,16 +179,14 @@ impl Membership {
         Ok(membership)
     }
     pub(crate) fn save(&self) -> Result<(), Error> {
-        use std::{io::Write, os::unix::fs::PermissionsExt};
+        use std::io::Write;
         let parent = self.path.parent().expect("project state directory");
         std::fs::create_dir_all(parent)?;
         let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
-        temporary
-            .as_file()
-            .set_permissions(std::fs::Permissions::from_mode(0o600))?;
+        crate::host_files::restrict_private(temporary.as_file(), temporary.path())?;
         temporary.write_all(&serde_json::to_vec(&self.state)?)?;
         temporary.as_file().sync_all()?;
-        temporary.persist(&self.path)?;
+        crate::host_files::persist(temporary, &self.path)?;
         std::fs::File::open(parent)?.sync_all()?;
         Ok(())
     }

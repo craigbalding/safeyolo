@@ -1,16 +1,14 @@
 //! Native working-tree maps and task queries. Repository guidance is advisory.
 use crate::Error;
 use serde::{Deserialize, Serialize};
+#[cfg(unix)]
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::{
     collections::{BTreeMap, BTreeSet},
     ffi::{OsStr, OsString},
     fmt::Write,
     fs,
     io::Read,
-    os::unix::{
-        ffi::{OsStrExt, OsStringExt},
-        fs::OpenOptionsExt,
-    },
     path::{Path, PathBuf},
     process::Command,
     sync::LazyLock,
@@ -439,7 +437,7 @@ fn files(
     let cache_path = std::env::var_os("HOME").map(PathBuf::from).map(|home| {
         home.join(".cache/safeyolo/repo-map").join(format!(
             "native-{}.json",
-            &crate::coord_setup::sha256(root.as_os_str().as_bytes())[..16]
+            &crate::coord_setup::sha256(root.as_os_str().as_encoded_bytes())[..16]
         ))
     });
     let cached: BTreeMap<String, Indexed> = if query {
@@ -456,7 +454,12 @@ fn files(
     let mut indexed_count = 0;
     let mut cached_count = 0;
     for name in names {
+        #[cfg(unix)]
         let path = Path::new(OsStr::from_bytes(name));
+        #[cfg(windows)]
+        let path = Path::new(
+            std::str::from_utf8(name).map_err(|_| "Git returned a non-UTF-8 Windows path")?,
+        );
         if !query && !scopes.iter().any(|(scope, _)| in_scope(root, path, scope)) {
             continue;
         }
@@ -466,11 +469,7 @@ fn files(
             Ok(p) if p.starts_with(root) => p,
             _ => continue,
         };
-        let file = match fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-            .open(&resolved)
-        {
+        let file = match crate::host_files::read_regular(&resolved) {
             Ok(file) => file,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
             Err(e) => return Err(e.into()),
@@ -1111,7 +1110,13 @@ pub fn run(args: &[OsString]) -> Result<(), Error> {
     if root.last() == Some(&b'\n') {
         root.pop();
     }
+    #[cfg(unix)]
     let root = PathBuf::from(OsString::from_vec(root)).canonicalize()?;
+    #[cfg(windows)]
+    let root = PathBuf::from(
+        String::from_utf8(root).map_err(|_| "Git returned a non-UTF-8 Windows root")?,
+    )
+    .canonicalize()?;
     let mut scopes = Vec::new();
     for path in paths {
         let path = path.canonicalize()?;

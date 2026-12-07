@@ -2,7 +2,6 @@
 use std::{
     collections::BTreeMap,
     fmt, io,
-    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
 };
 
@@ -182,11 +181,7 @@ pub(crate) fn scan_service_files(builtin: &Path, user: &Path) -> io::Result<Cata
             if let Ok(metadata) = std::fs::metadata(&path) {
                 state.insert(
                     path,
-                    (
-                        i128::from(metadata.mtime()) * 1_000_000_000
-                            + i128::from(metadata.mtime_nsec()),
-                        metadata.size(),
-                    ),
+                    (crate::host_files::modified_ns(&metadata)?, metadata.len()),
                 );
             }
         }

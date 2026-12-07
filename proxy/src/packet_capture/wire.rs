@@ -185,12 +185,19 @@ struct Api {
 }
 impl Drop for Api {
     fn drop(&mut self) {
+        #[cfg(unix)]
         unsafe {
             libc::dlclose(self.library);
         }
     }
 }
 impl Api {
+    #[cfg(windows)]
+    unsafe fn load() -> Result<Self, &'static str> {
+        Err("pcap_native_windows_acquisition_unavailable")
+    }
+
+    #[cfg(unix)]
     unsafe fn load() -> Result<Self, &'static str> {
         #[cfg(target_os = "macos")]
         let names = [c"/usr/lib/libpcap.A.dylib"];

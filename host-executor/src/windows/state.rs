@@ -94,6 +94,17 @@ pub(super) fn open_private_state_file(path: &Path) -> io::Result<File> {
     )
 }
 
+/// Append through the kernel's append-only access, including concurrent writers.
+/// Creation and every existing handle pass the same private-state validation.
+pub fn append_private_state_file(path: &Path) -> io::Result<File> {
+    open(
+        path,
+        GENERIC_READ | FILE_APPEND_DATA,
+        OPEN_ALWAYS,
+        FILE_SHARE_READ | FILE_SHARE_WRITE,
+    )
+}
+
 /// Selected ordinary inputs need leaf/type checks, without adopting private
 /// storage's account ACL or local-path requirements. Ancestors retain normal
 /// Windows path resolution, just as Unix O_NOFOLLOW applies only to the leaf.
@@ -128,6 +139,24 @@ pub fn file_identity(file: &File) -> io::Result<(u64, u64)> {
         u64::from(info.dwVolumeSerialNumber),
         (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow),
     ))
+}
+
+/// Native change time includes metadata edits that leave length and mtime alone.
+pub fn file_change_time(file: &File) -> io::Result<i128> {
+    let mut basic = std::mem::MaybeUninit::<FILE_BASIC_INFO>::uninit();
+    // SAFETY: the live handle is borrowed and the output has its ABI's size.
+    if unsafe {
+        GetFileInformationByHandleEx(
+            file.as_raw_handle(),
+            FileBasicInfo,
+            basic.as_mut_ptr().cast(),
+            size_of::<FILE_BASIC_INFO>() as u32,
+        )
+    } == 0
+    {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(i128::from(unsafe { basic.assume_init() }.ChangeTime) * 100 - 11_644_473_600_000_000_000)
 }
 
 /// Apply the equivalent of an explicit chmod(0600) to this existing handle.
@@ -387,6 +416,60 @@ mod tests {
         original.read_to_string(&mut bytes).unwrap();
         assert_eq!(bytes, "original");
         drop((original, replacement));
+    }
+
+    #[test]
+    fn metadata_change_time_is_independent_of_length_and_write_time() {
+        let root = Scratch::new();
+        let path = root.0.join("version");
+        let mut file = create_private_state_file(&path).unwrap();
+        file.write_all(b"record").unwrap();
+        file.sync_all().unwrap();
+        let identity = file_identity(&file).unwrap();
+        let modified = file.metadata().unwrap().modified().unwrap();
+        let before = file_change_time(&file).unwrap();
+        let changed = before + 1_000_000_000;
+        let basic = FILE_BASIC_INFO {
+            CreationTime: 0,
+            LastAccessTime: 0,
+            LastWriteTime: 0,
+            ChangeTime: ((changed + 11_644_473_600_000_000_000) / 100) as i64,
+            FileAttributes: 0,
+        };
+        // Change only native metadata, reproducing a cache-invalidating edit
+        // whose content length, write timestamp and file identity stay fixed.
+        assert_ne!(
+            unsafe {
+                SetFileInformationByHandle(
+                    file.as_raw_handle(),
+                    FileBasicInfo,
+                    std::ptr::from_ref(&basic).cast(),
+                    size_of::<FILE_BASIC_INFO>() as u32,
+                )
+            },
+            0
+        );
+        assert_eq!(file_change_time(&file).unwrap(), changed);
+        assert_eq!(file.metadata().unwrap().len(), 6);
+        assert_eq!(file.metadata().unwrap().modified().unwrap(), modified);
+        assert_eq!(file_identity(&file).unwrap(), identity);
+    }
+
+    #[test]
+    fn append_ignores_seek_and_retains_private_state_validation() {
+        let root = Scratch::new();
+        let path = root.0.join("events");
+        let mut first = append_private_state_file(&path).unwrap();
+        let mut second = append_private_state_file(&path).unwrap();
+        first.write_all(b"one").unwrap();
+        second.rewind().unwrap();
+        second.write_all(b"two").unwrap();
+        first.rewind().unwrap();
+        first.write_all(b"three").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"onetwothree");
+        drop((first, second));
+        grant_public_read(&path);
+        assert!(append_private_state_file(&path).is_err());
     }
 
     #[test]

@@ -1,4 +1,13 @@
 //! Pipe writes use reactor readiness, so cancelling a sink leaves no blocked worker.
+#[cfg(windows)]
+pub(super) fn open() -> std::io::Result<Box<dyn tokio::io::AsyncWrite + Unpin + Send>> {
+    Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "cancellable native Windows capture stdout is not implemented; select a file sink",
+    ))
+}
+
+#[cfg(unix)]
 use std::{
     fs::File,
     io::{self, IsTerminal, Write},
@@ -9,8 +18,10 @@ use std::{
     pin::Pin,
     task::{Context, Poll, ready},
 };
+#[cfg(unix)]
 use tokio::io::{AsyncWrite, unix::AsyncFd};
 
+#[cfg(unix)]
 pub(super) fn open() -> io::Result<Box<dyn AsyncWrite + Unpin + Send>> {
     let file = File::from(io::stdout().as_fd().try_clone_to_owned()?);
     let kind = file.metadata()?.file_type();
@@ -37,15 +48,18 @@ pub(super) fn open() -> io::Result<Box<dyn AsyncWrite + Unpin + Send>> {
     Ok(Box::new(Stdout { descriptor }))
 }
 
+#[cfg(unix)]
 struct NonblockingFile {
     file: File,
     flags: libc::c_int,
 }
+#[cfg(unix)]
 impl AsRawFd for NonblockingFile {
     fn as_raw_fd(&self) -> RawFd {
         self.file.as_raw_fd()
     }
 }
+#[cfg(unix)]
 impl Drop for NonblockingFile {
     fn drop(&mut self) {
         // Duplicated stdout shares its open-file flags with the inherited
@@ -54,9 +68,11 @@ impl Drop for NonblockingFile {
         let _ = unsafe { libc::fcntl(self.as_raw_fd(), libc::F_SETFL, self.flags) };
     }
 }
+#[cfg(unix)]
 struct Stdout {
     descriptor: AsyncFd<NonblockingFile>,
 }
+#[cfg(unix)]
 impl AsyncWrite for Stdout {
     fn poll_write(
         self: Pin<&mut Self>,

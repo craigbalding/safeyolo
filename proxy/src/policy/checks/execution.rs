@@ -767,16 +767,19 @@ pub(super) async fn read_bounded(
     path: &Path,
     limit: usize,
 ) -> std::result::Result<(Vec<u8>, FileVersion), Error> {
-    use std::os::unix::fs::OpenOptionsExt;
-    let file = std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NONBLOCK)
-        .open(path)?;
+    let mut options = std::fs::File::options();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    let file = options.open(path)?;
     if !file.metadata()?.is_file() {
         return Err("check specification must be a regular file".into());
     }
     let mut file = tokio::fs::File::from_std(file);
-    let version = FileVersion::from_metadata(&file.metadata().await?);
+    let version = FileVersion::from_async_file(&file).await?;
     let mut bytes = Vec::new();
     (&mut file)
         .take((limit as u64).saturating_add(1))
@@ -785,7 +788,7 @@ pub(super) async fn read_bounded(
     if bytes.len() > limit {
         return Err("check specification/input limit exceeded".into());
     }
-    if FileVersion::from_metadata(&file.metadata().await?) != version {
+    if FileVersion::from_async_file(&file).await? != version {
         return Err("check specification changed during read".into());
     }
     Ok((bytes, version))

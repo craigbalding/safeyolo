@@ -62,6 +62,23 @@ pub(crate) fn read_private(path: &Path) -> io::Result<File> {
     }
 }
 
+pub(crate) fn append_private(path: &Path) -> io::Result<File> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        File::options()
+            .append(true)
+            .create(true)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(path)
+    }
+    #[cfg(windows)]
+    {
+        safeyolo_host_executor::windows::append_private_state_file(&std::path::absolute(path)?)
+    }
+}
+
 pub(crate) fn read_regular(path: &Path) -> io::Result<File> {
     #[cfg(unix)]
     {
@@ -93,6 +110,27 @@ pub(crate) fn restrict_private(file: &File, path: &Path) -> io::Result<()> {
     #[cfg(windows)]
     {
         safeyolo_host_executor::windows::set_private_state_permissions(file, path)
+    }
+}
+
+#[cfg(windows)]
+pub(crate) fn change_time(file: &File) -> io::Result<i128> {
+    safeyolo_host_executor::windows::file_change_time(file)
+}
+
+pub(crate) fn modified_ns(metadata: &std::fs::Metadata) -> io::Result<i128> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        Ok(i128::from(metadata.mtime()) * 1_000_000_000 + i128::from(metadata.mtime_nsec()))
+    }
+    #[cfg(windows)]
+    {
+        let modified = metadata.modified()?;
+        Ok(match modified.duration_since(std::time::UNIX_EPOCH) {
+            Ok(value) => value.as_nanos() as i128,
+            Err(error) => -(error.duration().as_nanos() as i128),
+        })
     }
 }
 

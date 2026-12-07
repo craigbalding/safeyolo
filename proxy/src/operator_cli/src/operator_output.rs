@@ -104,17 +104,17 @@ pub fn evidence(value: &Value, indent: usize) {
 }
 
 #[cfg(unix)]
-fn terminal_columns() -> usize {
+pub fn terminal_columns_or(fallback: usize) -> usize {
     let mut size = std::mem::MaybeUninit::<libc::winsize>::zeroed();
     if unsafe { libc::ioctl(libc::STDOUT_FILENO, libc::TIOCGWINSZ, size.as_mut_ptr()) } == 0 {
         usize::from(unsafe { size.assume_init() }.ws_col).max(1)
     } else {
-        100
+        fallback
     }
 }
 
 #[cfg(windows)]
-fn terminal_columns() -> usize {
+pub fn terminal_columns_or(fallback: usize) -> usize {
     use windows_sys::Win32::System::Console::*;
     let mut info = std::mem::MaybeUninit::<CONSOLE_SCREEN_BUFFER_INFO>::uninit();
     // SAFETY: Windows initializes info only on success. Redirected output
@@ -127,8 +127,12 @@ fn terminal_columns() -> usize {
             .unwrap_or(1)
             .max(1)
     } else {
-        100
+        fallback
     }
+}
+
+pub fn terminal_columns() -> usize {
+    terminal_columns_or(100)
 }
 
 pub fn table(headers: &[&str], rows: &[Vec<String>]) {

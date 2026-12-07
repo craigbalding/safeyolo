@@ -16,7 +16,6 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
     io::Read,
-    os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
 };
 use unicode_normalization::UnicodeNormalization;
@@ -324,10 +323,7 @@ impl Record {
 }
 
 fn read_json(path: &Path) -> Result<Value, Error> {
-    let file = fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path)?;
+    let file = crate::host_files::read_regular(path)?;
     if !file.metadata()?.is_file() {
         return Err("proposal input/state must be a regular file".into());
     }
@@ -362,11 +358,16 @@ impl Ledger {
         // Preserve existing directory permissions. Only a newly created ledger
         // parent needs the existing private-state default.
         if !parent.try_exists()? {
-            use std::os::unix::fs::DirBuilderExt;
-            fs::DirBuilder::new()
-                .recursive(true)
-                .mode(0o700)
-                .create(parent)?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::DirBuilderExt;
+                fs::DirBuilder::new()
+                    .recursive(true)
+                    .mode(0o700)
+                    .create(parent)?;
+            }
+            #[cfg(windows)]
+            crate::host_files::create_private_directory(parent)?;
         }
         let mut lock_name = path
             .file_name()

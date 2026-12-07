@@ -3,11 +3,14 @@
 use crate::{Error, guest_commands};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
-use std::{fs, io::Write, os::unix::fs::MetadataExt, path::Path};
+#[cfg(unix)]
+use std::os::unix::fs::MetadataExt;
+use std::{fs, io::Write, path::Path};
 
 const MIN_PAYLOAD: u64 = 32 * 1024;
 const MAX_HINT: u64 = 64 * 1024;
 
+#[cfg(unix)]
 fn version(metadata: &fs::Metadata) -> Value {
     json!([
         metadata.dev(),
@@ -18,6 +21,20 @@ fn version(metadata: &fs::Metadata) -> Value {
         metadata.ctime(),
         metadata.ctime_nsec()
     ])
+}
+
+fn file_version(file: &fs::File) -> Option<Value> {
+    #[cfg(unix)]
+    {
+        Some(version(&file.metadata().ok()?))
+    }
+    #[cfg(windows)]
+    {
+        Some(json!([
+            crate::policy::checks::FileVersion::from_file(file).ok()?,
+            crate::host_files::change_time(file).ok()?,
+        ]))
+    }
 }
 
 fn cached<T: DeserializeOwned>(path: &Path, stamp: &Value) -> Option<T> {
@@ -57,7 +74,7 @@ pub(crate) fn read<T: Serialize + DeserializeOwned>(
         return Ok(None);
     };
     let large = (MIN_PAYLOAD..=limit).contains(&metadata.len());
-    let stamp = large.then(|| version(&metadata));
+    let stamp = large.then(|| file_version(&file)).flatten();
     if let Some(view) = stamp.as_ref().and_then(|stamp| cached(hint, stamp)) {
         return Ok(Some(view));
     }
@@ -67,7 +84,7 @@ pub(crate) fn read<T: Serialize + DeserializeOwned>(
     let (view, cacheable) = project(guest_commands::read_open_state_bounded(&file, limit)?)?;
     if cacheable
         && let Some(stamp) = stamp
-        && file.metadata().is_ok_and(|after| version(&after) == stamp)
+        && file_version(&file).as_ref() == Some(&stamp)
     {
         publish(hint, stamp, &view);
     }

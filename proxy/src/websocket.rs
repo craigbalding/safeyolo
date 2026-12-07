@@ -7,7 +7,11 @@
 //! Callers inspect a complete message before giving it to `Writer::message`.
 //! Reads/writes may be canceled only when the whole connection is discarded.
 
-use std::{fs::File, io::Cursor, os::unix::fs::FileExt, sync::Arc};
+#[cfg(unix)]
+use std::os::unix::fs::FileExt;
+#[cfg(windows)]
+use std::os::windows::fs::FileExt;
+use std::{fs::File, io::Cursor, sync::Arc};
 
 use flate2::{Compress, Decompress, FlushCompress, FlushDecompress};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncSeekExt, AsyncWrite, AsyncWriteExt};
@@ -473,7 +477,11 @@ impl MessageContent {
             StoredBytes::File { file, .. } => {
                 let mut read = 0;
                 while read < count {
-                    match file.read_at(&mut bytes[read..], offset + read as u64) {
+                    #[cfg(unix)]
+                    let result = file.read_at(&mut bytes[read..], offset + read as u64);
+                    #[cfg(windows)]
+                    let result = file.seek_read(&mut bytes[read..], offset + read as u64);
+                    match result {
                         Ok(0) => {
                             return Err(
                                 std::io::Error::from(std::io::ErrorKind::UnexpectedEof).into()

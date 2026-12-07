@@ -6,10 +6,11 @@ use super::{Policy, Result, invalid};
 use ring::digest::{SHA256, digest};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+#[cfg(unix)]
+use std::os::unix::fs::MetadataExt;
 use std::{
     collections::{BTreeMap, BTreeSet},
     net::IpAddr,
-    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
 };
 use tokio::io::AsyncReadExt;
@@ -542,6 +543,53 @@ pub struct FileVersion {
     modified_nanoseconds: i64,
 }
 impl FileVersion {
+    pub(crate) async fn at_async(path: &Path) -> std::io::Result<Self> {
+        #[cfg(unix)]
+        {
+            Ok(Self::from_metadata(&tokio::fs::metadata(path).await?))
+        }
+        #[cfg(windows)]
+        {
+            Self::from_async_file(&tokio::fs::File::open(path).await?).await
+        }
+    }
+
+    pub(crate) fn at(path: &Path) -> std::io::Result<Self> {
+        #[cfg(unix)]
+        {
+            Ok(Self::from_metadata(&std::fs::metadata(path)?))
+        }
+        #[cfg(windows)]
+        {
+            Self::from_file(&std::fs::File::open(path)?)
+        }
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn from_file(file: &std::fs::File) -> std::io::Result<Self> {
+        let metadata = file.metadata()?;
+        let (device, inode) = crate::host_files::identity(file)?;
+        let modified = crate::host_files::modified_ns(&metadata)?;
+        Ok(Self {
+            device,
+            inode,
+            size: metadata.len(),
+            modified_seconds: modified.div_euclid(1_000_000_000) as i64,
+            modified_nanoseconds: modified.rem_euclid(1_000_000_000) as i64,
+        })
+    }
+
+    pub(crate) async fn from_async_file(file: &tokio::fs::File) -> std::io::Result<Self> {
+        #[cfg(unix)]
+        {
+            Ok(Self::from_metadata(&file.metadata().await?))
+        }
+        #[cfg(windows)]
+        {
+            Self::from_file(&file.try_clone().await?.into_std().await)
+        }
+    }
+    #[cfg(unix)]
     pub(crate) fn from_metadata(metadata: &std::fs::Metadata) -> Self {
         Self {
             device: metadata.dev(),
@@ -555,10 +603,10 @@ impl FileVersion {
 
 async fn read_evidence_file(path: &Path) -> std::io::Result<(Vec<u8>, FileVersion)> {
     let mut file = tokio::fs::File::open(path).await?;
-    let before = FileVersion::from_metadata(&file.metadata().await?);
+    let before = FileVersion::from_async_file(&file).await?;
     let mut bytes = Vec::new();
     file.read_to_end(&mut bytes).await?;
-    let after = FileVersion::from_metadata(&file.metadata().await?);
+    let after = FileVersion::from_async_file(&file).await?;
     if before != after {
         return Err(std::io::Error::other(
             "evidence file changed during collection",
@@ -1021,8 +1069,8 @@ impl Checks {
                 else {
                     return false;
                 };
-                match tokio::fs::metadata(path).await {
-                    Ok(metadata) if FileVersion::from_metadata(&metadata) == *expected => {}
+                match FileVersion::at_async(path).await {
+                    Ok(version) if version == *expected => {}
                     _ => return false,
                 }
             }
@@ -1472,6 +1520,28 @@ impl Policy {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn file_versions_keep_the_opened_identity_across_same_time_replacement() {
+        use std::{fs::FileTimes, io::Write};
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("evidence");
+        std::fs::write(&path, b"evidence").unwrap();
+        let file = tokio::fs::File::open(&path).await.unwrap();
+        let before = FileVersion::from_async_file(&file).await.unwrap();
+        assert_eq!(FileVersion::at_async(&path).await.unwrap(), before);
+        let modified = file.metadata().await.unwrap().modified().unwrap();
+        let mut replacement = tempfile::NamedTempFile::new_in(directory.path()).unwrap();
+        replacement.write_all(b"evidence").unwrap();
+        replacement
+            .as_file()
+            .set_times(FileTimes::new().set_modified(modified))
+            .unwrap();
+        replacement.persist(&path).unwrap();
+        assert_ne!(FileVersion::at_async(&path).await.unwrap(), before);
+        assert_eq!(FileVersion::from_async_file(&file).await.unwrap(), before);
+    }
+
     const NOW: u64 = 1_000_000;
     fn request() -> Request<'static> {
         Request {

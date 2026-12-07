@@ -690,14 +690,17 @@ impl Runtime {
                 let key = if previous_guard.is_none()
                     || previous.is_some_and(|runtime| runtime.credential_key_empty)
                 {
-                    let environment = std::env::var_os("CREDGUARD_HMAC_SECRET").map(|value| {
-                        zeroize::Zeroizing::new(std::os::unix::ffi::OsStringExt::into_vec(value))
-                    });
+                    let environment = std::env::var_os("CREDGUARD_HMAC_SECRET")
+                        .map(|value| zeroize::Zeroizing::new(value.into_encoded_bytes()));
                     Some(credential_hmac::load(
                         &config.data_dir().join("hmac_secret"),
                         environment
                             .as_ref()
-                            .map(|value| std::os::unix::ffi::OsStrExt::from_bytes(value)),
+                            // SAFETY: the complete bytes came from this process's
+                            // OsString encoding above, without splitting or edits.
+                            .map(|value| unsafe {
+                                std::ffi::OsStr::from_encoded_bytes_unchecked(value)
+                            }),
                     )?)
                 } else {
                     None

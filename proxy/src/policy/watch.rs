@@ -1,5 +1,7 @@
 //! Source baseline/addons/list observations owned by the accepted policy.
-use std::{fs, io, os::unix::fs::MetadataExt, path::Path};
+#[cfg(unix)]
+use std::os::unix::fs::MetadataExt;
+use std::{fs, io, path::Path};
 
 use serde_json::Value;
 use zeroize::Zeroizing;
@@ -173,8 +175,18 @@ fn modified(path: &Path) -> Result<f64> {
 }
 
 pub(super) fn mtime(metadata: &fs::Metadata) -> f64 {
-    // Compare floating st_mtime, not the catalog's exact nanoseconds/size key.
-    metadata.mtime() as f64 + metadata.mtime_nsec() as f64 * 1e-9
+    #[cfg(unix)]
+    {
+        // Compare floating st_mtime, not the catalog's exact nanoseconds/size key.
+        metadata.mtime() as f64 + metadata.mtime_nsec() as f64 * 1e-9
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        // Windows file times are 100 ns ticks since 1601, observed directly
+        // from the same metadata snapshot rather than a second path lookup.
+        metadata.last_write_time() as f64 * 1e-7 - 11_644_473_600.0
+    }
 }
 
 fn lists_max_mtime(path: &Path) -> Result<f64> {

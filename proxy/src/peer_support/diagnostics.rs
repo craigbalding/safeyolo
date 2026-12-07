@@ -6,10 +6,11 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+#[cfg(unix)]
+use std::os::unix::fs::MetadataExt;
 use std::{
     collections::HashMap,
     fs,
-    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
@@ -285,11 +286,27 @@ struct ReceiptVersion {
 impl ReceiptVersion {
     fn read(path: &Path) -> Option<Self> {
         let metadata = fs::symlink_metadata(path).ok()?;
-        metadata.is_file().then(|| Self {
-            file: crate::policy::checks::FileVersion::from_metadata(&metadata),
-            changed_seconds: metadata.ctime(),
-            changed_nanoseconds: metadata.ctime_nsec(),
-        })
+        if !metadata.is_file() {
+            return None;
+        }
+        #[cfg(unix)]
+        {
+            Some(Self {
+                file: crate::policy::checks::FileVersion::from_metadata(&metadata),
+                changed_seconds: metadata.ctime(),
+                changed_nanoseconds: metadata.ctime_nsec(),
+            })
+        }
+        #[cfg(windows)]
+        {
+            let file = crate::host_files::read_regular(path).ok()?;
+            let changed = crate::host_files::change_time(&file).ok()?;
+            Some(Self {
+                file: crate::policy::checks::FileVersion::from_file(&file).ok()?,
+                changed_seconds: changed.div_euclid(1_000_000_000) as i64,
+                changed_nanoseconds: changed.rem_euclid(1_000_000_000) as i64,
+            })
+        }
     }
 }
 

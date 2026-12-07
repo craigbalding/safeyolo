@@ -17,9 +17,9 @@ pub(crate) mod transport;
 
 pub use host_process::{HostProcess, process_cpu};
 pub use state::{
-    create_private_state_directory, create_private_state_file, file_identity, open_regular_file,
-    path_owned_by_current_user, read_private_state_file, replace_state_file,
-    set_private_state_permissions,
+    append_private_state_file, create_private_state_directory, create_private_state_file,
+    file_change_time, file_identity, open_regular_file, path_owned_by_current_user,
+    read_private_state_file, replace_state_file, set_private_state_permissions,
 };
 
 /// Open host state with a private creation DACL and validate the actual handle.
