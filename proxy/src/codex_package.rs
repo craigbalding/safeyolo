@@ -3,7 +3,6 @@
 use std::{
     fs,
     io::{Read, Write},
-    os::unix::fs::PermissionsExt,
     path::Path,
     process::{Command, Stdio},
 };
@@ -126,7 +125,7 @@ fn extract(archive: &Path, payload: &Path) -> Result<(), Error> {
         };
         if &header[..6] != b"\x7fELF\x02\x01"
             || header[18..20] != [machine, 0]
-            || path.metadata()?.permissions().mode() & 0o111 == 0
+            || !crate::host_files::is_executable(&path)
         {
             return Err(format!("Codex package has an invalid guest executable: {file}").into());
         }

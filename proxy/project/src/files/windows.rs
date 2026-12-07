@@ -32,7 +32,67 @@ use windows_sys::{
     },
 };
 
-pub(super) fn open_resolved(selected: &Path) -> io::Result<File> {
+/// Reverse the Windows path encoding used by project file references, including
+/// unpaired UTF-16 units. Invalid bytes cannot select a different local file.
+pub fn reference_path(bytes: &[u8]) -> io::Result<std::ffi::OsString> {
+    use std::os::windows::ffi::OsStringExt;
+    let mut remaining = bytes;
+    let mut wide = Vec::new();
+    while !remaining.is_empty() {
+        match std::str::from_utf8(remaining) {
+            Ok(text) => {
+                wide.extend(text.encode_utf16());
+                break;
+            }
+            Err(error) => {
+                let (valid, rest) = remaining.split_at(error.valid_up_to());
+                wide.extend(
+                    std::str::from_utf8(valid)
+                        .map_err(io::Error::other)?
+                        .encode_utf16(),
+                );
+                // WTF-8 preserves an unpaired surrogate as one three-byte unit.
+                if rest.len() < 3
+                    || rest[0] != 0xed
+                    || !(0xa0..=0xbf).contains(&rest[1])
+                    || !(0x80..=0xbf).contains(&rest[2])
+                {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "invalid Windows file reference encoding",
+                    ));
+                }
+                wide.push(
+                    (u16::from(rest[0] & 15) << 12)
+                        | (u16::from(rest[1] & 63) << 6)
+                        | u16::from(rest[2] & 63),
+                );
+                remaining = &rest[3..];
+            }
+        }
+    }
+    Ok(std::ffi::OsString::from_wide(&wide))
+}
+
+pub(crate) fn open_resolved(selected: &Path) -> io::Result<File> {
+    open_path(selected, true)
+}
+
+/// Hold a non-reparse directory for subsequent relative file reads.
+pub fn open_directory(selected: &Path) -> io::Result<File> {
+    open_path(&std::path::absolute(selected)?, false)
+}
+
+fn open_path(selected: &Path, leaf: bool) -> io::Result<File> {
+    if selected
+        .components()
+        .any(|part| matches!(part, Component::ParentDir))
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "directory path must resolve parent components before opening",
+        ));
+    }
     let root = selected
         .ancestors()
         .last()
@@ -51,7 +111,7 @@ pub(super) fn open_resolved(selected: &Path) -> io::Result<File> {
         })
         .collect::<Vec<_>>();
     for (index, name) in components.iter().enumerate() {
-        directory = open_child(&directory, name, index + 1 == components.len())?;
+        directory = open_child(&directory, name, leaf && index + 1 == components.len())?;
     }
     Ok(directory)
 }
@@ -67,7 +127,16 @@ fn reject_reparse(file: &File) -> io::Result<()> {
     }
 }
 
-fn open_child(parent: &File, name: &std::ffi::OsStr, leaf: bool) -> io::Result<File> {
+/// Open one child from the held parent. `leaf` selects a regular file instead
+/// of a directory; neither lookup follows a reparse point.
+pub fn open_child(parent: &File, name: &std::ffi::OsStr, leaf: bool) -> io::Result<File> {
+    let mut components = Path::new(name).components();
+    if !matches!(components.next(), Some(Component::Normal(_))) || components.next().is_some() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "expected one relative file name",
+        ));
+    }
     let mut wide = name.encode_wide().collect::<Vec<_>>();
     if wide.contains(&0) {
         return Err(io::Error::new(
@@ -137,6 +206,14 @@ mod tests {
     use super::*;
     use std::{fs, io::Read};
     #[test]
+    fn references_preserve_non_unicode_windows_names() {
+        use std::os::windows::ffi::OsStringExt;
+        let name =
+            std::ffi::OsString::from_wide(&[b'a' as u16, 0xd800, b'%' as u16, 0xdc00, 0x03bb]);
+        assert_eq!(reference_path(name.as_encoded_bytes()).unwrap(), name);
+        assert!(reference_path(b"invalid\xff").is_err());
+    }
+    #[test]
     fn held_parent_survives_path_replacement_and_reparse_children_are_refused() {
         let root = tempfile::tempdir().unwrap();
         let selected = root.path().join("selected");
@@ -158,6 +235,8 @@ mod tests {
             .read_to_end(&mut bytes)
             .unwrap();
         assert_eq!(bytes, b"selected");
+        assert!(open_child(&parent, "../outside".as_ref(), true).is_err());
+        assert!(open_child(&parent, selected.as_os_str(), false).is_err());
         std::os::windows::fs::symlink_file(
             outside.path().join("role.md"),
             root.path().join("retained/alias.md"),

@@ -991,6 +991,14 @@ impl Running {
         }
     }
 }
+#[cfg(windows)]
+async fn open_file(path: PathBuf) -> Result<tokio::fs::File, ()> {
+    let file = crate::host_files::open_private(&path).map_err(|_| ())?;
+    file.set_len(0).map_err(|_| ())?;
+    Ok(tokio::fs::File::from_std(file))
+}
+
+#[cfg(unix)]
 async fn open_file(path: PathBuf) -> Result<tokio::fs::File, ()> {
     let file = tokio::fs::OpenOptions::new()
         .write(true)

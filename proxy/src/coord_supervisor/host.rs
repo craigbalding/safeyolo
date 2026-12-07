@@ -295,9 +295,8 @@ fn signal_host_process(owned: &Owned, number: i32) -> Result<(), Error> {
         // Same birth-identity check as the existing macOS launch owner.
         if crate::host_lifecycle::process_token(i64::from(owned.pid)).as_deref()
             == Some(&owned.token)
-            && unsafe { libc::kill(owned.pid, number) } != 0
         {
-            return Err(std::io::Error::last_os_error().into());
+            crate::host_lifecycle::signal_process(i64::from(owned.pid), &owned.token, number)?;
         }
         Ok(())
     }
@@ -321,7 +320,7 @@ async fn stop_transport(owned: &Owned) -> Result<(), Error> {
                     "guest transport did not stop; its host checkpoint was retained".into(),
                 );
             }
-            signal_host_process(owned, libc::SIGKILL)?;
+            signal_host_process(owned, crate::host_lifecycle::FORCE_STOP_SIGNAL)?;
             killed = true;
             deadline = tokio::time::Instant::now() + Duration::from_secs(1);
         }

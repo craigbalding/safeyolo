@@ -3,14 +3,12 @@ use super::config::{Config, coord_id};
 use crate::Error;
 use rusqlite::{Connection, OptionalExtension, ffi, params};
 use serde_json::{Value, json};
+#[cfg(unix)]
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::{
     ffi::CStr,
     fs::{self, File, OpenOptions},
     io::Read,
-    os::{
-        fd::AsRawFd,
-        unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
-    },
     path::{Path, PathBuf},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -22,6 +20,7 @@ pub(super) fn now() -> i64 {
         .map_or(0, |v| v.as_millis().min(i64::MAX as u128) as i64)
 }
 
+#[cfg(unix)]
 pub(super) fn private_file(path: &Path, create: bool) -> Result<File, Error> {
     let mut options = OpenOptions::new();
     options
@@ -43,6 +42,17 @@ pub(super) fn private_file(path: &Path, create: bool) -> Result<File, Error> {
     }
     Ok(file)
 }
+#[cfg(windows)]
+pub(super) fn private_file(path: &Path, create: bool) -> Result<File, Error> {
+    if create {
+        match crate::host_files::create_private(path) {
+            Ok(file) => return Ok(file),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok(crate::host_files::read_private(path)?)
+}
 pub(super) fn token(path: &Path) -> Result<Zeroizing<String>, Error> {
     let mut file = private_file(path, false)?;
     let mut bytes = Zeroizing::new(Vec::new());
@@ -56,10 +66,12 @@ pub(super) fn token(path: &Path) -> Result<Zeroizing<String>, Error> {
     }
     Ok(token)
 }
+#[cfg(unix)]
 fn identity(metadata: &fs::Metadata) -> (u64, u64) {
     (metadata.dev(), metadata.ino())
 }
 
+#[cfg(unix)]
 fn fd_identity(fd: i32) -> Option<(u64, u64)> {
     let mut metadata: libc::stat = unsafe { std::mem::zeroed() };
     if unsafe { libc::fstat(fd, &mut metadata) } != 0
@@ -78,6 +90,7 @@ fn fd_identity(fd: i32) -> Option<(u64, u64)> {
 // sqlite3.c in libsqlite3-sys 0.39.1. Keep this prefix aligned with that source
 // when updating SQLite. FILE_POINTER names this connection's actual writer;
 // process-wide descriptor snapshots cannot identify it across FD reuse.
+#[cfg(unix)]
 #[repr(C)]
 struct SqliteUnixFile {
     methods: *const ffi::sqlite3_io_methods,
@@ -85,6 +98,19 @@ struct SqliteUnixFile {
     inode: *mut libc::c_void,
     descriptor: libc::c_int,
 }
+
+// Prefix of winFile in the same pinned SQLite source as unixFile above.
+#[cfg(windows)]
+#[repr(C)]
+struct SqliteWindowsFile {
+    methods: *const ffi::sqlite3_io_methods,
+    vfs: *mut ffi::sqlite3_vfs,
+    handle: *mut std::ffi::c_void,
+}
+#[cfg(unix)]
+type SqliteFile = SqliteUnixFile;
+#[cfg(windows)]
+type SqliteFile = SqliteWindowsFile;
 
 fn sqlite_file_identity(db: &Connection) -> Result<(u64, u64), Error> {
     let mut vfs: *mut ffi::sqlite3_vfs = std::ptr::null_mut();
@@ -117,20 +143,36 @@ fn sqlite_file_identity(db: &Connection) -> Result<(u64, u64), Error> {
     // Production uses bundled SQLite's Unix VFS on Linux and macOS. Check its
     // name and allocation size before reading the adapted unixFile prefix.
     let layout_matches = unsafe {
+        let prefix: &[u8] = if cfg!(windows) { b"win32" } else { b"unix" };
         !(*vfs).zName.is_null()
-            && CStr::from_ptr((*vfs).zName).to_bytes().starts_with(b"unix")
-            && (*vfs).szOsFile as usize >= std::mem::size_of::<SqliteUnixFile>()
+            && CStr::from_ptr((*vfs).zName).to_bytes().starts_with(prefix)
+            && (*vfs).szOsFile as usize >= std::mem::size_of::<SqliteFile>()
     };
     if !layout_matches {
         return Err("SQLite state file layout is unavailable".into());
     }
     // The bundled Unix VFS allocates a unixFile; the prefix contains only
     // native pointers and an int. Confirm the VFS association before fstat.
-    let writer = unsafe { &*file.cast::<SqliteUnixFile>() };
+    let writer = unsafe { &*file.cast::<SqliteFile>() };
     if writer.vfs != vfs {
         return Err("SQLite state file layout changed".into());
     }
-    fd_identity(writer.descriptor).ok_or_else(|| "SQLite state file identity is unavailable".into())
+    #[cfg(unix)]
+    {
+        fd_identity(writer.descriptor)
+            .ok_or_else(|| "SQLite state file identity is unavailable".into())
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::BorrowedHandle;
+        if writer.handle.is_null() || writer.handle as isize == -1 {
+            return Err("SQLite state handle is unavailable".into());
+        }
+        // SQLite owns this handle until the connection closes. Clone rather
+        // than adopt it; the duplicate cannot outlive this synchronous query.
+        let handle = unsafe { BorrowedHandle::borrow_raw(writer.handle) }.try_clone_to_owned()?;
+        Ok(crate::host_files::identity(&File::from(handle))?)
+    }
 }
 
 pub(super) struct State {
@@ -146,26 +188,39 @@ impl State {
         let path = &config.state;
         let parent_path = path.parent().ok_or("Mattermost state has no parent")?;
         if !parent_path.exists() {
-            fs::create_dir_all(parent_path)?;
-            fs::set_permissions(parent_path, fs::Permissions::from_mode(0o700))?;
+            #[cfg(unix)]
+            {
+                fs::create_dir_all(parent_path)?;
+                fs::set_permissions(parent_path, fs::Permissions::from_mode(0o700))?;
+            }
+            #[cfg(windows)]
+            crate::host_files::create_private_directory(parent_path)?;
         }
+        #[cfg(unix)]
         let parent = OpenOptions::new()
             .read(true)
             .custom_flags(libc::O_NOFOLLOW | libc::O_DIRECTORY | libc::O_CLOEXEC)
             .open(parent_path)?;
+        #[cfg(unix)]
         let metadata = parent.metadata()?;
+        #[cfg(unix)]
         if metadata.uid() != unsafe { libc::geteuid() }
             || metadata.mode() & 0o022 != 0
             || identity(&metadata) != identity(&fs::symlink_metadata(parent_path)?)
         {
             return Err("Mattermost state parent must be owned and not writable by others".into());
         }
+        #[cfg(windows)]
+        let parent = {
+            safeyolo_host_executor::windows::validate_owned_path(parent_path, true, false)?;
+            safeyolo_project::windows_files::open_directory(parent_path)?
+        };
         let anchor = private_file(path, true)?;
         let mut lease_name = path.as_os_str().to_owned();
         lease_name.push(".lock");
         let lease_path = PathBuf::from(lease_name);
         let lease = private_file(&lease_path, true)?;
-        if unsafe { libc::flock(lease.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+        if crate::host_files::lock_state_file(&lease, true).is_err() {
             return Err("another Mattermost adapter owns this state lease".into());
         }
         // The native VFS needs the real path for adjacent WAL sidecars. Keep
@@ -223,22 +278,14 @@ impl State {
         for (key, value) in [
             ("native_schema", "safeyolo.mattermost.native/v1".to_owned()),
             ("adapter_id", config.id.clone()),
-            (
-                "state_identity",
-                format!(
-                    "{}:{}",
-                    state.anchor.metadata()?.dev(),
-                    state.anchor.metadata()?.ino()
-                ),
-            ),
-            (
-                "lease_identity",
-                format!(
-                    "{}:{}",
-                    state.lease.metadata()?.dev(),
-                    state.lease.metadata()?.ino()
-                ),
-            ),
+            ("state_identity", {
+                let (volume, index) = crate::host_files::identity(&state.anchor)?;
+                format!("{volume}:{index}")
+            }),
+            ("lease_identity", {
+                let (volume, index) = crate::host_files::identity(&state.lease)?;
+                format!("{volume}:{index}")
+            }),
         ] {
             let stored: Option<String> = transaction
                 .query_row("SELECT value FROM metadata WHERE key=?1", [key], |r| {
@@ -273,19 +320,34 @@ impl State {
             (&self.anchor, self.path.as_path(), false),
             (&self.lease, self.lease_path.as_path(), false),
         ] {
-            let opened = file.metadata()?;
-            let linked = fs::symlink_metadata(path)?;
-            if opened.uid() != unsafe { libc::geteuid() }
-                || opened.mode() & if directory { 0o022 } else { 0o077 } != 0
-                || linked.file_type().is_symlink()
-                || linked.is_dir() != directory
-                || (!directory && !linked.is_file())
-                || identity(&opened) != identity(&linked)
+            #[cfg(unix)]
             {
-                return Err("Mattermost state/lease identity or permissions changed".into());
+                let opened = file.metadata()?;
+                let linked = fs::symlink_metadata(path)?;
+                if opened.uid() != unsafe { libc::geteuid() }
+                    || opened.mode() & if directory { 0o022 } else { 0o077 } != 0
+                    || linked.file_type().is_symlink()
+                    || linked.is_dir() != directory
+                    || (!directory && !linked.is_file())
+                    || identity(&opened) != identity(&linked)
+                {
+                    return Err("Mattermost state/lease identity or permissions changed".into());
+                }
+            }
+            #[cfg(windows)]
+            {
+                safeyolo_host_executor::windows::validate_owned_path(path, directory, !directory)?;
+                let current = if directory {
+                    safeyolo_project::windows_files::open_directory(path)?
+                } else {
+                    private_file(path, false)?
+                };
+                if crate::host_files::identity(file)? != crate::host_files::identity(&current)? {
+                    return Err("Mattermost state/lease identity or permissions changed".into());
+                }
             }
         }
-        if sqlite_file_identity(&self.db)? != identity(&self.anchor.metadata()?) {
+        if sqlite_file_identity(&self.db)? != crate::host_files::identity(&self.anchor)? {
             return Err("SQLite state descriptor identity changed".into());
         }
         Ok(())

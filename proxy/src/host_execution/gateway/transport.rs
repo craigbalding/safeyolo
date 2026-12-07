@@ -3,7 +3,9 @@ use super::*;
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full};
 use hyper_util::rt::TokioIo;
-use std::{os::unix::fs::MetadataExt, time::Duration};
+#[cfg(unix)]
+use std::os::unix::fs::MetadataExt;
+use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncWrite};
 
 pub(super) fn tls_configuration(pem: &str) -> Result<Arc<rustls::ClientConfig>, Error> {
@@ -46,25 +48,35 @@ async fn connect(binding: &Binding) -> Result<Box<dyn HostStream>, Error> {
             socket,
             executor_uid,
         } => {
-            let canonical = socket.canonicalize()?;
-            if canonical != *socket {
-                return Err("host socket must use its canonical path".into());
+            #[cfg(windows)]
+            {
+                let _ = (socket, executor_uid);
+                Err("Unix host-executor sockets are unavailable on native Windows; select an adopted HTTPS endpoint".into())
             }
-            // SAFETY: geteuid has no pointer arguments and reads current identity.
-            let operator_uid = unsafe { libc::geteuid() };
-            for path in canonical.ancestors().skip(1) {
-                let meta = std::fs::symlink_metadata(path)?;
-                if (meta.uid() != 0 && meta.uid() != *executor_uid && meta.uid() != operator_uid)
-                    || meta.mode() & 0o022 != 0 && meta.mode() & 0o1000 == 0
-                {
-                    return Err("host socket parents permit replacement".into());
+            #[cfg(unix)]
+            {
+                let canonical = socket.canonicalize()?;
+                if canonical != *socket {
+                    return Err("host socket must use its canonical path".into());
                 }
+                // SAFETY: geteuid has no pointer arguments and reads current identity.
+                let operator_uid = unsafe { libc::geteuid() };
+                for path in canonical.ancestors().skip(1) {
+                    let meta = std::fs::symlink_metadata(path)?;
+                    if (meta.uid() != 0
+                        && meta.uid() != *executor_uid
+                        && meta.uid() != operator_uid)
+                        || meta.mode() & 0o022 != 0 && meta.mode() & 0o1000 == 0
+                    {
+                        return Err("host socket parents permit replacement".into());
+                    }
+                }
+                let stream = tokio::net::UnixStream::connect(&canonical).await?;
+                if stream.peer_cred()?.uid() != *executor_uid {
+                    return Err("host executor identity differs".into());
+                }
+                Ok(Box::new(stream) as Box<dyn HostStream>)
             }
-            let stream = tokio::net::UnixStream::connect(&canonical).await?;
-            if stream.peer_cred()?.uid() != *executor_uid {
-                return Err("host executor identity differs".into());
-            }
-            Ok(Box::new(stream))
         }
     }
 }

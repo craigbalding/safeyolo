@@ -2,8 +2,10 @@ use super::{Error, Options, encoded, host_platform, native_client, review_time};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
 use std::io::{self, Write};
-use std::os::fd::AsFd;
-use std::os::unix::fs::FileTypeExt;
+#[cfg(windows)]
+use std::os::windows::io::AsHandle;
+#[cfg(unix)]
+use std::{os::fd::AsFd, os::unix::fs::FileTypeExt};
 
 pub(super) async fn run(options: &Options) -> Result<(), Error> {
     let mut query = Vec::new();
@@ -22,7 +24,10 @@ pub(super) async fn run(options: &Options) -> Result<(), Error> {
     // Use a file descriptor without the global stdout lock: process shutdown
     // must not wait for a writer whose downstream pipe is still full. A standard
     // thread also avoids the runtime waiting for a blocked spawn_blocking task.
+    #[cfg(unix)]
     let mut stdout = std::fs::File::from(io::stdout().as_fd().try_clone_to_owned()?);
+    #[cfg(windows)]
+    let mut stdout = std::fs::File::from(io::stdout().as_handle().try_clone_to_owned()?);
     let (writer, writes) =
         std::sync::mpsc::channel::<(String, tokio::sync::oneshot::Sender<io::Result<()>>)>();
     std::thread::Builder::new()
@@ -72,6 +77,23 @@ pub(super) async fn run(options: &Options) -> Result<(), Error> {
 
 // A quiet sandbox may produce no next write after `head` leaves. Poll only
 // redirected pipes and keep the in-progress WebSocket read alive while idle.
+#[cfg(windows)]
+async fn closed_stdout_pipe() {
+    let handle = io::stdout().as_handle().try_clone_to_owned();
+    let Ok(handle) = handle else {
+        return std::future::pending().await;
+    };
+    loop {
+        match safeyolo_host_executor::windows::pipe_writer_disconnected(handle.as_handle()) {
+            Ok(Some(true)) => return,
+            Ok(Some(false)) => tokio::time::sleep(std::time::Duration::from_millis(250)).await,
+            // No pipe observation: do not claim the downstream reader has left.
+            _ => return std::future::pending().await,
+        }
+    }
+}
+
+#[cfg(unix)]
 async fn closed_stdout_pipe() {
     let is_pipe = io::stdout()
         .as_fd()

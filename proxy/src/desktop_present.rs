@@ -1,6 +1,6 @@
 //! Native owner of operator desktop presentations.
 
-use std::{collections::BTreeMap, io::Write, os::unix::fs::PermissionsExt, sync::LazyLock};
+use std::{collections::BTreeMap, io::Write, sync::LazyLock};
 
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -138,10 +138,8 @@ fn diagnostic(code: &'static str, message: &'static str) -> Diagnostic {
 }
 
 fn executable(program: &str) -> bool {
-    std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).any(|path| {
-        std::fs::metadata(path.join(program))
-            .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-    })
+    std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+        .any(|path| crate::host_files::is_executable(&path.join(program)))
 }
 
 pub(crate) async fn action_route() -> Result<Route, Diagnostic> {
@@ -371,9 +369,13 @@ fn stage_guest_desktop(name: &str, geometry: &str) -> Result<(), Error> {
     temporary
         .write_all(include_bytes!("../../cli/src/safeyolo/guest-desktop.sh"))
         .map_err(|_| Error::Failed)?;
+    #[cfg(unix)]
     temporary
         .as_file()
-        .set_permissions(std::fs::Permissions::from_mode(0o755))
+        .set_permissions({
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::Permissions::from_mode(0o755)
+        })
         .map_err(|_| Error::Failed)?;
     temporary
         .persist(share.join("guest-desktop"))

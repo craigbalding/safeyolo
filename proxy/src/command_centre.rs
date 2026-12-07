@@ -2,7 +2,7 @@
 //! The native Admin listener authenticates and validates requests before these
 //! fixed host commands can run. None of these helpers handles proxy traffic.
 
-use std::{os::unix::fs::PermissionsExt, path::PathBuf};
+use std::path::PathBuf;
 
 use serde_json::Value;
 use tokio::sync::oneshot;
@@ -143,14 +143,14 @@ impl Host {
     }
 
     pub(crate) fn executable(&self) -> Option<PathBuf> {
-        let path = self.root.join("bin/safeyolo");
+        let path = self.root.join(if cfg!(windows) {
+            "bin/safeyolo.exe"
+        } else {
+            "bin/safeyolo"
+        });
         // Discovery only: host-owned installed layout selects the binary.
         // No request or user-configured executable/argv is evaluated here.
-        let metadata = std::fs::metadata(&path).ok()?;
-        (self.root.is_absolute()
-            && metadata.is_file()
-            && metadata.permissions().mode() & 0o111 != 0)
-            .then_some(path)
+        (self.root.is_absolute() && crate::host_files::is_executable(&path)).then_some(path)
     }
 
     pub(crate) fn root(&self) -> &std::path::Path {

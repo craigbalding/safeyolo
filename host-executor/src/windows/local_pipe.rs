@@ -124,6 +124,86 @@ pub fn pipe_disconnected(handle: BorrowedHandle<'_>) -> io::Result<bool> {
     }
 }
 
+/// Observe a redirected stdout writer without writing or reading pipe bytes.
+/// PeekNamedPipe requires a read handle; stdout normally has write access only.
+pub fn pipe_writer_disconnected(handle: BorrowedHandle<'_>) -> io::Result<Option<bool>> {
+    use windows_sys::{
+        Wdk::Storage::FileSystem::{
+            FILE_PIPE_CLOSING_STATE, FILE_PIPE_DISCONNECTED_STATE, FILE_PIPE_LOCAL_INFORMATION,
+            FilePipeLocalInformation, NtQueryInformationFile,
+        },
+        Win32::{
+            Foundation::RtlNtStatusToDosError,
+            Storage::FileSystem::{FILE_TYPE_PIPE, GetFileType},
+            System::IO::IO_STATUS_BLOCK,
+        },
+    };
+    if unsafe { GetFileType(handle.as_raw_handle()) } != FILE_TYPE_PIPE {
+        return Ok(None);
+    }
+    let mut information = FILE_PIPE_LOCAL_INFORMATION::default();
+    let mut status_block = IO_STATUS_BLOCK::default();
+    // FilePipeLocalInformation (24) returns this fixed ten-DWORD structure.
+    // The query borrows the live handle and does not consume or produce bytes.
+    let status = unsafe {
+        NtQueryInformationFile(
+            handle.as_raw_handle(),
+            &mut status_block,
+            std::ptr::from_mut(&mut information).cast(),
+            size_of::<FILE_PIPE_LOCAL_INFORMATION>() as u32,
+            FilePipeLocalInformation,
+        )
+    };
+    if status != 0 {
+        return Err(io::Error::from_raw_os_error(
+            unsafe { RtlNtStatusToDosError(status) } as i32,
+        ));
+    }
+    if status_block.Information < size_of::<FILE_PIPE_LOCAL_INFORMATION>() {
+        return Err(io::Error::other(
+            "pipe state query returned an incomplete result",
+        ));
+    }
+    Ok(Some(matches!(
+        information.NamedPipeState,
+        FILE_PIPE_DISCONNECTED_STATE | FILE_PIPE_CLOSING_STATE
+    ))) // disconnected or closing
+}
+
+#[cfg(test)]
+mod writer_tests {
+    use super::*;
+    use std::os::windows::io::{AsHandle, FromRawHandle, OwnedHandle};
+    #[test]
+    fn write_only_pipe_observes_reader_exit_without_writing() {
+        let (mut read, mut write) = (std::ptr::null_mut(), std::ptr::null_mut());
+        assert_ne!(
+            unsafe {
+                windows_sys::Win32::System::Pipes::CreatePipe(
+                    &mut read,
+                    &mut write,
+                    std::ptr::null(),
+                    0,
+                )
+            },
+            0
+        );
+        let read = unsafe { OwnedHandle::from_raw_handle(read) };
+        let write = unsafe { OwnedHandle::from_raw_handle(write) };
+        assert_eq!(
+            pipe_writer_disconnected(write.as_handle()).unwrap(),
+            Some(false)
+        );
+        drop(read);
+        assert_eq!(
+            pipe_writer_disconnected(write.as_handle()).unwrap(),
+            Some(true)
+        );
+        let file = std::fs::File::open(std::env::current_exe().unwrap()).unwrap();
+        assert_eq!(pipe_writer_disconnected(file.as_handle()).unwrap(), None);
+    }
+}
+
 /// Observe a duplicated nonblocking TCP socket without consuming its bytes.
 pub fn socket_disconnected(socket: std::os::windows::io::BorrowedSocket<'_>) -> io::Result<bool> {
     use std::os::windows::io::AsRawSocket;

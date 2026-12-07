@@ -6,10 +6,11 @@ use http_body_util::{BodyExt, Full};
 use hyper::{Request, body::Incoming};
 use hyper_util::rt::TokioIo;
 use serde_json::{Value, json};
+#[cfg(unix)]
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::{
     fs,
     io::{BufRead, Read, Write},
-    os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::Duration,
@@ -150,11 +151,7 @@ impl Fixture {
         let record_path = root
             .join("logs")
             .join(format!("demo-{marker}-requests.jsonl"));
-        let mut log = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&record_path)?;
+        let mut log = crate::host_files::create_private(&record_path)?;
         log.sync_all()?;
         let records = Arc::new(Mutex::new(Vec::new()));
         let (request_path, observed, request_marker) =
@@ -626,8 +623,13 @@ impl Demo {
 
 fn private_directory(path: &Path) -> Result<(), Error> {
     if !crate::coord_setup::safe(path, true, None)? {
-        fs::create_dir(path)?;
-        fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
+        #[cfg(unix)]
+        {
+            fs::create_dir(path)?;
+            fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
+        }
+        #[cfg(windows)]
+        crate::host_files::create_private_directory(path)?;
     }
     Ok(())
 }
@@ -662,15 +664,19 @@ fn codex_auth(home: &Path) -> Result<bool, Error> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
         Err(error) => return Err(error.into()),
     };
+    #[cfg(unix)]
     if !info.is_dir() || info.uid() != unsafe { libc::geteuid() } || info.mode() & 0o022 != 0 {
         return Err(
             "selected guest's Codex home has unsafe metadata; authentication was left intact"
                 .into(),
         );
     }
+    #[cfg(windows)]
+    safeyolo_host_executor::windows::validate_owned_path(&directory, true, false)?;
     let auth = directory.join("auth.json");
     let present = match fs::symlink_metadata(&auth) {
         Ok(info) => {
+            #[cfg(unix)]
             if !info.is_file()
                 || info.uid() != unsafe { libc::geteuid() }
                 || info.nlink() != 1
@@ -678,6 +684,8 @@ fn codex_auth(home: &Path) -> Result<bool, Error> {
             {
                 return Err("selected guest's Codex auth metadata is unsafe; credential content was not read".into());
             }
+            #[cfg(windows)]
+            safeyolo_host_executor::windows::validate_owned_path(&auth, false, true)?;
             true
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
@@ -754,10 +762,7 @@ fn app_matches(app: &Value, fixture: &Fixture) -> bool {
         && app["marker"] == fixture.marker
 }
 fn app_code(workspace: &Path) -> Result<(), Error> {
-    let file = fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(workspace.join("app.py"))?;
+    let file = crate::host_files::read_regular(&workspace.join("app.py"))?;
     if !file.metadata()?.is_file() {
         return Err("app.py is not a regular source file".into());
     }
@@ -1087,7 +1092,7 @@ pub async fn run(config: &Path, args: &[String]) -> Result<(), Error> {
         match Fixture::start(&host_platform::config_dir(), uuid::Uuid::new_v4().simple().to_string()).await {
             Ok(owned) => {
                 result = (|| {
-                    let mut file = fs::OpenOptions::new().write(true).create_new(true).mode(0o600).custom_flags(libc::O_NOFOLLOW).open(demo.workspace.join("TASK.md"))?;
+                    let mut file = crate::host_files::create_private(&demo.workspace.join("TASK.md"))?;
                     file.write_all(task(&owned).as_bytes())?;
                     Ok::<_, Error>(())
                 })();

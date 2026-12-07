@@ -164,13 +164,18 @@ async fn blob(
         // Reuse the verified compressed cache without decoding it again here.
         *decoding = None;
         // A retained blob is reusable only after its bytes still verify.
-        use std::os::unix::fs::OpenOptionsExt;
         // Inspect the selected descriptor without blocking on a non-regular
         // retained path such as a FIFO. Verification and decoding use this FD.
-        let mut input = fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NONBLOCK)
-            .open(&destination)?;
+        #[cfg(unix)]
+        let mut input = {
+            use std::os::unix::fs::OpenOptionsExt;
+            fs::OpenOptions::new()
+                .read(true)
+                .custom_flags(libc::O_NONBLOCK)
+                .open(&destination)?
+        };
+        #[cfg(windows)]
+        let mut input = crate::host_files::read_regular(&destination)?;
         let metadata = input.metadata()?;
         if !metadata.is_file() {
             return Err("retained guest blob must be a regular file".into());

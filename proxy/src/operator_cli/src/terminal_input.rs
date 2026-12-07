@@ -100,8 +100,32 @@ pub fn read_line(
     answer: &mut String,
     show_prompt: impl FnOnce() -> io::Result<()>,
 ) -> io::Result<usize> {
+    read_line_with_echo(answer, show_prompt, false)
+}
+
+/// Use the same cancellation and restoration owner while suppressing all echo.
+pub fn read_secret_line(
+    answer: &mut String,
+    show_prompt: impl FnOnce() -> io::Result<()>,
+) -> io::Result<usize> {
+    struct Newline;
+    impl Drop for Newline {
+        fn drop(&mut self) {
+            eprintln!();
+        }
+    }
+    let _newline = Newline;
+    read_line_with_echo(answer, show_prompt, true)
+}
+
+fn read_line_with_echo(
+    answer: &mut String,
+    show_prompt: impl FnOnce() -> io::Result<()>,
+    secret: bool,
+) -> io::Result<usize> {
     if io::stdin().is_terminal() {
         let (_restore, echo) = prepare_terminal()?;
+        let echo = echo && !secret;
         show_prompt()?;
         static SKIP_LF: AtomicBool = AtomicBool::new(false);
         let mut bytes = zeroize::Zeroizing::new(Vec::new());

@@ -512,7 +512,11 @@ pub(crate) fn protected(path: &Path, directory: bool) -> Result<PathBuf, Refusal
 pub(super) fn protected_parent(path: &Path) -> Result<PathBuf, Refusal> {
     protected_path(path, true, false)
 }
-fn protected_path(path: &Path, directory: bool, private_leaf: bool) -> Result<PathBuf, Refusal> {
+pub(super) fn protected_path(
+    path: &Path,
+    directory: bool,
+    private_leaf: bool,
+) -> Result<PathBuf, Refusal> {
     absolute_local(path)?;
     for (index, parent) in path.ancestors().enumerate() {
         let file = open_path(

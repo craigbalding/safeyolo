@@ -16,6 +16,8 @@ pub async fn run(arguments: &[OsString]) -> Result<(), Error> {
         println!("{HELP}");
         return Ok(());
     }
+    #[cfg(windows)]
+    return Err("Claude guest attention requires the Linux guest runtime; no native Windows client was started".into());
     let mut requested = Mode::Queue;
     let mut cursor = 0u64;
     let mut resume = None;
@@ -153,6 +155,7 @@ pub async fn run(arguments: &[OsString]) -> Result<(), Error> {
     if let Some(pid) = child.id() {
         // The child handle still owns this unreaped PID. Claude's SIGTERM
         // handler stops its tools and records the unfinished native turn.
+        #[cfg(unix)]
         if unsafe { libc::kill(pid as i32, libc::SIGTERM) } != 0 {
             let error = std::io::Error::last_os_error();
             // A child that exited before the signal is already stopped.

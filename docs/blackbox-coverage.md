@@ -946,7 +946,7 @@ Metadata lives in [`controls.toml`](../tests/blackbox/controls.toml). The [assur
 
 - [tests/blackbox/installed_tailnet.py::main](../tests/blackbox/installed_tailnet.py#L523) — Manual two-host tailnet journey; real status, native CLI/Coord and unchanged source proxy/guest identities. Evidence: Fresh observer forwards to owned real NATS, brackets fixed phases on the source clock and forces an active reconnect. Destination verifies canonical effects, refused non-delivery and cleanup. Faults require authorized isolated contexts; no executed live-tailnet or scheduled coverage inferred.
   Selection: manual; no recurring selector resolved.
-- [proxy/src/coord_rooms/federation/tailscale.rs](../proxy/src/coord_rooms/federation/tailscale.rs#L162) — Native Rust; host OS/cfg and ignore attributes are retained per source. Evidence: Unit fixtures for node/interface/route validation; not a live tailnet witness.
+- [proxy/src/coord_rooms/federation/tailscale.rs](../proxy/src/coord_rooms/federation/tailscale.rs#L168) — Native Rust; host OS/cfg and ignore attributes are retained per source. Evidence: Unit fixtures for node/interface/route validation; not a live tailnet witness.
   Exact identities: [source inventory](#witness-proxy-src-coord-rooms-federation-tailscale-rs-coord-rooms-federation-tailscale-tests).
 
 ### BB-27 — External TCP ingress
@@ -3165,7 +3165,7 @@ Selection: ignored by default.
 
 Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
-- [`cargo test --manifest-path proxy/Cargo.toml --lib coord_rooms::federation::tailscale::tests::a_private_address_or_subnet_route_does_not_identify_a_node -- --exact`](../proxy/src/coord_rooms/federation/tailscale.rs#L162)
+- [`cargo test --manifest-path proxy/Cargo.toml --lib coord_rooms::federation::tailscale::tests::a_private_address_or_subnet_route_does_not_identify_a_node -- --exact`](../proxy/src/coord_rooms/federation/tailscale.rs#L168)
 
 <a id="witness-proxy-src-external-ingress-tests-rs"></a>
 ### [`proxy/src/external_ingress/tests.rs`](../proxy/src/external_ingress/tests.rs)
@@ -4165,6 +4165,10 @@ Guest artifact publication, preparation, scheduling and supporting contracts; no
 - [`tests/test_guest_signatures.py`](../tests/test_guest_signatures.py)
 - [`tests/test_guest_smoke_upload.py`](../tests/test_guest_smoke_upload.py)
 - [`tests/test_guest_test_packages.py`](../tests/test_guest_test_packages.py)
+
+Experimental native Windows proxy and CLI handlers. The hosted Windows Server case does not qualify shipped guest controls, ordinary-user Windows 11 or Hyper-V isolation. The experimental Windows workflow owns execution.
+
+- [`tests/proxy_contracts/test_native_windows_proxy.py`](../tests/proxy_contracts/test_native_windows_proxy.py)
 
 
 ## Maintained guest and host pytest descriptions

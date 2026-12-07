@@ -48,16 +48,7 @@ pub fn validate_assets(
 
 // Linux keeps one import namespace alive through extraction, validation and
 // cleanup. macOS extracts its image bundle as the ordinary host account.
-#[derive(Debug)]
-pub struct StageCleanupError(String);
-
-impl std::fmt::Display for StageCleanupError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str(&self.0)
-    }
-}
-
-impl std::error::Error for StageCleanupError {}
+use super::StageCleanupError;
 
 pub trait Commands {
     fn command(&mut self, program: impl AsRef<std::ffi::OsStr>) -> Result<Command, Error>;

@@ -56,14 +56,19 @@ fn file_secret(path: &str) -> Result<Secret, Error> {
 }
 
 fn login_input(path: &Path) -> Result<std::fs::File, Error> {
+    #[cfg(unix)]
     use std::os::unix::fs::OpenOptionsExt;
     let path = path
         .canonicalize()
         .map_err(|_| "cannot resolve selected login input")?;
+    #[cfg(unix)]
     let input = std::fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(path)
+        .map_err(|_| "cannot open selected login input")?;
+    #[cfg(windows)]
+    let input = safeyolo_host_executor::windows::open_regular_file(&path)
         .map_err(|_| "cannot open selected login input")?;
     if !input.metadata()?.is_file() {
         return Err("login input must be a regular file".into());
@@ -115,20 +120,8 @@ fn read_secret(fields: &BTreeMap<&str, &str>, prompt: &str) -> Result<Secret, Er
     }
     let mut value = Zeroizing::new(String::new());
     let terminal = std::io::stdin().is_terminal();
-    let mut echo = None;
     if terminal {
-        let mut mode = std::mem::MaybeUninit::<libc::termios>::uninit();
-        if unsafe { libc::tcgetattr(libc::STDIN_FILENO, mode.as_mut_ptr()) } != 0 {
-            return Err("cannot disable terminal echo; use --value-file".into());
-        }
-        let original = unsafe { mode.assume_init() };
-        let mut hidden = original;
-        hidden.c_lflag &= !libc::ECHO;
-        if unsafe { libc::tcsetattr(libc::STDIN_FILENO, libc::TCSANOW, &hidden) } != 0 {
-            return Err("cannot disable terminal echo; use --value-file".into());
-        }
-        echo = Some(TerminalEcho(original));
-        if safeyolo_proxy::terminal_input::read_line(&mut value, || {
+        if safeyolo_proxy::terminal_input::read_secret_line(&mut value, || {
             eprint!("{prompt}");
             std::io::stderr().flush()
         })? == 0
@@ -138,7 +131,6 @@ fn read_secret(fields: &BTreeMap<&str, &str>, prompt: &str) -> Result<Secret, Er
     } else {
         std::io::stdin().read_to_string(&mut value)?;
     }
-    drop(echo);
     Ok(Secret::new(value.trim_end_matches(['\r', '\n'])))
 }
 
@@ -341,16 +333,6 @@ async fn unlock_proxy(config_path: &Path, passphrase: &Secret) -> Result<(), Err
     Ok(())
 }
 
-struct TerminalEcho(libc::termios);
-impl Drop for TerminalEcho {
-    fn drop(&mut self) {
-        unsafe {
-            libc::tcsetattr(libc::STDIN_FILENO, libc::TCSANOW, &self.0);
-        }
-        eprintln!();
-    }
-}
-
 pub async fn credentials(config_path: &Path, arguments: &[String]) -> Result<(), Error> {
     let result = async {
         let Some(arguments) = guidance::complete(config_path, arguments).await? else {
@@ -407,13 +389,17 @@ async fn credentials_inner(config_path: &Path, arguments: &[String]) -> Result<(
         // Use the strict loader and same-directory paths before publication.
         let temporary =
             config_path.with_file_name(format!(".provider-{}.toml", uuid::Uuid::new_v4().simple()));
+        #[cfg(unix)]
         use std::os::unix::fs::OpenOptionsExt;
         let result = (|| -> Result<(), Error> {
+            #[cfg(unix)]
             let mut file = std::fs::OpenOptions::new()
                 .create_new(true)
                 .write(true)
                 .mode(0o600)
                 .open(&temporary)?;
+            #[cfg(windows)]
+            let mut file = safeyolo_host_executor::windows::create_private_state_file(&temporary)?;
             file.write_all(source.as_bytes())?;
             file.sync_all()?;
             native_config::read(&temporary)?;
@@ -615,18 +601,7 @@ async fn credentials_inner(config_path: &Path, arguments: &[String]) -> Result<(
             _ => return Err("scope must be persistent or run".into()),
         };
         let run_scoped = run_id.is_some();
-        use std::os::unix::fs::OpenOptionsExt;
-        let path = Path::new(path)
-            .canonicalize()
-            .map_err(|_| "cannot resolve Codex login input")?;
-        let input = std::fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-            .open(path)
-            .map_err(|_| "cannot open Codex login input")?;
-        if !input.metadata()?.is_file() {
-            return Err("Codex login input must be a regular file".into());
-        }
+        let input = login_input(Path::new(path))?;
         let mut record = safeyolo_proxy::credential_guard::codex::import_login(
             input,
             name,

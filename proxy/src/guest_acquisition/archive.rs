@@ -11,7 +11,18 @@ use tokio::{sync::mpsc, task::JoinHandle};
 #[cfg(unix)]
 mod unix;
 #[cfg(unix)]
-pub use unix::{Commands, DirectCommands, StageCleanupError, prepare, validate_assets};
+pub use unix::{Commands, DirectCommands, prepare, validate_assets};
+
+#[derive(Debug)]
+pub struct StageCleanupError(String);
+
+impl std::fmt::Display for StageCleanupError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for StageCleanupError {}
 
 /// Decode download chunks without interpreting archive paths or using privilege.
 /// The anonymous tar file is usable only after the compressed blob verifies.

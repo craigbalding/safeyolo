@@ -9,6 +9,43 @@ use std::{
     path::Path,
 };
 
+/// Unix launchers have an executable mode. Windows checks execution rights
+/// through its native loader; a Unix mode bit has no counterpart on NTFS.
+pub(crate) fn is_executable(path: &Path) -> bool {
+    path.metadata().is_ok_and(|metadata| {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            metadata.is_file() && metadata.permissions().mode() & 0o111 != 0
+        }
+        #[cfg(windows)]
+        {
+            metadata.is_file()
+        }
+    })
+}
+
+/// Preserve the selected link text; Windows requires the target's file kind.
+pub(crate) fn symlink(source: &Path, destination: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(source, destination)
+    }
+    #[cfg(windows)]
+    {
+        let selected = if source.is_absolute() {
+            source.to_owned()
+        } else {
+            destination.parent().unwrap_or(Path::new(".")).join(source)
+        };
+        if selected.metadata()?.is_dir() {
+            std::os::windows::fs::symlink_dir(source, destination)
+        } else {
+            std::os::windows::fs::symlink_file(source, destination)
+        }
+    }
+}
+
 pub(crate) fn lock_state_file(file: &File, nonblocking: bool) -> io::Result<()> {
     if nonblocking {
         file.try_lock().map_err(Into::into)

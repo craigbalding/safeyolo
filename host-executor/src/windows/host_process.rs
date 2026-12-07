@@ -121,6 +121,27 @@ impl HostProcess {
         }
         Ok(())
     }
+
+    /// Send reload only to this pinned process's console group. The launcher
+    /// must have created that group; no console-wide broadcast is used.
+    pub fn console_break(&self, expected: &str) -> io::Result<()> {
+        if self.token()? != expected || self.has_exited()? {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "host process birth changed; reload refused",
+            ));
+        }
+        if unsafe {
+            windows_sys::Win32::System::Console::GenerateConsoleCtrlEvent(
+                windows_sys::Win32::System::Console::CTRL_BREAK_EVENT,
+                self.pid,
+            )
+        } == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    }
 }
 
 #[repr(C)]

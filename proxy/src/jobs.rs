@@ -1,7 +1,10 @@
 //! Host-only disposable execution. JobSpec never contains a host mount path.
 
+#[cfg(unix)]
 mod hyperlight;
+#[cfg(unix)]
 pub(crate) use hyperlight::clear_templates as clear_hyperlight_templates;
+#[cfg(unix)]
 mod input;
 #[cfg(target_os = "macos")]
 mod macos;
@@ -15,9 +18,10 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use ring::digest::{Context, SHA256};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+#[cfg(unix)]
+use std::os::unix::fs::symlink;
 use std::{
     fs, io,
-    os::unix::fs::symlink,
     path::Path,
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -144,7 +148,12 @@ impl JobSpec {
                     .into(),
             );
         }
+        #[cfg(unix)]
         hyperlight::validate_spec(self)?;
+        #[cfg(windows)]
+        if !matches!(self.engine, JobEngine::Platform) {
+            return Err("Hyperlight jobs are not implemented on native Windows".into());
+        }
         if let Some(limits) = &self.mediated_services {
             limits.validate()?;
             if matches!(self.engine, JobEngine::Platform) || self.network {
@@ -541,6 +550,32 @@ pub(crate) async fn run_check(
     run_inner(config, spec, Some(input), Some(cancel), checks, None).await
 }
 
+#[cfg(windows)]
+pub(crate) fn clear_hyperlight_templates(config: &Path) -> Result<(), Error> {
+    let directory = config
+        .parent()
+        .ok_or("job config has no parent")?
+        .join("data/hyperlight-templates");
+    if directory.try_exists()? {
+        return Err("Hyperlight cleanup is not implemented on native Windows; retained files were preserved".into());
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+async fn run_inner(
+    _config: &Path,
+    spec: &JobSpec,
+    _input: Option<&Path>,
+    _cancel: Option<tokio::sync::watch::Receiver<bool>>,
+    _checks: &[String],
+    _console: Option<tokio::fs::File>,
+) -> Result<JobResult, Error> {
+    spec.validate()?;
+    Err("guest jobs are not implemented on native Windows; no guest was started".into())
+}
+
+#[cfg(unix)]
 async fn run_inner(
     config: &Path,
     spec: &JobSpec,
@@ -785,7 +820,10 @@ pub async fn command(config: &Path, args: &[String]) -> Result<i32, Error> {
         let mut spec: JobSpec = serde_json::from_slice(&fs::read(&path)?)?;
         spec.resolve_artifacts(path.parent().ok_or("job spec has no parent")?);
         spec.validate()?;
+        #[cfg(unix)]
         let discovery = hyperlight::discover(config, &spec).await?;
+        #[cfg(windows)]
+        let discovery: Option<Value> = None;
         if crate::operator_output::json_requested() {
             crate::operator_output::json(
                 &json!({"engine":spec.engine.name(),"valid":true,"runtime":discovery}),

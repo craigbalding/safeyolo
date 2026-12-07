@@ -1,12 +1,17 @@
 use crate::{Error, guest_oci::ConsumerPlatform, linux_host::Mapping};
+#[cfg(unix)]
 use safeyolo_guest_archive::Commands;
-pub(super) use safeyolo_guest_archive::{DownloadDecoder, StageCleanupError, validate_assets};
+#[cfg(unix)]
+pub(super) use safeyolo_guest_archive::validate_assets;
+pub(super) use safeyolo_guest_archive::{DownloadDecoder, StageCleanupError};
 use std::{fs, path::Path, process::Command, sync::atomic::AtomicBool};
+#[cfg(unix)]
 struct ExtractionCommands {
     #[cfg(target_os = "linux")]
     namespace: Option<super::namespace::ImportNamespace>,
 }
 
+#[cfg(unix)]
 impl ExtractionCommands {
     fn new(root: &Path, platform: ConsumerPlatform, mapping: Mapping) -> Result<Self, Error> {
         #[cfg(target_os = "linux")]
@@ -29,6 +34,7 @@ impl ExtractionCommands {
         }
     }
 }
+#[cfg(unix)]
 impl Commands for ExtractionCommands {
     fn command(&mut self, program: impl AsRef<std::ffi::OsStr>) -> Result<Command, Error> {
         #[cfg(target_os = "linux")]
@@ -38,6 +44,7 @@ impl Commands for ExtractionCommands {
         Ok(Command::new(program))
     }
 }
+#[cfg(unix)]
 pub(super) fn prepare(
     input: fs::File,
     decoded: Option<fs::File>,
@@ -58,4 +65,26 @@ pub(super) fn prepare(
         &mut commands,
         cancellation,
     )
+}
+
+#[cfg(windows)]
+pub(super) fn validate_assets(
+    _path: &Path,
+    _platform: ConsumerPlatform,
+    _mapping: Mapping,
+) -> Result<(), Error> {
+    Err("guest image validation is not implemented on native Windows".into())
+}
+
+#[cfg(windows)]
+pub(super) fn prepare(
+    _input: fs::File,
+    _decoded: Option<fs::File>,
+    _destination: &Path,
+    _platform: ConsumerPlatform,
+    _mapping: Mapping,
+    _namespace_root: &Path,
+    _cancellation: Option<&AtomicBool>,
+) -> Result<(), Error> {
+    Err("guest image import is not implemented on native Windows; no image was extracted".into())
 }

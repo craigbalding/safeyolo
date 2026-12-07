@@ -20,11 +20,13 @@ pub use host_process::{HostProcess, process_cpu};
 pub use local_pipe::socket_disconnected;
 pub use local_pipe::{
     create_private_byte_pipe, pipe_disconnected, pipe_peer_is_current_user, pipe_peer_process,
+    pipe_writer_disconnected,
 };
 pub use state::{
     append_private_state_file, create_private_state_directory, create_private_state_file,
-    file_change_time, file_identity, open_regular_file, path_owned_by_current_user,
-    read_private_state_file, replace_state_file, set_private_state_permissions,
+    disk_space, file_change_time, file_identity, open_metadata, open_regular_file,
+    path_owned_by_current_user, read_private_state_file, replace_state_file,
+    set_private_state_permissions, validate_owned_path,
 };
 
 /// Open host state with a private creation DACL and validate the actual handle.

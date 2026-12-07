@@ -218,7 +218,19 @@ jobs:
           if (-not $componentsOnly) {
             Get-FileHash "$env:CARGO_TARGET_DIR/x86_64-pc-windows-msvc/debug/safeyolo*.exe" -Algorithm SHA256 |
               ConvertTo-Json | Set-Content "$results/binaries.json"
+            foreach ($name in @('safeyolo', 'safeyolo-proxy')) {
+              Copy-Item "$env:CARGO_TARGET_DIR/x86_64-pc-windows-msvc/debug/$name.exe" "$results/bin/$name.exe"
+            }
           }
+      - name: Exercise the real Windows proxy and CLI
+        if: ${{ success() && !inputs.windows_component_tests_only }}
+        run: |
+          $env:SAFEYOLO_NATIVE_ARTIFACTS = "$env:CARGO_TARGET_DIR/x86_64-pc-windows-msvc/debug"
+          $env:SAFEYOLO_WINDOWS_PROXY_RESULT = "$env:RUNNER_TEMP/windows-proxy-result"
+          & $env:SAFEYOLO_EVIDENCE_PYTHON ../tests/proxy_contracts/test_native_windows_proxy.py *> "$env:SAFEYOLO_WINDOWS_PROXY_RESULT/runtime-test.log"
+          $code = $LASTEXITCODE
+          Get-Content "$env:SAFEYOLO_WINDOWS_PROXY_RESULT/runtime-test.log"
+          exit $code
       - name: Record native process event proof
         if: ${{ always() && !cancelled() }}
         run: |

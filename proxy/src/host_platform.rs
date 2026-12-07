@@ -3,10 +3,8 @@
 //! Linux uses runsc's connected-FD port forwarding. macOS uses the existing
 //! per-agent VZ shell bridge. Neither path opens a host TCP listener.
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
 mod command_output;
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) use command_output::wait_guest_command_output_bounded;
 
 #[cfg(target_os = "linux")]
@@ -2427,7 +2425,6 @@ async fn wait_vz(
     started
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn guest_command_stdio(command: &mut Command, capture: bool, inherit_stdin: bool) -> &mut Command {
     // runsc can set O_NONBLOCK on a donated descriptor's shared open-file
     // description. A guest-side redirect happens too late to protect a caller
@@ -2455,7 +2452,6 @@ fn guest_command_stdio(command: &mut Command, capture: bool, inherit_stdin: bool
         .kill_on_drop(capture)
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) async fn spawn_guest_command(
     name: &str,
     command: &str,
@@ -2464,7 +2460,6 @@ pub(crate) async fn spawn_guest_command(
     spawn_guest_command_with_output(name, command, false, inherit_stdin).await
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn guest_command_io_error(error: crate::Error) -> io::Error {
     match error.downcast::<io::Error>() {
         Ok(error) => *error,
@@ -2472,7 +2467,6 @@ fn guest_command_io_error(error: crate::Error) -> io::Error {
     }
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) async fn spawn_guest_command_with_output(
     name: &str,
     command: &str,
@@ -2490,7 +2484,6 @@ pub(crate) async fn spawn_guest_command_with_output(
     .map_err(guest_command_io_error)
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) async fn guest_command_output(
     name: &str,
     command: &str,
@@ -2500,7 +2493,6 @@ pub(crate) async fn guest_command_output(
     wait_guest_command_output(child, timeout).await
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) async fn guest_command_output_authorized(
     name: &str,
     command: &str,
@@ -2514,7 +2506,6 @@ pub(crate) async fn guest_command_output_authorized(
 
 /// Capture a bounded prefix while draining both pipes. A deadline concerns the
 /// host transport; it is not evidence that guest descendants have terminated.
-#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) async fn guest_command_output_bounded(
     name: &str,
     command: &str,
@@ -2527,7 +2518,6 @@ pub(crate) async fn guest_command_output_bounded(
     Ok(command_output::wait_guest_command_output_bounded(child, timeout, limit).await?)
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
 async fn wait_guest_command_output(
     child: tokio::process::Child,
     timeout: std::time::Duration,
@@ -2537,7 +2527,6 @@ async fn wait_guest_command_output(
         .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "guest command timed out"))?
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) async fn coding_agent_observation(name: &str) -> io::Result<String> {
     let output = guest_command_output(
         name,
@@ -2580,13 +2569,17 @@ pub(crate) async fn exec_guest_command(_name: &str, _command: &str) -> io::Resul
     Err(unavailable())
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
-pub(crate) async fn spawn_guest_command(
+#[cfg(windows)]
+async fn spawn_guest_command_with_output_authorized(
     _name: &str,
     _command: &str,
+    _capture: bool,
     _inherit_stdin: bool,
-) -> io::Result<tokio::process::Child> {
-    Err(unavailable())
+    _check: &mut (dyn FnMut() -> Result<(), crate::Error> + Send),
+) -> Result<tokio::process::Child, crate::Error> {
+    // The Windows prototype has no Hyper-V guest-command implementation.
+    // Keep every captured/bounded caller on this explicit failure boundary.
+    Err(unavailable().into())
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]

@@ -36,6 +36,12 @@ fn selected_node<'a>(
     Err("NATS endpoint is not an address assigned to the selected Tailscale node; use that node's own Tailscale IP and stable ID, or use TLS for a subnet-router onward leg".into())
 }
 
+#[cfg(windows)]
+fn local_interface(_status: &Value) -> Result<String, Error> {
+    Err("Tailscale NATS interface verification is unavailable on native Windows; select TLS".into())
+}
+
+#[cfg(unix)]
 fn local_interface(status: &Value) -> Result<String, Error> {
     struct Interfaces(*mut libc::ifaddrs);
     impl Drop for Interfaces {

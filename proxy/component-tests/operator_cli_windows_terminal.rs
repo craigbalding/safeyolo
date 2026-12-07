@@ -1,6 +1,6 @@
 #![cfg(windows)]
 
-use safeyolo_operator_cli::terminal_input::read_line;
+use safeyolo_operator_cli::terminal_input::{read_line, read_secret_line};
 use std::{
     fs::File,
     io::{self, Write},
@@ -36,26 +36,26 @@ fn windows_console_child() {
     assert_ne!(unsafe { SetStdHandle(STD_INPUT_HANDLE, handle) }, 0);
     let original = ENABLE_LINE_INPUT
         | ENABLE_PROCESSED_INPUT
-        | if scenario == "echo" {
+        | if scenario == "echo" || scenario.starts_with("secret") {
             ENABLE_ECHO_INPUT
         } else {
             0
         };
     assert_ne!(unsafe { SetConsoleMode(handle, original) }, 0);
     let mut answer = String::new();
-    let result = read_line(&mut answer, || {
+    let prompt = || {
         let mut mode = 0;
         assert_ne!(unsafe { GetConsoleMode(handle, &mut mode) }, 0);
         assert_eq!(
             mode & (ENABLE_LINE_INPUT | ENABLE_PROCESSED_INPUT | ENABLE_ECHO_INPUT),
             0
         );
-        if scenario == "prompt-error" {
+        if matches!(scenario.as_str(), "prompt-error" | "secret-error") {
             return Err(io::Error::other("prompt refused"));
         }
         let text = match scenario.as_str() {
-            "return" | "echo" => "yesλ🦀\u{8}!\r",
-            "interrupt" => "\u{3}",
+            "return" | "echo" | "secret" => "yesλ🦀\u{8}!\r",
+            "interrupt" | "secret-interrupt" => "\u{3}",
             "eof" => "\u{4}",
             _ => panic!("unknown console input"),
         };
@@ -82,15 +82,24 @@ fn windows_console_child() {
         );
         assert_eq!(written as usize, records.len());
         Ok(())
-    });
+    };
+    let result = if scenario.starts_with("secret") {
+        read_secret_line(&mut answer, prompt)
+    } else {
+        read_line(&mut answer, prompt)
+    };
     match scenario.as_str() {
-        "return" | "echo" => {
+        "return" | "echo" | "secret" => {
             assert_eq!(result.unwrap(), "yesλ!\n".len());
             assert_eq!(answer, "yesλ!\n");
         }
-        "interrupt" => assert_eq!(result.unwrap_err().kind(), io::ErrorKind::Interrupted),
+        "interrupt" | "secret-interrupt" => {
+            assert_eq!(result.unwrap_err().kind(), io::ErrorKind::Interrupted)
+        }
         "eof" => assert_eq!(result.unwrap(), 0),
-        "prompt-error" => assert_eq!(result.unwrap_err().kind(), io::ErrorKind::Other),
+        "prompt-error" | "secret-error" => {
+            assert_eq!(result.unwrap_err().kind(), io::ErrorKind::Other)
+        }
         _ => unreachable!(),
     }
     let mut restored = 0;
@@ -104,6 +113,9 @@ fn native_console_return_cancellation_eof_and_restore() {
     for scenario in [
         "return",
         "echo",
+        "secret",
+        "secret-interrupt",
+        "secret-error",
         "interrupt",
         "eof",
         "prompt-error",

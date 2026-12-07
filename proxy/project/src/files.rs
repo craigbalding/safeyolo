@@ -1,6 +1,8 @@
 //! Follow legitimate selected symlinks, then open the resolved file without
 //! following a replacement symlink at any path component.
 
+#[cfg(windows)]
+use crate::windows_files::open_resolved;
 #[cfg(unix)]
 use std::{
     ffi::CString,
@@ -15,10 +17,6 @@ use std::{
     io::{self, Read},
     path::{Path, PathBuf},
 };
-#[cfg(windows)]
-mod windows;
-#[cfg(windows)]
-use windows::open_resolved;
 
 #[cfg(target_os = "linux")]
 const DIRECTORY_OPEN: libc::c_int = libc::O_PATH | libc::O_DIRECTORY;

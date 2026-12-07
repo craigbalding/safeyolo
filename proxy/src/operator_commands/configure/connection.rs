@@ -10,7 +10,8 @@ use rcgen::{
     KeyUsagePurpose,
 };
 use rusqlite::OptionalExtension as _;
-use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+#[cfg(unix)]
+use std::os::unix::fs::DirBuilderExt;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -44,10 +45,13 @@ async fn federation(root: &Path, args: &[String]) -> Result<Value, Error> {
 
 fn private_directory(path: &Path) -> Result<(), Error> {
     if !path.try_exists()? {
+        #[cfg(unix)]
         fs::DirBuilder::new()
             .recursive(true)
             .mode(0o700)
             .create(path)?;
+        #[cfg(windows)]
+        crate::host_files::create_private_directory(path)?;
     }
     crate::coord_setup::safe(path, true, Some(0o700))?;
     Ok(())
@@ -558,7 +562,10 @@ async fn broker(root: &Path) -> Result<(), Error> {
     }
     private_directory(&output)?;
     fs::copy(&credential, output.join("credential"))?;
-    fs::set_permissions(output.join("credential"), fs::Permissions::from_mode(0o600))?;
+    crate::host_files::restrict_private(
+        &fs::File::open(output.join("credential"))?,
+        &output.join("credential"),
+    )?;
     let ca_pem = broker
         .ca_file
         .as_ref()

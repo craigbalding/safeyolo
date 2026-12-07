@@ -9,22 +9,13 @@ use zeroize::Zeroizing;
 use crate::credentials::{ExternalReference, Secret};
 
 pub fn executable(configured: Option<&Path>) -> Option<std::path::PathBuf> {
-    use std::os::unix::fs::PermissionsExt;
     if let Some(path) = configured {
-        return (path.is_absolute()
-            && path.metadata().is_ok_and(|metadata| {
-                metadata.is_file() && metadata.permissions().mode() & 0o111 != 0
-            }))
-        .then(|| path.to_owned());
+        return (path.is_absolute() && crate::host_files::is_executable(path))
+            .then(|| path.to_owned());
     }
     std::env::split_paths(&std::env::var_os("PATH")?)
-        .map(|directory| directory.join("op"))
-        .find(|path| {
-            path.is_absolute()
-                && path.metadata().is_ok_and(|metadata| {
-                    metadata.is_file() && metadata.permissions().mode() & 0o111 != 0
-                })
-        })
+        .map(|directory| directory.join(if cfg!(windows) { "op.exe" } else { "op" }))
+        .find(|path| path.is_absolute() && crate::host_files::is_executable(path))
 }
 
 /// Inspect authentication in this process's environment without reading a secret.

@@ -1724,3 +1724,7 @@ module = "lifecycle::tests"
 owner = "proxy/project/src/lifecycle.rs"
 scope = "Production project component; read-only settings and readiness classification"
 adapter = "Private identity, fixed-model and authentication/readiness controls; no runtime claim"
+
+[[out_of_scope]]
+paths = ["tests/proxy_contracts/test_native_windows_proxy.py"]
+reason = "Experimental native Windows proxy and CLI handlers. The hosted Windows Server case does not qualify shipped guest controls, ordinary-user Windows 11 or Hyper-V isolation. The experimental Windows workflow owns execution."

@@ -5,6 +5,9 @@ pub mod adoption;
 pub mod choices;
 mod files;
 pub mod lifecycle;
+#[cfg(windows)]
+#[path = "files/windows.rs"]
+pub mod windows_files;
 
 use percent_encoding::{AsciiSet, CONTROLS, percent_encode, utf8_percent_encode};
 use schemars::JsonSchema;

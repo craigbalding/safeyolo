@@ -123,6 +123,26 @@ pub fn open_regular_file(path: &Path) -> io::Result<File> {
     Ok(file)
 }
 
+/// Observe the selected object itself, including a symlink, without reading its target.
+pub fn open_metadata(path: &Path) -> io::Result<File> {
+    File::options()
+        .access_mode(FILE_READ_ATTRIBUTES)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
+        .open(path)
+}
+
+/// Account-available and total bytes on the filesystem containing this path.
+pub fn disk_space(path: &Path) -> io::Result<(u64, u64)> {
+    let path = security::path_wide(path).map_err(io::Error::other)?;
+    let (mut available, mut total) = (0, 0);
+    // SAFETY: the terminated path and both integer outputs remain live.
+    if unsafe { GetDiskFreeSpaceExW(path.as_ptr(), &mut available, &mut total, null_mut()) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok((available, total))
+}
+
 fn information(file: &File) -> io::Result<BY_HANDLE_FILE_INFORMATION> {
     let mut information = unsafe { zeroed() };
     // SAFETY: the File owns the live handle and information is writable/aligned.
@@ -292,6 +312,26 @@ pub fn path_owned_by_current_user(path: &Path) -> io::Result<bool> {
     Ok(actual == expected)
 }
 
+/// Validate existing operator-owned staging paths without changing their ACL.
+/// Public configuration may be readable by others; secret state must be private.
+pub fn validate_owned_path(path: &Path, directory: bool, private: bool) -> io::Result<()> {
+    let path = std::path::absolute(path)?;
+    security::protected_path(&path, directory, private).map_err(io::Error::other)?;
+    if !path_owned_by_current_user(&path)? {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "path is not owned by the current operator",
+        ));
+    }
+    if !directory && information(&open_regular_file(&path)?)?.nNumberOfLinks != 1 {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "operator state must have one link",
+        ));
+    }
+    Ok(())
+}
+
 /// Rename the flushed source handle, preserving already-open destination readers.
 /// The caller marks publication committed before flushing metadata with sync_all,
 /// so a later flush error cannot be reported as a pre-publication failure.
@@ -383,6 +423,38 @@ mod tests {
             "{}",
             String::from_utf8_lossy(&output.stderr)
         );
+    }
+
+    #[test]
+    fn readable_configuration_is_distinct_from_private_secret_state() {
+        let root = Scratch::new();
+        let path = root.0.join("configuration");
+        drop(create_private_state_file(&path).unwrap());
+        validate_owned_path(&path, false, true).unwrap();
+        grant_public_read(&path);
+        validate_owned_path(&path, false, false).unwrap();
+        assert!(validate_owned_path(&path, false, true).is_err());
+        let alias = root.0.join("hard-link");
+        std::fs::hard_link(&path, &alias).unwrap();
+        assert!(validate_owned_path(&path, false, false).is_err());
+    }
+
+    #[test]
+    fn metadata_open_observes_a_link_and_storage_query_reports_real_capacity() {
+        let root = Scratch::new();
+        let path = root.0.join("input");
+        drop(create_private_state_file(&path).unwrap());
+        let alias = root.0.join("alias");
+        std::os::windows::fs::symlink_file(&path, &alias).unwrap();
+        let original = open_metadata(&path).unwrap();
+        let link = open_metadata(&alias).unwrap();
+        assert_ne!(
+            file_identity(&original).unwrap(),
+            file_identity(&link).unwrap()
+        );
+        assert!(link.metadata().unwrap().file_type().is_symlink());
+        let (available, total) = disk_space(&root.0).unwrap();
+        assert!(total > 0 && available <= total);
     }
 
     #[test]

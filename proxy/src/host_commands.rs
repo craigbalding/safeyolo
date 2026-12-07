@@ -9,7 +9,6 @@ use crate::{Error, host_agents, host_lifecycle, host_platform, host_runs};
 use serde_json::{Value, json};
 use std::{
     fs,
-    os::unix::{fs::OpenOptionsExt, process::CommandExt},
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -732,12 +731,11 @@ async fn start_proxy_process(
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => return Err(error.into()),
     }
-    let log = fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .mode(0o600)
-        .open(root.join("logs/proxy.log"))?;
-    let mut command = tokio::process::Command::new(root.join("bin/safeyolo-proxy"));
+    let log = crate::host_files::append_private(&root.join("logs/proxy.log"))?;
+    let mut command = tokio::process::Command::new(
+        root.join("bin")
+            .join(format!("safeyolo-proxy{}", std::env::consts::EXE_SUFFIX)),
+    );
     command
         .args(["--config"])
         .arg(config_path)
@@ -747,7 +745,9 @@ async fn start_proxy_process(
         .stdin(std::process::Stdio::null())
         .stdout(log.try_clone()?)
         .stderr(log);
+    #[cfg(unix)]
     unsafe {
+        use std::os::unix::process::CommandExt;
         command.as_std_mut().pre_exec(|| {
             if libc::setsid() < 0 {
                 return Err(std::io::Error::last_os_error());
@@ -755,6 +755,11 @@ async fn start_proxy_process(
             Ok(())
         });
     }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.as_std_mut().creation_flags(0x00000200);
+    } // CREATE_NEW_PROCESS_GROUP
     let mut child = command.spawn()?;
     // Healthy initialization can exceed five seconds on emulated hosts.
     // Keep polling readiness so faster starts return without an added delay.
@@ -798,9 +803,13 @@ pub(crate) async fn stop_proxy() -> Result<(), Error> {
     let record = crate::guest_commands::read_state(&process_path())?
         .ok_or("proxy process record is missing")?;
     let pid = i32::try_from(record["pid"].as_i64().ok_or("proxy PID is missing")?)?;
-    if unsafe { libc::kill(pid, libc::SIGTERM) } != 0 {
-        return Err(std::io::Error::last_os_error().into());
-    }
+    host_lifecycle::signal_process(
+        i64::from(pid),
+        record["token"]
+            .as_str()
+            .ok_or("proxy birth token is missing")?,
+        libc::SIGTERM,
+    )?;
     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
     while proxy_live() {
         if tokio::time::Instant::now() >= deadline {

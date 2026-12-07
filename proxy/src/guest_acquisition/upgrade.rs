@@ -1,6 +1,8 @@
 //! Explicitly change the default guest for future sandbox boots.
 
-use std::{os::unix::fs::PermissionsExt, process::Command};
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
+use std::process::Command;
 
 use super::*;
 
@@ -42,9 +44,9 @@ pub(super) fn install_inputs(
             fs::File::open(stage.path().join(name))?.sync_all()?;
         }
     } else {
-        std::os::unix::fs::symlink(
-            selection.assets.join("rootfs-tree").canonicalize()?,
-            stage.path().join("rootfs-tree"),
+        crate::host_files::symlink(
+            &selection.assets.join("rootfs-tree").canonicalize()?,
+            &stage.path().join("rootfs-tree"),
         )?;
         fs::copy(
             selection.assets.join("cache-paths.txt"),
@@ -53,6 +55,7 @@ pub(super) fn install_inputs(
         fs::File::open(stage.path().join("cache-paths.txt"))?.sync_all()?;
     }
     archive::validate_assets(stage.path(), platform, mapping)?;
+    #[cfg(unix)]
     fs::set_permissions(stage.path(), fs::Permissions::from_mode(0o755))?;
     fs::File::open(stage.path())?.sync_all()?;
     fs::rename(stage.path(), &destination)?;

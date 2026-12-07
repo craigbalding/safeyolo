@@ -8,14 +8,15 @@ use futures_util::{StreamExt, stream::FuturesUnordered};
 use rusqlite::params;
 use serde::Deserialize;
 use serde_json::{Value, json};
+#[cfg(unix)]
+use std::os::{
+    fd::{AsRawFd, FromRawFd},
+    unix::fs::OpenOptionsExt,
+};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fs::{File, OpenOptions},
     io::Read,
-    os::{
-        fd::{AsRawFd, FromRawFd},
-        unix::fs::OpenOptionsExt,
-    },
     sync::{
         Arc, Mutex,
         atomic::{AtomicUsize, Ordering},
@@ -181,7 +182,8 @@ enum LeaseState {
     Unleased,
 }
 
-fn read_snapshot(directory: &Path, provider: &str) -> Option<Observations> {
+#[cfg(unix)]
+fn open_snapshot(directory: &Path, provider: &str) -> Option<File> {
     // Open the directory itself without following a symlink, then openat its
     // retained descriptor. Directory replacement cannot redirect this read.
     let directory = OpenOptions::new()
@@ -203,7 +205,22 @@ fn read_snapshot(directory: &Path, provider: &str) -> Option<Observations> {
         return None;
     }
     // SAFETY: openat returned a new descriptor; File owns its only Rust handle.
-    let file = unsafe { File::from_raw_fd(fd) };
+    Some(unsafe { File::from_raw_fd(fd) })
+}
+
+#[cfg(windows)]
+fn open_snapshot(directory: &Path, provider: &str) -> Option<File> {
+    let directory = safeyolo_project::windows_files::open_directory(directory).ok()?;
+    safeyolo_project::windows_files::open_child(
+        &directory,
+        format!("{provider}.json").as_ref(),
+        true,
+    )
+    .ok()
+}
+
+fn read_snapshot(directory: &Path, provider: &str) -> Option<Observations> {
+    let file = open_snapshot(directory, provider)?;
     let metadata = file.metadata().ok()?;
     if !metadata.is_file() || metadata.len() > MAX_SNAPSHOT_BYTES {
         return None;
