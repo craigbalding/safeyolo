@@ -139,6 +139,10 @@ independent=true
         shown_work = shown_work.get("work", shown_work)
         shown_observation = next(o for o in shown_work["acceptance_status"]["obligations"] if o["kind"] == "automatic_check")
         assert shown_observation["detail"] == observed["detail"]
+        human = instance.cli("coord", "work", "show", "owned", work["work_id"], json_output=False)
+        assert human.returncode == 0, human.stderr
+        assert observed["detail"] in human.stdout
+        assert observed["recovery"] in human.stdout
         replay = mutate("alice", publication)["work"]
         assert replay["target_generation"] == 1
         assert replay["factory"]["current_checks"] == work["factory"]["current_checks"]
