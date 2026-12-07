@@ -229,9 +229,22 @@ pub(super) fn run(args: &[OsString]) -> Result<i32, Error> {
         }
         return Ok(0);
     }
+    // APT can supply its plan through a slow pipe. Drain it before taking the
+    // recorder lock so other package hooks and captures can still make progress.
+    // Handle a read error below, under the lock, to retain the usual diagnostic.
+    let input = if args == ["apt-pre"] {
+        let mut input = String::new();
+        std::io::stdin()
+            .take(4 * 1024 * 1024)
+            .read_to_string(&mut input)
+            .map(|_| input)
+    } else {
+        Ok(String::new())
+    };
     let _lock = store.lock()?;
     let mut value = store.initialize()?;
     let result: Result<i32, Error> = (|| {
+        let input = input?;
         match args.as_slice() {
             ["start"] => {
                 if !value["last_completed_capture"].is_null() {
@@ -341,13 +354,7 @@ pub(super) fn run(args: &[OsString]) -> Result<i32, Error> {
                 );
                 Ok(0)
             }
-            [event @ ("apt-pre" | "apt-post" | "dpkg-pre" | "dpkg-post" | "dpkg-status")] => {
-                let mut input = String::new();
-                if matches!(*event, "apt-pre" | "dpkg-status") {
-                    std::io::stdin()
-                        .take(4 * 1024 * 1024)
-                        .read_to_string(&mut input)?;
-                }
+            [event @ ("apt-pre" | "apt-post" | "dpkg-pre" | "dpkg-post")] => {
                 packages::hook(
                     &store,
                     &mut value,

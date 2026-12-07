@@ -1021,6 +1021,7 @@ def test_interrupted_dpkg_and_capture_failure_remain_visible(guest, tmp_path):
 
 @pytest.mark.parametrize("package_request,recorder", [
     ("archive", "healthy"), ("version", "healthy"), ("release", "healthy"),
+    ("archive", "delayed-plan"),
     ("archive", "restore-active"), ("archive", "unavailable-state"),
 ])
 def test_apt_choices_survive_real_nested_dpkg_hooks(guest, tmp_path, package_request, recorder):
@@ -1037,6 +1038,17 @@ def test_apt_choices_survive_real_nested_dpkg_hooks(guest, tmp_path, package_req
     wrapper = root / "usr/local/lib/safeyolo/guest-state-hook"
     wrapper.write_text(wrapper.read_text().replace("/run/safeyolo/safeyolo-guest", str(HELPER))
                        .replace('retained-state "$@"', shlex.join(command[1:]) + ' "$@"'))
+    plan_ready, plan_gate = tmp_path / "plan-ready", tmp_path / "plan-gate"
+    if recorder == "delayed-plan":
+        # APT still supplies the real plan. Hold its final EOF to exercise a
+        # slow pipe without changing package identity or the shipped hooks.
+        os.mkfifo(plan_gate)
+        native = shlex.join(command) + ' "$@"'
+        wrapper.write_text(wrapper.read_text().replace(
+            'if ! "$helper"',
+            'if [ "$1" = apt-pre ]; then\n'
+            f'    {{ cat; touch {shlex.quote(str(plan_ready))}; read -r permit < {shlex.quote(str(plan_gate))}; }} | {native}\n'
+            '    exit $?\nfi\nif ! "$helper"'))
     before = saved(state)
     if recorder == "unavailable-state":
         unavailable = tmp_path / "not-a-directory"
@@ -1075,10 +1087,32 @@ def test_apt_choices_survive_real_nested_dpkg_hooks(guest, tmp_path, package_req
         options += ["-o", "Dir::Etc::sourcelist=" + str(sources)]
         run("apt-get", *options, "update", env={**os.environ, "APT_CONFIG": str(config)})
         operand = "sy-retention-fixture" + ("=1.0" if package_request == "version" else "/fixture-release")
-    result = run("apt-get", *options, "-y", "--no-install-recommends", "install", operand,
-                 env={**os.environ, "APT_CONFIG": str(config),
-                      "SAFEYOLO_RESTORE_ACTIVE": "1" if recorder == "restore-active" else "0"})
-    if recorder != "healthy":
+    apt_command = ["apt-get", *options, "-y", "--no-install-recommends", "install", operand]
+    apt_env = {**os.environ, "APT_CONFIG": str(config),
+               "SAFEYOLO_RESTORE_ACTIVE": "1" if recorder == "restore-active" else "0"}
+    if recorder == "delayed-plan":
+        process = subprocess.Popen(apt_command, env=apt_env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        try:
+            eventually(plan_ready.exists)
+            # Let the native reader reach its blocked pipe read; EOF stays
+            # withheld until the concurrent recorder command has completed.
+            time.sleep(0.2)
+            assert process.poll() is None
+            status = subprocess.run([*command, "status"], capture_output=True, text=True, timeout=2)
+            assert status.returncode == 0, status.stderr
+            run(*command, "require", "sy-retention-fixture", "ge", "0.9", "debian:trixie", "advisory:concurrent-plan")
+        finally:
+            if plan_ready.exists():
+                with plan_gate.open("w") as gate:
+                    gate.write("continue\n")
+            elif process.poll() is None:
+                process.kill()
+            stdout, stderr = process.communicate(timeout=30)
+        result = subprocess.CompletedProcess(apt_command, process.returncode, stdout, stderr)
+        assert result.returncode == 0, result.stderr
+    else:
+        result = run(*apt_command, env=apt_env)
+    if recorder in ("restore-active", "unavailable-state"):
         assert (root / "usr/share/retention-fixture/version").read_text() == "1.0"
         assert run("dpkg-query", "--admindir=" + str(root / "var/lib/dpkg"), "--show",
                    "--showformat=${Status}", "sy-retention-fixture").stdout == "install ok installed"
@@ -1088,6 +1122,8 @@ def test_apt_choices_survive_real_nested_dpkg_hooks(guest, tmp_path, package_req
         return
     run(*command, "capture")
     record = saved(state)
+    if recorder == "delayed-plan":
+        assert record["requirements"]["sy-retention-fixture"]["advisory"] == "advisory:concurrent-plan"
     plans = [tx["plan"] for tx in record["transactions"].values() if "plan" in tx]
     assert plans and plans[0][0]["package"] == "sy-retention-fixture"
     assert plans[0][0]["version"] == "1.0"
@@ -1108,6 +1144,16 @@ def test_apt_choices_survive_real_nested_dpkg_hooks(guest, tmp_path, package_req
     run("dpkg", "--root=" + str(root), "--force-not-root", "--force-script-chrootless", *hooks, "--install", str(archive))
     choice = saved(state)["desired_packages"]["sy-retention-fixture"]
     assert "version" not in choice and "release" not in choice
+
+
+def test_apt_plan_read_error_keeps_the_retained_diagnostic(guest):
+    _, state, command = guest
+    result = subprocess.run([*command, "apt-pre"], input=b"\xff", capture_output=True, timeout=30)
+    assert result.returncode != 0
+    record = saved(state)
+    assert record["status"] == "needs_attention"
+    assert "utf-8" in record["capture_error"].lower()
+    assert record["transactions"] == {}
 
 
 def test_changed_account_mapping_requires_review(guest):
