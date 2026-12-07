@@ -15,6 +15,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
 from contextlib import chdir
 from pathlib import Path
@@ -560,6 +561,82 @@ def test_direct_dpkg_selections_and_adopted_constraints(guest, tmp_path):
     run(*command, "restore")
     assert saved(state)["restore"]["installs"] == []
     assert (root / "usr/share/retention-fixture/version").read_text() == "1.0"
+
+
+def test_status_logger_drains_unrecorded_lines_while_state_is_locked(guest):
+    _, state, command = guest
+    read_fd, write_fd = os.pipe()
+    record = saved(state)
+    owner = "0/stopped-package"
+    record["transactions"][owner] = {
+        "owner": owner, "post_hook_seen": True, "outcome": "post_seen_exit_status_unknown",
+        "status_pipes": [os.readlink(f"/proc/self/fd/{read_fd}")],
+    }
+    (state / "state.json").write_text(json.dumps(record))
+    with (state / "lock").open("w") as lock, os.fdopen(write_fd, "wb", buffering=0) as stream:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        process = subprocess.Popen([*command, "dpkg-status"], stdin=read_fd,
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        os.close(read_fd)
+        # More than a pipe buffer: an irrelevant line must not wait for the
+        # shared lock and back up the package process's status pipe.
+        def write_status():
+            remaining = b"status: fixture: installed\n" * 20000
+            try:
+                while remaining:
+                    remaining = remaining[os.write(stream.fileno(), remaining):]
+            except BrokenPipeError:
+                # Cleanup kills a blocked logger after the drain assertion fails.
+                return
+
+        writer = threading.Thread(target=write_status, daemon=True)
+        writer.start()
+        try:
+            writer.join(timeout=5)
+            assert not writer.is_alive(), "irrelevant status lines blocked on retained-state lock"
+            assert saved(state) == record
+        finally:
+            fcntl.flock(lock, fcntl.LOCK_UN)
+            writer.join(timeout=5)
+            if writer.is_alive():
+                process.kill()
+                writer.join(timeout=5)
+            else:
+                stream.write(b"processing: configure: fixture\nstatus: fixture : error : configuration failed\n")
+            stream.close()
+            stdout, stderr = process.communicate(timeout=10)
+        assert process.returncode == 0, (stdout, stderr)
+    transaction = saved(state)["transactions"][owner]
+    assert transaction["last_processing"] == "processing: configure: fixture"
+    assert transaction["error_seen"] is True
+    assert transaction["outcome"] == "error_observed"
+    assert "status_pipes" not in transaction
+
+
+@pytest.mark.parametrize("package_status", ["unpacked", "half-configured", "triggers-awaited", "triggers-pending"])
+@pytest.mark.parametrize("in_base", [False, True])
+def test_transient_package_status_does_not_infer_removal(guest, tmp_path, package_status, in_base):
+    root, state, command = guest
+    archive = make_deb(tmp_path, "1.0")
+    run("dpkg", "--root=" + str(root), "--force-not-root", "--force-script-chrootless", "--install", str(archive))
+    if in_base:
+        (root / "usr/share/safeyolo/guest-base/packages.tsv").write_text("sy-retention-fixture\t1.0\tall\tii \n")
+        # Start a new record against this fixture's base, leaving its old
+        # capture intact in the separately owned fixture directory.
+        state = tmp_path / "base-state"
+        command = [*command[:-1], str(state)]
+        run(*command, "start")
+    else:
+        run(*command, "capture")
+    status_file = root / "var/lib/dpkg/status"
+    status_file.write_text(status_file.read_text().replace("install ok installed", f"install ok {package_status}"))
+    run(*command, "capture")
+    choice = saved(state).get("desired_packages", {}).get("sy-retention-fixture", {})
+    assert choice.get("action") != "remove"
+    # A real purge still records removal after a transient state was observed.
+    run("dpkg", "--root=" + str(root), "--force-not-root", "--force-script-chrootless", "--purge", "sy-retention-fixture")
+    run(*command, "capture")
+    assert saved(state)["desired_packages"]["sy-retention-fixture"]["action"] == "remove"
 
 
 def test_status_logger_retains_package_identity_after_dpkg_exits(guest, tmp_path):

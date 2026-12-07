@@ -208,6 +208,11 @@ pub(super) fn run(args: &[OsString]) -> Result<i32, Error> {
         let package_process = packages::status_owner(&store)?;
         for line in std::io::stdin().lock().lines() {
             let line = line?;
+            // Most dpkg status lines do not change the retained record. Drain
+            // them without contending with package hooks or the watcher.
+            if !packages::retains_status(&line) {
+                continue;
+            }
             let _lock = store.lock()?;
             let mut value = store.initialize()?;
             packages::hook(&store, &mut value, "dpkg-status", &line, &package_process)?;
@@ -218,9 +223,10 @@ pub(super) fn run(args: &[OsString]) -> Result<i32, Error> {
         if let Some(transaction) = value["transactions"][&package_process.0].as_object_mut() {
             // The pipe has drained; do not retain an inode association after its
             // reader closes and the kernel can reuse that inode.
-            transaction.remove("status_pipes");
+            if transaction.remove("status_pipes").is_some() {
+                store.save(&value)?;
+            }
         }
-        store.save(&value)?;
         return Ok(0);
     }
     let _lock = store.lock()?;
