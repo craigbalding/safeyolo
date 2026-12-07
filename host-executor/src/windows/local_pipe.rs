@@ -1,0 +1,143 @@
+//! Protected, local-only byte pipes for asynchronous host connections.
+
+use super::security;
+use std::{
+    ffi::OsStr,
+    io,
+    mem::size_of,
+    os::windows::{
+        ffi::OsStrExt,
+        io::{AsRawHandle, BorrowedHandle, FromRawHandle, OwnedHandle},
+    },
+    ptr::null_mut,
+};
+use windows_sys::Win32::{
+    Foundation::{ERROR_BROKEN_PIPE, ERROR_PIPE_NOT_CONNECTED, INVALID_HANDLE_VALUE},
+    Security::{SECURITY_ATTRIBUTES, TOKEN_QUERY},
+    Storage::FileSystem::{
+        FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED, PIPE_ACCESS_DUPLEX,
+    },
+    System::{
+        Pipes::*,
+        Threading::{OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION},
+    },
+};
+
+pub fn create_private_byte_pipe(name: &OsStr, first: bool) -> io::Result<OwnedHandle> {
+    let name: Vec<_> = name.encode_wide().chain([0]).collect();
+    if name[..name.len() - 1].contains(&0) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "NUL in pipe name",
+        ));
+    }
+    let descriptor = security::private_descriptor().map_err(io::Error::other)?;
+    let attributes = SECURITY_ATTRIBUTES {
+        nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+        lpSecurityDescriptor: descriptor.0,
+        bInheritHandle: 0,
+    };
+    // Both buffers remain live for creation. Install the existing private DACL
+    // before accepting bytes; never inherit a default/public pipe descriptor.
+    let handle = unsafe {
+        CreateNamedPipeW(
+            name.as_ptr(),
+            PIPE_ACCESS_DUPLEX
+                | FILE_FLAG_OVERLAPPED
+                | if first {
+                    FILE_FLAG_FIRST_PIPE_INSTANCE
+                } else {
+                    0
+                },
+            PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
+            PIPE_UNLIMITED_INSTANCES,
+            65536,
+            65536,
+            0,
+            &attributes,
+        )
+    };
+    if handle == INVALID_HANDLE_VALUE {
+        return Err(io::Error::last_os_error());
+    }
+    // The returned kernel handle has one owner and supports overlapped I/O.
+    Ok(unsafe { OwnedHandle::from_raw_handle(handle) })
+}
+
+pub fn pipe_peer_process(handle: BorrowedHandle<'_>, server: bool) -> io::Result<u32> {
+    let mut pid = 0;
+    let result = unsafe {
+        if server {
+            GetNamedPipeClientProcessId(handle.as_raw_handle(), &mut pid)
+        } else {
+            GetNamedPipeServerProcessId(handle.as_raw_handle(), &mut pid)
+        }
+    };
+    if result == 0 {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(pid)
+    }
+}
+
+pub fn pipe_peer_is_current_user(handle: BorrowedHandle<'_>, server: bool) -> io::Result<bool> {
+    let pid = pipe_peer_process(handle, server)?;
+    let process = security::Handle::new(
+        unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) },
+        "pipe peer process",
+    )
+    .map_err(io::Error::other)?;
+    let mut raw = null_mut();
+    if unsafe { OpenProcessToken(process.0, TOKEN_QUERY, &mut raw) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let peer = security::Handle::new(raw, "pipe peer token").map_err(io::Error::other)?;
+    let current = security::token().map_err(io::Error::other)?;
+    Ok(security::identity(&peer)
+        .map_err(io::Error::other)?
+        .principal
+        == security::identity(&current)
+            .map_err(io::Error::other)?
+            .principal)
+}
+
+pub fn pipe_disconnected(handle: BorrowedHandle<'_>) -> io::Result<bool> {
+    // Peek never consumes bytes from the HTTP reader. Overlapped handles avoid
+    // a synchronous wait on an otherwise idle pipe.
+    let result = unsafe {
+        PeekNamedPipe(
+            handle.as_raw_handle(),
+            null_mut(),
+            0,
+            null_mut(),
+            null_mut(),
+            null_mut(),
+        )
+    };
+    if result != 0 {
+        return Ok(false);
+    }
+    let error = io::Error::last_os_error();
+    match error.raw_os_error().map(|value| value as u32) {
+        Some(ERROR_BROKEN_PIPE | ERROR_PIPE_NOT_CONNECTED) => Ok(true),
+        _ => Err(error),
+    }
+}
+
+/// Observe a duplicated nonblocking TCP socket without consuming its bytes.
+pub fn socket_disconnected(socket: std::os::windows::io::BorrowedSocket<'_>) -> io::Result<bool> {
+    use std::os::windows::io::AsRawSocket;
+    use windows_sys::Win32::Networking::WinSock::*;
+    let raw = socket.as_raw_socket() as SOCKET;
+    let mut poll = WSAPOLLFD {
+        fd: raw,
+        events: POLLRDNORM,
+        revents: 0,
+    };
+    if unsafe { WSAPoll(&mut poll, 1, 0) } == SOCKET_ERROR {
+        return Err(io::Error::from_raw_os_error(unsafe { WSAGetLastError() }));
+    }
+    let mut byte = 0u8;
+    let eof = unsafe { recv(raw, &mut byte, 1, MSG_PEEK) } == 0;
+    Ok(poll.revents & (POLLERR | POLLHUP) != 0 || eof)
+}

@@ -113,8 +113,15 @@ fn macos_process_token_detail(pid: i64) -> Result<String, String> {
 }
 
 #[cfg(target_os = "macos")]
-fn process_arguments(pid: i32, executable: &std::path::Path) -> Option<Vec<Vec<u8>>> {
-    macos_process_arguments_detail(pid, executable).ok()
+fn process_arguments(pid: i32, executable: &std::path::Path) -> Option<Vec<std::ffi::OsString>> {
+    macos_process_arguments_detail(pid, executable)
+        .ok()
+        .map(|arguments| {
+            arguments
+                .into_iter()
+                .map(|value| std::ffi::OsStr::from_bytes(&value).to_owned())
+                .collect()
+        })
 }
 
 #[cfg(target_os = "macos")]
@@ -236,7 +243,7 @@ fn macos_process_arguments_detail(
 }
 
 #[cfg(target_os = "linux")]
-fn process_arguments(pid: i32, executable: &std::path::Path) -> Option<Vec<Vec<u8>>> {
+fn process_arguments(pid: i32, executable: &std::path::Path) -> Option<Vec<std::ffi::OsString>> {
     let proc = PathBuf::from(format!("/proc/{pid}"));
     if std::fs::read_link(proc.join("exe"))
         .ok()?
@@ -251,9 +258,19 @@ fn process_arguments(pid: i32, executable: &std::path::Path) -> Option<Vec<Vec<u
             .ok()?
             .split(|byte| *byte == 0)
             .filter(|part| !part.is_empty())
-            .map(<[u8]>::to_vec)
+            .map(|value| std::ffi::OsStr::from_bytes(value).to_owned())
             .collect(),
     )
+}
+
+#[cfg(windows)]
+fn process_arguments(pid: i32, executable: &std::path::Path) -> Option<Vec<std::ffi::OsString>> {
+    let process =
+        safeyolo_host_executor::windows::HostProcess::open(u32::try_from(pid).ok()?).ok()?;
+    if process.executable().ok()?.canonicalize().ok()? != executable.canonicalize().ok()? {
+        return None;
+    }
+    process.arguments().ok()
 }
 
 pub(crate) fn process_has_path_argument(
@@ -269,7 +286,7 @@ pub(crate) fn process_has_path_argument(
         .is_some_and(|arguments| {
             arguments
                 .windows(2)
-                .any(|pair| pair[0] == flag && pair[1] == path.as_os_str().as_bytes())
+                .any(|pair| pair[0].as_encoded_bytes() == flag && pair[1] == path.as_os_str())
         })
 }
 
@@ -306,6 +323,13 @@ fn process_working_directory(pid: i32) -> Option<PathBuf> {
     Some(PathBuf::from(std::ffi::OsStr::from_bytes(path.to_bytes())))
 }
 
+#[cfg(windows)]
+fn process_working_directory(_pid: i32) -> Option<PathBuf> {
+    // The supported native query supplies argv and image, but not a remote
+    // current directory. Relative configuration paths remain unverified.
+    None
+}
+
 pub(crate) fn process_has_config_path(
     pid: i64,
     executable: &std::path::Path,
@@ -319,10 +343,10 @@ pub(crate) fn process_has_config_path(
     };
     process_arguments(pid, executable).is_some_and(|arguments| {
         arguments.windows(2).any(|pair| {
-            if pair[0] != b"--config" {
+            if pair[0] != "--config" {
                 return false;
             }
-            let path = std::path::Path::new(std::ffi::OsStr::from_bytes(&pair[1]));
+            let path = std::path::Path::new(&pair[1]);
             // A relative launch argument belongs to the process's working
             // directory, which can differ from the current CLI caller's.
             let path = if path.is_absolute() {

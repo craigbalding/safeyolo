@@ -79,6 +79,20 @@ fn record(event: Event) -> Value {
 }
 
 #[test]
+fn named_pipe_connections_retain_metadata_without_claiming_unix_or_ip_endpoints() {
+    let mut event = connection("pipe-1", false);
+    let mut details = serde_json::to_value(&event.details).unwrap();
+    details["transport"] = json!("named_pipe");
+    details["local_endpoint"] = Value::Null;
+    details["remote_endpoint"] = Value::Null;
+    event.details = details.into();
+    let mut observed = record(event);
+    assert_eq!(observed["details"]["transport"], "named_pipe");
+    observed["details"]["local_endpoint"] = json!({"type":"unix", "path":"/invented"});
+    assert!(validate(&observed).is_err());
+}
+
+#[test]
 fn response_and_socket_progress_preserve_metadata_without_accepting_content() {
     let mut event = flow("F1");
     event.event = "traffic.response_progress".into();

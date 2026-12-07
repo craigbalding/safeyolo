@@ -943,7 +943,8 @@ async fn run(
             let mut request_started = false;
             let work = async {
                 let socket =
-                    tokio::net::UnixStream::connect(directory.path().join("p.sock")).await?;
+                    safeyolo_local_transport::Stream::connect(directory.path().join("p.sock"))
+                        .await?;
                 let (mut client, connection) =
                     hyper::client::conn::http1::handshake(TokioIo::new(socket)).await?;
                 let _driver = ServiceConnection(tokio::spawn(connection));

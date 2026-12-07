@@ -60,6 +60,13 @@ pub(crate) fn authority(root: &std::path::Path, name: &str, agent_id: &str) -> O
     {
         return None;
     }
+    #[cfg(windows)]
+    {
+        // Saved JSON is not a host-observed Hyper-V VM/run binding. Until the
+        // native backend supplies that observation it grants no guest authority.
+        let _ = pid;
+        return None;
+    }
     Some(AgentRun {
         agent: name.into(),
         agent_id: agent_id.into(),
@@ -199,7 +206,6 @@ pub(crate) fn process_is_absent(pid: i32) -> bool {
     }
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) fn saved_process_is_dead(run: &Value, key: &str) -> bool {
     let Some(pid) = run[format!("{key}_pid")]
         .as_i64()
@@ -243,6 +249,18 @@ pub(crate) fn saved_process_is_dead(run: &Value, key: &str) -> bool {
     {
         return false;
     }
+    #[cfg(windows)]
+    if platform != "windows"
+        || first != pid.to_string()
+        || !second
+            .parse::<u32>()
+            .is_ok_and(|value| value.to_string() == second)
+        || !third
+            .parse::<u32>()
+            .is_ok_and(|value| value.to_string() == third)
+    {
+        return false;
+    }
     // Failed identity lookup can mean denied inspection. Require observed
     // death; a live unrelated PID or an inspection error stays unknown.
     if process_is_absent(pid) {
@@ -262,7 +280,7 @@ pub(crate) fn saved_process_is_dead(run: &Value, key: &str) -> bool {
             })
         })
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     {
         false
     }
@@ -305,7 +323,7 @@ pub(crate) async fn control(name: &str, mut request: Value) -> Result<Value, Err
         return Err("VM control request exceeds 64 KiB".into());
     }
     tokio::time::timeout(Duration::from_secs(3), async {
-        let socket = tokio::net::UnixStream::connect(
+        let socket = safeyolo_local_transport::Stream::connect(
             config_dir()
                 .join("data/vm-control")
                 .join(format!("{name}.sock")),

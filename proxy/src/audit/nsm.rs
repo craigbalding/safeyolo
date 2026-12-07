@@ -321,7 +321,8 @@ impl Connection {
             && [&self.local_endpoint, &self.remote_endpoint]
                 .into_iter()
                 .all(|endpoint| match (self.transport.as_str(), endpoint) {
-                    ("tcp", Some(Endpoint::Ip { .. })) | ("tcp" | "unix" | "stream", None) => true,
+                    ("tcp", Some(Endpoint::Ip { .. }))
+                    | ("tcp" | "unix" | "stream" | "named_pipe", None) => true,
                     ("unix", Some(Endpoint::Unix { path })) => optional(path.as_deref()),
                     _ => false,
                 })

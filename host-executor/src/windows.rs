@@ -9,6 +9,7 @@ use std::{
 };
 
 mod host_process;
+mod local_pipe;
 mod process;
 pub(crate) mod security;
 pub(crate) mod service;
@@ -16,6 +17,10 @@ mod state;
 pub(crate) mod transport;
 
 pub use host_process::{HostProcess, process_cpu};
+pub use local_pipe::socket_disconnected;
+pub use local_pipe::{
+    create_private_byte_pipe, pipe_disconnected, pipe_peer_is_current_user, pipe_peer_process,
+};
 pub use state::{
     append_private_state_file, create_private_state_directory, create_private_state_file,
     file_change_time, file_identity, open_regular_file, path_owned_by_current_user,

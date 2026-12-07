@@ -4,12 +4,9 @@ use super::*;
 use crate::client_observations::{Stage, Trace};
 #[cfg(target_os = "linux")]
 use std::os::fd::FromRawFd;
-use std::{
-    fs::OpenOptions,
-    os::fd::{AsRawFd, OwnedFd},
-    os::unix::fs::OpenOptionsExt,
-    process::Stdio,
-};
+#[cfg(target_os = "linux")]
+use std::os::fd::{AsRawFd, OwnedFd};
+use std::process::Stdio;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
 
 pub(super) fn lock(path: &Path) -> Result<fs::File, Error> {
@@ -20,17 +17,16 @@ pub(super) fn lock(path: &Path) -> Result<fs::File, Error> {
     name.push(".lock");
     let lock = path.with_file_name(name);
     fs::create_dir_all(lock.parent().ok_or("state has no parent")?)?;
-    let file = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(lock)?;
+    let file = crate::host_files::append_private(&lock)?;
     if !file.metadata()?.is_file() {
         return Err("supervisor lock must be a regular file".into());
     }
-    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
-        return Err("another supervisor owns this checkpoint".into());
+    match crate::host_files::lock_state_file(&file, true) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+            return Err("another supervisor owns this checkpoint".into());
+        }
+        Err(error) => return Err(error.into()),
     }
     Ok(file)
 }
@@ -50,11 +46,6 @@ fn pid_handle(pid: i32, expected: &str) -> Option<OwnedFd> {
     let fd = unsafe { OwnedFd::from_raw_fd(raw as i32) };
     (token(pid).as_deref() == Some(expected)).then_some(fd)
 }
-#[cfg(not(target_os = "linux"))]
-fn pid_handle(_pid: i32, _expected: &str) -> Option<OwnedFd> {
-    None
-}
-
 #[cfg(target_os = "linux")]
 fn signal(fd: &OwnedFd, number: i32) {
     unsafe {
@@ -67,9 +58,7 @@ fn signal(fd: &OwnedFd, number: i32) {
         );
     }
 }
-#[cfg(not(target_os = "linux"))]
-fn signal(_fd: &OwnedFd, _number: i32) {}
-
+#[cfg(target_os = "linux")]
 fn snapshot(leader: i32, include_group: bool) -> Result<BTreeMap<i32, String>, Error> {
     let mut processes = Vec::new();
     for entry in fs::read_dir("/proc")? {
@@ -121,6 +110,7 @@ fn snapshot(leader: i32, include_group: bool) -> Result<BTreeMap<i32, String>, E
     Ok(found)
 }
 
+#[cfg(target_os = "linux")]
 pub(super) fn capture_descendants(owned: &mut Owned) -> Result<(), Error> {
     // Only live birth identities need cleanup. Retaining every completed tool
     // child makes a serial invocation exceed the concurrent ownership bound.
@@ -146,6 +136,7 @@ pub(super) fn capture_descendants(owned: &mut Owned) -> Result<(), Error> {
     Ok(())
 }
 
+#[cfg(target_os = "linux")]
 fn alive(pid: i32, expected: &str) -> Result<bool, Error> {
     if let Some(current) = token(pid) {
         return Ok(current == expected);
@@ -164,6 +155,7 @@ fn alive(pid: i32, expected: &str) -> Result<bool, Error> {
     }
 }
 
+#[cfg(target_os = "linux")]
 pub(super) async fn cleanup(owned: &mut Owned, grace: u64) -> Result<(), Error> {
     capture_descendants(owned)?;
     if alive(owned.pid, &owned.token)? && pid_handle(owned.pid, &owned.token).is_none() {
@@ -228,6 +220,19 @@ pub(super) async fn cleanup(owned: &mut Owned, grace: u64) -> Result<(), Error> 
         }
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(super) fn capture_descendants(_owned: &mut Owned) -> Result<(), Error> {
+    Err("model-turn descendant ownership requires the Linux guest supervisor".into())
+}
+#[cfg(not(target_os = "linux"))]
+pub(super) async fn cleanup(_owned: &mut Owned, _grace: u64) -> Result<(), Error> {
+    Err("model-turn cleanup requires the Linux guest supervisor; checkpoint retained".into())
+}
+#[cfg(not(target_os = "linux"))]
+pub(super) fn terminate(_owned: &Owned, _number: i32) -> Result<(), Error> {
+    Err("model-turn termination requires the Linux guest supervisor; checkpoint retained".into())
 }
 
 #[cfg(target_os = "linux")]
@@ -937,6 +942,7 @@ pub(super) async fn invoke(
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        #[cfg(unix)]
         unsafe {
             command.pre_exec(|| {
                 if libc::setsid() < 0 {
@@ -1049,7 +1055,10 @@ pub(super) async fn invoke(
     cleanup_result?;
     let exit_status = child.wait().await?;
     let exit_success = exit_status.success();
+    #[cfg(unix)]
     let exit_signal = std::os::unix::process::ExitStatusExt::signal(&exit_status);
+    #[cfg(windows)]
+    let exit_signal = None;
     if !client_terminal_reported {
         trace.record_process_exit(exit_status.code(), exit_signal, !exited_before_cleanup);
     }
@@ -1173,6 +1182,7 @@ pub async fn harness_exec(args: Vec<OsString>) -> Result<i32, Error> {
     super::guest::execute(command).await
 }
 
+#[cfg(target_os = "linux")]
 pub(super) fn terminate(owned: &Owned, number: i32) -> Result<(), Error> {
     if let Some(fd) = pid_handle(owned.pid, &owned.token) {
         signal(&fd, number);

@@ -734,13 +734,19 @@ symbols = [
 id = "foreign_and_embedded"
 inputs = "Host-owned file descriptors, completed WebSocket spill files and generated proxy/data tables."
 authority = "Rust owns these descriptors and message buffers; the tables are checked-in build inputs. External proc-macro and transitive crate code comes from Cargo.lock."
-checks = "Unsafe libc close/dup/poll/recv follows local descriptor ownership. StoredBytes maps only an immutable finished spill file and keeps the borrowed mapping inside inspection; the traffic-view filter calls through MessageContent. Changes to mapped bodies or selected unsafe operations trigger review."
+checks = "Native close/dup/poll/recv follows local descriptor ownership. Windows local pipes use the existing protected DACL, reject remote clients, retain a pending listener instance, and verify the server account before sending bytes. Process argument lookup pins a live process handle and copies the native parser output before releasing it. StoredBytes maps only an immutable finished spill file and keeps the borrowed mapping inside inspection; the traffic-view filter calls through MessageContent. Changes to mapped bodies or selected unsafe operations trigger review."
 effects = "Descriptor close and peer observation, memory-mapped WebSocket inspection and filtering, compiled credential/Unicode lookup tables."
 failure = "Descriptor and mapping errors propagate to the local caller; traffic filtering reports a storage error. A missing embedded table or changed dependency/build input fails the build or appears in drift."
-tests = ["proxy/tests/credential_guard.rs", "proxy/tests/websocket.rs", "proxy/tests/transport.rs"]
+tests = ["proxy/tests/credential_guard.rs", "proxy/tests/websocket.rs", "proxy/tests/transport.rs", "proxy/src/local_transport/lib.rs", "host-executor/src/windows/host_process.rs"]
 symbols = [
-  "proxy/src/lib.rs::peer_closed_after_readable_event",
-  "proxy/src/lib.rs::poll_agent_disconnect",
+  "proxy/src/local_transport/unix.rs::disconnect_probe",
+  "proxy/src/local_transport/unix.rs::DisconnectProbe::closed",
+  "host-executor/src/windows/local_pipe.rs::create_private_byte_pipe",
+  "host-executor/src/windows/local_pipe.rs::pipe_peer_is_current_user",
+  "host-executor/src/windows/local_pipe.rs::pipe_disconnected",
+  "host-executor/src/windows/local_pipe.rs::socket_disconnected",
+  "host-executor/src/windows/host_process.rs::HostProcess::arguments",
+  "proxy/src/local_transport/windows.rs::server",
   "proxy/src/lib.rs::monitor_agent_disconnect",
   "proxy/src/credential_hmac.rs::close",
   "proxy/src/audit/writer.rs::close",

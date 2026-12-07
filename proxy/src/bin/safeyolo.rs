@@ -247,7 +247,7 @@ async fn context_command(arguments: &[String]) -> Result<(), Error> {
         };
         let socket = tokio::time::timeout(
             Duration::from_secs(5),
-            tokio::net::UnixStream::connect(socket),
+            safeyolo_local_transport::Stream::connect(socket),
         )
         .await??;
         let response = send_json(

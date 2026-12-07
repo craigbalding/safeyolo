@@ -151,7 +151,7 @@ jobs:
           $failed = 0
           $testBinaries = @()
           $componentsOnly = '${{ inputs.windows_component_tests_only }}' -eq 'true'
-          $operations = if ($componentsOnly) { @('host-state-test', 'admin-shield-test', 'cli-test', 'test', 'project-test', 'circuit-test') } else { @('host-state-test', 'admin-shield-test', 'cli-test', 'check', 'guest-test', 'project-test', 'circuit-test', 'test', 'build') }
+          $operations = if ($componentsOnly) { @('host-state-test', 'local-transport-test', 'admin-shield-test', 'cli-test', 'test', 'project-test', 'circuit-test') } else { @('host-state-test', 'local-transport-test', 'admin-shield-test', 'cli-test', 'check', 'guest-test', 'project-test', 'circuit-test', 'test', 'build') }
           foreach ($operation in $operations) {
             # Keep component proof after a failed proxy diagnostic; link only on success.
             if ($failed -ne 0 -and $operation -eq 'build') { continue }
@@ -159,6 +159,9 @@ jobs:
             if ($operation -eq 'check') { $arguments += '--keep-going' }
             if ($operation -eq 'host-state-test') {
               $arguments = @('test', '--locked', '-p', 'safeyolo-host-executor', '--lib', 'windows::', '--target', 'x86_64-pc-windows-msvc')
+            }
+            if ($operation -eq 'local-transport-test') {
+              $arguments = @('test', '--locked', '-p', 'safeyolo-local-transport', '--lib', '--target', 'x86_64-pc-windows-msvc')
             }
             if ($operation -eq 'admin-shield-test') {
               $arguments = @('test', '--locked', '-p', 'safeyolo-admin-shield', '--lib', '--target', 'x86_64-pc-windows-msvc')

@@ -1045,7 +1045,7 @@ Metadata lives in [`controls.toml`](../tests/blackbox/controls.toml). The [assur
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-project-adoption-py).
 - [tests/proxy_contracts/test_control_updates.py](../tests/proxy_contracts/test_control_updates.py#L111) — Native signals process; optional prepared Linux sandbox jobs. Evidence: Signed native candidates, owned NATS and controlled route requests; real isolated checks require the selected installed host.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-control-updates-py).
-- [proxy/src/jobs/proxy_stream.rs](../proxy/src/jobs/proxy_stream.rs#L147) — Native delegated proxy byte transport; host process. Evidence: Real proxy and owned origin; no guest client or VM execution.
+- [proxy/src/jobs/proxy_stream.rs](../proxy/src/jobs/proxy_stream.rs#L145) — Native delegated proxy byte transport; host process. Evidence: Real proxy and owned origin; no guest client or VM execution.
   Exact identities: [source inventory](#witness-proxy-src-jobs-proxy-stream-rs-jobs-proxy-stream-tests).
 - [tests/test_hyperlight_network_witness.py](../tests/test_hyperlight_network_witness.py#L48) — HTTP/HTTPS, shared engine scopes and authority/lifetime witness controls. Evidence: Retained Core observations, actual platform curl client over owned proxy sockets, and controlled job adapters with loopback HTTP/TLS, EOF, process-birth/backend teardown, endpoint, contact and cache assertions; no VM or installed authority claim.
   Exact identities: [source inventory](#witness-tests-test-hyperlight-network-witness-py).
@@ -1125,7 +1125,7 @@ Metadata lives in [`controls.toml`](../tests/blackbox/controls.toml). The [assur
   Exact identities: [source inventory](#witness-tests-test-hyperlight-proxy-client-py).
 - [tests/test_hyperlight_rootfs.py](../tests/test_hyperlight_rootfs.py#L49) — HTTP/TLS client libraries and guest SSL packaging on the host CPU. Evidence: Real HTTP/OpenSSL/Rustls over fragmented fixture proxy bytes; optional assembled-image Python adapter; pinned-package and CPIO controls. No VM, native delegation, gate policy or isolation claim.
   Exact identities: [source inventory](#witness-tests-test-hyperlight-rootfs-py).
-- [proxy/src/jobs/proxy_stream.rs](../proxy/src/jobs/proxy_stream.rs#L147) — Native delegated proxy byte transport; host process. Evidence: Real proxy and owned origin; no guest client or VM execution.
+- [proxy/src/jobs/proxy_stream.rs](../proxy/src/jobs/proxy_stream.rs#L145) — Native delegated proxy byte transport; host process. Evidence: Real proxy and owned origin; no guest client or VM execution.
   Exact identities: [source inventory](#witness-proxy-src-jobs-proxy-stream-rs-jobs-proxy-stream-tests).
 - [tests/test_hyperlight_network_witness.py](../tests/test_hyperlight_network_witness.py#L48) — HTTP/HTTPS, shared engine scopes and authority/lifetime witness controls. Evidence: Retained Core observations, actual platform curl client over owned proxy sockets, and controlled job adapters with loopback HTTP/TLS, EOF, process-birth/backend teardown, endpoint, contact and cache assertions; no VM or installed authority claim.
   Exact identities: [source inventory](#witness-tests-test-hyperlight-network-witness-py).
@@ -3009,9 +3009,9 @@ Selection: [test-addons](../.github/workflows/ci.yml) (conditional CI; condition
 
 Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
-- [`cargo test --manifest-path proxy/Cargo.toml --lib jobs::proxy_stream::tests::guest_cannot_select_host_transport_or_forge_authority -- --exact`](../proxy/src/jobs/proxy_stream.rs#L147)
-- [`cargo test --manifest-path proxy/Cargo.toml --lib jobs::proxy_stream::tests::gateway_header_preserves_the_services_selected_authentication -- --exact`](../proxy/src/jobs/proxy_stream.rs#L168)
-- [`cargo test --manifest-path proxy/Cargo.toml --lib jobs::proxy_stream::tests::public_egress_needs_only_gate_policy_and_revocation_closes_streams -- --exact`](../proxy/src/jobs/proxy_stream.rs#L206)
+- [`cargo test --manifest-path proxy/Cargo.toml --lib jobs::proxy_stream::tests::guest_cannot_select_host_transport_or_forge_authority -- --exact`](../proxy/src/jobs/proxy_stream.rs#L145)
+- [`cargo test --manifest-path proxy/Cargo.toml --lib jobs::proxy_stream::tests::gateway_header_preserves_the_services_selected_authentication -- --exact`](../proxy/src/jobs/proxy_stream.rs#L166)
+- [`cargo test --manifest-path proxy/Cargo.toml --lib jobs::proxy_stream::tests::public_egress_needs_only_gate_policy_and_revocation_closes_streams -- --exact`](../proxy/src/jobs/proxy_stream.rs#L204)
 
 <a id="witness-tests-test-hyperlight-network-witness-py"></a>
 ### [`tests/test_hyperlight_network_witness.py`](../tests/test_hyperlight_network_witness.py)
@@ -3903,22 +3903,23 @@ Selection: ignored by default.
 
 Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.windows_proxy_only)`).
 
-- [`cargo test --manifest-path proxy/src/audit/Cargo.toml --lib nsm::tests::response_and_socket_progress_preserve_metadata_without_accepting_content -- --exact`](../proxy/component-tests/audit/nsm.rs#L79)
-- [`cargo test --manifest-path proxy/src/audit/Cargo.toml --lib nsm::tests::writer_and_reader_preserve_namespace_and_many_to_one_correlation -- --exact`](../proxy/component-tests/audit/nsm.rs#L138)
-- [`cargo test --manifest-path proxy/src/audit/Cargo.toml --lib nsm::tests::strict_versions_kinds_payloads_and_content_boundaries -- --exact`](../proxy/component-tests/audit/nsm.rs#L241)
-- [`cargo test --manifest-path proxy/src/audit/Cargo.toml --lib nsm::tests::indicator_content_metadata_is_typed_and_requires_hashed_evidence -- --exact`](../proxy/component-tests/audit/nsm.rs#L325)
-- [`cargo test --manifest-path proxy/src/audit/Cargo.toml --lib nsm::tests::novelty_links_are_typed_scoped_metadata_and_require_comparable_changes -- --exact`](../proxy/component-tests/audit/nsm.rs#L364)
-- [`cargo test --manifest-path proxy/src/audit/Cargo.toml --lib nsm::tests::negotiation_changes_require_two_measured_bounded_results -- --exact`](../proxy/component-tests/audit/nsm.rs#L411)
-- [`cargo test --manifest-path proxy/src/audit/Cargo.toml --lib nsm::tests::native_route_facts_keep_origin_and_physical_peer_distinct -- --exact`](../proxy/component-tests/audit/nsm.rs#L463)
-- [`cargo test --manifest-path proxy/src/audit/Cargo.toml --lib nsm::tests::tls_updates_keep_the_connection_key_and_reject_raw_or_unbounded_content -- --exact`](../proxy/component-tests/audit/nsm.rs#L503)
-- [`cargo test --manifest-path proxy/src/audit/Cargo.toml --lib nsm::tests::server_hello_schema_retains_status_and_rejects_raw_or_inconsistent_evidence -- --exact`](../proxy/component-tests/audit/nsm.rs#L535)
-- [`cargo test --manifest-path proxy/src/audit/Cargo.toml --lib nsm::tests::unknown_observations_external_ingress_and_terminal_states_are_representable -- --exact`](../proxy/component-tests/audit/nsm.rs#L618)
-- [`cargo test --manifest-path proxy/src/audit/Cargo.toml --lib nsm::tests::client_fingerprint_evidence_requires_measured_changes_and_excludes_other_scopes -- --exact`](../proxy/component-tests/audit/nsm.rs#L664)
-- [`cargo test --manifest-path proxy/src/audit/Cargo.toml --lib nsm::tests::origin_spki_ip_evidence_requires_the_same_measured_key_on_distinct_ips -- --exact`](../proxy/component-tests/audit/nsm.rs#L717)
-- [`cargo test --manifest-path proxy/src/audit/Cargo.toml --lib nsm::tests::origin_ip_evidence_accepts_transport_without_mixing_certificate_or_client_scopes -- --exact`](../proxy/component-tests/audit/nsm.rs#L763)
-- [`cargo test --manifest-path proxy/src/audit/Cargo.toml --lib nsm::tests::client_destination_evidence_links_separate_client_and_attempt_without_mixing_tls_scopes -- --exact`](../proxy/component-tests/audit/nsm.rs#L814)
-- [`cargo test --manifest-path proxy/src/audit/Cargo.toml --lib nsm::tests::current_request_decisions_require_their_explicit_scope_for_nsm -- --exact`](../proxy/component-tests/audit/nsm.rs#L852)
-- [`cargo test --manifest-path proxy/src/audit/Cargo.toml --lib nsm::tests::scoped_guard_evaluations_keep_the_existing_outcome_and_policy_fields -- --exact`](../proxy/component-tests/audit/nsm.rs#L956)
+- [`cargo test --manifest-path proxy/src/audit/Cargo.toml --lib nsm::tests::named_pipe_connections_retain_metadata_without_claiming_unix_or_ip_endpoints -- --exact`](../proxy/component-tests/audit/nsm.rs#L79)
+- [`cargo test --manifest-path proxy/src/audit/Cargo.toml --lib nsm::tests::response_and_socket_progress_preserve_metadata_without_accepting_content -- --exact`](../proxy/component-tests/audit/nsm.rs#L93)
+- [`cargo test --manifest-path proxy/src/audit/Cargo.toml --lib nsm::tests::writer_and_reader_preserve_namespace_and_many_to_one_correlation -- --exact`](../proxy/component-tests/audit/nsm.rs#L152)
+- [`cargo test --manifest-path proxy/src/audit/Cargo.toml --lib nsm::tests::strict_versions_kinds_payloads_and_content_boundaries -- --exact`](../proxy/component-tests/audit/nsm.rs#L255)
+- [`cargo test --manifest-path proxy/src/audit/Cargo.toml --lib nsm::tests::indicator_content_metadata_is_typed_and_requires_hashed_evidence -- --exact`](../proxy/component-tests/audit/nsm.rs#L339)
+- [`cargo test --manifest-path proxy/src/audit/Cargo.toml --lib nsm::tests::novelty_links_are_typed_scoped_metadata_and_require_comparable_changes -- --exact`](../proxy/component-tests/audit/nsm.rs#L378)
+- [`cargo test --manifest-path proxy/src/audit/Cargo.toml --lib nsm::tests::negotiation_changes_require_two_measured_bounded_results -- --exact`](../proxy/component-tests/audit/nsm.rs#L425)
+- [`cargo test --manifest-path proxy/src/audit/Cargo.toml --lib nsm::tests::native_route_facts_keep_origin_and_physical_peer_distinct -- --exact`](../proxy/component-tests/audit/nsm.rs#L477)
+- [`cargo test --manifest-path proxy/src/audit/Cargo.toml --lib nsm::tests::tls_updates_keep_the_connection_key_and_reject_raw_or_unbounded_content -- --exact`](../proxy/component-tests/audit/nsm.rs#L517)
+- [`cargo test --manifest-path proxy/src/audit/Cargo.toml --lib nsm::tests::server_hello_schema_retains_status_and_rejects_raw_or_inconsistent_evidence -- --exact`](../proxy/component-tests/audit/nsm.rs#L549)
+- [`cargo test --manifest-path proxy/src/audit/Cargo.toml --lib nsm::tests::unknown_observations_external_ingress_and_terminal_states_are_representable -- --exact`](../proxy/component-tests/audit/nsm.rs#L632)
+- [`cargo test --manifest-path proxy/src/audit/Cargo.toml --lib nsm::tests::client_fingerprint_evidence_requires_measured_changes_and_excludes_other_scopes -- --exact`](../proxy/component-tests/audit/nsm.rs#L678)
+- [`cargo test --manifest-path proxy/src/audit/Cargo.toml --lib nsm::tests::origin_spki_ip_evidence_requires_the_same_measured_key_on_distinct_ips -- --exact`](../proxy/component-tests/audit/nsm.rs#L731)
+- [`cargo test --manifest-path proxy/src/audit/Cargo.toml --lib nsm::tests::origin_ip_evidence_accepts_transport_without_mixing_certificate_or_client_scopes -- --exact`](../proxy/component-tests/audit/nsm.rs#L777)
+- [`cargo test --manifest-path proxy/src/audit/Cargo.toml --lib nsm::tests::client_destination_evidence_links_separate_client_and_attempt_without_mixing_tls_scopes -- --exact`](../proxy/component-tests/audit/nsm.rs#L828)
+- [`cargo test --manifest-path proxy/src/audit/Cargo.toml --lib nsm::tests::current_request_decisions_require_their_explicit_scope_for_nsm -- --exact`](../proxy/component-tests/audit/nsm.rs#L866)
+- [`cargo test --manifest-path proxy/src/audit/Cargo.toml --lib nsm::tests::scoped_guard_evaluations_keep_the_existing_outcome_and_policy_fields -- --exact`](../proxy/component-tests/audit/nsm.rs#L970)
 
 <a id="witness-proxy-src-connection-events-novelty-tests-rs"></a>
 ### [`proxy/src/connection_events/novelty/tests.rs`](../proxy/src/connection_events/novelty/tests.rs)

@@ -47,7 +47,7 @@ pub(crate) struct ProbeReply {
 pub(crate) async fn pipeline_probe(socket: &Path) -> Result<ProbeReply, Error> {
     let deadline = tokio::time::Instant::now() + TIMEOUT;
     let (response, _driver) = tokio::time::timeout_at(deadline, async {
-        let socket = tokio::net::UnixStream::connect(socket).await?;
+        let socket = safeyolo_local_transport::Stream::connect(socket).await?;
         let (mut client, connection) =
             hyper::client::conn::http1::handshake(TokioIo::new(socket)).await?;
         let driver = Connection(tokio::spawn(connection));
@@ -515,7 +515,7 @@ async fn https_json_from(
         let proxy_stream: Option<(crate::tunnels::BoxStream, Option<Zeroizing<String>>)> =
             if let Some(socket) = route.proxy_socket {
                 Some((
-                    Box::new(tokio::net::UnixStream::connect(socket).await?),
+                    Box::new(safeyolo_local_transport::Stream::connect(socket).await?),
                     None,
                 ))
             } else if let Some(proxy) = proxy {
@@ -689,7 +689,8 @@ async fn helper_reply(
     let host = "_safeyolo.proxy.internal";
     if let Some(socket) = socket {
         let stream =
-            tokio::time::timeout(TIMEOUT, tokio::net::UnixStream::connect(socket)).await??;
+            tokio::time::timeout(TIMEOUT, safeyolo_local_transport::Stream::connect(socket))
+                .await??;
         return send_reply(
             stream,
             host,

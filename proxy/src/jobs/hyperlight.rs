@@ -578,7 +578,7 @@ pub(super) async fn run(
             .await?;
             policy_hash = Some(client.policy_hash.clone());
             delegation = Some(client);
-            let listener = tokio::net::UnixListener::bind(sockets.path().join("s.sock"))?;
+            let listener = safeyolo_local_transport::Listener::bind(sockets.path().join("s.sock"))?;
             bridge_task = Some(if spec.network {
                 let ca = tokio::fs::read_to_string(
                     config

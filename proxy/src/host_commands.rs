@@ -899,7 +899,7 @@ fn current_attachment_ip<'a>(
 #[cfg(any(target_os = "macos", test))]
 pub(crate) async fn shell_banner(path: &Path) -> Result<(), Error> {
     tokio::time::timeout(Duration::from_secs(3), async {
-        let mut stream = tokio::net::UnixStream::connect(path).await?;
+        let mut stream = safeyolo_local_transport::Stream::connect(path).await?;
         let mut response = Vec::new();
         loop {
             let mut buffer = [0; 256];
@@ -1698,7 +1698,7 @@ mod tests {
     async fn accepting_shell_without_banner_reports_the_bounded_hop_failure() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("shell.sock");
-        let listener = tokio::net::UnixListener::bind(&path).unwrap();
+        let listener = safeyolo_local_transport::Listener::bind(&path).unwrap();
         let hold = tokio::spawn(async move {
             let (stream, _) = listener.accept().await.unwrap();
             tokio::time::sleep(Duration::from_secs(10)).await;

@@ -102,6 +102,7 @@ pub async fn harness_stop(generation: &str, invocation: &str) -> Result<(), Erro
     save(&path, &state)
 }
 
+#[cfg(unix)]
 pub(super) async fn execute(mut command: tokio::process::Command) -> Result<i32, Error> {
     process::require_pid_handles()?;
     let generation = std::env::var("SAFEYOLO_HOST_GENERATION")?;
@@ -167,4 +168,9 @@ pub(super) async fn execute(mut command: tokio::process::Command) -> Result<i32,
     Ok(status
         .code()
         .unwrap_or_else(|| 128 + status.signal().unwrap_or(1)))
+}
+
+#[cfg(windows)]
+pub(super) async fn execute(_command: tokio::process::Command) -> Result<i32, Error> {
+    Err("host-dispatched harness commands must execute in the Linux guest".into())
 }

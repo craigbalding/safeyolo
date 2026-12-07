@@ -5,6 +5,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full};
 use hyper_util::rt::TokioIo;
+use safeyolo_local_transport::{Listener as LocalListener, Stream as LocalStream};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -12,10 +13,7 @@ use std::{
     path::PathBuf,
     sync::{Arc, Mutex},
 };
-use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
-    net::{UnixListener, UnixStream},
-};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 const MESSAGE_BYTES: usize = 48 * 1024;
 const CHUNK_BYTES: usize = 16 * 1024;
@@ -156,7 +154,7 @@ enum Call {
 }
 
 pub(super) struct Bridge {
-    listener: UnixListener,
+    listener: LocalListener,
     proxy: PathBuf,
     service_headers: network::ServiceHeaders,
     limits: ServiceLimits,
@@ -166,7 +164,7 @@ pub(super) struct Bridge {
 }
 impl Bridge {
     pub(super) fn new(
-        listener: UnixListener,
+        listener: LocalListener,
         client: &network::Client,
         limits: ServiceLimits,
         captures: Captures,
@@ -338,7 +336,7 @@ impl Bridge {
             index
         };
         let work = async {
-            let stream = UnixStream::connect(&self.proxy).await?;
+            let stream = LocalStream::connect(&self.proxy).await?;
             let (mut client, connection) =
                 hyper::client::conn::http1::handshake(TokioIo::new(stream)).await?;
             let _driver = Connection(tokio::spawn(connection));

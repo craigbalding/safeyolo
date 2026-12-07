@@ -367,12 +367,8 @@ fn same_process(value: &Value) -> Result<bool, Error> {
         {
             Ok(false)
         }
-        None if unsafe { libc::kill(pid, 0) } == 0
-            || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM) =>
-        {
-            Err("recorded NATS process identity is unavailable; ownership is unknown".into())
-        }
-        None => Ok(false),
+        None if crate::host_runs::process_is_absent(pid) => Ok(false),
+        None => Err("recorded NATS process identity is unavailable; ownership is unknown".into()),
     }
 }
 
@@ -401,7 +397,7 @@ fn stop_owned(pid: i32, token: &str) -> Result<(), Error> {
             return Err(std::io::Error::last_os_error().into());
         }
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "macos")]
     {
         if crate::host_lifecycle::process_token(i64::from(pid)).as_deref() != Some(token) {
             return Err("NATS process changed before signaling; record retained".into());
@@ -409,6 +405,13 @@ fn stop_owned(pid: i32, token: &str) -> Result<(), Error> {
         if unsafe { libc::kill(pid, libc::SIGTERM) } != 0 {
             return Err(std::io::Error::last_os_error().into());
         }
+    }
+    #[cfg(windows)]
+    {
+        let process = safeyolo_host_executor::windows::HostProcess::open_for_termination(
+            u32::try_from(pid)?,
+        )?;
+        process.terminate(token)?;
     }
     Ok(())
 }
@@ -607,6 +610,7 @@ pub async fn start(
         .stdin(Stdio::null())
         .stdout(log.try_clone()?)
         .stderr(log);
+    #[cfg(unix)]
     unsafe {
         command.pre_exec(|| {
             if libc::setsid() < 0 {

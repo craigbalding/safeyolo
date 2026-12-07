@@ -7,8 +7,8 @@ publish = false
 license-file = "../LICENSE"
 
 [workspace]
-members = ["src/inspection", "src/operator_cli", "project", "python-json", "coord-timeline", "src/audit", "src/circuits", "src/guest_acquisition", "src/host_boot", "src/admin_shield"]
-default-members = ["src/inspection", "src/operator_cli", ".", "project", "python-json", "coord-timeline", "src/audit", "src/circuits", "src/guest_acquisition", "src/host_boot", "src/admin_shield"]
+members = ["src/inspection", "src/operator_cli", "project", "python-json", "coord-timeline", "src/audit", "src/circuits", "src/guest_acquisition", "src/host_boot", "src/admin_shield", "src/local_transport"]
+default-members = ["src/inspection", "src/operator_cli", ".", "project", "python-json", "coord-timeline", "src/audit", "src/circuits", "src/guest_acquisition", "src/host_boot", "src/admin_shield", "src/local_transport"]
 
 [profile.release.package.safeyolo-proxy]
 # Keep optimized proxy frames useful without rebuilding dependencies with debug info.
@@ -26,6 +26,7 @@ safeyolo-project = { path = "project" }
 safeyolo-python-json = { path = "python-json" }
 safeyolo-coord-timeline = { path = "coord-timeline" }
 safeyolo-host-executor = { path = "../host-executor" }
+safeyolo-local-transport = { path = "src/local_transport" }
 async-nats = { version = "0.47", default-features = false, features = ["jetstream", "kv", "ring", "nuid", "server_2_10", "server_2_11", "server_2_12"] }
 base64 = "0.23"
 brotli-decompressor = "=5.0.3"

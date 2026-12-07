@@ -56,6 +56,100 @@ impl HostProcess {
         }
     }
 
+    pub fn executable(&self) -> io::Result<std::path::PathBuf> {
+        use std::{ffi::OsString, os::windows::ffi::OsStringExt};
+        let mut path = vec![0u16; 32768];
+        let mut length = path.len() as u32;
+        if unsafe { QueryFullProcessImageNameW(self.handle.0, 0, path.as_mut_ptr(), &mut length) }
+            == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(OsString::from_wide(&path[..length as usize]).into())
+    }
+
+    /// CIM supplies the command line; the pinned live process brackets that
+    /// lookup so a recycled PID cannot supply another process's arguments.
+    pub fn arguments(&self) -> io::Result<Vec<std::ffi::OsString>> {
+        use std::{
+            ffi::OsString,
+            io::Read,
+            os::windows::ffi::OsStringExt,
+            process::{Command, Stdio},
+            time::Instant,
+        };
+        use windows_sys::Win32::UI::Shell::CommandLineToArgvW;
+        if self.has_exited()? {
+            return Err(io::Error::other("process exited before argument lookup"));
+        }
+        let powershell = std::path::PathBuf::from(
+            std::env::var_os("SystemRoot")
+                .ok_or_else(|| io::Error::other("SystemRoot is missing"))?,
+        )
+        .join("System32/WindowsPowerShell/v1.0/powershell.exe");
+        let mut child = Command::new(powershell)
+            .args(["-NoProfile", "-NonInteractive", "-Command", &format!("$ErrorActionPreference='Stop'; [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); $p=Get-CimInstance Win32_Process -Filter 'ProcessId = {}'; if ($null -eq $p.CommandLine) {{ exit 1 }}; ConvertTo-Json -Compress -InputObject $p.CommandLine", self.pid)])
+            .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| io::Error::other("argument lookup stdout missing"))?;
+        let reader = std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            // The Windows command-line limit is 32767 UTF-16 code units;
+            // even JSON's escaped form fits below one MiB.
+            stdout
+                .take(1024 * 1024)
+                .read_to_end(&mut bytes)
+                .map(|_| bytes)
+        });
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let status = (|| {
+            loop {
+                if let Some(status) = child.try_wait()? {
+                    return Ok(status);
+                }
+                if Instant::now() >= deadline {
+                    return Err(io::Error::new(
+                        io::ErrorKind::TimedOut,
+                        "process argument lookup timed out",
+                    ));
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        })();
+        if status.is_err() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        let output = reader
+            .join()
+            .map_err(|_| io::Error::other("argument reader failed"))??;
+        if !status?.success() || self.has_exited()? {
+            return Err(io::Error::other("live process arguments are unavailable"));
+        }
+        let command: String = serde_json::from_slice(&output).map_err(io::Error::other)?;
+        let command: Vec<u16> = command.encode_utf16().chain([0]).collect();
+        let mut count = 0;
+        let arguments = unsafe { CommandLineToArgvW(command.as_ptr(), &mut count) };
+        if arguments.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        let _allocation = super::security::Local(arguments.cast());
+        // The native parser owns count NUL-terminated UTF-16 strings until
+        // LocalFree. Copy every complete argument before releasing that block.
+        Ok((0..count as usize)
+            .map(|index| {
+                let argument = unsafe { *arguments.add(index) };
+                let mut length = 0;
+                while unsafe { *argument.add(length) } != 0 {
+                    length += 1;
+                }
+                OsString::from_wide(unsafe { std::slice::from_raw_parts(argument, length) })
+            })
+            .collect())
+    }
+
     /// Validate the saved birth on the handle that will receive termination.
     /// This terminates one process; descendants need their existing Job owner.
     pub fn terminate(&self, expected: &str) -> io::Result<()> {
@@ -120,6 +214,16 @@ mod tests {
             HostProcess::open(child.id()).unwrap().token().unwrap()
         );
         assert!(!process.has_exited().unwrap());
+        assert_eq!(
+            process.executable().unwrap().canonicalize().unwrap(),
+            std::env::current_exe().unwrap().canonicalize().unwrap()
+        );
+        let arguments = process.arguments().unwrap();
+        assert_eq!(arguments[1], "--exact");
+        assert_eq!(
+            arguments[2],
+            "windows::host_process::tests::wait_for_controller"
+        );
         assert_eq!(
             process.terminate("stale birth").unwrap_err().kind(),
             io::ErrorKind::PermissionDenied

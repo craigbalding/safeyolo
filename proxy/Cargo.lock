@@ -2737,6 +2737,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "safeyolo-local-transport"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "ring",
+ "safeyolo-host-executor",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "safeyolo-operator-cli"
 version = "0.1.0"
 dependencies = [
@@ -2812,6 +2823,7 @@ dependencies = [
  "safeyolo-guest-archive",
  "safeyolo-host-executor",
  "safeyolo-inspection",
+ "safeyolo-local-transport",
  "safeyolo-operator-cli",
  "safeyolo-project",
  "safeyolo-python-json",

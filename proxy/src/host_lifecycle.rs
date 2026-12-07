@@ -1440,7 +1440,7 @@ async fn runtime_observation(
                 let reachable = crate::host_commands::proxy_live()
                     && tokio::time::timeout(
                         std::time::Duration::from_secs(1),
-                        tokio::net::UnixStream::connect(&listener.socket_path),
+                        safeyolo_local_transport::Stream::connect(&listener.socket_path),
                     )
                     .await
                     .is_ok_and(|connected| connected.is_ok());

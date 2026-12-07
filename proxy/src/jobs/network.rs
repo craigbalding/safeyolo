@@ -249,7 +249,7 @@ fn start_listener(
     delegation: &Delegation,
     authority: Authority,
 ) -> Result<crate::RunningListener, Error> {
-    let (listener, socket) = crate::SocketPath::bind(&delegation.socket_path)?;
+    let (listener, socket) = safeyolo_local_transport::bind_owned(&delegation.socket_path)?;
     fs::set_permissions(&delegation.socket_path, fs::Permissions::from_mode(0o600))?;
     Ok(crate::RunningListener::start_with_job(
         listener,
