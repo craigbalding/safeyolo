@@ -683,6 +683,30 @@ async fn reconcile(
     Err("Check Run reconciliation exceeded the GitHub retained-run bound; inspect the retained invocation".into())
 }
 
+fn retain_unavailable_read(
+    root: &Path,
+    mut record: Invocation,
+    error: Error,
+) -> std::result::Result<Evidence, Error> {
+    record.evidence.unavailable = Some(format!(
+        "publication {} remains {}; read unavailable: {error}",
+        record.id, record.state
+    ));
+    let execution = record
+        .evidence
+        .execution
+        .as_mut()
+        .ok_or("retained verifier execution unavailable")?;
+    execution["publication_state"] = json!(record.state);
+    execution["publication_invocation_id"] = json!(record.id);
+    if let Some(refusal) = error.downcast_ref::<LocalRefusal>() {
+        execution["publication_refusal"] = json!(refusal);
+        execution["publication_recovery"] = json!(refusal.recovery());
+    }
+    append(root, &record)?;
+    Ok(record.evidence)
+}
+
 /// Re-read external state before accepting a retained result. This never writes.
 pub(crate) async fn refresh(
     runtime: &Runtime,
@@ -823,7 +847,11 @@ pub(super) async fn invoke(
         if previous.authority != authority {
             return Err("uncertain publication belongs to changed authority; inspect its original invocation".into());
         }
-        let Some(receipt) = reconcile(runtime, state, p, &previous).await? else {
+        let reconciled = match reconcile(runtime, state, p, &previous).await {
+            Ok(receipt) => receipt,
+            Err(error) => return retain_unavailable_read(root, previous, error),
+        };
+        let Some(receipt) = reconciled else {
             return Err(format!(
                 "publication {} remains uncertain; reconcile it at GitHub before another write",
                 previous.id
@@ -915,7 +943,11 @@ pub(super) async fn invoke(
             ),
             Value::Null,
         )
-        .await?;
+        .await;
+        let value = match value {
+            Ok(value) => value,
+            Err(error) => return retain_unavailable_read(root, previous, error),
+        };
         p.binding
             .receipt(&s, &previous.id, receipt.verifier_qualified, &value)?;
         evidence
