@@ -127,7 +127,10 @@ pub fn pipe_disconnected(handle: BorrowedHandle<'_>) -> io::Result<bool> {
 /// Observe a duplicated nonblocking TCP socket without consuming its bytes.
 pub fn socket_disconnected(socket: std::os::windows::io::BorrowedSocket<'_>) -> io::Result<bool> {
     use std::os::windows::io::AsRawSocket;
-    use windows_sys::Win32::Networking::WinSock::*;
+    use windows_sys::Win32::Networking::WinSock::{
+        MSG_PEEK, POLLERR, POLLHUP, POLLRDNORM, SOCKET, SOCKET_ERROR, WSAGetLastError, WSAPOLLFD,
+        WSAPoll, recv,
+    };
     let raw = socket.as_raw_socket() as SOCKET;
     let mut poll = WSAPOLLFD {
         fd: raw,

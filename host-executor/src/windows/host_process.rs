@@ -71,14 +71,12 @@ impl HostProcess {
     /// CIM supplies the command line; the pinned live process brackets that
     /// lookup so a recycled PID cannot supply another process's arguments.
     pub fn arguments(&self) -> io::Result<Vec<std::ffi::OsString>> {
+        use base64::{Engine, engine::general_purpose::STANDARD};
         use std::{
-            ffi::OsString,
             io::Read,
-            os::windows::ffi::OsStringExt,
             process::{Command, Stdio},
             time::Instant,
         };
-        use windows_sys::Win32::UI::Shell::CommandLineToArgvW;
         if self.has_exited()? {
             return Err(io::Error::other("process exited before argument lookup"));
         }
@@ -88,7 +86,7 @@ impl HostProcess {
         )
         .join("System32/WindowsPowerShell/v1.0/powershell.exe");
         let mut child = Command::new(powershell)
-            .args(["-NoProfile", "-NonInteractive", "-Command", &format!("$ErrorActionPreference='Stop'; [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); $p=Get-CimInstance Win32_Process -Filter 'ProcessId = {}'; if ($null -eq $p.CommandLine) {{ exit 1 }}; ConvertTo-Json -Compress -InputObject $p.CommandLine", self.pid)])
+            .args(["-NoProfile", "-NonInteractive", "-Command", &format!("$ErrorActionPreference='Stop'; $p=Get-CimInstance Win32_Process -Filter 'ProcessId = {}'; if ($null -eq $p.CommandLine) {{ exit 1 }}; $bytes=[byte[]]::new($p.CommandLine.Length * 2); [Buffer]::BlockCopy($p.CommandLine.ToCharArray(),0,$bytes,0,$bytes.Length); [Console]::Write([Convert]::ToBase64String($bytes))", self.pid)])
             .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
         let stdout = child
             .stdout
@@ -97,7 +95,7 @@ impl HostProcess {
         let reader = std::thread::spawn(move || {
             let mut bytes = Vec::new();
             // The Windows command-line limit is 32767 UTF-16 code units;
-            // even JSON's escaped form fits below one MiB.
+            // its base64-encoded bytes fit below one MiB.
             stdout
                 .take(1024 * 1024)
                 .read_to_end(&mut bytes)
@@ -119,8 +117,8 @@ impl HostProcess {
             }
         })();
         if status.is_err() {
-            let _ = child.kill();
-            let _ = child.wait();
+            child.kill()?;
+            child.wait()?;
         }
         let output = reader
             .join()
@@ -128,26 +126,20 @@ impl HostProcess {
         if !status?.success() || self.has_exited()? {
             return Err(io::Error::other("live process arguments are unavailable"));
         }
-        let command: String = serde_json::from_slice(&output).map_err(io::Error::other)?;
-        let command: Vec<u16> = command.encode_utf16().chain([0]).collect();
-        let mut count = 0;
-        let arguments = unsafe { CommandLineToArgvW(command.as_ptr(), &mut count) };
-        if arguments.is_null() {
-            return Err(io::Error::last_os_error());
+        let bytes = STANDARD.decode(&output).map_err(io::Error::other)?;
+        if bytes.len() % 2 != 0 {
+            return Err(io::Error::other(
+                "argument lookup returned incomplete UTF-16",
+            ));
         }
-        let _allocation = super::security::Local(arguments.cast());
-        // The native parser owns count NUL-terminated UTF-16 strings until
-        // LocalFree. Copy every complete argument before releasing that block.
-        Ok((0..count as usize)
-            .map(|index| {
-                let argument = unsafe { *arguments.add(index) };
-                let mut length = 0;
-                while unsafe { *argument.add(length) } != 0 {
-                    length += 1;
-                }
-                OsString::from_wide(unsafe { std::slice::from_raw_parts(argument, length) })
-            })
-            .collect())
+        // Copy the original UTF-16 units, including unpaired surrogates, into
+        // the native parser. A UTF-8 conversion would change valid OsStrings.
+        let command: Vec<u16> = bytes
+            .chunks_exact(2)
+            .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+            .chain([0])
+            .collect();
+        parse_command_line(&command)
     }
 
     /// Validate the saved birth on the handle that will receive termination.
@@ -164,6 +156,34 @@ impl HostProcess {
         }
         Ok(())
     }
+}
+
+fn parse_command_line(command: &[u16]) -> io::Result<Vec<std::ffi::OsString>> {
+    use std::{ffi::OsString, os::windows::ffi::OsStringExt};
+    use windows_sys::Win32::UI::Shell::CommandLineToArgvW;
+    if command.last() != Some(&0) || command[..command.len() - 1].contains(&0) {
+        return Err(io::Error::other(
+            "argument lookup returned an invalid command line",
+        ));
+    }
+    let mut count = 0;
+    let arguments = unsafe { CommandLineToArgvW(command.as_ptr(), &mut count) };
+    if arguments.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+    let _allocation = super::security::Local(arguments.cast());
+    // The native parser owns count NUL-terminated UTF-16 strings until
+    // LocalFree. Copy every complete argument before releasing that block.
+    Ok((0..count as usize)
+        .map(|index| {
+            let argument = unsafe { *arguments.add(index) };
+            let mut length = 0;
+            while unsafe { *argument.add(length) } != 0 {
+                length += 1;
+            }
+            OsString::from_wide(unsafe { std::slice::from_raw_parts(argument, length) })
+        })
+        .collect())
 }
 
 fn times(
@@ -192,6 +212,18 @@ pub fn process_cpu() -> io::Result<Duration> {
 mod tests {
     use super::*;
     use std::process::{Command, Stdio};
+
+    #[test]
+    fn command_line_preserves_quoted_arguments_and_unpaired_utf16() {
+        use std::os::windows::ffi::OsStrExt;
+        let command: Vec<u16> = "program.exe \"two words\" \""
+            .encode_utf16()
+            .chain([0xd800, b'"' as u16, 0])
+            .collect();
+        let arguments = parse_command_line(&command).unwrap();
+        assert_eq!(arguments[1], "two words");
+        assert_eq!(arguments[2].encode_wide().collect::<Vec<_>>(), [0xd800]);
+    }
 
     #[test]
     fn process_birth_pins_cancellation_and_exit_observation() {
