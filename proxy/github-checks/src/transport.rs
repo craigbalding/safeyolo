@@ -17,6 +17,7 @@ type Error = Box<dyn std::error::Error + Send + Sync>;
 #[derive(Clone, Debug, Serialize)]
 pub struct LocalRefusal {
     pub request_id: String,
+    pub method: String,
     pub status: u16,
     pub blocked_by: String,
     pub approval_id: Option<String>,
@@ -27,7 +28,7 @@ pub struct LocalRefusal {
 
 impl LocalRefusal {
     pub fn recovery(&self) -> String {
-        if !self.before_egress {
+        if !self.before_egress && !matches!(self.method.as_str(), "GET" | "HEAD") {
             return "reconcile the original publication invocation before any further write".into();
         }
         match self.status {
@@ -105,6 +106,7 @@ impl Transport {
     ) {
         let _ = self.refusal.set(LocalRefusal {
             request_id: request_id.into(),
+            method: String::new(),
             status,
             blocked_by: blocked_by.into(),
             approval_id: approval_id.map(str::to_owned),
@@ -287,5 +289,24 @@ mod tests {
         let proof = transport.refusal_after_stop(true).unwrap();
         assert!(!proof.before_egress);
         assert!(proof.recovery().contains("reconcile"));
+    }
+
+    #[test]
+    fn intercepted_metadata_read_can_recover_without_claiming_write_uncertainty() {
+        let transport = Transport::default();
+        transport.dispatch();
+        transport.local_response(
+            "req-owned",
+            403,
+            "patterns",
+            None,
+            None,
+            "response inspection",
+        );
+        let mut proof = transport.refusal_after_stop(true).unwrap();
+        proof.method = "GET".into();
+        assert!(!proof.before_egress);
+        assert!(!proof.recovery().contains("reconcile"));
+        assert!(proof.recovery().contains("re-evaluation"));
     }
 }

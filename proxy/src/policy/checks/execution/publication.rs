@@ -357,6 +357,7 @@ async fn request_observed(
     .await;
     let mut refusal = transport.refusal_after_stop(stopped);
     if let Some(ref mut refusal) = refusal {
+        refusal.method = method.to_owned();
         // A locally generated success is not a provider receipt either. The
         // owned response marker, not its status or body, establishes custody.
         if let Err(error) = &result {

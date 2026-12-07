@@ -131,6 +131,7 @@ independent=true
         else:
             refusal = observed["result"]["execution"]["publication_refusal"]
             assert refusal["status"] == 403 and refusal["before_egress"] is True
+            assert refusal["method"] == "GET"
             assert "Access denied" in observed["detail"]
             assert "denied access" in observed["recovery"]
         shown = instance.cli("coord", "work", "show", "owned", work["work_id"])
@@ -156,7 +157,7 @@ independent=true
         work = read(work["work_id"])
         response = mutate("bob", action(work, "decide_acceptance", expected_target_generation=1,
             expected_requirements_version=work["acceptance_requirements"]["version"], verdict="approve", summary="publication must hold acceptance"), status=409)
-        assert "requirement" in response["error"] or "publication" in response["error"]
+        assert observed["detail"] in response["error"]
         mutate("alice", action(work, "resolve_action", obligation_id="required_publication", outcome="completed",
             summary="a caller cannot certify publication", evidence_refs=[]), status=400)
         assert read(work["work_id"])["state"] == "done"
