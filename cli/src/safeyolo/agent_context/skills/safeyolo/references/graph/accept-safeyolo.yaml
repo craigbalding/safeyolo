@@ -280,9 +280,9 @@ nodes:
         - path: proxy/Cargo.toml
           sha256: 9373a16c06b201b1fb79b57ccb525e58b686fde47113fd1ddd5df55734cbd38a
         - path: proxy/Cargo.lock
-          sha256: 9ed5915be230397a40acaa575aed037717f8e8856c4015f8e826b012e88dc81b
+          sha256: b825425cc5fb7c042de9801dc882cadef7884d37e8951f3322ab3b24e14069e5
         - path: proxy/src/lib.rs
-          sha256: 284086e1023087a1ede879682f51d6fabf77a5da5dac52dd2620990f44c7e62a
+          sha256: 3e8d3984b33d7bdf83e8c50b5b7ccf54cba21866f2161ff7e0bfba0a0de94e58
         - path: proxy/src/bin/safeyolo.rs
           sha256: 8be15981cf83175120c14dcb328796062df386dc6055677010d3f2f89e3bc5fc
         - path: scripts/run_claude_blackbox.py
@@ -389,9 +389,9 @@ nodes:
         - path: proxy/Cargo.toml
           sha256: 9373a16c06b201b1fb79b57ccb525e58b686fde47113fd1ddd5df55734cbd38a
         - path: proxy/Cargo.lock
-          sha256: 9ed5915be230397a40acaa575aed037717f8e8856c4015f8e826b012e88dc81b
+          sha256: b825425cc5fb7c042de9801dc882cadef7884d37e8951f3322ab3b24e14069e5
         - path: proxy/src/lib.rs
-          sha256: 284086e1023087a1ede879682f51d6fabf77a5da5dac52dd2620990f44c7e62a
+          sha256: 3e8d3984b33d7bdf83e8c50b5b7ccf54cba21866f2161ff7e0bfba0a0de94e58
         - path: proxy/src/bin/safeyolo.rs
           sha256: 8be15981cf83175120c14dcb328796062df386dc6055677010d3f2f89e3bc5fc
         - path: proxy/src/jobs/vz-guest-init.sh

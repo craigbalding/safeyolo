@@ -191,6 +191,20 @@ head and conclusion. It never blindly creates a replacement Check Run.
 If the effect remains unknown, acceptance stays held. A confirmed publication
 survives failure of the later local Work update.
 
+A credential refusal proved by the publisher's private proxy listener is
+retained as `not_requested`, with `publication_refusal` identifying the local
+request, status and enforcing addon. After the credential approval is effective,
+request evaluation through the same Work obligation. The publisher validates
+current subject, authority and evidence before another write. The original
+verifier finding and refused attempt remain in the invocation history.
+
+An HTTP refusal alone does not prove that the request stayed local. Without
+the listener's in-process proof and confirmed teardown, an interrupted request
+remains uncertain. Existing uncertain invocations retain that state; an empty
+GitHub listing or a later credential approval cannot convert them into a safe
+retry. Inspect the original invocation and its transport evidence before any
+further effect. A changed authority still refuses uncertain-send reconciliation.
+
 Before approving output, native Work rechecks current authority, the PR head,
 evidence identities and the retained external receipt. Output replacement,
 continuation, changed requirements or changed authority cannot reuse an old

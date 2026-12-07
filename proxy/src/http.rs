@@ -4417,6 +4417,9 @@ where
     )
     .await?
     {
+        if let Some(transport) = upgrades.publication_transport.get() {
+            transport.credential_refused(request_id, reply.0.status().as_u16());
+        }
         return Ok(reply);
     }
     // Applicable contracts and request-body rules retain pre-egress buffering.
@@ -4704,6 +4707,9 @@ where
                 true,
                 trace.as_ref(),
             )?;
+            if let Some(transport) = upgrades.publication_transport.get() {
+                transport.credential_refused(request_id, blocked.status().as_u16());
+            }
             return Ok((prior_block(blocked), "deny".into()));
         }
     }

@@ -983,6 +983,7 @@ async fn run(
                 &operation.gate_id,
                 stack,
                 &directory.path().join("p.sock"),
+                None,
             )?;
             let mut observed_status = None;
             let mut request_started = false;

@@ -1,5 +1,7 @@
 //! GitHub Check Run subjects, fixed publication authority and host App requests.
-//! This crate performs no I/O and has no access to candidate executables.
+//! Transport uses a host-owned proxy stream and has no access to candidate executables.
+
+pub mod transport;
 
 use base64::{
     Engine,

@@ -21,6 +21,7 @@ pub(crate) struct ConnectionTasks {
     cancellation: watch::Sender<bool>,
     pub(crate) cancellation_receiver: watch::Receiver<bool>,
     pub(crate) ingress: OnceLock<crate::connection_events::Connection>,
+    pub(crate) publication_transport: OnceLock<Arc<safeyolo_github_checks::transport::Transport>>,
 }
 struct Inner {
     tasks: JoinSet<()>,
@@ -62,6 +63,7 @@ impl ConnectionTasks {
             cancellation,
             cancellation_receiver,
             ingress: OnceLock::new(),
+            publication_transport: OnceLock::new(),
         })
     }
 

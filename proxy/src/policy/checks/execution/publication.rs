@@ -2,7 +2,10 @@
 //! delegated Gateway and Coord operation ledger. Candidate bytes remain data.
 use super::*;
 use rusqlite::{OptionalExtension, params};
-use safeyolo_github_checks::{Binding, PullRequest, Receipt};
+use safeyolo_github_checks::{
+    Binding, PullRequest, Receipt,
+    transport::{self, LocalRefusal, Transport},
+};
 use std::io::Write;
 
 const LEDGER: &str = "github.check.publication";
@@ -292,64 +295,67 @@ async fn request(
     path: String,
     body: Value,
 ) -> std::result::Result<Value, Error> {
-    let (auth_header, authorization, body, gate, _) =
-        authorize(runtime, state, publication, method, &path, body).await?;
-    let parent = runtime
-        .config
-        .native_config_dir
-        .as_deref()
-        .ok_or("publication requires an instance root")?
-        .join("data");
-    let directory = tempfile::Builder::new()
-        .prefix("publish-")
-        .permissions(std::fs::Permissions::from_mode(0o700))
-        .tempdir_in(parent)?;
-    let (listener, _) = crate::jobs::network::local(
-        state.clone(),
-        &gate,
-        vec![],
-        &directory.path().join("p.sock"),
-    )?;
-    let work = async {
-        let socket = tokio::net::UnixStream::connect(directory.path().join("p.sock")).await?;
-        let (mut client, connection) =
-            hyper::client::conn::http1::handshake(TokioIo::new(socket)).await?;
-        let _driver = ServiceConnection(tokio::spawn(connection));
-        let req = hyper::Request::builder()
-            .method(method)
-            .uri(format!("https://api.github.com{path}"))
-            .header("host", "api.github.com")
-            .header(auth_header, authorization.expose_secret())
-            .header("content-type", "application/json")
-            .header("user-agent", "SafeYolo-check-publisher")
-            .body(Full::new(Bytes::from(body)))?;
-        let response = client.send_request(req).await?;
-        let status = response.status();
-        let mut incoming = response.into_body();
-        let mut bytes = Vec::new();
-        while let Some(frame) = incoming.frame().await {
-            if let Ok(data) = frame?.into_data() {
-                if data.len() > (1024 * 1024usize).saturating_sub(bytes.len()) {
-                    return Err::<Value, Error>(
-                        "GitHub publication response exceeded 1 MiB".into(),
-                    );
-                }
-                bytes.extend_from_slice(&data);
-            }
+    request_observed(runtime, state, publication, method, path, body)
+        .await
+        .0
+}
+
+async fn request_observed(
+    runtime: &Runtime,
+    state: &RuntimeState,
+    publication: &Publication,
+    method: &str,
+    path: String,
+    body: Value,
+) -> (std::result::Result<Value, Error>, Option<LocalRefusal>) {
+    let transport = Arc::new(Transport::default());
+    let mut stopped = false;
+    let result = async {
+        let (auth_header, authorization, body, gate, _) =
+            authorize(runtime, state, publication, method, &path, body).await?;
+        let parent = runtime
+            .config
+            .native_config_dir
+            .as_deref()
+            .ok_or("publication requires an instance root")?
+            .join("data");
+        let directory = tempfile::Builder::new()
+            .prefix("publish-")
+            .permissions(std::fs::Permissions::from_mode(0o700))
+            .tempdir_in(parent)?;
+        let (listener, _) = crate::jobs::network::local(
+            state.clone(),
+            &gate,
+            vec![],
+            &directory.path().join("p.sock"),
+            Some(transport.clone()),
+        )?;
+        let work = async {
+            let socket = tokio::net::UnixStream::connect(directory.path().join("p.sock")).await?;
+            let req = hyper::Request::builder()
+                .method(method)
+                .uri(format!("https://api.github.com{path}"))
+                .header("host", "api.github.com")
+                .header(auth_header, authorization.expose_secret())
+                .header("content-type", "application/json")
+                .header("user-agent", "SafeYolo-check-publisher")
+                .body(Full::new(Bytes::from(body)))?;
+            transport::exchange(socket, req).await
+        };
+        let result = tokio::time::timeout(Duration::from_secs(30), work).await;
+        let cleanup = listener.stop().await;
+        stopped = cleanup.is_ok();
+        // Retain a confirmed upstream result even when listener cleanup reports a failure.
+        let value = result
+            .map_err(|_| "GitHub publication request timed out; reconcile its invocation")??;
+        if let Err(error) = cleanup {
+            eprintln!("GitHub publication listener cleanup failed after response: {error}");
         }
-        if !status.is_success() {
-            return Err(format!("GitHub publication dependency returned HTTP {status}").into());
-        }
-        Ok::<Value, Error>(serde_json::from_slice(&bytes)?)
-    };
-    let result = tokio::time::timeout(Duration::from_secs(30), work).await;
-    let cleanup = listener.stop().await;
-    // Retain a confirmed upstream result even when listener cleanup reports a failure.
-    let value =
-        result.map_err(|_| "GitHub publication request timed out; reconcile its invocation")??;
-    cleanup?;
-    // The caller retains reached effects before its final authority revalidation.
-    Ok(value)
+        // The caller retains reached effects before its final authority revalidation.
+        Ok(value)
+    }
+    .await;
+    (result, transport.refusal_after_stop(stopped))
 }
 
 async fn preflight(
@@ -943,7 +949,14 @@ pub(super) async fn invoke(
         record.state="posting".into();
         append(root,&record)?;
         dispatched=true;
-        let result=request(runtime,state,p,"POST",format!("/repos/{}/check-runs",p.binding.repository),body).await?;
+        let (result, refusal)=request_observed(runtime,state,p,"POST",format!("/repos/{}/check-runs",p.binding.repository),body).await;
+        if let Some(refusal)=refusal {
+            // This proof comes from the owned listener's credential enforcer,
+            // never from provider-controlled headers or an empty run listing.
+            dispatched=false;
+            record.evidence.execution.as_mut().unwrap()["publication_refusal"]=json!(refusal);
+        }
+        let result=result?;
         let receipt=p.binding.receipt(&s,&record.id,qualified,&result)?;
         record.state="confirmed".into();record.receipt=Some(receipt.clone());
         record.evidence.execution.as_mut().unwrap()["publication"]=json!(receipt);

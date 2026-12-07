@@ -2673,9 +2673,14 @@ name = "safeyolo-github-checks"
 version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
+ "bytes",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
  "ring",
  "serde",
  "serde_json",
+ "tokio",
  "zeroize",
 ]
 
