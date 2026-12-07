@@ -8,15 +8,18 @@ binaries. Such a control does not prove Windows behavior or Hyper-V isolation.
 
 from __future__ import annotations
 
+import contextlib
 import http.client
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
 import tempfile
 import time
 import unittest
+import uuid
 from pathlib import Path
 
 # Run this helper in its own process. It joins only the test proxy's console.
@@ -48,8 +51,17 @@ class NativeWindowsProxy(unittest.TestCase):
             self.assertIn(f"commit={expected}", version.stdout)
         results = Path(os.environ["SAFEYOLO_WINDOWS_PROXY_RESULT"])
         results.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(prefix="sy-proxy-") as temporary:
-            root = Path(temporary) / "instance"
+        with contextlib.ExitStack() as cleanup:
+            if os.name == "nt":
+                # tempfile's mode=0o700 adds OWNER RIGHTS, which the current
+                # private-state validator refuses. Inherit the verified private
+                # TMP/TEMP parent's ACL through ordinary child creation instead.
+                temporary = Path(tempfile.gettempdir()) / f"sy-proxy-{uuid.uuid4().hex}"
+                temporary.mkdir()
+                cleanup.callback(shutil.rmtree, temporary)
+            else:
+                temporary = Path(cleanup.enter_context(tempfile.TemporaryDirectory(prefix="sy-proxy-")))
+            root = temporary / "instance"
 
             def command(*arguments, value=None, valid=True):
                 result = subprocess.run([cli, "--instance-dir", root, "--json", *arguments],
