@@ -191,16 +191,27 @@ head and conclusion. It never blindly creates a replacement Check Run.
 If the effect remains unknown, acceptance stays held. A confirmed publication
 survives failure of the later local Work update.
 
-A credential refusal proved by the publisher's private proxy listener is
-retained as `not_requested`, with `publication_refusal` identifying the local
-request, status and enforcing addon. After the credential approval is effective,
-request evaluation through the same Work obligation. The publisher validates
-current subject, authority and evidence before another write. The original
-verifier finding and refused attempt remain in the invocation history.
+A local interception observed by the publisher's private proxy listener retains
+the request, status, enforcing addon and reason in `publication_refusal`.
+This applies to metadata and verifier-input reads as well as publication writes.
+Work shows the retained cause and recovery separately from changes to adopted
+authority. Missing evidence or access still holds acceptance.
+
+When the listener proves that the write did not reach dispatch, the invocation
+retains `not_requested`. For an approval response, inspect the named approval
+and effective access before requesting pending re-evaluation of the same Work
+obligation. A notification grants no access and does not retry the request.
+For a timed refusal, wait for the retained `Retry-After` interval. For a denial
+or setup failure, resolve the reported cause through its existing owner before
+re-evaluation. The publisher validates current subject, authority and evidence
+before another write. The original verifier finding and refused attempt remain
+in the invocation history.
 
 An HTTP refusal alone does not prove that the request stayed local. Without
 the listener's in-process proof and confirmed teardown, an interrupted request
-remains uncertain. Existing uncertain invocations retain that state; an empty
+remains uncertain. An interception after write dispatch also requires
+reconciliation; a local response cannot confirm external acceptance. Existing
+uncertain invocations retain that state; an empty
 GitHub listing or a later credential approval cannot convert them into a safe
 retry. Inspect the original invocation and its transport evidence before any
 further effect. A changed authority still refuses uncertain-send reconciliation.

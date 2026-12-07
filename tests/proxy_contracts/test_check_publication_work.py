@@ -7,14 +7,18 @@ import json
 import os
 import subprocess
 from contextlib import ExitStack
+from pathlib import Path
 
+import pytest
 import tomlkit
+import yaml
 
 from tests.proxy_contracts.scenarios import origin_server
 from tests.proxy_contracts.test_native_policy_cli import native_instance
 
 
-def test_native_publication_requirement_holds_acceptance_without_holding_completion(tmp_path):
+@pytest.mark.parametrize("dependency", ["missing", "network_denied"])
+def test_native_publication_requirement_holds_acceptance_without_holding_completion(tmp_path, dependency):
     script = tmp_path / "harmless.py"
     script.write_text('print(\'{"finding":{"kind":"finding","positive":true}}\')\n')
     job = tmp_path / "job.json"
@@ -29,8 +33,21 @@ def test_native_publication_requirement_holds_acceptance_without_holding_complet
             "git": str(tmp_path), "files": {"harmless.py": {"path": str(script), "sha256": hashlib.sha256(script.read_bytes()).hexdigest()}}}}
     binding = {"name": "required_publication", "room": "owned", "factory": "example", "boundary": "publish_check", "job": "extra",
         "repository": "owner/repo", "input": "published_work", "on_failure": "hold", "retry": "never", "require": {"op": "finding", "check": "extra"}}
-    policy = tomlkit.dumps({"agents": {"alice": {"agent_id": "ag-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}, "bob": {"agent_id": "ag-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}},
-        "hosts": {"*": {"egress": "deny"}}, "checks": {"extra": check}, "work_bindings": [binding]})
+    settings = {"agents": {"alice": {"agent_id": "ag-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}, "bob": {"agent_id": "ag-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}},
+        "hosts": {"*": {"egress": "deny"}}, "checks": {"extra": check}, "work_bindings": [binding]}
+    service_source = (Path(__file__).resolve().parents[2] / "cli/src/safeyolo/services/github.yaml").read_text()
+    if dependency == "network_denied":
+        service = yaml.safe_load(service_source)
+        settings["hosts"]["api.github.com"] = {"service": "github", "egress": "deny"}
+        for gate, capability, values in (("metadata", "read_checks", {"owner": "owner", "repository": "repo"}),
+                                         ("publisher", "publish_checks", {"owner": "owner", "repository": "repo", "check_name": "Extra check"})):
+            contract = service["capabilities"][capability]["contract"]
+            settings["agents"]["gate:" + gate] = {
+                "services": {"github": {"capability": capability, "token": "host-app"}},
+                "hosts": {"api.github.com": {"egress": "deny", "allow": ["github:" + capability]}},
+                "contract_bindings": [{"service": "github", "capability": capability, "template": contract["template"], "bound_values": values,
+                                       "grantable_operations": [operation["name"] for operation in contract["operations"]]}]}
+    policy = tomlkit.dumps(settings)
     role = tmp_path / "role.md"
     role.write_text("Use native Work; independently inspect the exact output.\n")
     factory = tmp_path / "factory.toml"
@@ -57,7 +74,17 @@ criterion="Inspect this exact output"
 independent=true
 ''')
     with origin_server() as parent, native_instance(tmp_path, source=policy, agent_api=True, source_fixture=True, link_binaries=True, guest_assets=False,
+                                                   services=dependency == "network_denied", service_sources={"github.yaml": service_source} if dependency == "network_denied" else None,
+                                                   extra_config='tls_ca_file="certs/mitmproxy-ca.pem"\n',
                                                    parent_proxy=f"http://127.0.0.1:{parent.server_port}") as instance, ExitStack() as cleanup:
+        if dependency == "network_denied":
+            key = tmp_path / "synthetic-app.pem"
+            subprocess.run(["openssl", "genrsa", "-out", str(key), "2048"], check=True, capture_output=True, timeout=15)
+            permissions = tmp_path / "permissions.json"
+            permissions.write_text('{"checks":"write"}\n')
+            setup = instance.cli("credentials", "add", "host-app", "--type", "github_app", "--app-id", "7", "--installation-id", "8",
+                "--repository", "owner/repo", "--permissions-file", str(permissions), "--client-secret-file", str(key), "--storage", "local")
+            assert setup.returncode == 0, setup.stderr
         instance.environment["SAFEYOLO_NATS_TEST_INSTANCE"] = f"check-publication-{tmp_path.name}"
         start_arguments = ["coord", "start"]
         if binary := os.environ.get("SAFEYOLO_COORD_NATS_BINARY"):
@@ -95,6 +122,23 @@ independent=true
         subject = json.loads(work["automatic"][0]["subject"]["value"])
         assert subject["requirements_version"] == work["acceptance_requirements"]["version"]
         assert work["acceptance_status"]["state"] == "pending"
+        observed = next(o for o in work["acceptance_status"]["obligations"] if o["kind"] == "automatic_check")
+        assert observed["detail"] == work["automatic"][0]["detail"]
+        assert "authority changed" not in observed["detail"]
+        if dependency == "missing":
+            assert "missing adopted publication dependency grant" in observed["detail"]
+            assert "restore the required input or access" in observed["recovery"]
+        else:
+            refusal = observed["result"]["execution"]["publication_refusal"]
+            assert refusal["status"] == 403 and refusal["before_egress"] is True
+            assert "Access denied" in observed["detail"]
+            assert "denied access" in observed["recovery"]
+        shown = instance.cli("coord", "work", "show", "owned", work["work_id"])
+        assert shown.returncode == 0, shown.stderr
+        shown_work = json.loads(shown.stdout)
+        shown_work = shown_work.get("work", shown_work)
+        shown_observation = next(o for o in shown_work["acceptance_status"]["obligations"] if o["kind"] == "automatic_check")
+        assert shown_observation["detail"] == observed["detail"]
         replay = mutate("alice", publication)["work"]
         assert replay["target_generation"] == 1
         assert replay["factory"]["current_checks"] == work["factory"]["current_checks"]
@@ -139,6 +183,15 @@ independent=true
         work = mutate("alice", action(work, "complete", short_result="replacement execution settled"))["work"]
         assert work["state"] == "done" and read(work["work_id"])["acceptance_status"]["state"] == "pending"
         assert parent.accepts == 0, "missing grants must contact no provider"
+
+        changed = tomlkit.parse(policy)
+        changed["checks"]["extra"]["configuration_version"] = "changed-adopted-authority"
+        instance.apply(tomlkit.dumps(changed))
+        changed_work = read(work["work_id"])
+        changed_observation = next(o for o in changed_work["acceptance_status"]["obligations"] if o["kind"] == "automatic_check")
+        assert "authority changed" in changed_observation["detail"]
+        assert changed_observation["status"] == "pending"
+        instance.apply(policy)
 
         # Adoption also covers already-published issue Work without Factory metadata.
         unbound = tomlkit.parse(policy)

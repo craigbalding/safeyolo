@@ -1,4 +1,4 @@
-//! Only the in-process credential enforcer can report a refusal before egress.
+//! Only the owned proxy request can report a local interception and dispatch.
 //! Wire status, headers and empty provider listings do not establish non-delivery.
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full};
@@ -6,7 +6,10 @@ use hyper::Request;
 use hyper_util::rt::TokioIo;
 use serde::Serialize;
 use serde_json::Value;
-use std::sync::OnceLock;
+use std::sync::{
+    OnceLock,
+    atomic::{AtomicBool, Ordering},
+};
 use tokio::io::{AsyncRead, AsyncWrite};
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
@@ -15,22 +18,99 @@ type Error = Box<dyn std::error::Error + Send + Sync>;
 pub struct LocalRefusal {
     pub request_id: String,
     pub status: u16,
-    pub blocked_by: &'static str,
+    pub blocked_by: String,
+    pub approval_id: Option<String>,
+    pub retry_after: Option<String>,
+    pub before_egress: bool,
+    pub reason: String,
 }
+
+impl LocalRefusal {
+    pub fn recovery(&self) -> String {
+        if !self.before_egress {
+            return "reconcile the original publication invocation before any further write".into();
+        }
+        match self.status {
+            428 if self.approval_id.is_some() => format!("inspect approval {} and effective access; after approval is effective, request pending re-evaluation of the same Work obligation", self.approval_id.as_deref().unwrap()),
+            428 => "inspect the retained policy challenge and its next action through the existing approval or policy owner; after access is effective, request pending re-evaluation of the same Work obligation".into(),
+            429 | 503 if self.retry_after.is_some() => format!("retry is held until Retry-After {}; then request pending re-evaluation of the same Work obligation", self.retry_after.as_deref().unwrap()),
+            _ => "restore the denied access or failed setup shown by this request, then request pending re-evaluation of the same Work obligation".into(),
+        }
+    }
+}
+
+impl std::fmt::Display for LocalRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "local {} interception HTTP {} (request {}): {}; {}",
+            self.blocked_by,
+            self.status,
+            self.request_id,
+            self.reason,
+            self.recovery()
+        )
+    }
+}
+impl std::error::Error for LocalRefusal {}
+
+/// A response body is diagnostic data. Only the private listener can establish
+/// that it came from local enforcement and is suitable for recovery feedback.
+#[derive(Debug)]
+pub struct ResponseError {
+    status: u16,
+    pub body: Value,
+}
+impl std::fmt::Display for ResponseError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "GitHub publication dependency returned HTTP {}",
+            self.status
+        )?;
+        if let Some(detail) = self
+            .body
+            .get("error")
+            .or_else(|| self.body.get("message"))
+            .and_then(Value::as_str)
+        {
+            write!(f, ": {}", detail.chars().take(1024).collect::<String>())?;
+        }
+        Ok(())
+    }
+}
+impl std::error::Error for ResponseError {}
 
 #[derive(Default)]
 pub struct Transport {
     refusal: OnceLock<LocalRefusal>,
+    dispatched: AtomicBool,
 }
 
 impl Transport {
-    /// Called only on the owned request's credential-enforcement return path,
-    /// before the proxy opens its original outbound connection.
-    pub fn credential_refused(&self, request_id: &str, status: u16) {
+    /// Called immediately before the original request is handed to its sender.
+    pub fn dispatch(&self) {
+        self.dispatched.store(true, Ordering::SeqCst);
+    }
+
+    /// The common response boundary supplies provenance, never wire headers.
+    pub fn local_response(
+        &self,
+        request_id: &str,
+        status: u16,
+        blocked_by: &str,
+        approval_id: Option<&str>,
+        retry_after: Option<&str>,
+        reason: &str,
+    ) {
         let _ = self.refusal.set(LocalRefusal {
             request_id: request_id.into(),
             status,
-            blocked_by: "credential-guard",
+            blocked_by: blocked_by.into(),
+            approval_id: approval_id.map(str::to_owned),
+            retry_after: retry_after.map(str::to_owned),
+            before_egress: !self.dispatched.load(Ordering::SeqCst),
+            reason: reason.into(),
         });
     }
 
@@ -69,7 +149,10 @@ where
         }
     }
     if !status.is_success() {
-        return Err(format!("GitHub publication dependency returned HTTP {status}").into());
+        return Err(Box::new(ResponseError {
+            status: status.as_u16(),
+            body: serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+        }));
     }
     Ok(serde_json::from_slice(&bytes)?)
 }
@@ -91,7 +174,14 @@ mod tests {
                 request.push(server.read_u8().await.unwrap());
             }
             if refusal {
-                observation.credential_refused("req-owned", 428);
+                observation.local_response(
+                    "req-owned",
+                    428,
+                    "credential-guard",
+                    Some("approval-owned"),
+                    None,
+                    "approval required",
+                );
             }
             server.write_all(&response).await.unwrap();
         });
@@ -147,5 +237,55 @@ mod tests {
         .await;
         assert_eq!(result.unwrap()["id"], 42);
         assert!(transport.refusal_after_stop(false).is_none());
+    }
+
+    #[test]
+    fn noncredential_interceptions_retain_distinct_recovery() {
+        for (status, addon, approval, retry, expected) in [
+            (
+                428,
+                "network-guard",
+                Some("approval-network"),
+                None,
+                "approval-network",
+            ),
+            (429, "network-guard", None, Some("60"), "Retry-After 60"),
+            (503, "circuit-breaker", None, Some("30"), "Retry-After 30"),
+            (403, "service-gateway", None, None, "denied access"),
+            (508, "loop-guard", None, None, "failed setup"),
+            (503, "policy-checks", None, None, "failed setup"),
+        ] {
+            let transport = Transport::default();
+            transport.local_response(
+                "req-owned",
+                status,
+                addon,
+                approval,
+                retry,
+                "retained cause",
+            );
+            let proof = transport.refusal_after_stop(true).unwrap();
+            assert!(proof.before_egress);
+            assert_eq!(proof.blocked_by, addon);
+            assert_eq!(proof.reason, "retained cause");
+            assert!(proof.recovery().contains(expected), "{proof}");
+        }
+    }
+
+    #[test]
+    fn response_interception_after_dispatch_requires_reconciliation() {
+        let transport = Transport::default();
+        transport.dispatch();
+        transport.local_response(
+            "req-owned",
+            403,
+            "patterns",
+            None,
+            None,
+            "response inspection",
+        );
+        let proof = transport.refusal_after_stop(true).unwrap();
+        assert!(!proof.before_egress);
+        assert!(proof.recovery().contains("reconcile"));
     }
 }

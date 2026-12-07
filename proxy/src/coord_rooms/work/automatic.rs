@@ -608,20 +608,41 @@ pub(crate) fn observations(
     let mut result: Vec<Value> = records.iter().map(|record| {
         let fresh = record.evidence.as_ref().is_some_and(|e| e.unavailable.is_none()
             && e.expires_at_ms.is_some_and(|until| now() >= 0 && (now() as u64) < until));
+        let services_current = policy.is_none_or(|policy| record.service_definitions_hash.as_ref() == Some(&policy.work_service_definitions_digest()));
         let applicable = policy.is_none_or(|policy| authority.as_ref() == Some(&record.policy_hash)
-            && record.service_definitions_hash.as_ref() == Some(&policy.work_service_definitions_digest())
+            && (record.service_definitions_hash.is_none() || services_current)
             && policy.named_checks().work_bindings.iter().any(|b| json!(b) == json!(record.binding))
-            && source_current(record)
-            && record.evidence.as_ref().is_some_and(|e| policy.named_checks().work_truth(&record.binding, &record.subject, e.clone(), now() as u64) == Truth::True));
-        let satisfied = applicable && matches!(record.state, State::Satisfied) && fresh && record.target_generation == work.target_generation
+            && source_current(record));
+        let qualifies = policy.is_none_or(|policy| record.evidence.as_ref().is_some_and(|e| policy.named_checks().work_truth(&record.binding, &record.subject, e.clone(), now() as u64) == Truth::True));
+        let satisfied = applicable && services_current && qualifies && matches!(record.state, State::Satisfied) && fresh && record.target_generation == work.target_generation
             && (record.binding.boundary!=Boundary::PublishCheck || record.claim_generation==work.claim_generation && subject(&record.binding,work).ok()==Some(record.subject.clone()))
             && (record.binding.boundary != Boundary::PublishCheck || policy.is_some_and(|p|publication_satisfied(p,record)));
-        json!({"kind":"automatic_check","binding":record.binding.name,"job":record.binding.job,
+        let execution = record.evidence.as_ref().and_then(|e| e.execution.as_ref());
+        let recovery = if !applicable {
+            "use the running proxy to re-evaluate the current output under current adopted authority".into()
+        } else if execution.is_some_and(|e| e["publication_state"] == "uncertain") {
+            format!("reconcile publication invocation {} before any further write; then re-evaluate the same Work obligation", execution.unwrap()["publication_invocation_id"].as_str().unwrap_or("retained with this result"))
+        } else if execution.is_some_and(|e| e["publication_state"] == "confirmed") {
+            "the confirmed publication is retained; restore the failed read or input and re-evaluate the same Work obligation".into()
+        } else if let Some(recovery) = execution.and_then(|e| e["publication_recovery"].as_str()) {
+            recovery.to_owned()
+        } else {
+            "inspect the retained cause, restore the required input or access, then request pending re-evaluation of this Work obligation through the running proxy".into()
+        };
+        let detail = if !applicable {
+            "adopted policy, service definition or job authority changed; re-evaluate under current authority"
+        } else if let Some(unavailable) = record.evidence.as_ref().and_then(|e| e.unavailable.as_deref()) {
+            unavailable
+        } else if !fresh && matches!(record.state, State::Satisfied) {
+            "required evidence is absent, stale or unavailable"
+        } else {
+            &record.detail
+        };
+        json!({"kind":"automatic_check","binding":record.binding.name,"job":record.binding.job,"obligation_id":record.id,
             "status":if satisfied {"satisfied"}else{"pending"},"state":record.state,
             "authority":{"factory":record.binding.factory,"policy_hash":record.policy_hash},
             "target_generation":record.target_generation,"result":record.evidence,
-            "detail":if !applicable {"adopted policy, service definition or job authority changed; re-evaluate under current authority"}else if !fresh {"required evidence is absent, stale or unavailable"}else{&record.detail},
-            "recovery":"use the running proxy to inspect or re-evaluate the current output under current adopted authority"})
+            "detail":detail,"recovery":recovery})
     }).collect();
     for binding in active
         .iter()

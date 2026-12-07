@@ -355,7 +355,27 @@ async fn request_observed(
         Ok(value)
     }
     .await;
-    (result, transport.refusal_after_stop(stopped))
+    let mut refusal = transport.refusal_after_stop(stopped);
+    if let Some(ref mut refusal) = refusal {
+        // A locally generated success is not a provider receipt either. The
+        // owned response marker, not its status or body, establishes custody.
+        if let Err(error) = &result {
+            let detail = error
+                .downcast_ref::<transport::ResponseError>()
+                .map(|response| {
+                    response
+                        .body
+                        .to_string()
+                        .chars()
+                        .take(8192)
+                        .collect::<String>()
+                })
+                .unwrap_or_else(|| error.to_string());
+            refusal.reason = format!("{method} {path}: {}; {detail}", refusal.reason);
+        }
+        return (Err(Box::new(refusal.clone())), Some(refusal.clone()));
+    }
+    (result, refusal)
 }
 
 async fn preflight(
@@ -951,10 +971,11 @@ pub(super) async fn invoke(
         dispatched=true;
         let (result, refusal)=request_observed(runtime,state,p,"POST",format!("/repos/{}/check-runs",p.binding.repository),body).await;
         if let Some(refusal)=refusal {
-            // This proof comes from the owned listener's credential enforcer,
+            // This proof comes from the owned listener's response boundary,
             // never from provider-controlled headers or an empty run listing.
-            dispatched=false;
+            if refusal.before_egress { dispatched=false; }
             record.evidence.execution.as_mut().unwrap()["publication_refusal"]=json!(refusal);
+            record.evidence.execution.as_mut().unwrap()["publication_recovery"]=json!(refusal.recovery());
         }
         let result=result?;
         let receipt=p.binding.receipt(&s,&record.id,qualified,&result)?;
@@ -967,6 +988,11 @@ pub(super) async fn invoke(
     match work {
         Ok(_) => return Ok(record.evidence),
         Err(error) => {
+            if let Some(refusal) = error.downcast_ref::<LocalRefusal>() {
+                record.evidence.execution.as_mut().unwrap()["publication_refusal"] = json!(refusal);
+                record.evidence.execution.as_mut().unwrap()["publication_recovery"] =
+                    json!(refusal.recovery());
+            }
             record.state = if record.receipt.is_some() {
                 "confirmed"
             } else if dispatched {
@@ -975,7 +1001,12 @@ pub(super) async fn invoke(
                 "not_requested"
             }
             .into();
-            record.evidence.unavailable = Some(if dispatched {
+            record.evidence.unavailable = Some(if record.receipt.is_some() {
+                format!(
+                    "publication {} is confirmed; subsequent validation unavailable: {error}",
+                    record.id
+                )
+            } else if dispatched {
                 format!(
                     "publication {} reached dispatch: {error}; reconcile its external_id before another effect",
                     record.id
@@ -985,6 +1016,8 @@ pub(super) async fn invoke(
             });
         }
     }
+    record.evidence.execution.as_mut().unwrap()["publication_state"] = json!(record.state);
+    record.evidence.execution.as_mut().unwrap()["publication_invocation_id"] = json!(record.id);
     append(root, &record)?;
     Ok(record.evidence)
 }

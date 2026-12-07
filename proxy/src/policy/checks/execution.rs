@@ -310,16 +310,22 @@ impl Checks {
                         "a publisher cannot be used as an unrelated automatic action".into(),
                     );
                 }
-                return publication::invoke(
-                    self,
-                    name,
-                    check,
-                    entry,
-                    runtime,
-                    state,
-                    invocation_id,
-                )
-                .await;
+                let mut unavailable = entry.clone();
+                let result =
+                    publication::invoke(self, name, check, entry, runtime, state, invocation_id)
+                        .await;
+                if let Err(error) = &result
+                    && let Some(refusal) =
+                        error.downcast_ref::<safeyolo_github_checks::transport::LocalRefusal>()
+                {
+                    // Intake and verifier metadata reads use the same request
+                    // boundary as writes; retain their actionable local cause.
+                    unavailable.unavailable = Some(error.to_string());
+                    unavailable.execution = Some(json!({"publication_refusal":refusal,
+                        "publication_recovery":refusal.recovery()}));
+                    return Ok(unavailable);
+                }
+                return result;
             }
             self.execute(
                 name,

@@ -1063,7 +1063,7 @@ Metadata lives in [`controls.toml`](../tests/blackbox/controls.toml). The [assur
   Exact identities: [source inventory](#witness-proxy-src-policy-checks-execution-tests-rs).
 - [proxy/src/coord_rooms/work/automatic_tests.rs](../proxy/src/coord_rooms/work/automatic_tests.rs#L514) — Native Work and HTTP service boundaries; process fixtures. Evidence: Real proxy/SQLite with independent helper-launch and service/effect counters; crash child and restart; uncertain dispatch is never automatically replayed.
   Exact identities: [source inventory](#witness-proxy-src-coord-rooms-work-automatic-tests-rs).
-- [tests/proxy_contracts/test_check_publication_work.py](../tests/proxy_contracts/test_check_publication_work.py#L17) — Native Work API and installed proxy; controlled missing service grants. Evidence: Execution completion, generated independent review and held publication acceptance; upstream contact counter.
+- [tests/proxy_contracts/test_check_publication_work.py](../tests/proxy_contracts/test_check_publication_work.py#L21) — Native Work API and installed proxy; controlled missing service grants. Evidence: Execution completion, generated independent review and held publication acceptance; upstream contact counter.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-check-publication-work-py).
 
 ### BB-30 — Managed feeds
@@ -1184,7 +1184,7 @@ Metadata lives in [`controls.toml`](../tests/blackbox/controls.toml). The [assur
   Exact identities: [source inventory](#witness-proxy-src-policy-checks-execution-tests-rs).
 - [proxy/src/coord_rooms/work/automatic_tests.rs](../proxy/src/coord_rooms/work/automatic_tests.rs#L514) — Native Work and HTTP service boundaries; process fixtures. Evidence: Real proxy/SQLite with independent helper-launch and service/effect counters; crash child and restart; uncertain dispatch is never automatically replayed.
   Exact identities: [source inventory](#witness-proxy-src-coord-rooms-work-automatic-tests-rs).
-- [tests/proxy_contracts/test_check_publication_work.py](../tests/proxy_contracts/test_check_publication_work.py#L17) — Native Work API and installed proxy; controlled missing service grants. Evidence: Execution completion, generated independent review and held publication acceptance; upstream contact counter.
+- [tests/proxy_contracts/test_check_publication_work.py](../tests/proxy_contracts/test_check_publication_work.py#L21) — Native Work API and installed proxy; controlled missing service grants. Evidence: Execution completion, generated independent review and held publication acceptance; upstream contact counter.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-check-publication-work-py).
 - [tests/proxy_contracts/test_native_expiry.py](../tests/proxy_contracts/test_native_expiry.py#L47) — Native Linux CLI/proxy; controlled owned guest and Mattermost; no installed guest or macOS UI. Evidence: Existing PTY, NATS and HTTP drivers; current expiry, cancelled/stale confirmations, duplicate clicks and audit.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-native-expiry-py).
@@ -3706,8 +3706,8 @@ Selection: manual native phase `before-after` (named execution receipt; ignored 
 
 Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
 
-- [`tests/proxy_contracts/test_check_publication_work.py::test_native_publication_requirement_holds_acceptance_without_holding_completion`](../tests/proxy_contracts/test_check_publication_work.py#L17)
-- [`tests/proxy_contracts/test_check_publication_work.py::test_native_app_setup_keeps_key_in_the_encrypted_host_store`](../tests/proxy_contracts/test_check_publication_work.py#L161)
+- [`tests/proxy_contracts/test_check_publication_work.py::test_native_publication_requirement_holds_acceptance_without_holding_completion`](../tests/proxy_contracts/test_check_publication_work.py#L21)
+- [`tests/proxy_contracts/test_check_publication_work.py::test_native_app_setup_keeps_key_in_the_encrypted_host_store`](../tests/proxy_contracts/test_check_publication_work.py#L214)
 
 <a id="witness-tests-proxy-contracts-test-local-api-authorization-py-test-invalid-policy-startup-refuses-and-reload-keeps-denial"></a>
 ### [`tests/proxy_contracts/test_local_api_authorization.py::test_invalid_policy_startup_refuses_and_reload_keeps_denial`](../tests/proxy_contracts/test_local_api_authorization.py::test_invalid_policy_startup_refuses_and_reload_keeps_denial)

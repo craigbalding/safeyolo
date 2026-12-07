@@ -4417,9 +4417,6 @@ where
     )
     .await?
     {
-        if let Some(transport) = upgrades.publication_transport.get() {
-            transport.credential_refused(request_id, reply.0.status().as_u16());
-        }
         return Ok(reply);
     }
     // Applicable contracts and request-body rules retain pre-egress buffering.
@@ -4707,9 +4704,6 @@ where
                 true,
                 trace.as_ref(),
             )?;
-            if let Some(transport) = upgrades.publication_transport.get() {
-                transport.credential_refused(request_id, blocked.status().as_u16());
-            }
             return Ok((prior_block(blocked), "deny".into()));
         }
     }
@@ -5265,6 +5259,9 @@ where
             if named_checks_apply {
                 policy_checks::current(&runtime, &state, identity)?;
             }
+            if let Some(transport) = upgrades.publication_transport.get() {
+                transport.dispatch();
+            }
             (
                 sender.send_request(request).await.inspect_err(|_| {
                     recording.failure("http_send_or_headers", "http_error", None)
@@ -5328,6 +5325,9 @@ where
             .await?;
             if named_checks_apply {
                 policy_checks::current(&runtime, &state, identity)?;
+            }
+            if let Some(transport) = upgrades.publication_transport.get() {
+                transport.dispatch();
             }
             (
                 sender.send_request(request).await.inspect_err(|error| {
@@ -5887,6 +5887,16 @@ pub(crate) fn serve_request(
             event.severity = crate::audit::Severity::Medium;
             event.decision = Some(crate::audit::Decision::Log);
             if runtime.audit.emit(event).is_err() {
+                if let Some(transport) = upgrades.publication_transport.get() {
+                    transport.local_response(
+                        &request_id,
+                        502,
+                        "audit",
+                        None,
+                        None,
+                        "request audit unavailable",
+                    );
+                }
                 let mut reply = response(StatusCode::BAD_GATEWAY, "Proxy request failed");
                 if docker_selected {
                     docker::client_error(&mut reply).await;
@@ -6048,7 +6058,7 @@ pub(crate) fn serve_request(
                 forward(
                     runtime.clone(),
                     state.clone(),
-                    upgrades,
+                    upgrades.clone(),
                     allow_upgrades,
                     &identity,
                     &request_id,
@@ -6096,6 +6106,7 @@ pub(crate) fn serve_request(
         let local_live_response = result
             .as_ref()
             .is_ok_and(|(reply, _)| reply.extensions().get::<live_view::Upstream>().is_none());
+        let failure = result.as_ref().err().map(ToString::to_string);
         let (mut reply, decision) = result.unwrap_or_else(|error| {
             if error.is::<AdminPortAccess>() {
                 return (admin_rejection(), "admin_port_access".into());
@@ -6112,6 +6123,19 @@ pub(crate) fn serve_request(
         });
         if docker_request {
             docker::client_error(&mut reply).await;
+        }
+        if reply.extensions().get::<live_view::Upstream>().is_none()
+            && let Some(transport) = upgrades.publication_transport.get()
+        {
+            let text = |name: &'static str| reply.headers().get(name).and_then(|v| v.to_str().ok());
+            transport.local_response(
+                &request_id,
+                reply.status().as_u16(),
+                text("x-blocked-by").unwrap_or("proxy"),
+                text("x-safeyolo-approval-id"),
+                text("retry-after"),
+                failure.as_deref().unwrap_or(&decision),
+            );
         }
         // Hyper's HTTP/2 server can send DATA for a HEAD response. Local
         // refusals must end after the headers, while keeping their decision
