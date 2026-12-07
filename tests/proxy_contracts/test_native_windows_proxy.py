@@ -2,7 +2,8 @@
 
 The hosted lane supplies SAFEYOLO_NATIVE_ARTIFACTS and retains the process log.
 The disposable instance and its private keys stay outside the uploaded results.
-This case does not prove ordinary-user Windows 11 or Hyper-V isolation.
+The shared handler steps also permit a direct Unix fixture control with retained
+binaries. Such a control does not prove Windows behavior or Hyper-V isolation.
 """
 
 from __future__ import annotations
@@ -38,8 +39,9 @@ kernel.FreeConsole()
 class NativeWindowsProxy(unittest.TestCase):
     def test_startup_administration_storage_reload_and_shutdown(self):
         binaries = Path(os.environ["SAFEYOLO_NATIVE_ARTIFACTS"])
-        proxy, cli = binaries / "safeyolo-proxy.exe", binaries / "safeyolo.exe"
-        expected = os.environ.get("SAFEYOLO_WINDOWS_PROXY_BINARY_REVISION", os.environ["SAFEYOLO_BUILD_REVISION"])
+        suffix = ".exe" if os.name == "nt" else ""
+        proxy, cli = binaries / f"safeyolo-proxy{suffix}", binaries / f"safeyolo{suffix}"
+        expected = os.environ.get("SAFEYOLO_WINDOWS_PROXY_BINARY_REVISION") or os.environ["SAFEYOLO_BUILD_REVISION"]
         for binary in (proxy, cli):
             version = subprocess.run([binary, "--version"], capture_output=True, text=True,
                                      check=True, timeout=15)
@@ -51,7 +53,7 @@ class NativeWindowsProxy(unittest.TestCase):
 
             def command(*arguments, value=None, valid=True):
                 result = subprocess.run([cli, "--instance-dir", root, "--json", *arguments],
-                                        input=value, capture_output=True, text=True, timeout=15)
+                                        input=value or "", capture_output=True, text=True, timeout=15)
                 self.assertEqual(result.returncode == 0, valid,
                                  f"{arguments}: {result.stdout}\n{result.stderr}")
                 return result
@@ -62,15 +64,29 @@ class NativeWindowsProxy(unittest.TestCase):
             config = root / "config.toml"
             initial_config = config.read_text().replace("admin_port = 9090", "admin_port = 0")
             config.write_text(initial_config)
+            command("config", "check", str(config))
             command("policy", "check", str(root / "policy.toml"))
             ready = root / "data/ready.json"
             log_path = results / "proxy-runtime.log"
             process = None
             with log_path.open("wb") as log:
                 try:
-                    process = subprocess.Popen([proxy, "--config", config], stdin=subprocess.DEVNULL,
-                                               stdout=log, stderr=log,
-                                               creationflags=subprocess.CREATE_NEW_CONSOLE)
+                    def start():
+                        options = {"creationflags": subprocess.CREATE_NEW_CONSOLE} if os.name == "nt" else {}
+                        return subprocess.Popen([proxy, "--config", config], stdin=subprocess.DEVNULL,
+                                                stdout=log, stderr=log, **options)
+
+                    process = start()
+
+                    def control(reload=False):
+                        if os.name != "nt":
+                            process.send_signal(signal.SIGHUP if reload else signal.SIGINT)
+                            return
+                        event = subprocess.run([sys.executable, "-c", CONSOLE_EVENT, str(process.pid),
+                                                str(signal.CTRL_BREAK_EVENT if reload else signal.CTRL_C_EVENT),
+                                                str(process.pid) if reload else "0"],
+                                               capture_output=True, text=True, timeout=10)
+                        self.assertEqual(event.returncode, 0, event.stderr)
 
                     def observation(reload_id=None):
                         deadline = time.monotonic() + 15
@@ -90,42 +106,121 @@ class NativeWindowsProxy(unittest.TestCase):
                     state = observation()
                     token = (root / "data/admin_token").read_text().strip()
 
-                    def administration(authorized):
+                    def administration(authorized=True, *, method="GET", path="/admin/runtime-identity", body=None):
                         client = http.client.HTTPConnection("127.0.0.1", state["admin_port"], timeout=5)
                         try:
                             headers = {"Authorization": f"Bearer {token}"} if authorized else {}
-                            client.request("GET", "/admin/runtime-identity", headers=headers)
+                            if body is not None:
+                                headers["Content-Type"] = "application/json"
+                            client.request(method, path, body=json.dumps(body) if body is not None else None,
+                                           headers=headers)
                             response = client.getresponse()
-                            response.read()
-                            return response.status
+                            content = response.read()
+                            return response.status, json.loads(content)
                         finally:
                             client.close()
 
-                    self.assertEqual(administration(False), 401)
-                    self.assertEqual(administration(True), 200)
+                    self.assertEqual(administration(False)[0], 401)
+                    self.assertEqual(administration()[0], 200)
+                    status, absent = administration(path="/admin/credentials/status")
+                    self.assertEqual(status, 200)
+                    self.assertEqual((absent["storage"], absent["availability"]), ("absent", "absent"))
                     print("native startup and authenticated administration passed", flush=True)
+                    original_policy = (root / "policy.toml").read_bytes()
+                    validate = "/admin/policy/validate"
+                    valid_source = 'budget=12000\n[hosts]\n"*"={egress="deny", unknown_creds="prompt"}\n'
+                    self.assertEqual(administration(False, method="POST", path=validate,
+                                                    body={"source": valid_source})[0], 401)
+                    self.assertEqual(administration(method="POST", path=validate,
+                                                    body={"source": valid_source}), (200, {"valid": True}))
+                    self.assertEqual((root / "policy.toml").read_bytes(), original_policy)
+                    candidate = root / "candidate.toml"
+                    candidate.write_text(valid_source)
+                    self.assertEqual(json.loads(command("policy", "apply", str(candidate)).stdout)["status"], "active")
+                    active = json.loads(command("policy", "show").stdout)
+                    self.assertEqual(active["effective"]["hosts"]["*"]["egress"], "deny")
+                    self.assertTrue(active["saved_matches_active"])
+                    saved_policy = (root / "policy.toml").read_bytes()
+                    for invalid_source in ('[hosts\n', '[hosts]\n"*"={egress="invalid"}\n'):
+                        candidate.write_text(invalid_source)
+                        command("policy", "check", str(candidate), valid=False)
+                        status, invalid = administration(method="POST", path=validate, body={"source": invalid_source})
+                        self.assertEqual(status, 400)
+                        self.assertFalse(invalid["valid"])
+                        command("policy", "apply", str(candidate), valid=False)
+                        self.assertEqual((root / "policy.toml").read_bytes(), saved_policy)
+                        preserved = json.loads(command("policy", "show").stdout)
+                        self.assertEqual(preserved["effective"], active["effective"])
+                        self.assertTrue(preserved["saved_matches_active"])
+                    print("native policy validation, activation and rejected-update preservation passed", flush=True)
                     command("credentials", "init", "--storage", "local")
                     marker = "synthetic-windows-runtime-secret-1847"
                     command("credentials", "add", "probe", "--stdin", value=marker)
                     stored = json.loads(command("credentials", "list").stdout)
                     self.assertEqual([item["name"] for item in stored], ["probe"])
                     self.assertNotIn(marker.encode(), (root / "data/credentials.enc").read_bytes())
-                    print("native local vault write and metadata read passed", flush=True)
+
+                    def proxy_credentials():
+                        status, current = administration(path="/admin/credentials/status")
+                        self.assertEqual(status, 200)
+                        self.assertEqual((current["storage"], current["availability"]), ("local", "available"))
+                        self.assertFalse(marker in json.dumps(current), "admin metadata disclosed the synthetic vault secret")
+                        return [item["name"] for item in current["credentials"]]
+
+                    self.assertEqual(proxy_credentials(), ["probe"])
+                    vault = {name: (root / "data" / name).read_bytes() for name in ("credentials.enc", "credentials.key")}
+                    command("credentials", "init", "--storage", "local")
+                    self.assertEqual([item["name"] for item in json.loads(command("credentials", "list").stdout)], ["probe"])
+                    for name, content in vault.items():
+                        self.assertTrue((root / "data" / name).read_bytes() == content, "vault reinitialization changed stored bytes")
+                    print("native local vault write, reopen and idempotent initialization passed", flush=True)
+                    config.write_text('[invalid configuration\n')
+                    command("config", "check", str(config), valid=False)
+                    control(reload=True)
+                    deadline = time.monotonic() + 15
+                    while "configuration reload failed:" not in log_path.read_text():
+                        self.assertIsNone(process.poll(), "invalid reload stopped the proxy")
+                        self.assertLess(time.monotonic(), deadline, "invalid reload was not observed")
+                        time.sleep(0.02)
+                    self.assertEqual(json.loads(ready.read_text()), state)
+                    self.assertEqual(administration()[0], 200)
+                    print("native invalid configuration reload preserved the active proxy", flush=True)
                     reload_id = "windows-native-runtime-reload"
-                    config.write_text(initial_config + f'\nreload_id = "{reload_id}"\n')
-                    event = subprocess.run([sys.executable, "-c", CONSOLE_EVENT, str(process.pid),
-                                            str(signal.CTRL_BREAK_EVENT), str(process.pid)],
-                                           capture_output=True, text=True, timeout=10)
-                    self.assertEqual(event.returncode, 0, event.stderr)
-                    observation(reload_id)
-                    self.assertEqual(administration(True), 200)
+                    config.write_text(f'reload_id = "{reload_id}"\n' + initial_config)
+                    control(reload=True)
+                    state = observation(reload_id)
+                    self.assertEqual(administration()[0], 200)
+                    self.assertEqual(json.loads(command("policy", "show").stdout)["effective"], active["effective"])
                     print("native configuration reload passed", flush=True)
-                    event = subprocess.run([sys.executable, "-c", CONSOLE_EVENT, str(process.pid),
-                                            str(signal.CTRL_C_EVENT), "0"],
-                                           capture_output=True, text=True, timeout=10)
-                    self.assertEqual(event.returncode, 0, event.stderr)
+                    control()
                     self.assertEqual(process.wait(timeout=15), 0)
                     self.assertFalse(ready.exists(), "shutdown retained a readiness marker")
+                    process = start()
+                    state = observation(reload_id)
+                    self.assertEqual(administration()[0], 200)
+                    self.assertEqual([item["name"] for item in json.loads(command("credentials", "list").stdout)], ["probe"])
+                    self.assertEqual(proxy_credentials(), ["probe"])
+                    self.assertEqual(json.loads(command("policy", "show").stdout)["effective"], active["effective"])
+                    command("credentials", "remove", "probe")
+                    self.assertEqual(json.loads(command("credentials", "list").stdout), [])
+                    self.assertEqual(proxy_credentials(), [])
+                    encrypted = root / "data/credentials.enc"
+                    saved = encrypted.read_bytes()
+                    encrypted.write_bytes(b"invalid-encrypted-vault")
+                    try:
+                        status, unavailable = administration(path="/admin/credentials/status")
+                        self.assertEqual(status, 200)
+                        self.assertEqual(unavailable["availability"], "unavailable")
+                        self.assertIsNone(unavailable["credentials"])
+                    finally:
+                        encrypted.write_bytes(saved)
+                    self.assertEqual(proxy_credentials(), [])
+                    control()
+                    self.assertEqual(process.wait(timeout=15), 0)
+                    self.assertFalse(ready.exists(), "second shutdown retained a readiness marker")
+                    self.assertFalse(marker in log_path.read_text(), "proxy log disclosed the synthetic vault secret")
+                    self.assertFalse(token in log_path.read_text(), "proxy log disclosed its admin token")
+                    print("native restart, credential removal and corrupt-vault recovery passed", flush=True)
                     print("native graceful shutdown passed", flush=True)
                 finally:
                     if process is not None and process.poll() is None:
@@ -134,6 +229,11 @@ class NativeWindowsProxy(unittest.TestCase):
                     # Keep nonsecret selected inputs even when the runtime assertion fails.
                     (results / "runtime-config.toml").write_bytes(config.read_bytes())
                     (results / "runtime-policy.toml").write_bytes((root / "policy.toml").read_bytes())
+            if os.name != "nt":
+                # Unix retains its existing private-directory/mode behavior.
+                # The Windows DACL refusal below requires the Windows owner.
+                print("Unix fixture control complete; Windows ACL checks were not executed", flush=True)
+                return
             for private in (root / "certs/mitmproxy-ca.pem", root / "data/credentials.key"):
                 grant = subprocess.run(["icacls.exe", private, "/grant", "*S-1-1-0:(R)"],
                                        capture_output=True, text=True, timeout=10)
