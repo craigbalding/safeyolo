@@ -17,8 +17,7 @@ from tests.proxy_contracts.scenarios import origin_server
 from tests.proxy_contracts.test_native_policy_cli import native_instance
 
 
-@pytest.mark.parametrize("dependency", ["missing", "network_denied"])
-def test_native_publication_requirement_holds_acceptance_without_holding_completion(tmp_path, dependency):
+def publication_settings(tmp_path, dependency):
     script = tmp_path / "harmless.py"
     script.write_text('print(\'{"finding":{"kind":"finding","positive":true}}\')\n')
     job = tmp_path / "job.json"
@@ -36,18 +35,22 @@ def test_native_publication_requirement_holds_acceptance_without_holding_complet
     settings = {"agents": {"alice": {"agent_id": "ag-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}, "bob": {"agent_id": "ag-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}},
         "hosts": {"*": {"egress": "deny"}}, "checks": {"extra": check}, "work_bindings": [binding]}
     service_source = (Path(__file__).resolve().parents[2] / "cli/src/safeyolo/services/github.yaml").read_text()
-    if dependency == "network_denied":
+    if dependency != "missing":
         service = yaml.safe_load(service_source)
-        settings["hosts"]["api.github.com"] = {"service": "github", "egress": "deny"}
+        egress = "allow" if dependency == "available" else "deny"
+        settings["hosts"]["api.github.com"] = {"service": "github", "egress": egress}
         for gate, capability, values in (("metadata", "read_checks", {"owner": "owner", "repository": "repo"}),
                                          ("publisher", "publish_checks", {"owner": "owner", "repository": "repo", "check_name": "Extra check"})):
             contract = service["capabilities"][capability]["contract"]
             settings["agents"]["gate:" + gate] = {
                 "services": {"github": {"capability": capability, "token": "host-app"}},
-                "hosts": {"api.github.com": {"egress": "deny", "allow": ["github:" + capability]}},
+                "hosts": {"api.github.com": {"egress": egress, "allow": ["github:" + capability]}},
                 "contract_bindings": [{"service": "github", "capability": capability, "template": contract["template"], "bound_values": values,
                                        "grantable_operations": [operation["name"] for operation in contract["operations"]]}]}
-    policy = tomlkit.dumps(settings)
+    return settings, service_source
+
+
+def publication_factory(tmp_path):
     role = tmp_path / "role.md"
     role.write_text("Use native Work; independently inspect the exact output.\n")
     factory = tmp_path / "factory.toml"
@@ -73,6 +76,14 @@ reviewer="reviewer"
 criterion="Inspect this exact output"
 independent=true
 ''')
+    return factory
+
+
+@pytest.mark.parametrize("dependency", ["missing", "network_denied"])
+def test_native_publication_requirement_holds_acceptance_without_holding_completion(tmp_path, dependency):
+    settings, service_source = publication_settings(tmp_path, dependency)
+    policy = tomlkit.dumps(settings)
+    factory = publication_factory(tmp_path)
     with origin_server() as parent, native_instance(tmp_path, source=policy, agent_api=True, source_fixture=True, link_binaries=True, guest_assets=False,
                                                    services=dependency == "network_denied", service_sources={"github.yaml": service_source} if dependency == "network_denied" else None,
                                                    extra_config='tls_ca_file="certs/mitmproxy-ca.pem"\n',
