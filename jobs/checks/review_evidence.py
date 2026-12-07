@@ -17,6 +17,13 @@ def verify(input_root: Path, repository: Path, request: dict, pr: dict) -> bool:
     changed = verifier.git(repository, "diff", "--name-only", "-z", f"{base}...{head}").split(b"\0")
     if all(verifier.documentation(name.decode()) for name in filter(None, changed)):
         return True
+    reviewer = input_root / "evidence" / "reviewer"
+    decision = reviewer / "review-evidence.json"
+    if decision.exists():
+        with verifier.shared_file(reviewer, decision) as stream:
+            record = verifier.read_record(stream.read(1024 * 1024 + 1))
+        print(verifier.verify_no_binary_decision(record, head, pr["html_url"]), file=sys.stderr)
+        return True
     reference = verifier.evidence_reference(pr["body"])
     hosted = re.fullmatch(rf"https://github.com/{verifier.REPO}/actions/runs/([0-9]+)/artifacts/([0-9]+)", reference)
     if hosted:

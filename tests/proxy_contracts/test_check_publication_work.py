@@ -56,7 +56,7 @@ reviewer="reviewer"
 criterion="Inspect this exact output"
 independent=true
 ''')
-    with origin_server() as parent, native_instance(tmp_path, source=policy, agent_api=True, source_fixture=True, link_binaries=True,
+    with origin_server() as parent, native_instance(tmp_path, source=policy, agent_api=True, source_fixture=True, link_binaries=True, guest_assets=False,
                                                    parent_proxy=f"http://127.0.0.1:{parent.server_port}") as instance, ExitStack() as cleanup:
         instance.environment["SAFEYOLO_NATS_TEST_INSTANCE"] = f"check-publication-{tmp_path.name}"
         start_arguments = ["coord", "start"]
@@ -65,18 +65,6 @@ independent=true
         started = instance.cli(*start_arguments)
         assert started.returncode == 0, started.stderr
         cleanup.callback(lambda: instance.cli("coord", "stop").check_returncode())
-        key = tmp_path / "synthetic-app.pem"
-        subprocess.run(["openssl", "genrsa", "-out", str(key), "2048"], check=True, capture_output=True, timeout=15)
-        permissions = tmp_path / "permissions.json"
-        permissions.write_text('{"checks":"write"}\n')
-        setup = instance.cli("credentials", "add", "host-app", "--type", "github_app", "--app-id", "7", "--installation-id", "8",
-            "--repository", "owner/repo", "--permissions-file", str(permissions), "--client-secret-file", str(key), "--storage", "local")
-        assert setup.returncode == 0, setup.stderr
-        assert key.read_text().strip() not in setup.stdout + setup.stderr
-        metadata = instance.cli("credentials", "list")
-        assert metadata.returncode == 0, metadata.stderr
-        assert '"github_app"' in metadata.stdout and "PRIVATE KEY" not in metadata.stdout
-        assert b"PRIVATE KEY" not in (instance.root / "data/credentials.enc").read_bytes()
         for args in (("room", "create", "owned"), ("grant", "owned", "alice"), ("grant", "owned", "bob")):
             result = instance.cli("coord", *args)
             assert result.returncode == 0, result.stderr
@@ -133,3 +121,19 @@ independent=true
         existing = mutate("alice", action(existing, "resolve_action", obligation_id="required_publication", outcome="pending",
             summary="evaluate current adopted requirement", evidence_refs=[]))["work"]
         assert existing["state"] == "done" and existing["automatic"][0]["binding"]["boundary"] == "publish_check"
+
+
+def test_native_app_setup_keeps_key_in_the_encrypted_host_store(tmp_path):
+    with native_instance(tmp_path, source_fixture=True, link_binaries=True, guest_assets=False) as instance:
+        key = tmp_path / "synthetic-app.pem"
+        subprocess.run(["openssl", "genrsa", "-out", str(key), "2048"], check=True, capture_output=True, timeout=15)
+        permissions = tmp_path / "permissions.json"
+        permissions.write_text('{"checks":"write"}\n')
+        setup = instance.cli("credentials", "add", "host-app", "--type", "github_app", "--app-id", "7", "--installation-id", "8",
+            "--repository", "owner/repo", "--permissions-file", str(permissions), "--client-secret-file", str(key), "--storage", "local")
+        assert setup.returncode == 0, setup.stderr
+        assert key.read_text().strip() not in setup.stdout + setup.stderr
+        metadata = instance.cli("credentials", "list")
+        assert metadata.returncode == 0, metadata.stderr
+        assert '"github_app"' in metadata.stdout and "PRIVATE KEY" not in metadata.stdout
+        assert b"PRIVATE KEY" not in (instance.root / "data/credentials.enc").read_bytes()

@@ -67,6 +67,8 @@ def prepare(args):
             "git": str(args.git_store.resolve(strict=True)), "files": files, "evidence": {}}}
     if args.evidence_root:
         definition["publication"]["evidence"]["local"] = {"path": str(args.evidence_root.resolve(strict=True)), "by_head": True}
+    if args.reviewer_root:
+        definition["publication"]["evidence"]["reviewer"] = {"path": str(args.reviewer_root.resolve(strict=True)), "by_head": True}
     add_example_setting(policy.setdefault("checks", {}), args.name, definition)
     binding = {"name": args.name + "-publication", "room": args.room, "factory": args.factory,
         "boundary": "publish_check", "job": args.name, "repository": args.repository,
@@ -103,6 +105,7 @@ def main():
         parser.add_argument("--" + name, required=True, type=Path)
     parser.add_argument("--bundle", type=Path)
     parser.add_argument("--evidence-root", type=Path)
+    parser.add_argument("--reviewer-root", type=Path, help="Trusted reviewer's existing verifier output; exclude author write access")
     parser.add_argument("--evidence-prefix", default="/evidence/checks")
     for name in ("name", "entrypoint", "repository", "check-name", "room", "factory", "credential", "metadata-credential"):
         parser.add_argument("--" + name, required=True)

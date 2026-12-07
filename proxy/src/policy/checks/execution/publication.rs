@@ -841,10 +841,16 @@ pub(super) async fn invoke(
         .ok_or("verifier execution unavailable")?["credential_authority"] =
         json!(credential_authority);
     evidence.execution.as_mut().unwrap()["work_binding_invocation"] = json!(parent);
+    let qualified = evidence.unavailable.is_none()
+        && evidence
+            .result
+            .as_ref()
+            .is_some_and(|r| matches!(r.finding, Finding::Finding { positive: true }));
     let identity = content_digest(&serde_json::to_vec(&json!([
         name,
         parent,
         authority,
+        qualified,
         check,
         evidence.subject,
         evidence.execution.as_ref().map(|e| json!([
@@ -895,11 +901,6 @@ pub(super) async fn invoke(
         append(root, &previous)?;
         return Ok(previous.evidence);
     }
-    let qualified = evidence.unavailable.is_none()
-        && evidence
-            .result
-            .as_ref()
-            .is_some_and(|r| matches!(r.finding, Finding::Finding { positive: true }));
     if evidence.execution.is_none() {
         evidence.execution = Some(json!({}));
     }

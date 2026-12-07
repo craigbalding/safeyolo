@@ -275,9 +275,10 @@ pub(super) async fn complete(
         // Validate inputs before a hidden read or creation of a first store.
         if operation == "add" {
             let fields = options(args.get(2..).unwrap_or_default())?;
-            if !["--value-file", "--value-env", "--stdin"]
-                .iter()
-                .any(|key| fields.contains_key(key))
+            if fields.get("--type") != Some(&"github_app")
+                && !["--value-file", "--value-env", "--stdin"]
+                    .iter()
+                    .any(|key| fields.contains_key(key))
             {
                 return Err(cli_spec::UsageError("Select --value-file FILE, --value-env NAME or --stdin for noninteractive input.".into()).into());
             }

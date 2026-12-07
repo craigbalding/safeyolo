@@ -398,14 +398,14 @@ class NativeInstance:
 @contextmanager
 def native_instance(directory, source=DENY, *, services=False, parent_proxy=None, agent_api=False,
                     capture=False, extra_config="", platform_assets=None, agent_addresses=None, service_sources=None,
-                    source_fixture=False, link_binaries=False):
+                    source_fixture=False, link_binaries=False, guest_assets=True):
     artifacts, guest_artifacts, profile = native_inputs()
     root = directory / "installed"
     installation_started = time.monotonic()
     installation_seconds = readiness_seconds = teardown_started = None
     try:
         bundle = os.environ.get("SAFEYOLO_NATIVE_BUNDLE")
-        inputs = ["--bundle", bundle] if bundle else [
+        inputs = [] if source_fixture else ["--bundle", bundle] if bundle else [
             "--artifacts", str(artifacts),
             "--guest-artifacts", str(guest_artifacts),
             "--runtime-artifacts", str(Path(shutil.which("tmux")).parent), "--profile", profile,
@@ -442,14 +442,15 @@ def native_instance(directory, source=DENY, *, services=False, parent_proxy=None
             (assets / "docs").mkdir()
             shutil.copy2(REPO / "docs/AGENTS.md", assets / "docs/AGENTS.md")
             shutil.copy2(REPO / "repo-map.toml", assets / "repo-map.toml")
-            (assets / "guest").mkdir()
-            for binary in GUEST_BINARIES:
-                for suffix in ("", ".version", ".sha256"):
-                    stage_binary(guest_artifacts / (binary + suffix), assets / "guest" / (binary + suffix))
-            for asset in ("guest-init", "guest-init-static", "guest-init-per-run",
-                          "guest-proxy-forwarder", "guest-shell-bridge", "guest-desktop"):
-                shutil.copy2(REPO / "cli/src/safeyolo" / (asset + ".sh"), assets / "guest" / asset)
-            shutil.copy2(REPO / "guest/rootfs/safeyolo-sudo", assets / "guest/guest-sudo")
+            if guest_assets:
+                (assets / "guest").mkdir()
+                for binary in GUEST_BINARIES:
+                    for suffix in ("", ".version", ".sha256"):
+                        stage_binary(guest_artifacts / (binary + suffix), assets / "guest" / (binary + suffix))
+                for asset in ("guest-init", "guest-init-static", "guest-init-per-run",
+                              "guest-proxy-forwarder", "guest-shell-bridge", "guest-desktop"):
+                    shutil.copy2(REPO / "cli/src/safeyolo" / (asset + ".sh"), assets / "guest" / asset)
+                shutil.copy2(REPO / "guest/rootfs/safeyolo-sudo", assets / "guest/guest-sudo")
         else:
             installation = subprocess.run(
                 [str(REPO / "scripts/install_native.sh"), "--instance-dir", str(root), "--command-dir", str(root / "commands"), "--yes", *inputs],

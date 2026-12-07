@@ -162,6 +162,17 @@ qualify output acceptance. Missing or invalid evidence never yields `neutral`
 or `skipped`. Documentation-only classification belongs to the adopted verifier.
 The job has no caller-supplied no-binary exception.
 
+A trusted reviewer's no-binary decision uses the JSON already emitted by
+`tools/review_evidence.py verify --no-binary REASON`. Retain that unmodified
+result as `HEAD/review-evidence.json` under a reviewer evidence root. Select
+that root once with `prepare_publication.py --reviewer-root PATH`. Keep it
+outside author mounts, with write access only for the trusted reviewer; the
+job receives a read-only snapshot. Author evidence uses the separate
+`--evidence-root`. The adapter checks the exact PR/head, successful decision
+and nonempty reviewer reason. PR-body assertions and author-root copies do
+not qualify. The publisher records and rechecks the selected snapshot's
+identity like other evidence inputs.
+
 Read `coord work show ROOM WORK_ID --json` for the current requirement and
 its recovery reason. After evidence arrives, or after inspecting an interrupted
 write, a current Work participant can request `resolve_action` with the current

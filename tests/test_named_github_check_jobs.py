@@ -32,7 +32,8 @@ def stage(tmp_path, fixture, name, body):
     subprocess.run(["git", "-C", str(fixture.repository), "bundle", "create", str(root / "repository.bundle"), "--all"],
                    check=True, capture_output=True, timeout=30)
     head = fixture.git("rev-parse", "HEAD")
-    pr = {"number": 42, "head": {"sha": head}, "base": {"sha": getattr(fixture, "comparison_base", fixture.head)}, "body": body}
+    pr = {"number": 42, "html_url": "https://github.com/craigbalding/safeyolo/pull/42",
+          "head": {"sha": head}, "base": {"sha": getattr(fixture, "comparison_base", fixture.head)}, "body": body}
     (root / "pr.json").write_text(json.dumps(pr))
     (root / "request.json").write_text(json.dumps({
         "inputs": {"evidence_prefix": "/evidence/checks", "read_service": "github"},
@@ -47,8 +48,7 @@ def stage(tmp_path, fixture, name, body):
     return root, command
 
 
-@pytest.mark.parametrize("damage", [None, "missing", "changed", "failed", "indirect"])
-def test_review_job_consumes_existing_binary_as_data(built, tmp_path, damage):
+def production_comparison(built):
     # Keep the already tested tree and binary, but provide a real production
     # comparison. A base equal to head would correctly take the unchanged path.
     empty_tree = subprocess.check_output(["git", "-C", str(built.repository), "hash-object", "-t", "tree", "--stdin"], input=b"").decode().strip()
@@ -56,6 +56,11 @@ def test_review_job_consumes_existing_binary_as_data(built, tmp_path, damage):
     head = built.git("commit-tree", built.git("rev-parse", "HEAD^{tree}"), "-p", base, "-p", built.head, "-m", "same tested inputs")
     built.git("update-ref", "HEAD", head)
     built.head, built.comparison_base = head, base
+
+
+@pytest.mark.parametrize("damage", [None, "missing", "changed", "failed", "indirect"])
+def test_review_job_consumes_existing_binary_as_data(built, tmp_path, damage):
+    production_comparison(built)
     body = f"## Verification\nReview evidence: /evidence/checks/{built.head}/{built.evidence.name}\n"
     root, command = stage(tmp_path, built, "review_evidence", body)
     record_path = root / "evidence/local" / built.evidence.name
@@ -107,3 +112,25 @@ def test_assurance_job_reports_stale_map_and_checksum_only_correction(built, tmp
     result = subprocess.run(command, capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout)["finding"]["positive"] is True
+
+
+@pytest.mark.parametrize("damage", [None, "head", "failed", "author", "symlink"])
+def test_review_job_uses_only_the_staged_trusted_reviewers_no_binary_decision(built, tmp_path, damage):
+    production_comparison(built)
+    root, command = stage(tmp_path, built, "review_evidence", "## Verification\nNo binary needed: caller assertion\n")
+    reviewer = root / "evidence" / ("local" if damage == "author" else "reviewer")
+    reviewer.mkdir(exist_ok=True)
+    decision = {"check_name": "Review evidence", "head": "1" * 40 if damage == "head" else built.head,
+        "passed": damage != "failed", "reference": "https://github.com/craigbalding/safeyolo/pull/42",
+        "summary": "Trusted review found no binary needed: selected data-only change"}
+    destination = reviewer / "review-evidence.json"
+    if damage == "symlink":
+        author = root / "evidence/local/caller-decision.json"
+        author.write_text(json.dumps(decision))
+        destination.symlink_to(author)
+    else:
+        destination.write_text(json.dumps(decision))
+    result = subprocess.run(command, capture_output=True, text=True, timeout=30)
+    assert (result.returncode == 0) == (damage is None), result.stderr
+    if damage is None:
+        assert json.loads(result.stdout)["finding"]["positive"] is True

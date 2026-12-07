@@ -22,6 +22,8 @@ def test_additional_check_uses_retained_job_files_and_required_work_binding(inst
     policy_path = installed / "policy/current.toml"
     before = policy_path.read_bytes()
     output = tmp_path / "publication"
+    reviewer = tmp_path / "reviewer-decisions"
+    reviewer.mkdir()
     result = subprocess.run([
         sys.executable, str(installed / "assets/skills/job-authoring/scripts/prepare_publication.py"),
         "--instance-dir", str(installed), "--bundle", str(bundle), "--git-store", str(git), "--output", str(output),
@@ -30,6 +32,7 @@ def test_additional_check_uses_retained_job_files_and_required_work_binding(inst
         "--credential", "publisher-app", "--metadata-credential", "metadata-app", "--app-id", "7", "--installation-id", "8",
         "--max-input-bytes", "1048576", "--max-input-entries", "1000", "--timeout-seconds", "10", "--max-age-seconds", "60",
         "--invoker", "alice",
+        "--reviewer-root", str(reviewer),
     ], capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout)["activation"] == "not applied"
@@ -43,6 +46,7 @@ def test_additional_check_uses_retained_job_files_and_required_work_binding(inst
     assert authority["check_name"] == "Additional adopted check"
     assert authority["gate_id"] != authority["read_gate_id"]
     assert check["invokers"] == ["alice"]
+    assert check["publication"]["evidence"]["reviewer"] == {"path": str(reviewer), "by_head": True}
     assert policy["work_bindings"][-1] == {
         "name": "extra_check-publication", "room": "engineering", "factory": "example", "boundary": "publish_check",
         "job": "extra_check", "repository": "owner/repository", "input": "published_work", "on_failure": "hold",
