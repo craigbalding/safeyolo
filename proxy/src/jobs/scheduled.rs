@@ -11,7 +11,6 @@ use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
     io::Write,
-    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
 };
 use tokio::task::{JoinHandle, JoinSet};
@@ -604,12 +603,10 @@ fn write_output(path: &Path, output: &[u8]) -> Result<(), Error> {
         .parent()
         .ok_or("job output file has no parent directory")?;
     let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
-    temporary
-        .as_file()
-        .set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    crate::host_files::restrict_private(temporary.as_file(), temporary.path())?;
     temporary.write_all(output)?;
     temporary.as_file().sync_all()?;
-    temporary.persist(path)?;
+    crate::host_files::persist(temporary, path)?;
     std::fs::File::open(parent)?.sync_all()?;
     Ok(())
 }

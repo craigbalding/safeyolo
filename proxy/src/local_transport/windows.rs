@@ -6,7 +6,7 @@ use std::{
     io,
     os::windows::{
         ffi::OsStrExt,
-        io::{AsHandle, FromRawHandle, IntoRawHandle, OwnedHandle},
+        io::{AsHandle, IntoRawHandle, OwnedHandle},
     },
     path::Path,
     pin::Pin,

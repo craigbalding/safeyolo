@@ -1,6 +1,8 @@
 //! Native operator and Helper transports. Caller credentials stay distinct.
 
-use std::{io::Write, os::unix::fs::PermissionsExt, path::Path, time::Duration};
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
+use std::{io::Write, path::Path, time::Duration};
 
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full};
@@ -334,9 +336,10 @@ pub async fn export(config_path: &Path, path: &str, destination: &Path) -> Resul
         .parent()
         .filter(|path| !path.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
-    let mut temporary = tempfile::Builder::new()
-        .permissions(std::fs::Permissions::from_mode(0o666))
-        .tempfile_in(parent)?;
+    let mut builder = tempfile::Builder::new();
+    #[cfg(unix)]
+    builder.permissions(std::fs::Permissions::from_mode(0o666));
+    let mut temporary = builder.tempfile_in(parent)?;
     let mut body = response.into_body();
     let mut written = 0;
     while let Some(frame) = tokio::time::timeout(TIMEOUT, body.frame()).await? {

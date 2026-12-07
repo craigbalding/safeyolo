@@ -5,8 +5,9 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full};
 use hyper_util::rt::TokioIo;
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
 use std::{
-    os::unix::fs::PermissionsExt,
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -928,11 +929,14 @@ async fn run(
                 .join("data");
             #[cfg(target_os = "macos")]
             let parent = std::env::temp_dir();
-            let directory = tempfile::Builder::new()
-                .prefix("check-")
-                // Protect the delegated path before binding, even with umask 000.
-                .permissions(std::fs::Permissions::from_mode(0o700))
-                .tempdir_in(parent)?;
+            let mut builder = tempfile::Builder::new();
+            builder.prefix("check-");
+            // Protect the delegated path before binding, even with umask 000.
+            #[cfg(unix)]
+            builder.permissions(std::fs::Permissions::from_mode(0o700));
+            let directory = builder.tempdir_in(parent)?;
+            #[cfg(windows)]
+            crate::host_files::create_private_directory(directory.path())?;
             let (listener, authority) = crate::jobs::network::local(
                 state.clone(),
                 &operation.gate_id,

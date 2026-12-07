@@ -746,7 +746,7 @@ nodes:
         - path: proxy/src/coord_tools/github.rs
           sha256: da9e4c6e244c232da4aedf17d7f58484862743996c084317a37f4e602d70c164
         - path: proxy/src/native_client.rs
-          sha256: 2fbecad0f73f7fa6acbe47ac3a693106ae1696c91dc0e1a3f142fff650f1ffa5
+          sha256: e2f62eed576e3775ced1b67a6307c084e9d6292bc235183554e2219b71493f38
         - path: cli/src/safeyolo/services/github.yaml
           sha256: 46a9c62c0b30f2d61b06b1c2fc0c55fae20774a04567a908f61590a37fed7a5d
         - path: proxy/tests/native_coord/upgrade.rs
@@ -754,7 +754,7 @@ nodes:
         - path: proxy/tests/native_coord/stage0.rs
           sha256: 055d2ffb8e70aedf8544e46ea5d8c0f77983dddb7ea32c09f96f19ca2a0ddcef
         - path: proxy/src/coord_rooms.rs
-          sha256: 7e8d5a69a8a1e9eb1b00c89019060f7b9d4ed251d6bf44a4a3931df2afb990d3
+          sha256: 628d2cae414041d46ad760c06bab9e60652f302673fb018202722736963184b6
         - path: proxy/tests/native_coord/inventory.rs
           sha256: 1de6227ecdc2bbf2062f0e912c0c4ae7d6e149e2ea61837d75705393891b7276
         - path: proxy/src/agent_api/coord/inventory.rs

@@ -5,9 +5,10 @@ use crate::{Error, coord_supervisor::atomic_write};
 pub(crate) mod timeline_cli;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
+#[cfg(unix)]
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::{
     fs,
-    os::unix::fs::{OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
     process::Stdio,
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -116,10 +117,19 @@ fn now() -> i64 {
 
 pub fn bootstrap(root: &Path) -> Result<(), Error> {
     let data = directory(root)?;
-    fs::create_dir_all(&data)?;
-    fs::set_permissions(&data, fs::Permissions::from_mode(0o700))?;
+    #[cfg(unix)]
+    {
+        fs::create_dir_all(&data)?;
+        fs::set_permissions(&data, fs::Permissions::from_mode(0o700))?;
+    }
+    #[cfg(windows)]
+    crate::host_files::create_private_directory(&data)?;
     let _lock = crate::host_platform::lock_host_state(&data.join("bootstrap.lock"))?;
     let id = fs::read_to_string(root.join("data/instance_id"))?;
+    // Install and validate the private DACL before SQLite can write bytes.
+    // WAL sidecars inherit the already protected state directory.
+    #[cfg(windows)]
+    drop(crate::host_files::open_private(&data.join("v0.db"))?);
     let mut connection = Connection::open(data.join("v0.db"))?;
     connection.busy_timeout(Duration::from_secs(5))?;
     connection.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;")?;
@@ -202,6 +212,7 @@ pub fn bootstrap(root: &Path) -> Result<(), Error> {
          BEFORE DELETE ON coord_operations BEGIN SELECT RAISE(ABORT, 'coord operations are immutable'); END;",
     )?;
     transaction.commit()?;
+    #[cfg(unix)]
     fs::set_permissions(data.join("v0.db"), fs::Permissions::from_mode(0o600))?;
     if !data.join("instance_id").exists() {
         atomic_write(&data.join("instance_id"), id.trim().as_bytes(), 0o600)?;
@@ -333,6 +344,7 @@ async fn binary(root: &Path, supplied: Option<&Path>) -> Result<PathBuf, Error> 
         }
         fs::write(&destination, &output.stdout)?;
     }
+    #[cfg(unix)]
     fs::set_permissions(&destination, fs::Permissions::from_mode(0o700))?;
     verify(&destination)?;
     Ok(destination)
@@ -508,8 +520,13 @@ pub async fn start(
     bootstrap(root)?;
     let data = directory(root)?;
     let nats = data.join("nats");
-    fs::create_dir_all(&nats)?;
-    fs::set_permissions(&nats, fs::Permissions::from_mode(0o700))?;
+    #[cfg(unix)]
+    {
+        fs::create_dir_all(&nats)?;
+        fs::set_permissions(&nats, fs::Permissions::from_mode(0o700))?;
+    }
+    #[cfg(windows)]
+    crate::host_files::create_private_directory(&nats)?;
     let lock_path = nats.join("runtime.lock");
     let _lock =
         tokio::task::spawn_blocking(move || crate::host_platform::lock_host_state(&lock_path))
@@ -598,11 +615,14 @@ pub async fn start(
     fs::create_dir_all(&jetstream)?;
     let config = nats.join("server.conf");
     atomic_write(&config,format!("host: {}\nport: {selected_client}\nhttp: 127.0.0.1:{selected_monitor}\nserver_name: {server_name}\nmax_payload: {COLLABORATION_MAX_ENVELOPE_BYTES}\nports_file_dir: {}\n{authorization}jetstream {{ store_dir: {}, max_file_store: 1073741824 }}\n",serde_json::to_string(&listen)?,serde_json::to_string(&nats.to_string_lossy())?,serde_json::to_string(&jetstream.to_string_lossy())?).as_bytes(),0o600)?;
+    #[cfg(unix)]
     let log = fs::OpenOptions::new()
         .create(true)
         .append(true)
         .mode(0o600)
         .open(nats.join("nats-server.log"))?;
+    #[cfg(windows)]
+    let log = crate::host_files::append_private(&nats.join("nats-server.log"))?;
     let mut command = tokio::process::Command::new(executable);
     command
         .arg("--config")

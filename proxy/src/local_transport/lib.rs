@@ -44,6 +44,25 @@ mod tests {
             clients.push((client, server));
         }
         drop((clients, listener, owner));
+        // Windows closes pending overlapped operations through the I/O driver.
+        // The last pipe instance can outlive its Rust owner until that driver
+        // observes cancellation. Keep the active-listener refusal above, then
+        // require the native name to become reusable after teardown completes.
+        #[cfg(windows)]
+        let _replacement = tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                match bind_owned(&path) {
+                    Ok(replacement) => break replacement,
+                    Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+                        tokio::time::sleep(Duration::from_millis(1)).await;
+                    }
+                    Err(error) => panic!("retired listener could not be rebound: {error}"),
+                }
+            }
+        })
+        .await
+        .expect("retired pipe listener still owns its native name");
+        #[cfg(unix)]
         let _replacement = bind_owned(&path).unwrap();
     }
 
