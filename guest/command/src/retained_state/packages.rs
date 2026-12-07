@@ -61,6 +61,8 @@ pub(super) fn installed(value: &Value) -> bool {
 }
 
 fn removed(value: &Value) -> bool {
+    // Unpacked, unconfigured and trigger states still contain the package.
+    // Only absence or a completed removal is evidence of removal intent.
     value.is_null()
         || value["status"]
             .as_str()
@@ -125,7 +127,7 @@ pub(super) fn capture(store: &GuestState, value: &mut Value) -> Result<(), Error
         .collect();
     for name in names {
         if removed(package(&observed, &name, &architecture))
-            && installed(package(&previous, &name, &architecture))
+            && !removed(package(&previous, &name, &architecture))
         {
             desired[&name] = json!({"action":"remove"});
         }

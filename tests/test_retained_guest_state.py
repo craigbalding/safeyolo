@@ -603,6 +603,7 @@ def test_status_logger_drains_unrecorded_lines_while_state_is_locked(guest):
                 writer.join(timeout=5)
             else:
                 stream.write(b"processing: configure: fixture\nstatus: fixture : error : configuration failed\n")
+                eventually(lambda: saved(state)["transactions"][owner].get("error_seen"))
             stream.close()
             stdout, stderr = process.communicate(timeout=10)
         assert process.returncode == 0, (stdout, stderr)
@@ -629,11 +630,17 @@ def test_transient_package_status_does_not_infer_removal(guest, tmp_path, packag
     else:
         run(*command, "capture")
     status_file = root / "var/lib/dpkg/status"
-    status_file.write_text(status_file.read_text().replace("install ok installed", f"install ok {package_status}"))
+    installed_status = status_file.read_text()
+    transient_status = installed_status.replace("install ok installed", f"install ok {package_status}")
+    if package_status.startswith("triggers-"):
+        field = "Triggers-Awaited: sy-awaited" if package_status == "triggers-awaited" else "Triggers-Pending: sy-trigger"
+        transient_status = transient_status.replace("\n\n", f"\n{field}\n\n")
+    status_file.write_text(transient_status)
     run(*command, "capture")
     choice = saved(state).get("desired_packages", {}).get("sy-retention-fixture", {})
     assert choice.get("action") != "remove"
     # A real purge still records removal after a transient state was observed.
+    status_file.write_text(installed_status)
     run("dpkg", "--root=" + str(root), "--force-not-root", "--force-script-chrootless", "--purge", "sy-retention-fixture")
     run(*command, "capture")
     assert saved(state)["desired_packages"]["sy-retention-fixture"]["action"] == "remove"
