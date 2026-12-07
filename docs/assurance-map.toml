@@ -734,11 +734,14 @@ symbols = [
 id = "foreign_and_embedded"
 inputs = "Host-owned file descriptors, completed WebSocket spill files and generated proxy/data tables."
 authority = "Rust owns these descriptors and message buffers; the tables are checked-in build inputs. External proc-macro and transitive crate code comes from Cargo.lock."
-checks = "Native close/dup/poll/recv follows local descriptor ownership. Windows local pipes use the existing protected DACL, reject remote clients, retain a pending listener instance, and verify the server account before sending bytes. Process argument lookup pins a live process handle and copies the native parser output before releasing it. StoredBytes maps only an immutable finished spill file and keeps the borrowed mapping inside inspection; the traffic-view filter calls through MessageContent. Changes to mapped bodies or selected unsafe operations trigger review."
+checks = "Native close/dup/poll/recv follows local descriptor ownership. Windows local pipes use the existing protected DACL, reject remote clients, retain a pending listener instance, and verify the server account before sending bytes. Process argument lookup uses a pinned native process handle, validates the returned UTF-16 buffer before reading it, and copies the native parser output before releasing it. StoredBytes maps only an immutable finished spill file and keeps the borrowed mapping inside inspection; the traffic-view filter calls through MessageContent. Changes to mapped bodies or selected unsafe operations trigger review."
 effects = "Descriptor close and peer observation, memory-mapped WebSocket inspection and filtering, compiled credential/Unicode lookup tables."
 failure = "Descriptor and mapping errors propagate to the local caller; traffic filtering reports a storage error. A missing embedded table or changed dependency/build input fails the build or appears in drift."
 tests = ["proxy/tests/credential_guard.rs", "proxy/tests/websocket.rs", "proxy/tests/transport.rs", "proxy/src/local_transport/lib.rs", "host-executor/src/windows/host_process.rs"]
 symbols = [
+  "host-executor/src/windows/host_process.rs::HostProcess::arguments",
+  "host-executor/src/windows/host_process.rs::command_line_units",
+  "host-executor/src/windows/host_process.rs::parse_command_line",
   "proxy/src/local_transport/unix.rs::disconnect_probe",
   "proxy/src/local_transport/unix.rs::DisconnectProbe::closed",
   "proxy/src/local_transport/windows.rs::server",

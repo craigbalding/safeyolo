@@ -68,77 +68,42 @@ impl HostProcess {
         Ok(OsString::from_wide(&path[..length as usize]).into())
     }
 
-    /// CIM supplies the command line; the pinned live process brackets that
-    /// lookup so a recycled PID cannot supply another process's arguments.
+    /// Query arguments through this pinned process handle. An unavailable
+    /// native information class remains an inspection error.
     pub fn arguments(&self) -> io::Result<Vec<std::ffi::OsString>> {
-        use base64::{Engine, engine::general_purpose::STANDARD};
-        use std::{
-            io::Read,
-            process::{Command, Stdio},
-            time::Instant,
-        };
         if self.has_exited()? {
             return Err(io::Error::other("process exited before argument lookup"));
         }
-        let powershell = std::path::PathBuf::from(
-            std::env::var_os("SystemRoot")
-                .ok_or_else(|| io::Error::other("SystemRoot is missing"))?,
-        )
-        .join("System32/WindowsPowerShell/v1.0/powershell.exe");
-        let mut child = Command::new(powershell)
-            .args(["-NoProfile", "-NonInteractive", "-Command", &format!("$ErrorActionPreference='Stop'; $p=Get-CimInstance Win32_Process -Filter 'ProcessId = {}'; if ($null -eq $p.CommandLine) {{ exit 1 }}; $bytes=[byte[]]::new($p.CommandLine.Length * 2); [Buffer]::BlockCopy($p.CommandLine.ToCharArray(),0,$bytes,0,$bytes.Length); [Console]::Write([Convert]::ToBase64String($bytes))", self.pid)])
-            .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
-        let stdout = child
-            .stdout
-            .take()
-            .ok_or_else(|| io::Error::other("argument lookup stdout missing"))?;
-        let reader = std::thread::spawn(move || {
-            let mut bytes = Vec::new();
-            // The Windows command-line limit is 32767 UTF-16 code units;
-            // its base64-encoded bytes fit below one MiB.
-            stdout
-                .take(1024 * 1024)
-                .read_to_end(&mut bytes)
-                .map(|_| bytes)
-        });
-        let deadline = Instant::now() + Duration::from_secs(5);
-        let status = (|| {
-            loop {
-                if let Some(status) = child.try_wait()? {
-                    return Ok(status);
-                }
-                if Instant::now() >= deadline {
-                    return Err(io::Error::new(
-                        io::ErrorKind::TimedOut,
-                        "process argument lookup timed out",
-                    ));
-                }
-                std::thread::sleep(Duration::from_millis(10));
-            }
-        })();
-        if status.is_err() {
-            child.kill()?;
-            child.wait()?;
+        // ProcessCommandLineInformation (60) returns a local UNICODE_STRING
+        // followed by its UTF-16 bytes. The buffer is aligned for that header.
+        const CLASS: i32 = 60;
+        // UNICODE_STRING lengths are u16 byte counts. Include the complete
+        // header and the maximum string plus its terminator in one query.
+        let capacity = size_of::<CommandLineString>() + u16::MAX as usize + 1;
+        let mut buffer = vec![0usize; capacity.div_ceil(size_of::<usize>())];
+        let mut written = 0;
+        // The live handle identifies one process even if its PID is reused.
+        // Windows writes within this owned, aligned allocation.
+        let status = unsafe {
+            NtQueryInformationProcess(
+                self.handle.0,
+                CLASS,
+                buffer.as_mut_ptr().cast(),
+                std::mem::size_of_val(buffer.as_slice()) as u32,
+                &mut written,
+            )
+        };
+        if status < 0 {
+            return Err(nt_error(status));
         }
-        let output = reader
-            .join()
-            .map_err(|_| io::Error::other("argument reader failed"))??;
-        if !status?.success() || self.has_exited()? {
-            return Err(io::Error::other("live process arguments are unavailable"));
+        if self.has_exited()? {
+            return Err(io::Error::other("process exited during argument lookup"));
         }
-        let bytes = STANDARD.decode(&output).map_err(io::Error::other)?;
-        if bytes.len() % 2 != 0 {
-            return Err(io::Error::other(
-                "argument lookup returned incomplete UTF-16",
-            ));
+        let mut command = command_line_units(&buffer, written as usize)?;
+        if command.is_empty() {
+            return Ok(Vec::new());
         }
-        // Copy the original UTF-16 units, including unpaired surrogates, into
-        // the native parser. A UTF-8 conversion would change valid OsStrings.
-        let command: Vec<u16> = bytes
-            .chunks_exact(2)
-            .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
-            .chain([0])
-            .collect();
+        command.push(0);
         parse_command_line(&command)
     }
 
@@ -156,6 +121,56 @@ impl HostProcess {
         }
         Ok(())
     }
+}
+
+#[repr(C)]
+struct CommandLineString {
+    length: u16,
+    maximum_length: u16,
+    buffer: *const u16,
+}
+
+#[link(name = "ntdll")]
+unsafe extern "system" {
+    fn NtQueryInformationProcess(
+        process: windows_sys::Win32::Foundation::HANDLE,
+        class: i32,
+        information: *mut std::ffi::c_void,
+        length: u32,
+        written: *mut u32,
+    ) -> i32;
+    fn RtlNtStatusToDosError(status: i32) -> u32;
+}
+
+fn nt_error(status: i32) -> io::Error {
+    io::Error::from_raw_os_error(unsafe { RtlNtStatusToDosError(status) } as i32)
+}
+
+fn command_line_units(buffer: &[usize], written: usize) -> io::Result<Vec<u16>> {
+    if written < size_of::<CommandLineString>() || written > std::mem::size_of_val(buffer) {
+        return Err(io::Error::other("native command-line output is incomplete"));
+    }
+    // The aligned allocation includes this complete initialized header. Check
+    // its pointed-to range before reading any UTF-16 units from the buffer.
+    let command = unsafe { &*buffer.as_ptr().cast::<CommandLineString>() };
+    let offset = (command.buffer as usize)
+        .checked_sub(buffer.as_ptr() as usize)
+        .filter(|offset| {
+            *offset >= size_of::<CommandLineString>()
+                && offset
+                    .checked_add(command.length as usize)
+                    .is_some_and(|end| end <= written)
+        })
+        .ok_or_else(|| io::Error::other("native command-line pointer is invalid"))?;
+    if command.length % 2 != 0
+        || command.length > command.maximum_length
+        || command.buffer as usize % align_of::<u16>() != 0
+    {
+        return Err(io::Error::other("native command-line buffer is invalid"));
+    }
+    // Preserve unpaired UTF-16 units; conversion through UTF-8 loses OsStrings.
+    let units = unsafe { buffer.as_ptr().cast::<u8>().add(offset).cast::<u16>() };
+    Ok(unsafe { std::slice::from_raw_parts(units, command.length as usize / 2) }.to_vec())
 }
 
 fn parse_command_line(command: &[u16]) -> io::Result<Vec<std::ffi::OsString>> {
@@ -214,6 +229,32 @@ mod tests {
     use std::process::{Command, Stdio};
 
     #[test]
+    fn native_command_line_rejects_invalid_pointer_length_and_alignment() {
+        let mut buffer = vec![0usize; 16];
+        let bytes = std::mem::size_of_val(buffer.as_slice());
+        let base = buffer.as_ptr() as usize;
+        for (pointer, length, maximum) in [
+            (base + bytes, 2, 2),
+            (base + size_of::<CommandLineString>(), 3, 4),
+            (base + size_of::<CommandLineString>() + 1, 2, 2),
+            (base + size_of::<CommandLineString>(), 4, 2),
+        ] {
+            unsafe {
+                buffer
+                    .as_mut_ptr()
+                    .cast::<CommandLineString>()
+                    .write(CommandLineString {
+                        length,
+                        maximum_length: maximum,
+                        buffer: pointer as *const u16,
+                    });
+            }
+            assert!(command_line_units(&buffer, bytes).is_err());
+        }
+        assert!(command_line_units(&[], 0).is_err());
+    }
+
+    #[test]
     fn command_line_preserves_quoted_arguments_and_unpaired_utf16() {
         use std::os::windows::ffi::OsStrExt;
         let command: Vec<u16> = "program.exe \"two words\" \""
@@ -264,6 +305,7 @@ mod tests {
         process.terminate(&token).unwrap();
         assert!(!child.wait().unwrap().success());
         assert!(process.has_exited().unwrap());
+        assert!(process.arguments().is_err());
         assert!(process_cpu().is_ok());
     }
 
