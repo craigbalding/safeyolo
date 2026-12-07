@@ -310,7 +310,7 @@ async fn request_observed(
 ) -> (std::result::Result<Value, Error>, Option<LocalRefusal>) {
     let transport = Arc::new(Transport::default());
     let mut stopped = false;
-    let result = async {
+    let result: std::result::Result<Value, Error> = async {
         let (auth_header, authorization, body, gate, _) =
             authorize(runtime, state, publication, method, &path, body).await?;
         let parent = runtime
