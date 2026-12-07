@@ -985,7 +985,7 @@ pub(crate) async fn mutate(
                         &work.room_id,
                         &work.work_id,
                         &unavailable,
-                        prior.state,
+                        prior.state.clone(),
                         Some((state, &runtime)),
                     )?;
                     return Err(conflict(&error.to_string()));

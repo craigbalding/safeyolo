@@ -688,6 +688,9 @@ fn retain_unavailable_read(
     mut record: Invocation,
     error: Error,
 ) -> std::result::Result<Evidence, Error> {
+    if record.receipt.is_none() && record.state == "posting" {
+        record.state = "uncertain".into();
+    }
     record.evidence.unavailable = Some(format!(
         "publication {} remains {}; read unavailable: {error}",
         record.id, record.state
