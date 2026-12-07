@@ -955,42 +955,41 @@ pub(crate) async fn mutate(
                 return Err(conflict(reason));
             }
             let check = policy.named_checks().checks.get(&binding.job).unwrap();
-            let evidence = match checks::execution::publication::refresh(
-                &runtime, state, check, evidence,
-            )
-            .await
-            {
-                Ok(evidence) => evidence,
-                Err(error) => {
-                    // This read did not approve anything. Retain the current
-                    // failure alongside the known receipt for the next reader.
-                    let mut unavailable = prior.clone();
-                    unavailable.state = State::Unavailable;
-                    unavailable.detail = error.to_string();
-                    unavailable.updated_at = now();
-                    if let Some(evidence) = &mut unavailable.evidence {
-                        evidence.unavailable = Some(error.to_string());
-                        if let Some(execution) = &mut evidence.execution {
-                            execution["publication_state"] = json!("confirmed");
-                            if let Some(refusal) = error
+            let evidence =
+                match checks::execution::publication::refresh(&runtime, state, check, evidence)
+                    .await
+                {
+                    Ok(evidence) => evidence,
+                    Err(error) => {
+                        // This read did not approve anything. Retain the current
+                        // failure alongside the known receipt for the next reader.
+                        let mut unavailable = prior.clone();
+                        unavailable.state = State::Unavailable;
+                        unavailable.detail = error.to_string();
+                        unavailable.updated_at = now();
+                        if let Some(evidence) = &mut unavailable.evidence {
+                            evidence.unavailable = Some(error.to_string());
+                            if let Some(execution) = &mut evidence.execution {
+                                execution["publication_state"] = json!("confirmed");
+                                if let Some(refusal) = error
                                 .downcast_ref::<safeyolo_github_checks::transport::LocalRefusal>(
                             ) {
                                 execution["publication_refusal"] = json!(refusal);
                             }
+                            }
                         }
+                        let work = work.as_ref().unwrap();
+                        update(
+                            root,
+                            &work.room_id,
+                            &work.work_id,
+                            &unavailable,
+                            prior.state.clone(),
+                            Some((state, &runtime)),
+                        )?;
+                        return Err(conflict(&error.to_string()));
                     }
-                    let work = work.as_ref().unwrap();
-                    update(
-                        root,
-                        &work.room_id,
-                        &work.work_id,
-                        &unavailable,
-                        prior.state.clone(),
-                        Some((state, &runtime)),
-                    )?;
-                    return Err(conflict(&error.to_string()));
-                }
-            };
+                };
             let mut retained = prior.clone();
             retained.evidence = Some(evidence);
             retained
