@@ -66,6 +66,12 @@ fn renews_repository_scoped_tokens_and_keeps_signing_material_host_side() {
         json!({"repositories":["repo"],"permissions":{"checks":"write"}})
     );
     let refresh = OAuthRefresh::new(vault.clone());
+    let mut unqualified = credential.clone();
+    unqualified.value = Secret::new("synthetic-unqualified-token");
+    assert!(
+        unqualified.is_expired(now).unwrap(),
+        "an App value without minted expiry must renew"
+    );
     let RefreshStart::Leader(first) = refresh.begin("publisher", now).unwrap() else {
         panic!("empty App token must mint under host authority")
     };

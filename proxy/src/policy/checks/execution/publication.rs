@@ -252,6 +252,9 @@ async fn authorize(
         .snapshot(&credential.vault_token)?
         .ok_or("adopted GitHub App credential unavailable")?;
     let stored = snapshot.credential();
+    if stored.credential_type != "github_app" || stored.reference.is_some() {
+        return Err("publication requires a host-managed GitHub App credential".into());
+    }
     let app = stored.github_app.as_ref().ok_or(
         "publication requires its adopted GitHub App credential; personal tokens are not accepted",
     )?;

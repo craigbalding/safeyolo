@@ -490,7 +490,9 @@ pub fn prepare(
     };
     let credential = snapshot.credential();
     context.check_authorization(&snapshot)?;
-    if credential.credential_type == "github_app" && credential.github_app.is_none() {
+    if (credential.credential_type == "github_app") != credential.github_app.is_some()
+        || credential.github_app.is_some() && credential.reference.is_some()
+    {
         return Err(error(ErrorKind::Superseded, 0));
     }
     if let Some(app) = &credential.github_app {

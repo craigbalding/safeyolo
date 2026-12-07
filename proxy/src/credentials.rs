@@ -183,7 +183,7 @@ impl Credential {
     /// Python treats malformed expiry as expired but raises for valid naive
     /// timestamps. Preserve that distinction instead of silently assuming UTC.
     pub fn is_expired(&self, now: OffsetDateTime) -> Result<bool> {
-        if self.github_app.is_some() && self.value.is_empty() {
+        if self.github_app.is_some() && (self.value.is_empty() || self.expires_at.is_none()) {
             return Ok(true);
         }
         let Some(value) = self.expires_at.as_deref().filter(|value| !value.is_empty()) else {
@@ -981,6 +981,11 @@ fn decode_credentials(document: &mut Value) -> Result<Vec<Credential>> {
             .map_err(|_| error(ErrorKind::Format))?;
         if let Some(app) = &credential.github_app {
             app.validate().map_err(|_| error(ErrorKind::Format))?;
+        }
+        if (credential.credential_type == "github_app") != credential.github_app.is_some()
+            || credential.github_app.is_some() && credential.reference.is_some()
+        {
+            return Err(error(ErrorKind::Format));
         }
         credential.codex = record
             .get_mut("codex")
