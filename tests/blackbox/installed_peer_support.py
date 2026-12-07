@@ -42,7 +42,7 @@ from tests.blackbox.installed_lifecycle import running_guest
 
 def run(args):
     """Check real guest-origin calls and independently observe host state."""
-    cli = [str(args.cli.resolve()), "--instance-dir", str(args.root.resolve())]
+    cli = [str(args.cli.resolve()), "--instance-dir", str(args.root.resolve()), "--json"]
     args.scratch.mkdir(mode=0o700)
     grant_name = "installed-support-control"
     proposal_file = args.scratch / "proposal.json"

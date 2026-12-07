@@ -63,7 +63,7 @@ class TestLiveAgentLifecycle:
             return 0
 
     def _sandbox(self, config_dir: Path, agent_name: str) -> dict:
-        status = self._safeyolo("agent", "status", agent_name)
+        status = self._safeyolo("--json", "agent", "status", agent_name)
         assert status.returncode == 0, status.stderr
         return running_guest(config_dir, agent_name, json.loads(status.stdout))
 

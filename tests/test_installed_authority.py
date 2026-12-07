@@ -9,7 +9,51 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests import test_guest_acquisition as acquisition
 from tests.blackbox import installed_authority as authority
+from tests.blackbox import installed_peer_support as peer_support
+
+native_cli = acquisition.native_cli
+
+
+def test_authority_and_lifecycle_read_native_status_before_guest_effects(native_cli, tmp_path, monkeypatch):
+    root = tmp_path / "instance"
+    cli = [str(native_cli), "--instance-dir", str(root)]
+    subprocess.run([*cli, "--json", "init"], check=True, capture_output=True, text=True, timeout=30)
+    for name in ("support", "target"):
+        workspace = tmp_path / name
+        workspace.mkdir()
+        subprocess.run([*cli, "--json", "agent", "create", name, "--workspace", str(workspace),
+                        "--launcher", "supervisor", "--command", "exec sleep 300"],
+                       check=True, capture_output=True, text=True, timeout=30)
+    execute = subprocess.run
+    observed = []
+
+    def read_only(command, **options):
+        if "grants" in command:
+            raise RuntimeError("reached grant discovery after native status reads")
+        assert "status" in command, command
+        result = execute(command, **options)
+        observed.append(json.loads(result.stdout))
+        return result
+
+    monkeypatch.setattr(peer_support.subprocess, "run", read_only)
+    args = SimpleNamespace(cli=native_cli, root=root, scratch=tmp_path / "scratch", probe_recovery=True,
+                           support="support", target="target", output=None)
+    with pytest.raises(RuntimeError, match="reached grant discovery"):
+        peer_support.run(args)
+    assert len(observed) == 2 and all(value["runtime_state"] == "stopped" for value in observed)
+    assert observed[0]["agent_id"] != observed[1]["agent_id"]
+
+    # Match the installed host pytest path without collecting its guest tests.
+    monkeypatch.syspath_prepend(str(acquisition.REPO / "tests/blackbox"))
+    from tests.blackbox.host.lifecycle.test_token_lifecycle import TestLiveAgentLifecycle
+
+    monkeypatch.setenv("SAFEYOLO_CONFIG_DIR", str(root))
+    monkeypatch.setenv("SAFEYOLO_NATIVE_CLI", str(native_cli))
+    with pytest.raises(AssertionError, match="selected sandbox is not running"):
+        TestLiveAgentLifecycle()._sandbox(root, "support")
+    assert observed[-1]["runtime_state"] == "stopped"
 
 
 @pytest.mark.parametrize("section", ["peer-support", "shared-approvals"])
@@ -26,7 +70,8 @@ def test_authority_driver_keeps_parent_owned_logs_and_stops_on_failure(tmp_path,
             (root / "agents" / name).mkdir(parents=True)
 
     def native(command, **_options):
-        arguments = command[3:]
+        assert command[3] == "--json"
+        arguments = command[4:]
         calls.append(arguments)
         return "{}" if arguments[:2] == ["agent", "status"] else ""
 

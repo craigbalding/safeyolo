@@ -59,6 +59,16 @@ pub(super) fn installed(value: &Value) -> bool {
         .as_str()
         .is_some_and(|x| x.as_bytes().get(1) == Some(&b'i') && x.as_bytes().get(2) == Some(&b' '))
 }
+
+fn removed(value: &Value) -> bool {
+    // Unpacked, unconfigured and trigger states still contain the package.
+    // Only absence or a completed removal is evidence of removal intent.
+    value.is_null()
+        || value["status"]
+            .as_str()
+            .is_some_and(|x| matches!(x.as_bytes().get(1), Some(b'n' | b'c')))
+}
+
 fn held(value: &Value) -> bool {
     value["status"].as_str().is_some_and(|x| x.starts_with('h'))
 }
@@ -99,7 +109,7 @@ pub(super) fn capture(store: &GuestState, value: &mut Value) -> Result<(), Error
                 desired[intent] = json!({"action":"install"});
             }
             desired[intent]["hold"] = json!(held(state));
-        } else if installed(&base[name]) && !installed(state) {
+        } else if installed(&base[name]) && removed(state) {
             desired[name] = json!({"action":"remove"});
         }
         if !prior.is_null() && held(prior) != held(state) {
@@ -116,15 +126,15 @@ pub(super) fn capture(store: &GuestState, value: &mut Value) -> Result<(), Error
         .cloned()
         .collect();
     for name in names {
-        if !installed(package(&observed, &name, &architecture))
-            && installed(package(&previous, &name, &architecture))
+        if removed(package(&observed, &name, &architecture))
+            && !removed(package(&previous, &name, &architecture))
         {
             desired[&name] = json!({"action":"remove"});
         }
     }
     // Purge can remove the old entry entirely.
     for (name, old) in base.as_object().ok_or("invalid package baseline")? {
-        if installed(old) && !installed(&observed[name]) {
+        if installed(old) && removed(&observed[name]) {
             desired[name] = json!({"action":"remove"});
         }
     }
@@ -403,6 +413,10 @@ fn apt_plan(input: &str) -> Result<Vec<Value>, Error> {
             "action":if action=="**REMOVE**" {"remove"} else if action=="**CONFIGURE**" {"configure"} else {"unpack"}}));
     }
     Ok(actions)
+}
+
+pub(super) fn retains_status(input: &str) -> bool {
+    input.starts_with("processing:") || input.starts_with("status:") && input.contains(": error :")
 }
 
 pub(super) fn hook(
