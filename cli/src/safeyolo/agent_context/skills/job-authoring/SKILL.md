@@ -24,6 +24,12 @@ source and a proposal; the instance owner adopts it through existing host
 commands. Keep administrative and provider credentials outside the workload.
 Existing standing grants avoid repeated routine approvals.
 
+For a required GitHub Check Run, use `scripts/prepare_publication.py` with the
+selected instance and trusted verifier bundle. It proposes a pinned Linux job,
+separate reader/publisher grants and `publish_check` Work binding. It applies
+nothing. The host package includes the setup guide at
+`assets/docs/github-check-jobs.md` and the initial `assets/github-checks` bundle.
+
 Develop against the logical request/result contract: policy owns inputs,
 artifacts, engine, capabilities and limits; invocation supplies the subject.
 Use the bundle's Rust `ServiceCheck` or Python `service_checker.py` as the

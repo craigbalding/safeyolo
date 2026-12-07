@@ -2669,6 +2669,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "safeyolo-github-checks"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "ring",
+ "serde",
+ "serde_json",
+ "zeroize",
+]
+
+[[package]]
 name = "safeyolo-guest-archive"
 version = "0.1.0"
 dependencies = [
@@ -2791,6 +2802,7 @@ dependencies = [
  "safeyolo-boot",
  "safeyolo-circuits",
  "safeyolo-coord-timeline",
+ "safeyolo-github-checks",
  "safeyolo-guest-archive",
  "safeyolo-host-executor",
  "safeyolo-inspection",

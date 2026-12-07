@@ -2530,14 +2530,25 @@ async fn execute_refresh(
     )
     .map_err(|_| crate::oauth::TransportFailure::Protocol)?;
     let body = Bytes::copy_from_slice(refresh.body().expose_secret().as_bytes());
-    let request = Request::builder()
+    let mut request = Request::builder()
         .method(Method::POST)
         .uri(request_uri)
         .header(header::HOST, destination.authority.as_str())
         .header(header::CONTENT_TYPE, refresh.content_type())
         .header(header::CONTENT_LENGTH, body.len())
         .header(header::CONNECTION, "close")
-        .header(header::VIA, format!("1.1 {}", runtime.via_token))
+        .header(header::VIA, format!("1.1 {}", runtime.via_token));
+    if let Some(authorization) = refresh.authorization() {
+        let mut header = hyper::header::HeaderValue::from_str(authorization.expose_secret())
+            .map_err(|_| crate::oauth::TransportFailure::Protocol)?;
+        header.set_sensitive(true);
+        request = request
+            .header(header::AUTHORIZATION, header)
+            .header(header::USER_AGENT, "SafeYolo-App-token")
+            .header("accept", "application/vnd.github+json")
+            .header("x-github-api-version", "2026-03-10");
+    }
+    let request = request
         .body(full(body))
         .map_err(|_| crate::oauth::TransportFailure::Protocol)?;
     let (mut sender, connection) = refresh_http_handshake_phase(Some(phase_timeout), async {

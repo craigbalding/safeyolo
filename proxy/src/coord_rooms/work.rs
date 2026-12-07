@@ -925,6 +925,8 @@ fn prepare_change(
                     ..
                 } => {
                     automatic::resolve(
+                        configured,
+                        room,
                         &mut work,
                         actor,
                         &obligation_id,
@@ -1338,8 +1340,12 @@ pub(crate) fn offline(mut value: Value) -> Value {
         }
     } else if value["factory"].is_object()
         || value["automatic"].as_array().is_some_and(|a| {
-            a.iter()
-                .any(|r| r["binding"]["boundary"] == "verify_output")
+            a.iter().any(|r| {
+                matches!(
+                    r["binding"]["boundary"].as_str(),
+                    Some("verify_output" | "publish_check")
+                )
+            })
         })
     {
         value["acceptance_status"]["recorded_state"] = value["acceptance_status"]["state"].clone();

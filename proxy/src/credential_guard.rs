@@ -418,6 +418,10 @@ impl CredentialGuard {
             binding.update(b"codex-authorization\0");
             binding.update(&serde_json::to_vec(codex).expect("Codex scope"));
         }
+        if let Some(app) = &credential.github_app {
+            binding.update(b"github-app\0");
+            binding.update(&serde_json::to_vec(app).expect("GitHub App authority"));
+        }
         format!(
             "hmac256:{}",
             binding

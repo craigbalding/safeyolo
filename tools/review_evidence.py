@@ -324,7 +324,8 @@ def verify_hosted(repository: Path, head: str, run_id: int, artifact_id: int, sc
 
             # The artifact and test are sufficient; unrelated matrix jobs need
             # not finish before reporting. No archive member is executed.
-            return verify_record(repository, head, record, archived_checksum)
+            summary = verify_record(repository, head, record, archived_checksum)
+            return f"{summary} Actions artifact {artifact_id}, archive {digest}."
 
 
 def evidence_reference(body: str) -> str:
