@@ -1237,6 +1237,8 @@ pub(crate) fn requires_runtime(
     }))
 }
 
+// Reconciliation needs the current policy, participant and exact action context.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn resolve(
     configuration: &Configuration,
     room: &str,

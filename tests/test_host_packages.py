@@ -804,6 +804,11 @@ def prepare_package_inputs(tmp_path, monkeypatch, *, variant=None):
     (source / "docs").mkdir()
     (source / "docs/AGENTS.md").write_text("fixture baseline\n")
     shutil.copy2(REPO / "docs/signals.md", source / "docs/signals.md")
+    shutil.copy2(REPO / "docs/github-check-jobs.md", source / "docs/github-check-jobs.md")
+    shutil.copytree(REPO / "jobs/checks", source / "jobs/checks", ignore=shutil.ignore_patterns("__pycache__"))
+    (source / "tools/assurance").mkdir(parents=True)
+    shutil.copy2(REPO / "tools/review_evidence.py", source / "tools/review_evidence.py")
+    shutil.copy2(REPO / "tools/assurance/check_map_checksum.py", source / "tools/assurance/check_map_checksum.py")
     (source / "guest/rootfs").mkdir(parents=True)
     (source / "guest/rootfs/safeyolo-sudo").write_text("#!/bin/sh\nexit 0\n")
     shutil.copytree(REPO / "contrib", source / "contrib")
@@ -1141,12 +1146,18 @@ def test_native_bundle_archives_checked_bytes_and_private_runtime(package_inputs
         skill_path, = [name for name in names if name.endswith("/assets/skills/safeyolo/SKILL.md")]
         assert stream.extractfile(skill_path).read() == b"fixture skill\n- Keep the next instruction.\n"
         assert not any(name.endswith("/repo_map.py") for name in names)
-        for relative in ("repo-map.toml", "docs/AGENTS.md", "docs/signals.md", "contrib/codex-command.sh",
+        for relative in ("repo-map.toml", "docs/AGENTS.md", "docs/signals.md", "docs/github-check-jobs.md", "contrib/codex-command.sh",
                          "contrib/coord-mcp-bootstrap.sh", "contrib/safeyolo-coord-mcp-launcher.sh",
                          "contrib/codex-coord-host-setup.sh", "contrib/pi-host-setup.sh",
                          "contrib/pi-coord-host-setup.sh", "contrib/pi-coord-extension.ts"):
             path, = [name for name in names if name.endswith(f"/assets/{relative}")]
             assert stream.extractfile(path).read() == (package_inputs[0] / relative).read_bytes()
+        check_assets = {path.name: path for path in (package_inputs[0] / "jobs/checks").glob("*.py")}
+        check_assets["review_evidence_verifier.py"] = package_inputs[0] / "tools/review_evidence.py"
+        check_assets["check_map_checksum.py"] = package_inputs[0] / "tools/assurance/check_map_checksum.py"
+        for name, original in check_assets.items():
+            path, = [member for member in names if member.endswith(f"/assets/github-checks/{name}")]
+            assert stream.extractfile(path).read() == original.read_bytes()
         assert any(name.endswith("/libexec/tmux") for name in names)
         assert any(name.endswith("/assets/licenses/tmux.txt") for name in names)
         assert any(name.endswith("/LICENSE") for name in names)

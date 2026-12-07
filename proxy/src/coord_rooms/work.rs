@@ -778,6 +778,8 @@ pub(crate) fn mutate_prepared(
     let changed_at = work.updated_at;
     if action == "publish_output" {
         factory_policy::publication(&tx, &mut work, actor, operation, changed_at)?;
+        // Bind obligations after Factory selects the new output's review requirements.
+        automatic::retain(&configured, room, &mut work, &automatic, action, changed_at)?;
     }
     let result = record_change(&tx, &work, actor, operation, action, attestation)?;
     tx.execute("INSERT INTO coord_operations(principal_kind,principal_id,operation_type,operation_id,request_hash,outcome_kind,outcome_json,created_at) VALUES(?1,?2,?3,?4,?5,'success',?6,?7)", params![actor.kind(),actor.id(),operation_type,operation,request_hash,result.to_string(),changed_at])?;
@@ -1252,7 +1254,9 @@ fn prepare_change(
         }
     };
     work.updated_at = changed_at;
-    automatic::retain(configured, room, &mut work, automatic, action, changed_at)?;
+    if action != "publish_output" {
+        automatic::retain(configured, room, &mut work, automatic, action, changed_at)?;
+    }
     Ok((work, attestation))
 }
 

@@ -1,4 +1,4 @@
-"""Exercise native required publication with unavailable credentials and settled execution."""
+"""Exercise native publication custody, output identity and execution settlement."""
 
 from __future__ import annotations
 
@@ -86,11 +86,20 @@ independent=true
             "assignee": {"kind": "agent", "id": "ag-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}, "operation_id": "create-bound-output"})["work"]
         assert work["factory"]["reference"]["name"] == "example", "omitted Factory cannot bypass publication scope"
         work = mutate("alice", action(work, "claim"))["work"]
-        work = mutate("alice", action(work, "publish_output", expected_target_generation=0,
-            target_ref="https://github.com/owner/repo/pull/42/commits/" + "1" * 40, execution_outcome="succeeded", summary="fixture output"))["work"]
+        publication = action(work, "publish_output", expected_target_generation=0,
+            target_ref="https://github.com/owner/repo/pull/42/commits/" + "1" * 40, execution_outcome="succeeded",
+            summary="fixture output", operation_id="publish-bound-output")
+        work = mutate("alice", publication)["work"]
         work = read(work["work_id"])
         assert work["automatic"][0]["binding"]["boundary"] == "publish_check"
+        subject = json.loads(work["automatic"][0]["subject"]["value"])
+        assert subject["requirements_version"] == work["acceptance_requirements"]["version"]
         assert work["acceptance_status"]["state"] == "pending"
+        replay = mutate("alice", publication)["work"]
+        assert replay["target_generation"] == 1
+        assert replay["factory"]["current_checks"] == work["factory"]["current_checks"]
+        mutate("alice", {**publication, "summary": "changed input under the same operation"}, status=409)
+        assert read(work["work_id"])["version"] == work["version"]
         work = mutate("alice", action(work, "complete", short_result="execution settled while publication is unavailable"))["work"]
         assert work["state"] == "done"
         check_work = read(work["factory"]["current_checks"][0])
@@ -103,6 +112,32 @@ independent=true
         mutate("alice", action(work, "resolve_action", obligation_id="required_publication", outcome="completed",
             summary="a caller cannot certify publication", evidence_refs=[]), status=400)
         assert read(work["work_id"])["state"] == "done"
+
+        # A continued producer must publish a new output under its new claim.
+        previous = work
+        work = mutate("alice", action(work, "continue", reason="new evidence for the same assignment",
+            evidence_refs=["fixture:changed-evidence"], operation_id="continue-bound-output"))["work"]
+        assert work["claim_generation"] == 2 and work["state"] == "claimed"
+        assert work["automatic"][0]["claim_generation"] == 1
+        assert read(work["work_id"])["acceptance_status"]["state"] == "pending"
+        replacement = action(work, "publish_output", expected_target_generation=1,
+            target_ref="https://github.com/owner/repo/pull/42/commits/" + "2" * 40, execution_outcome="succeeded",
+            summary="replacement output", operation_id="replace-bound-output")
+        mutate("alice", {**replacement, "expected_generation": 1}, status=409)
+        work = mutate("alice", replacement)["work"]
+        assert work["target_generation"] == 2
+        assert len(work["automatic"]) == 1
+        obligation = work["automatic"][0]
+        assert obligation["claim_generation"] == 2 and obligation["target_generation"] == 2
+        subject = json.loads(obligation["subject"]["value"])
+        assert subject["target_ref"] == work["target_ref"]
+        assert subject["claim_generation"] == 2 and subject["target_generation"] == 2
+        assert subject["requirements_version"] == work["acceptance_requirements"]["version"]
+        assert work["factory"]["current_checks"] != previous["factory"]["current_checks"]
+        assert read(previous["factory"]["current_checks"][0])["review_status"]["subject_current"] is False
+        work = read(work["work_id"])
+        work = mutate("alice", action(work, "complete", short_result="replacement execution settled"))["work"]
+        assert work["state"] == "done" and read(work["work_id"])["acceptance_status"]["state"] == "pending"
         assert parent.accepts == 0, "missing grants must contact no provider"
 
         # Adoption also covers already-published issue Work without Factory metadata.
