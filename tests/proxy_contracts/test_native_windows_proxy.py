@@ -69,6 +69,32 @@ finally:
 """
 
 
+def wait_for_proxy_shutdown(process, ready, results, phase):
+    try:
+        return process.wait(timeout=15)
+    except subprocess.TimeoutExpired as error:
+        # Observe before the caller kills the proxy and removes its private
+        # instance. A timeout alone cannot locate the shutdown failure.
+        observed = {"phase": phase, "pid": process.pid, "returncode": process.poll()}
+        try:
+            ready.stat()
+        except FileNotFoundError:
+            observed["readiness"] = "absent"
+        except OSError as stat_error:
+            observed.update(readiness="unavailable", readiness_errno=stat_error.errno)
+        else:
+            observed["readiness"] = "present"
+        snapshot = json.dumps(observed, sort_keys=True)
+        error.add_note(f"Proxy shutdown observation before cleanup: {snapshot}")
+        try:
+            (results / "shutdown-timeout.json").write_text(snapshot + "\n")
+        except OSError as write_error:
+            # Keep the original timeout and its observation in captured stderr
+            # even if the results directory cannot accept the snapshot.
+            error.add_note(f"Could not save shutdown-timeout.json: {write_error}")
+        raise
+
+
 @unittest.skipUnless(os.name == "nt", "requires the native Windows binaries")
 class NativeWindowsProxy(unittest.TestCase):
     def test_startup_administration_storage_reload_and_shutdown(self):
@@ -236,7 +262,7 @@ class NativeWindowsProxy(unittest.TestCase):
                     self.assertEqual(json.loads(command("policy", "show").stdout)["effective"], active["effective"])
                     print("native configuration reload passed", flush=True)
                     control()
-                    self.assertEqual(process.wait(timeout=15), 0)
+                    self.assertEqual(wait_for_proxy_shutdown(process, ready, results, "before restart"), 0)
                     self.assertFalse(ready.exists(), "shutdown retained a readiness marker")
                     process = start()
                     state = observation(reload_id)
@@ -259,7 +285,7 @@ class NativeWindowsProxy(unittest.TestCase):
                         encrypted.write_bytes(saved)
                     self.assertEqual(proxy_credentials(), [])
                     control()
-                    self.assertEqual(process.wait(timeout=15), 0)
+                    self.assertEqual(wait_for_proxy_shutdown(process, ready, results, "after restart"), 0)
                     self.assertFalse(ready.exists(), "second shutdown retained a readiness marker")
                     self.assertFalse(marker in log_path.read_text(), "proxy log disclosed the synthetic vault secret")
                     self.assertFalse(token in log_path.read_text(), "proxy log disclosed its admin token")

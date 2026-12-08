@@ -1,14 +1,20 @@
-"""Check the fixture's console delivery and refusal paths without Windows APIs."""
+"""Check console delivery and retained shutdown failures without Windows APIs."""
 
+import contextlib
 import ctypes
+import errno
+import json
 import os
+import subprocess
 import sys
+import tempfile
 import threading
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from tests.proxy_contracts.test_native_windows_proxy import CONSOLE_EVENT
+from tests.proxy_contracts.test_native_windows_proxy import CONSOLE_EVENT, wait_for_proxy_shutdown
 
 PROXY_PID = 184700
 
@@ -95,6 +101,60 @@ class ConsoleEventFixture(unittest.TestCase):
     def test_missing_event_delivery_fails_the_helper(self):
         with self.assertRaisesRegex(RuntimeError, "did not receive its control event"):
             self.run_helper(delivered=False)
+
+
+class ShutdownFailureFixture(unittest.TestCase):
+    def proxy_process(self):
+        api = SimpleNamespace(pid=PROXY_PID, wait=lambda timeout: None,
+                              poll=lambda: None, kill=lambda: None, terminate=lambda: None)
+        process = mock.create_autospec(api, spec_set=True)
+        process.pid = PROXY_PID
+        process.poll.return_value = None
+        return process
+
+    def test_timeout_keeps_original_error_and_pre_cleanup_observation(self):
+        for readiness in ("present", "absent", "unavailable"):
+            with self.subTest(readiness=readiness), tempfile.TemporaryDirectory() as temporary:
+                results = Path(temporary)
+                ready = results / "ready.json"
+                if readiness == "present":
+                    ready.write_text("private instance content must not be copied")
+                process = self.proxy_process()
+                timeout = subprocess.TimeoutExpired("proxy", 15)
+                process.wait.side_effect = timeout
+                stat = PermissionError(errno.EACCES, "cannot inspect readiness") if readiness == "unavailable" else None
+                with contextlib.ExitStack() as cleanup:
+                    if stat is not None:
+                        cleanup.enter_context(mock.patch.object(Path, "stat", side_effect=stat, autospec=True))
+                    with self.assertRaises(subprocess.TimeoutExpired) as raised:
+                        wait_for_proxy_shutdown(process, ready, results, "before restart")
+                self.assertIs(raised.exception, timeout)
+                observed = json.loads((results / "shutdown-timeout.json").read_text())
+                self.assertEqual(observed, {"phase": "before restart", "pid": PROXY_PID,
+                                           "returncode": None, "readiness": readiness,
+                                           **({"readiness_errno": errno.EACCES} if stat else {})})
+                self.assertIn(json.dumps(observed, sort_keys=True), timeout.__notes__[0])
+                process.wait.assert_called_once_with(timeout=15)
+                process.kill.assert_not_called()
+                process.terminate.assert_not_called()
+
+    def test_snapshot_write_failure_does_not_replace_timeout(self):
+        process = self.proxy_process()
+        process.wait.side_effect = subprocess.TimeoutExpired("proxy", 15)
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            with self.assertRaises(subprocess.TimeoutExpired) as raised:
+                wait_for_proxy_shutdown(process, root / "ready", root / "missing-results", "after restart")
+        self.assertIn('"readiness": "absent"', raised.exception.__notes__[0])
+        self.assertIn("Could not save shutdown-timeout.json", raised.exception.__notes__[1])
+
+    def test_normal_exit_status_is_preserved_without_timeout_snapshot(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            results = Path(temporary)
+            process = self.proxy_process()
+            process.wait.return_value = 7
+            self.assertEqual(wait_for_proxy_shutdown(process, results / "ready", results, "before restart"), 7)
+            self.assertEqual(list(results.iterdir()), [])
 
 
 if __name__ == "__main__":
