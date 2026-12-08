@@ -1,0 +1,81 @@
+name: Guest rollback self-disable test 8798a080
+on:
+  push:
+    branches: [codex/test-guest-workflow-self-disable-8798a080]
+
+permissions:
+  actions: write
+  contents: read
+  packages: write
+
+jobs:
+  rollback:
+    if: github.repository == 'craigbalding/safeyolo'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TEST_PACKAGE: ghcr.io/craigbalding/safeyolo-rollback-self-disable-test-8798a080
+      TEST_WORKFLOW: guest-rollback-self-disable-test-8798a080.yml
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Seed two disposable OCI artifacts
+        run: |
+          scripts/install_oras.sh "$RUNNER_TEMP/bin"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          export PATH="$RUNNER_TEMP/bin:$PATH"
+          printf '%s' "$GH_TOKEN" | oras login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          cd "$RUNNER_TEMP"
+          printf 'stand-in for the previously accepted guest\n' > accepted.txt
+          printf 'stand-in for the current guest\n' > current.txt
+          oras push "$TEST_PACKAGE:accepted" --annotation "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" accepted.txt:text/plain
+          oras push "$TEST_PACKAGE:compat-v1" --annotation "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" current.txt:text/plain
+          accepted=$(oras resolve "$TEST_PACKAGE:accepted")
+          current=$(oras resolve "$TEST_PACKAGE:compat-v1")
+          test "$accepted" != "$current"
+          echo "ACCEPTED_DIGEST=$accepted" >> "$GITHUB_ENV"
+          echo "CURRENT_DIGEST=$current" >> "$GITHUB_ENV"
+      - name: Disable this workflow and run the publisher's tag write and readback
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import sys
+
+          from scripts import guest_release as release
+
+          release.WORKFLOW_ENDPOINT = f"actions/workflows/{os.environ['TEST_WORKFLOW']}"
+          release.selection.GUEST_WORKFLOW = f".github/workflows/{os.environ['TEST_WORKFLOW']}"
+          release.selection.GUEST_REPOSITORY = os.environ["TEST_PACKAGE"]
+
+          # A branch push seeds authorization and prior acceptance. Production
+          # rollback code performs the actual audit writes, pause, tag and readback.
+          release.operator_decision = lambda job, index, reason, branch, context: {
+              "index_digest": release.selection.digest(index),
+              "reason": reason,
+              "approved_by": os.environ["GITHUB_ACTOR"],
+          }
+          release.previous_acceptance = lambda index, compatibility, branch: {
+              "fixture": "seeded acceptance for the isolated guest rollback test"
+          }
+          assert release.selection.gh(release.WORKFLOW_ENDPOINT)["state"] == "active"
+          sys.argv = ["guest_release.py", "rollback", "--index", os.environ["ACCEPTED_DIGEST"],
+                      "--reason", "Verify this workflow can finish rollback after disabling itself"]
+          release.main()
+
+          target = os.environ["ACCEPTED_DIGEST"]
+          index, _ = release.selection.manifest(f"{release.selection.GUEST_REPOSITORY}@{target}")
+          decisions = release.records(index, release.DECISION)
+          final = next(row for row in decisions if row["decision"] == "rolled-back")
+          assert final["old_index"] == os.environ["CURRENT_DIGEST"]
+          assert final["new_index"] == final["registry_readback"] == target
+          assert final["publication_pause"] == "disabled_manually"
+          print(json.dumps(final, indent=2))
+          PY
+      - name: Independently read the disabled state and compatibility tag
+        run: |
+          state=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$TEST_WORKFLOW" --jq .state)
+          digest=$(oras resolve "$TEST_PACKAGE:compat-v1")
+          printf 'Workflow state %s\nRegistry digest %s\n' "$state" "$digest"
+          test "$state" = disabled_manually
+          test "$digest" = "$ACCEPTED_DIGEST"
