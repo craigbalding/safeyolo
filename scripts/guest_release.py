@@ -11,6 +11,7 @@ import sys
 import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
+from time import sleep
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tests.blackbox.selections import SECTIONS
@@ -728,7 +729,13 @@ def rollback(args: argparse.Namespace) -> dict:
         attach(index, DECISION, result)
         result["publication_pause"] = "requested"
         command("gh", "api", "--method", "PUT", f"repos/{selection.REPOSITORY}/{WORKFLOW_ENDPOINT}/disable")
-        result["publication_pause"] = selection.gh(WORKFLOW_ENDPOINT)["state"]
+        # GitHub can acknowledge the disable before its read endpoint reflects it.
+        for attempt in range(16):
+            if attempt:
+                sleep(2)
+            result["publication_pause"] = selection.gh(WORKFLOW_ENDPOINT)["state"]
+            if result["publication_pause"] == "disabled_manually":
+                break
         if result["publication_pause"] != "disabled_manually":
             raise ValueError("guest publication workflow disable could not be verified")
         readback = channel(args.compatibility)

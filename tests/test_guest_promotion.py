@@ -423,6 +423,19 @@ def test_rollback_pauses_promotion_and_retains_readback(rollback_fixture, monkey
     assert sum(write[:2] == ("oras", "tag") for write in state["writes"]) == 1
 
 
+def test_rollback_waits_for_disable_to_be_visible(rollback_fixture, monkeypatch):
+    args, state, _ = rollback_fixture
+    states = iter(["active", "disabled_manually"])
+    github = release.selection.gh
+    monkeypatch.setattr(release.selection, "gh", lambda endpoint: {"state": next(states)}
+                        if endpoint == release.WORKFLOW_ENDPOINT else github(endpoint))
+    waits = []
+    monkeypatch.setattr(release, "sleep", waits.append)
+    assert release.rollback(args)["decision"] == "rolled-back"
+    assert waits == [2]
+    assert state["index"] == args.index
+
+
 @pytest.mark.parametrize(("field", "value"), [("decision", "qualified"), ("compatibility", "v2"),
                                                ("registry_readback", "sha256:" + "f" * 64)])
 def test_rollback_requires_prior_acceptance_for_channel(rollback_fixture, field, value):
@@ -438,6 +451,7 @@ def test_rollback_holds_when_pause_cannot_be_confirmed(rollback_fixture, monkeyp
     github = release.selection.gh
     monkeypatch.setattr(release.selection, "gh", lambda endpoint: {"state": "active"}
                         if endpoint == release.WORKFLOW_ENDPOINT else github(endpoint))
+    monkeypatch.setattr(release, "sleep", lambda seconds: None)
     with pytest.raises(release.PromotionFailure, match="disable could not be verified"):
         release.rollback(args)
     assert state["receipts"][-1]["decision"] == "held"
