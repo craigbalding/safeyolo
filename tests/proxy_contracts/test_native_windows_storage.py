@@ -4,6 +4,7 @@ Run prepare as the owner, attach a disposable VHDX through the protected
 consumer, then run other and owner. Keep the VM Off during file access.
 This checks host NTFS access; it does not mount a project inside a guest.
 Run control alone to check the native probes without a CLI or VM.
+Run create-control alone to check exclusive-create results on disposable files.
 """
 
 from __future__ import annotations
@@ -118,6 +119,65 @@ def probe_access(native, path: Path, *, directory=False) -> list[dict]:
     ]
 
 
+def require_project_create_denied(kernel, path: Path, steps: list[dict]) -> None:
+    """Retain the native create-new result before checking the denial."""
+    kernel.CreateFileW.argtypes = [ctypes.c_wchar_p, ctypes.c_uint32, ctypes.c_uint32,
+                                   ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p]
+    kernel.CreateFileW.restype = ctypes.c_void_p
+    kernel.CloseHandle.argtypes = [ctypes.c_void_p]
+    kernel.CloseHandle.restype = ctypes.c_int
+    # Match the write-only, exclusive-create operation without the CRT's
+    # errno translation: GENERIC_WRITE, share read/write, CREATE_NEW.
+    handle = kernel.CreateFileW(str(path), 0x40000000, 3, None, 1, 0x80, None)
+    created = handle != ctypes.c_void_p(-1).value
+    step = {"name": "create-project-file", "path": str(path), "api": "CreateFileW",
+            "winerror": 0 if created else ctypes.get_last_error()}
+    steps.append(step)
+    if created:
+        closed = kernel.CloseHandle(handle)
+        step["close_winerror"] = 0 if closed else ctypes.get_last_error()
+        raise AssertionError("other account created a project file; retain it for diagnosis")
+    assert step["winerror"] == 5, "missing paths, sharing failures and existing files are not ACL denial"
+
+
+def exclusive_create_control(kernel, root: Path, sid: str, icacls: Path, capture, report: dict) -> None:
+    """Check real create success, existing/missing paths and denied creation."""
+    root.mkdir(exist_ok=False)
+    denied = root / "denied"
+    denied.mkdir()
+    try:
+        changed = capture("create-control-acl", [
+            icacls, denied, "/inheritance:r", "/grant:r", f"*{sid}:(RD)",
+        ])
+        assert changed.returncode == 0
+        observed = capture("create-control-acl-readback", [icacls, denied])
+        assert observed.returncode == 0
+        for path, expected in ((root / "created.txt", 0), (root / "created.txt", 80),
+                               (root / "missing/new.txt", 3), (denied / "new.txt", 5)):
+            before = len(report["steps"])
+            try:
+                require_project_create_denied(kernel, path, report["steps"])
+            except AssertionError:
+                # The control expects success and non-ACL errors to fail the
+                # same assertion used by the real second-account phase.
+                assert expected != 5
+            else:
+                assert expected == 5
+            assert len(report["steps"]) == before + 1
+            step = report["steps"][-1]
+            assert step["winerror"] == expected, step
+            if expected == 0:
+                assert step["close_winerror"] == 0 and path.is_file(), step
+                assert path.stat().st_size == 0
+    finally:
+        restored = capture("create-control-restore", [icacls, denied, "/reset"])
+        assert restored.returncode == 0, f"ACL restoration failed: {denied}"
+    # Retain scratch files on a failed assertion. Only successful controls clean up.
+    (root / "created.txt").unlink()
+    denied.rmdir()
+    root.rmdir()
+
+
 def narrow_rights_control(native, root: Path, sid: str, icacls: Path, capture, report: dict) -> None:
     """Detect individual allowed rights despite generic refusal on disposable NTFS objects."""
     root.mkdir(exist_ok=False)
@@ -161,7 +221,7 @@ def narrow_rights_control(native, root: Path, sid: str, icacls: Path, capture, r
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--mode", choices=("control", "prepare", "other", "owner"), required=True)
+    parser.add_argument("--mode", choices=("control", "create-control", "prepare", "other", "owner"), required=True)
     parser.add_argument("--cli", type=Path)
     parser.add_argument("--cli-sha256")
     parser.add_argument("--binary-source")
@@ -174,7 +234,7 @@ def main() -> None:
     args = parser.parse_args()
     if sys.platform != "win32":
         parser.error("requires native Windows; no Windows storage claim can pass here")
-    if args.mode != "control":
+    if args.mode not in ("control", "create-control"):
         for name in ("cli", "cli_sha256", "binary_source", "owner_sid", "caller_sid", "root"):
             if getattr(args, name) is None:
                 parser.error(f"{args.mode} requires --{name.replace('_', '-')}")
@@ -236,13 +296,16 @@ $principal = [Security.Principal.WindowsPrincipal]::new($id)
         token = json.loads(identity.stdout)
         report["token"] = token
         assert not token["admin"] and not token["hyperv_admin"]
-        if args.mode != "control":
+        if args.mode not in ("control", "create-control"):
             assert token["sid"] == args.caller_sid
             assert (args.caller_sid == args.owner_sid) is (args.mode != "other")
         if args.mode in ("control", "prepare"):
             narrow_rights_control(native, args.result / "acl-control", token["sid"],
                                   Path(system.value) / "icacls.exe", capture, report)
-        if args.mode == "control":
+        if args.mode == "create-control":
+            exclusive_create_control(kernel, args.result / "create-control", token["sid"],
+                                     Path(system.value) / "icacls.exe", capture, report)
+        if args.mode in ("control", "create-control"):
             report["passed"] = True
             return
         report["cli_sha256"] = sha256(args.cli)
@@ -301,14 +364,7 @@ $principal = [Security.Principal.WindowsPrincipal]::new($id)
                         assert error.winerror == 5, "missing paths or sharing failures are not ACL denial"
                     else:
                         raise AssertionError(f"other account enumerated {relative}")
-                try:
-                    descriptor = os.open(args.root / "project/other-created.txt", os.O_WRONLY | os.O_CREAT | os.O_EXCL)
-                except OSError as error:
-                    report["steps"].append({"name": "create-project-file", "winerror": error.winerror})
-                    assert error.winerror == 5
-                else:
-                    os.close(descriptor)
-                    raise AssertionError("other account created a project file; retain it for diagnosis")
+                require_project_create_denied(kernel, args.root / "project/other-created.txt", report["steps"])
                 cli("other-vault-list", "credentials", "list", allowed=False)
             else:
                 assert not (args.root / "project/other-created.txt").exists()

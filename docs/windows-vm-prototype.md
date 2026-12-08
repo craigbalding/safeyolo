@@ -225,6 +225,26 @@ another attempt. The `prepare` phase also runs this control before creating
 the project or instance. This control proves probe sensitivity only; the
 two-account checks against actual storage remain required.
 
+To check the exclusive-create probe separately, use the same ordinary
+PowerShell session, `$Python` and `$StorageFixture`. Set `$CreateResult` to
+a new absolute, caller-writable result directory. This control creates a
+disposable directory with list-only access for the caller. It restores that
+directory's inherited permissions before returning. It needs no CLI, VM or
+real private storage, and does not repeat the seven narrow-rights controls:
+
+```powershell
+& $Python $StorageFixture --mode create-control --result $CreateResult
+if ($LASTEXITCODE -ne 0) { throw 'Create control failed; inspect the retained result and restoration' }
+```
+
+Expected result: `passed: true` and four `create-project-file` steps with
+native errors 0 (created), 80 (already exists), 3 (missing parent) and 5
+(access denied). The successful handle was closed. Successful controls remove
+the `create-control` scratch directory. A failed control retains its files
+for diagnosis. Portable regression tests separately check that error 32
+(sharing violation) fails and only error 5 reaches the existing vault-list
+step. Those modeled results do not prove native Windows behavior.
+
 In the enrolled owner's ordinary PowerShell session, bind `$Python`,
 `$StorageFixture` and `$Cli` to the verified executables and fixture.
 Bind `$CliHash` and `$BinarySource` to that CLI's SHA-256 and full build
@@ -308,6 +328,14 @@ refusing a generic bundle alone does not establish data-access refusal.
 Directory enumeration,
 project-file creation and the native vault-list command must also refuse.
 A missing path or sharing violation fails the fixture.
+The exclusive-create probe calls
+[`CreateFileW`](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createfilew)
+with write access and `CREATE_NEW`. It records the native error before checking
+for access-denied 5. It does not infer a Windows error from the C runtime's
+`errno`, which the Windows `os.open` path in
+[CPython 3.12.10](https://github.com/python/cpython/blob/v3.12.10/Modules/posixmodule.c#L9555-L9586)
+uses. Unexpected creation closes the handle, fails the fixture and leaves
+the file for diagnosis. Only genuine access denial continues to the vault check.
 
 The owner must retain those access rights, read the vault's stored metadata,
 and edit then restore the project file. The owner compares the prepared
