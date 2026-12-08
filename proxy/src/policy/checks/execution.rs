@@ -12,6 +12,7 @@ use std::{
 };
 use tokio::sync::{Semaphore, watch};
 use zeroize::Zeroize;
+pub(crate) mod publication;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -191,6 +192,15 @@ impl Checks {
         runtime: &'a Runtime,
         state: &'a RuntimeState,
     ) -> futures_util::future::BoxFuture<'a, std::result::Result<Evidence, Error>> {
+        if self
+            .checks
+            .get(name)
+            .is_some_and(|c| c.publication.is_some())
+        {
+            return Box::pin(async {
+                Err("effectful publication is not a passive challenge predicate".into())
+            });
+        }
         self.invoke_adopted(name, None, subject, runtime, state, false, false, None)
     }
 
@@ -294,6 +304,29 @@ impl Checks {
                 execution: None,
                 feed_version: None,
             };
+            if check.publication.is_some() {
+                if capture_issue || (action && invocation_id.is_none()) {
+                    return Err(
+                        "a publisher cannot be used as an unrelated automatic action".into(),
+                    );
+                }
+                let mut unavailable = entry.clone();
+                let result =
+                    publication::invoke(self, name, check, entry, runtime, state, invocation_id)
+                        .await;
+                if let Err(error) = &result
+                    && let Some(refusal) =
+                        error.downcast_ref::<safeyolo_github_checks::transport::LocalRefusal>()
+                {
+                    // Intake and verifier metadata reads use the same request
+                    // boundary as writes; retain their actionable local cause.
+                    unavailable.unavailable = Some(error.to_string());
+                    unavailable.execution = Some(json!({"publication_refusal":refusal,
+                        "publication_recovery":refusal.recovery()}));
+                    return Ok(unavailable);
+                }
+                return result;
+            }
             self.execute(
                 name,
                 check,
@@ -323,6 +356,10 @@ impl Checks {
             let mut evidence = self.collect(request, stage).await?;
             for (name, entry) in &mut evidence {
                 let check = &self.checks[name];
+                if check.publication.is_some() {
+                    entry.unavailable=Some("publication requires an explicit adopted invocation or native Work obligation".into());
+                    continue;
+                }
                 if !matches!(
                     check.source,
                     EvidenceSource::Job { .. } | EvidenceSource::Service { .. }
@@ -448,6 +485,7 @@ impl Checks {
             .clone();
         if !action
             && !capture_issue
+            && check.publication.is_none()
             && let Some(mut result) = self.execution.cached(name, &key, check)?
         {
             result.acquisition = "reused_live_evidence".into();
@@ -834,6 +872,21 @@ async fn run(
                 .prefix("check-input-")
                 .tempdir_in(parent)?;
             tokio::fs::write(input_directory.path().join("request.json"), &input).await?;
+            let staged = if let Some(publication) = &check.publication {
+                Some(
+                    publication::stage(
+                        publication,
+                        &entry,
+                        &job,
+                        input_directory.path(),
+                        runtime,
+                        state,
+                    )
+                    .await?,
+                )
+            } else {
+                None
+            };
             let result = crate::jobs::run_check(
                 config,
                 &job,
@@ -843,6 +896,7 @@ async fn run(
             )
             .await?;
             let execution = json!({"kind":"job","engine":result.engine,"outcome_source":result.outcome_source,
+                "staged_inputs":staged,
                 "runtime_report":result.runtime_report,"helper_process_status":result.helper_process_status,
                 "run_id":result.run_id,"gate_principal":result.gate_principal,
                 "authorization_principal":result.authorization_principal,"definition_digest":digest,
@@ -935,6 +989,7 @@ async fn run(
                 &operation.gate_id,
                 stack,
                 &directory.path().join("p.sock"),
+                None,
             )?;
             let mut observed_status = None;
             let mut request_started = false;

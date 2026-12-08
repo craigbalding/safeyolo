@@ -705,6 +705,7 @@ The supported Coord boundaries are:
 |---|---|---|
 | `admit_issue` | `github_issue` | Before creating ordinary issue Work, claiming it, reassigning it or continuing it, require the adopted predicate or effectful prerequisite. The value subject is the canonical positive issue number. The binding's repository must equal the job's policy-owned `inputs.repository`. |
 | `verify_output` | `published_artifact` | Retain the output and a verification obligation together. Invoke the job automatically, then hold `decide_acceptance` approval until its predicate qualifies for those exact bytes and that output generation. |
+| `publish_check` | `published_work` | Retain a named publisher obligation with the exact output. Require its positive verifier finding and confirmed GitHub Check Run before successful output acceptance. Execution completion remains available. |
 | `after_complete` | `completed_work` | Retain a follow-up with ordinary Work completion. Dispatch the action under its separately adopted capabilities. Its failure or uncertain result cannot prevent or undo the committed completion. |
 
 Bindings also name the room and approved factory. Issue admission applies to
@@ -883,6 +884,9 @@ replace the subject or remove the prerequisite.
 Effectful prerequisites are supported at `admit_issue`. `verify_output`
 retains its passive predicate semantics. `after_complete` retains its
 operator-only reconciliation and `retry = "never"` semantics described below.
+The separate [`publish_check` boundary](github-check-jobs.md) uses adopted
+verifier jobs, host App credentials and the existing operation ledger for
+required GitHub publication at output acceptance.
 
 ### Retain and verify an exact small artifact
 

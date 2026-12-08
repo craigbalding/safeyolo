@@ -886,7 +886,7 @@ pub fn tools() -> Vec<Value> {
     );
     add(
         "read_work_prerequisite",
-        "Read a durable before-admission action invocation, including before Work exists. Supply the invocation ID from the held protected operation. Current room receive authority is required. Inspect exact request, binding, reached state, attempts and version before recovery. The record does not imply exactly-once remote effects or protected completion.",
+        "Read a durable before-admission prerequisite or required native publisher invocation. Supply the reported invocation ID. Current room receive authority is required; publisher reads also require its retained native Work in that room. Inspect the exact subject, binding, verifier finding and reached publication before recovery. The record does not imply exactly-once remote effects or output acceptance.",
         json!({"room_name":string,"invocation_id":string}),
         &["room_name", "invocation_id"],
     );

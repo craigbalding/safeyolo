@@ -748,14 +748,18 @@ async fn credentials_inner(config_path: &Path, arguments: &[String]) -> Result<(
                     "--client-id",
                     "--client-secret-file",
                     "--expires-at",
+                    "--app-id",
+                    "--installation-id",
+                    "--repository",
+                    "--permissions-file",
                     "--storage",
                     "--passphrase-file",
                 ]
             };
             validate_options(&fields, allowed)?;
             let kind = *fields.get("--type").unwrap_or(&"bearer");
-            if !matches!(kind, "bearer" | "api_key" | "oauth2") {
-                return Err("type must be bearer, api_key, or oauth2".into());
+            if !matches!(kind, "bearer" | "api_key" | "oauth2" | "github_app") {
+                return Err("type must be bearer, api_key, oauth2, or github_app".into());
             }
             if kind == "oauth2"
                 && (!fields.contains_key("--refresh-token-file")
@@ -766,7 +770,55 @@ async fn credentials_inner(config_path: &Path, arguments: &[String]) -> Result<(
             if name.is_empty() {
                 return Err("credential name is required".into());
             }
-            let mut record = if command == "reference" {
+            let mut record = if kind == "github_app" {
+                if command != "add"
+                    || [
+                        "--value-file",
+                        "--value-env",
+                        "--stdin",
+                        "--refresh-token-file",
+                        "--token-url",
+                        "--expires-at",
+                    ]
+                    .iter()
+                    .any(|k| fields.contains_key(k))
+                {
+                    return Err("GitHub App setup requires host key and binding options; token values and external references are not accepted".into());
+                }
+                let app = safeyolo_github_checks::App {
+                    app_id: fields
+                        .get("--app-id")
+                        .ok_or("--app-id is required")?
+                        .parse()?,
+                    installation_id: fields
+                        .get("--installation-id")
+                        .ok_or("--installation-id is required")?
+                        .parse()?,
+                    repository: fields
+                        .get("--repository")
+                        .ok_or("--repository is required")?
+                        .to_string(),
+                    permissions: serde_json::from_slice(&std::fs::read(
+                        fields
+                            .get("--permissions-file")
+                            .ok_or("--permissions-file is required")?,
+                    )?)?,
+                };
+                app.validate()?;
+                let key = file_secret(
+                    fields
+                        .get("--client-secret-file")
+                        .ok_or("--client-secret-file is required")?,
+                )?;
+                app.token_request(
+                    key.expose_secret(),
+                    time::OffsetDateTime::now_utc().unix_timestamp(),
+                )?;
+                let mut record = Credential::new(name, kind, Secret::new(""));
+                record.github_app = Some(app);
+                record.client_secret = Some(key);
+                record
+            } else if command == "reference" {
                 if fields.get("--provider") != Some(&"onepassword") {
                     return Err("provider must be onepassword".into());
                 }
@@ -791,10 +843,12 @@ async fn credentials_inner(config_path: &Path, arguments: &[String]) -> Result<(
                 .get("--refresh-token-file")
                 .map(|path| file_secret(path))
                 .transpose()?;
-            record.client_secret = fields
-                .get("--client-secret-file")
-                .map(|path| file_secret(path))
-                .transpose()?;
+            if record.client_secret.is_none() {
+                record.client_secret = fields
+                    .get("--client-secret-file")
+                    .map(|path| file_secret(path))
+                    .transpose()?;
+            }
             record.token_url = fields.get("--token-url").map(|value| value.to_string());
             record.client_id = fields.get("--client-id").map(|value| value.to_string());
             record.expires_at = fields.get("--expires-at").map(|value| value.to_string());

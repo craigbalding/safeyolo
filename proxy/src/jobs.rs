@@ -2,7 +2,7 @@
 
 mod hyperlight;
 pub(crate) use hyperlight::clear_templates as clear_hyperlight_templates;
-mod input;
+pub(crate) mod input;
 #[cfg(target_os = "macos")]
 mod macos;
 mod mediated;

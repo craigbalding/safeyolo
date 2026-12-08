@@ -324,7 +324,20 @@ def verify_hosted(repository: Path, head: str, run_id: int, artifact_id: int, sc
 
             # The artifact and test are sufficient; unrelated matrix jobs need
             # not finish before reporting. No archive member is executed.
-            return verify_record(repository, head, record, archived_checksum)
+            summary = verify_record(repository, head, record, archived_checksum)
+            return f"{summary} Actions artifact {artifact_id}, archive {digest}."
+
+
+def verify_no_binary_decision(record: dict, head: str, reference: str) -> str:
+    """Consume existing verifier output from an operator-selected reviewer root."""
+    summary = record.get("summary", "")
+    prefix = "Trusted review found no binary needed: "
+    if (record.get("check_name") != CHECK or record.get("head") != head
+            or record.get("passed") is not True or record.get("reference") != reference
+            or not isinstance(summary, str) or not summary.startswith(prefix)
+            or not summary[len(prefix):].strip()):
+        raise ValueError("trusted no-binary decision differs from this PR/head or has no qualifying reason")
+    return summary
 
 
 def evidence_reference(body: str) -> str:

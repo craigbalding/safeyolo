@@ -2530,14 +2530,25 @@ async fn execute_refresh(
     )
     .map_err(|_| crate::oauth::TransportFailure::Protocol)?;
     let body = Bytes::copy_from_slice(refresh.body().expose_secret().as_bytes());
-    let request = Request::builder()
+    let mut request = Request::builder()
         .method(Method::POST)
         .uri(request_uri)
         .header(header::HOST, destination.authority.as_str())
         .header(header::CONTENT_TYPE, refresh.content_type())
         .header(header::CONTENT_LENGTH, body.len())
         .header(header::CONNECTION, "close")
-        .header(header::VIA, format!("1.1 {}", runtime.via_token))
+        .header(header::VIA, format!("1.1 {}", runtime.via_token));
+    if let Some(authorization) = refresh.authorization() {
+        let mut header = hyper::header::HeaderValue::from_str(authorization.expose_secret())
+            .map_err(|_| crate::oauth::TransportFailure::Protocol)?;
+        header.set_sensitive(true);
+        request = request
+            .header(header::AUTHORIZATION, header)
+            .header(header::USER_AGENT, "SafeYolo-App-token")
+            .header("accept", "application/vnd.github+json")
+            .header("x-github-api-version", "2026-03-10");
+    }
+    let request = request
         .body(full(body))
         .map_err(|_| crate::oauth::TransportFailure::Protocol)?;
     let (mut sender, connection) = refresh_http_handshake_phase(Some(phase_timeout), async {
@@ -5248,6 +5259,9 @@ where
             if named_checks_apply {
                 policy_checks::current(&runtime, &state, identity)?;
             }
+            if let Some(transport) = upgrades.publication_transport.get() {
+                transport.dispatch();
+            }
             (
                 sender.send_request(request).await.inspect_err(|_| {
                     recording.failure("http_send_or_headers", "http_error", None)
@@ -5311,6 +5325,9 @@ where
             .await?;
             if named_checks_apply {
                 policy_checks::current(&runtime, &state, identity)?;
+            }
+            if let Some(transport) = upgrades.publication_transport.get() {
+                transport.dispatch();
             }
             (
                 sender.send_request(request).await.inspect_err(|error| {
@@ -5870,6 +5887,16 @@ pub(crate) fn serve_request(
             event.severity = crate::audit::Severity::Medium;
             event.decision = Some(crate::audit::Decision::Log);
             if runtime.audit.emit(event).is_err() {
+                if let Some(transport) = upgrades.publication_transport.get() {
+                    transport.local_response(
+                        &request_id,
+                        502,
+                        "audit",
+                        None,
+                        None,
+                        "request audit unavailable",
+                    );
+                }
                 let mut reply = response(StatusCode::BAD_GATEWAY, "Proxy request failed");
                 if docker_selected {
                     docker::client_error(&mut reply).await;
@@ -6031,7 +6058,7 @@ pub(crate) fn serve_request(
                 forward(
                     runtime.clone(),
                     state.clone(),
-                    upgrades,
+                    upgrades.clone(),
                     allow_upgrades,
                     &identity,
                     &request_id,
@@ -6079,6 +6106,7 @@ pub(crate) fn serve_request(
         let local_live_response = result
             .as_ref()
             .is_ok_and(|(reply, _)| reply.extensions().get::<live_view::Upstream>().is_none());
+        let failure = result.as_ref().err().map(ToString::to_string);
         let (mut reply, decision) = result.unwrap_or_else(|error| {
             if error.is::<AdminPortAccess>() {
                 return (admin_rejection(), "admin_port_access".into());
@@ -6095,6 +6123,19 @@ pub(crate) fn serve_request(
         });
         if docker_request {
             docker::client_error(&mut reply).await;
+        }
+        if reply.extensions().get::<live_view::Upstream>().is_none()
+            && let Some(transport) = upgrades.publication_transport.get()
+        {
+            let text = |name: &'static str| reply.headers().get(name).and_then(|v| v.to_str().ok());
+            transport.local_response(
+                &request_id,
+                reply.status().as_u16(),
+                text("x-blocked-by").unwrap_or("proxy"),
+                text("x-safeyolo-approval-id"),
+                text("retry-after"),
+                failure.as_deref().unwrap_or(&decision),
+            );
         }
         // Hyper's HTTP/2 server can send DATA for a HEAD response. Local
         // refusals must end after the headers, while keeping their decision

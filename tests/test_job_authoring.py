@@ -40,7 +40,7 @@ existing="existing.txt"
     (root / "assets/services").mkdir()
     shutil.copyfile(REPO / "cli/src/safeyolo/services/github.yaml", root / "assets/services/github.yaml")
     for name in ("runtime.json", "safeyolo-hyperlight", "python.cpio", "core.elf", "checker.py",
-                 "service_checker.py", "artifact_checker.py"):
+                 "service_checker.py", "artifact_checker.py", "network_checker.py", "task_action_checker.py"):
         (runtime / name).write_text(name)
     spec = importlib.util.spec_from_file_location("builder", REPO / "scripts/build_hyperlight_jobs.py")
     builder = importlib.util.module_from_spec(spec)
