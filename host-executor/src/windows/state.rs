@@ -412,10 +412,10 @@ mod tests {
             std::fs::remove_dir_all(&self.0).unwrap();
         }
     }
-    fn grant_public_read(path: &Path) {
+    fn grant_access(path: &Path, entry: &str) {
         let output = Command::new("icacls.exe")
             .arg(path)
-            .args(["/grant", "*S-1-1-0:(R)"])
+            .args(["/grant", entry])
             .output()
             .unwrap();
         assert!(
@@ -423,6 +423,56 @@ mod tests {
             "{}",
             String::from_utf8_lossy(&output.stderr)
         );
+    }
+    fn grant_public_read(path: &Path) {
+        grant_access(path, "*S-1-1-0:(R)");
+    }
+
+    #[test]
+    fn owner_rights_is_private_on_leaves_and_ancestors() {
+        let root = Scratch::new();
+        let path = root.0.join("secret");
+        let mut file = create_private_state_file(&path).unwrap();
+        file.write_all(b"retained").unwrap();
+        drop(file);
+        grant_access(&path, "*S-1-3-4:(F)");
+        let mut contents = Vec::new();
+        read_private_state_file(&path)
+            .unwrap()
+            .read_to_end(&mut contents)
+            .unwrap();
+        assert_eq!(contents, b"retained");
+        drop(open_private_state_file(&path).unwrap());
+        drop(append_private_state_file(&path).unwrap());
+        validate_owned_path(&path, false, true).unwrap();
+
+        grant_access(&root.0, "*S-1-3-4:(F)");
+        create_private_state_directory(&root.0).unwrap();
+        // New state validates the same owner-relative entry as an ancestor,
+        // where replacement rights rather than leaf read rights matter.
+        drop(create_private_state_file(&root.0.join("new-secret")).unwrap());
+        drop(read_private_state_file(&path).unwrap());
+    }
+
+    #[test]
+    fn owner_rights_does_not_hide_unrelated_leaf_or_ancestor_access() {
+        let root = Scratch::new();
+        let path = root.0.join("secret");
+        let mut file = create_private_state_file(&path).unwrap();
+        file.write_all(b"retained").unwrap();
+        drop(file);
+        grant_access(&path, "*S-1-3-4:(F)");
+        grant_public_read(&path);
+        assert!(read_private_state_file(&path).is_err());
+        assert!(open_private_state_file(&path).is_err());
+        assert!(append_private_state_file(&path).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"retained");
+
+        grant_access(&root.0, "*S-1-3-4:(F)");
+        grant_access(&root.0, "*S-1-1-0:(F)");
+        let new_path = root.0.join("new-secret");
+        assert!(create_private_state_file(&new_path).is_err());
+        assert!(!new_path.try_exists().unwrap());
     }
 
     #[test]

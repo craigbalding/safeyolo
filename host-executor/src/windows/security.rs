@@ -402,7 +402,7 @@ fn descriptor(handle: HANDLE) -> Result<Local, Refusal> {
     }
     Ok(Local(descriptor))
 }
-fn trusted_owner(descriptor: &Local) -> Result<(), Refusal> {
+fn trusted_owner(descriptor: &Local) -> Result<String, Refusal> {
     let mut owner = null_mut();
     let mut defaulted = 0;
     check(
@@ -414,7 +414,8 @@ fn trusted_owner(descriptor: &Local) -> Result<(), Refusal> {
         trusted_sid(&owner)?,
         RefusalCode::Unavailable,
         "Windows protected path owner is not the executor, SYSTEM, Administrators or TrustedInstaller",
-    )
+    )?;
+    Ok(owner)
 }
 fn trusted_sid(value: &str) -> Result<bool, Refusal> {
     Ok(value == identity(&token()?)?.principal
@@ -456,7 +457,7 @@ fn replacement_access(path: &Path) -> u32 {
 
 pub(super) fn private_acl(file: &File, path: &Path, leaf: bool) -> Result<(), Refusal> {
     let descriptor = descriptor(file.as_raw_handle())?;
-    trusted_owner(&descriptor)?;
+    let owner = trusted_owner(&descriptor)?;
     let (mut present, mut defaulted, mut acl) = (0, 0, null_mut());
     check(
         unsafe { GetSecurityDescriptorDacl(descriptor.0, &mut present, &mut acl, &mut defaulted) },
@@ -490,13 +491,21 @@ pub(super) fn private_acl(file: &File, path: &Path, leaf: bool) -> Result<(), Re
         unsafe {
             MapGenericMask(&mut mask, &mapping());
         }
+        let access_sid = sid((&ace.SidStart as *const u32).cast_mut().cast())?;
+        // OWNER RIGHTS denotes this object's owner, validated above. It is not
+        // a separately trusted identity and must not bypass owner validation.
+        let access_sid = if access_sid == "S-1-3-4" {
+            &owner
+        } else {
+            &access_sid
+        };
         require(
             mask & if leaf {
                 FILE_ALL_ACCESS
             } else {
                 replacement_access(path)
             } == 0
-                || trusted_sid(&sid((&ace.SidStart as *const u32).cast_mut().cast())?)?,
+                || trusted_sid(access_sid)?,
             RefusalCode::Unavailable,
             &format!(
                 "another account can read/change protected state or replace its path: {}",
@@ -747,6 +756,31 @@ pub(crate) fn own_job(handle: HANDLE) -> Result<(), Refusal> {
 #[cfg(test)]
 mod private_creation_tests {
     use super::*;
+
+    #[test]
+    fn owner_rights_does_not_make_an_untrusted_owner_trusted() {
+        // Parse a real Windows descriptor without requiring privilege to assign
+        // an unrelated owner to a filesystem object. The owner gate is the same
+        // one private_acl runs before interpreting any owner-relative entry.
+        let text = wide("O:S-1-5-21-1-2-3-1001D:P(A;;GA;;;S-1-3-4)").unwrap();
+        let mut descriptor = null_mut();
+        check(
+            unsafe {
+                ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                    text.as_ptr(),
+                    1,
+                    &mut descriptor,
+                    null_mut(),
+                )
+            },
+            "test descriptor",
+        )
+        .unwrap();
+        let descriptor = Local(descriptor);
+        let refusal = trusted_owner(&descriptor).unwrap_err();
+        assert!(refusal.message.contains("protected path owner"));
+        assert!(!trusted_sid("S-1-3-4").unwrap());
+    }
 
     #[test]
     fn created_file_does_not_inherit_readers_and_never_overwrites() {
