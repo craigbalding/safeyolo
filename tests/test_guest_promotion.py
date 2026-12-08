@@ -150,7 +150,8 @@ def promotion_fixture(tmp_path, monkeypatch):
         state["index"] = value["index"]["digest"]
         return ""
     monkeypatch.setattr(release, "command", tag)
-    args = SimpleNamespace(compatibility="v1", work_directory=tmp_path, verifier=tmp_path / "verifier")
+    args = SimpleNamespace(compatibility="v1", work_directory=tmp_path, verifier=tmp_path / "verifier",
+                           override_index=None, override_reason=None)
     return value, state, args
 
 
@@ -282,6 +283,178 @@ def test_complete_promotion_rejects_172799_without_a_tag_write(tmp_path, monkeyp
     value["staged_at"] = (NOW - timedelta(seconds=172799)).isoformat()
     assert release.promote(args)["decision"] == "held"
     assert not state["writes"] and not state["verified"]
+
+
+@pytest.fixture
+def override_fixture(tmp_path, monkeypatch):
+    verify_operator = release.verify_operator
+    value, state, args = promotion_fixture(tmp_path, monkeypatch)
+    monkeypatch.setattr(release, "verify_operator", verify_operator)
+    value["staged_at"] = (NOW - timedelta(seconds=172799)).isoformat()
+    newer = candidate(0, "f")
+    monkeypatch.setattr(release.selection, "staged_guest_candidates", lambda *args: ([(newer, {}), (value, {})], []))
+    origin = {"run_id": 123, "run_attempt": 2, "job_id": 456}
+    monkeypatch.setattr(release, "promotion_context", lambda: {"producer": origin})
+    for key, setting in {
+        "GITHUB_ACTIONS": "true", "GITHUB_JOB": "promote", "GITHUB_REPOSITORY": release.selection.REPOSITORY,
+        "GITHUB_WORKFLOW_REF": f"{release.selection.REPOSITORY}/{release.selection.GUEST_WORKFLOW}@refs/heads/master",
+        "GITHUB_REF": "refs/heads/master", "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_SHA": "b" * 40,
+        "GITHUB_ACTOR": "operator", "GITHUB_TRIGGERING_ACTOR": "operator",
+    }.items():
+        monkeypatch.setenv(key, setting)
+    run = {"head_sha": "b" * 40, "head_branch": "master", "path": release.selection.GUEST_WORKFLOW,
+           "event": "workflow_dispatch", "run_attempt": 2, "actor": {"login": "operator"}}
+    permissions = {"operator": "write", "trusted-operator": "write"}
+    monkeypatch.setattr(release.selection, "gh", lambda endpoint: run if endpoint == "actions/runs/123/attempts/2"
+                        else {"permission": permissions[endpoint.split("/")[1]]})
+    args.override_index = value["index"]["digest"]
+    args.override_reason = "Release an urgent fix"
+    return value, state, args, permissions
+
+
+def test_override_promotes_exact_digest_and_retains_approval(override_fixture, monkeypatch, capsys):
+    value, state, args, _ = override_fixture
+    old = state["index"]
+    monkeypatch.setattr(sys, "argv", ["guest_release.py", "promote", "--verifier", str(args.verifier),
+                                    "--work-directory", str(args.work_directory),
+                                    f"--override-index={args.override_index}", f"--override-reason={args.override_reason}"])
+    release.main()
+    result = json.loads(capsys.readouterr().out)
+    assert result["decision"] == "promoted"
+    assert result["override"]["approved_by"] == "operator"
+    assert result["override"]["reason"] == args.override_reason
+    assert result["old_index"] == old
+    assert result["new_index"] == result["registry_readback"] == value["index"]["digest"]
+    qualified, promoted = state["receipts"]
+    assert qualified["decision"] == "qualified" and qualified["override"] == result["override"]
+    assert promoted == result
+    assert release.promote(args)["decision"] == "unchanged"
+    assert len(state["writes"]) == 1
+
+
+@pytest.mark.parametrize(("failure", "message"), [
+    ("wrong-digest", "no completed staging receipt"),
+    ("blank-reason", "requires a reason"),
+    ("scheduled", "requires the default-branch guest workflow dispatch"),
+    ("unauthorized", "requires repository write"),
+    ("unauthorized-rerun", "requires repository write"),
+    ("missing-smoke", "missing successful installed guest smoke"),
+    ("bad-content", "corrupt staged archive"),
+    ("newer-channel", "current channel is a newer accepted selection"),
+])
+def test_override_requires_operator_and_preserves_promotion_guards(override_fixture, monkeypatch, failure, message):
+    _, state, args, permissions = override_fixture
+    if failure == "wrong-digest":
+        args.override_index = "sha256:" + "1" * 64
+    if failure == "blank-reason":
+        args.override_reason = " "
+    if failure == "scheduled":
+        monkeypatch.setenv("GITHUB_EVENT_NAME", "schedule")
+    if failure == "unauthorized":
+        permissions["operator"] = "read"
+    if failure == "unauthorized-rerun":
+        monkeypatch.setenv("GITHUB_TRIGGERING_ACTOR", "reader")
+        permissions["reader"] = "read"
+    if failure == "missing-smoke":
+        monkeypatch.setattr(release, "records", lambda *args: [])
+    if failure == "bad-content":
+        def verify(*args):
+            raise ValueError("corrupt staged archive")
+        monkeypatch.setattr(release, "verify_content", verify)
+    if failure == "newer-channel":
+        state["index"] = "sha256:" + "f" * 64
+    with pytest.raises(ValueError, match=message):
+        release.promote(args)
+    assert not state["writes"]
+
+
+@pytest.fixture
+def rollback_fixture(override_fixture, monkeypatch):
+    value, state, args, _ = override_fixture
+    target = value["index"]["digest"]
+    monkeypatch.setenv("GITHUB_JOB", "rollback")
+    context = release.promotion_context()
+    monkeypatch.setattr(release, "promotion_context", lambda job: context)
+    monkeypatch.setattr(release.selection, "manifest", lambda reference: (value["index"], {}))
+    monkeypatch.setattr(release.selection, "verify_producer", lambda *args: {"name": "promote"})
+    attachment = {"digest": "sha256:" + "d" * 64}
+    acceptance = {"schema": "safeyolo.guest-promotion/v1", "decision": "promoted", "index_digest": target,
+                  "new_index": target, "compatibility": "v1", "producer": context["producer"], "source_revision": "a" * 40}
+    monkeypatch.setattr(release, "records", lambda *args, **kwargs: [{"attachment": attachment, "receipt": acceptance}])
+
+    state["workflow"] = "active"
+    github = release.selection.gh
+    monkeypatch.setattr(release.selection, "gh", lambda endpoint: {"state": state["workflow"]}
+                        if endpoint == release.WORKFLOW_ENDPOINT else github(endpoint))
+    monkeypatch.setattr(release, "paused", lambda: state["workflow"] != "active")
+
+    def command(*args):
+        state["writes"].append(args)
+        if args[:4] == ("gh", "api", "--method", "PUT"):
+            assert args[4] == f"repos/{release.selection.REPOSITORY}/{release.WORKFLOW_ENDPOINT}/disable"
+            assert state["receipts"][-1]["decision"] == "rollback-authorized"
+            state["workflow"] = "disabled_manually"
+        else:
+            assert state["workflow"] == "disabled_manually"
+            assert args == ("oras", "tag", f"{release.selection.GUEST_REPOSITORY}@{target}", "compat-v1")
+            state["index"] = target
+        return ""
+
+    monkeypatch.setattr(release, "command", command)
+    return SimpleNamespace(index=target, reason="Incident recovery", compatibility=args.compatibility), state, acceptance
+
+
+def test_rollback_pauses_promotion_and_retains_readback(rollback_fixture, monkeypatch, capsys):
+    args, state, _ = rollback_fixture
+    old = state["index"]
+    monkeypatch.setattr(sys, "argv", ["guest_release.py", "rollback", "--index", args.index, "--reason", args.reason])
+    release.main()
+    result = json.loads(capsys.readouterr().out)
+    assert result["decision"] == "rolled-back"
+    assert result["approval"]["approved_by"] == "operator"
+    assert result["approval"]["reason"] == args.reason
+    assert result["old_index"] == old
+    assert result["new_index"] == result["registry_readback"] == args.index
+    assert result["publication_pause"] == state["workflow"] == "disabled_manually"
+    assert state["receipts"][-1] == result
+    automatic = SimpleNamespace(compatibility="v1", override_index=None, override_reason=None)
+    assert release.promote(automatic)["decision"] == "held"
+    assert release.rollback(args)["decision"] == "unchanged"
+    assert sum(write[:2] == ("oras", "tag") for write in state["writes"]) == 1
+
+
+@pytest.mark.parametrize(("field", "value"), [("decision", "qualified"), ("compatibility", "v2"),
+                                               ("registry_readback", "sha256:" + "f" * 64)])
+def test_rollback_requires_prior_acceptance_for_channel(rollback_fixture, field, value):
+    args, state, acceptance = rollback_fixture
+    acceptance[field] = value
+    with pytest.raises(ValueError, match="no retained successful promotion"):
+        release.rollback(args)
+    assert not state["writes"]
+
+
+def test_rollback_holds_when_pause_cannot_be_confirmed(rollback_fixture, monkeypatch):
+    args, state, _ = rollback_fixture
+    github = release.selection.gh
+    monkeypatch.setattr(release.selection, "gh", lambda endpoint: {"state": "active"}
+                        if endpoint == release.WORKFLOW_ENDPOINT else github(endpoint))
+    with pytest.raises(release.PromotionFailure, match="disable could not be verified"):
+        release.rollback(args)
+    assert state["receipts"][-1]["decision"] == "held"
+    assert len(state["writes"]) == 1 and state["writes"][0][0] == "gh"
+
+
+def test_rollback_keeps_pause_and_records_a_readback_mismatch(rollback_fixture, monkeypatch):
+    args, state, _ = rollback_fixture
+    old = state["index"]
+    observed = iter([old, old, "sha256:" + "f" * 64])
+    monkeypatch.setattr(release, "channel", lambda *args: next(observed))
+    with pytest.raises(release.PromotionFailure, match="readback differs"):
+        release.rollback(args)
+    result = state["receipts"][-1]
+    assert result["decision"] == "publication-uncertain"
+    assert result["registry_readback"] == "sha256:" + "f" * 64
+    assert state["workflow"] == "disabled_manually"
 
 
 def report_files(directory, platform="darwin-arm64"):
