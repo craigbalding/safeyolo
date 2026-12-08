@@ -418,6 +418,13 @@ pub(crate) struct ArtifactRead {
     pub length: usize,
 }
 
+fn diagnostic_receipt_path(directory: &Path, run: &AgentRun, key: &str) -> PathBuf {
+    directory.join(format!(
+        "diagnostic-{}.json",
+        crate::approvals::pending::digest(&json!([run.agent_id, key]))
+    ))
+}
+
 pub(crate) fn artifact(
     state: &RuntimeState,
     writer: &Arc<audit::Writer>,
@@ -441,8 +448,20 @@ pub(crate) fn artifact(
     }
     let root = crate::host_platform::config_dir();
     let incident = if scope.snapshot {
-        let receipt = crate::guest_commands::read_state_bounded(&path(run, &format!("snapshot:{}", input.grant))?,MAX_BYTES)?
+        let directory = super::audit_delivery::directory("support-diagnostics")?;
+        let path = diagnostic_receipt_path(&directory, run, &format!("snapshot:{}", input.grant));
+        let receipt = crate::guest_commands::read_state_bounded(&path, MAX_BYTES)?
             .ok_or_else(||super::refuse(409,"query the retained diagnostic snapshot first; unavailable snapshots are not recollected"))?;
+        if receipt["state"] != "complete"
+            || receipt["retain_until"]
+                .as_i64()
+                .is_none_or(|until| until <= now())
+        {
+            return Err(super::refuse(
+                409,
+                "retained diagnostic snapshot is incomplete or expired; unavailable snapshots are not recollected",
+            ));
+        }
         let original: Grant = serde_json::from_value(receipt["scope"].clone())?;
         if !crate::approvals::pending::diagnostics::grant_subset(&grant, &original) {
             return Err(super::refuse(
@@ -637,10 +656,7 @@ pub(crate) async fn query(
         format!("query:{}:{}", input.grant, input.operation_id)
     };
     let directory = super::audit_delivery::directory("support-diagnostics")?;
-    let path = directory.join(format!(
-        "diagnostic-{}.json",
-        crate::approvals::pending::digest(&json!([run.agent_id, key]))
-    ));
+    let path = diagnostic_receipt_path(&directory, run, &key);
     let retention = state
         .read()
         .map_err(|_| "runtime unavailable")?

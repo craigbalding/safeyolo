@@ -183,6 +183,22 @@ async fn retained_incident_snapshot_and_native_tool_bind_the_exact_artifact() {
         403
     );
     assert_eq!(read(&f, "helper", input.clone()).await.status, 200);
+    for entry in fs::read_dir(f.root.path().join("data/support-diagnostics")).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_none_or(|extension| extension != "json") {
+            continue;
+        }
+        let mut receipt: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        if receipt["grant"] == grant {
+            receipt["retain_until"] = json!(0);
+            fs::write(&path, serde_json::to_vec(&receipt).unwrap()).unwrap();
+        }
+    }
+    assert_eq!(
+        read(&f, "helper", input.clone()).await.status,
+        409,
+        "expired diagnostic snapshot disclosed retained incident bytes"
+    );
     let response = f
         .admin(
             "POST",
