@@ -9,9 +9,11 @@ stalls a controlled guest-progress stall, removes its own shell listener and
 finally panics its own guest. It never changes host privilege or recovery policy.
 The kernel replacement affects only this instance's cloned share/Image and is
 restored before another start. The exit path stops the workers and proxy and
-records cleanup failures. Host resource measurements can wrap the existing
-owned VZ runner; observations below also
-retain probe cadence and bounded storage at idle/load/flood boundaries.
+records cleanup failures. Set SAFEYOLO_VZ_TEST_RUNNER to the existing owned
+run-vz-test. The driver wraps it with /usr/bin/time and binds each measurement
+to --incident-context's run, independently of runner/helper process IDs.
+Use --costs-only to measure idle/load/flood without repeating the fault and
+disclosure cases. Measurements include the VM; observer CPU is also separate.
 """
 from __future__ import annotations
 
@@ -30,13 +32,35 @@ from pathlib import Path
 from tests.blackbox.guest_exec import guest_command_args, guest_http_request
 
 
+def measure_vz_runner(runner, scratch):
+    wrapper = scratch / "measured-vz-runner"
+    wrapper.write_text("""#!/bin/sh
+set -eu
+context=
+previous=
+for argument do
+    if [ "$previous" = --incident-context ]; then context=$argument; break; fi
+    previous=$argument
+done
+test -n "$context" || { echo 'missing incident run context' >&2; exit 2; }
+run_id=$(basename "$(dirname "$context")")
+exec /usr/bin/time -l -o """ + shlex.quote(str(scratch.resolve())) +
+        '/"$run_id.time-l" ' + shlex.quote(runner) + ' "$@"\n')
+    wrapper.chmod(0o700)
+    return str(wrapper.resolve())
+
+
 def run(args):
     cli = str(args.cli.resolve())
     root = args.instance_dir.resolve()
     env = {**os.environ, "SAFEYOLO_CONFIG_DIR": str(root),
            "SAFEYOLO_NATIVE_CONFIG_PATH": str(root / "config.toml")}
     args.scratch.mkdir(mode=0o700)
-    report = {"checks": [], "samples": [], "runs": [], "cleanup": {"complete": False},
+    env["SAFEYOLO_VZ_TEST_RUNNER"] = measure_vz_runner(
+        env["SAFEYOLO_VZ_TEST_RUNNER"], args.scratch)
+    report = {"checks": [], "samples": [], "runs": [], "phase_resources": [],
+              "selected_cases": "costs" if args.costs_only else "all",
+              "cleanup": {"complete": False},
               "installed_version": subprocess.check_output([cli, "--version"], text=True).strip(),
               "package_info": (root / "package-info").read_text()}
     selected = [cli, "--instance-dir", str(root)]
@@ -45,13 +69,14 @@ def run(args):
 
     def host(*words):
         result = subprocess.run([*selected, *words, "--json"], capture_output=True,
-                                text=True, timeout=90, env=env)
+                                text=True, timeout=90, env=env, stdin=subprocess.DEVNULL)
         assert result.returncode == 0, (words, result.stderr[-1600:], result.stdout[-1600:])
         return json.loads(result.stdout)
 
     def shell(name, command, *, check=True):
         result = subprocess.run(guest_command_args(cli, name, command, env=env),
-                                capture_output=True, text=True, timeout=35, env=env)
+                                capture_output=True, text=True, timeout=35, env=env,
+                                stdin=subprocess.DEVNULL)
         if check:
             assert result.returncode == 0, result.stderr[-1200:]
         return result
@@ -78,11 +103,11 @@ def run(args):
         return next((row for row in incidents() if row["run_id"] == run_id
                      and row["classification"] == kind and row["phase"] == "retained"), None)
 
-    def start(name):
+    def start(name, phase):
         booted = host("agent", "start", name, "--sandbox-only")
-        wait("fresh guest shell", lambda: shell(name, "true", check=False).returncode == 0)
-        report["runs"].append({"agent": name, "run_id": booted["run_id"],
+        report["runs"].append({"agent": name, "phase": phase, "run_id": booted["run_id"],
             "runtime": json.loads((root / "agents" / name / "runtime.json").read_text())})
+        wait("fresh guest shell", lambda: shell(name, "true", check=False).returncode == 0)
         return booted
 
     def observation(agent_id, run_id):
@@ -94,6 +119,41 @@ def run(args):
         report["samples"].append({"label": label, "host_monotonic": time.monotonic(),
             "bytes": sum(p.stat().st_size for p in store.rglob("*") if p.is_file()),
             "observation": observation(agent_id, run_id)})
+
+    def observer_resources():
+        progress = json.loads(shell(args.target,
+            "sudo -n cat /safeyolo-status/incident-progress.json").stdout)
+        pid = progress["observer_pid"]
+        assert type(pid) is int and pid > 1
+        lines = shell(args.target, "sudo -n sh -c " + shlex.quote(
+            f"cat /proc/{pid}/stat; getconf CLK_TCK; "
+            f"grep -E '^Vm(RSS|HWM):' /proc/{pid}/status")).stdout.splitlines()
+        fields = lines[0].rsplit(") ", 1)[1].split()
+        return {"pid": pid, "start_ticks": int(fields[19]),
+            "cpu_ticks": int(fields[11]) + int(fields[12]), "ticks_per_second": int(lines[1]),
+            "memory": lines[2:], "probe_id": progress["probe_id"]}
+
+    def measure_phase(label, agent_id, run_id, workload=None):
+        pid = report["runs"][-1]["runtime"]["backend_pid"]
+        before = observer_resources()
+        started = time.monotonic()
+        probes = []
+        if workload:
+            shell(args.target, workload)
+        # Cover another default ten-second probe interval after startup. These
+        # host reads do not submit guest probes or change the production cadence.
+        while time.monotonic() - started < 12:
+            row = observation(agent_id, run_id)
+            probes.append({key: row[key] for key in
+                ("host_monotonic", "guest_progress", "outstanding_probe")})
+            time.sleep(.5)
+        after = observer_resources()
+        assert (before["pid"], before["start_ticks"]) == (after["pid"], after["start_ticks"])
+        report["phase_resources"].append({"phase": label, "run_id": run_id,
+            "backend_pid": pid, "elapsed_seconds": time.monotonic() - started,
+            "before": before, "after": after, "probes": probes,
+            "scope": "guest observer aggregate CPU/RSS, including ring collection and probes; "
+                     "runner/helper VM lifetime totals are measured separately with time -l"})
 
     identities = {name: host("agent", "status", name) for name in (args.support, args.target)}
     assert all(row["runtime_state"] == "stopped" for row in identities.values())
@@ -135,37 +195,52 @@ def run(args):
     try:
         host("start")
         instance = host("support", "grants")["instance_id"]
-        grant("incident-delegated", args.support, args.target)
-        grant("incident-own", args.target, args.target)
-        grant("incident-inner", args.support, args.support)
-        grant("incident-admin", args.support, args.target, admin=True)
-        start(args.support)
-        booted = start(args.target)
+        if not args.costs_only:
+            grant("incident-delegated", args.support, args.target)
+            grant("incident-own", args.target, args.target)
+            grant("incident-inner", args.support, args.support)
+            grant("incident-admin", args.support, args.target, admin=True)
+            start(args.support, "support")
+        booted = start(args.target, "idle")
         run_id, agent_id = booted["run_id"], identities[args.target]["agent_id"]
         report["initial_run"] = run_id
         wait("correlated guest progress", lambda: observation(agent_id, run_id)
              .get("guest_progress", {}).get("age_seconds") is not None)
+        readiness = shell(args.target, "sudo -n test -w /proc/sysrq-trigger", check=False)
+        report["fault_readiness"] = {"run_id": run_id, "exit_code": readiness.returncode,
+            "stderr": readiness.stderr[-1200:]}
+        report["guest_fault_inputs"] = shell(args.target, "sudo -n sh -c " + shlex.quote(
+            "uname -r; stat -f -c 'proc filesystem: %T' /proc; "
+            "for path in /proc/sysrq-trigger /proc/config.gz /sys/kernel/debug/provoke-crash/DIRECT; do "
+            "if test -e \"$path\"; then ls -l \"$path\"; else printf 'absent: %s\\n' \"$path\"; fi; done; "
+            "awk '$3 == \"sysrq_handle_crash\" || $3 == \"lkdtm_do_action\" {print $3}' /proc/kallsyms"
+        )).stdout
+        measure_phase("idle", agent_id, run_id)
         sample("idle", agent_id, run_id)
-        assert not incidents(), "healthy idle produced an incident"
+        assert not any(row["run_id"] == run_id for row in incidents()), "healthy idle produced an incident"
         host("agent", "stop", args.target)
-        booted = start(args.target)
+        booted = start(args.target, "load")
         run_id = booted["run_id"]
         wait("load-run progress", lambda: observation(agent_id, run_id).get("guest_progress", {}).get("age_seconds") is not None)
-        shell(args.target, "end=$((SECONDS+5)); while [ $SECONDS -lt $end ]; do sha256sum /bin/bash >/dev/null; done")
+        measure_phase("load", agent_id, run_id,
+            "end=$((SECONDS+12)); while [ $SECONDS -lt $end ]; do sha256sum /bin/bash >/dev/null; done")
         sample("load", agent_id, run_id)
-        assert not incidents(), "healthy load produced an incident"
+        assert not any(row["run_id"] == run_id for row in incidents()), "healthy load produced an incident"
         host("agent", "stop", args.target)
-        booted = start(args.target)
+        booted = start(args.target, "log-flood")
         run_id = booted["run_id"]
         wait("flood-run progress", lambda: observation(agent_id, run_id).get("guest_progress", {}).get("age_seconds") is not None)
         marker = "incident-" + uuid.uuid4().hex
-        shell(args.target, "sudo -n sh -c " + shlex.quote(
+        measure_phase("log-flood", agent_id, run_id, "sudo -n sh -c " + shlex.quote(
             "printf '<4>" + marker + " precontext\\n<4>WARNING: " + marker +
             " controlled report\\n' > /dev/kmsg; i=0; while [ $i -lt 2000 ]; do "
             "printf '<4>controlled flood %s\\n' \"$i\" > /dev/kmsg; i=$((i+1)); done"))
         warning = wait("host retains first warning", lambda: incident("kernel_warning", run_id))
         sample("log-flood", agent_id, run_id)
         report["warning"] = warning
+        if args.costs_only:
+            report["selected_cases_complete"] = True
+            return
         output = args.scratch / "console-range"
         exported = host("agent", "diagnostics", "incident", args.target, warning["incident_id"],
                         "console", "--length", "4096", "--output", str(output))
@@ -191,7 +266,7 @@ def run(args):
         request(args.target, "/support/diagnostics/artifact", payload, 403)
         report["checks"].append("owner export, delegated bytes, stale run/hash/path/outer-subject/peer denial")
         host("agent", "stop", args.target)
-        restarted = start(args.target)
+        restarted = start(args.target, "historical-read-and-proxy-outage")
         assert restarted["run_id"] != run_id
         request(args.support, "/support/diagnostics/artifact", payload)
         request(args.target, "/support/diagnostics/artifact", {**payload, "grant": "incident-own"})
@@ -205,7 +280,7 @@ def run(args):
         outage_read, who = read(outage)
         request(who, "/support/diagnostics/artifact", outage_read)
         host("agent", "stop", args.target)
-        restarted = start(args.target)
+        restarted = start(args.target, "progress-stall")
         run_id = restarted["run_id"]
         wait("restart progress", lambda: observation(agent_id, run_id).get("guest_progress", {}).get("age_seconds") is not None)
         response = json.loads(shell(args.target, "sudo -n cat /safeyolo-status/incident-progress.json").stdout)
@@ -220,14 +295,14 @@ def run(args):
         shell(args.target, f"sudo -n kill -CONT {pid}")
         report["progress_stall"] = stalled
         host("agent", "stop", args.target)
-        restarted = start(args.target)
+        restarted = start(args.target, "transport-loss")
         run_id = restarted["run_id"]
         wait("transport case progress", lambda: observation(agent_id, run_id).get("guest_progress", {}).get("age_seconds") is not None)
         (root / "data/shell-sockets" / (args.target + ".sock")).unlink()
         transport = wait("transport-only failure", lambda: incident("transport_only_failure", run_id))
         report["transport"] = transport
         host("agent", "stop", args.target)
-        restarted = start(args.target)
+        restarted = start(args.target, "controlled-fault")
         run_id = restarted["run_id"]
         readiness = shell(args.target, "sudo -n test -w /proc/sysrq-trigger", check=False)
         report["fault_readiness"] = {"exit_code": readiness.returncode,
@@ -258,6 +333,7 @@ def run(args):
         report["fault"] = fault
         report["checks"].append("controlled progress stall, transport-only and panic; boot hash survives on-disk replacement")
         report["complete"] = True
+        report["selected_cases_complete"] = True
     finally:
         if backup.exists():
             kernel.unlink(missing_ok=True)
@@ -276,14 +352,24 @@ def run(args):
             failures.append({"proxy": str(root), "error": str(error)[:1800]})
         report["cleanup"] = {"complete": not failures, "failures": failures}
         report["resource_measurements"] = []
+        missing_resources = []
         for item in report["runs"]:
             pid = item["runtime"]["backend_pid"]
-            resource = args.scratch.parent / f"helper-resources-{pid}.txt"
+            resource = args.scratch / f"{item['run_id']}.time-l"
+            if not failures:
+                deadline = time.monotonic() + 5
+                while (not resource.exists() or resource.stat().st_size == 0) and time.monotonic() < deadline:
+                    time.sleep(.05)
+            if not resource.exists() or resource.stat().st_size == 0:
+                missing_resources.append(item["run_id"])
             report["resource_measurements"].append({"agent": item["agent"], "run_id": item["run_id"],
+                "phase": item["phase"], "resource_file": str(resource),
                 "backend_pid": pid, "scope": "owned runner/helper subtree from boot through stop; includes guest workload",
                 "time_l": resource.read_text()[:8000] if resource.exists() else None})
+        report["missing_resource_runs"] = missing_resources
         args.output.write_text(json.dumps(report, indent=2) + "\n")
         assert not failures, failures
+        assert not missing_resources, ("runner measurements unavailable", missing_resources)
 
 
 def main():
@@ -294,6 +380,8 @@ def main():
     parser.add_argument("--target", default="fault")
     parser.add_argument("--scratch", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--costs-only", action="store_true",
+                        help="measure idle/load/log-flood; leave fault and disclosure cases unrun")
     def interrupted(signum, _frame):
         raise InterruptedError(f"physical driver interrupted by signal {signum}")
 

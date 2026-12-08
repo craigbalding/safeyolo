@@ -371,6 +371,13 @@ The maintained physical-VZ driver is
 `python -m tests.blackbox.host.vz_incidents --help`. It uses an isolated installed
 instance and two disposable workers, including a guest-only panic. Its report
 separates a controlled progress-observer stall from proof of a kernel hang.
+A full run needs a disposable guest with writable `/proc/sysrq-trigger`.
+The driver retains its readiness result before issuing the fault operation.
+Its `--costs-only` selection measures idle, checksum load and warning-flood
+phases without issuing a fault or repeating the disclosure cases. The driver
+wraps the existing owned VZ runner with `/usr/bin/time -l`. Each output uses
+the run from `--incident-context`, and the report records the phase and helper
+identity. Runner and helper process IDs can differ.
 `make -C vm test-incidents` checks first-fault/flood preservation, immutable
 distinct incidents, repeated-report coalescing, one unresolved probe, retention
 and transport-only classification.
@@ -380,7 +387,22 @@ it does not measure a VZ guest. In one macOS VM sample, a 5.12-second idle inter
 0.0086 CPU seconds and a 10.3 MiB process peak. An approximately 16 MiB warning/flood used
 2.95 CPU seconds, a 33.0 MiB peak and about 5.0 MiB retained storage. These are bounded
 collector observations, not a guarantee for every host or workload. Use the
-physical driver and its owned runner measurements for complete VM costs.
+physical driver for installed runner/helper and guest-observer measurements.
+
+In one physical-Mac sample with a 768 MiB guest, the guest observer used
+0.04 CPU seconds during 12.32 seconds of idle observation and 0.03 CPU seconds
+during 12.56 seconds with checksum load. Its resident memory stayed near
+2.0 MiB. A 2,000-line warning flood used 0.65 observer CPU seconds during
+12.38 seconds and raised resident memory to 2.9 MiB. Each phase observed a new
+correlated probe response at the default cadence. These observer counters
+include ring collection and probes; they do not isolate one probe's CPU cost.
+The three runner/helper lifetimes, including boot and stop, each used
+1.21–1.33 CPU seconds over 30.98–32.25 seconds. Their raw macOS maximum-resident
+set measurements were 2.22 GB; these are process-subtree measurements, not an
+allocation guarantee for the guest or the whole host. Total retained target
+storage, including earlier runs and incidents, was 1.14 MB after idle/load and
+1.75 MB after the flood. These short measurements support the bounded defaults
+above; they do not establish sustained-load performance or kernel-fault readiness.
 
 ### Inspect a macOS VM helper from the host
 
