@@ -2,7 +2,11 @@
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
-Import-Module -Name "$PSHOME\Modules\Hyper-V\Hyper-V.psd1" -ErrorAction Stop
+# Installed versions stay beneath the protected Windows module directory.
+$module = Get-Module -ListAvailable -Name "$PSHOME\Modules\Hyper-V" |
+    Sort-Object Version -Descending | Select-Object -First 1
+if ($null -eq $module) { throw 'Hyper-V module is unavailable in the Windows system module directory' }
+Import-Module -Name $module.Path -ErrorAction Stop
 $request = [Console]::In.ReadLine() | ConvertFrom-Json
 $vm = Get-VM -Id ([guid]$request.vm_id) -ErrorAction Stop
 if ($request.operation -eq 'power_off') {

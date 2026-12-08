@@ -570,6 +570,135 @@ pub(super) fn request(args: &[String]) -> Result<(), Refusal> {
 mod tests {
     use super::*;
 
+    fn vm_script_with_module_fixture(root: &Path, operation: &str) -> std::process::Output {
+        // Redirect only the asserted system-directory lookup to real scratch
+        // modules. PowerShell still discovers and imports their actual files.
+        let script = format!(
+            r#"
+function Get-Module {{
+    [CmdletBinding()]
+    param([string]$Name, [switch]$ListAvailable)
+    if (-not $ListAvailable -or $Name -ne "$PSHOME\Modules\Hyper-V") {{
+        throw 'Hyper-V discovery must select the Windows system module directory'
+    }}
+    Microsoft.PowerShell.Core\Get-Module -ListAvailable -Name "$env:SAFEYOLO_TEST_VM_MODULES\system\Hyper-V"
+}}
+{}
+"#,
+            include_str!("vm_operation.ps1")
+        );
+        let system = system_directory().unwrap();
+        let mut child = Command::new(system.join(r"WindowsPowerShell\v1.0\powershell.exe"))
+            .args([
+                "-NoLogo",
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                &script,
+            ])
+            .env("SAFEYOLO_TEST_VM_MODULES", root)
+            .env(
+                "PSModulePath",
+                format!(
+                    "{};{}",
+                    root.join("user").display(),
+                    system.join(r"WindowsPowerShell\v1.0\Modules").display()
+                ),
+            )
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let request = json!({
+            "vm_id":"00112233-4455-6677-8899-aabbccddeeff",
+            "operation":operation,
+        });
+        let mut input = child.stdin.take().unwrap();
+        writeln!(input, "{request}").unwrap();
+        drop(input);
+        child.wait_with_output().unwrap()
+    }
+
+    fn write_hyperv_module(directory: &Path, version: &str) {
+        std::fs::create_dir_all(directory).unwrap();
+        std::fs::write(
+            directory.join("Hyper-V.psd1"),
+            format!("@{{ ModuleVersion = '{version}'; RootModule = 'Hyper-V.psm1' }}"),
+        )
+        .unwrap();
+        std::fs::write(
+            directory.join("Hyper-V.psm1"),
+            format!(
+                r#"
+$script:state = '{version}'
+function Get-VM {{
+    [CmdletBinding()]
+    param([guid]$Id)
+    if ($Id -ne [guid]'00112233-4455-6677-8899-aabbccddeeff') {{ throw 'Wrong VM' }}
+    [pscustomobject]@{{ Id = $Id; State = $script:state }}
+}}
+function Stop-VM {{
+    [CmdletBinding()]
+    param($VM, [switch]$TurnOff, [switch]$Confirm)
+    if ($VM.Id -ne [guid]'00112233-4455-6677-8899-aabbccddeeff' -or -not $TurnOff -or $Confirm) {{
+        throw 'Wrong power-off request'
+    }}
+    $script:state = 'Off'
+}}
+"#
+            ),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn embedded_script_discovers_versioned_system_modules_and_preserves_vm_selection() {
+        let root = tempfile::tempdir().unwrap();
+        let system_module = root.path().join("system/Hyper-V");
+        write_hyperv_module(&system_module, "1.0.0.0");
+        let direct = vm_script_with_module_fixture(root.path(), "status");
+        assert!(
+            direct.status.success(),
+            "{}",
+            String::from_utf8_lossy(&direct.stderr)
+        );
+        assert_eq!(
+            serde_json::from_slice::<Value>(&direct.stdout).unwrap()["state"],
+            "1.0.0.0"
+        );
+        std::fs::remove_file(system_module.join("Hyper-V.psd1")).unwrap();
+        std::fs::remove_file(system_module.join("Hyper-V.psm1")).unwrap();
+        write_hyperv_module(&system_module.join("2.0.0.0"), "2.0.0.0");
+        write_hyperv_module(&system_module.join("1.1.0.0"), "1.1.0.0");
+        write_hyperv_module(&root.path().join("user/Hyper-V/99.0.0.0"), "99.0.0.0");
+        for (operation, state) in [("status", "2.0.0.0"), ("power_off", "Off")] {
+            let result = vm_script_with_module_fixture(root.path(), operation);
+            assert!(
+                result.status.success(),
+                "{}",
+                String::from_utf8_lossy(&result.stderr)
+            );
+            let response: Value = serde_json::from_slice(&result.stdout).unwrap();
+            assert_eq!(response["vm_id"], "00112233-4455-6677-8899-aabbccddeeff");
+            assert_eq!(response["state"], state);
+        }
+    }
+
+    #[test]
+    fn embedded_script_refuses_unavailable_system_module_without_user_fallback() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(root.path().join("system/Hyper-V")).unwrap();
+        write_hyperv_module(&root.path().join("user/Hyper-V/99.0.0.0"), "99.0.0.0");
+        let result = vm_script_with_module_fixture(root.path(), "power_off");
+        assert!(!result.status.success());
+        assert!(result.stdout.is_empty());
+        assert!(
+            String::from_utf8_lossy(&result.stderr)
+                .contains("Hyper-V module is unavailable in the Windows system module directory")
+        );
+    }
+
     #[test]
     fn wrong_service_identity_is_refused_before_sending_bytes() {
         let name = format!("wrong-owner-{}", std::process::id());
