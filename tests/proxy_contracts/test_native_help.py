@@ -134,14 +134,11 @@ def test_option_scope_and_dependencies_reach_native_validation(tmp_path):
         result = discovery_command(root, "logs", flag, "unused")
         assert result.returncode == 2 and "Unknown option for logs" in result.stderr
     for args, reason in (
-        (("logs", "--raw", "--json"), "--raw, --json"),
-        (("observations", "--details", "--json"), "--details, --json"),
         (("coord", "catch-up", "room", "--since", "2"), "--since requires --prompt"),
         (("coord", "catch-up", "room", "--evidence"), "--evidence requires --summary"),
         (("coord", "watch", "--jsonl", "-", "--once"), "--jsonl, --once"),
         (("coord", "brief", "set", "room", "--expected-revision", "0", "--file", "missing", "--stdin"), "--file, --stdin"),
         (("coord", "signal", "create", "room", "correction", "summary", "--basis", "observed", "--supersedes", "old"), "--supersedes requires --expected-revision"),
-        (("guest", "kernel-assets", "--image-sha256", "sha256:digest", "--addr2line", "tool"), "--addr2line requires --address"),
         (("credentials", "import-client", "login", "--client", "codex"), "--client requires --auth-file"),
         (("watch", "--follow"), "Unknown option for watch"),
         (("watch", "--interactive"), "Unknown option for watch"),
@@ -173,4 +170,26 @@ def test_paired_options_reach_handlers_in_either_order(tmp_path):
         options = [word for flag in flags for word in (flag, values[flag])]
         assert discovery_cli(root, "host-package", "gunzip", str(source), *options) == "archive contents\n"
         assert saved.read_bytes() == archive
+    assert not root.exists()
+
+
+def test_documented_precedence_preserves_supported_option_combinations(tmp_path):
+    root = tmp_path / "absent"
+    audit = tmp_path / "audit.jsonl"
+    audit.write_text("")
+    structured = json.loads(discovery_cli(root, "logs", "--file", str(audit), "--raw", "--json"))
+    assert structured["inputs"][0]["events"] == []
+    assert discovery_cli(root, "watch", "--jsonl", str(audit), "--once", "--no-follow") == ""
+    # These valid selections reach their owners. Unavailable fixture inputs are
+    # operational errors, not a new parser restriction on the combination.
+    for args in (
+        ("observations", "--details", "--json"),
+        ("watch", "--once", "--no-follow"),
+        ("guest", "kernel-assets", "--image-sha256", "sha256:" + "0" * 64,
+         "--store", str(tmp_path / "store"), "--assets", str(tmp_path / "missing"),
+         "--addr2line", "unused-tool"),
+    ):
+        result = discovery_command(root, *args)
+        assert result.returncode == 1, (args, result)
+        assert "Choose one of" not in result.stderr and "requires --address" not in result.stderr
     assert not root.exists()

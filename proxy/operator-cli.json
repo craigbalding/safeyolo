@@ -1362,13 +1362,6 @@
       ],
       "alternatives": [
         "--jsonl FILE [--json]"
-      ],
-      "conflicts": [
-        [
-          "--once",
-          "--no-follow",
-          "--jsonl"
-        ]
       ]
     },
     {
@@ -1421,7 +1414,7 @@
             "--raw"
           ],
           null,
-          "Print one retained JSON record per line."
+          "Without --json, print one retained JSON record per line."
         ],
         [
           [
@@ -1436,19 +1429,13 @@
         ]
       ],
       "aliases": [],
-      "effects": "Read the selected instance’s local audit file or supply --file for offline input. Use logs list to find recorded instance, runtime, connection and request IDs. Select --json for original records. A guard evaluation describes one stage of a decision. See the Operator Guide, Follow local NSM evidence, for retention and attribution limits.",
+      "effects": "Read the selected instance’s local audit file or supply --file for offline input. Use logs list to find recorded instance, runtime, connection and request IDs. Select --json for original records. A guard evaluation describes one stage of a decision. See the Operator Guide, Follow local NSM evidence, for retention and attribution limits. With --raw and --json together, --json selects the complete structured result.",
       "example": "logs --tail 20",
       "json": true,
       "handler": "Logs",
       "positionals": [
         0,
         0
-      ],
-      "conflicts": [
-        [
-          "--raw",
-          "--json"
-        ]
       ]
     },
     {
@@ -3922,7 +3909,7 @@
             "--store"
           ],
           "DIRECTORY",
-          "Use this directory to store guest files across runs."
+          "Store downloaded kernel analysis files here unless --assets selects existing files."
         ],
         [
           [
@@ -3950,7 +3937,7 @@
             "--addr2line"
           ],
           "PROGRAM",
-          "Use this executable to look up the source location."
+          "For source lookup with --address, use this executable."
         ]
       ],
       "aliases": [],
@@ -3965,10 +3952,6 @@
         [
           "--address",
           "--kaslr-offset"
-        ],
-        [
-          "--addr2line",
-          "--address"
         ]
       ],
       "effects": "Select one recorded kernel by image digest or snapshot metadata. For source resolution, supply the guest address and its recorded KASLR offset together.",
@@ -3980,12 +3963,6 @@
         [
           "--image-sha256",
           "--snapshot-metadata"
-        ]
-      ],
-      "conflicts": [
-        [
-          "--store",
-          "--assets"
         ]
       ]
     },
@@ -7569,7 +7546,7 @@
             "--details"
           ],
           null,
-          "Include all counters and histograms."
+          "Include all counters and histograms in human output."
         ]
       ],
       "aliases": [],
@@ -7580,12 +7557,6 @@
       "positionals": [
         0,
         0
-      ],
-      "conflicts": [
-        [
-          "--details",
-          "--json"
-        ]
       ]
     },
     {
