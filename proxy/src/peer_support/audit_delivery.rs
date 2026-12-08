@@ -1,7 +1,12 @@
 //! Retry metadata for support mutations. Successful delivery removes the staged
 //! envelope; the configured JSONL writer remains the canonical audit owner.
 
-use std::{fs, path::PathBuf};
+use std::{
+    collections::HashMap,
+    fs, io,
+    os::unix::fs::MetadataExt,
+    path::{Path, PathBuf},
+};
 
 use serde_json::{Value, json};
 
@@ -96,6 +101,78 @@ pub(crate) struct Recovery {
     operations: Option<fs::ReadDir>,
     incident_position: usize,
     incident_checked: Option<std::time::Instant>,
+    delivered: DeliveredReceipts,
+}
+
+// Keep only confirmed delivered generations. Receipts beyond this memory budget
+// continue through the ordinary bounded reader on each visit.
+const MAX_CONFIRMED_RECEIPTS: usize = 4096;
+
+#[derive(PartialEq, Eq)]
+struct Generation {
+    device: u64,
+    inode: u64,
+    size: u64,
+    modified: (i64, i64),
+    changed: (i64, i64),
+}
+
+impl Generation {
+    fn at(path: &Path) -> io::Result<Option<Self>> {
+        match fs::symlink_metadata(path) {
+            Ok(m) if m.is_file() => Ok(Some(Self {
+                device: m.dev(),
+                inode: m.ino(),
+                size: m.size(),
+                modified: (m.mtime(), m.mtime_nsec()),
+                changed: (m.ctime(), m.ctime_nsec()),
+            })),
+            Ok(_) => Ok(None),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+}
+
+#[derive(Default)]
+struct DeliveredReceipts {
+    entries: HashMap<PathBuf, (Generation, bool)>,
+    sweep: bool,
+}
+
+impl DeliveredReceipts {
+    fn finish_sweep(&mut self) {
+        self.entries.retain(|_, (_, seen)| *seen == self.sweep);
+        self.sweep = !self.sweep;
+    }
+
+    async fn recover(&mut self, writer: &audit::Writer, path: &Path) -> Result<(), Error> {
+        let _lock = crate::host_platform::try_lock_host_state(&path.with_extension("lock"))?;
+        let before = Generation::at(path)?;
+        if let Some((known, seen)) = self.entries.get_mut(path)
+            && Some(&*known) == before.as_ref()
+        {
+            *seen = self.sweep;
+            return Ok(());
+        }
+        self.entries.remove(path);
+        let Some(mut receipt) = crate::guest_commands::read_state_bounded(path, 1024 * 1024)?
+        else {
+            return Ok(());
+        };
+        if receipt["audit_delivered"] != true {
+            return super::operations::deliver_final(writer, path, &mut receipt).await;
+        }
+        // Only remember the generation whose delivered flag we actually read.
+        // A successful delivery writes a new generation for a later visit to confirm.
+        if self.entries.len() < MAX_CONFIRMED_RECEIPTS
+            && let Some(before) = before
+            && Generation::at(path)?.as_ref() == Some(&before)
+        {
+            self.entries.insert(path.to_owned(), (before, self.sweep));
+        }
+        Ok(())
+    }
 }
 
 fn next_file(files: &mut Option<fs::ReadDir>, name: &str) -> Result<Option<PathBuf>, Error> {
@@ -135,6 +212,9 @@ impl Recovery {
         ] {
             for _ in 0..16 {
                 let Some(path) = next_file(files, name)? else {
+                    if name == "support-operations" {
+                        self.delivered.finish_sweep();
+                    }
                     break;
                 };
                 if path.extension().and_then(|part| part.to_str()) != Some("json") {
@@ -147,7 +227,7 @@ impl Recovery {
                         .ok_or("support audit identity missing")?;
                     deliver_grant(writer, id).await
                 } else {
-                    super::operations::recover_audit(writer, &path).await
+                    self.delivered.recover(writer, &path).await
                 };
                 if let Err(error) = result
                     && error
@@ -164,5 +244,40 @@ impl Recovery {
         } else {
             Ok(())
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn warm_recovery_rechecks_replaced_receipts_and_forgets_removed_paths() {
+        let root = tempfile::tempdir().unwrap();
+        let writer =
+            audit::Writer::new(root.path().join("audit.jsonl"), audit::Settings::default());
+        let path = root.path().join("receipt.json");
+        let body = br#"{"audit_delivered":true}"#;
+        fs::write(&path, body).unwrap();
+        let mut delivered = DeliveredReceipts::default();
+        delivered.recover(&writer, &path).await.unwrap();
+        delivered.finish_sweep();
+        delivered.recover(&writer, &path).await.unwrap();
+        delivered.finish_sweep();
+        assert!(delivered.entries.contains_key(&path));
+
+        // A same-size replacement must reach the bounded JSON reader.
+        let replacement = root.path().join("replacement");
+        fs::write(&replacement, vec![b'x'; body.len()]).unwrap();
+        fs::rename(replacement, &path).unwrap();
+        assert!(delivered.recover(&writer, &path).await.is_err());
+        assert!(!delivered.entries.contains_key(&path));
+
+        fs::write(&path, body).unwrap();
+        delivered.recover(&writer, &path).await.unwrap();
+        delivered.finish_sweep();
+        fs::remove_file(&path).unwrap();
+        delivered.finish_sweep();
+        assert!(delivered.entries.is_empty());
     }
 }

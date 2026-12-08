@@ -18,6 +18,34 @@ fn default_ttl() -> u32 {
     900
 }
 
+pub(crate) fn parse_ttl(value: &str) -> Result<u32, &'static str> {
+    let (amount, multiplier) = match value.as_bytes().last() {
+        Some(b'd') => (&value[..value.len() - 1], 86_400),
+        Some(b'h') => (&value[..value.len() - 1], 3_600),
+        Some(b'm') => (&value[..value.len() - 1], 60),
+        Some(b's') => (&value[..value.len() - 1], 1),
+        _ => (value, 1),
+    };
+    amount
+        .parse::<u32>()
+        .ok()
+        .and_then(|amount| amount.checked_mul(multiplier))
+        .filter(|seconds| *seconds > 0)
+        .ok_or("publication --ttl requires positive whole seconds or a duration such as 30m, 4h or 3d that fits in 32-bit seconds")
+}
+
+pub(crate) fn format_ttl(seconds: u32) -> String {
+    for (unit_seconds, unit) in [(86_400, "day"), (3_600, "hour"), (60, "minute")] {
+        if seconds >= unit_seconds && seconds.is_multiple_of(unit_seconds) {
+            let count = seconds / unit_seconds;
+            let plural = if count == 1 { "" } else { "s" };
+            return format!("{count} {unit}{plural}");
+        }
+    }
+    let plural = if seconds == 1 { "" } else { "s" };
+    format!("{seconds} second{plural}")
+}
+
 pub(crate) fn invalid_parameters() -> Diagnostic {
     diagnostic(
         "invalid_publication_parameters",
@@ -202,6 +230,36 @@ pub(crate) async fn list(agent_id: &str) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn publication_ttl_accepts_units_and_whole_seconds() {
+        for (input, seconds) in [
+            ("60", 60),
+            ("1s", 1),
+            ("30m", 1800),
+            ("4h", 14400),
+            ("3d", 259200),
+        ] {
+            assert_eq!(parse_ttl(input), Ok(seconds));
+        }
+        for input in [
+            "",
+            "h",
+            "0",
+            "0h",
+            "-1d",
+            "1.5h",
+            "1w",
+            "49711d",
+            "4294967296",
+        ] {
+            assert!(parse_ttl(input).is_err(), "{input}");
+        }
+        assert_eq!(format_ttl(3600), "1 hour");
+        assert_eq!(format_ttl(14400), "4 hours");
+        assert_eq!(format_ttl(259200), "3 days");
+        assert_eq!(format_ttl(61), "61 seconds");
+    }
 
     #[test]
     fn web_publication_allows_an_operator_lifetime_beyond_desktop_limit() {

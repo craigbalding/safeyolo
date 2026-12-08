@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import select
@@ -11,12 +12,15 @@ import time
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import pytest
+
 from tests.proxy_contracts.harness import (
     RunningProxy,
     child_process,
     connection,
     launch_proxy,
     request,
+    request_log_report,
     wait_ready,
 )
 from tests.proxy_contracts.scenarios import POLICY
@@ -28,7 +32,10 @@ LAST = b"data: last\n\n"
 class EventOrigin(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self):
+    def __init__(self, *, headers_only=False, truncate=False, content_type="text/event-stream"):
+        self.headers_only = headers_only
+        self.truncate = truncate
+        self.content_type = content_type
         self.first_sent = threading.Event()
         self.release = threading.Event()
         self.peer_closed = threading.Event()
@@ -47,20 +54,24 @@ class EventHandler(BaseHTTPRequestHandler):
         self.server.requests += 1
         assert self.path == "/events"
         self.send_response(200)
-        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Content-Type", self.server.content_type)
+        self.send_header("X-Fixture-Private", "synthetic-private-header1874")
         self.send_header("Connection", "close")
+        if self.server.truncate:
+            self.send_header("Content-Length", str(len(FIRST) + len(LAST)))
         self.end_headers()
         try:
-            self.wfile.write(FIRST)
-            self.wfile.flush()
-            self.server.first_sent.set()
+            if not self.server.headers_only:
+                self.wfile.write(FIRST)
+                self.wfile.flush()
+                self.server.first_sent.set()
             deadline = time.monotonic() + 12
             while not self.server.release.is_set() and time.monotonic() < deadline:
                 readable, _, _ = select.select([self.connection], [], [], 0.02)
                 if readable and not self.connection.recv(1, socket.MSG_PEEK):
                     self.server.peer_closed.set()
                     return
-            if self.server.release.is_set():
+            if self.server.release.is_set() and not self.server.truncate:
                 self.wfile.write(LAST)
                 self.wfile.flush()
         except (ConnectionResetError, BrokenPipeError):
@@ -70,8 +81,8 @@ class EventHandler(BaseHTTPRequestHandler):
 
 
 @contextmanager
-def event_origin():
-    origin = EventOrigin()
+def event_origin(**options):
+    origin = EventOrigin(**options)
     worker = threading.Thread(target=origin.serve_forever)
     worker.start()
     try:
@@ -117,6 +128,10 @@ def test_early_sse_disconnect_exits_and_restarts(proxy_backend, tmp_path):
             assert origin.peer_closed.wait(2), "upstream stayed open after client disconnect"
             assert origin.finished.wait(2)
             assert origin.requests == 1
+            wait_until(lambda: proxy.events("traffic.response_progress"))
+            final, = [e["details"] for e in proxy.events("traffic.response_progress")]
+            assert final["downstream_body"] == "released_before_eof"
+            assert final["downstream_body_bytes"] == len(FIRST) and final["client_receipt"] == "unknown"
 
         first_pid = proxy.process.pid
         start = time.monotonic()
@@ -151,6 +166,11 @@ def test_early_sse_disconnect_exits_and_restarts(proxy_backend, tmp_path):
                 assert status == 403 and headers.get("x-blocked-by") == "network-guard"
                 assert origin.requests == 1
         assert not proxy.readiness_file.exists()
+    report = request_log_report(proxy, proxy.events("traffic.response_progress")[0])
+    progress = [row["record"] for row in report["records"]
+                if row["record"]["event"] == "traffic.response_progress"]
+    assert len(progress) == 1
+    assert progress[0]["details"]["downstream_body"] == "released_before_eof"
 
 
 def test_live_sse_response_shutdown_behavior(proxy_backend, tmp_path):
@@ -187,3 +207,104 @@ def test_live_sse_response_shutdown_behavior(proxy_backend, tmp_path):
                 if response is not None:
                     response.close()
                 client.close()
+
+
+@pytest.mark.parametrize("headers_only", [True, False])
+def test_host_locates_quiet_sse_before_recovery(proxy_backend, tmp_path, headers_only):
+    with event_origin(headers_only=headers_only) as origin:
+        with launch_proxy(proxy_backend, tmp_path / "quiet", POLICY, native_policy=True) as proxy:
+            client = connection(proxy.paths["alice"])
+            client.request("GET", event_url(origin))
+            response = client.getresponse()
+            request_id = response.getheader("x-safeyolo-request-id")
+            if not headers_only:
+                assert response.read(len(FIRST)) == FIRST
+
+            def snapshots():
+                return [e["details"] for e in proxy.events("traffic.response_progress") if e["request_id"] == request_id]
+            wait_until(lambda: snapshots(), timeout=9)
+            stalled, = snapshots()
+            assert stalled["phase"] == "waiting_for_upstream_data"
+            assert stalled["last_progress_age_ms"] >= 4900
+            assert bool(stalled["upstream_body_bytes"]) == origin.first_sent.is_set()
+            assert (stalled["first_data_ms"] is None) == headers_only
+            origin.release.set()
+            assert response.read() == LAST
+            response.close()
+            client.close()
+        stalled, final = snapshots()
+        assert final["phase"] == "terminal" and final["upstream_protocol"] == "complete"
+        assert final["downstream_body"] == "complete" and final["client_receipt"] == "unknown"
+        assert final["upstream_body_bytes"] == len(LAST) + (0 if headers_only else len(FIRST))
+        assert final["downstream_body_bytes"] == final["upstream_body_bytes"]
+        assert final["last_data_ms"] >= stalled["elapsed_ms"]
+        assert "data: " not in json.dumps(final)
+        observed = next(e for e in proxy.events("traffic.response_progress") if e["request_id"] == request_id)
+        report = request_log_report(proxy, observed)
+        retained = [row["record"]["details"] for row in report["records"]
+                    if row["record"]["event"] == "traffic.response_progress"]
+        assert retained == [stalled, final]
+        assert "synthetic-private-header1874" not in json.dumps(report)
+        assert "data: " not in json.dumps(report)
+        assert "synthetic-private-header1874" not in proxy.audit_log.read_text()
+        assert report["search"]["omitted_rows"] == 0
+        assert "outside-window" in report["search"]["limits"]
+        text = request_log_report(proxy, observed, structured=False)
+        assert request_id in text and "traffic.response_progress" in text
+        assert "Client receipt: unknown" in text
+        assert "Upstream body:" in text and "Downstream body:" in text
+        assert "Last progress age:" in text and "waiting_for_upstream_data" in text
+        limited = request_log_report(proxy, observed, lines=1)
+        assert limited["search"]["omitted_rows"] > 0
+        assert limited["search"]["retained_rows"] == 1
+        assert not request_log_report(proxy, observed, agent="bob")["records"]
+
+
+def test_host_locates_truncated_upstream_body(proxy_backend, tmp_path):
+    with event_origin(truncate=True) as origin:
+        with launch_proxy(proxy_backend, tmp_path / "short", POLICY, native_policy=True) as proxy:
+            client = connection(proxy.paths["alice"])
+            client.request("GET", event_url(origin))
+            response = client.getresponse()
+            assert response.status == 200 and response.read(len(FIRST)) == FIRST
+            request_id = response.getheader("x-safeyolo-request-id")
+            origin.release.set()
+            with pytest.raises(http.client.IncompleteRead):
+                response.read()
+            response.close()
+            client.close()
+        final, = [e["details"] for e in proxy.events("traffic.response_progress") if e["request_id"] == request_id]
+        assert final["upstream_protocol"] == "aborted"
+        assert final["upstream_body_bytes"] == len(FIRST)
+        observed, = proxy.events("traffic.response_progress")
+        report = request_log_report(proxy, observed)
+        assert any(row["record"] == observed for row in report["records"])
+
+
+def test_host_distinguishes_inspection_replacement_from_upstream_reply(proxy_backend, tmp_path):
+    policy = POLICY + '''
+[[scan_patterns]]
+name = "sse-first-event"
+pattern = "data: first"
+target = "response"
+scope = ["body"]
+action = "block"
+'''
+    with event_origin(content_type="text/plain") as origin:
+        origin.release.set()
+        with launch_proxy(proxy_backend, tmp_path / "inspected", policy,
+                          native_policy=True, inspection={"block_response": True}) as proxy:
+            status, headers, body = request(proxy.paths["alice"], event_url(origin))
+            assert status == 502 and headers["x-blocked-by"] == "pattern-scanner", (status, headers)
+            assert origin.finished.wait(2) and origin.requests == 1
+    observed, = proxy.events("traffic.response_progress")
+    final = observed["details"]
+    assert final["upstream_status"] == 200 and final["prepared_status"] == 502
+    assert final["upstream_body_bytes"] == len(FIRST) + len(LAST)
+    assert final["downstream_body_bytes"] == len(body)
+    assert final["upstream_protocol"] == "complete" and final["downstream_body"] == "complete"
+    report = request_log_report(proxy, observed)
+    assert any(row["record"] == observed for row in report["records"])
+    assert "synthetic-private-header1874" not in json.dumps(report)
+    assert "data: " not in json.dumps(report)
+    assert "synthetic-private-header1874" not in proxy.audit_log.read_text()

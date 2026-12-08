@@ -29,7 +29,7 @@ fn enabled() -> bool {
 
 /// Name the concrete control on native API/audit envelopes. Only these known
 /// fields change; raw context, request bodies and operator evidence are intact.
-pub(crate) fn name_control_fields(value: &mut Value) {
+pub fn name_control_fields(value: &mut Value) {
     if let Some(fields) = value.as_object_mut() {
         if let Some(name) = fields.shift_remove("addon") {
             let name = name
@@ -62,24 +62,7 @@ pub(crate) fn name_control_fields(value: &mut Value) {
     }
 }
 
-pub(crate) fn control_label(name: &str) -> &str {
-    match name {
-        "network-guard" | "network_guard" => "network",
-        "credential-guard" | "credential_guard" => "credentials",
-        "pattern-scanner" | "pattern_scanner" => "patterns",
-        "test-context" => "test_context",
-        "circuit-breaker" | "circuit_breaker" => "circuits",
-        "flow-store" => "capture",
-        "flow-recorder" => "capture",
-        "request-logger" => "audit",
-        "sse-streaming" => "streaming",
-        "agent-api" | "agent-api-request-guard" => "agent_api",
-        "admin-api" => "admin_api",
-        "service-gateway" => "services",
-        "policy-engine" => "policy",
-        other => other,
-    }
-}
+pub(crate) use safeyolo_audit_log::control_label;
 
 #[derive(schemars::JsonSchema, Clone, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
@@ -280,7 +263,7 @@ impl Controls {
         Ok(())
     }
 
-    pub(crate) fn configure(&self, config: &mut crate::Config) {
+    pub fn configure(&self, config: &mut crate::Config) {
         config.network_guard_enabled = self.network.enabled;
         config.network_guard_block = self.network.action.blocks();
         config.network_guard_homoglyph = self.network.homoglyph;
@@ -452,6 +435,37 @@ impl Policy {
         )
     }
 
+    /// Validate retained project source without capturing deployment feed state.
+    /// The project resolver supplies local lists at private staged paths. Other
+    /// source validation and compilation use the ordinary native owner.
+    pub(crate) fn check_project_source(
+        source: &str,
+        directory: &Path,
+        registry: Option<Arc<crate::services::Registry>>,
+    ) -> Result<Self> {
+        Self::check_project_version(&super::parse_toml_document(source)?)?;
+        Self::native_source_inputs(
+            source,
+            &directory.join("policy.toml"),
+            registry,
+            super::current_time_ms(),
+            None,
+            false,
+        )
+        .map(|(policy, _)| policy)
+    }
+
+    pub(crate) fn check_project_version(document: &Value) -> Result<()> {
+        if let Some(version) = document.get("version")
+            && version.as_str() != Some("2.0")
+        {
+            return Err(invalid(
+                "unsupported native project policy version (expected 2.0)",
+            ));
+        }
+        Ok(())
+    }
+
     /// Read-only checking resolves named list files relative to FILE. Neither
     /// expiry pruning nor a quota evaluation is persisted by this operation.
     pub fn from_native_path(path: &Path) -> Result<Self> {
@@ -461,7 +475,7 @@ impl Policy {
         Self::native_source(&source, path, None, super::current_time_ms())
     }
 
-    pub(crate) fn native_source(
+    pub fn native_source(
         source: &str,
         path: &Path,
         registry: Option<Arc<crate::services::Registry>>,
@@ -471,7 +485,7 @@ impl Policy {
             .map(|(policy, _)| policy)
     }
 
-    pub(crate) fn native_source_with_expired_hosts(
+    pub fn native_source_with_expired_hosts(
         source: &str,
         path: &Path,
         registry: Option<Arc<crate::services::Registry>>,
@@ -605,7 +619,7 @@ impl Policy {
         Ok((policy, expired))
     }
 
-    pub(crate) fn reload_native_source(&self, source: &str, path: &Path) -> Result<Self> {
+    pub fn reload_native_source(&self, source: &str, path: &Path) -> Result<Self> {
         self.reload_native_source_at(source, path, super::current_time_ms())
     }
 
@@ -690,7 +704,7 @@ impl Policy {
         Some(self)
     }
 
-    pub(crate) fn native_controls(&self) -> Option<&Controls> {
+    pub fn native_controls(&self) -> Option<&Controls> {
         self.native.as_ref().map(|native| &native.controls)
     }
 
@@ -731,6 +745,10 @@ impl Policy {
         if let Some(native) = self.native.as_mut() {
             native.source = Zeroizing::new(source);
         }
+    }
+
+    pub(crate) fn project_bindings(&self) -> Option<&Value> {
+        self.native.as_ref()?.authored.get("project_bindings")
     }
 
     pub(crate) fn native_source_text(&self) -> Option<&str> {
@@ -781,7 +799,7 @@ impl Policy {
         )
     }
 
-    pub(crate) fn native_view(&self, path: &Path) -> Option<Value> {
+    pub fn native_view(&self, path: &Path) -> Option<Value> {
         let native = self.native.as_ref()?;
         let mut effective = native.authored.clone();
         effective["controls"] =
@@ -859,7 +877,7 @@ impl Policy {
         }
     }
 
-    pub(crate) fn native_sensor_config(
+    pub fn native_sensor_config(
         &self,
     ) -> Option<std::result::Result<Value, super::BaselineSerializationError>> {
         let native = self.native.as_ref()?;
@@ -1064,575 +1082,4 @@ fn compile_exceptions(
         }
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn nondefault_control_flags_reach_existing_runtime_consumers() {
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("policy.toml");
-        let config_path = directory.path().join("config.toml");
-        std::fs::write(&config_path, "").unwrap();
-        let source = r#"
-[controls.network]
-enabled=false
-action="warn"
-homoglyph=false
-[controls.credentials]
-enabled=false
-action="warn"
-[controls.patterns]
-enabled=false
-request="warn"
-response="warn"
-websocket_request="warn"
-websocket_response="warn"
-[controls.circuits]
-enabled=false
-failure_threshold=-1
-success_threshold=-2
-half_open_max_requests=-3
-[controls.test_context]
-action="warn"
-"#;
-        let policy = Policy::native_source(source, &path, None, 0.).unwrap();
-        let mut config = crate::native_config::read(&config_path).unwrap();
-        policy.native_controls().unwrap().configure(&mut config);
-        assert!(
-            !config.network_guard_enabled
-                && !config.network_guard_block
-                && !config.network_guard_homoglyph
-        );
-        assert!(
-            !config.credential_guard_block
-                && !config.circuit_breaker_enabled
-                && !config.test_context_block
-        );
-        assert!(config.inspection.is_none());
-        assert!(!policy.is_addon_enabled(
-            super::super::Addon::CredentialGuard,
-            Some("owned.invalid"),
-            Some("alice")
-        ));
-        let sensor = policy.sensor_config().unwrap();
-        assert_eq!(sensor["addons"]["circuit_breaker"]["failure_threshold"], -1);
-        assert_eq!(sensor["addons"]["circuit_breaker"]["success_threshold"], -2);
-        assert_eq!(
-            sensor["addons"]["circuit_breaker"]["half_open_max_requests"],
-            -3
-        );
-        let enabled = Policy::native_source(
-            &source.replace("enabled=false", "enabled=true"),
-            &path,
-            None,
-            0.,
-        )
-        .unwrap();
-        enabled.native_controls().unwrap().configure(&mut config);
-        let inspection = config.inspection.unwrap();
-        assert!(
-            !inspection.block_request
-                && !inspection.block_response
-                && !inspection.block_websocket_request
-                && !inspection.block_websocket_response
-        );
-    }
-
-    #[test]
-    fn named_controls_feed_existing_detectors_and_report_nested_sources() {
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("policy.toml");
-        let source = r#"
-[hosts]
-"*"={egress="deny"}
-"exempt.invalid"={exceptions=["patterns"]}
-[controls.credentials]
-detection_level="paranoid"
-standard_auth_headers=["x-owned-auth"]
-use_default_credential_rules=false
-[controls.credentials.entropy]
-min_length=8
-min_charset_diversity=0.25
-min_shannon_entropy=2.0
-[controls.credentials.safe_headers]
-safe_patterns=["^owned-.*$"]
-[controls.patterns]
-builtin_sets=["secrets"]
-request="warn"
-[controls.circuits]
-failure_threshold=2
-success_threshold=1
-timeout_seconds=9
-half_open_max_requests=1
-use_exponential_backoff=false
-max_timeout_seconds=10
-backoff_multiplier=1.5
-jitter_factor=0.0
-streak_decay_seconds=13
-excluded_domains=["owned.invalid"]
-[controls.test_context]
-target_hosts=["owned.invalid"]
-inject_declared=true
-declared_ttl=4
-[logging.quiet_hosts]
-hosts=["quiet.invalid"]
-[logging.quiet_hosts.paths]
-"owned.invalid"=["/events/*"]
-"#;
-        let policy = Policy::native_source(source, &path, None, 0.).unwrap();
-        policy
-            .with_credential_guard_config(|value| {
-                let settings = &value["addons"]["credential_guard"];
-                assert_eq!(settings["detection_level"], "paranoid");
-                assert_eq!(settings["standard_auth_headers"], json!(["x-owned-auth"]));
-                assert_eq!(settings["use_default_credential_rules"], false);
-                assert_eq!(
-                    settings["safe_headers"]["safe_patterns"],
-                    json!(["^owned-.*$"])
-                );
-                assert_eq!(
-                    settings["entropy"],
-                    json!({"min_length":8.0,"min_charset_diversity":0.25,"min_shannon_entropy":2.0})
-                );
-            })
-            .unwrap();
-        let sensor = policy.sensor_config().unwrap();
-        assert_eq!(
-            sensor["addons"]["test_context"]["target_hosts"],
-            json!(["owned.invalid"])
-        );
-        assert_eq!(
-            sensor["addons"]["pattern_scanner"]["builtin_sets"],
-            json!(["secrets"])
-        );
-        assert_eq!(sensor["addons"]["circuit_breaker"]["failure_threshold"], 2);
-        assert!(!policy.is_addon_enabled(
-            super::super::Addon::PatternScanner,
-            Some("exempt.invalid"),
-            Some("alice")
-        ));
-        assert!(policy.is_addon_enabled(
-            super::super::Addon::PatternScanner,
-            Some("neighbor.invalid"),
-            Some("alice")
-        ));
-        let quiet = crate::request_logger::RequestLogger::default();
-        let writer = crate::audit::Writer::new(
-            directory.path().join("audit.jsonl"),
-            crate::audit::Settings::default(),
-        );
-        let mut exchange = crate::request_logger::Exchange::new(
-            crate::audit::Attribution::default(),
-            Some("alice".into()),
-        );
-        // The existing logger consumes the compiled quiet rule, without loading a sibling file.
-        quiet
-            .request(
-                Some(&policy),
-                &mut exchange,
-                &crate::request_logger::Request {
-                    method: "GET",
-                    parsed: Ok(crate::request_logger::PrettyUrl {
-                        host: "quiet.invalid",
-                        path: "/",
-                    }),
-                    request_id: None,
-                    client: None,
-                },
-                || Ok(0),
-                &writer,
-            )
-            .unwrap();
-        assert!(exchange.quieted());
-        assert!(writer.shutdown(std::time::Duration::from_secs(3)).unwrap());
-        let view = policy.native_view(&path).unwrap();
-        assert_eq!(
-            view["sources"]["controls.credentials.entropy.min_length"],
-            json!(path)
-        );
-        assert_eq!(
-            view["sources"]["controls.credentials.entropy.min_shannon_entropy"],
-            json!(path)
-        );
-        assert_eq!(view["sources"]["controls.network.action"], "default");
-        assert_eq!(
-            view["effective"]["controls"]["circuits"]["streak_decay_seconds"],
-            13.0
-        );
-        assert!(view["effective"].get("addons").is_none());
-    }
-
-    #[test]
-    fn native_control_labels_do_not_rewrite_raw_evidence() {
-        let raw = json!({"addon":"user-annotation","reason":"addon_disabled"});
-        let mut value = json!({"addon":"pattern-scanner","steps":[{"addon":"network-guard","reason":"addon_disabled"}],
-            "context":raw,"details":raw,"body":raw});
-        name_control_fields(&mut value);
-        assert_eq!(value["control"], "patterns");
-        assert_eq!(
-            value["steps"][0],
-            json!({"control":"network","reason":"control_disabled"})
-        );
-        for field in ["context", "details", "body"] {
-            assert_eq!(value[field], raw);
-        }
-    }
-
-    #[test]
-    fn native_gateway_tokens_follow_service_scope_and_named_list_changes() {
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("policy.toml");
-        let list = directory.path().join("destinations.txt");
-        std::fs::write(&list, "old.invalid\n").unwrap();
-        let definition = "schema_version: 1\nname: demo\ndefault_host: old.invalid\ncapabilities:\n  reader:\n    routes: [{methods: [GET], path: /read}]\n  writer:\n    routes: [{methods: [POST], path: /write}]\n";
-        let registry = Arc::new(
-            crate::services::Registry::from_sources(
-                &[("demo.yaml".into(), definition.into())],
-                &[],
-            )
-            .unwrap(),
-        );
-        let source = r#"
-[lists]
-destinations='destinations.txt'
-[hosts.'$destinations']
-service='demo'
-egress='allow'
-[agents.alice]
-agent_id='ag-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
-[agents.alice.services.demo]
-capability='reader'
-token='provider'
-account='agent'
-"#;
-        let policy = Policy::native_source(source, &path, Some(registry.clone()), 0.).unwrap();
-        let token = policy.gateway().unwrap().canonical_gateway()["agent_env"]["alice"]["demo"]
-            .as_str()
-            .unwrap()
-            .to_owned();
-        let rules = format!("{source}\n[agents.alice.hosts.'other.invalid']\negress='deny'\n");
-        let edited = policy.reload_native_source(&rules, &path).unwrap();
-        assert!(
-            edited.gateway().unwrap().canonical_gateway()["agent_env"]["alice"]["demo"].as_str()
-                == Some(&token)
-        );
-        assert!(
-            edited.baseline.as_ref().unwrap().value["gateway"]
-                == *edited.gateway().unwrap().canonical_gateway()
-        );
-        for changed in [
-            source.replace("token='provider'", "token='replacement'"),
-            source.replace("capability='reader'", "capability='writer'"),
-            source.replace("account='agent'", "account='other'"),
-            source.replace(
-                "ag-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-                "ag-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-            ),
-            source.replace("service='demo'", "service='other'"),
-            format!(
-                "{source}\n[[agents.alice.contract_bindings]]\nservice='demo'\ncapability='reader'\ntemplate='read.v1'\nbound_values={{project='alpha'}}\n"
-            ),
-        ] {
-            let changed = policy.reload_native_source(&changed, &path).unwrap();
-            assert!(
-                changed.gateway().unwrap().canonical_gateway()["agent_env"]["alice"]["demo"]
-                    .as_str()
-                    != Some(&token)
-            );
-        }
-        // A TOML datetime and a quoted timestamp can have the same JSON text.
-        // Reusing the string binding must not hide the changed source type.
-        let quoted = source.replace("account='agent'", "account='2026-01-01T00:00:00Z'");
-        let quoted = policy.reload_native_source(&quoted, &path).unwrap();
-        let typed = source.replace("account='agent'", "account=2026-01-01T00:00:00Z");
-        let typed = quoted.reload_native_source(&typed, &path).unwrap();
-        assert!(
-            quoted.gateway().unwrap().canonical_gateway()["agent_env"]["alice"]["demo"]
-                != typed.gateway().unwrap().canonical_gateway()["agent_env"]["alice"]["demo"]
-        );
-        std::fs::write(&list, "new.invalid\n").unwrap();
-        let changed = policy.reload_native_source(source, &path).unwrap();
-        let gateway = changed.gateway().unwrap().canonical_gateway();
-        assert!(gateway["agent_env"]["alice"]["demo"].as_str() != Some(&token));
-        assert_eq!(gateway["host_map"]["new.invalid"], "demo");
-        assert!(gateway["host_map"].get("old.invalid").is_none());
-        let revoked = policy.reload_native_source(&source.replace("[agents.alice.services.demo]\ncapability='reader'\ntoken='provider'\naccount='agent'", ""), &path).unwrap();
-        assert!(
-            revoked.gateway().unwrap().canonical_gateway()["token_map"]
-                .as_object()
-                .unwrap()
-                .is_empty()
-        );
-        let restored = revoked.reload_native_source(source, &path).unwrap();
-        assert!(
-            restored.gateway().unwrap().canonical_gateway()["agent_env"]["alice"]["demo"].as_str()
-                != Some(&token)
-        );
-        let catalog = Arc::new(
-            crate::services::Registry::from_sources(
-                &[("demo.yaml".into(), definition.replace("/read", "/updated"))],
-                &[],
-            )
-            .unwrap(),
-        );
-        let (changed, _) = Policy::native_source_with_expired_hosts(
-            source,
-            &path,
-            Some(catalog),
-            0.,
-            Some(&restored),
-        )
-        .unwrap();
-        assert!(
-            restored.gateway().unwrap().canonical_gateway()["agent_env"]["alice"]["demo"]
-                != changed.gateway().unwrap().canonical_gateway()["agent_env"]["alice"]["demo"]
-        );
-        let restarted = Policy::native_source(source, &path, Some(registry), 0.).unwrap();
-        assert!(
-            restarted.gateway().unwrap().canonical_gateway()["agent_env"]["alice"]["demo"].as_str()
-                != Some(&token)
-        );
-    }
-
-    #[test]
-    fn native_service_binding_constraint_and_risk_compile_for_the_owned_scope() {
-        let definition = json!({"schema_version":1,"name":"demo","default_host":"service.invalid",
-            "capabilities":{"reader":{"contract":{"template":"native.read.v1",
-                "bindings":{"project":{"source":"operator","type":"string"}},
-                "operations":[{"name":"read","request":{"method":"GET","path":"/projects/{project}",
-                    "path_params":{"project":{"equals_var":"project"}}}}],
-                "enforcement":{"request_shape":"enforced"}}}}});
-        let registry = crate::services::Registry::from_sources(
-            &[("demo.yaml".into(), definition.to_string())],
-            &[],
-        )
-        .unwrap();
-        let source = r#"
-[hosts."service.invalid"]
-egress="allow"
-service="demo"
-[agents.alice.services.demo]
-capability="reader"
-account="owned"
-[[agents.alice.contract_bindings]]
-service="demo"
-capability="reader"
-template="native.read.v1"
-bound_values={project="alpha"}
-grantable_operations=["read"]
-[[risk]]
-agent="alice"
-account="owned"
-service="demo"
-tactics=["impact"]
-decision="allow"
-"#;
-        let path = Path::new("/owned/policy.toml");
-        let policy = Policy::native_source(source, path, Some(Arc::new(registry)), 0.).unwrap();
-        let sensor = policy.native_sensor_config().unwrap().unwrap();
-        assert_eq!(
-            sensor
-                .as_object()
-                .unwrap()
-                .keys()
-                .map(String::as_str)
-                .collect::<std::collections::BTreeSet<_>>(),
-            std::collections::BTreeSet::from([
-                "credential_rules",
-                "scan_patterns",
-                "policy_hash",
-                "controls",
-                "logging"
-            ])
-        );
-        assert!(!sensor.to_string().contains("contract_bindings"));
-        assert_eq!(
-            policy.native_view(path).unwrap()["effective"]["agents"]["alice"]["services"]["demo"]["account"],
-            "owned"
-        );
-        let request = super::super::GatewayRequest {
-            service: "demo",
-            capability: "reader",
-            agent: "alice",
-            method: "GET",
-            path: "/projects/alpha",
-        };
-        assert_eq!(
-            policy.evaluate_gateway_request(request).effect,
-            super::super::Effect::Allow
-        );
-        for denied in [
-            super::super::GatewayRequest {
-                agent: "bob",
-                ..request
-            },
-            super::super::GatewayRequest {
-                path: "/projects/beta",
-                ..request
-            },
-            super::super::GatewayRequest {
-                method: "POST",
-                ..request
-            },
-        ] {
-            assert_eq!(
-                policy.evaluate_gateway_request(denied).effect,
-                super::super::Effect::Deny
-            );
-        }
-        let tactics = ["impact".into()];
-        let risky = super::super::RiskyRouteRequest {
-            service: "demo",
-            agent: "alice",
-            account: "owned",
-            tactics: &tactics,
-            enables: &[],
-            irreversible: false,
-            method: "POST",
-            path: "/write",
-        };
-        assert_eq!(
-            policy.evaluate_risky_route(risky).effect,
-            super::super::Effect::Allow
-        );
-        for other in [
-            super::super::RiskyRouteRequest {
-                agent: "bob",
-                ..risky
-            },
-            super::super::RiskyRouteRequest {
-                account: "neighbor",
-                ..risky
-            },
-            super::super::RiskyRouteRequest {
-                service: "neighbor",
-                ..risky
-            },
-        ] {
-            assert_eq!(
-                policy.evaluate_risky_route(other).effect,
-                super::super::Effect::Prompt
-            );
-        }
-    }
-
-    #[test]
-    fn native_authoring_reuses_precedence_and_ignores_sibling_addon_state() {
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("policy.toml");
-        std::fs::create_dir(directory.path().join("addons.yaml")).unwrap();
-        std::fs::write(
-            &path,
-            "budget=12\n[hosts]\n'*'={egress='deny'}\n'owned.invalid'={egress='allow'}\n[controls.test_context]\ndeclared_ttl=7\n",
-        )
-        .unwrap();
-        let mut policy = Policy::from_native_path(&path).unwrap();
-        policy.observe_baseline_files(None).unwrap();
-        assert!(!policy.baseline_files_changed().unwrap());
-        let request = super::super::NetworkRequest {
-            host: "owned.invalid",
-            port: Some(80),
-            method: "GET",
-            path: "/",
-            agent: Some("alice"),
-        };
-        assert_eq!(
-            policy
-                .evaluate(request, super::super::current_time_ms(), true)
-                .unwrap()
-                .effect,
-            super::super::Effect::Allow
-        );
-        let denied = super::super::NetworkRequest {
-            host: "unlisted.invalid",
-            ..request
-        };
-        assert_eq!(
-            policy
-                .evaluate(denied, super::super::current_time_ms(), true)
-                .unwrap()
-                .effect,
-            super::super::Effect::Deny
-        );
-        assert_eq!(
-            policy.native_view(&path).unwrap()["effective"]["hosts"]["*"]["egress"],
-            "deny"
-        );
-        assert_eq!(
-            policy.native_view(&path).unwrap()["effective"]["controls"]["network"]["action"],
-            "block"
-        );
-        let config_path = directory.path().join("config.toml");
-        std::fs::write(&config_path, "").unwrap();
-        let mut config = crate::native_config::read(&config_path).unwrap();
-        policy.native_controls().unwrap().configure(&mut config);
-        assert_eq!(config.test_context_declared_ttl, json!(7));
-    }
-
-    #[test]
-    fn native_validation_names_replaced_and_invalid_controls() {
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("policy.toml");
-        for (source, expected) in [
-            ("[addons.network_guard]\nenabled=false", "addons"),
-            ("required=['network_guard']", "required"),
-            ("[controls.network_guard]\nenabled=false", "network_guard"),
-            ("[controls.network]\naction='allow'", "controls"),
-            ("[controls.network]\nenabled='true'", "controls"),
-            ("[controls.test_context]\ndeclared_ttl=2.5", "declared_ttl"),
-            ("[controls.test_context]\ndeclared_ttl=0", "declared_ttl"),
-            ("[agents.alice]\negress='invalid'", "egress"),
-            ("[hosts]\n'owned.invalid'={rate=0}", "rate"),
-        ] {
-            std::fs::write(&path, source).unwrap();
-            assert!(
-                Policy::from_native_path(&path)
-                    .unwrap_err()
-                    .to_string()
-                    .contains(expected)
-            );
-        }
-    }
-
-    #[test]
-    fn internal_credential_fields_explain_supported_authoring() {
-        let path = Path::new("/owned/policy.toml");
-        for field in ["credential_rules", "credentials"] {
-            for value in ["[]", "{}", "'legacy'", "false", "1"] {
-                let error = Policy::native_source(&format!("{field} = {value}"), path, None, 0.)
-                    .unwrap_err()
-                    .to_string();
-                assert!(error.contains(&format!("unsupported field '{field}'")));
-                assert!(error.contains("use [credential.<name>] with match = ['...']"));
-            }
-        }
-        let policy = Policy::native_source(
-            r#"[credential.synthetic-fixture]
-match = ['\Afixture-[A-Za-z0-9_-]{20,}\Z']
-headers = ["authorization"]
-allowed_hosts = ["allowed.invalid"]
-"#,
-            path,
-            None,
-            0.,
-        )
-        .unwrap();
-        let sensor = policy.native_sensor_config().unwrap().unwrap();
-        assert_eq!(sensor["credential_rules"][0]["name"], "synthetic-fixture");
-        assert_eq!(
-            sensor["credential_rules"][0]["patterns"],
-            json!([r"\Afixture-[A-Za-z0-9_-]{20,}\Z"])
-        );
-        assert_eq!(
-            sensor["credential_rules"][0]["header_names"],
-            json!(["authorization"])
-        );
-        assert_eq!(
-            sensor["credential_rules"][0]["allowed_hosts"],
-            json!(["allowed.invalid"])
-        );
-    }
 }

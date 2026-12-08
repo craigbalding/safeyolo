@@ -16,6 +16,7 @@ pub(crate) mod github;
 pub(crate) mod outputs;
 pub(crate) mod reviews;
 pub(crate) mod subjects;
+pub(crate) mod timeline;
 
 // Reuse the Coord message content bound for a complete work mutation.
 pub(crate) const MAX_REQUEST_BYTES: usize = 256 * 1024;
@@ -419,15 +420,26 @@ pub(crate) fn list_with_policy(
             "limit must be 1..200; state must be open, claimed, done or cancelled",
         ));
     }
-    let mut rows = tx.prepare("SELECT document_json FROM coord_work WHERE room_id=?1 AND work_id>?2 AND (?3 IS NULL OR state=?3) ORDER BY work_id LIMIT ?4")?;
-    let items = rows
-        .query_map(params![room_id, after, state, limit as i64 + 1], |r| {
-            r.get::<_, String>(0)
-        })?
-        .map(|r| describe_with_policy(&tx, serde_json::from_str::<Work>(&r?)?, policy))
-        .collect::<Result<Vec<_>, WorkError>>()?;
-    let more = items.len() > limit;
-    let items: Vec<_> = items.into_iter().take(limit).collect();
+    let state_filter = if state.is_some() {
+        "state=?3"
+    } else {
+        "?3 IS NULL"
+    };
+    let mut rows = tx.prepare(&format!(
+        "SELECT document_json FROM coord_work WHERE room_id=?1 AND work_id>?2 AND {state_filter}
+         ORDER BY work_id LIMIT ?4"
+    ))?;
+    let mut rows = rows.query(params![room_id, after, state, limit as i64 + 1])?;
+    let mut items = Vec::new();
+    let mut more = false;
+    while let Some(row) = rows.next()? {
+        if items.len() == limit {
+            more = true;
+            break;
+        }
+        let work = serde_json::from_str::<Work>(&row.get::<_, String>(0)?)?;
+        items.push(describe_with_policy(&tx, work, policy)?);
+    }
     let next = more.then(|| items.last().unwrap()["work_id"].clone());
     Ok(json!({"room_id":room_id,"items":items,"next_after":next}))
 }
@@ -766,6 +778,8 @@ pub(crate) fn mutate_prepared(
     let changed_at = work.updated_at;
     if action == "publish_output" {
         factory_policy::publication(&tx, &mut work, actor, operation, changed_at)?;
+        // Bind obligations after Factory selects the new output's review requirements.
+        automatic::retain(&configured, room, &mut work, &automatic, action, changed_at)?;
     }
     let result = record_change(&tx, &work, actor, operation, action, attestation)?;
     tx.execute("INSERT INTO coord_operations(principal_kind,principal_id,operation_type,operation_id,request_hash,outcome_kind,outcome_json,created_at) VALUES(?1,?2,?3,?4,?5,'success',?6,?7)", params![actor.kind(),actor.id(),operation_type,operation,request_hash,result.to_string(),changed_at])?;
@@ -913,6 +927,8 @@ fn prepare_change(
                     ..
                 } => {
                     automatic::resolve(
+                        configured,
+                        room,
                         &mut work,
                         actor,
                         &obligation_id,
@@ -987,6 +1003,7 @@ fn prepare_change(
                     evidence_refs,
                     changed_at,
                     validation,
+                    configured.policy.as_deref(),
                 )?,
                 Mutation::AnswerCheck {
                     verdict,
@@ -1238,7 +1255,9 @@ fn prepare_change(
         }
     };
     work.updated_at = changed_at;
-    automatic::retain(configured, room, &mut work, automatic, action, changed_at)?;
+    if action != "publish_output" {
+        automatic::retain(configured, room, &mut work, automatic, action, changed_at)?;
+    }
     Ok((work, attestation))
 }
 
@@ -1317,6 +1336,30 @@ fn stage_attention(
         conn.execute("INSERT INTO coord_outbox(event_id,destination,event_type,payload_json,created_at) VALUES(?1,'attention-nats','coord.attention_hint',?2,?3)",params![format!("evt-{suffix}"),json!({"attention_id":attention,"recipient_agent_id":agent,"feed_sequence":sequence}).to_string(),changed_at])?;
     }
     Ok(())
+}
+
+pub(crate) fn offline(mut value: Value) -> Value {
+    if let Some(items) = value.get_mut("items").and_then(Value::as_array_mut) {
+        for item in items {
+            *item = offline(std::mem::take(item));
+        }
+    } else if value["factory"].is_object()
+        || value["automatic"].as_array().is_some_and(|a| {
+            a.iter().any(|r| {
+                matches!(
+                    r["binding"]["boundary"].as_str(),
+                    Some("verify_output" | "publish_check")
+                )
+            })
+        })
+    {
+        value["acceptance_status"]["recorded_state"] = value["acceptance_status"]["state"].clone();
+        value["acceptance_status"]["state"] = json!("pending");
+        value["acceptance_status"]["reason"] = json!(
+            "current automatic authority has not been read; inspect with coord work show while the proxy is running"
+        );
+    }
+    value
 }
 
 #[cfg(test)]

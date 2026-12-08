@@ -16,11 +16,15 @@ use std::{
 mod owned_run;
 
 fn cli(root: &Path, args: &[&str]) -> Output {
+    invoke(root, args, true)
+}
+
+fn invoke(root: &Path, args: &[&str], json: bool) -> Output {
     Command::new(env!("CARGO_BIN_EXE_safeyolo"))
         .env(safeyolo_proxy::host_root::ENVIRONMENT, "1")
         .arg("--instance-dir")
         .arg(root)
-        .arg("--json")
+        .args(json.then_some("--json"))
         .args(args)
         .output()
         .unwrap()
@@ -471,6 +475,134 @@ fn host_events_preserve_configured_audit_rotation_and_retention() {
     assert_eq!(event["event"], "agent.stopped");
     assert_eq!(event["agent"], "marker");
     assert_eq!(event["details"]["reason"], "user_request");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn foreground_exit_stops_only_its_successful_owned_run_and_retains_saved_files() {
+    use owned_run::OwnedRun;
+
+    for (code, keep_running) in [(0, false), (0, true), (9, false)] {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("instance");
+        initialize(&root);
+        let created = value(cli(
+            &root,
+            &[
+                "agent",
+                "create",
+                "alice",
+                "--workspace",
+                temp.path().to_str().unwrap(),
+                "--command",
+                "true",
+            ],
+        ));
+        let mut config: toml_edit::DocumentMut = fs::read_to_string(root.join("config.toml"))
+            .unwrap()
+            .parse()
+            .unwrap();
+        config["admin_port"] = toml_edit::value(0);
+        fs::write(root.join("config.toml"), config.to_string()).unwrap();
+        let config_path = root.join("config.toml");
+        let _proxy = StopOnDrop(&config_path);
+        let home = root.join("agents/alice/home");
+        fs::create_dir_all(&home).unwrap();
+        fs::set_permissions(&home, fs::Permissions::from_mode(0o700)).unwrap();
+        fs::write(home.join("session"), "retained login fixture").unwrap();
+        let mut run = OwnedRun::start(&root);
+        let runtime = root.join("agents/alice/runtime.json");
+        let mut record: Value = serde_json::from_slice(&fs::read(&runtime).unwrap()).unwrap();
+        record["agent_id"] = created["configuration"]["id"].clone();
+        record["state"] = "running".into();
+        fs::write(&runtime, serde_json::to_vec(&record).unwrap()).unwrap();
+        // The native entrypoint runs against a controlled transport. Namespace,
+        // run and process ownership checks, launch records and stop are real.
+        owned_run::install_runtime(
+            &root,
+            &format!(
+                r#"#!/bin/bash
+case "$3" in
+  state)
+    state=running
+    [ ! -e '{root}/stopped' ] || state=stopped
+    printf '{{"id":"%s","status":"%s"}}\n' "$4" "$state";;
+  exec)
+    case "${{@: -1}}" in
+      *'observe check') printf stopped;;
+      *'observe exec'*) exit {code};;
+      *) exit 2;;
+    esac;;
+  kill|delete) /usr/bin/touch '{root}/stopped';;
+  *) exit 2;;
+esac
+"#,
+                root = root.display()
+            ),
+        );
+        // Both lifecycle and observation use this fixture's namespace wrapper.
+        // Plain nsenter resets supplementary groups, refused by the fixture's
+        // rootless setgroups=deny mapping. Its wrapper preserves host credentials.
+        let fixture_command = || {
+            let mut command = Command::new(env!("CARGO_BIN_EXE_safeyolo"));
+            command
+                .env(safeyolo_proxy::host_root::ENVIRONMENT, "1")
+                .arg("--instance-dir")
+                .arg(&root)
+                .env(
+                    "PATH",
+                    format!("{}:/usr/bin:/bin", root.join("bin").display()),
+                )
+                .env_remove("SAFEYOLO_RUNSC_ROOT");
+            command
+        };
+        let mut command = fixture_command();
+        command.args(["agent", "start", "alice", "--foreground"]);
+        if keep_running {
+            command.arg("--keep-running");
+        }
+        let output = command.output().unwrap();
+        assert_eq!(
+            output.status.code(),
+            Some(code),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let observed = value(
+            fixture_command()
+                .args(["--json", "agent", "status", "alice"])
+                .output()
+                .unwrap(),
+        );
+        eprintln!(
+            "foreground fixture: code={code}, keep_running={keep_running}, status={observed}, owned_run={:?}, selected_runsc={}",
+            fs::read_to_string(&runtime),
+            root.join("libexec/runsc").display()
+        );
+        assert_eq!(observed["exit_code"], code);
+        if code == 0 && !keep_running {
+            run.assert_exited();
+            assert_eq!(observed["runtime_state"], "stopped");
+            assert!(
+                output.stdout.is_empty(),
+                "{}",
+                String::from_utf8_lossy(&output.stdout)
+            );
+        } else {
+            assert!(run.child.try_wait().unwrap().is_none());
+            assert_eq!(
+                observed["runtime_state"], "running",
+                "code={code}, keep_running={keep_running}, status={observed}"
+            );
+            assert!(!root.join("stopped").exists());
+        }
+        assert_eq!(observed["agent_id"], created["configuration"]["id"]);
+        assert_eq!(
+            fs::read_to_string(home.join("session")).unwrap(),
+            "retained login fixture"
+        );
+        assert!(root.join("policy.toml").is_file());
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -2085,7 +2217,11 @@ fn conflicting_ids_reject_named_operations_without_touching_either_agent() {
         for operation in [
             "stop", "start", "cleanup", "retire", "status", "attach", "shell", "present",
         ] {
-            let rejected = cli(&root, &["agent", operation, name]);
+            let rejected = invoke(
+                &root,
+                &["agent", operation, name],
+                !matches!(operation, "attach" | "shell"),
+            );
             assert!(!rejected.status.success(), "{operation} {name}");
             let error = String::from_utf8_lossy(&rejected.stderr);
             assert!(
@@ -3908,20 +4044,30 @@ fn same_named_agents_have_separate_native_state_and_read_only_diagnostics() {
 }
 
 #[test]
-fn help_uses_native_lifecycle_and_has_no_old_aliases() {
+fn help_uses_spec_lifecycle_names_and_keeps_run_as_an_alias() {
     let root = tempfile::tempdir().unwrap();
     initialize(root.path());
     let output = cli(root.path(), &["agent", "--help"]);
     assert!(output.status.success());
     let help = String::from_utf8(output.stdout).unwrap();
-    for required in ["create / configure", "start NAME", "attach", "diagnostics"] {
-        assert!(help.contains(required), "{required}: {help}");
+    let (_, commands) = help.split_once("\nCommands\n").unwrap();
+    let commands = commands
+        .lines()
+        .take_while(|line| !line.is_empty())
+        .collect::<Vec<_>>();
+    for required in ["add", "start", "attach", "diag", "config", "remove"] {
+        assert!(
+            commands
+                .iter()
+                .any(|line| line.split_whitespace().next() == Some(required)),
+            "{required}: {help}"
+        );
     }
-    assert!(help.contains("agent ACTION --help"));
-    let output = cli(root.path(), &["agent", "start", "--help"]);
+    assert!(help.contains("agent COMMAND --help"));
+    let output = cli(root.path(), &["agent", "run", "--help"]);
     assert!(output.status.success());
     let start_help = String::from_utf8(output.stdout).unwrap();
-    for required in ["start NAME", "--foreground", "--sandbox-only"] {
+    for required in ["start NAME", "--foreground", "--sandbox-only", "agent run"] {
         assert!(start_help.contains(required), "{required}: {start_help}");
     }
     for alias in [
@@ -3930,6 +4076,7 @@ fn help_uses_native_lifecycle_and_has_no_old_aliases() {
         "agent check",
         "python -m",
         "hostPython",
+        "retire",
     ] {
         assert!(!help.contains(alias));
     }
@@ -4230,17 +4377,25 @@ fn native_demo_preserves_a_shared_proxy_when_guest_prerequisites_fail() {
     let record = fs::read(&process).unwrap();
     // This native instance has no guest artifacts. Setup must fail normally
     // and clean its new Demo state while leaving the pre-existing proxy alive.
-    let failed = cli(&root, &["demo", "--task", "tiny-web-app"]);
+    let failed = invoke(&root, &["demo", "--task", "tiny-web-app"], false);
     assert!(!failed.status.success());
     assert!(
         String::from_utf8(failed.stdout)
             .unwrap()
-            .contains("Demo cleanup: guest stopped")
+            .contains(&safeyolo_proxy::cli_spec::template("demo", "cleanup", &[]))
     );
     assert_eq!(fs::read(&process).unwrap(), record);
     let status = value(cli(&root, &["status"]));
     assert_eq!(status["proxy_state"], "running");
     assert!(status["agents"].as_array().unwrap().is_empty());
+    assert!(fs::read_dir(root.join("agents")).unwrap().next().is_none());
+    assert!(fs::read_dir(root.join("data")).unwrap().all(|entry| {
+        !entry
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .starts_with("demo-")
+    }));
 }
 
 #[test]
@@ -4250,15 +4405,10 @@ fn native_demo_is_discoverable_and_early_cancellation_preserves_workspace() {
     let help = cli(root.path(), &["demo", "--help"]);
     assert!(help.status.success());
     let help = String::from_utf8(help.stdout).unwrap();
-    for required in [
-        "tiny-web-app",
-        "--workspace",
-        "--agent",
-        "--keep",
-        "device login",
-    ] {
-        assert!(help.contains(required));
-    }
+    assert_eq!(
+        help,
+        safeyolo_proxy::cli_spec::help_for_path("demo").unwrap()
+    );
     assert!(
         String::from_utf8(cli(root.path(), &["--help"]).stdout)
             .unwrap()
@@ -4277,16 +4427,25 @@ fn native_demo_is_discoverable_and_early_cancellation_preserves_workspace() {
         .unwrap();
     cancel.stdin.take().unwrap().write_all(b"cancel\n").unwrap();
     let cancelled = cancel.wait_with_output().unwrap();
-    assert!(!cancelled.status.success());
+    assert!(cancelled.status.success());
     assert!(
-        String::from_utf8(cancelled.stderr)
+        String::from_utf8(cancelled.stdout)
             .unwrap()
-            .contains("cancelled before setup")
+            .ends_with(&format!(
+                "{}\n",
+                safeyolo_proxy::cli_spec::template("demo", "cancelled", &[])
+            ))
+    );
+    assert!(
+        value(cli(root.path(), &["agent", "list"]))["agents"]
+            .as_array()
+            .unwrap()
+            .is_empty()
     );
     let workspace = root.path().join("existing-work");
     fs::create_dir(&workspace).unwrap();
     fs::write(workspace.join("marker"), "operator files").unwrap();
-    let refused = cli(
+    let refused = invoke(
         root.path(),
         &[
             "demo",
@@ -4295,6 +4454,7 @@ fn native_demo_is_discoverable_and_early_cancellation_preserves_workspace() {
             "--workspace",
             workspace.to_str().unwrap(),
         ],
+        false,
     );
     assert!(!refused.status.success());
     assert!(
@@ -4612,4 +4772,224 @@ fn retirement_preserves_definition_on_stop_failure_and_reports_final_write_failu
             "kept"
         );
     }
+}
+
+#[test]
+fn operator_clear_mounts_updates_saved_agent_and_preserves_other_configuration() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().join("selected instance");
+    let project = directory.path().join("project");
+    fs::create_dir(&project).unwrap();
+    initialize(&root);
+    let first = format!("{}:/first:ro", project.display());
+    let second = format!("{}:/second", project.display());
+    let replacement = format!("{}:/replacement:ro", project.display());
+    let created = value(cli(
+        &root,
+        &[
+            "agent",
+            "add",
+            "codey",
+            project.to_str().unwrap(),
+            "--no-run",
+            "--memory",
+            "6144",
+            "--mount",
+            &first,
+            "--mount",
+            &second,
+        ],
+    ));
+    let saved_id = &created["agent"]["id"];
+    let policy_path = root.join("policy.toml");
+    let original: toml_edit::DocumentMut =
+        fs::read_to_string(&policy_path).unwrap().parse().unwrap();
+    let other_configuration = original["agents"]["codey"].clone();
+
+    let cleared = value(cli(&root, &["agent", "config", "codey", "--clear-mounts"]));
+    assert_eq!(cleared["saved_settings"]["mounts"], serde_json::json!([]));
+    assert_eq!(cleared["effective_configuration"], Value::Null);
+    let readback = value(cli(&root, &["agent", "config", "codey", "--show"]));
+    assert_eq!(readback["saved_settings"]["mounts"], serde_json::json!([]));
+
+    for clear_first in [true, false] {
+        value(cli(
+            &root,
+            &[
+                "agent",
+                "config",
+                "codey",
+                "--add-mount",
+                &first,
+                "--add-mount",
+                &second,
+            ],
+        ));
+        let before_invalid = fs::read(&policy_path).unwrap();
+        let invalid = cli(
+            &root,
+            &[
+                "agent",
+                "config",
+                "codey",
+                "--clear-mounts",
+                "--add-mount",
+                "/missing-saved-source:/invalid",
+            ],
+        );
+        assert!(!invalid.status.success());
+        assert_eq!(fs::read(&policy_path).unwrap(), before_invalid);
+        let options = if clear_first {
+            ["--clear-mounts", "--add-mount", replacement.as_str()]
+        } else {
+            ["--add-mount", replacement.as_str(), "--clear-mounts"]
+        };
+        let changed = value(cli(
+            &root,
+            &[
+                "agent", "config", "codey", options[0], options[1], options[2],
+            ],
+        ));
+        assert_eq!(
+            changed["saved_settings"]["mounts"],
+            serde_json::json!([replacement])
+        );
+        assert_eq!(&changed["saved_settings"]["id"], saved_id);
+        assert_eq!(
+            changed["saved_settings"]["folder"],
+            project.canonicalize().unwrap().to_str().unwrap()
+        );
+        assert_eq!(changed["saved_settings"]["memory_mb"], 6144);
+        let mut saved: toml_edit::DocumentMut =
+            fs::read_to_string(&policy_path).unwrap().parse().unwrap();
+        assert!(saved["agents"]["codey"].get("clear_mounts").is_none());
+        saved["agents"]["codey"]["mounts"] = other_configuration["mounts"].clone();
+        assert_eq!(saved.to_string(), original.to_string());
+        assert!(!root.join("data/proxy-process.json").exists());
+    }
+}
+
+#[test]
+fn operator_spec_controls_native_agent_journey() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().join("selected instance");
+    let project = directory.path().join("codey project");
+    let project_alias = directory.path().join("project alias");
+    let reference = directory.path().join("references");
+    fs::create_dir(&project).unwrap();
+    symlink(&project, &project_alias).unwrap();
+    fs::create_dir(&reference).unwrap();
+    fs::write(project.join("keep.txt"), "project file").unwrap();
+    initialize(&root);
+
+    let specification = value(cli(&root, &["cli", "spec"]));
+    assert_eq!(specification["version"], 2);
+    let browser_reference = invoke(&root, &["cli", "reference"], false);
+    assert!(browser_reference.status.success());
+    let browser_reference = String::from_utf8(browser_reference.stdout).unwrap();
+    assert!(browser_reference.contains("agent add NAME FOLDER"));
+    assert!(browser_reference.contains("href=\"#agent-add\""));
+    assert!(browser_reference.contains("<section id=\"agent-add\">"));
+
+    let mount = format!("{}:/reference:ro", reference.display());
+    let created = value(cli(
+        &root,
+        &[
+            "agent",
+            "add",
+            "codey",
+            project_alias.to_str().unwrap(),
+            "--no-run",
+            "-m",
+            &mount,
+        ],
+    ));
+    assert_eq!(created["state"], "saved");
+    assert_eq!(
+        created["agent"]["folder"],
+        project.canonicalize().unwrap().to_str().unwrap()
+    );
+    let saved_id = created["agent"]["id"].as_str().unwrap();
+    assert!(!root.join("data/proxy-process.json").exists());
+    assert_eq!(
+        value(cli(&root, &["agent", "list"]))["agents"][0]["name"],
+        "codey"
+    );
+
+    let settings = value(cli(
+        &root,
+        &[
+            "agent",
+            "config",
+            "codey",
+            "--memory",
+            "6144",
+            "--remove-mount",
+            "/reference",
+        ],
+    ));
+    assert_eq!(settings["saved_settings"]["memory_mb"], 6144);
+    assert_eq!(settings["saved_settings"]["mounts"], serde_json::json!([]));
+    assert_eq!(settings["saved_settings"]["id"], saved_id);
+    assert_eq!(settings["effective_configuration"], Value::Null);
+    let defaults = value(cli(
+        &root,
+        &["agent", "config", "--tmux-session", "operator"],
+    ));
+    assert_eq!(defaults["host_defaults"]["tmux_session"], "operator");
+
+    let diagnose = value(cli(&root, &["agent", "diag", "codey"]));
+    assert_eq!(diagnose["runtime_state"], "stopped");
+    assert_eq!(diagnose["proxy_state"], "unavailable");
+    assert_eq!(diagnose["shell"]["state"], "unavailable");
+    let doctor_command = diagnose["diagnostic_commands"]["doctor"]["command"]
+        .as_str()
+        .unwrap();
+    assert!(
+        doctor_command.contains(root.to_str().unwrap()),
+        "{doctor_command}"
+    );
+
+    let human = Command::new(env!("CARGO_BIN_EXE_safeyolo"))
+        .args([
+            "--instance-dir",
+            root.to_str().unwrap(),
+            "agent",
+            "diag",
+            "codey",
+        ])
+        .output()
+        .unwrap();
+    assert!(human.status.success());
+    let human = String::from_utf8(human.stdout).unwrap();
+    for observed in [
+        "codey - diagnostics",
+        "Sandbox",
+        "stopped",
+        "Proxy",
+        "unavailable",
+        "Shell",
+    ] {
+        assert!(human.contains(observed), "{observed}: {human}");
+    }
+    assert!(!human.contains("\"agent_id\""), "{human}");
+    assert!(!root.join("data/proxy-process.json").exists());
+
+    let home = root.join("agents/codey/home");
+    fs::create_dir_all(&home).unwrap();
+    fs::write(home.join("private.txt"), "private agent file").unwrap();
+    let preview = cli(&root, &["agent", "remove", "codey"]);
+    assert_eq!(preview.status.code(), Some(2));
+    let preview: Value = serde_json::from_slice(&preview.stdout).unwrap();
+    assert!(preview["error"].as_str().unwrap().contains("--yes"));
+    assert!(home.join("private.txt").is_file());
+    assert_eq!(
+        value(cli(&root, &["agent", "list"]))["agents"][0]["agent_id"],
+        saved_id
+    );
+    let removed = value(cli(&root, &["agent", "remove", "codey", "--yes"]));
+    assert_eq!(removed["definition_removed"], true);
+    assert_eq!(removed["home_retained"], false);
+    assert!(!home.exists());
+    assert!(project.join("keep.txt").is_file());
 }

@@ -1,6 +1,6 @@
 //! Published choices and foreground composition of the existing upgrade owners.
 
-use std::io::{IsTerminal, Write};
+use std::io::IsTerminal;
 
 use super::*;
 
@@ -115,12 +115,8 @@ pub(super) async fn discover_guest(
     Ok(index.identity.digest)
 }
 
-fn input(prompt: &str) -> Result<String, Error> {
-    eprint!("{prompt}");
-    std::io::stderr().flush()?;
-    let mut answer = String::new();
-    std::io::stdin().read_line(&mut answer)?;
-    Ok(answer.trim().to_owned())
+fn input(prompt: &str) -> Result<Option<String>, Error> {
+    Ok(crate::terminal_input::prompt(prompt)?)
 }
 
 fn proxy_observation(root: &Path) -> Result<Value, Error> {
@@ -162,7 +158,7 @@ fn proxy_observation(root: &Path) -> Result<Value, Error> {
     )
 }
 
-async fn observations(root: &Path) -> Value {
+pub(super) async fn observations(root: &Path) -> Value {
     let proxy = proxy_observation(root)
         .unwrap_or_else(|error| json!({"state":"unknown", "error":error.to_string()}));
     let agents = match crate::host_agents::list() {
@@ -376,30 +372,17 @@ async fn run_inner(root: &Path, arguments: &[OsString]) -> Result<(), Error> {
         if bundle.is_none() && release.is_none() {
             let choices = releases().await?;
             let choice = if interactive {
-                eprintln!(
-                    "Installation: {}\nPublished production host packages:",
-                    root.display()
-                );
+                eprintln!("{}", crate::cli_spec::template("upgrade", "releases", &[]));
                 for (number, choice) in choices.iter().enumerate() {
                     eprintln!(
-                        "{}: {} ({})",
-                        number + 1,
-                        choice["release"].as_str().unwrap(),
-                        choice["published_at"].as_str().unwrap_or("date unknown")
+                        "{}", crate::cli_spec::template("upgrade", "release", &[("number", &(number + 1).to_string()), ("release", choice["release"].as_str().unwrap())])
                     );
                 }
-                let answer = input("Release number [1], or q to leave unchanged: ")?;
-                if answer == "q" {
-                    return Ok(());
-                }
-                if answer.is_empty() {
-                    0
-                } else {
-                    answer
-                        .parse::<usize>()?
-                        .checked_sub(1)
-                        .ok_or("release number starts at 1")?
-                }
+                eprintln!("  q  Cancel");
+                let keys = (1..=choices.len()).map(|index| index.to_string()).collect::<Vec<_>>();
+                let Some(answer) = crate::terminal_input::choice(&crate::cli_spec::template("upgrade", "release_prompt", &[("choices", &keys.join("/"))]),
+                    &keys.iter().map(String::as_str).collect::<Vec<_>>(), None, "Choose a displayed release number or q.")? else { return Ok(()); };
+                answer.parse::<usize>()? - 1
             } else {
                 0
             };
@@ -424,14 +407,29 @@ async fn run_inner(root: &Path, arguments: &[OsString]) -> Result<(), Error> {
             view["effect"]["rollback"] = json!(CURRENT_ONLY_ROLLBACK_NOTICE);
         }
         if interactive {
-            display_preview(&view);
-            let answer = input("Activate now? [y/N]: ")?;
-            if !answer.eq_ignore_ascii_case("y") && !answer.eq_ignore_ascii_case("yes") {
-                println!("Selection is unchanged. Verified inputs are retained; run upgrade again when ready to activate.");
-                return Ok(());
+            println!("{}", crate::cli_spec::template("upgrade", "impact", &[("guest", if prepared.guest.is_some() {"compatible verified selection"} else {"no managed guest selected"})]));
+            if let Some(agents) = view["observed"]["agents"].as_array() {
+                for agent in agents.iter().filter(|agent| agent["runtime"]["runtime_state"] == "running") {
+                    println!("{}", crate::cli_spec::template("upgrade", "agent_impact", &[("name", &crate::operator_output::text(&agent["name"]))]));
+                }
+            }
+            println!("{}", crate::cli_spec::template("upgrade", "impact_choices", &[]));
+            loop {
+                match crate::terminal_input::choice(&crate::cli_spec::template("upgrade", "impact_prompt", &[]), &["a", "s", "d", "q"], Some("q"), "Choose a, s, d or q.")?.as_deref() {
+                    Some("d") => display_preview(&view),
+                    Some("s") => {
+                        let _lock = crate::host_platform::lock_host_state(&root.join("guest-install.lock"))?;
+                        check_prepared(root, &prepared)?;
+                        select(root, &prepared)?;
+                        println!("{}", crate::cli_spec::template("upgrade", "selected", &[("command", &crate::host_lifecycle::current_instance_command()?)]));
+                        return Ok(());
+                    }
+                    Some("a") => break,
+                    _ => return Ok(()),
+                }
             }
             activate = true;
-            let names = input("Agents to stop and start (space-separated names; empty keeps all running agents): ")?;
+            let Some(names) = input(&crate::cli_spec::template("upgrade", "restart_prompt", &[]))? else { return Ok(()); };
             restarts = names.split_whitespace().map(str::to_owned).collect();
         } else if preview {
             view["outcome"] = json!("preview_only");

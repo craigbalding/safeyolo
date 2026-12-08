@@ -5,57 +5,55 @@ use std::{fs, os::unix::fs::OpenOptionsExt};
 
 mod connection;
 
-pub(super) const HELP: &str = "safeyolo [--instance-dir PATH] configure identity FILE
-safeyolo [--instance-dir PATH] configure command-centre [FILE]
-safeyolo [--instance-dir PATH] configure connection
-safeyolo [--instance-dir PATH] configure support NAME
-safeyolo [--instance-dir PATH] configure approvals NAME
-safeyolo [--instance-dir PATH] configure revoke-support NAME
-safeyolo [--instance-dir PATH] configure revoke-approvals NAME
+pub(super) const HELP: &str = crate::cli_spec::usage::CONFIGURE;
 
-Run on the selected instance's operator host. Guided edits carry the prepared
-proposal, acknowledgment, revision and approved factory binding internally.
-Each preview needs an explicit apply decision. A stale preview is presented again.
-EOF cancels without applying the pending edit. Existing explicit/file commands remain available.
-identity exports public durable identities. Transfer handoffs only through an
-authenticated administrative channel you already trust. Connection handoffs also
-contain a scoped broker credential; keep them private. Broker private keys stay
-on their owning host. Connection setup reports saved and active steps separately.
-command-centre reads the running owner's endpoints and identity. FILE exports a
-private connection handoff containing its full operator Admin credential. Keep
-that file private; import it in Command Centre only through your authenticated
-administrative channel. Export changes no listener, sharing or agent authority.";
-
-fn ask(label: &str, default: &str) -> Result<String, Error> {
-    print!(
-        "{}{}: ",
-        safe(label),
-        if default.is_empty() {
-            String::new()
-        } else {
-            format!(" [{}]", safe(default))
-        }
-    );
-    std::io::stdout().flush()?;
-    let mut line = String::new();
-    if std::io::stdin().read_line(&mut line)? == 0 {
-        return Err("Configuration interrupted. The pending edit was not applied; rerun to inspect saved steps.".into());
-    }
-    let line = line.trim();
-    Ok(if line.is_empty() {
-        default.to_owned()
-    } else {
-        line.to_owned()
-    })
+fn label(key: &str) -> &'static str {
+    crate::cli_spec::output("configure")[key]
+        .as_str()
+        .expect("compiled prompt label")
+}
+fn human(state: &str, fields: &[(&str, &str)]) -> String {
+    crate::cli_spec::template("configure", state, fields)
 }
 
+fn ask(label: &str, default: &str) -> Result<String, Error> {
+    let selected_default = default;
+    let default = if default.is_empty() {
+        String::new()
+    } else {
+        human("default", &[("value", default)])
+    };
+    let Some(value) = crate::terminal_input::prompt(&human(
+        "prompt",
+        &[("label", label), ("default", &default)],
+    ))?
+    else {
+        return Err(crate::terminal_input::Cancelled.into());
+    };
+    if value.eq_ignore_ascii_case("q") {
+        return Err(crate::terminal_input::Cancelled.into());
+    }
+    Ok(if value.is_empty() {
+        selected_default.to_owned()
+    } else {
+        value
+    })
+}
 fn yes(label: &str, default: bool) -> Result<bool, Error> {
-    loop {
-        match ask(label, if default { "yes" } else { "no" })?.as_str() {
-            "yes" | "y" => return Ok(true),
-            "no" | "n" => return Ok(false),
-            _ => println!("Enter yes or no."),
-        }
+    match crate::cli_spec::choose(
+        "configure",
+        "yes",
+        &[
+            ("label", label),
+            ("default_hint", if default { "Y/n" } else { "y/N" }),
+        ],
+        Some(if default { "y" } else { "n" }),
+    )?
+    .as_deref()
+    {
+        Some("y" | "yes") => Ok(true),
+        Some(_) => Ok(false),
+        None => Err(crate::terminal_input::Cancelled.into()),
     }
 }
 
@@ -87,43 +85,76 @@ fn select(
     if choices.is_empty() {
         return Err(format!("{label}: no configured identities available; configure agents on their owning instance first").into());
     }
-    println!(
-        "{} ({}):",
-        safe(label),
-        if multiple {
-            "comma-separated names"
-        } else {
-            "one name"
-        }
-    );
-    for choice in choices {
+    for (index, choice) in choices.iter().enumerate() {
         println!(
-            "  {} ({})",
-            safe(text(&choice["name"])),
-            safe(text(&choice["agent_id"]))
+            "{}",
+            human(
+                "agent",
+                &[
+                    ("number", &(index + 1).to_string()),
+                    ("name", text(&choice["name"]))
+                ]
+            )
         );
     }
     loop {
-        let selected = words(&ask(label, &defaults.join(", "))?);
+        let prompt = human(
+            if multiple {
+                "select_prompt"
+            } else {
+                "select_one_prompt"
+            },
+            &[
+                ("label", label),
+                (
+                    "choices",
+                    &(1..=choices.len())
+                        .map(|index| index.to_string())
+                        .collect::<Vec<_>>()
+                        .join("/"),
+                ),
+            ],
+        );
+        let Some(answer) = crate::terminal_input::prompt(&prompt)? else {
+            return Err(crate::terminal_input::Cancelled.into());
+        };
+        if answer.eq_ignore_ascii_case("q") {
+            return Err(crate::terminal_input::Cancelled.into());
+        }
+        let selected = if answer.is_empty() {
+            defaults.to_vec()
+        } else {
+            words(&answer)
+        };
         let values = selected
             .iter()
-            .map(|name| choices.iter().find(|v| v["name"] == name.as_str()).cloned())
+            .map(|name| {
+                name.parse::<usize>()
+                    .ok()
+                    .and_then(|index| index.checked_sub(1))
+                    .and_then(|index| choices.get(index))
+                    .or_else(|| choices.iter().find(|value| value["name"] == *name))
+                    .cloned()
+            })
             .collect::<Option<Vec<_>>>();
         if let Some(values) = values
             && !values.is_empty()
             && (multiple || values.len() == 1)
-            && selected
+            && values
                 .iter()
+                .map(|value| text(&value["agent_id"]))
                 .collect::<std::collections::BTreeSet<_>>()
                 .len()
-                == selected.len()
+                == values.len()
         {
             return Ok(values);
         }
         println!(
-            "Select {} listed name{}.",
-            if multiple { "distinct" } else { "one" },
-            if multiple { "s" } else { "" }
+            "{}",
+            human(
+                "select_invalid",
+                &[("plural", if multiple { "s" } else { "" })]
+            )
         );
     }
 }
@@ -200,37 +231,47 @@ fn write_new(path: &Path, bytes: &[u8]) -> Result<(), Error> {
 }
 
 fn choose_identity(root: &Path, label: &str) -> Result<Identity, Error> {
+    let source = label.starts_with("Source");
     println!(
-        "Select an operator-owned local instance root or an identity file received through an authenticated administrative channel."
+        "{}",
+        human(
+            if source {
+                "source_identity"
+            } else {
+                "identity"
+            },
+            &[("label", label)]
+        )
     );
-    let path = PathBuf::from(ask(label, &root.to_string_lossy())?);
-    let selected = if path.is_dir() {
-        identity(&path)?
-    } else {
-        let selected: Identity = serde_json::from_value(read_json_file(&path)?)?;
-        validate_identity(&selected)?;
-        selected
-    };
-    println!(
-        "Instance: {}\nOwning root: {}",
-        safe(&selected.instance_id),
-        safe(&selected.root.to_string_lossy())
-    );
-    if !yes(
-        "Use these durable identities from the selected trusted source?",
-        false,
-    )? {
-        return Err("identity selection cancelled".into());
+    match crate::cli_spec::choose(
+        "configure",
+        if source { "source" } else { "identity" },
+        &[],
+        None,
+    )?
+    .as_deref()
+    {
+        Some("1") => return identity(root),
+        Some("f") => {}
+        _ => return Err(crate::terminal_input::Cancelled.into()),
     }
+    let path = PathBuf::from(ask(&human("identity_file", &[]), "")?);
+    if path.is_dir() {
+        return identity(&path);
+    }
+    let selected: Identity = serde_json::from_value(read_json_file(&path)?)?;
+    validate_identity(&selected)?;
+    // Selecting f explicitly supplies an already trusted public source. The
+    // file is data; authority is still established by the current preview.
     Ok(selected)
 }
 
 fn lifetime(current: &Value) -> Result<Value, Error> {
+    lifetime_label(current, "Authority lifetime")
+}
+fn lifetime_label(current: &Value, label: &str) -> Result<Value, Error> {
     loop {
-        let value = ask(
-            "Authority lifetime: standing, a duration (e.g. 8h, 30d), or RFC 3339 expiry",
-            current.as_str().unwrap_or("standing"),
-        )?;
+        let value = ask(label, current.as_str().unwrap_or("standing"))?;
         if value == "standing" {
             return Ok(Value::Null);
         }
@@ -456,6 +497,260 @@ pub(super) fn show_record(value: &Value, approvals: bool) -> Result<(), Error> {
     Ok(())
 }
 
+fn scope_summary(scope: &Value) -> String {
+    match scope["type"].as_str() {
+        Some("network_egress") => {
+            let actions = scope["actions"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(|action| match action {
+                    "request" => "HTTP requests",
+                    "connect" => "TCP connections",
+                    other => other,
+                })
+                .collect::<Vec<_>>()
+                .join(" and ");
+            let ports = if scope["all_ports"] == true {
+                "all ports".into()
+            } else {
+                scope["ports"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|value| value.to_string())
+                    .collect::<Vec<_>>()
+                    .join(",")
+            };
+            human(
+                "network_scope",
+                &[
+                    ("actions", &actions),
+                    ("host", text(&scope["host"])),
+                    ("ports", &ports),
+                ],
+            )
+        }
+        Some("credential") => human("credential_scope", &[("host", text(&scope["host"]))]),
+        Some("service_authorization") => human(
+            "service_scope",
+            &[
+                ("service", text(&scope["service"])),
+                ("capability", text(&scope["capability"])),
+                ("account", scope["account"].as_str().unwrap_or("default")),
+                ("credential", scope["credential"].as_str().unwrap_or("none")),
+                ("resources", &strings(&scope["resources"])),
+            ],
+        ),
+        Some("gateway_route") => human(
+            "gateway_scope",
+            &[
+                ("method", text(&scope["method"])),
+                ("path", text(&scope["path"])),
+                ("service", text(&scope["service"])),
+                ("capability", text(&scope["capability"])),
+                (
+                    "binding",
+                    &scope["binding_id"].as_str().map_or_else(
+                        || "no contract binding".into(),
+                        |binding| format!("binding {}", safe(binding)),
+                    ),
+                ),
+            ],
+        ),
+        Some("coord_room") => human(
+            "room_scope",
+            &[("permissions", &strings(&scope["permissions"]))],
+        ),
+        _ => context_json(scope).unwrap_or_else(|_| "scope unavailable".into()),
+    }
+}
+fn delegation_summary(value: &Value) -> String {
+    if value.is_null() {
+        return human("none", &[]);
+    }
+    format!(
+        "{} -> {}; {}",
+        names(&value["reviewers"]).join(", "),
+        names(&value["beneficiaries"]).join(", "),
+        value["scopes"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(scope_summary)
+            .collect::<Vec<_>>()
+            .join("; ")
+    )
+}
+fn decision_preview(value: &Value, approvals: bool) -> Result<(), Error> {
+    let after = &value["after"];
+    if approvals {
+        println!(
+            "{}",
+            human(
+                "approval_review",
+                &[
+                    ("name", text(&value["name"])),
+                    ("before", &delegation_summary(&value["before"]))
+                ]
+            )
+        );
+        for reviewer in after["reviewers"].as_array().into_iter().flatten() {
+            println!(
+                "{}",
+                human(
+                    "reviewer",
+                    &[
+                        ("name", text(&reviewer["name"])),
+                        (
+                            "instance",
+                            reviewer["instance_id"].as_str().unwrap_or("this instance")
+                        )
+                    ]
+                )
+            );
+        }
+        for beneficiary in after["beneficiaries"].as_array().into_iter().flatten() {
+            println!(
+                "{}",
+                human("beneficiary", &[("name", text(&beneficiary["name"]))])
+            );
+        }
+        for scope in after["scopes"].as_array().into_iter().flatten() {
+            println!("{}", human("scope", &[("scope", &scope_summary(scope))]));
+            if scope["type"] == "network_egress" {
+                println!("{}", human("http_scope", &[]));
+            }
+            if scope["type"] == "gateway_route" {
+                println!(
+                    "{}",
+                    human(
+                        if after["gateway_once"] == true {
+                            "gateway_once"
+                        } else {
+                            "gateway_remembered"
+                        },
+                        &[]
+                    )
+                );
+            }
+        }
+        println!(
+            "{}",
+            human(
+                if after["expires_at"].is_null() {
+                    "standing"
+                } else {
+                    "expiry"
+                },
+                &[("expiry", text(&after["expires_at"]))]
+            )
+        );
+        if let Some(seconds) = after["grant_seconds"].as_u64() {
+            println!(
+                "{}",
+                human("seconds_lifetime", &[("seconds", &seconds.to_string())])
+            );
+        } else {
+            println!(
+                "{}",
+                human(
+                    "run_lifetime",
+                    &[("name", &names(&after["beneficiaries"]).join(", "))]
+                )
+            );
+        }
+    } else {
+        let guest_admin = if after["guest_admin"] == true {
+            "included; reaches target credentials, mounts and delegations"
+        } else {
+            "not included"
+        };
+        let scope = if after["guest_admin"] == true {
+            "guest administration"
+        } else if after["lifecycle"]
+            .as_array()
+            .is_some_and(|items| !items.is_empty())
+        {
+            "selected diagnostic inspection and saved-worker control"
+        } else {
+            "selected diagnostic inspection only"
+        };
+        println!(
+            "{}",
+            human(
+                "support_review",
+                &[
+                    ("supporter", text(&after["support"]["name"])),
+                    ("targets", &names(&after["targets"]).join(", ")),
+                    ("scope", scope),
+                    ("guest_admin", guest_admin),
+                    (
+                        "expiry",
+                        after["expires_at"]
+                            .as_str()
+                            .unwrap_or("standing until changed or revoked")
+                    )
+                ]
+            )
+        );
+        for field in [
+            "guest_logs",
+            "lifecycle",
+            "notifications",
+            "signal_rooms",
+            "factory_directions",
+        ] {
+            if after[field]
+                .as_array()
+                .is_some_and(|items| !items.is_empty())
+            {
+                println!(
+                    "  {}: {}",
+                    field.replace('_', " "),
+                    context_json(&after[field])?
+                );
+            }
+        }
+    }
+    let authority = &value["authority"]["considered"];
+    let unresolved = authority["unresolved_frontier"]
+        .as_array()
+        .is_some_and(|items| !items.is_empty())
+        || authority["coverage"].as_array().is_some_and(|items| {
+            items
+                .iter()
+                .any(|coverage| coverage["status"] != "observed")
+        });
+    let other = authority["remaining"]
+        .as_array()
+        .is_some_and(|items| !items.is_empty());
+    if unresolved || other || authority.is_null() {
+        show_authority(value)?;
+    } else {
+        println!(
+            "{}",
+            human("authority", &[("finding", &human("authority_none", &[]))])
+        );
+    }
+    for warning in value["warnings"].as_array().into_iter().flatten() {
+        println!("Review: {}", safe(text(warning)));
+    }
+    println!(
+        "{}",
+        human(
+            if approvals {
+                "choices"
+            } else {
+                "support_choices"
+            },
+            &[]
+        )
+    );
+    Ok(())
+}
+
 pub(super) fn show_preview(value: &Value, approvals: bool) -> Result<(), Error> {
     println!(
         "{}: {}\nBefore:",
@@ -503,7 +798,7 @@ async fn authority_owners(root: &Path) -> Result<Value, Error> {
             println!("  {}: {}", safe(home), safe(instance));
         }
         for home in words(&ask(
-            "Additional owner route names, comma-separated, or none",
+            label("label_additional_owner_route_names_comma_separated_or_none"),
             "none",
         )?) {
             if home == "none" {
@@ -543,13 +838,30 @@ async fn apply_preview(
             proposal.clone(),
         )
         .await?;
-        show_preview(&view, approvals)?;
-        if !yes(
-            "Apply this complete proposal and acknowledge its authority findings?",
-            false,
-        )? {
-            println!("No authority change applied.");
-            return Ok(());
+        decision_preview(&view, approvals)?;
+        loop {
+            match crate::cli_spec::choose("configure", "apply", &[], None)?.as_deref() {
+                Some("a") => break,
+                Some("d") => show_preview(&view, approvals)?,
+                _ => {
+                    println!(
+                        "{}",
+                        human(
+                            "cancelled",
+                            &[
+                                ("kind", if approvals { "delegation" } else { "support" }),
+                                (
+                                    "command",
+                                    &crate::host_lifecycle::current_instance_command()?
+                                ),
+                                ("operation", if approvals { "approvals" } else { "support" }),
+                                ("name", name)
+                            ]
+                        )
+                    );
+                    return Ok(());
+                }
+            }
         }
         proposal[field] = view["after"].clone();
         proposal[field]["acknowledgment"] = view["acknowledgment"].clone();
@@ -564,16 +876,21 @@ async fn apply_preview(
         {
             Ok(saved) => {
                 println!(
-                    "{} saved for {}. Routine authorized work needs no further prompt.",
-                    if approvals {
-                        "Approval delegation"
-                    } else {
-                        "Support grant"
-                    },
-                    safe(name)
+                    "{}",
+                    human(
+                        if approvals {
+                            "approval_active"
+                        } else {
+                            "support_active"
+                        },
+                        &[("name", name)]
+                    )
                 );
-                if let Some(status) = saved.get("audit_status") {
-                    println!("Audit delivery: {}", context_json(status)?);
+                if saved["audit_status"]["state"]
+                    .as_str()
+                    .is_some_and(|state| !matches!(state, "recorded" | "delivered" | "complete"))
+                {
+                    println!("Audit delivery: {}", context_json(&saved["audit_status"])?);
                 }
                 return Ok(());
             }
@@ -583,22 +900,37 @@ async fn apply_preview(
                     .filter(|e| e.status == 409)
                 else {
                     println!(
-                        "Apply result is uncertain. Inspect the named authority with approvals delegations or support grants before another edit; this command will not repeat the write."
+                        "{}",
+                        human(
+                            "uncertain",
+                            &[
+                                (
+                                    "command",
+                                    &crate::host_lifecycle::current_instance_command()?
+                                ),
+                                (
+                                    "inspect",
+                                    if approvals {
+                                        "approvals delegations"
+                                    } else {
+                                        "support grants"
+                                    }
+                                )
+                            ]
+                        )
                     );
                     return Err(error);
                 };
                 println!(
-                    "Apply not confirmed: {}\nInspect the current state before another decision.",
-                    safe(&error.to_string())
+                    "{}",
+                    human(if approvals { "stale" } else { "support_stale" }, &[])
                 );
                 let (saved, revision) = current(root, approvals, name).await?;
                 println!("Current saved authority:");
                 show_record(&saved, approvals)?;
                 if revision == view["revision"] {
-                    println!(
-                        "Current saved authority matches this preview. No write was repeated; inspect audit delivery separately."
-                    );
-                    return Ok(());
+                    println!("{}", human("unchanged_after_refusal", &[]));
+                    return Err(error);
                 }
                 // A conflict response can also describe a transaction failure.
                 // Read canonical state, then require a fresh preview and decision.
@@ -610,7 +942,9 @@ async fn apply_preview(
                     show_preview(&refusal.body, approvals)?;
                 }
                 if !yes(
-                    "Prepare a new preview for the same requested identities and powers?",
+                    label(
+                        "label_prepare_a_new_preview_for_the_same_requested_identities_and_powers",
+                    ),
                     false,
                 )? {
                     return Ok(());
@@ -631,7 +965,7 @@ async fn support(root: &Path, name: &str) -> Result<(), Error> {
     show_record(&grant, false)?;
     let source = choose_identity(root, "Support agent's instance root or identity file")?;
     let selected = select(
-        "Support agent",
+        label("label_support_agent"),
         &source.agents,
         false,
         &names(&json!([grant["support"]])),
@@ -652,12 +986,12 @@ async fn support(root: &Path, name: &str) -> Result<(), Error> {
     if source.instance_id != owner.instance_id {
         grant["support_instance_id"] = json!(source.instance_id);
         grant["support"]["name"] = json!(ask(
-            "Owner-side display handle for this remote support agent",
+            label("label_owner_side_display_handle_for_this_remote_support_agent"),
             text(&grant["support"]["name"])
         )?);
     }
     grant["targets"] = json!(select(
-        "Targets on the selected owner",
+        label("label_targets_on_the_selected_owner"),
         &owner.agents,
         true,
         &names(&grant["targets"])
@@ -666,12 +1000,14 @@ async fn support(root: &Path, name: &str) -> Result<(), Error> {
         "Guest administration reaches arbitrary guest commands, guest sudo, target data, writable mounts, credentials, services and existing delegations. Indirect reach can include approval reviewers and other peers."
     );
     grant["guest_admin"] = json!(yes(
-        "Allow arbitrary guest administration?",
+        label("label_allow_arbitrary_guest_administration"),
         grant["guest_admin"] == true
     )?);
     let current_paths = strings(&grant["guest_logs"]);
     let paths = ask(
-        "Exact absolute guest log paths, comma-separated, or none (guest links can expose other target-accessible data)",
+        label(
+            "label_exact_absolute_guest_log_paths_comma_separated_or_none_guest_links_can_expose_other_target_accessible_data",
+        ),
         if grant["guest_logs"]
             .as_array()
             .is_some_and(|v| !v.is_empty())
@@ -687,7 +1023,7 @@ async fn support(root: &Path, name: &str) -> Result<(), Error> {
         json!(words(&paths))
     };
     grant["lifecycle"] = choose_flags(
-        "Lifecycle actions",
+        label("label_lifecycle_actions"),
         &[
             ("start_sandbox", "start the saved sandbox"),
             ("start_harness", "start the saved coding harness"),
@@ -698,7 +1034,7 @@ async fn support(root: &Path, name: &str) -> Result<(), Error> {
         &grant["lifecycle"],
     )?;
     grant["notifications"] = choose_flags(
-        "Operational notices",
+        label("label_operational_notices"),
         &[
             ("launch_failed", "launch attempt failed"),
             (
@@ -742,7 +1078,7 @@ async fn support(root: &Path, name: &str) -> Result<(), Error> {
             "needs_operator discloses selected subjects' signal text, references, retained revisions and resolution state in the named rooms. It grants no unrelated signals or room history."
         );
         json!(words(&ask(
-            "Signal room names, comma-separated",
+            label("label_signal_room_names_comma_separated"),
             &strings(&grant["signal_rooms"])
         )?))
     } else {
@@ -811,7 +1147,11 @@ fn factory_directions(root: &Path, owner: &Identity, grant: &mut Value) -> Resul
                 )
             })
             .collect();
-        let types = choose_flags("Approved direction types", &choices, &old["types"])?;
+        let types = choose_flags(
+            label("label_approved_direction_types"),
+            &choices,
+            &old["types"],
+        )?;
         if types.as_array().is_some_and(|v| !v.is_empty()) {
             let target = owner
                 .agents
@@ -830,7 +1170,7 @@ fn factory_directions(root: &Path, owner: &Identity, grant: &mut Value) -> Resul
                     safe(text(&target["agent_id"]))
                 );
                 if !yes(
-                    "Include this exact operator-input agent as a target?",
+                    label("label_include_this_exact_operator_input_agent_as_a_target"),
                     false,
                 )? {
                     return Err("factory direction selection cancelled".into());
@@ -850,14 +1190,25 @@ async fn approvals(root: &Path, name: &str) -> Result<(), Error> {
     let owner = identity(root)?;
     let (mut delegation, revision) = current(root, true, name).await?;
     println!(
-        "Approval owner {} at {}\nCurrent delegation:",
-        safe(&owner.instance_id),
-        safe(&owner.root.to_string_lossy())
+        "{}",
+        human(
+            "current_approval",
+            &[
+                ("name", name),
+                (
+                    "current",
+                    &if delegation.is_null() {
+                        human("none", &[])
+                    } else {
+                        delegation_summary(&delegation)
+                    }
+                )
+            ]
+        )
     );
-    show_record(&delegation, true)?;
-    let source = choose_identity(root, "Reviewers' instance root or identity file")?;
+    let source = choose_identity(root, "Reviewers' instance")?;
     let mut reviewers = select(
-        "Reviewers (each can decide alone)",
+        label("label_reviewers_each_can_decide_alone"),
         &source.agents,
         true,
         &names(&delegation["reviewers"]),
@@ -866,13 +1217,13 @@ async fn approvals(root: &Path, name: &str) -> Result<(), Error> {
         for reviewer in &mut reviewers {
             reviewer["instance_id"] = json!(source.instance_id);
             reviewer["name"] = json!(ask(
-                "Owner-side display handle for remote reviewer",
+                label("label_local_display_name"),
                 text(&reviewer["name"])
             )?);
         }
     }
     let beneficiaries = select(
-        "Beneficiaries on this owner",
+        label("label_beneficiaries_on_this_instance"),
         &owner.agents,
         true,
         &names(&delegation["beneficiaries"]),
@@ -885,17 +1236,14 @@ async fn approvals(root: &Path, name: &str) -> Result<(), Error> {
     if delegation["scopes"]
         .as_array()
         .is_some_and(|v| !v.is_empty())
-        && yes("Keep the displayed approval scopes?", true)?
+        && yes(label("label_keep_these_scopes"), true)?
     {
         // Preserve complete prepared scopes, including definition bindings.
     } else {
         let mut scopes = Vec::new();
         loop {
-            println!(
-                "Choose an approval scope: network, credential, service, gateway, or request. Request selects a pending beneficiary request, including exact contract, desktop and room scopes, without copying internal identities or fingerprints."
-            );
-            scopes.push(approval_scope(root, &delegation["beneficiaries"]).await?);
-            if !yes("Add another approval scope?", false)? {
+            scopes.push(approval_scope(root, &delegation["beneficiaries"], name).await?);
+            if !yes(label("label_add_another_scope"), false)? {
                 break;
             }
         }
@@ -905,12 +1253,9 @@ async fn approvals(root: &Path, name: &str) -> Result<(), Error> {
             .unwrap()
             .shift_remove("definition_revisions");
     }
-    delegation["expires_at"] = lifetime(&delegation["expires_at"])?;
-    println!(
-        "Delegation expiry bounds deciding authority. Issued-permission lifetime starts at each decision. Pending requests have their own expiry. Some permission types retain their own finite limits."
-    );
+    delegation["expires_at"] = lifetime_label(&delegation["expires_at"], "Delegation lifetime")?;
     let seconds = ask(
-        "Issued-permission seconds, or run",
+        label("label_issued_permission_lifetime"),
         &delegation["grant_seconds"]
             .as_u64()
             .map_or_else(|| "run".into(), |v| v.to_string()),
@@ -918,12 +1263,32 @@ async fn approvals(root: &Path, name: &str) -> Result<(), Error> {
     delegation["grant_seconds"] = if seconds == "run" {
         Value::Null
     } else {
-        json!(seconds.parse::<u64>()?)
+        let seconds = seconds.parse::<u64>()?;
+        if seconds == 0 {
+            return Err("Issued-permission lifetime must be run or positive seconds.".into());
+        }
+        json!(seconds)
     };
-    delegation["gateway_once"] = json!(yes(
-        "Limit gateway decisions to one use?",
-        delegation["gateway_once"] == true
-    )?);
+    if delegation["scopes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|scope| scope["type"] == "gateway_route")
+    {
+        let once = ask(
+            label("label_gateway_decisions"),
+            if delegation["gateway_once"] == true {
+                "once"
+            } else {
+                "remembered"
+            },
+        )?;
+        delegation["gateway_once"] = json!(match once.as_str() {
+            "once" => true,
+            "remembered" => false,
+            _ => return Err("Select once or remembered.".into()),
+        });
+    }
     delegation["acknowledgment"] = Value::Null;
     let authority = authority_owners(root).await?;
     apply_preview(
@@ -935,12 +1300,14 @@ async fn approvals(root: &Path, name: &str) -> Result<(), Error> {
     .await
 }
 
-async fn approval_scope(root: &Path, beneficiaries: &Value) -> Result<Value, Error> {
-    let kind = ask("Scope", "network")?;
+async fn approval_scope(root: &Path, beneficiaries: &Value, name: &str) -> Result<Value, Error> {
+    println!("{}", human("approval_scope", &[]));
+    let kind = crate::cli_spec::choose("configure", "scope", &[], None)?
+        .ok_or(crate::terminal_input::Cancelled)?;
     Ok(match kind.as_str() {
-        "network" => {
-            let host = ask("Destination host or existing supported pattern", "")?;
-            let ports = ask("Destination ports, comma-separated, or all", "443")?;
+        "n" => {
+            let host = ask(label("label_destination_host_or_supported_pattern"), "")?;
+            let ports = ask(label("label_destination_ports"), "443")?;
             let all_ports = ports == "all";
             let ports = if all_ports {
                 Vec::new()
@@ -950,21 +1317,24 @@ async fn approval_scope(root: &Path, beneficiaries: &Value) -> Result<Value, Err
                     .map(|p| p.parse::<u16>())
                     .collect::<Result<Vec<_>, _>>()?
             };
-            let actions = choose_flags(
-                "Network actions",
-                &[("request", "HTTP requests"), ("connect", "TCP connections")],
-                &json!(["request", "connect"]),
-            )?;
+            let actions = words(&ask(label("label_network_actions"), "request,connect")?);
+            if actions.is_empty()
+                || actions
+                    .iter()
+                    .any(|action| !matches!(action.as_str(), "request" | "connect"))
+            {
+                return Err("Select request, connect, or both.".into());
+            }
             json!({"type":"network_egress","host":host,"ports":ports,"all_ports":all_ports,"actions":actions})
         }
-        "credential" | "request" => {
-            return pending_scope(root, beneficiaries, kind == "credential").await;
+        "c" | "r" => {
+            return pending_scope(root, beneficiaries, kind == "c", name).await;
         }
-        "service" => {
-            json!({"type":"service_authorization","service":ask("Installed service", "")?,"capability":ask("Capability", "")?,"account":ask("Account", "")?,"credential":ask("Credential name", "")?,"resources":words(&ask("Resource paths, comma-separated", "")?)})
+        "s" => {
+            json!({"type":"service_authorization","service":ask(label("label_service"), "")?,"capability":ask(label("label_capability"), "")?,"account":ask(label("label_account"), "default")?,"credential":ask(label("label_credential_name"), "")?,"resources":words(&ask(label("label_resource_paths_comma_separated"), "")?)})
         }
-        "gateway" => {
-            json!({"type":"gateway_route","service":ask("Installed service", "")?,"capability":ask("Capability", "")?,"binding_id":match ask("Binding ID, or none", "none")? { v if v == "none" => Value::Null, v => json!(v) },"method":ask("HTTP method", "GET")?,"path":ask("Request path", "/")?})
+        "g" => {
+            json!({"type":"gateway_route","service":ask(label("label_service"), "")?,"capability":ask(label("label_capability"), "")?,"binding_id":match ask(label("label_binding_id"), "none")? { v if v == "none" => Value::Null, v => json!(v) },"method":ask(label("label_http_method"), "GET")?,"path":ask(label("label_request_path"), "/")?})
         }
         _ => return Err("select network, credential, service, gateway or request".into()),
     })
@@ -974,6 +1344,7 @@ async fn pending_scope(
     root: &Path,
     beneficiaries: &Value,
     credential: bool,
+    name: &str,
 ) -> Result<Value, Error> {
     let listed = pending(root, None).await?;
     let entries: Vec<_> = listed["approvals"]
@@ -989,7 +1360,7 @@ async fn pending_scope(
         })
         .collect();
     if entries.is_empty() {
-        return Err("no matching pending beneficiary requests; leave requests pending and return when the intended request is available".into());
+        return Err(human("pending_none", &[]).into());
     }
     for (index, entry) in entries.iter().enumerate() {
         println!(
@@ -999,11 +1370,7 @@ async fn pending_scope(
             context_json(&entry["summary"])?
         );
     }
-    let index = ask(
-        "Request number to use as the scope (this does not decide it)",
-        "",
-    )?
-    .parse::<usize>()?;
+    let index = ask(label("label_request_number"), "")?.parse::<usize>()?;
     let entry = index
         .checked_sub(1)
         .and_then(|i| entries.get(i))
@@ -1013,25 +1380,60 @@ async fn pending_scope(
         .ok_or("canonical approval identity unavailable")?;
     let current = approval(root, id, None).await?;
     if current["status"] != "pending" || current["action"] != entry["action"] {
-        return Err("request changed; rerun configuration and select the current request".into());
+        return Err(human(
+            "pending_changed",
+            &[
+                (
+                    "command",
+                    &crate::host_lifecycle::current_instance_command()?,
+                ),
+                ("name", name),
+            ],
+        )
+        .into());
     }
     let action = &current["action"];
-    println!(
-        "Selected canonical request scope: {}",
-        context_json(action)?
-    );
+    println!("{}", human("pending_scope", &[]));
     Ok(match action["kind"].as_str() {
-        Some("credential_allow") => json!({"type":"credential","host":action["host"],"fingerprints":action["credentials"]}),
+        Some("credential_allow") => {
+            json!({"type":"credential","host":action["host"],"fingerprints":action["credentials"]})
+        }
         Some("contract_binding") => {
-            let choices: serde_json::Map<String, Value> = action["bindings"].as_object().ok_or("contract values unavailable")?.iter().map(|(name,value)| (name.clone(),json!([value]))).collect();
+            let choices: serde_json::Map<String, Value> = action["bindings"]
+                .as_object()
+                .ok_or("contract values unavailable")?
+                .iter()
+                .map(|(name, value)| (name.clone(), json!([value])))
+                .collect();
             json!({"type":"contract_binding","service":action["service"],"capability":action["capability"],"template":action["template"],"bound_values":choices,"grantable_operations":action["grantable_operations"]})
         }
-        Some("coord_access") => json!({"type":"coord_room","room_id":action["room_id"],"participants":action["participants"],"permissions":action["permissions"]}),
-        Some("operator_action") if action["action_id"] == crate::operator_actions::DESKTOP_PRESENT => json!({"type":"desktop_present","run":action["run"],"instance_id":action["instance_id"],"presentation":action["presentation"],"browser_urls":[action["parameters"]["browser_url"]],"any_browser_url":false,"max_ttl_seconds":action["parameters"]["ttl_seconds"],"configuration_revision":action["configuration_revision"]}),
-        Some("gateway_route") => json!({"type":"gateway_route","service":action["service"],"capability":action["capability"],"binding_id":action["binding_id"],"method":action["method"],"path":action["path"]}),
-        Some("service_authorize") if action["resources"].is_array() => json!({"type":"service_authorization","service":action["service"],"capability":action["capability"],"account":action["account"],"credential":action["credential"],"resources":action["resources"]}),
-        Some("network_allow") if action["network_action"].is_string() => json!({"type":"network_egress","host":action["host"],"ports":[action["port"]],"all_ports":false,"actions":[action["network_action"]]}),
-        _ => return Err("this request has no complete supported deciding scope; use its explicit scope menu or existing expert interface".into()),
+        Some("coord_access") => {
+            json!({"type":"coord_room","room_id":action["room_id"],"participants":action["participants"],"permissions":action["permissions"]})
+        }
+        Some("operator_action")
+            if action["action_id"] == crate::operator_actions::DESKTOP_PRESENT =>
+        {
+            json!({"type":"desktop_present","run":action["run"],"instance_id":action["instance_id"],"presentation":action["presentation"],"browser_urls":[action["parameters"]["browser_url"]],"any_browser_url":false,"max_ttl_seconds":action["parameters"]["ttl_seconds"],"configuration_revision":action["configuration_revision"]})
+        }
+        Some("gateway_route") => {
+            json!({"type":"gateway_route","service":action["service"],"capability":action["capability"],"binding_id":action["binding_id"],"method":action["method"],"path":action["path"]})
+        }
+        Some("service_authorize") if action["resources"].is_array() => {
+            json!({"type":"service_authorization","service":action["service"],"capability":action["capability"],"account":action["account"],"credential":action["credential"],"resources":action["resources"]})
+        }
+        Some("network_allow") if action["network_action"].is_string() => {
+            json!({"type":"network_egress","host":action["host"],"ports":[action["port"]],"all_ports":false,"actions":[action["network_action"]]})
+        }
+        _ => {
+            return Err(human(
+                "pending_unsupported",
+                &[(
+                    "command",
+                    &crate::host_lifecycle::current_instance_command()?,
+                )],
+            )
+            .into());
+        }
     })
 }
 
@@ -1039,15 +1441,61 @@ async fn revoke(root: &Path, name: &str, approvals: bool) -> Result<(), Error> {
     loop {
         let (saved, revision) = current(root, approvals, name).await?;
         if saved.is_null() {
-            return Err("named authority is not configured".into());
+            println!(
+                "{}",
+                human(
+                    if approvals {
+                        "absent"
+                    } else {
+                        "support_absent"
+                    },
+                    &[("name", name)]
+                )
+            );
+            return Ok(());
         }
-        println!(
-            "Revoke {} on {}:",
-            safe(name),
-            safe(&root.canonicalize()?.to_string_lossy())
-        );
-        show_record(&saved, approvals)?;
-        if !approvals {
+        if approvals {
+            println!(
+                "{}",
+                human(
+                    "revoke",
+                    &[
+                        ("name", name),
+                        ("reviewers", &names(&saved["reviewers"]).join(", ")),
+                        ("beneficiaries", &names(&saved["beneficiaries"]).join(", ")),
+                        (
+                            "scope",
+                            &saved["scopes"]
+                                .as_array()
+                                .into_iter()
+                                .flatten()
+                                .map(scope_summary)
+                                .collect::<Vec<_>>()
+                                .join("; ")
+                        )
+                    ]
+                )
+            );
+        } else {
+            println!(
+                "{}",
+                human(
+                    "support_revoke",
+                    &[
+                        ("name", name),
+                        ("supporter", text(&saved["support"]["name"])),
+                        ("targets", &names(&saved["targets"]).join(", ")),
+                        (
+                            "scope",
+                            if saved["guest_admin"] == true {
+                                "guest administration including target credentials, mounts and delegations"
+                            } else {
+                                "diagnostic inspection and selected saved-worker control"
+                            }
+                        )
+                    ]
+                )
+            );
             let report = admin(
                 root,
                 &format!("/admin/support-grants/{}/report", encoded(name)),
@@ -1056,12 +1504,15 @@ async fn revoke(root: &Path, name: &str, approvals: bool) -> Result<(), Error> {
             )
             .await?;
             show_authority(&report)?;
-        } else {
-            println!(
-                "Independent operator permissions, other delegations and service grants can remain. Revocation cannot recall prior disclosure or undo admitted operations."
-            );
         }
-        if !yes("Revoke this exact saved authority?", false)? {
+        if crate::cli_spec::choose("configure", "revoke", &[], None)?.as_deref() != Some("y") {
+            println!(
+                "{}",
+                human(
+                    if approvals { "kept" } else { "support_kept" },
+                    &[("name", name)]
+                )
+            );
             return Ok(());
         }
         match admin(
@@ -1081,37 +1532,54 @@ async fn revoke(root: &Path, name: &str, approvals: bool) -> Result<(), Error> {
         .await
         {
             Ok(value) => {
+                let pending = value["audit_status"]["state"]
+                    .as_str()
+                    .is_some_and(|state| !matches!(state, "recorded" | "delivered" | "complete"));
                 println!(
-                    "Revoked {} {}.",
-                    if approvals {
-                        "approval delegation"
-                    } else {
-                        "support grant"
-                    },
-                    safe(name)
+                    "{}",
+                    human(
+                        if approvals && pending {
+                            "audit_pending"
+                        } else if approvals {
+                            "approval_revoked"
+                        } else {
+                            "support_revoked"
+                        },
+                        &[("name", name)]
+                    )
                 );
-                for (label, key) in [
-                    ("Status", "status"),
-                    ("Previous revision", "previous_revision"),
-                    ("Remaining access", "residual_access"),
-                ] {
-                    crate::operator_output::field(label, &value[key]);
-                }
                 return Ok(());
             }
             Err(error)
                 if error
                     .downcast_ref::<native_client::ApiError>()
-                    .is_some_and(|e| e.status == 409) =>
+                    .is_some_and(|error| error.status == 409) =>
             {
-                println!(
+                eprintln!(
                     "Revocation refused: {}. Read the refreshed authority before deciding again.",
                     safe(&error.to_string())
-                )
+                );
             }
             Err(error) => {
                 println!(
-                    "Result uncertain. Inspect the named authority before another write; no automatic retry was made."
+                    "{}",
+                    human(
+                        "uncertain",
+                        &[
+                            (
+                                "command",
+                                &crate::host_lifecycle::current_instance_command()?
+                            ),
+                            (
+                                "inspect",
+                                if approvals {
+                                    "approvals delegations"
+                                } else {
+                                    "support grants"
+                                }
+                            )
+                        ]
+                    )
                 );
                 return Err(error);
             }
@@ -1199,7 +1667,7 @@ async fn command_centre(root: &Path, destination: Option<&Path>) -> Result<(), E
     Ok(())
 }
 
-pub(super) async fn run(root: &Path, arguments: &[String]) -> Result<(), Error> {
+async fn run_inner(root: &Path, arguments: &[String]) -> Result<(), Error> {
     match arguments
         .iter()
         .map(String::as_str)
@@ -1241,5 +1709,56 @@ pub(super) async fn run(root: &Path, arguments: &[String]) -> Result<(), Error> 
             revoke(root, name, true).await
         }
         _ => Err(HELP.into()),
+    }
+}
+
+pub(super) async fn run(root: &Path, args: &[String]) -> Result<(), Error> {
+    match run_inner(root, args).await {
+        Err(error)
+            if error
+                .downcast_ref::<crate::terminal_input::Cancelled>()
+                .is_some() =>
+        {
+            let operation = args.first().map(String::as_str).unwrap_or("connection");
+            let name = args.get(1).map(String::as_str).unwrap_or("");
+            if operation == "connection" {
+                println!(
+                    "{}",
+                    crate::cli_spec::template(
+                        "connection",
+                        "cancelled_step",
+                        &[(
+                            "command",
+                            &crate::host_lifecycle::current_instance_command()?
+                        )]
+                    )
+                );
+                return Ok(());
+            }
+            println!(
+                "{}",
+                human(
+                    "cancelled",
+                    &[
+                        (
+                            "kind",
+                            if operation.contains("approvals") {
+                                "delegation"
+                            } else {
+                                "support"
+                            }
+                        ),
+                        (
+                            "command",
+                            &crate::host_lifecycle::current_instance_command()?
+                        ),
+                        ("operation", operation),
+                        ("name", name)
+                    ]
+                )
+            );
+            Ok(())
+        }
+        result => result,
     }
 }

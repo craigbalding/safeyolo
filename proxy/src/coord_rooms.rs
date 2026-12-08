@@ -2,6 +2,7 @@
 //! Agents reach only the Agent API. These mutations have no remote route.
 
 use crate::{Error, coord_supervisor::atomic_write};
+pub(crate) mod timeline_cli;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
 use std::{
@@ -12,7 +13,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-pub const LIFECYCLE_HELP: &str = "safeyolo [--instance-dir PATH] coord start [--binary PINNED_NATS] [--client-port PORT] [--monitor-port PORT]\nsafeyolo [--instance-dir PATH] coord stop|status\nsafeyolo [--instance-dir PATH] coord status|state ROOM [--json]\nsafeyolo [--instance-dir PATH] coord room create NAME\nsafeyolo [--instance-dir PATH] coord room list\nsafeyolo [--instance-dir PATH] coord grant ROOM AGENT [send] [receive] [page_operator] [--operation-id ID]\nsafeyolo [--instance-dir PATH] coord revoke ROOM AGENT [--operation-id ID]\nInstance rooms and membership use the existing SQLite/JetStream store. Agents use the scoped Agent API. start acquires the reviewed NATS 2.14.5 binary through the configured route when missing.\nListener ports default to 127.0.0.1. Host-held coord-federation.json explicitly selects TLS, verified Tailscale or loopback protection and the client listener address; monitoring stays loopback-only. Explicit ports must be distinct and between 1 and 65535. Omitted ports use 4222/8222, or dynamic ports with SAFEYOLO_NATS_TEST_INSTANCE. A running instance is reused unless an explicit port conflicts. Stop Coord before changing live ports; repeat explicit ports on each new start.\nWithout ROOM, status reports the owned NATS process. With ROOM, status and state read the same canonical room inventory, work, signals and lease observations; use --json for full retained records.";
+pub const LIFECYCLE_HELP: &str = crate::cli_spec::usage::COORD;
 
 const NATS_VERSION: &str = "2.14.5";
 pub(crate) const SCHEMA_VERSION: u32 = 14;
@@ -142,10 +143,13 @@ pub fn bootstrap(root: &Path) -> Result<(), Error> {
         )
         .into());
     }
-    transaction.execute_batch(include_str!("coord_work_schema.sql"))?;
     if version == 5 {
+        // This migration replaces coord_work. Install the current indexes only
+        // after the old projection and its indexes have been dropped.
         transaction.execute_batch(include_str!("coord_work_upgrade_6.sql"))?;
     }
+    transaction.execute_batch(include_str!("coord_work_schema.sql"))?;
+    transaction.execute_batch(safeyolo_coord_timeline::SCHEMA)?;
     transaction.execute_batch(include_str!("coord_signal_schema.sql"))?;
     transaction.execute_batch(include_str!("coord_operational_schema.sql"))?;
     transaction.execute_batch(include_str!("coord_lifecycle_schema.sql"))?;
@@ -726,6 +730,144 @@ pub async fn status(root: &Path) -> Result<Value, Error> {
     }
 }
 
+/// Read native counters only from this instance's verified owned broker. Never
+/// return its saved token, arbitrary subjects, account names or user content.
+pub(crate) async fn resources(
+    root: &Path,
+    deep: bool,
+    offset: usize,
+    stream: Option<&str>,
+) -> Value {
+    let saved = match record(root) {
+        Ok(Some(saved)) => saved,
+        Ok(None) => return json!({"status":"not_configured"}),
+        Err(_) => return json!({"status":"unavailable","source":"owned NATS record"}),
+    };
+    if !verified(root, &saved).await.unwrap_or(false) {
+        return json!({"status":"unavailable","source":"owned NATS verification","reason":"saved process ownership, endpoints or monitoring could not be verified"});
+    }
+    let Some(port) = saved["monitor_port"]
+        .as_u64()
+        .and_then(|p| u16::try_from(p).ok())
+    else {
+        return json!({"status":"unavailable","source":"NATS monitoring"});
+    };
+    let varz = match monitor(port).await {
+        Ok(v) if v["server_name"] == saved["server_name"] => v,
+        _ => {
+            return json!({"status":"unavailable","source":"NATS monitoring","reason":"monitor unavailable or broker identity changed"});
+        }
+    };
+    let mut broker = json!({"status":"observed","version":varz["version"],"server_start":varz["start"],"process":saved["pid"].as_u64().and_then(|pid|u32::try_from(pid).ok()).map(crate::operator_stats::process::sample),
+        "connections":varz["connections"],"subscriptions":varz["subscriptions"],"slow_consumers":varz["slow_consumers"],
+        "in_bytes":varz["in_bytes"],"out_bytes":varz["out_bytes"],"in_messages":varz["in_msgs"],"out_messages":varz["out_msgs"],
+        "max_pending_bytes":varz["max_pending"],"max_payload_bytes":varz["max_payload"]});
+    broker["connections_page"] = match monitor_path(
+        port,
+        &format!("/connz?sort=pending&limit=32&offset={offset}"),
+    )
+    .await
+    {
+        Ok(v) => {
+            json!({"status":"observed","total":v["total"],"offset":offset,"limit":32,"next_offset":v["total"].as_u64().filter(|total|*total>offset.saturating_add(32) as u64).map(|_|offset.saturating_add(32)),
+            "clients":v["connections"].as_array().map(|items|items.iter().take(32).map(|c|json!({"id":c["cid"],"pending_bytes":c["pending_bytes"],"subscriptions":c["subscriptions"],"in_messages":c["in_msgs"],"out_messages":c["out_msgs"],"in_bytes":c["in_bytes"],"out_bytes":c["out_bytes"],"owner":"unresolved; connection IDs do not establish agent identity"})).collect::<Vec<_>>()),
+            "limits":"First 32 clients sorted by pending bytes; omitted clients remain unmeasured."})
+        }
+        Err(_) => json!({"status":"unavailable"}),
+    };
+    // The pinned server returns an empty object when JetStream is disabled.
+    if varz["jetstream"]
+        .as_object()
+        .is_some_and(|js| !js.is_empty())
+    {
+        broker["jetstream"] = match monitor_path(port, "/jsz").await {
+            Ok(v) if v["disabled"] == true => json!({"status":"disabled"}),
+            Ok(v) => {
+                json!({"status":"observed","memory_bytes":v["memory"],"file_bytes":v["storage"],"streams":v["streams"],"consumers":v["consumers"],"limits":v["config"],
+                "meaning":"JetStream logical memory/file storage is distinct from broker RSS."})
+            }
+            Err(_) => json!({"status":"unavailable"}),
+        };
+        if deep && broker["jetstream"]["status"] == "observed" {
+            broker["jetstream"]["detail"] = tokio::time::timeout(
+                Duration::from_secs(5),
+                resource_streams(root, offset, stream),
+            )
+            .await
+            .unwrap_or_else(
+                |_| json!({"status":"unavailable","reason":"bounded detail deadline elapsed"}),
+            );
+        }
+    } else {
+        broker["jetstream"] = json!({"status":"disabled"});
+    }
+    broker
+}
+
+async fn resource_streams(root: &Path, offset: usize, selected: Option<&str>) -> Value {
+    use futures_util::StreamExt;
+    let js = match jetstream(root).await {
+        Ok(js) => js,
+        Err(_) => return json!({"status":"unavailable"}),
+    };
+    // The native names APIs page names only. /jsz's account limit does not
+    // bound per-account streams or consumers in NATS 2.14.5.
+    let mut names = js
+        .stream_names()
+        .skip(if selected.is_some() { 0 } else { offset });
+    let mut streams = Vec::new();
+    let mut incomplete = false;
+    while streams.len() < 16 {
+        let name = if let Some(selected) = selected {
+            if !streams.is_empty() {
+                break;
+            }
+            selected.to_owned()
+        } else {
+            let Some(next) = names.next().await else {
+                break;
+            };
+            let Ok(name) = next else {
+                incomplete = true;
+                break;
+            };
+            name
+        };
+        let stream = match js.get_stream(&name).await {
+            Ok(stream) => stream,
+            Err(_) => {
+                incomplete = true;
+                break;
+            }
+        };
+        let info = stream.cached_info();
+        let mut consumers = Vec::new();
+        let mut names = stream
+            .consumer_names()
+            .skip(if selected.is_some() { offset } else { 0 });
+        while consumers.len() < 32 {
+            let Some(next) = names.next().await else {
+                break;
+            };
+            let Ok(name) = next else {
+                incomplete = true;
+                break;
+            };
+            match stream.consumer_info(&name).await {
+                Ok(c)=>consumers.push(json!({"name":name,"pending":c.num_pending,"ack_pending":c.num_ack_pending,"redelivered":c.num_redelivered,"waiting":c.num_waiting,"delivered_sequence":c.delivered.stream_sequence,"ack_floor_sequence":c.ack_floor.stream_sequence})),
+                Err(_)=>{incomplete=true;break;},
+            }
+        }
+        streams.push(json!({"name":name,"messages":info.state.messages,"bytes":info.state.bytes,
+            "storage":info.config.storage,"max_bytes":info.config.max_bytes,"consumers_total":info.state.consumer_count,"consumers":consumers,
+            "consumer_offset":if selected.is_some(){offset}else{0},"consumer_truncated":info.state.consumer_count>(if selected.is_some(){offset}else{0})+32}));
+    }
+    let more = selected.is_none() && names.next().await.is_some();
+    json!({"status":if incomplete {"partial"}else{"observed"},"streams":streams,"offset":offset,"stream_limit":16,"consumer_limit_per_stream":32,
+        "next_offset":more.then_some(offset.saturating_add(16)),"scope":"owned local JetStream account; no message content, filter subjects, credentials or client-supplied descriptions",
+        "limits":"Names use native paged listings. Consumer detail is the first 32 per selected stream; larger consumer sets remain partial."})
+}
+
 pub(crate) async fn jetstream(root: &Path) -> Result<async_nats::jetstream::Context, Error> {
     let saved = record(root)?.ok_or("NATS is not running; run coord start")?;
     if !verified(root, &saved).await? {
@@ -771,8 +913,8 @@ pub(crate) async fn create_named_room(
         })
         .optional()?
     {
-        if prepared_id == Some(existing.as_str()) {
-            return Ok(json!({"room_id":existing,"room_name":name}));
+        if prepared_id.is_none() || prepared_id == Some(existing.as_str()) {
+            return Ok(json!({"room_id":existing,"room_name":name,"created":false}));
         }
         return Err("room already exists".into());
     }
@@ -827,7 +969,7 @@ pub(crate) async fn create_named_room(
         })?;
         return Err(error);
     }
-    Ok(json!({"room_id":id,"room_name":name}))
+    Ok(json!({"room_id":id,"room_name":name,"created":true}))
 }
 
 pub fn grant(
@@ -935,6 +1077,21 @@ pub async fn run(config: &Path, arguments: &[String]) -> Result<(), Error> {
         .await?;
         if json || crate::operator_output::json_requested() {
             print!("{}", crate::coord_operator::signals::json_text(&state)?);
+        } else if kind == "status" {
+            print!("{}", room_status::summary(&state));
+            let command = format!(
+                "safeyolo --instance-dir {} coord work timeline {}",
+                shlex::try_quote(&root.display().to_string())?,
+                shlex::try_quote(room)?
+            );
+            println!(
+                "{}",
+                crate::cli_spec::template(
+                    "timeline_journey",
+                    "discover",
+                    &[("timeline_command", &command)]
+                )
+            );
         } else {
             print!("{}", room_status::render(&state));
         }
@@ -945,6 +1102,9 @@ pub async fn run(config: &Path, arguments: &[String]) -> Result<(), Error> {
         [kind, options @ ..] if kind == "work" && (options.is_empty() || options == ["--help"]) => {
             println!("{}", work_cli::HELP);
             return Ok(());
+        }
+        [kind, command, arguments @ ..] if kind == "work" && command == "timeline" => {
+            return timeline_cli::run(root, arguments).await;
         }
         [kind, arguments @ ..] if kind == "work" => work_cli::run(root, arguments).await?,
         [kind, options @ ..]
@@ -1013,10 +1173,10 @@ pub async fn run(config: &Path, arguments: &[String]) -> Result<(), Error> {
             bootstrap(root)?;
             let connection = open(root)?;
             let mut statement =
-                connection.prepare("SELECT room_id,name FROM rooms ORDER BY created_at,room_id")?;
+                connection.prepare("SELECT r.room_id,r.name,(SELECT COUNT(*) FROM (SELECT m.principal_kind,m.principal_id FROM memberships m WHERE m.room_id=r.room_id AND m.revoked_at IS NULL GROUP BY m.principal_kind,m.principal_id)) FROM rooms r ORDER BY r.name")?;
             let rows = statement
                 .query_map([], |r| {
-                    Ok(json!({"room_id":r.get::<_,String>(0)?,"room_name":r.get::<_,String>(1)?}))
+                    Ok(json!({"room_id":r.get::<_,String>(0)?,"room_name":r.get::<_,String>(1)?,"members":r.get::<_,i64>(2)?}))
                 })?
                 .collect::<Result<Vec<_>, _>>()?;
             json!({"rooms":rows})
@@ -1066,7 +1226,7 @@ pub async fn run(config: &Path, arguments: &[String]) -> Result<(), Error> {
             println!("{}", federation::HELP);
             return Ok(());
         }
-        _ => return Err("usage: safeyolo coord --help".into()),
+        _ => return Err(crate::cli_spec::usage::COORD.into()),
     };
     crate::operator_output::coord(&result)?;
     Ok(())

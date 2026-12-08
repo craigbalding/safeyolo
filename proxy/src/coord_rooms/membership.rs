@@ -63,6 +63,11 @@ pub(super) fn change(
         params![room_id,kind,principal], |row| Ok((row.get(0)?,row.get(1)?)),
     ).optional()?;
     let changed_at = now();
+    let changed = if revoke {
+        active.is_some()
+    } else {
+        active.as_ref().map(|(saved, _)| saved.as_str()) != Some(permissions.join(",").as_str())
+    };
     let mut generation = active.as_ref().map(|(_, generation)| *generation);
     if revoke {
         transaction.execute(
@@ -84,7 +89,8 @@ pub(super) fn change(
         generation = Some(next);
     }
     let mut result = json!({"room_id":room_id,"agent_id":principal,"permissions":permissions,
-        "operation_id":operation_id,"membership_granted_at":generation,"changed_at":changed_at});
+        "operation_id":operation_id,"membership_granted_at":generation,"changed_at":changed_at,
+        "changed":changed,"revoked":revoke});
     if let Some(name) = display_name {
         result["display_name"] = json!(name);
     }
@@ -205,13 +211,21 @@ pub(crate) fn issued_effective(
     policy: &crate::policy::Policy,
     issued: &crate::policy::delegation::IssuedAccess,
 ) -> Result<bool, Error> {
-    let (_, sources) = effective_with_sources(
-        &super::open(&root(policy)?)?,
-        issued.action["room_id"]
-            .as_str()
-            .ok_or("room unavailable")?,
-    )?;
-    Ok(sources.contains(&issued.approval_id))
+    let room = issued.action["room_id"]
+        .as_str()
+        .ok_or("room unavailable")?;
+    Ok(issued_sources(policy, room)?.contains(&issued.approval_id))
+}
+
+pub(crate) fn issued_sources(
+    policy: &crate::policy::Policy,
+    room: &str,
+) -> Result<std::collections::HashSet<String>, Error> {
+    let mut conn = super::open(&root(policy)?)?;
+    let snapshot = conn.transaction()?;
+    let sources = effective_with_sources(&snapshot, room)?.1;
+    snapshot.commit()?;
+    Ok(sources.into_iter().collect())
 }
 
 fn effective_with_sources(
@@ -263,6 +277,11 @@ fn effective_with_sources(
                 })
         });
         let Some(policy) = policy else {
+            continue;
+        };
+        // A direct operator extension updates the policy authority. The
+        // membership receipt still fixes the original audience and rights.
+        let Some(issued) = issued.current_policy_grant(policy) else {
             continue;
         };
         if issued.approval_id != approval

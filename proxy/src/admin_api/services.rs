@@ -62,7 +62,8 @@ pub(super) fn catalogue(policy: Option<&Policy>) -> Result<Outcome, Error> {
         ));
     };
     let services = registry.services.iter().map(|(name, definition)| {
-        json!({"definition":definition.raw,"source":registry.source_by_service.get(name)})
+        json!({"definition":definition.raw,"source":registry.source_by_service.get(name),
+            "provider":policy.and_then(Policy::gateway).and_then(|gateway| gateway.provider_for_host(&definition.default_host))})
     }).collect::<Vec<_>>();
     Ok(response(StatusCode::OK, json!({"services":services})))
 }

@@ -150,6 +150,10 @@ Existing repository documentation, [security boundaries](SECURITY.md), operator
 instructions, and SafeYOLO sandbox instructions still apply. Identify the exact
 branch and commit, and the PR when one exists, for work implemented or reviewed.
 
+If a PR changes `docs/assurance-map.toml`, Lens must explain and sign off on
+the map change before Relay may merge it. Follow the
+[assurance map review procedure](docs/assurance.md#review-an-assurance-map-change).
+
 ## Technical writing
 
 For releases and other multi-issue work, follow the
@@ -174,6 +178,20 @@ Check scanner findings against the code; do not rewrite valid constructs merely
 to silence an alert.
 
 ## Acceptance tooling
+
+When a change needs a binary, put its source commit, the exact test command,
+the result and where Lens can find the binary in the PR's **Verification**
+section. Use the workers' shared path for a local build or the GitHub Actions
+artifact link for a hosted build. Record the source commit and binary SHA-256
+at build time. Keep that binary available for Lens; do not rebuild merely to
+produce review evidence. For test-only changes, reuse the binary when its build
+inputs still match and record the changed test's result. Follow
+[review evidence](docs/DEVELOPERS.md#review-evidence) for the existing build and
+test commands and the trusted factory check.
+
+Any agent creating or revising an acceptance test that a person will perform
+must use the [human-acceptance skill](cli/src/safeyolo/agent_context/skills/human-acceptance/SKILL.md)
+before drafting the steps and check the finished test against it before handoff.
 
 Use the [SafeYOLO acceptance graph](cli/src/safeyolo/agent_context/skills/safeyolo/references/graph/accept-safeyolo.yaml)
 to select tools and environments for the behavior under review. Its annotations

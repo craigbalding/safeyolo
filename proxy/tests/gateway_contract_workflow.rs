@@ -151,6 +151,7 @@ fn config(root: &Path) -> Config {
         via_token: Some("contract-test".into()),
         inspection: None,
         collaboration: Default::default(),
+        resource_diagnostics: Default::default(),
     }
 }
 

@@ -18,6 +18,7 @@ pub(crate) enum WatchUpdate {
     StreamUnavailable(Option<String>),
     ApprovalsUnavailable(String),
     StreamRecovered(String),
+    ApprovalsRecovered(String),
     Notice(String),
 }
 
@@ -32,6 +33,7 @@ fn print_update(update: WatchUpdate) -> Result<(), Error> {
         }
         WatchUpdate::StreamUnavailable(Some(notice))
         | WatchUpdate::ApprovalsUnavailable(notice)
+        | WatchUpdate::ApprovalsRecovered(notice)
         | WatchUpdate::StreamRecovered(notice)
         | WatchUpdate::Notice(notice) => eprintln!("{notice}"),
         WatchUpdate::StreamUnavailable(None) => {}
@@ -67,10 +69,48 @@ async fn exact(config: &Path, expected: &Value) -> Result<Value, Error> {
         Duration::from_secs(5),
     )
     .await?;
+    verify_exact(value, expected)
+}
+
+fn verify_exact(value: Value, expected: &Value) -> Result<Value, Error> {
     if metadata(&value["signal"], &value["content_hash"]) != *expected {
         return Err("signal event metadata differs from the canonical immutable revision".into());
     }
     Ok(value)
+}
+
+async fn changed_revisions(
+    config: &Path,
+    changed: &[&Value],
+    batch_supported: bool,
+) -> Result<Vec<Value>, Error> {
+    if changed.len() > 1 && batch_supported {
+        let keys: Vec<_> = changed.iter().map(|m| json!({"signal_id":m["signal_id"], "room_id":m["room_id"], "revision":m["revision"]})).collect();
+        let reply = native_client::admin(
+            config,
+            "/admin/coord/signals/revisions",
+            Method::POST,
+            json!(keys),
+            Duration::from_secs(5),
+        )
+        .await?;
+        let Value::Array(values) = reply else {
+            return Err("invalid exact signal revision batch".into());
+        };
+        if values.len() != changed.len() {
+            return Err("incomplete exact signal revision batch".into());
+        }
+        return values
+            .into_iter()
+            .zip(changed)
+            .map(|(value, expected)| verify_exact(value, expected))
+            .collect();
+    }
+    let mut values = Vec::with_capacity(changed.len());
+    for item in changed {
+        values.push(exact(config, item).await?);
+    }
+    Ok(values)
 }
 
 pub(crate) fn json_text(value: &Value) -> Result<String, Error> {
@@ -138,14 +178,10 @@ pub(super) async fn audit_revision(
 }
 
 pub(super) async fn watch(config: &Path, args: &[String]) -> Result<(), Error> {
-    if args == ["--help"] {
-        println!(
-            "safeyolo [--instance-dir PATH] watch [--once] [--json] [--jsonl FILE] [--no-interactive] [--no-color]\n\nIn a terminal, review current approvals by stable request number. Use list to revisit pending requests, then approve [OPTION], reject, explain [OPTION], ask, context or later. Enter leaves a selected request pending. New arrivals keep their own numbers while you type. q or Ctrl-C detaches. Decisions use current canonical state and the existing resolver; no request is automatically approved or retried.\n\nWatch also displays pending Coord signals. Attachment and reconnect refresh current work. The host repairs missed state notifications within five seconds while state and connections are healthy. Unavailable or stale state and recovery are reported. A refresh restores current actionable work, not historical replay. --once reads the current pending set without prompting. --json and --no-interactive keep the streaming observer; redirected input or output also disables prompts. --no-color disables colour cues. --jsonl reads existing audit metadata and fetches its exact immutable revisions; FILE may be - for stdin. Terminal controls are escaped and markup remains text. Resolve signals with coord signal resolve; use coord signal --help for permissions, bounds and rate limits."
-        );
-        return Ok(());
-    }
     let mut once = false;
-    let mut json = false;
+    let mut no_follow = false;
+    let mut json = crate::operator_output::json_requested();
+    let mut json_flag = false;
     let mut source = None;
     let mut no_interactive = false;
     let mut no_color = false;
@@ -153,13 +189,18 @@ pub(super) async fn watch(config: &Path, args: &[String]) -> Result<(), Error> {
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--once" if !once => once = true,
-            "--json" if !json => json = true,
+            "--no-follow" if !no_follow => no_follow = true,
+            "--json" if !json_flag => {
+                json_flag = true;
+                json = true;
+            }
+            "--log-only" if !no_interactive => no_interactive = true,
             "--no-interactive" if !no_interactive => no_interactive = true,
             "--no-color" if !no_color => no_color = true,
             "--jsonl" if source.is_none() => {
                 source = Some(args.next().ok_or("--jsonl requires FILE")?.clone())
             }
-            _ => return Err("usage: safeyolo watch [--once] [--json] [--jsonl FILE] [--no-interactive] [--no-color]".into()),
+            _ => return Err(crate::cli_spec::usage::WATCH.into()),
         }
     }
     if let Some(source) = source {
@@ -191,23 +232,63 @@ pub(super) async fn watch(config: &Path, args: &[String]) -> Result<(), Error> {
         }
         return Ok(());
     }
+    let interactive = !json
+        && !no_interactive
+        && std::io::stdin().is_terminal()
+        && std::io::stdout().is_terminal();
+    if !interactive && !json && !no_interactive && !once && !no_follow {
+        return Err(crate::cli_spec::UsageError(crate::cli_spec::template(
+            "watch",
+            "nonterminal",
+            &[],
+        ))
+        .into());
+    }
+    if no_follow && !once {
+        if interactive {
+            return crate::operator_commands::watch_approvals(config, no_color, true).await;
+        }
+        if json {
+            let approvals = approval_snapshot(config).await?;
+            return crate::operator_output::json(
+                &json!({"pending_approvals": approvals.into_values().collect::<Vec<_>>()}),
+            );
+        }
+        return refresh_approvals(config, false, &mut BTreeMap::new(), &mut print_update).await;
+    }
     if once {
         let signals = refresh_signals(config, json, &mut BTreeMap::new(), &mut print_update).await;
+        if !json {
+            let approvals = approval_snapshot(config).await?;
+            if approvals.is_empty() {
+                println!("{}", crate::cli_spec::template("watch", "empty", &[]));
+            } else {
+                for approval in approvals.values() {
+                    crate::operator_commands::show_approval(approval)?;
+                }
+            }
+            return signals;
+        }
         let approvals =
             refresh_approvals(config, json, &mut BTreeMap::new(), &mut print_update).await;
         std::io::stdout().flush()?;
         signals?;
         return approvals;
     }
-    if !json && !no_interactive && std::io::stdin().is_terminal() && std::io::stdout().is_terminal()
-    {
-        return crate::operator_commands::watch_approvals(config, no_color).await;
+    if interactive {
+        return crate::operator_commands::watch_approvals(config, no_color, false).await;
     }
     let mut interrupt = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
     tokio::select! {
         _ = interrupt.recv() => Ok(()),
         result = follow(config, json, print_update) => result,
     }
+}
+
+pub(crate) async fn approval_snapshot(config: &Path) -> Result<BTreeMap<String, Value>, Error> {
+    let mut approvals = BTreeMap::new();
+    refresh_approvals(config, false, &mut approvals, &mut |_| Ok(())).await?;
+    Ok(approvals)
 }
 
 /// The same subscriber and canonical reconciliation serve both human and JSON views.
@@ -373,7 +454,7 @@ async fn refresh_current(
             *approval_failure = Some(notice);
         }
     } else if approval_failure.take().is_some() {
-        emit(WatchUpdate::Notice(
+        emit(WatchUpdate::ApprovalsRecovered(
             "Pending approvals recovered; current approval state refreshed.".into(),
         ))?;
     }
@@ -392,18 +473,37 @@ async fn refresh_signals(
     let mut current = BTreeMap::new();
     let mut output = String::new();
     let mut after = String::new();
+    let mut request_total = false;
     loop {
-        let page = native_client::admin(
+        let path = format!(
+            "/admin/coord/signals?after={}&limit=100{}",
+            crate::coord_tools::segment(&after),
+            if request_total { "" } else { "&total=false" },
+        );
+        let page = match native_client::admin(
             config,
-            &format!(
-                "/admin/coord/signals?after={}&limit=100",
-                crate::coord_tools::segment(&after)
-            ),
+            &path,
             Method::GET,
             Value::Null,
             Duration::from_secs(5),
         )
-        .await?;
+        .await
+        {
+            Err(error)
+                if !request_total
+                    && error
+                        .downcast_ref::<native_client::ApiError>()
+                        .is_some_and(|e| {
+                            e.status == 400 && e.body["error"] == "invalid signal query"
+                        }) =>
+            {
+                // Older hosts reject the optional metadata query field.
+                request_total = true;
+                continue;
+            }
+            result => result?,
+        };
+        let mut changed = Vec::new();
         for item in page["items"]
             .as_array()
             .ok_or("invalid pending signal page")?
@@ -415,9 +515,14 @@ async fn refresh_signals(
                 .as_u64()
                 .ok_or("invalid pending signal revision")?;
             if seen.get(id) != Some(&rev) {
-                output.push_str(&render(&exact(config, item).await?, json, true)?);
+                changed.push(item);
             }
             current.insert(id.to_owned(), rev);
+        }
+        for revision in
+            changed_revisions(config, &changed, page["supports_revision_batch"] == true).await?
+        {
+            output.push_str(&render(&revision, json, true)?);
         }
         let Some(next) = page["next_after"].as_str() else {
             break;
@@ -445,14 +550,7 @@ async fn refresh_approvals(
     seen: &mut BTreeMap<String, Value>,
     emit: &mut impl FnMut(WatchUpdate) -> Result<(), Error>,
 ) -> Result<(), Error> {
-    let page = native_client::admin(
-        config,
-        "/admin/approvals",
-        Method::GET,
-        Value::Null,
-        Duration::from_secs(5),
-    )
-    .await?;
+    let page = native_client::pending_approvals(config).await?;
     let mut current = BTreeMap::new();
     let mut output = String::new();
     for item in page["approvals"]

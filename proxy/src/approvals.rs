@@ -640,17 +640,7 @@ pub(crate) fn lock_policy(path: &Path) -> std::io::Result<File> {
         .open(parent.join(".policy.toml.lock"))?;
     #[cfg(test)]
     {
-        let callback = {
-            let mut pending = BEFORE_NEXT_POLICY_LOCK.lock().unwrap();
-            if pending
-                .as_ref()
-                .is_some_and(|(expected, _)| expected == path)
-            {
-                pending.take().map(|(_, callback)| callback)
-            } else {
-                None
-            }
-        };
+        let callback = BEFORE_NEXT_POLICY_LOCK.lock().unwrap().remove(path);
         if let Some(callback) = callback {
             callback();
         }
@@ -663,13 +653,14 @@ pub(crate) fn lock_policy(path: &Path) -> std::io::Result<File> {
 type LockCallback = Box<dyn FnOnce() + Send>;
 
 #[cfg(test)]
-static BEFORE_NEXT_POLICY_LOCK: std::sync::Mutex<Option<(PathBuf, LockCallback)>> =
-    std::sync::Mutex::new(None);
+static BEFORE_NEXT_POLICY_LOCK: std::sync::Mutex<
+    std::collections::BTreeMap<PathBuf, LockCallback>,
+> = std::sync::Mutex::new(std::collections::BTreeMap::new());
 
 #[cfg(test)]
 pub(crate) fn before_next_policy_lock(path: PathBuf, callback: impl FnOnce() + Send + 'static) {
     let mut pending = BEFORE_NEXT_POLICY_LOCK.lock().unwrap();
-    assert!(pending.replace((path, Box::new(callback))).is_none());
+    assert!(pending.insert(path, Box::new(callback)).is_none());
 }
 
 pub(crate) fn update_policy<T>(
@@ -691,15 +682,20 @@ pub(crate) fn edit_policy<T>(
     policy_transaction(
         path,
         skip_unchanged,
-        |original| {
-            let (mut document, mut context) = crate::policy::parse_toml_for_edit(original)
-                .map_err(|error| invalid(error.to_string()))?;
-            let result = mutate(&mut document, &mut context)?;
-            let changed = restore_large_toml_integers(&document.to_string(), &context);
-            Ok((result, changed))
-        },
+        |original| prepare_policy_edit(original, mutate),
         activate,
     )
+}
+
+pub(crate) fn prepare_policy_edit<T>(
+    original: &str,
+    mutate: impl FnOnce(&mut DocumentMut, &mut LargeIntegerContext) -> Result<T>,
+) -> Result<(T, String)> {
+    let (mut document, mut context) =
+        crate::policy::parse_toml_for_edit(original).map_err(|error| invalid(error.to_string()))?;
+    let result = mutate(&mut document, &mut context)?;
+    let changed = restore_large_toml_integers(&document.to_string(), &context);
+    Ok((result, changed))
 }
 
 #[derive(Clone, Copy)]

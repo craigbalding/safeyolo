@@ -82,8 +82,8 @@ pub(crate) fn configuration(value: &Value) -> Result<Configuration, Error> {
     Ok(config)
 }
 
-fn configurations() -> Result<BTreeMap<String, Configuration>, Error> {
-    let source = std::fs::read_to_string(crate::host_agents::policy_path()?)?;
+fn configurations(policy: &Path) -> Result<BTreeMap<String, Configuration>, Error> {
+    let source = std::fs::read_to_string(policy)?;
     let document = crate::policy::parse_toml_with_timestamps(&source)?.0;
     document
         .get("jobs")
@@ -94,8 +94,7 @@ fn configurations() -> Result<BTreeMap<String, Configuration>, Error> {
         .collect()
 }
 
-fn adopted(config: &Configuration) -> Result<(JobSpec, String), Error> {
-    let policy = crate::host_agents::policy_path()?;
+fn adopted(policy: &Path, config: &Configuration) -> Result<(JobSpec, String), Error> {
     let path = policy
         .parent()
         .ok_or("job policy has no parent")?
@@ -154,9 +153,12 @@ fn save_run(conn: &Connection, run: &Value) -> Result<(), Error> {
     Ok(())
 }
 
-async fn reconcile(root: &Path) -> Result<(), Error> {
-    let configs = configurations()?;
-    let conn = coord_rooms::open(root)?;
+async fn reconcile(
+    root: &Path,
+    policy: &Path,
+    configs: &BTreeMap<String, Configuration>,
+) -> Result<(), Error> {
+    let mut conn = coord_rooms::open(root)?;
     let names = conn
         .prepare("SELECT name FROM coord_job_schedules")?
         .query_map([], |r| r.get::<_, String>(0))?
@@ -172,18 +174,25 @@ async fn reconcile(root: &Path) -> Result<(), Error> {
     }
     let mut errors = Vec::new();
     for (name, config) in configs {
-        let result = reconcile_job(root, &stream, &name, &config).await;
-        let mut conn = coord_rooms::open(root)?;
-        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let mut receipt = load(&tx, &name)?;
-        receipt["schedule_status"] = match &result {
+        let receipt = load(&conn, name)?;
+        let result = reconcile_job(root, policy, &stream, name, config, &receipt).await;
+        let status = match &result {
             Ok(revision) => {
                 json!({"state":if config.paused {"paused"} else {"adopted"},"configuration_revision":revision})
             }
             Err(error) => json!({"state":"unavailable","error":error.to_string()}),
         };
-        save(&tx, &name, &receipt)?;
-        tx.commit()?;
+        if receipt["schedule_status"] != status {
+            // Claims can update the observation while the broker answers.
+            // Merge into the current row under the writer lock.
+            let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+            let mut current = load(&tx, name)?;
+            if current["schedule_status"] != status {
+                current["schedule_status"] = status;
+                save(&tx, name, &current)?;
+            }
+            tx.commit()?;
+        }
         if let Err(error) = result {
             errors.push(format!("{name}: {error}"));
         }
@@ -197,13 +206,14 @@ async fn reconcile(root: &Path) -> Result<(), Error> {
 
 async fn reconcile_job(
     root: &Path,
+    policy: &Path,
     stream: &stream::Stream,
     name: &str,
     config: &Configuration,
+    receipt: &Value,
 ) -> Result<String, Error> {
-    let (_, revision) = adopted(config)?;
+    let (_, revision) = adopted(policy, config)?;
     let subject = subject(name);
-    let receipt = load(&coord_rooms::open(root)?, name)?;
     if config.paused
         || (receipt["schedule_observation"]["configuration_revision"] == revision
             && receipt["schedule_observation"]["next"] == "purge")
@@ -271,7 +281,8 @@ impl Follow {
             .ok_or("job configuration has no instance root")?
             .to_owned();
         host_platform::in_config(config.clone(), async {
-            let jobs = configurations()?;
+            let policy = crate::host_agents::policy_path()?;
+            let jobs = configurations(&policy)?;
             if jobs.is_empty() && !coord_rooms::directory(&root)?.join("v0.db").try_exists()? {
                 return Ok(());
             }
@@ -293,7 +304,7 @@ impl Follow {
                     run(root.clone(), runtime),
                 )));
             }
-            match reconcile(&root).await {
+            match reconcile(&root, &policy, &jobs).await {
                 Ok(()) => {
                     self.last_error = None;
                     Ok(())
@@ -436,10 +447,10 @@ async fn execute(
                 "saved job policy has not been activated; occurrence was not executed".into(),
             );
         }
-        let Some(config) = configurations()?.remove(name) else {
+        let Some(config) = configurations(&path)?.remove(name) else {
             return Ok(());
         };
-        let (spec, revision) = adopted(&config)?;
+        let (spec, revision) = adopted(&path, &config)?;
         if !claim(root, name, &config, &revision, &occurrence)? {
             return Ok(());
         }
@@ -548,7 +559,7 @@ fn status(root: &Path, name: &str, config: &Configuration) -> Result<Value, Erro
             |r| r.get(0),
         )
         .optional()?;
-    let current = adopted(config);
+    let current = crate::host_agents::policy_path().and_then(|policy| adopted(&policy, config));
     let observation = &receipt["schedule_observation"];
     let observed_current = current
         .as_ref()
@@ -605,27 +616,27 @@ fn write_output(path: &Path, output: &[u8]) -> Result<(), Error> {
 
 pub(crate) async fn command(config_path: &Path, args: &[String]) -> Result<i32, Error> {
     let (name, operation, file) = match args {
-        [name, operation, file] if operation == "configure" => {
+        [operation, name, file] if operation == "configure" => {
             (name, operation.as_str(), Some(file))
         }
-        [name, operation] if matches!(operation.as_str(), "status" | "pause" | "resume") => {
+        [operation, name] if matches!(operation.as_str(), "status" | "pause" | "resume") => {
             (name, operation.as_str(), None)
         }
         _ => return Err(super::HELP.into()),
     };
     host_platform::in_config(config_path.to_owned(), async {
         let root = host_platform::config_dir();
+        let path = crate::host_agents::policy_path()?;
         let result = if operation == "status" {
-            status(&root, name, configurations()?.get(name).ok_or("job schedule not found; use job schedule NAME configure FILE.json")?)?
+            status(&root, name, configurations(&path)?.get(name).ok_or("job schedule not found; use job schedule configure NAME FILE.json")?)?
         } else {
-            let path = crate::host_agents::policy_path()?;
             let _lock = crate::approvals::lock_policy(&path)?;
             let config = if let Some(file) = file {
                 let config = configuration(&serde_json::from_slice(&std::fs::read(file)?)?)?;
-                adopted(&config)?;
+                adopted(&path, &config)?;
                 config
             } else {
-                let mut config = configurations()?.remove(name).ok_or("job schedule not found")?;
+                let mut config = configurations(&path)?.remove(name).ok_or("job schedule not found")?;
                 config.paused = operation == "pause";
                 config
             };
@@ -639,41 +650,28 @@ pub(crate) async fn command(config_path: &Path, args: &[String]) -> Result<i32, 
         if crate::operator_output::json_requested() {
             crate::operator_output::json(&result)?;
         } else {
-            println!("Job schedule {} — {}", crate::network_guard::sanitize(name), root.display());
-            if operation == "status" {
-                let saved = &result["saved_configuration"];
-                println!("Schedule: {}; timezone: {}; paused: {}",
-                    crate::network_guard::sanitize(saved["schedule"].as_str().unwrap_or("unknown")),
-                    crate::network_guard::sanitize(saved["timezone"].as_str().unwrap_or("not selected")), saved["paused"]);
-                println!("Broker: {}", result["schedule_status"]["state"].as_str().unwrap_or("unknown"));
-                if let Some(error) = result["schedule_status"]["error"].as_str() {
-                    println!("Schedule unavailable: {}", crate::network_guard::sanitize(error));
-                }
-                println!("Next occurrence: {}", result["next_occurrence"]["at"].as_str()
-                    .or(result["next_occurrence"]["state"].as_str()).unwrap_or("unknown"));
-                let run = &result["last_run"];
-                if run.is_null() { println!("Last run: none recorded"); }
-                else {
-                    println!("Last run: occurrence {}; {}", run["occurrence"]["sequence"], run["state"].as_str().unwrap_or("unknown"));
-                    let outcome = &run["result"]["outcome"];
-                    match outcome["kind"].as_str() {
-                        Some("exit") => println!("Outcome: exited with code {}", outcome["code"]),
-                        Some(kind) => println!("Outcome: {}", crate::network_guard::sanitize(kind)),
-                        None => println!("Outcome: unavailable"),
-                    }
-                    if let Some(error) = run["observation_error"].as_str().or(run["result"]["observation_error"].as_str()) {
-                        println!("Observation error: {}", crate::network_guard::sanitize(error));
-                    }
-                    for delivery in run["deliveries"].as_array().into_iter().flatten() {
-                        let destination = &delivery["destination"];
-                        println!("{} {}: {}{}", if destination["room"].is_string() {"Room"} else {"File"},
-                            crate::network_guard::sanitize(destination["room"].as_str().or(destination["file"].as_str()).unwrap_or("unknown")),
-                            delivery["state"].as_str().unwrap_or("unknown"),
-                            delivery["error"].as_str().map(|e| format!(" — {}", crate::network_guard::sanitize(e))).unwrap_or_default());
-                    }
-                }
-                println!("{}", result["automatic_execution"].as_str().unwrap_or_default());
-            } else { println!("{}", result["activation"].as_str().unwrap_or_default()); }
+            use crate::{cli_spec, operator_output::{field, text}};
+            let observed = if operation == "status" { result.clone() } else { status(&root, name, &serde_json::from_value(result["saved_configuration"].clone())?)? };
+            let state = observed["schedule_status"]["state"].as_str().unwrap_or("unknown");
+            if operation == "pause" && state == "paused" {
+                println!("{}", cli_spec::template("job", "schedule_paused", &[("name", name)]));
+            } else if operation == "pause" {
+                println!("{}", cli_spec::template("job", "pause_pending", &[("name", name), ("state", state)]));
+            } else {
+                println!("{}", cli_spec::template("job", if state == "adopted" { "schedule" } else { "schedule_pending" }, &[("name", name), ("state", state), ("next", &text(observed["next_occurrence"].get("at").unwrap_or(&observed["next_occurrence"]["state"])))]));
+            }
+            field("Schedule unavailable", &observed["schedule_status"]["error"]);
+            let run = &observed["last_run"];
+            if run.is_null() { println!("{}", cli_spec::template("job", "last_run_none", &[])); }
+            else {
+                let outcome = &run["result"]["outcome"];
+                let outcome = match outcome["kind"].as_str() { Some("exit") => format!("exit {}", text(&outcome["code"])), Some("signal") => format!("signal {}", text(&outcome["number"])), Some(value) => value.into(), None => "outcome unknown".into() };
+                let deliveries = run["deliveries"].as_array();
+                let delivery = if deliveries.is_some_and(|items| !items.is_empty() && items.iter().all(|delivery| delivery["state"] == "delivered")) { "delivered" } else if deliveries.is_none_or(Vec::is_empty) { "not requested" } else { "not fully delivered" };
+                println!("{}", cli_spec::template("job", "last_run", &[("state", &text(&run["state"])), ("outcome", &outcome), ("delivery", delivery)]));
+                field("Observation error", run.get("observation_error").unwrap_or(&run["result"]["observation_error"]));
+                for delivery in deliveries.into_iter().flatten().filter(|delivery| delivery["state"] != "delivered" && delivery["state"] != "skipped") { field("Delivery error", &delivery["error"]); }
+            }
         }
         Ok(0)
     }).await

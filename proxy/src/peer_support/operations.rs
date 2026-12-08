@@ -274,13 +274,17 @@ fn authorize_target(
     Ok((grant, current))
 }
 
+fn receipt_filename(principal: &str, operation_id: &str) -> String {
+    let id = crate::approvals::pending::digest(&json!([principal, operation_id]));
+    format!("{id}.json")
+}
+
 fn receipt_path(run: &Caller, operation_id: &str) -> Result<PathBuf, Error> {
     if !valid_operation_id(operation_id) {
         return Err(super::refuse(400, "invalid support operation_id"));
     }
     let directory = super::audit_delivery::directory("support-operations")?;
-    let id = crate::approvals::pending::digest(&json!([run.principal(), operation_id]));
-    Ok(directory.join(format!("{id}.json")))
+    Ok(directory.join(receipt_filename(run.principal(), operation_id)))
 }
 
 fn reconcile(mut receipt: Value, active: bool) -> Value {
@@ -564,7 +568,7 @@ fn stage_final(receipt: &mut Value) -> Result<(), Error> {
 
 /// Called only with the operation lock held. Delivery retries an envelope,
 /// never the operation. Retain the receipt's execution result unchanged.
-async fn deliver_final(
+pub(super) async fn deliver_final(
     writer: &audit::Writer,
     path: &std::path::Path,
     receipt: &mut Value,
@@ -596,17 +600,6 @@ async fn deliver_final(
     delivered["audit_delivered"] = json!(true);
     crate::guest_commands::write_json(path, &delivered)?;
     *receipt = delivered;
-    Ok(())
-}
-
-pub(super) async fn recover_audit(
-    writer: &audit::Writer,
-    path: &std::path::Path,
-) -> Result<(), Error> {
-    let _lock = crate::host_platform::try_lock_host_state(&path.with_extension("lock"))?;
-    if let Some(mut receipt) = crate::guest_commands::read_state_bounded(path, 1024 * 1024)? {
-        deliver_final(writer, path, &mut receipt).await?;
-    }
     Ok(())
 }
 
@@ -1007,6 +1000,12 @@ pub(super) fn inspection(observed: &Value) -> Value {
         value[field] = observed[field].clone();
     }
     value["proxy_attachment"] = observed["proxy_attachment"]["state"].clone();
+    value["vmcore"] = json!({
+        "state":observed["vmcore"]["state"],
+        "crash_loaded":observed["vmcore"]["running"]["crash_loaded"].as_bool(),
+        "reserved_memory_bytes":observed["vmcore"]["running"]["reserved_memory_bytes"].as_u64(),
+        "source":observed["vmcore"]["source"].as_str(),
+        "scope":"Readiness facts only; this inspection grants no memory-dump access."});
     value["launcher_kind"] = observed["launcher"]["kind"].clone();
     value["guest_exec_state"] = observed["shell"]["state"]
         .as_str()
@@ -1040,4 +1039,20 @@ pub(super) fn inspection(observed: &Value) -> Value {
         "The guest and coding harness respond. Proxy attachment is a separate observation."
     });
     value
+}
+
+#[cfg(test)]
+mod capture_inspection_tests {
+    use super::*;
+
+    #[test]
+    fn vmcore_inspection_exposes_facts_without_dump_paths_or_guest_error_text() {
+        let result = inspection(&json!({"vmcore":{"state":"not_ready",
+            "selected":{"directory":"private-outer-dump-path"},
+            "running":{"crash_loaded":true,"reserved_memory_bytes":134217728,
+                "reason":"private-guest-error", "preparation":{"host_directory":"private-outer-dump-path"}}}}));
+        assert_eq!(result["vmcore"]["crash_loaded"], true);
+        assert_eq!(result["vmcore"]["reserved_memory_bytes"], 134217728);
+        assert!(!result.to_string().contains("private-"));
+    }
 }

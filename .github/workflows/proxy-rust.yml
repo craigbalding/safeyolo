@@ -33,6 +33,8 @@ on:
       - "scripts/build_guest_command.sh"
       - "tests/proxy_contracts/**"
       - "tests/blackbox/proxy_backend.py"
+      - "tests/blackbox/installed_guest_proxy_relay.py"
+      - "tests/blackbox/fixtures/relay_h2_client.go"
       - "tests/blackbox/run-tests.sh"
       - "tests/test_blackbox_harness.py"
       - "tests/test_proxy_rust_coord_fixture.py"
@@ -216,7 +218,7 @@ jobs:
             BASE=HEAD~1
           fi
           git diff --name-only "$BASE" HEAD > "$RUNNER_TEMP/changed-paths"
-          if grep -Eq '^(proxy/|host-executor/|jobs/|scripts/build_hyperlight_jobs\.py$|tests/proxy_contracts/test_(native_policy_cli|first_agent_launch)\.py$|tests/test_proxy_rust_coord_fixture\.py$|scripts/(cargo_with_space|rust_cache_command)\.sh$|\.github/workflows/(proxy-rust|guest-test-inputs|ci)\.yml$)' "$RUNNER_TEMP/changed-paths"; then
+          if grep -Eq '^(tests/blackbox/(installed_guest_proxy_relay\.py|fixtures/relay_h2_client\.go)$|proxy/|host-executor/|jobs/|scripts/build_hyperlight_jobs\.py$|tests/proxy_contracts/test_(native_policy_cli|native_human_cli|first_agent_launch)\.py$|tests/test_proxy_rust_coord_fixture\.py$|scripts/(cargo_with_space|rust_cache_command)\.sh$|\.github/workflows/(proxy-rust|guest-test-inputs|ci)\.yml$)' "$RUNNER_TEMP/changed-paths"; then
             echo 'rust=true' >> "$GITHUB_OUTPUT"
           elif [ "$?" -ne 1 ]; then
             echo 'ERROR: changed-path matcher failed' >&2
@@ -228,19 +230,19 @@ jobs:
             echo 'ERROR: changed-path matcher failed' >&2
             exit 2
           fi
-          if grep -Eq '^(guest/command/|proxy/src/(guest_commands|host_lifecycle)|scripts/(build_guest_command|install_native)|cli/src/safeyolo/(guest-|vm\.py|agent_command_supervisor)|cli/tests/test_(agent_command_supervisor|guest_command_observation|vm_recovery_recipe))' "$RUNNER_TEMP/changed-paths"; then
+          if grep -Eq '^(tests/blackbox/(installed_guest_proxy_relay\.py|fixtures/relay_h2_client\.go)$|guest/command/|proxy/src/(guest_commands|host_lifecycle)|scripts/(build_guest_command|install_native)|cli/src/safeyolo/(guest-|vm\.py|agent_command_supervisor)|cli/tests/test_(agent_command_supervisor|guest_command_observation|vm_recovery_recipe))' "$RUNNER_TEMP/changed-paths"; then
             echo 'guest=true' >> "$GITHUB_OUTPUT"
           elif [ "$?" -ne 1 ]; then
             echo 'ERROR: changed-path matcher failed' >&2
             exit 2
           fi
-          if grep -Eq '^(host-executor/|jobs/|scripts/rust_cache_command\.sh$|\.github/workflows/(proxy-rust|guest-test-inputs|ci)\.yml$|vm/|proxy/src/(jobs|host_platform|desktop_|provider_stream)|tests/reference/safeyolo/(vm|runtime_identity|platform/(darwin|__init__))|cli/tests/test_vm_(control|diagnostics))' "$RUNNER_TEMP/changed-paths"; then
+          if grep -Eq '^(host-executor/|jobs/|scripts/rust_cache_command\.sh$|\.github/workflows/(proxy-rust|guest-test-inputs|ci)\.yml$|vm/|proxy/src/(jobs|host_platform|host_boot/|desktop_|provider_stream)|tests/reference/safeyolo/(vm|runtime_identity|platform/(darwin|__init__))|cli/tests/test_vm_(control|diagnostics))' "$RUNNER_TEMP/changed-paths"; then
             echo 'macos=true' >> "$GITHUB_OUTPUT"
           elif [ "$?" -ne 1 ]; then
             echo 'ERROR: changed-path matcher failed' >&2
             exit 2
           fi
-          if grep -Eq '^(proxy/src/(host_platform|desktop_|provider_stream)|tests/reference/safeyolo/(vm|runtime_identity|platform/(linux|__init__)))' "$RUNNER_TEMP/changed-paths"; then
+          if grep -Eq '^(proxy/src/(host_platform|host_boot/|desktop_|provider_stream)|tests/reference/safeyolo/(vm|runtime_identity|platform/(linux|__init__)))' "$RUNNER_TEMP/changed-paths"; then
             echo 'linux=true' >> "$GITHUB_OUTPUT"
           elif [ "$?" -ne 1 ]; then
             echo 'ERROR: changed-path matcher failed' >&2
@@ -256,6 +258,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       SAFEYOLO_BUILD_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+      SAFEYOLO_CARGO_SPACE_POLL_SECONDS: '1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -288,12 +291,11 @@ jobs:
           getsubids "$USER"
           getsubids -g "$USER"
 
-      - name: Install patched runtime build dependencies
+      - name: Check space for patched runtime
         if: needs.native-changes.outputs.rust == 'true'
         run: |
           df -Pk "$RUNNER_TEMP"
           test "$(df -Pk "$RUNNER_TEMP" | awk 'NR == 2 {print $4}')" -ge 10485760
-          sudo -n apt-get install -y -qq --no-install-recommends crossbuild-essential-arm64 clang libbpf-dev
 
       - name: Prepare the pinned NATS test binary
         if: needs.native-changes.outputs.rust == 'true'
@@ -337,6 +339,11 @@ jobs:
         with:
           path: ${{ runner.temp }}/runsc-cache/safeyolo/gvisor/release-20261109.0-safeyolo.1/*/linux-amd64/runtime
           key: runsc-runtime-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/acquire_runsc.sh', 'scripts/build_runsc.sh', 'scripts/native_package.sh', 'scripts/gvisor/portforward.patch', 'scripts/gvisor/host-uds-paths.patch') }}
+
+      - name: Install patched runtime build dependencies
+        if: needs.native-changes.outputs.rust == 'true' && steps.runsc_cache.outputs.cache-hit != 'true'
+        run: |
+          sudo -n apt-get install -y -qq --no-install-recommends crossbuild-essential-arm64 clang libbpf-dev
 
       - name: Prepare the complete patched gVisor runtime
         id: runsc_inputs
@@ -444,7 +451,8 @@ jobs:
         run: |
           set -euo pipefail
           package="$RUNNER_TEMP/uds-host-package"
-          scripts/build_host_packages.sh --directory "$package" --profile production \
+          TIMEFORMAT='native-policy bundle-assembly invocations=1 seconds=%R'
+          time scripts/build_host_packages.sh --directory "$package" --profile production \
             --artifacts "$PWD/proxy/target/release" \
             --guest-artifacts "$PWD/guest/command/target/release" \
             --runtime-artifacts "$(dirname "$(command -v tmux)")"
@@ -481,10 +489,24 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
+      - name: Verify stock installed Linux guest proxy relay
+        if: github.event_name == 'pull_request' && needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.guest == 'true'
+        env:
+          RELAY_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          if git diff --quiet "$RELAY_BASE...HEAD" -- guest/command/src/proxy_forwarder.rs guest/command/src/proxy_forwarder/ cli/src/safeyolo/guest-proxy-forwarder.sh proxy/src/host_commands/guest_relay.rs tests/blackbox/installed_guest_proxy_relay.py tests/blackbox/fixtures/relay_h2_client.go; then exit 0; fi
+          case_dir=$(mktemp -d "$HOME/relay.XXXXXX")
+          "$RUNNER_TEMP/uds-host-package/install.sh" --instance-dir "$case_dir/instance" --command-dir "$case_dir/bin" --yes
+          codex=$(find "$RUNNER_TEMP/codex-execpolicy/node_modules/@openai/codex-linux-x64" -type f -name codex -print -quit)
+          test -x "$codex"
+          PYTHONPATH="$PWD/tests/reference" .venv/bin/python -m tests.blackbox.installed_guest_proxy_relay --instance "$case_dir/instance" --project "$case_dir/project" --codex "$codex"
+
       - name: Verify production proxy diagnostics
         if: needs.native-changes.outputs.rust == 'true'
         run: |
           set -euo pipefail
+          before=$(stat --format='%n %s %y' proxy/target/release/safeyolo{,-coord,-proxy})
           proxy=proxy/target/release/safeyolo-proxy
           [[ "$("$proxy" --version)" == "safeyolo-proxy "*" commit=$SAFEYOLO_BUILD_REVISION profile=production" ]]
           address=$(nm --defined-only --demangle "$proxy" | awk '$3 == "safeyolo_proxy::main" { print "0x" $1 }')
@@ -492,15 +514,53 @@ jobs:
           location=$(addr2line --inlines --exe="$proxy" "$address")
           [[ "$location" =~ (^|/)src/main\.rs:[1-9][0-9]* ]]
           printf 'Verified production proxy source line: %s\n' "$location"
-          scripts/cargo_with_space.sh test --release --manifest-path proxy/Cargo.toml --locked --test version
+          python3 tests/test_rust_build_identity.py
+          test "$before" = "$(stat --format='%n %s %y' proxy/target/release/safeyolo{,-coord,-proxy})"
+          printf 'Verified diagnostics rebuilt no shipping executable.\n'
 
       - name: Build the native CLI for recovery and Dispatch checks
         if: needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.guest == 'true' || needs.native-changes.outputs.dispatch == 'true'
-        run: scripts/cargo_with_space.sh build --release --manifest-path proxy/Cargo.toml --locked --bin safeyolo
+        run: |
+          python3 tools/review_evidence.py build \
+            --binary "$PWD/proxy/target/release/safeyolo" \
+            --output "$PWD/proxy/target/release/review-build.json" \
+            --compiler "$(rustc -vV)" --profile production \
+            --target "$(rustc -vV | sed -n 's/^host: //p')" \
+            -- scripts/cargo_with_space.sh build --release --manifest-path proxy/Cargo.toml --locked --bin safeyolo
+
+      - name: Test Python-compatible JSON component
+        if: needs.native-changes.outputs.rust == 'true'
+        env:
+          SAFEYOLO_POLICY_PYTHON: ${{ github.workspace }}/.venv/bin/python
+        run: scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/python-json/Cargo.toml
+
+      - name: Test native human CLI contracts
+        if: needs.native-changes.outputs.rust == 'true'
+        run: |
+          uv run --frozen pytest -v tests/proxy_contracts/test_native_human_cli.py \
+            --basetemp "$RUNNER_TEMP/native-discovery" --junitxml "$RUNNER_TEMP/native-discovery.xml" -o junit_logging=system-out
 
       - name: Validate the Dispatch publication tree
         if: needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.dispatch == 'true'
-        run: proxy/target/release/safeyolo dispatch check-site
+        run: |
+          python3 tools/review_evidence.py test \
+            --build "$PWD/proxy/target/release/review-build.json" \
+            --output "$PWD/proxy/target/release/review-evidence.json" \
+            --actions-job 'Native platform validation (Ubuntu)' \
+            --actions-test-step 'Validate the Dispatch publication tree' \
+            -- '{binary}' dispatch check-site
+
+      - name: Retain the existing CLI and its recorded test
+        if: ${{ !cancelled() && (needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.dispatch == 'true') }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: review-evidence-linux-amd64
+          path: |
+            proxy/target/release/safeyolo
+            proxy/target/release/review-evidence.json
+            proxy/target/release/review-evidence.log
+          retention-days: 7
+          if-no-files-found: error
 
       - name: Test workflow, fixture, deletion, and blackbox runner boundaries
         run: |
@@ -530,20 +590,103 @@ jobs:
           uv run --frozen pytest -q cli/tests/test_agent_command_supervisor.py \
             cli/tests/test_vm_recovery_recipe.py
 
-      - name: Test installed native policy commands
+      - name: Build shared installed test binaries
+        id: installed_test_inputs
         if: needs.native-changes.outputs.rust == 'true'
+        run: scripts/cargo_with_space.sh build --release --manifest-path proxy/Cargo.toml --locked --bin safeyolo --bin safeyolo-coord --bin safeyolo-proxy
+
+      - name: Test installed native policy commands
+        id: installed_policy
+        if: "!cancelled() && steps.installed_test_inputs.outcome == 'success'"
         run: |
-          scripts/cargo_with_space.sh build --release --manifest-path proxy/Cargo.toml --locked --bin safeyolo --bin safeyolo-coord --bin safeyolo-proxy
-          uv run --frozen pytest -v tests/proxy_contracts/test_native_policy_cli.py \
+          SAFEYOLO_NATIVE_BUNDLE="$RUNNER_TEMP/uds-host-package" \
+          uv run --frozen pytest -v tests/proxy_contracts/test_native_policy_feeds.py tests/proxy_contracts/test_native_policy_cli.py \
             tests/proxy_contracts/test_first_agent_launch.py \
             cli/tests/test_host_setup_scripts.py::test_claude_host_state_choice_controls_auth_preferences_and_extensions \
             cli/tests/test_host_setup_scripts.py::test_claude_setup_does_not_write_through_guest_created_host_links \
-            --basetemp "$RUNNER_TEMP/native-policy" --junitxml "$RUNNER_TEMP/native-policy.xml"
+            --basetemp "$RUNNER_TEMP/native-policy" --junitxml "$RUNNER_TEMP/native-policy.xml" -o junit_logging=system-out
+
+      - name: Record installed policy result
+        if: always() && needs.native-changes.outputs.rust == 'true'
+        shell: bash
+        env:
+          TEST_OUTCOME: ${{ steps.installed_policy.outcome }}
+        run: |
+          if [ "$TEST_OUTCOME" = skipped ]; then TEST_OUTCOME='never ran'; fi
+          printf '### Installed policy tests: %s\n\nCommit: `%s`\n\nRun: %s/%s/actions/runs/%s/attempts/%s\n\n' \
+            "$TEST_OUTCOME" "$SAFEYOLO_BUILD_REVISION" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" \
+            | tee "$RUNNER_TEMP/native-policy-result.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Retain installed policy result
+        if: always() && needs.native-changes.outputs.rust == 'true'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: native-policy-results
+          path: |
+            ${{ runner.temp }}/native-policy-result.md
+            ${{ runner.temp }}/native-policy.xml
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Test installed native factory commands
+        id: installed_factory
+        if: "!cancelled() && steps.installed_test_inputs.outcome == 'success'"
+        run: |
           uv run --frozen pytest -q tests/proxy_contracts/test_native_factory_cli.py::test_factory_run_requires_confirmation_before_any_role_starts \
             tests/proxy_contracts/test_native_factory_cli.py::test_installed_prepare_stages_codex_pi_and_retains_state_and_peer_grants \
             tests/proxy_contracts/test_native_factory_cli.py::test_doctor_rejects_failed_or_paused_command_with_a_healthy_runtime \
-            --basetemp "$RUNNER_TEMP/native-factory"
-          uv run --frozen pytest -q tests/test_guest_acquisition.py tests/test_guest_upgrade.py tests/test_component_upgrade.py tests/test_linux_host.py --basetemp "$RUNNER_TEMP/guest-selection"
+            --basetemp "$RUNNER_TEMP/native-factory" --junitxml "$RUNNER_TEMP/native-factory.xml" -o junit_logging=system-out
+
+      - name: Record installed factory result
+        if: always() && needs.native-changes.outputs.rust == 'true'
+        shell: bash
+        env:
+          TEST_OUTCOME: ${{ steps.installed_factory.outcome }}
+        run: |
+          if [ "$TEST_OUTCOME" = skipped ]; then TEST_OUTCOME='never ran'; fi
+          printf '### Installed factory tests: %s\n\nCommit: `%s`\n\nRun: %s/%s/actions/runs/%s/attempts/%s\n\n' \
+            "$TEST_OUTCOME" "$SAFEYOLO_BUILD_REVISION" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" \
+            | tee "$RUNNER_TEMP/native-factory-result.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Retain installed factory result
+        if: always() && needs.native-changes.outputs.rust == 'true'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: native-factory-results
+          path: |
+            ${{ runner.temp }}/native-factory-result.md
+            ${{ runner.temp }}/native-factory.xml
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Test installed native host commands
+        id: installed_host
+        if: "!cancelled() && steps.installed_test_inputs.outcome == 'success'"
+        run: |
+          uv run --frozen pytest -q tests/test_guest_acquisition.py tests/test_guest_upgrade.py tests/test_component_upgrade.py tests/test_linux_host.py \
+            --basetemp "$RUNNER_TEMP/guest-selection" --junitxml "$RUNNER_TEMP/native-host.xml" -o junit_logging=system-out
+
+      - name: Record installed host result
+        if: always() && needs.native-changes.outputs.rust == 'true'
+        shell: bash
+        env:
+          TEST_OUTCOME: ${{ steps.installed_host.outcome }}
+        run: |
+          if [ "$TEST_OUTCOME" = skipped ]; then TEST_OUTCOME='never ran'; fi
+          printf '### Installed host tests: %s\n\nCommit: `%s`\n\nRun: %s/%s/actions/runs/%s/attempts/%s\n\n' \
+            "$TEST_OUTCOME" "$SAFEYOLO_BUILD_REVISION" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" \
+            | tee "$RUNNER_TEMP/native-host-result.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Retain installed host result
+        if: always() && needs.native-changes.outputs.rust == 'true'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: native-host-results
+          path: |
+            ${{ runner.temp }}/native-host-result.md
+            ${{ runner.temp }}/native-host.xml
+          retention-days: 7
+          if-no-files-found: error
 
       - name: Retain runtime preparation and installed policy diagnostics
         if: always() && needs.native-changes.outputs.rust == 'true'
@@ -560,51 +703,29 @@ jobs:
             ${{ runner.temp }}/uds-host-package/libexec/gvisor-bin/gvisor-sentry-prewarmer
             ${{ runner.temp }}/uds-host-package/libexec/gvisor-bin/runsc-fd-parking
             ${{ runner.temp }}/uds-host-package/libexec/gvisor-bin/gvisor-proc-umounter
+            ${{ runner.temp }}/native-discovery.xml
             ${{ runner.temp }}/native-policy.xml
+            ${{ runner.temp }}/native-factory.xml
+            ${{ runner.temp }}/native-host.xml
+            ${{ runner.temp }}/native-*-result.md
           retention-days: 7
           if-no-files-found: ignore
+
+      - name: Test native approval process contracts
+        if: needs.native-changes.outputs.rust == 'true'
+        env:
+          SAFEYOLO_BUILD_PROFILE: production
+        run: uv run --frozen pytest -q tests/proxy_contracts/test_native_desktop_approvals.py --basetemp "$RUNNER_TEMP/native-approvals"
 
       - name: Test native desktop presentation and host entry
         if: needs.native-changes.outputs.rust == 'true'
         working-directory: proxy
-        run: ../scripts/cargo_with_space.sh test --release --locked --test desktop_native --test native_host_cli --test native_human_cli
+        run: ../scripts/cargo_with_space.sh test --release --locked --test desktop_native --test native_host_cli --test native_human_cli --test operator_contract
 
       - name: Test changed Linux platform boundaries
         if: needs.native-changes.outputs.linux == 'true' && needs.native-changes.outputs.rust == 'true'
         working-directory: proxy
         run: ../scripts/cargo_with_space.sh test --release --locked --test native_runtime_dependency
-
-      - name: Prepare the installed Linux share test executable
-        id: linux_share_test
-        if: needs.native-changes.outputs.rust == 'true'
-        env:
-          SAFEYOLO_CARGO_RESERVE_GIB: "10"
-        run: |
-          set -euo pipefail
-          rustc -vV
-          cargo -V
-          printf 'CARGO_BUILD_TARGET=%s\nCARGO_TARGET_DIR=%s\nRUSTFLAGS=%s\nCARGO_ENCODED_RUSTFLAGS=%s\n' \
-            "${CARGO_BUILD_TARGET:-}" "${CARGO_TARGET_DIR:-}" "${RUSTFLAGS:-}" "${CARGO_ENCODED_RUSTFLAGS:-}"
-          df -Pk proxy/target
-          du -sk proxy/target
-          executable=$(
-            scripts/cargo_with_space.sh test --release --manifest-path proxy/Cargo.toml --locked --lib --no-run --message-format=json |
-            .venv/bin/python -c 'import json,sys; rows=(json.loads(line) for line in sys.stdin); hits=[r["executable"] for r in rows if r.get("reason")=="compiler-artifact" and r.get("target",{}).get("name")=="safeyolo_proxy" and r.get("profile",{}).get("test") and r.get("executable")]; assert len(hits)==1,hits; print(hits[0])'
-          )
-          "$executable" --list --exact linux_host::shares::tests::installed_share_operation | grep -Fx 'linux_host::shares::tests::installed_share_operation: test'
-          mkdir "$RUNNER_TEMP/linux-share-test"
-          install -m 0755 "$executable" "$RUNNER_TEMP/linux-share-test/native-library-test"
-          df -Pk proxy/target
-          du -sk proxy/target
-
-      - name: Retain the installed Linux share test executable
-        if: ${{ !cancelled() && steps.linux_share_test.outcome == 'success' }}
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
-        with:
-          name: linux-share-test-amd64-production
-          path: ${{ runner.temp }}/linux-share-test/native-library-test
-          retention-days: 7
-          if-no-files-found: error
 
       - name: Test focused native boundaries
         if: needs.native-changes.outputs.rust == 'true'
@@ -616,11 +737,11 @@ jobs:
           ../scripts/cargo_with_space.sh test --release --locked --test agent_api_audit
           ../scripts/cargo_with_space.sh test --release --locked --test tls existing_rsa_ca_formats_survive_native_import_and_restart -- --exact
           ../scripts/cargo_with_space.sh test --release --locked --test gateway_workflow oauth_refresh_reaches_origin_once_and_shared_flight_reuses_token -- --exact
-          ../scripts/cargo_with_space.sh test --release --locked --lib audit:: -- --test-threads=1
-          ../scripts/cargo_with_space.sh test --release --locked --lib native_config::tests
-          ../scripts/cargo_with_space.sh test --release --locked --lib policy::native::tests
-          ../scripts/cargo_with_space.sh test --release --locked --lib guest_acquisition::tests
-          ../scripts/cargo_with_space.sh test --release --locked --lib boot_
+          ../scripts/cargo_with_space.sh test --release --locked --manifest-path src/inspection/Cargo.toml
+          ../scripts/cargo_with_space.sh test --release --locked --manifest-path src/operator_cli/Cargo.toml
+          ../scripts/cargo_with_space.sh test --release --locked --manifest-path src/audit/Cargo.toml
+          ../scripts/cargo_with_space.sh test --release --locked -p safeyolo-circuits -p safeyolo-guest-archive -p safeyolo-boot
+          ../scripts/cargo_with_space.sh test --release --locked -p safeyolo-proxy --test native_configuration --test native_boot
           ../scripts/cargo_with_space.sh test --release --locked --test command_centre_lifecycle
 
       - name: Build and save master debug release runtimes
@@ -868,11 +989,15 @@ jobs:
           fi
           exit 1
 
+      - name: Check build identity and panic backtraces
+        run: python3 tests/test_rust_build_identity.py
+
       - name: Test the Rust proxy
         timeout-minutes: ${{ matrix.os == 'macos-latest' && 20 || 15 }}
         working-directory: proxy
         env:
           SAFEYOLO_PYTHON: ${{ github.workspace }}/.venv/bin/python
+          SAFEYOLO_POLICY_PYTHON: ${{ github.workspace }}/.venv/bin/python
         run: |
           export SAFEYOLO_PROXY_COORD_DATA_DIR="$RUNNER_TEMP/safeyolo-coord-fixture/data/coord"
           export SAFEYOLO_PROXY_NATS_TEST_INSTANCE=proxy-rust-fixture
@@ -1018,6 +1143,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Verify the native socket relay
+        run: make -C vm test-relays
+
       - name: Install the pinned Rust toolchain
         if: needs.native-changes.outputs.rust == 'true'
         working-directory: proxy

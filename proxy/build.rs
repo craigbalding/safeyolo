@@ -24,19 +24,39 @@ fn main() {
         PathBuf::from("Cargo.toml"),
         PathBuf::from("Cargo.lock"),
         PathBuf::from("build.rs"),
+        PathBuf::from("operator-cli.json"),
+        PathBuf::from("data/host_names/nameprep.json"),
+        PathBuf::from("data/credential_guard/catalogue.json"),
+        PathBuf::from("operator_cli_codegen.rs"),
         PathBuf::from("../scripts/rust_build_identity.rs"),
         PathBuf::from("../host-executor/Cargo.toml"),
+        PathBuf::from("project/Cargo.toml"),
+        PathBuf::from("python-json/Cargo.toml"),
+        PathBuf::from("github-checks/Cargo.toml"),
     ];
     sources(Path::new("src"), &mut paths);
     sources(Path::new("vendor"), &mut paths);
     // Host package/schema types and their validators also back installed
     // capability discovery. Their changes must stale prior definition inputs.
     sources(Path::new("../host-executor/src"), &mut paths);
+    sources(Path::new("project/src"), &mut paths);
+    sources(Path::new("coord-timeline/src"), &mut paths);
+    paths.push(PathBuf::from("coord-timeline/Cargo.toml"));
+    paths.push(PathBuf::from("coord-timeline/src/schema.sql"));
+    sources(Path::new("python-json/src"), &mut paths);
+    sources(Path::new("github-checks/src"), &mut paths);
+    for name in ["names.txt", "unicode.json"] {
+        paths.push(PathBuf::from("data/inspection").join(name));
+    }
     paths.sort();
     let mut hash = Sha256::new();
     println!("cargo:rerun-if-changed=src");
     println!("cargo:rerun-if-changed=vendor");
+    println!("cargo:rerun-if-changed=data/inspection");
     println!("cargo:rerun-if-changed=../host-executor/src");
+    println!("cargo:rerun-if-changed=project/src");
+    println!("cargo:rerun-if-changed=python-json/src");
+    println!("cargo:rerun-if-changed=github-checks/src");
     for path in paths {
         println!("cargo:rerun-if-changed={}", path.display());
         hash.update(path.to_string_lossy().as_bytes());

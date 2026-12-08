@@ -6,6 +6,7 @@ import http.client
 import json
 import os
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -47,8 +48,25 @@ class RunningProxy:
         return [row for row in read_events(self.audit_log) if row["event"] == kind]
 
 
+def request_log_report(proxy, event, *, agent="alice", lines=1000, structured=True):
+    """Read an observed request through the owning host's offline logs command."""
+    from tests.blackbox.native_credentials import native_cli
+
+    selected_proxy = Path(os.environ.get("SAFEYOLO_RUST_PROXY", REPO / "proxy/target/release/safeyolo-proxy"))
+    binary = native_cli(Path(os.environ.get("SAFEYOLO_NATIVE_CLI", selected_proxy.with_name("safeyolo"))),
+                        proxy=selected_proxy)
+    details = event["details"]
+    command = [str(binary), "--dangerously-allow-root", "logs", "request", event["request_id"],
+               "--instance", details["instance_id"], "--runtime", details["runtime_id"],
+               "--agent", agent, "--file", str(proxy.audit_log), "--lines", str(lines)]
+    if structured:
+        command.append("--json")
+    result = subprocess.run(command, capture_output=True, text=True, check=True, timeout=10)
+    return json.loads(result.stdout) if structured else result.stdout
+
+
 @contextmanager
-def child_process(command, directory, env):
+def child_process(command, directory, env, *, process_group=False):
     with (directory / "process.log").open("w") as log:
         process = subprocess.Popen(
             command,
@@ -56,15 +74,23 @@ def child_process(command, directory, env):
             env={**env, "SAFEYOLO_DANGEROUSLY_ALLOW_ROOT": "1"},
             stdout=log,
             stderr=subprocess.STDOUT,
+            start_new_session=process_group,
         )
         try:
             yield process
         finally:
-            process.terminate()
+            if process.poll() is None:
+                if process_group:
+                    os.killpg(process.pid, signal.SIGTERM)
+                else:
+                    process.terminate()
             try:
                 process.wait(timeout=10)
             except subprocess.TimeoutExpired:
-                process.kill()
+                if process_group:
+                    os.killpg(process.pid, signal.SIGKILL)
+                else:
+                    process.kill()
                 process.wait(timeout=5)
                 raise AssertionError(f"Process did not shut down: {command}")
 
@@ -130,7 +156,8 @@ def launch_proxy(backend, directory, policy_text, *, parent_proxy=None, parent_p
                  test_context_block=None,
                  gateway_services_dir=None, gateway_builtin_services_dir=None, onepassword_executable=None,
                  agents=("alice", "bob"), services_dir=None,
-                 connect_trace_path=None, native_product=False, linux_settings=None):
+                 connect_trace_path=None, native_product=False, linux_settings=None,
+                 desktop_settings=None, process_group=False):
     """Start one native process in isolated fixture state."""
     if backend != "rust":
         raise ValueError(f"Unknown proxy backend: {backend}")
@@ -245,6 +272,8 @@ def launch_proxy(backend, directory, policy_text, *, parent_proxy=None, parent_p
             config_path = directory / "config.toml"
             if linux_settings is not None:
                 config["linux"] = linux_settings
+            if desktop_settings is not None:
+                config["desktop"] = desktop_settings
             config_path.write_text(tomlkit.dumps(config))
         if connect_trace_path is not None:
             tracer = shutil.which("strace")
@@ -256,7 +285,9 @@ def launch_proxy(backend, directory, policy_text, *, parent_proxy=None, parent_p
             # visible even if its client does not call connect().
             command = [tracer, "-D", "-f", "-e", "trace=network", "-o",
                        str(connect_trace_path), *command]
-        process = stack.enter_context(child_process(command + ["--config", str(config_path)], directory, env))
+        process = stack.enter_context(child_process(
+            command + ["--config", str(config_path)], directory, env, process_group=process_group,
+        ))
         readiness = Path(config["readiness_file"])
         wait_ready(
             process,

@@ -1013,7 +1013,6 @@ async fn apply(
             let request = super::maintenance::request(procedure, selected, operation)?;
             reaction.result["prepared"] = json!({"request":request});
             save(&path(root, rule_name, agent), reaction)?;
-            let mut prepared = reaction.result["prepared"].clone();
             let (status, mut result) = super::maintenance::execute(
                 root,
                 runtime,
@@ -1021,7 +1020,7 @@ async fn apply(
                 agent,
                 procedure,
                 &request,
-                &mut prepared,
+                &mut reaction.result["prepared"],
             )
             .await?;
             result["assessment_partial"] = json!(current_unknown);
@@ -1257,14 +1256,13 @@ pub(crate) fn resolve(
     ))
 }
 
-pub(super) fn status(root: &Path) -> Result<Value, Error> {
-    let config = configuration(root)?;
+pub(super) fn status(root: &Path, config: &Configuration) -> Result<Value, Error> {
     let mut responses = Vec::new();
     for (name, rule) in &config.rules {
+        let request =
+            crate::guest_commands::read_state(&guest_inventory::request_path(root, name))?
+                .unwrap_or(Value::Null);
         for agent in &rule.agents {
-            let request =
-                crate::guest_commands::read_state(&guest_inventory::request_path(root, name))?
-                    .unwrap_or(Value::Null);
             let collection = if rule.guest_inventory.is_some() {
                 guest_inventory::status(root, name, rule, agent, None)?
             } else {
@@ -1735,3 +1733,7 @@ mod tests {
         assert!(debian_compare("01:1.0-01", "1:1.0-1").is_eq());
     }
 }
+
+#[cfg(all(test, target_os = "linux"))]
+#[path = "maintenance_response_tests.rs"]
+mod maintenance_response_tests;

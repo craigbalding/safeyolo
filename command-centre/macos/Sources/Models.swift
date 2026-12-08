@@ -331,6 +331,59 @@ struct ApprovalRequestHistory: Decodable, Hashable {
 struct ApprovalAttentionDelivery: Decodable, Hashable { let status: String }
 struct ApprovalAttentionClaim: Decodable { let notify: Bool }
 
+struct ExpiringAccess: Decodable, Identifiable, Equatable {
+    let id: String
+    let revision: UInt64
+    let kind: String
+    let agent: String
+    let expiresAt: TimeInterval?
+    let endCondition: String?
+    let maxAddSeconds: Int
+    let guestPort: UInt16?
+    let audience: String?
+    let scope: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id, revision, kind, agent, audience, scope
+        case expiresAt = "expires_at"
+        case endCondition = "end_condition"
+        case guestPort = "guest_port"
+        case maxAddSeconds = "max_add_seconds"
+    }
+
+    var expiry: Date? { expiresAt.map { Date(timeIntervalSince1970: $0) } }
+
+    var title: String {
+        switch kind {
+        case "web_publication":
+            let port = guestPort.map { ", guest port \($0)" } ?? ""
+            let route = audience.map { ", \($0)" } ?? ""
+            return "Web publication for \(agent)\(port)\(route)"
+        case "desktop_preview": return "Desktop preview for \(agent)"
+        case "test_context": return "Test context for \(agent)" + (scope.map { ", \($0)" } ?? "")
+        default: return "Grant for \(agent)" + (scope.map { ", \($0)" } ?? "")
+        }
+    }
+
+    struct Snapshot: Decodable {
+        let items: [ExpiringAccess]
+    }
+
+    struct ExtensionResult: Decodable {
+        struct Change: Decodable {
+            let current: ExpiringAccess
+        }
+
+        let change: Change
+        let auditStatus: String?
+
+        enum CodingKeys: String, CodingKey {
+            case change = "extension"
+            case auditStatus = "audit_status"
+        }
+    }
+}
+
 struct ListObservation: Equatable {
     var observedAt: Date?
     var unavailable: String?

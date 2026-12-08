@@ -112,6 +112,98 @@ never claim, answer or accept work. See the
 [native delivery contract](codex-coord-supervisor.md#native-work-delivery)
 for action receipt recovery and interactive control.
 
+### Work timeline
+
+On the owning host, select an existing room and Work ID:
+
+```sh
+safeyolo coord work timeline ROOM WORK_ID
+safeyolo coord work timeline ROOM WORK_ID --json
+```
+
+The explicit read shows pending participant actions, their age at the observation
+cutoff, sources and recorded lifecycle events. It reports cause as unknown when
+no authoritative blocker observation exists. Publication, execution completion,
+check answer and acceptance remain separate facts. Integration needs external
+repository evidence. A claim or first access does not prove execution.
+
+Agents use `read_work_timeline` with `room_name`, `work_id`, and optional `after`
+and `limit`. The authenticated Agent API is
+`GET /api/coord/rooms/ROOM/work?work_id=WORK_ID&timeline=true`. The operator and
+agent reads expose the same permitted event IDs. Every page checks current room
+access, including receipts and related checks. A timeline read changes no Work
+version, ownership or attention and never records participant pickup.
+
+JSON uses `schema_version=1`. Each page has at most 200 events and 65536 bytes.
+Pass `next_after` as `after` or `--after`. The cursor retains the observation
+cutoff; it is not a database snapshot. An offline read can reduce the cutoff to
+the last retained evidence. Current state has its own read timestamp.
+
+Live acceptance and pending acceptance decisions use the running proxy's current
+verification requirements, as an ordinary Work read does. When current automatic
+authority is unavailable offline, acceptance is pending and `recorded_state`
+retains the stored result. The offline timeline explains that limit and does not
+advertise a pending acceptance decision for that Work.
+
+Events identify the Work revision, actor, action or exact output/check reference,
+clock and precision. Raw Work prose, opaque artifact URLs, command arguments and
+private messages are omitted. Use the authorized Work read for its full content.
+
+The structured supervisor checkpoints one invocation ID and its native action
+batch before spawn. Its optional reports retain preparation, verified local
+spawn, the first observed harness startup event, and exit or recovery cleanup.
+Codex startup means `turn.started`; Pi means `agent_start`; Claude means
+`system.init`. These boundaries do not establish participant access or complete
+Work. A crash before the spawn checkpoint leaves spawn unobserved. Recovery
+cleanup time does not reconstruct the original exit time.
+
+Timeline `invocations` contains at most 16 selected invocations. Count a shared
+duration once by origin, actor and invocation ID, including across Work reads. The
+`invocations_truncated` field identifies omitted invocations. Supervisor events
+use their producer's Unix-millisecond clock in `at`. `received_at` records the
+server receipt. Pagination uses receipt order, so a delayed report can have an
+earlier event time. The projection includes only the selected Work's actions;
+it exposes no batch counts or identities from another room.
+
+A full-checkpoint branch records the specific deferred action and
+`checkpoint_capacity` reason. Factory dispatch runs in the existing host launch
+owner, with its checkpoint outside agent-writable mounts. Those observations
+have `origin=protected_host_supervisor` and use the same host clock as canonical
+readiness. A witnessed deferral exposes an observed cause, its time and source.
+It names a blocking invocation only when that invocation still owns retained
+pending slots in the readable room. It names blocking Work only when uniquely
+known there. Other rooms' invocation and Work identities remain absent.
+
+Standalone guest supervisors report through the participant route. Comparing
+attention readiness with a reported invocation can show
+`reported_interval_overlap` within a readable room. The reporter and Coord
+clocks have no verified alignment. This is a timestamp comparison, not proof
+that the process was active at that instant. Its cause remains unknown.
+
+Participant reports have `origin=authenticated_participant_report` and
+`process_origin=unverified`. The server verifies current room access and each
+action's canonical participant and revision. A guest credential cannot attest
+which guest executable sent a request. Consequently a reported capacity decision
+is `reported_decision`, never a confirmed blocker. A protected host invocation
+overlapping another ready action is `observed_interval_overlap`, with cause
+unknown. Host dispatch observation does not attest the guest harness executable;
+harness startup remains an observation of guest output. Private-room text or a
+claimed origin cannot promote a participant assertion. Optional reporting failures leave partial
+coverage and do not settle Work. The existing supervisor checkpoint retains the
+latest invocation for bounded replay; it is not an unlimited telemetry spool.
+
+Only a direct current Work read by a matching authenticated participant records
+the first retained read for that action. Canonical participant mutations can
+establish earlier access. Continuation selection, historical reads, operator
+reads, status, internal preflight and attention resolution do not establish
+pickup. Duplicate reads and restarts keep the original observation. If optional
+observation storage fails, the Work read still succeeds and returns
+`participant_observation.status=unavailable`. Timeline coverage remains partial;
+historical or lost observations stay unknown. Source timestamps use Unix
+milliseconds. Durations require compatible endpoints. When the live proxy is
+unavailable, the CLI freezes ages at the last retained cutoff and labels the
+source stale.
+
 ### GitHub references
 
 To seed work from a GitHub issue or pull request, use the owning host account

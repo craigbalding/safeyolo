@@ -54,6 +54,7 @@ mod policy_checks;
 mod probe;
 mod request_body;
 mod request_context;
+mod response_progress;
 mod selected_ip;
 mod test_context;
 #[cfg(test)]
@@ -748,7 +749,37 @@ struct AllowedRequest<'a> {
     recording: Option<&'a flow_recording::Recording>,
 }
 
+fn transport_error_category(error: &Error) -> &'static str {
+    let Some(io) = error.downcast_ref::<std::io::Error>() else {
+        return "transport_error";
+    };
+    if let Some(rustls::Error::InvalidCertificate(cert)) =
+        io.get_ref().and_then(|e| e.downcast_ref::<rustls::Error>())
+    {
+        return match cert {
+            rustls::CertificateError::UnknownIssuer => "unknown_issuer",
+            rustls::CertificateError::NotValidForName
+            | rustls::CertificateError::NotValidForNameContext { .. } => {
+                "certificate_name_mismatch"
+            }
+            _ => "invalid_certificate",
+        };
+    }
+    match io.kind() {
+        std::io::ErrorKind::ConnectionRefused => "connection_refused",
+        std::io::ErrorKind::ConnectionReset => "connection_reset",
+        std::io::ErrorKind::TimedOut => "timed_out",
+        _ => "transport_error",
+    }
+}
+
 impl AllowedRequest<'_> {
+    fn failure(&self, stage: &'static str, category: &'static str, status: Option<u16>) {
+        if let Some(recording) = self.recording {
+            recording.failure(stage, category, status);
+        }
+    }
+
     fn observe_upstream(
         &self,
         observation: &mut crate::traffic_view::UpstreamConnectionObservation,
@@ -1232,6 +1263,24 @@ async fn open_egress_for_flow(
     let socket = match connecting {
         Ok(socket) => socket,
         Err(error) => {
+            let stage = if error.is::<AdminPortAccess>() || error.is::<policy_checks::Denied>() {
+                "local_policy"
+            } else if !recorded {
+                "dns"
+            } else if direct {
+                "direct_tcp"
+            } else {
+                "parent_tcp"
+            };
+            allowed.failure(
+                stage,
+                if stage == "local_policy" {
+                    "denied"
+                } else {
+                    transport_error_category(&error)
+                },
+                None,
+            );
             if let Some(network) = &network {
                 network.failed("connect_failed");
             }
@@ -1388,6 +1437,7 @@ async fn open_egress_for_flow(
                     }
                 }
                 Err(error) => {
+                    allowed.failure("parent_tls", transport_error_category(&error), None);
                     selected_ip::record(runtime, allowed.identity, allowed.request_id, destination, "parent_tls", "failed", json!({"parent": parent_url, "verification_name": host, "reason": error.to_string()}));
                     return Err(error);
                 }
@@ -1430,6 +1480,7 @@ async fn open_egress_for_flow(
                 json!({"route": "parent", "parent": parent_url, "parent_requested_target": target,
                     "parent_connect_status": response.status().as_u16(), "direct_peer": null, "outbound": "attempted"}));
             if !response.status().is_success() {
+                allowed.failure("parent_connect", "http_refusal", Some(response.status().as_u16()));
                 return Err("parent proxy refused CONNECT".into());
             }
             let upgraded = refresh_connect_phase(phase_timeout, async {
@@ -1451,6 +1502,7 @@ async fn open_egress_for_flow(
             if destination.selected_ip.is_some() {
                 observation.target["reason"] = json!(error.to_string());
             }
+            allowed.failure("parent_connection", transport_error_category(&error), None);
             allowed.observe_upstream(&mut observation, live, "parent_connection", "failed");
             selected_ip::record(
                 runtime,
@@ -1550,6 +1602,7 @@ async fn open_outbound(
                 {
                     Ok(stream) => stream,
                     Err(error) => {
+                        allowed.failure("provider_connect", "transport_error", None);
                         if let Some(network) = &network {
                             network.failed("provider_connect_failed");
                         }
@@ -1580,6 +1633,11 @@ async fn open_outbound(
             .await?
         }
     };
+    // The inner request now owns this exact dial, including an eager CONNECT
+    // donation. Retain the association before origin TLS can return an error.
+    if let Some(recording) = allowed.recording {
+        recording.connection(&connection.observation);
+    }
     if let Some(live) = live {
         live.upstream_connection(connection.observation.clone());
     }
@@ -1637,6 +1695,7 @@ async fn open_outbound(
                 if destination.selected_ip.is_some() {
                     connection.observation.target["reason"] = json!(error.to_string());
                 }
+                allowed.failure("origin_tls", transport_error_category(&error), None);
                 allowed.observe_upstream(&mut connection.observation, live, "origin_tls", "failed");
                 selected_ip::record(
                     runtime,
@@ -2244,7 +2303,7 @@ fn circuit_admission(
     };
     let host = &destination.policy_host;
     let result = runtime.circuits.request_current_with_audit(
-        policy,
+        policy.as_ref(),
         host,
         RequestGate {
             enabled: runtime.config.circuit_breaker_enabled,
@@ -2471,14 +2530,25 @@ async fn execute_refresh(
     )
     .map_err(|_| crate::oauth::TransportFailure::Protocol)?;
     let body = Bytes::copy_from_slice(refresh.body().expose_secret().as_bytes());
-    let request = Request::builder()
+    let mut request = Request::builder()
         .method(Method::POST)
         .uri(request_uri)
         .header(header::HOST, destination.authority.as_str())
         .header(header::CONTENT_TYPE, refresh.content_type())
         .header(header::CONTENT_LENGTH, body.len())
         .header(header::CONNECTION, "close")
-        .header(header::VIA, format!("1.1 {}", runtime.via_token))
+        .header(header::VIA, format!("1.1 {}", runtime.via_token));
+    if let Some(authorization) = refresh.authorization() {
+        let mut header = hyper::header::HeaderValue::from_str(authorization.expose_secret())
+            .map_err(|_| crate::oauth::TransportFailure::Protocol)?;
+        header.set_sensitive(true);
+        request = request
+            .header(header::AUTHORIZATION, header)
+            .header(header::USER_AGENT, "SafeYolo-App-token")
+            .header("accept", "application/vnd.github+json")
+            .header("x-github-api-version", "2026-03-10");
+    }
+    let request = request
         .body(full(body))
         .map_err(|_| crate::oauth::TransportFailure::Protocol)?;
     let (mut sender, connection) = refresh_http_handshake_phase(Some(phase_timeout), async {
@@ -2904,6 +2974,7 @@ where
                 let tls = match tls {
                     Ok(tls) => tls,
                     Err(error) => {
+                        recording.failure("client_tls", transport_error_category(&error), None);
                         selected_ip::record(&runtime, &identity, &request_id, &destination, "client_tls", "failed", json!({"reason": error.to_string(), "verification_name": destination.host}));
                         return Err(error);
                     }
@@ -4509,7 +4580,7 @@ where
             field_value,
         )))
         .map_err(|_| crate::credential_guard::Error::InvalidHeaderEncoding)?;
-        let headers = injected.as_guard_headers();
+        let headers = crate::credential_text::guard_headers(&injected);
         let outcome = match guard.enforce_gateway_header(
             crate::credential_guard::Pdp::Ready(policy),
             crate::credential_guard::Request {
@@ -5188,7 +5259,15 @@ where
             if named_checks_apply {
                 policy_checks::current(&runtime, &state, identity)?;
             }
-            (sender.send_request(request).await?, connection)
+            if let Some(transport) = upgrades.publication_transport.get() {
+                transport.dispatch();
+            }
+            (
+                sender.send_request(request).await.inspect_err(|_| {
+                    recording.failure("http_send_or_headers", "http_error", None)
+                })?,
+                connection,
+            )
         }
         upstream_h2::Selected::Unshared(outbound) => {
             let outbound = *outbound;
@@ -5210,6 +5289,7 @@ where
                 .handshake(TokioIo::new(outbound.stream))
                 .await
                 .inspect_err(|_| {
+                    recording.failure("http_handshake", "http_error", None);
                     if let Some(network) = &outbound.network {
                         network.failed("http_handshake_failed");
                     }
@@ -5246,8 +5326,12 @@ where
             if named_checks_apply {
                 policy_checks::current(&runtime, &state, identity)?;
             }
+            if let Some(transport) = upgrades.publication_transport.get() {
+                transport.dispatch();
+            }
             (
                 sender.send_request(request).await.inspect_err(|error| {
+                    recording.failure("http_send_or_headers", "http_error", None);
                     if let Some(network) = &sender_network {
                         network.http_error(error);
                     }
@@ -5256,6 +5340,7 @@ where
             )
         }
     };
+    recording.with_flow(|flow| flow.upstream_status = Some(upstream.status().as_u16()));
     completion.headers_received();
     selected_ip::record(
         &runtime,
@@ -5392,6 +5477,25 @@ where
             decision.decision,
         ));
     }
+    // Docker projection owns its own transformed upstream body.
+    if docker_project.is_none()
+        && let Some(events) = &runtime.connection_events
+    {
+        let progress = recording.progress.get_or_init(|| {
+            response_progress::Progress::new(
+                events.clone(),
+                identity,
+                request_id,
+                upstream.status().as_u16(),
+            )
+        });
+        // A short response can have reached parser EOM before header handling.
+        if completion.response_complete() {
+            progress.protocol(true);
+        } else if completion.response_incomplete() {
+            progress.protocol(false);
+        }
+    }
     let upstream = if let Some(project) = docker_project {
         match project
             .response(
@@ -5480,7 +5584,10 @@ where
         return Err("upstream transfer coding cannot be relayed to this client protocol".into());
     }
     let (mut parts, body) = upstream.into_parts();
-    let body = body.boxed();
+    let body = match recording.progress.get() {
+        Some(progress) => progress.upstream(body),
+        None => body,
+    };
     let ghcr_exchange = ghcr_exchange
         .filter(|_| parts.status == StatusCode::OK && !has_non_chunked_transfer_coding);
     let codex_exchange = codex_exchange
@@ -5780,6 +5887,16 @@ pub(crate) fn serve_request(
             event.severity = crate::audit::Severity::Medium;
             event.decision = Some(crate::audit::Decision::Log);
             if runtime.audit.emit(event).is_err() {
+                if let Some(transport) = upgrades.publication_transport.get() {
+                    transport.local_response(
+                        &request_id,
+                        502,
+                        "audit",
+                        None,
+                        None,
+                        "request audit unavailable",
+                    );
+                }
                 let mut reply = response(StatusCode::BAD_GATEWAY, "Proxy request failed");
                 if docker_selected {
                     docker::client_error(&mut reply).await;
@@ -5941,11 +6058,17 @@ pub(crate) fn serve_request(
                 forward(
                     runtime.clone(),
                     state.clone(),
-                    upgrades,
+                    upgrades.clone(),
                     allow_upgrades,
                     &identity,
                     &request_id,
-                    request,
+                    request.map(|body| {
+                        live_view::follow_body(
+                            body,
+                            live.clone(),
+                            crate::traffic_view::Side::Request,
+                        )
+                    }),
                     recording.clone(),
                     live.clone(),
                     destination,
@@ -5983,6 +6106,7 @@ pub(crate) fn serve_request(
         let local_live_response = result
             .as_ref()
             .is_ok_and(|(reply, _)| reply.extensions().get::<live_view::Upstream>().is_none());
+        let failure = result.as_ref().err().map(ToString::to_string);
         let (mut reply, decision) = result.unwrap_or_else(|error| {
             if error.is::<AdminPortAccess>() {
                 return (admin_rejection(), "admin_port_access".into());
@@ -5999,6 +6123,19 @@ pub(crate) fn serve_request(
         });
         if docker_request {
             docker::client_error(&mut reply).await;
+        }
+        if reply.extensions().get::<live_view::Upstream>().is_none()
+            && let Some(transport) = upgrades.publication_transport.get()
+        {
+            let text = |name: &'static str| reply.headers().get(name).and_then(|v| v.to_str().ok());
+            transport.local_response(
+                &request_id,
+                reply.status().as_u16(),
+                text("x-blocked-by").unwrap_or("proxy"),
+                text("x-safeyolo-approval-id"),
+                text("retry-after"),
+                failure.as_deref().unwrap_or(&decision),
+            );
         }
         // Hyper's HTTP/2 server can send DATA for a HEAD response. Local
         // refusals must end after the headers, while keeping their decision
@@ -6119,6 +6256,7 @@ pub(crate) fn serve_request(
                 .headers_mut()
                 .insert("x-safeyolo-evidence-error", "true".parse().unwrap());
         }
+        recording.with_flow(|flow| flow.prepared_status = Some(reply.status().as_u16()));
         // Upstream response headers cannot classify a local enforcement action.
         let admin_blocked = decision == "admin_port_access";
         let mut record = json!({
@@ -6168,6 +6306,18 @@ pub(crate) fn serve_request(
             .insert("x-safeyolo-request-id", request_id.parse().unwrap());
         if local_live_response && let Some(live) = &live {
             live_view::local_response(live, &reply);
+            reply = reply.map(|body| {
+                live_view::follow_body(
+                    body,
+                    Some(live.clone()),
+                    crate::traffic_view::Side::Response,
+                )
+                .boxed()
+            });
+        }
+        let status = reply.status().as_u16();
+        if let Some(progress) = recording.progress.get() {
+            reply = reply.map(|body| progress.downstream(body, status));
         }
         Ok(reply)
     })

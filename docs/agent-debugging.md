@@ -42,6 +42,7 @@ and `--instance-dir PATH` or `--config FILE` before the command:
 | `diagnose --agent NAME` | Saved policy validity, current Admin policy availability and saved/active agreement, audit location and last recorded launch. | Reads files and Admin state; sends no test traffic. Repair the reported mismatch or connection, or use local logs when Admin state is unavailable. |
 
 `status`, `diagnose` and `agent diagnostics` include qualified diagnostic commands.
+
 The normal `inspect` navigation also offers `diagnostics` and `doctor` for the
 selected context. Each command retains its existing structured result and effects.
 
@@ -52,6 +53,44 @@ explains its prerequisites and occupied-command refusal. When diagnostics prove
 the runtime stopped, `agent start NAME --sandbox-only` starts a sandbox for
 inspection. A missing proxy attachment alone does not prove the runtime stopped;
 see [proxy restart](agent-launchers.md#proxy-restart-and-connection-failures).
+
+### Linux guest proxy connections
+
+If an agent reports a reconnect or a slow first response, run
+`safeyolo agent diagnostics NAME` on the host. Read the Guest relay, Last failure, and Last recovery lines.
+With `--json`, these observations appear under `guest_proxy_relay`.
+Per-run init starts the loopback listener on port 8080 as the guest's
+`agent` account. The `listener` record identifies its PID and effective UID
+after bind. The `last_failure` and `last_recovery` records come from the
+relay handling the original connection.
+
+For example, `stage=connect`, `errno=13`, `retries=20`, and
+`outcome=exhausted` mean the guest retried a denied Unix-socket connection
+20 times before closing the client's TCP connection. `elapsed_ms` gives the
+duration. Errno 111 means the Unix socket refused the connection. A
+`recovered` record means the upstream connected after a retry. The host
+attachment and doctor probes start at the host Unix socket and can succeed
+while the guest is unable to connect.
+
+The host reads three bounded records under `agents/NAME/status/guest-proxy-*.json`
+in the instance directory, including when the proxy is down. Each record
+retains the latest observation of its kind. Diagnostics select the recorded
+run and show when evidence is missing or belongs to another run. A connection
+that fails at this hop has no proxy request ID. These guest observations contain
+connection metadata only and are writable by the guest. The timestamps on the
+bind, failure and recovery lines are UTC observation times. On Linux the host
+passes the run ID at process launch. If the relay cannot publish an observation,
+it keeps the latest of each kind in memory and retries once per second while
+idle. The original observation time survives the retry. Pending observations
+can be lost if the process exits before storage recovers.
+
+The relay writes a fixed recording-state message to the existing guest boot
+log after the first successful write and when a storage outage begins or ends.
+Host diagnostics display `ready`, `impaired`, or `restored` from the last
+matching run marker in the final 64 KiB of that log. With no marker, the
+CLI displays `unverified`. The three retained observations can still be read.
+The boot log shares the status filesystem. If both writes fail, the last
+recording marker can be stale.
 
 ## Philosophy
 
@@ -277,9 +316,9 @@ start with the ordinary diagnostics command:
 
 ```sh
 safeyolo agent diagnostics NAME
-safeyolo agent diagnostics NAME incidents
-safeyolo agent diagnostics NAME incident latest
-safeyolo agent diagnostics NAME incident previous
+safeyolo agent diagnostics incidents NAME
+safeyolo agent diagnostics incident NAME latest
+safeyolo agent diagnostics incident NAME previous
 ```
 
 The incident view identifies its instance, durable agent, outer VM, run, captured
@@ -292,7 +331,7 @@ To save the first 64 KiB of the selected incident's console evidence in the
 host working directory, run:
 
 ```sh
-safeyolo agent diagnostics NAME incident latest console --output incident-console.txt
+safeyolo agent diagnostics incident NAME latest console --output incident-console.txt
 ```
 
 The command verifies the complete retained artifact's SHA256 before returning
@@ -350,8 +389,8 @@ VM helper and restarting the agent:
 
 ```sh
 safeyolo agent diagnostics NAME
-safeyolo agent diagnostics NAME relays
-safeyolo agent diagnostics NAME dump
+safeyolo agent diagnostics relays NAME
+safeyolo agent diagnostics dump NAME
 ```
 
 `agent diagnostics` reports reconciled runtime/control and shell observations.
@@ -377,7 +416,7 @@ Responses identify stale heartbeats and accepted shell connections still
 awaiting execution. VM state with an old heartbeat is an observation from
 that time, not evidence of current queue responsiveness.
 
-`agent diagnostics NAME relays` lists flow IDs, types, phases, transferred bytes and buffered bytes.
+`agent diagnostics relays NAME` lists flow IDs, types, phases, transferred bytes and buffered bytes.
 Its JSON records also include acceptance/progress times and endpoint FDs.
 `relay_fd_count` counts tracked data endpoints; control listener/client FDs are
 reported separately. These are relevant owned-descriptor counts, not a scan of
@@ -385,7 +424,7 @@ every FD opened internally by Virtualization. Listings use bounded pages and
 one client deadline. Flow IDs belong to one helper instance; they cannot be
 carried across a restart.
 
-`agent diagnostics NAME dump` prints the helper's JSON dump. If you need to
+`agent diagnostics dump NAME` prints the helper's JSON dump. If you need to
 retain it, set `umask 077` and redirect the output to a new private file.
 The dump includes identity, cached VM state, executor health,
 counts, the oldest 256 active flows, and up to 64 recent completed/error records
@@ -396,8 +435,8 @@ To recover a pathological connection, list it first. Replace `INSTANCE` with
 the helper instance ID from that list, and `42` with the selected flow ID.
 
 ```sh
-safeyolo agent diagnostics NAME relays
-safeyolo agent diagnostics NAME cancel INSTANCE 42
+safeyolo agent diagnostics relays NAME
+safeyolo agent diagnostics cancel NAME INSTANCE 42
 ```
 
 Cancellation terminates that network or shell

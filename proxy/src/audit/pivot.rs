@@ -138,6 +138,27 @@ fn links<'a>(line: RecordLine, row: &'a Value, query: &Query<'a>) -> Vec<Link<'a
                 None,
                 None,
             );
+            if let (Some(request_id), Some(connection_id)) = (
+                details["connect_request_id"].as_str(),
+                details["client_connection_id"].as_str(),
+            ) {
+                result.push(Link {
+                    from_line: line,
+                    field: "details.connect_request_id",
+                    event: "traffic.flow",
+                    instance_id: query.instance,
+                    runtime_id: query.runtime,
+                    agent: row["agent"].as_str(),
+                    sandbox_run: &details["sandbox_run"],
+                    connection_id,
+                    request_id: Some(request_id),
+                    event_id: None,
+                    evidence_hash: None,
+                    status: "unavailable",
+                    record_lines: Vec::new(),
+                    conflicting_record_lines: Vec::new(),
+                });
+            }
         }
         Some("security.indicator") => {
             add(
@@ -170,7 +191,7 @@ fn links<'a>(line: RecordLine, row: &'a Value, query: &Query<'a>) -> Vec<Link<'a
                 );
             }
         }
-        Some(name) if super::nsm::is_request_decision(name) => add(
+        Some(name) if super::is_request_decision(name) => add(
             "details.client_connection_id",
             details["client_connection_id"].as_str(),
             None,
@@ -179,7 +200,7 @@ fn links<'a>(line: RecordLine, row: &'a Value, query: &Query<'a>) -> Vec<Link<'a
         ),
         _ => {}
     }
-    if super::nsm::is_request_decision(row["event"].as_str().unwrap_or_default()) {
+    if super::is_request_decision(row["event"].as_str().unwrap_or_default()) {
         result.push(Link {
             from_line: line,
             field: "request_id",
@@ -220,7 +241,7 @@ fn sandbox_run_key(row: &Value) -> Option<(&str, &str)> {
 
 fn direct_connections(row: &Value) -> impl Iterator<Item = &str> {
     let details = &row["details"];
-    let decision = super::nsm::is_request_decision(row["event"].as_str().unwrap_or_default());
+    let decision = super::is_request_decision(row["event"].as_str().unwrap_or_default());
     [
         "connection_id",
         "client_connection_id",
@@ -292,7 +313,7 @@ fn conflicting_lines(rows: &[&(RecordLine, Value)]) -> HashSet<RecordLine> {
                 .push((*line, owner.to_string()));
         }
         if row["event"] == "traffic.flow"
-            || super::nsm::is_request_decision(row["event"].as_str().unwrap_or_default())
+            || super::is_request_decision(row["event"].as_str().unwrap_or_default())
         {
             groups
                 .entry(
@@ -321,7 +342,7 @@ fn conflicting_lines(rows: &[&(RecordLine, Value)]) -> HashSet<RecordLine> {
 
 fn search_window(
     paths: &[PathBuf],
-    tails: &[super::reader::LocalTail],
+    tails: &[super::LocalTail],
     explicit: bool,
     lines: usize,
 ) -> (Vec<Value>, Value) {
@@ -352,6 +373,10 @@ fn search_window(
             "Only the retained window of the opened local audit file was searched. Rotated files are not searched. Queued, dropped, rotated-away, outside-window or agent-filtered evidence may be unavailable. No event is reconstructed; absence is not proof that nothing occurred. Supporting links are followed once; retained bodies require the existing traffic commands."
         );
     }
+    search["limits"] = json!(format!(
+        "{} Opaque or unparsed traffic cannot provide an inner HTTP result. CONNECT success records a prepared tunnel response, not an inner exchange. Connection-wide errors may concern several reused streams; a flow's first failure and scoped decisions identify request-specific evidence.",
+        search["limits"].as_str().unwrap_or_default()
+    ));
     (inputs, search)
 }
 
@@ -361,7 +386,7 @@ struct RetainedRows {
 }
 
 fn retained_rows(
-    tails: Vec<super::reader::LocalTail>,
+    tails: Vec<super::LocalTail>,
     explicit: bool,
     deduplicate: bool,
     include: impl Fn(&Value) -> bool,
@@ -372,7 +397,7 @@ fn retained_rows(
     for (index, tail) in tails.into_iter().enumerate() {
         for (line, row) in tail.rows {
             // Unscoped control records never establish NSM relationships.
-            if !super::nsm::is_scoped(&row) || !include(&row) {
+            if !super::is_scoped(&row) || !include(&row) {
                 continue;
             }
             let line = if explicit {
@@ -408,7 +433,7 @@ fn retained_rows(
 
 pub(crate) fn read(
     paths: &[PathBuf],
-    tails: Vec<super::reader::LocalTail>,
+    tails: Vec<super::LocalTail>,
     explicit: bool,
     query: &Query<'_>,
 ) -> Result<Value, crate::Error> {
@@ -473,7 +498,7 @@ pub(crate) fn read(
         .filter(|(line, row)| {
             seeds.contains(line)
                 && !conflicts.contains(line)
-                && (!super::nsm::is_request_decision(row["event"].as_str().unwrap_or_default())
+                && (!super::is_request_decision(row["event"].as_str().unwrap_or_default())
                     || trusted_agent(row).is_some())
         })
         .flat_map(|(_, row)| {
@@ -503,7 +528,7 @@ pub(crate) fn read(
         .iter()
         .filter(|(line, row)| {
             seeds.contains(line)
-                || (super::nsm::is_request_decision(row["event"].as_str().unwrap_or_default())
+                || (super::is_request_decision(row["event"].as_str().unwrap_or_default())
                     && trusted_agent(row).is_some()
                     && requests.contains(&(
                         trusted_agent(row),
@@ -522,37 +547,62 @@ pub(crate) fn read(
         .collect();
     let mut included = related.clone();
     let mut evidence = Vec::new();
+    let mut requested = Vec::new();
+    let mut candidates = HashMap::new();
     for (line, row) in rows.iter().filter(|(line, _)| related.contains(line)) {
-        for mut link in links(*line, row, query) {
-            let decision =
-                super::nsm::is_request_decision(row["event"].as_str().unwrap_or_default());
-            link.record_lines = rows
-                .iter()
-                .filter(|(_, candidate)| {
-                    link.matches(candidate)
-                        && (!decision
-                            || (trusted_agent(row).is_some()
-                                && trusted_agent(candidate) == trusted_agent(row)
-                                && (link.event != "network.connection"
-                                    || candidate["details"]["leg"] == "client_to_proxy")))
-                })
-                .map(|(line, _)| *line)
-                .collect();
-            link.conflicting_record_lines = link
-                .record_lines
-                .iter()
-                .filter(|line| conflicts.contains(line))
-                .copied()
-                .collect();
-            if !conflicts.contains(line)
-                && !link.record_lines.is_empty()
-                && link.conflicting_record_lines.is_empty()
-            {
-                link.status = "available";
-            }
-            included.extend(link.record_lines.iter().copied());
-            evidence.push(link);
+        let decision = super::is_request_decision(row["event"].as_str().unwrap_or_default());
+        for link in links(*line, row, query) {
+            candidates
+                .entry((link.event, link.connection_id))
+                .or_insert_with(Vec::new);
+            let require_trusted_owner = decision || link.field == "details.connect_request_id";
+            requested.push((link, require_trusted_owner, trusted_agent(row)));
         }
+    }
+    if !requested.is_empty() {
+        for &(line, row) in &rows {
+            let Some(event) = row["event"].as_str() else {
+                continue;
+            };
+            let field = if event == "traffic.flow" {
+                "client_connection_id"
+            } else {
+                "connection_id"
+            };
+            if let Some(id) = row["details"][field].as_str()
+                && let Some(entries) = candidates.get_mut(&(event, id))
+            {
+                entries.push((*line, row));
+            }
+        }
+    }
+    for (mut link, decision, agent) in requested {
+        link.record_lines = candidates[&(link.event, link.connection_id)]
+            .iter()
+            .filter(|(_, candidate)| {
+                link.matches(candidate)
+                    && (!decision
+                        || (agent.is_some()
+                            && trusted_agent(candidate) == agent
+                            && (link.event != "network.connection"
+                                || candidate["details"]["leg"] == "client_to_proxy")))
+            })
+            .map(|(line, _)| *line)
+            .collect();
+        link.conflicting_record_lines = link
+            .record_lines
+            .iter()
+            .filter(|line| conflicts.contains(line))
+            .copied()
+            .collect();
+        if !conflicts.contains(&link.from_line)
+            && !link.record_lines.is_empty()
+            && link.conflicting_record_lines.is_empty()
+        {
+            link.status = "available";
+        }
+        included.extend(link.record_lines.iter().copied());
+        evidence.push(link);
     }
     let correlations = correlation::exposures(&rows, &related, query, &conflicts, &mut included);
     let records: Vec<_> = rows.iter().filter(|(line, _)| included.contains(line)).map(|(line, row)| {

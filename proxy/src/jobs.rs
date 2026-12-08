@@ -2,7 +2,7 @@
 
 mod hyperlight;
 pub(crate) use hyperlight::clear_templates as clear_hyperlight_templates;
-mod input;
+pub(crate) mod input;
 #[cfg(target_os = "macos")]
 mod macos;
 mod mediated;
@@ -33,33 +33,7 @@ use std::{
 };
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 
-pub const HELP: &str = r#"safeyolo [--instance-dir PATH] job run SPEC.json [--input DIRECTORY] [--console-file PATH] [--json]
-safeyolo [--instance-dir PATH] job validate SPEC.json [--json]
-safeyolo [--instance-dir PATH] job schedule NAME configure FILE.json [--json]
-safeyolo [--instance-dir PATH] job schedule NAME status|pause|resume [--json]
-Schedules run adopted job specs through native NATS while the proxy is running, without starting an agent. Configure saves jobs.NAME in policy.toml; relative spec paths resolve beside that policy. Status shows saved configuration, broker adoption/next occurrence, last run and result deliveries. Pause disables future runs; an active job finishes with its captured limits. See docs/scheduled-jobs.md.
-Run a trusted host-supplied job definition. Only the host caller selects DIRECTORY.
-Inputs are copied without following symlinks. No job receives an Agent API, Coord, harness or host-script authority.
-Spec fields: gate_id, argv, timeout_seconds, max_input_bytes, max_input_entries, retain_bytes.
-Optional: memory_mb (default 4096), privilege (unprivileged or guest-root; default unprivileged), network (default false), engine (default {"kind":"platform"}).
-The platform engine uses gVisor on Linux and VZ on macOS. It executes fixed argv, mounts inputs read-only at /input, and discards /work and /home/agent.
-With network=true, every engine delegates gate:<gate_id> through the running proxy. Existing network, credential and Service Gateway policy applies. Public endpoints need no service grant. Gate authority is independent of the invoking agent. No saved access is created.
-Hyperlight selects {"kind":"hyperlight","runtime":{"path":"runtime.json","sha256":"..."},"guest":{"path":"core.elf","sha256":"..."},"function":"Check"}.
-Hyperlight-Unikraft selects {"kind":"hyperlight-unikraft","runtime":{"path":"runtime.json","sha256":"..."},"checker":{"path":"checker.py","sha256":"..."}}.
-Artifact digests are full SHA-256 values. Relative paths resolve beside the trusted spec. The invocation directory cannot replace the engine or adopted artifacts.
-Both Hyperlight engines require KVM on Linux x86_64/aarch64 or entitled HVF on Apple-silicon macOS. validate checks pinned artifacts and runtime discovery without running the checker. No engine fallback occurs.
-Both engines default to reuse_initialization=true in the engine object. They restore clean initialized templates with fresh input, identity, deadline and capabilities. Set reuse_initialization=false for explicit cold execution of the same engine. runtime_report.initialization identifies construction, restore or a cold reason and stage timings. Templates retain no live worker or invocation authority.
-Hyperlight has no Unix process or guest-root semantics. Core calls the named function with argv as a JSON string and offers bounded ReadInput(relative_path); its returned string is ordinary stdout. Unikraft runs the pinned Python checker with argv, read-only /input, and fresh in-memory /work and rootfs. It supports a Linux subset, without fork or full Unix privilege semantics. Both reject guest-root. memory_mb sizes scratch memory; it is not a total helper RSS limit.
-Platform jobs receive proxy/CA environment and scoped SAFEYOLO_GATEWAY_TOKENS. Hyperlight network jobs use bounded SYCall proxy stream operations; Core's NetworkCheck uses reqwless/Rustls and Unikraft's safeyolo_proxy.open_url uses Python HTTP/OpenSSL in the guest. Raw guest sockets/DNS stay disabled. The host opens only the selected delegated proxy socket. Provider credentials stay on the host; generic streams do not produce independent source capture. See docs/hyperlight-jobs.md for client modes and limits.
-For mediated service access, set mediated_services={services:[NAME],max_calls:N,max_request_bytes:N,max_response_bytes:N} in the adopted Hyperlight specification, with network=false. Core SYCall(JSON) and Unikraft hyperlight.call("sy.call", REQUEST) use the same named-service request. The host delegates gate:<gate_id> through the existing proxy, keeps credentials outside the guest, and retains service_evidence. Guest sockets stay disabled. Host-call messages are at most 49152 bytes; captured responses use handles and reads of at most 16384 bytes.
-Human output summarizes observed execution. Select --json for complete execution evidence. A PASS string is ordinary output. engine identifies the selected backend; outcome_source distinguishes a guest process from a host helper. runtime_report retains VM completion or error separately. helper_process_status retains the actual OS exit or signal even after a watchdog deadline or cancellation.
-All captured stream bytes are counted and hashed; retain_bytes bounds retained output. Unikraft's console decodes UTF-8 with replacement; console_encoding identifies that representation.
-For Hyperlight jobs, --console-file creates a private new file and copies up to retain_bytes of stdout there as it arrives. The selected human or JSON result remains on stdout. An existing path is refused. This file belongs only to this invocation; console text is guest output, not an authority or success signal.
-Without network or mediated_services, gate_principal is provenance and authorization_principal is null.
-Return 0 only for observed exit 0 with complete evidence and, for Hyperlight, successful VM completion. Return 124 for timeout and 1 for other job outcomes.
-Observation failures set observation_error and retain exact available outcome/streams; outcome is null when no exact result is available. Startup or cleanup failures cannot report successful completion.
-Hyperlight deadlines cover artifact preparation and VM startup/execution. Cancellation kills the helper process group and waits for its exit before reporting completion. Input copying precedes that execution deadline.
-"#;
+pub const HELP: &str = crate::cli_spec::usage::JOB;
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
@@ -817,24 +791,29 @@ pub async fn command(config: &Path, args: &[String]) -> Result<i32, Error> {
                 &json!({"engine":spec.engine.name(),"valid":true,"runtime":discovery}),
             )?;
         } else {
-            println!(
-                "Job definition valid for {}. Runtime discovery completed; no job was run.",
-                spec.engine.name()
-            );
+            println!("{}", crate::cli_spec::template("job", "valid", &[]));
         }
         return Ok(0);
     }
-    let (args, console_path) = match args {
-        [rest @ .., flag, path] if flag == "--console-file" => (rest, Some(path)),
-        _ => (args, None),
+    let [run, spec, rest @ ..] = args else {
+        return Err(HELP.into());
     };
-    let (spec, input) = match args {
-        [run, spec] if run == "run" => (spec, None),
-        [run, spec, flag, input] if run == "run" && flag == "--input" => {
-            (spec, Some(Path::new(input)))
+    let mut options = rest.chunks_exact(2);
+    if run != "run" || !options.remainder().is_empty() {
+        return Err(HELP.into());
+    }
+    let mut input = None;
+    let mut console_path = None;
+    for option in &mut options {
+        let target = match option[0].as_str() {
+            "--input" => &mut input,
+            "--console-file" => &mut console_path,
+            _ => return Err(HELP.into()),
+        };
+        if target.replace(Path::new(&option[1])).is_some() {
+            return Err(HELP.into());
         }
-        _ => return Err(HELP.into()),
-    };
+    }
     let path = Path::new(spec).canonicalize()?;
     let mut spec: JobSpec = serde_json::from_slice(&fs::read(&path)?)?;
     spec.resolve_artifacts(path.parent().ok_or("job spec has no parent")?);
@@ -859,16 +838,27 @@ pub async fn command(config: &Path, args: &[String]) -> Result<i32, Error> {
         crate::operator_output::json(&serde_json::to_value(&result)?)?;
     } else {
         println!(
-            "Job {} ({}) — {}",
-            result.gate_id,
-            result.engine,
-            match &result.outcome {
-                Some(Outcome::Exit { code }) => format!("exited with code {code}"),
-                Some(Outcome::Signal { number }) => format!("terminated by signal {number}"),
-                Some(Outcome::Timeout) => "timed out".to_owned(),
-                Some(Outcome::Interrupted { signal }) => format!("interrupted by signal {signal}"),
-                None => "outcome unknown".to_owned(),
-            }
+            "{}",
+            crate::cli_spec::template(
+                "job",
+                if result.outcome.is_some() {
+                    "completed"
+                } else {
+                    "unknown"
+                },
+                &[(
+                    "outcome",
+                    &match &result.outcome {
+                        Some(Outcome::Exit { code }) => format!("exit {code}"),
+                        Some(Outcome::Signal { number }) =>
+                            format!("terminated by signal {number}"),
+                        Some(Outcome::Timeout) => "timed out".to_owned(),
+                        Some(Outcome::Interrupted { signal }) =>
+                            format!("interrupted by signal {signal}"),
+                        None => "outcome unknown".to_owned(),
+                    }
+                )]
+            )
         );
         if let Some(error) = &result.observation_error {
             println!(
@@ -876,10 +866,42 @@ pub async fn command(config: &Path, args: &[String]) -> Result<i32, Error> {
                 crate::network_guard::sanitize(error)
             );
         }
-        println!(
-            "Captured stdout: {} bytes; stderr: {} bytes. Select --json for retained streams and exact execution evidence.",
-            result.stdout.bytes, result.stderr.bytes
-        );
+        for (label, stream) in [("Output", &result.stdout), ("Error output", &result.stderr)] {
+            let bytes = STANDARD.decode(&stream.retained_base64)?;
+            if !bytes.is_empty() {
+                println!(
+                    "{}",
+                    crate::cli_spec::template(
+                        "job",
+                        "output",
+                        &[
+                            ("label", label),
+                            (
+                                "output",
+                                &crate::network_guard::sanitize_with_limit(
+                                    String::from_utf8_lossy(&bytes).trim_end(),
+                                    usize::MAX
+                                )
+                            )
+                        ]
+                    )
+                );
+            }
+            if bytes.len() as u64 != stream.bytes {
+                println!(
+                    "{}",
+                    crate::cli_spec::template(
+                        "job",
+                        "omitted",
+                        &[
+                            ("label", label),
+                            ("retained", &bytes.len().to_string()),
+                            ("total", &stream.bytes.to_string())
+                        ]
+                    )
+                );
+            }
+        }
     }
     Ok(command_status(result.outcome, result.observation_error))
 }

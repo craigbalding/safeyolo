@@ -14,57 +14,16 @@ use serde_json::{Value, json};
 use crate::{Error, host_platform, native_client, native_config, network_guard};
 
 mod configure;
+mod follow;
 mod observations;
+mod resources;
 mod support;
 mod watch;
 pub(crate) use watch::run as watch_approvals;
 
 /// Each command family owns its syntax and relevant evidence limits.
-pub fn help(group: &str) -> &'static str {
-    match group {
-        "inspect" => {
-            "safeyolo [--instance-dir PATH] inspect [--factory NAME] [--agent NAME]\ninspect keeps selection only in this session; it never changes a script's target.\nFactory roles come from the existing selected snapshot; live state supplies readiness.\nSharing permits selected diagnostic/approval reads only. A named approval delegation separately permits bounded Helper decisions. Other Helper work prepares a human decision.\nIf evidence or the model is unavailable, direct policy controls and local logs/diagnose remain usable."
-        }
-        "traffic" => {
-            "safeyolo [--instance-dir PATH] traffic list [--agent NAME] [--filter EXPRESSION] [--json]\nsafeyolo [--instance-dir PATH] traffic show ID|body ID request|response|websocket ID|message ID NUMBER [--offset BYTES] [--agent NAME] [--json]\nsafeyolo [--instance-dir PATH] traffic export ID FORMAT FILE [--agent NAME]\nExports: raw, raw_request, raw_response, curl, httpie, har, zhar.\nGenerated commands are saved or displayed as evidence, never executed.\nIf evidence or the model is unavailable, direct policy controls and local logs/diagnose remain usable."
-        }
-        "approvals" => {
-            "safeyolo [--instance-dir PATH] approvals list [--agent NAME] [--json]\nsafeyolo [--instance-dir PATH] approvals show|explain|approve|reject ID [--option ID] [--agent NAME] [--json]\nsafeyolo [--instance-dir PATH] approvals narrow-diagnostics ID --file SELECTION.json [--json]\nsafeyolo [--instance-dir PATH] approvals ask|context ID [--agent NAME] [--json]\nsafeyolo [--instance-dir PATH] approvals delegations [--json]\nsafeyolo [--instance-dir PATH] approvals delegation check|preview|apply|revoke NAME --file PROPOSAL.json [--json]\nsafeyolo [--instance-dir PATH] approvals review --agent NAME\nsafeyolo [--instance-dir PATH] approvals share ID --helper NAME [--agent NAME]\nSharing permits selected diagnostic/approval reads only. A named approval delegation separately permits bounded Helper decisions. Other Helper work prepares a human decision.\nEach approval shows its fixed permission and options. Inspect leaves it pending.\nExplain shows SafeYolo facts, the selected option's effect, non-grants and unknown scope. It records an audit event and leaves the approval unchanged.\nAsk sends a fixed context question to the requesting agent's existing Coord room. Context reads its untrusted reply separately. Neither changes approval authority. Delivery failure or the 120-second reply deadline leaves approve/reject usable. Repeating ask reads the same exchange while it is open; ask again after a timeout to send a new question.\nPersistent network approval is reusable for the selected agent and host/port. Persistent credential approval changes shared policy. The run option instead binds supported access to the current worker run.\nGateway risk approval defaults to once; --option selects an offered lifetime. A missing-route challenge offers a finite run-bound exception only after explicit escalation. Service access can require an offered credential option.\nReject records a refusal without adding a policy deny rule. Terminal decisions cannot grant again.\nIf evidence or the model is unavailable, direct policy controls and local logs/diagnose remain usable."
-        }
-        "support" => {
-            "safeyolo [--instance-dir PATH] support grants [--json]\nsafeyolo [--instance-dir PATH] support verify GRANT TARGET --agent SUPPORT [--home HOME] [--json]\nsafeyolo [--instance-dir PATH] support notices --agent SUPPORT [--home HOME] [--since CURSOR] [--lines NUMBER] [--json]\nsafeyolo [--instance-dir PATH] support result OPERATION_ID --agent SUPPORT [--home HOME] [--output] [--json]\nsafeyolo [--instance-dir PATH] support receipts [--agent TARGET] [--lines NUMBER] [--json]\nsafeyolo [--instance-dir PATH] support receipt|recover OPERATION_ID [--initiator PRINCIPAL] [--output] [--json]\nsafeyolo [--instance-dir PATH] support preview|apply|revoke|report NAME --file PROPOSAL.json [--json]\nSharing permits selected diagnostic/approval reads only. A named approval delegation separately permits bounded Helper decisions. Other Helper work prepares a human decision.\nIf evidence or the model is unavailable, direct policy controls and local logs/diagnose remain usable."
-        }
-        "logs" => {
-            "safeyolo [--instance-dir PATH] logs [--file PATH ...] [--agent NAME] [--lines NUMBER] [--json]\nsafeyolo [--instance-dir PATH] logs list [--instance ID] [--runtime ID] [--sandbox-run ID] [--file PATH ...] [--agent NAME] [--lines NUMBER] [--json]\nsafeyolo [--instance-dir PATH] logs connection ID --instance ID --runtime ID [--sandbox-run ID] [--file PATH ...] [--capture FILE] [--agent NAME] [--lines NUMBER] [--json]\nsafeyolo [--instance-dir PATH] logs request ID --instance ID --runtime ID [--sandbox-run ID] [--file PATH ...] [--capture FILE] [--agent NAME] [--lines NUMBER] [--json]\nOrdinary log views summarize retained evidence. Guard evaluation is stage evidence, not final authorization or a granted permission. Select --json on ordinary logs or pivots for complete original records, attribution, links and capture metadata. Logs list --json provides complete listing metadata and navigation references. Logs connection/request accept --capture FILE to read existing current pcap:compat metadata. Matches require the selected audit namespace, connection and recorded agent attribution; request observations require the selected request ID. Lower-layer ancestry can be shared input, not exclusive request bytes. Results include audit lines, one-based packet numbers and PCAP packet-header byte offsets. --lines also bounds retained matching connection observations and runtime loss records separately. Missing/unsupported captures remain unavailable; malformed/truncated input and omissions can leave partial evidence. Loss is runtime-wide with unknown connection/request attribution. Synthetic headers are representation, not measured wire behaviour. No payload is returned or capture enabled. EOF does not prove complete evidence.\nWith --capture, prompt-exposure source/model transports also show retained stream chunk counts, observed-byte sums, size ranges and monotonic intervals, grouped by connection/point/layer/direction. Chunk references preserve observation IDs, packet/byte offsets and audit lines. The same observation limit covers selected and correlated connections together. These are connection-wide retained measurements, not exclusive request bytes, anomaly scores or complete coverage. Layers must not be added as application bytes.\nLogs use the configured local audit file unless --file PATH is supplied. Repeat --file for explicitly selected offline inputs; no installed config or API is needed. Each file is validated to EOF and retains the last --lines selected-agent rows (default 100 per file), so total retention is at most input count times --lines. Selected-file pivots identify every input/physical line and duplicate copy, and refuse conflicting event copies or transport owners as join evidence. Input order is not chronological order. Selection and schema validation do not authenticate the producer. Use logs list to discover retained namespaces, agent context, and connection/request/indicator references; --instance and --runtime optionally narrow that listing. It is not live inventory. Unknown attribution and conflicting copies stay distinct from recorded resolved agent context. Pivots require instance and runtime; only validated NSM records can join. Results report the searched line range and available/unavailable recorded links. Prompt exposure correlations explain exact source and source/model transport novelty support, including partial or unavailable evidence. These are connection-wide relationships, not proof of malicious intent or model receipt. Rotation, drops, queued writes and the window can omit evidence. Supporting links are followed once; no bodies are fetched.\nIf evidence or the model is unavailable, direct policy controls and local logs/diagnose remain usable."
-        }
-        "observations" => {
-            "safeyolo [--instance-dir PATH] observations [--instance ID] [--runtime ID] [--details] [--json]\nObservations summarizes current runtime aggregates. Use --details for all counters and histograms, or --json for complete structured records. --instance and --runtime check a retained namespace; they do not retrieve historical or per-agent measurements. Reload preserves counters; restart changes the runtime. Reading observations does not enable payload capture or content storage."
-        }
-        "diagnose" => {
-            "safeyolo [--instance-dir PATH] diagnose [--agent NAME] [--json]\nDiagnostics: diagnose reads saved/current policy and audit availability without test traffic.\nagent diagnostics NAME probes the selected runtime/control and reports its next_action.\ndoctor probes host prerequisites and each configured policy pipeline; it does not prove coding-agent readiness.\nIf evidence or the model is unavailable, direct policy controls and local logs/diagnose remain usable."
-        }
-        "helper" => {
-            "safeyolo helper show ID|diagnostic ID|prepare ID --reason TEXT [--socket PATH] [--token-file FILE]\nsafeyolo helper list\nsafeyolo helper approve|reject|defer ID --delegation NAME --option ID\nsafeyolo helper context|respond ID [--reason TEXT] [--socket PATH] [--token-file FILE]\nSharing permits selected diagnostic/approval reads only. A named approval delegation separately permits bounded Helper decisions. Other Helper work prepares a human decision.\nEach approval shows its fixed permission and options. Inspect leaves it pending.\nExplain shows SafeYolo facts, the selected option's effect, non-grants and unknown scope. It records an audit event and leaves the approval unchanged.\nAsk sends a fixed context question to the requesting agent's existing Coord room. Context reads its untrusted reply separately. Neither changes approval authority. Delivery failure or the 120-second reply deadline leaves approve/reject usable. Repeating ask reads the same exchange while it is open; ask again after a timeout to send a new question.\nPersistent network approval is reusable for the selected agent and host/port. Persistent credential approval changes shared policy. The run option instead binds supported access to the current worker run.\nGateway risk approval defaults to once; --option selects an offered lifetime. A missing-route challenge offers a finite run-bound exception only after explicit escalation. Service access can require an offered credential option.\nReject records a refusal without adding a policy deny rule. Terminal decisions cannot grant again.\nHelper uses its Agent API token (default /app/agent_token) and the existing guest proxy route.\nIf evidence or the model is unavailable, direct policy controls and local logs/diagnose remain usable."
-        }
-        _ => "Use COMMAND --help to choose an operator action.",
-    }
-}
-
-pub fn handles(args: &[String]) -> bool {
-    args.first().is_some_and(|arg| {
-        matches!(
-            arg.as_str(),
-            "inspect"
-                | "traffic"
-                | "approvals"
-                | "helper"
-                | "logs"
-                | "diagnose"
-                | "observations"
-                | "support"
-                | "configure"
-        )
-    })
+pub fn help(group: &str) -> String {
+    crate::cli_spec::help_for_path(group).unwrap_or_else(|| crate::cli_spec::usage::ROOT.into())
 }
 
 fn encoded(value: &str) -> String {
@@ -222,11 +181,15 @@ fn body_text(body: &mut Value) -> Result<(), Error> {
 
 #[derive(Default)]
 struct Options {
+    headers: bool,
+    body: bool,
     agent: Option<String>,
     factory: Option<String>,
     helper: Option<String>,
     filter: String,
     json: bool,
+    raw_log: bool,
+    deep: bool,
     lines: usize,
     instance: Option<String>,
     runtime: Option<String>,
@@ -257,24 +220,38 @@ impl Options {
         while let Some(arg) = args.next() {
             match arg.as_str() {
                 "--json" => options.json = true,
+                "--headers" => options.headers = true,
+                "--body" => options.body = true,
+                "--raw" => options.raw_log = true,
+                "--deep" => options.deep = true,
                 "--output" => options.output = true,
                 "--unattributed" => {
                     options.scope.insert("unattributed".into(), json!(true));
                 }
-                "--agent" | "--factory" | "--helper" | "--filter" | "--lines" | "--offset"
-                | "--socket" | "--token-file" | "--reason" | "--test" | "--intent" | "--role"
-                | "--expect" | "--option" | "--delegation" | "--file" | "--instance"
-                | "--runtime" | "--sandbox-run" | "--capture" | "--home" | "--since"
-                | "--initiator" => {
+                "--agent" | "-a" | "--factory" | "--helper" | "--filter" | "--lines" | "--tail"
+                | "-n" | "--offset" | "--socket" | "--token-file" | "--reason" | "--test"
+                | "--intent" | "--role" | "--expect" | "--option" | "--delegation" | "--file"
+                | "--instance" | "--runtime" | "--sandbox-run" | "--capture" | "--home"
+                | "--since" | "--initiator" | "--event" | "-e" | "--request-id" | "-r"
+                | "--severity" => {
                     let value = args
                         .next()
                         .ok_or_else(|| format!("{arg} requires a value"))?;
                     match arg.as_str() {
-                        "--agent" => options.agent = Some(value.clone()),
+                        "--agent" | "-a" => options.agent = Some(value.clone()),
                         "--factory" => options.factory = Some(value.clone()),
                         "--helper" => options.helper = Some(value.clone()),
                         "--filter" => options.filter = value.clone(),
-                        "--lines" => options.lines = value.parse()?,
+                        "--lines" | "--tail" | "-n" => options.lines = value.parse()?,
+                        "--event" | "-e" => {
+                            options.scope.insert("event".into(), json!(value));
+                        }
+                        "--request-id" | "-r" => {
+                            options.scope.insert("request-id".into(), json!(value));
+                        }
+                        "--severity" => {
+                            options.scope.insert("severity".into(), json!(value));
+                        }
                         "--instance" => options.instance = Some(value.clone()),
                         "--runtime" => options.runtime = Some(value.clone()),
                         "--sandbox-run" => options.sandbox_run = Some(value.clone()),
@@ -481,7 +458,7 @@ fn show_context(view: &Value) -> Result<(), Error> {
 
 // Render canonical decision facts as readable fields, including nested effects,
 // alternatives and uncertainty. Requester prose is rendered separately below.
-fn show_evidence_fields(value: &Value, indent: usize) {
+pub(crate) fn show_evidence_fields(value: &Value, indent: usize) {
     let prefix = " ".repeat(indent);
     match value {
         Value::Object(fields) => {
@@ -1306,7 +1283,10 @@ pub fn show_policy_assessment(view: &Value) {
         "base",
         "current_state",
         "consequences",
+        "effective",
         "configured_agents",
+        "deployment",
+        "service_changes",
         "authority",
         "services",
         "host_operations",
@@ -1386,9 +1366,11 @@ fn show_explanation(view: &Value) -> Result<(), Error> {
     if facts.get("requested_disclosure").is_some() {
         println!("Requested diagnostic disclosure:");
         show_evidence_fields(&facts["requested_disclosure"], 2);
+        resources::show_disclosure_categories(&facts["requested_disclosure"]);
         if !facts["operator_selection"].is_null() {
             println!("Narrowed operator selection:");
             show_evidence_fields(&facts["operator_selection"], 2);
+            resources::show_disclosure_categories(&facts["operator_selection"]);
         }
     }
     if let Some(routes) = facts["configured_routes"].as_array() {
@@ -1411,6 +1393,26 @@ fn show_explanation(view: &Value) -> Result<(), Error> {
             "  Credential fingerprints: {} (use --json for fingerprints)",
             credentials.len()
         );
+        if let Some(observations) = facts["credential_observations"].as_array() {
+            println!(
+                "  Credential detection: {}",
+                observations
+                    .iter()
+                    .map(|observation| format!(
+                        "{} in {} (rule {})",
+                        safe(text(&observation["credential_type"])),
+                        safe(text(&observation["header"])),
+                        safe(text(&observation["rule"]))
+                    ))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            );
+        }
+        for key in ["credential_classification_limit", "refusal_effect"] {
+            if let Some(value) = facts[key].as_str() {
+                println!("  {}", safe(value));
+            }
+        }
     }
     println!(
         "Why was this stopped?\n  {}\nCurrent policy:\n  {}",
@@ -1457,7 +1459,41 @@ fn show_explanation(view: &Value) -> Result<(), Error> {
     Ok(())
 }
 
+fn show_credential_detection(action: &Value) {
+    let observations = action["credential_observations"]
+        .as_array()
+        .map(|observations| {
+            observations
+                .iter()
+                .map(|observation| {
+                    format!(
+                        "{} in {} (rule {})",
+                        safe(text(&observation["credential_type"])),
+                        safe(text(&observation["header"])),
+                        safe(text(&observation["rule"]))
+                    )
+                })
+                .collect::<std::collections::BTreeSet<_>>()
+                .into_iter()
+                .collect::<Vec<_>>()
+                .join(", ")
+        })
+        .filter(|observations| !observations.is_empty())
+        .unwrap_or_else(|| "unknown (not recorded)".into());
+    println!(
+        "Detected credential: {observations}. Pattern classification does not verify the account, credential origin or connector intent."
+    );
+    println!(
+        "Refusal keeps this request blocked; the client may lose this operation or need a retry. Later approval does not replay an ended request. Use ask/context for the agent's explanation (untrusted)."
+    );
+}
+
 pub(crate) fn show_approval(view: &Value) -> Result<(), Error> {
+    print!("{}", watch::primary(view));
+    Ok(())
+}
+
+fn show_approval_details(view: &Value) -> Result<(), Error> {
     println!(
         "Instance configuration: {}",
         safe(&host_platform::config_path().display().to_string())
@@ -1489,6 +1525,7 @@ pub(crate) fn show_approval(view: &Value) -> Result<(), Error> {
             .get("diagnostic_selection")
             .unwrap_or(&view["action"]["grant"]);
         show_evidence_fields(selected, 2);
+        resources::show_disclosure_categories(selected);
         println!(
             "Fixed results retain at most 2000 rows / 4 MiB for seven days. Audit history is independent of access expiry. Current runtime/membership observations are not reconstructed history. No room send, guest administration, lifecycle or policy change is granted. Use approvals narrow-diagnostics APPROVAL_ID --file SELECTION.json to prepare a narrower scope before deciding; inspect its returned preview."
         );
@@ -1591,6 +1628,7 @@ pub(crate) fn show_approval(view: &Value) -> Result<(), Error> {
         }
     }
     if view["action"]["kind"] == "credential_allow" {
+        show_credential_detection(&view["action"]);
         println!(
             "Credential fingerprints: {}",
             serde_json::to_string(&view["action"]["credentials"])?
@@ -1700,7 +1738,25 @@ async fn resolve_with_option(
     Ok(resolved)
 }
 
-async fn resolve_preview(
+#[derive(Debug)]
+struct DecisionUnconfirmed(String);
+impl std::fmt::Display for DecisionUnconfirmed {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+impl std::error::Error for DecisionUnconfirmed {}
+
+fn same_approval_review(current: &Value, reviewed: &Value) -> bool {
+    ["approval_id", "request_id", "authority_digest", "action"]
+        .iter()
+        .all(|field| current[*field] == reviewed[*field])
+        && ["diagnostic_selection", "selection_revision"]
+            .iter()
+            .all(|field| current["result"][*field] == reviewed["result"][*field])
+}
+
+pub(crate) async fn resolve_preview(
     root: &Path,
     inspected: &Value,
     decision: &str,
@@ -1734,10 +1790,7 @@ async fn resolve_preview(
     }
     // The authority digest binds fixed option scopes. Their current availability
     // can change independently; the host resolver checks the selected option.
-    if ["approval_id", "request_id", "authority_digest", "action"]
-        .iter()
-        .any(|field| preview[*field] != inspected[*field])
-    {
+    if !same_approval_review(&preview, inspected) {
         preview["status"] = json!("stale");
         preview["effect"] = json!(
             "Request identity, scope or options changed. Inspect the pending requests again before deciding."
@@ -1748,6 +1801,9 @@ async fn resolve_preview(
     }
     let path = format!("/admin/approvals/{}", encoded(id));
     let mut input = json!({"decision":decision});
+    if inspected["action"]["kind"] == "diagnostic_disclosure" {
+        input["expected_selection_revision"] = inspected["result"]["selection_revision"].clone();
+    }
     if let Some(option) = option {
         input["option"] = json!(option);
     }
@@ -1769,7 +1825,11 @@ async fn resolve_preview(
             // One canonical read, never a replay of an uncertain mutation.
             match approval(root, id, agent).await {
                 Ok(value) if matches!(value["status"].as_str(), Some("approved" | "rejected")) => Ok(value),
-                _ => Err(format!("decision not confirmed: {error}; read approvals show before deciding again. Direct policy controls remain available").into()),
+                Ok(mut value) if value["status"] == "pending" && !same_approval_review(&value, inspected) => {
+                    value["status"] = json!("stale");
+                    Ok(value)
+                }
+                _ => Err(DecisionUnconfirmed(format!("decision not confirmed: {error}; read approvals show before deciding again. Direct policy controls remain available")).into()),
             }
         }
     }
@@ -1802,7 +1862,7 @@ async fn share(root: &Path, id: &str, helper: &str, agent: Option<&str>) -> Resu
 }
 
 pub(crate) async fn pending(root: &Path, agent: Option<&str>) -> Result<Value, Error> {
-    let mut value = admin(root, "/admin/approvals", Method::GET, Value::Null).await?;
+    let mut value = native_client::pending_approvals(&host_platform::config_path()).await?;
     let approvals = value["approvals"]
         .as_array_mut()
         .ok_or("pending approvals unavailable")?;
@@ -1824,193 +1884,12 @@ pub(crate) async fn pending(root: &Path, agent: Option<&str>) -> Result<Value, E
     Ok(value)
 }
 
-fn approval_decision_commands(view: &Value) -> String {
-    let mut commands: Vec<_> = view["options"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|option| option["status"] == "available")
-        .filter_map(|option| option["id"].as_str())
-        .map(|id| format!("approve {}", safe(id)))
-        .collect();
-    commands.push("reject".into());
-    commands.join(" / ")
-}
-
-#[cfg(test)]
-#[test]
-fn decision_commands_show_current_offered_options_including_single_actions() {
-    for (options, commands) in [
-        (
-            json!([{"id":"once","status":"available"}]),
-            "approve once / reject",
-        ),
-        (
-            json!([{"id":"persistent","status":"available"},{"id":"run","status":"available"}]),
-            "approve persistent / approve run / reject",
-        ),
-        (
-            json!([{"id":"persistent","status":"available"},{"id":"run","status":"superseded"},{"id":"session","status":"expired"}]),
-            "approve persistent / reject",
-        ),
-        (json!([]), "reject"),
-    ] {
-        assert_eq!(
-            approval_decision_commands(&json!({"options":options})),
-            commands
-        );
-    }
-    let escaped = approval_decision_commands(
-        &json!({"options":[{"id":"credential-\u{1b}[31m","status":"available"}]}),
-    );
-    assert!(!escaped.contains('\u{1b}'), "{escaped:?}");
-}
-
-/// Select canonical requests without copying a request ID or fingerprint.
-/// The guest terminal has returned before this host-owned interaction begins.
-pub(crate) async fn review_pending(root: &Path, agent: &str) -> Result<(), Error> {
+/// Review this agent's requests through the same terminal and resolver as watch.
+pub(crate) async fn review_pending(_root: &Path, agent: &str) -> Result<(), Error> {
     if !std::io::stdin().is_terminal() {
         return Err("approval review requires a host terminal; direct approvals show/approve/reject remain available".into());
     }
-    loop {
-        let listed = pending(root, Some(agent)).await?;
-        let entries = listed["approvals"]
-            .as_array()
-            .ok_or("pending approvals unavailable")?;
-        if entries.is_empty() {
-            println!("No pending requests for {}.", safe(agent));
-            return Ok(());
-        }
-        println!("SafeYolo host — pending requests for {}", safe(agent));
-        for (index, entry) in entries.iter().enumerate() {
-            println!("{}: {}", index + 1, safe(text(&entry["summary"])));
-            show_request_history(entry)?;
-        }
-        let Some(answer) = crate::host_launch::input(
-            "Type a displayed request number (for example, 1; Enter returns): ",
-        )?
-        else {
-            return Ok(());
-        };
-        if answer.is_empty() {
-            return Ok(());
-        }
-        let Some(entry) = answer
-            .parse::<usize>()
-            .ok()
-            .and_then(|number| number.checked_sub(1))
-            .and_then(|index| entries.get(index))
-        else {
-            println!("Choose a displayed request number.");
-            continue;
-        };
-        let id = entry
-            .get("approval_id")
-            .unwrap_or(&entry["request_id"])
-            .as_str()
-            .ok_or("request ID unavailable")?;
-        let view = match approval(root, id, Some(agent)).await {
-            Ok(view) => view,
-            Err(error) => {
-                let refreshed = pending(root, Some(agent)).await?;
-                if !refreshed["approvals"]
-                    .as_array()
-                    .ok_or("pending approvals unavailable")?
-                    .iter()
-                    .any(|entry| entry["request_id"] == id)
-                {
-                    println!(
-                        "Request is no longer pending. Inspect the refreshed requests before deciding."
-                    );
-                    continue;
-                }
-                return Err(error);
-            }
-        };
-        if !entry["action"].is_null() && entry["action"] != view["action"] {
-            println!("Request scope changed. Inspect the refreshed requests before deciding.");
-            continue;
-        }
-        show_approval(&view)?;
-        if view["status"] != "pending" {
-            continue;
-        }
-        let mut selected_option: Option<String> = None;
-        loop {
-            let prompt = format!(
-                "{} / explain [OPTION] (e) / ask agent (a) / context (c) / Enter to leave unchanged: ",
-                approval_decision_commands(&view)
-            );
-            let Some(answer) = crate::host_launch::input(&prompt)? else {
-                return Ok(());
-            };
-            let parts: Vec<_> = answer.split_whitespace().collect();
-            let (decision, option) = match parts.as_slice() {
-                [] => {
-                    println!("Request unchanged.");
-                    break;
-                }
-                ["reject"] => ("reject", None),
-                [decision @ ("ask" | "a" | "context" | "c")] => (*decision, None),
-                [decision @ ("approve" | "explain" | "e")] => (*decision, selected_option.clone()),
-                [decision @ ("approve" | "explain" | "e"), option] => {
-                    (*decision, Some((*option).into()))
-                }
-                _ => {
-                    println!(
-                        "Choose approve, reject, explain, ask or context, with an offered option when needed."
-                    );
-                    continue;
-                }
-            };
-            if matches!(decision, "ask" | "a" | "context" | "c") {
-                match approval_context(root, id, Some(agent), matches!(decision, "ask" | "a")).await
-                {
-                    Ok(context) => show_context(&context)?,
-                    Err(error) => eprintln!(
-                        "Agent context unavailable: {}. Approve/reject remains available.",
-                        safe(&error.to_string())
-                    ),
-                }
-                continue;
-            }
-            if matches!(decision, "explain" | "e") {
-                match explain(root, id, Some(agent), option.as_deref()).await {
-                    Ok(explanation) => {
-                        show_explanation(&explanation)?;
-                        selected_option = explanation["selected_option"]["id"]
-                            .as_str()
-                            .map(str::to_owned);
-                        if explanation["status"] != "pending" {
-                            break;
-                        }
-                    }
-                    Err(error) => {
-                        eprintln!("Explanation unavailable: {}", safe(&error.to_string()))
-                    }
-                }
-                continue;
-            }
-            let option = if decision == "approve"
-                && option.is_none()
-                && view["action"]["kind"] == "service_authorize"
-                && view["options"]
-                    .as_array()
-                    .is_some_and(|options| options.len() > 1)
-            {
-                crate::host_launch::input("Option ID (Enter leaves pending): ")?
-            } else {
-                option
-            };
-            if option.as_deref() == Some("") {
-                continue;
-            }
-            show_approval_outcome(
-                &resolve_preview(root, &view, decision, Some(agent), option.as_deref()).await?,
-            )?;
-            break;
-        }
-    }
+    watch::run_scoped(&host_platform::config_path(), Some(agent.to_owned()), true).await
 }
 
 async fn flows(root: &Path, options: &Options) -> Result<Value, Error> {
@@ -2129,11 +2008,48 @@ async fn traffic(root: &Path, options: &Options) -> Result<Value, Error> {
             body_text(&mut body)?;
             Ok(body)
         }
-        _ => Err("usage: safeyolo traffic --help".into()),
+        _ => Err(crate::cli_spec::usage::TRAFFIC.into()),
     }
 }
 
 fn logs(_root: &Path, options: &Options) -> Result<Value, Error> {
+    let severity_rank = |name: &str| {
+        ["low", "medium", "high", "critical"]
+            .iter()
+            .position(|entry| *entry == name)
+    };
+    let minimum = options
+        .scope
+        .get("severity")
+        .map(|value| {
+            let value = text(value);
+            severity_rank(value).ok_or_else(|| {
+                format!("Invalid severity {value}. Choose low, medium, high or critical.")
+            })
+        })
+        .transpose()?;
+    let prefix = options.scope.get("event").and_then(Value::as_str);
+    let request_id = options.scope.get("request-id").and_then(Value::as_str);
+    if !options.positional.is_empty()
+        && (options.raw_log || minimum.is_some() || prefix.is_some() || request_id.is_some())
+    {
+        return Err(
+            "Use --raw, --severity, --event and --request-id with ordinary logs reads.".into(),
+        );
+    }
+    let retained = |row: &Value| {
+        prefix.is_none_or(|prefix| {
+            row["event"]
+                .as_str()
+                .is_some_and(|event| event.starts_with(prefix))
+        }) && request_id.is_none_or(|id| row["request_id"] == id)
+            && minimum.is_none_or(|limit| {
+                row["severity"]
+                    .as_str()
+                    .and_then(severity_rank)
+                    .is_some_and(|rank| rank >= limit)
+            })
+    };
     if options.capture.is_some()
         && !matches!(options.positional.as_slice(), [kind, _] if matches!(kind.as_str(), "connection" | "request"))
     {
@@ -2176,6 +2092,7 @@ fn logs(_root: &Path, options: &Options) -> Result<Value, Error> {
             let rows: Vec<_> = tails
                 .into_iter()
                 .flat_map(|tail| tail.rows.into_iter().map(|(_, row)| row))
+                .filter(retained)
                 .collect();
             Ok(json!({"file":paths[0],"events":rows}))
         }
@@ -2183,7 +2100,7 @@ fn logs(_root: &Path, options: &Options) -> Result<Value, Error> {
             let inputs: Vec<_> = paths.iter().zip(tails).enumerate().map(|(index, (path, tail))| {
                 json!({"input":index + 1,"file":path,"lines_read":tail.lines_read,
                     "agent_rows":tail.agent_rows,"omitted_rows":tail.agent_rows - tail.rows.len(),
-                    "events":tail.rows.into_iter().map(|(line, record)| json!({"line":line,"record":record})).collect::<Vec<_>>()})
+                    "events":tail.rows.into_iter().filter(|(_, row)| retained(row)).map(|(line, record)| json!({"line":line,"record":record})).collect::<Vec<_>>()})
             }).collect();
             Ok(json!({"inputs":inputs,"line_limit_per_input":options.lines,
                 "limits":"Each selected file is validated to EOF and retains at most --lines selected-agent rows. Input order is not chronological order. Selection and schema validation do not authenticate the producer."}))
@@ -2211,7 +2128,7 @@ fn logs(_root: &Path, options: &Options) -> Result<Value, Error> {
             }
             Ok(result)
         }
-        _ => Err("usage: safeyolo logs --help".into()),
+        _ => Err(crate::cli_spec::usage::LOGS.into()),
     }
 }
 
@@ -2280,9 +2197,7 @@ fn show_log_listing(value: &Value) -> Result<(), Error> {
             }
         }
     }
-    println!(
-        "\nUse logs connection ID or logs request ID with the listed --instance ID --runtime ID, optional --agent NAME --sandbox-run RUN_ID, and the same --file/--lines selection. IDs above use JSON escaping; decode escapes when supplying an argument. Select --json for complete listing metadata. Pivots include complete original records and evidence with --json."
-    );
+    println!("{}", crate::cli_spec::template("logs", "pivots", &[]));
     Ok(())
 }
 
@@ -2343,6 +2258,32 @@ fn show_log_record(record: &Value) -> Result<(), Error> {
     }
     let details = &record["details"];
     match record["event"].as_str() {
+        Some("traffic.flow") => {
+            print!(
+                " | Request: {} | Prepared HTTP: {} | Next hop HTTP: {}",
+                escaped_log_text(text(&record["request_id"]))?,
+                details["prepared_status"],
+                details["upstream_status"],
+            );
+            for (label, key) in [("Route", "route"), ("CONNECT", "connect_request_id")] {
+                if let Some(value) = details[key].as_str() {
+                    print!(" | {label}: {}", escaped_log_text(value)?);
+                }
+            }
+            if let Some(failure) = details
+                .get("first_failure")
+                .filter(|value| value.is_object())
+            {
+                print!(
+                    "\n    First setup/header failure: {} / {} / {} | Hop HTTP: {} | Elapsed: {} ms",
+                    escaped_log_text(text(&failure["component"]))?,
+                    escaped_log_text(text(&failure["stage"]))?,
+                    escaped_log_text(text(&failure["category"]))?,
+                    failure["hop_status"],
+                    failure["elapsed_ms"],
+                );
+            }
+        }
         Some("network.connection") => {
             for (label, key) in [
                 ("State", "state"),
@@ -2353,6 +2294,35 @@ fn show_log_record(record: &Value) -> Result<(), Error> {
                     print!(" | {label}: {}", escaped_log_text(value)?);
                 }
             }
+            if let Some(progress) = details.get("socket_progress") {
+                print!(
+                    "\n    Socket totals: read {} B, wrote {} B | Last read/write: {}/{} ms | Read EOF: {} ms | Write shutdown: {} ms | Observed for: {} ms",
+                    progress["read_bytes"],
+                    progress["written_bytes"],
+                    progress["last_read_ms"],
+                    progress["last_write_ms"],
+                    progress["read_eof_ms"],
+                    progress["write_shutdown_ms"],
+                    progress["elapsed_ms"],
+                );
+            }
+        }
+        Some("traffic.response_progress") => {
+            print!(
+                " | {} | Upstream HTTP: {} | Prepared HTTP: {}\n    Upstream body: {} B, {} | Downstream body: {} B, {} | Client receipt: {}\n    Headers: {} Unix ms | First/last data: {}/{} ms after headers | Last progress age: {} ms at observation",
+                escaped_log_text(text(&details["phase"]))?,
+                details["upstream_status"],
+                details["prepared_status"],
+                details["upstream_body_bytes"],
+                escaped_log_text(text(&details["upstream_protocol"]))?,
+                details["downstream_body_bytes"],
+                escaped_log_text(text(&details["downstream_body"]))?,
+                escaped_log_text(text(&details["client_receipt"]))?,
+                details["headers_unix_ms"],
+                details["first_data_ms"],
+                details["last_data_ms"],
+                details["last_progress_age_ms"],
+            );
         }
         Some("security.network_guard.evaluated" | "security.credential_guard.evaluated") => {
             if let Some(outcome) = details["outcome"].as_str() {
@@ -2603,7 +2573,7 @@ async fn helper(options: &Options) -> Result<Value, Error> {
         .await;
     }
     let [operation, id] = parts.as_slice() else {
-        return Err("usage: safeyolo helper --help".into());
+        return Err(crate::cli_spec::usage::HELPER.into());
     };
     if !crate::approvals::pending::valid_id(id) {
         return Err("invalid request ID".into());
@@ -2716,11 +2686,6 @@ async fn inspect(root: &Path, options: &Options) -> Result<(), Error> {
     if agents.is_empty() {
         return Err("no configured agents in this workflow".into());
     }
-    let instance = std::fs::read_to_string(
-        native_config::read(&host_platform::config_path())?
-            .data_dir()
-            .join("instance_id"),
-    )?;
     let mut selected = options.agent.clone();
     if selected
         .as_ref()
@@ -2728,33 +2693,65 @@ async fn inspect(root: &Path, options: &Options) -> Result<(), Error> {
     {
         return Err("selected agent is not in this workflow".into());
     }
-    let workflow = options.factory.as_deref().unwrap_or("instance agents");
     loop {
-        println!(
-            "\nInstance: {} | Workflow: {} | Agent: {}",
-            safe(instance.trim()),
-            safe(workflow),
-            selected
-                .as_deref()
-                .map(safe)
-                .unwrap_or_else(|| "select once".into())
-        );
-        if selected.is_none() {
-            for agent in &agents {
-                println!(
-                    "{} ({})",
-                    safe(text(&agent["name"])),
-                    safe(text(&agent["agent_id"]))
+        let mut retry = false;
+        let mut observed = Value::Null;
+        let prompt = if let Some(name) = selected.as_deref() {
+            let agent = crate::host_agents::list()?
+                .into_iter()
+                .find(|agent| agent.name == name)
+                .ok_or("Selected agent is no longer configured.")?;
+            observed = crate::host_lifecycle::runtime(&agent).await?;
+            retry = observed["runtime_state"] == "running"
+                && matches!(
+                    observed["agent_state"].as_str(),
+                    Some("stopped" | "failed" | "exited")
                 );
+            let pending = pending(root, Some(name))
+                .await
+                .ok()
+                .and_then(|value| {
+                    value["approvals"]
+                        .as_array()
+                        .map(|items| items.len().to_string())
+                })
+                .unwrap_or_else(|| "unavailable".into());
+            println!(
+                "{}",
+                crate::cli_spec::template(
+                    "inspect",
+                    "menu",
+                    &[
+                        ("name", name),
+                        (
+                            "sandbox",
+                            &crate::operator_output::text(&observed["runtime_state"])
+                        ),
+                        (
+                            "agent_state",
+                            &crate::operator_output::text(&observed["agent_state"])
+                        ),
+                        ("pending", &pending)
+                    ]
+                )
+            );
+            if retry {
+                println!("{}", crate::cli_spec::template("inspect", "retry", &[]));
             }
-        }
-        println!(
-            "select NAME | state | diagnose (policy/audit; no traffic probes) | diagnostics (agent runtime/control probes) | doctor (host/pipeline probes) | traffic [FILTER] | show ID | body ID SIDE | websocket ID | message ID NUMBER [--offset BYTES] | export ID FORMAT FILE | pending | approval ID | explain ID [--option ID] | ask ID | context ID | review | share ID HELPER | approve ID | reject ID | verify GRANT TARGET [HOME] | notices [HOME] | receipts | receipt ID | recover ID | logs | attach | back | quit"
-        );
-        print!("inspect> ");
-        std::io::stdout().flush()?;
+            crate::cli_spec::template("inspect", "prompt", &[])
+        } else {
+            println!("{}", crate::cli_spec::template("inspect", "choose", &[]));
+            for (index, agent) in agents.iter().enumerate() {
+                println!("  {}  {}", index + 1, safe(text(&agent["name"])));
+            }
+            crate::cli_spec::template("inspect", "selection", &[])
+        };
         let mut input = String::new();
-        if std::io::stdin().read_line(&mut input)? == 0 {
+        if crate::terminal_input::read_line(&mut input, || {
+            print!("{prompt}");
+            std::io::stdout().flush()
+        })? == 0
+        {
             break;
         }
         let (command, rest) = input
@@ -2765,17 +2762,32 @@ async fn inspect(root: &Path, options: &Options) -> Result<(), Error> {
             break;
         }
         if command == "back" {
-            println!("Returned to workflow {workflow}; selected agent retained.");
+            selected = None;
             continue;
         }
-        if command == "select" {
-            if agents.iter().any(|agent| agent["name"] == rest) {
-                selected = Some(rest.into());
+        if command == "select" || selected.is_none() {
+            let choice = if command == "select" { rest } else { command };
+            if let Some(agent) = choice
+                .parse::<usize>()
+                .ok()
+                .and_then(|index| index.checked_sub(1))
+                .and_then(|index| agents.get(index))
+                .or_else(|| agents.iter().find(|agent| agent["name"] == choice))
+            {
+                selected = agent["name"].as_str().map(str::to_owned);
             } else {
                 eprintln!("Agent is unavailable in this workflow.");
             }
             continue;
         }
+        let command = match command {
+            "a" => "review",
+            "d" => "diagnostics",
+            "l" => "logs",
+            "t" => "traffic",
+            "r" if retry => "retry",
+            other => other,
+        };
         let Some(name) = selected.as_deref() else {
             eprintln!("Select an agent once.");
             continue;
@@ -2787,6 +2799,13 @@ async fn inspect(root: &Path, options: &Options) -> Result<(), Error> {
                 ..Options::default()
             };
             match command {
+                "retry" => {
+                    let agent = crate::host_agents::list()?.into_iter().find(|agent| agent.name == name).ok_or("Selected agent is no longer configured.")?;
+                    let current = crate::host_lifecycle::runtime(&agent).await?;
+                    if current["run_id"] != observed["run_id"] || current["launch_id"] != observed["launch_id"] || current["agent_state"] != observed["agent_state"] { return Err("Agent state changed. No retry started; review its current state.".into()); }
+                    let result = Box::pin(crate::host_commands::run(host_platform::config_path(), &["agent".into(), "start".into(), name.into(), "--background".into()])).await?;
+                    if result == 0 { Ok(()) } else { Err("The coding harness did not report a successful start; inspect its current state before retrying.".into()) }
+                }
                 "state" => crate::host_commands::print(&state(root, name).await?),
                 "diagnostics" => {
                     let current = crate::host_agents::list()?;
@@ -2864,14 +2883,6 @@ async fn inspect(root: &Path, options: &Options) -> Result<(), Error> {
             eprintln!("Unavailable: {}", safe(&error.to_string()));
         }
     }
-    println!(
-        "Returned to workflow {}; Agent: {}",
-        safe(workflow),
-        selected
-            .as_deref()
-            .map(safe)
-            .unwrap_or_else(|| "none".into())
-    );
     Ok(())
 }
 
@@ -2888,7 +2899,7 @@ async fn run_inner(root: &Path, args: &[String]) -> Result<(), Error> {
         return configure::run(root, &args[1..]).await;
     }
     if args.iter().any(|arg| arg == "--help") {
-        println!("{}", help("inspect"));
+        println!("{}", help(&args[0]));
         return Ok(());
     }
     if args[0] == "observations" {
@@ -2896,6 +2907,50 @@ async fn run_inner(root: &Path, args: &[String]) -> Result<(), Error> {
     }
     let mut options = Options::parse(&args[1..])?;
     options.json |= crate::operator_output::json_requested();
+    if args[0] != "logs"
+        && (options.raw_log
+            || ["event", "request-id", "severity"]
+                .iter()
+                .any(|key| options.scope.contains_key(*key)))
+    {
+        return Err("These event filters apply to logs.".into());
+    }
+    if args[0] == "traffic" && options.positional == ["follow"] {
+        return follow::run(&options).await;
+    }
+    if args[0] == "resources" {
+        let stream = match options
+            .positional
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .as_slice()
+        {
+            [] => None,
+            ["stream", name] => Some((*name).to_owned()),
+            _ => {
+                return Err(crate::cli_spec::usage::RESOURCES.into());
+            }
+        };
+        let mut path = format!(
+            "/admin/resources?deep={}&offset={}",
+            options.deep || stream.is_some(),
+            options.offset
+        );
+        if let Some(stream) = &stream {
+            path.push_str(&format!("&stream={}", encoded(stream)));
+        }
+        let value = admin(root, &path, Method::GET, Value::Null).await?;
+        if options.json {
+            return print_json(&value);
+        }
+        if options.deep || stream.is_some() {
+            resources::show(&value);
+        } else {
+            resources::summary(&value);
+        }
+        return Ok(());
+    }
     if args[0] == "support" && support::handles(&options) {
         return support::run(root, &options).await;
     }
@@ -2930,10 +2985,7 @@ async fn run_inner(root: &Path, args: &[String]) -> Result<(), Error> {
                 .await?
             }
             _ => {
-                return Err(
-                    "use support grants or support preview|apply|revoke|report NAME --file PROPOSAL.json"
-                        .into(),
-                );
+                return Err(crate::cli_spec::usage::SUPPORT.into());
             }
         },
         "helper" => helper(&options).await?,
@@ -3037,12 +3089,30 @@ async fn run_inner(root: &Path, args: &[String]) -> Result<(), Error> {
                     )
                     .await?
                 }
-                _ => return Err("usage: safeyolo approvals --help".into()),
+                _ => return Err(crate::cli_spec::usage::APPROVALS.into()),
             }
         }
-        _ => return Err("usage: safeyolo inspect --help".into()),
+        _ => return Err(crate::cli_spec::usage::INSPECT.into()),
     };
-    if value.get("context").is_some() && value["trust"] == "untrusted" {
+    if args[0] == "logs" && options.raw_log && !options.json {
+        if let Some(events) = value["events"].as_array() {
+            for event in events {
+                println!(
+                    "{}",
+                    crate::coord_operator::signals::json_text(event)?.trim_end()
+                );
+            }
+        }
+        for input in value["inputs"].as_array().into_iter().flatten() {
+            for event in input["events"].as_array().into_iter().flatten() {
+                println!(
+                    "{}",
+                    crate::coord_operator::signals::json_text(&event["record"])?.trim_end()
+                );
+            }
+        }
+        Ok(())
+    } else if value.get("context").is_some() && value["trust"] == "untrusted" {
         if options.json || args[0] == "helper" {
             println!("{}", context_json(&value)?);
             Ok(())

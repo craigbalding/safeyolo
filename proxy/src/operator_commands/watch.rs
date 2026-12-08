@@ -1,28 +1,74 @@
-//! Live approval review uses the existing subscriber, explanation and resolver.
-
+//! Inline approval review over the existing canonical snapshot and resolver.
 use super::*;
-use crate::coord_operator::signals::{WatchUpdate, follow};
+use crate::coord_operator::signals::{WatchUpdate, approval_snapshot, follow};
 use rustyline::{DefaultEditor, ExternalPrinter, error::ReadlineError};
 use std::{
     collections::{BTreeMap, BTreeSet},
+    fmt::Write,
+    io::Write as _,
     sync::{Arc, Mutex},
 };
 
+mod expiry;
+
 #[derive(Default)]
 struct PendingRequests {
+    agent: Option<String>,
     numbered: BTreeMap<usize, Value>,
     next_number: usize,
     deferred: BTreeSet<usize>,
     current: bool,
+    // Freeze the displayed request while its input is being read. Subscriber
+    // updates may update inventory, but never the meaning of an entered key.
+    presented: Option<(usize, Value)>,
+    listed: bool,
+    waiting_count: usize,
+}
+
+fn message(state: &str, fields: &[(&str, &str)]) -> String {
+    crate::cli_spec::template("watch", state, fields)
+}
+
+fn destination(view: &Value) -> String {
+    let host = safe(text(&view["approval"]["target"]));
+    if view["action"]["kind"] == "network_allow" {
+        let port = view["action"]["port"]
+            .as_u64()
+            .or(view["authority"]["port"].as_u64());
+        if let Some(port) = port {
+            return format!(
+                "{}:{port}",
+                if host.contains(':') && !host.starts_with('[') {
+                    format!("[{host}]")
+                } else {
+                    host
+                }
+            );
+        }
+    }
+    host
+}
+
+fn invalid(view: &Value) -> String {
+    let mut keys = choices(view)
+        .into_iter()
+        .map(|(key, _)| key)
+        .collect::<Vec<_>>();
+    keys.extend(["d", "l", "e", "q"]);
+    let last = keys.pop().unwrap();
+    message(
+        "invalid",
+        &[("choices", &format!("{} or {last}", keys.join(", ")))],
+    )
 }
 
 impl PendingRequests {
-    fn replace(&mut self, mut current: BTreeMap<String, Value>, fresh: bool) -> bool {
-        let before = self.numbered.clone();
-        let recovered = fresh && !self.current;
+    fn replace(&mut self, mut current: BTreeMap<String, Value>, fresh: bool) {
+        if let Some(agent) = &self.agent {
+            current.retain(|_, view| view["agent"] == *agent);
+        }
         self.numbered.retain(|number, previous| {
-            let id = text(&previous["approval_id"]);
-            if let Some(value) = current.remove(id) {
+            if let Some(value) = current.remove(text(&previous["approval_id"])) {
                 *previous = value;
                 true
             } else {
@@ -35,403 +81,887 @@ impl PendingRequests {
             self.numbered.insert(self.next_number, value);
         }
         self.current = fresh;
-        recovered || self.numbered != before
     }
 
-    fn render(&self, color: bool) -> Result<String, Error> {
-        if !self.current && self.numbered.is_empty() {
-            return Ok(format!(
-                "{}: unavailable (current count unknown)\n",
-                cue("PENDING APPROVALS", "33", color)
-            ));
-        }
-        let mut output = format!(
-            "{}: {}{}\n",
-            cue("PENDING APPROVALS", "33", color),
-            self.numbered.len(),
-            if self.current {
-                " (current state refreshed)"
-            } else {
-                " (last observed; unavailable or stale)"
-            }
-        );
-        for (number, view) in &self.numbered {
-            output.push_str(&format!(
-                "  #{number}{} agent={} {} → {}\n",
-                if self.deferred.contains(number) {
-                    " [left pending]"
-                } else {
-                    ""
-                },
-                safe(text(&view["agent"])),
-                safe(text(&view["action"]["kind"])),
-                safe(text(&view["approval"]["target"]))
-            ));
-        }
-        if self.current && self.numbered.is_empty() {
-            output.push_str("No pending approval requests. Watching for arrivals.\n");
-        }
-        if let Some(number) = self.numbered.keys().next() {
-            output.push_str(&format!(
-                "Type a displayed request number (for example, {number}) at watch> to review it.\n"
-            ));
-        }
-        Ok(output)
-    }
-}
-
-fn cue(label: &str, code: &str, color: bool) -> String {
-    if color {
-        format!("\x1b[{code}m{label}\x1b[0m")
-    } else {
-        label.into()
-    }
-}
-
-fn line(editor: &mut DefaultEditor, prompt: &str) -> Result<Option<String>, Error> {
-    match editor.readline(prompt) {
-        Ok(answer) => Ok(Some(answer)),
-        Err(ReadlineError::Eof | ReadlineError::Interrupted) => Ok(None),
-        Err(error) => Err(error.into()),
-    }
-}
-
-fn supported(view: &Value) -> bool {
-    matches!(
-        view["action"]["kind"].as_str(),
-        Some(
-            "network_allow"
-                | "credential_allow"
-                | "gateway_route"
-                | "service_authorize"
-                | "contract_binding"
-                | "coord_access"
-                | "coord_collaboration"
-                | "operator_action"
-                | "diagnostic_disclosure"
-                | "policy_snapshot"
-                | "policy_change"
-        )
-    )
-}
-
-// Numbers are display selections only. Resolve only the immutable canonical ID
-// and inspected scope; never look up a new request by its position after input.
-fn review(
-    config: &Path,
-    number: usize,
-    entry: &Value,
-    editor: &mut DefaultEditor,
-    handle: &tokio::runtime::Handle,
-    requests: &Mutex<PendingRequests>,
-    color: bool,
-) -> Result<bool, Error> {
-    let id = entry["approval_id"]
-        .as_str()
-        .ok_or("approval identity unavailable")?;
-    let view = match handle.block_on(approval(config, id, None)) {
-        Ok(view) => view,
-        Err(error) => {
-            println!(
-                "Request #{number} unavailable: {}. Use list to inspect pending requests again.",
-                safe(&error.to_string())
-            );
-            return Ok(true);
-        }
-    };
-    if view["approval_id"] != id || view["agent"] != entry["agent"] {
-        println!("Request #{number} identity changed. Use list to select the current request.");
-        return Ok(true);
-    }
-    println!(
-        "{} #{number} | Agent: {} | Destination: {}",
-        cue("REVIEW", "36", color),
-        safe(text(&view["agent"])),
-        safe(text(&view["approval"]["target"]))
-    );
-    if view["action"]["kind"] == "credential_allow" {
-        println!(
-            "Credential access requested. Observed request: {} on port {}.",
-            safe(text(&view["authority"]["method"])),
-            view["authority"]["port"]
-        );
-        if let Some(credentials) = view["action"]["credentials"].as_array() {
-            for credential in credentials {
-                println!(
-                    "Credential identity: {} (fingerprint, not a provider/account claim)",
-                    safe(text(credential))
+    fn draw(&mut self) -> String {
+        let ready = self
+            .numbered
+            .iter()
+            .filter(|(number, view)| !self.deferred.contains(number) && view["status"] == "pending")
+            .collect::<Vec<_>>();
+        if self.presented.is_some() || self.listed {
+            let count =
+                ready
+                    .len()
+                    .saturating_sub(usize::from(self.presented.as_ref().is_some_and(
+                        |(selected, _)| ready.iter().any(|(number, _)| **number == *selected),
+                    )));
+            if count > self.waiting_count {
+                let additional = count - self.waiting_count;
+                self.waiting_count = count;
+                return format!(
+                    "{}\n",
+                    message("new_arrival", &[("count", &additional.to_string())])
                 );
             }
+            return String::new();
         }
-        println!(
-            "Permission covers all ports, methods and paths at this host. Network and service controls remain."
-        );
-    } else {
-        let effect_is_choice = view["options"].as_array().is_some_and(|options| {
-            options
-                .iter()
-                .any(|option| option["status"] == "available" && option["effect"] == view["effect"])
-        });
-        if !effect_is_choice {
-            println!("{}", safe(text(&view["effect"])));
+        if !self.current {
+            return String::new();
         }
-        if !view["assessment"].is_null() {
-            show_decision_summary(&view);
+        self.waiting_count = ready.len().saturating_sub(usize::from(ready.len() == 1));
+        if let [(number, view)] = ready.as_slice() {
+            self.presented = Some((**number, (*view).clone()));
+            return primary(view);
         }
+        if ready.len() > 1 {
+            self.listed = true;
+            let mut output = format!("{}\n", message("list", &[]));
+            for (number, view) in ready {
+                let agent = safe(text(&view["agent"]));
+                let width = self
+                    .numbered
+                    .values()
+                    .map(|view| text(&view["agent"]).chars().count())
+                    .max()
+                    .unwrap_or(0);
+                writeln!(
+                    output,
+                    "  {number}  {agent:<width$}  {} -> {}",
+                    if view["action"]["kind"] == "credential_allow" {
+                        "Credential"
+                    } else if view["action"]["kind"] == "network_allow" {
+                        "Network"
+                    } else {
+                        text(&view["action"]["kind"])
+                    },
+                    destination(view)
+                )
+                .unwrap();
+            }
+            output.push_str(&message("review_prompt", &[]));
+            return output;
+        }
+        String::new()
     }
-    if let Some(count) = view["request_history"]["equivalent_request_count"].as_u64() {
-        println!("{count} equivalent requests grouped under this decision.");
-    }
-    if view["status"] != "pending" {
-        println!(
-            "Request #{number} is no longer pending. Use list to review the remaining requests."
-        );
-        return Ok(true);
-    }
-    if !supported(&view) {
-        println!(
-            "This request type has no watch decision control. It remains pending. Inspect it with safeyolo approvals show {id} --json and use its specific policy control."
-        );
-        return Ok(true);
-    }
-    let choices: Vec<_> = view["options"]
+}
+
+fn choices(view: &Value) -> Vec<(&str, &str)> {
+    let available = view["options"]
         .as_array()
         .into_iter()
         .flatten()
         .filter(|option| option["status"] == "available")
+        .collect::<Vec<_>>();
+    available
+        .iter()
         .filter_map(|option| {
-            option["id"]
-                .as_str()
-                .map(|id| (id.to_owned(), option["effect"].as_str().unwrap_or("")))
+            let id = option["id"].as_str()?;
+            let key = match id {
+                _ if available.len() == 1 => crate::cli_spec::watch_key("approve"),
+                "run" | "once" => crate::cli_spec::watch_key("approve"),
+                "persistent" | "remembered" => crate::cli_spec::watch_key("persistent"),
+                "session" => crate::cli_spec::watch_key("session"),
+                _ => return None,
+            };
+            Some((key, id))
         })
-        .collect();
-    for (index, (id, effect)) in choices.iter().enumerate() {
-        println!("  {}  {} — {}", index + 1, safe(id), safe(effect));
+        .collect()
+}
+
+fn scope_label(view: &Value, id: &str) -> String {
+    let agent = safe(text(&view["agent"]));
+    let state = match (view["action"]["kind"].as_str(), id) {
+        (Some("credential_allow"), "run") => "allow_credential_run",
+        (Some("credential_allow"), "persistent") => "allow_credential_persistent",
+        (_, "run") => "allow_run",
+        (_, "persistent") => "allow_persistent",
+        (_, "once") => "allow_once",
+        (_, "session") => "allow_session",
+        (_, "remembered") => "allow_remembered",
+        _ => {
+            return view["options"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|option| option["id"] == id)
+                .map(|option| safe(text(&option["effect"])))
+                .unwrap_or_else(|| "Permission unavailable".into());
+        }
+    };
+    message(state, &[("agent", &agent)])
+}
+
+fn display_value(value: &Value) -> String {
+    match value {
+        Value::Array(values) => values
+            .iter()
+            .map(display_value)
+            .collect::<Vec<_>>()
+            .join(", "),
+        Value::Object(_) => safe(&value.to_string()),
+        Value::Null => "unavailable".into(),
+        _ => safe(value.as_str().unwrap_or(&value.to_string())),
     }
-    println!(
-        "  r  Reject: retain the current denial
-  d  Details and expanded explanation
-  l  Leave pending
-  q  Detach"
+}
+
+fn disclosure(view: &Value) -> String {
+    let grant = view["result"]
+        .get("diagnostic_selection")
+        .unwrap_or(&view["action"]["grant"]);
+    let scope = grant.get("diagnostics").unwrap_or(grant);
+    let subjects = grant["targets"]
+        .as_array()
+        .map(|subjects| {
+            subjects
+                .iter()
+                .map(|subject| safe(text(&subject["name"])))
+                .collect::<Vec<_>>()
+                .join(", ")
+        })
+        .unwrap_or_else(|| "unavailable".into());
+    let mut sources = Vec::new();
+    if scope["audit"] == true {
+        sources.push("retained audit events".to_owned());
+    }
+    if scope["runtime"] == true {
+        sources.push("current runtime observations".to_owned());
+    }
+    for category in scope["system_categories"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+    {
+        sources.push(
+            match category {
+                "coord_health" => "Coord health",
+                "audit_health" => "audit health",
+                "resource_summary" => "instance resource summary",
+                "resource_detail" => "selected agents' retained resource details",
+                "resource_instance_detail" => "all instance agents' resource details",
+                "resource_events" => "historical resource conditions",
+                _ => category,
+            }
+            .into(),
+        );
+    }
+    for room in scope["rooms"].as_array().into_iter().flatten() {
+        let mut selected = Vec::new();
+        for key in ["history", "membership", "attention"] {
+            if room[key] == true {
+                selected.push(key);
+            }
+        }
+        sources.push(format!(
+            "room {}: {}",
+            display_value(&room["room_id"]),
+            selected.join(", ")
+        ));
+    }
+    let range = format!(
+        "{} to {}{}",
+        scope["history"]["since"]
+            .as_str()
+            .unwrap_or("retained beginning"),
+        scope["history"]["until"]
+            .as_str()
+            .unwrap_or("future records while access remains active"),
+        if scope["history"]["future"] == true {
+            "; includes selected future records"
+        } else {
+            "; fixed historical range"
+        }
     );
+    message(
+        "disclosure",
+        &[
+            ("subjects", &subjects),
+            ("sources", &sources.join("; ")),
+            ("range", &range),
+            (
+                "lifetime",
+                grant["expires_at"].as_str().unwrap_or("until revoked"),
+            ),
+            (
+                "snapshot",
+                if scope["snapshot"] == true {
+                    "one bounded fixed collection; retained result expires after seven days"
+                } else {
+                    "each read rechecks current authority; previously disclosed bytes cannot be recalled"
+                },
+            ),
+        ],
+    )
+}
+
+pub(super) fn primary(view: &Value) -> String {
+    let agent = safe(text(&view["agent"]));
+    let target = destination(view);
+    let mut output = format!("{agent} -> {target}\n");
+    match view["action"]["kind"].as_str() {
+        Some("credential_allow") => {
+            let count = view["request_history"]["equivalent_request_count"]
+                .as_u64()
+                .unwrap_or(1);
+            let method = safe(text(&view["authority"]["method"]));
+            let port = display_value(&view["authority"]["port"]);
+            let path = view["request_history"]["path"]
+                .as_str()
+                .or(view["authority"]["path"].as_str());
+            writeln!(
+                output,
+                "{}",
+                message(
+                    "credential_observed",
+                    &[
+                        ("method", &method),
+                        (
+                            "path",
+                            &path
+                                .map(|path| format!(" {}", safe(path)))
+                                .unwrap_or_default()
+                        ),
+                        (
+                            "scheme",
+                            &safe(text(&view["authority"]["scheme"])).to_ascii_uppercase()
+                        ),
+                        ("port", &port),
+                        ("count", &count.to_string()),
+                        ("plural", if count == 1 { "" } else { "s" }),
+                        (
+                            "path_state",
+                            if path.is_none() {
+                                "; request path unavailable"
+                            } else {
+                                ""
+                            }
+                        )
+                    ]
+                )
+            )
+            .unwrap();
+            let observations = view["action"]["credential_observations"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|observation| {
+                    format!(
+                        "{} in {}",
+                        match observation["rule"].as_str() {
+                            Some("anthropic") => "Anthropic-pattern value".to_owned(),
+                            Some("unknown_secret") => "unknown_secret".to_owned(),
+                            _ => safe(text(&observation["credential_type"])),
+                        },
+                        safe(text(&observation["header"]))
+                    )
+                })
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect::<Vec<_>>()
+                .join(", ");
+            writeln!(
+                output,
+                "{}",
+                message(
+                    if view["action"]["credential_observations"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .any(|observation| observation["rule"] == "unknown_secret")
+                    {
+                        "credential_detection_unknown"
+                    } else {
+                        "credential_detection"
+                    },
+                    &[(
+                        "detection",
+                        if observations.is_empty() {
+                            "unidentified credential"
+                        } else {
+                            &observations
+                        }
+                    )]
+                )
+            )
+            .unwrap();
+            let credential_count = view["action"]["credentials"].as_array().map_or(0, Vec::len);
+            writeln!(
+                output,
+                "{}",
+                message(
+                    if credential_count > 1 {
+                        "permission_credentials"
+                    } else {
+                        "permission_credential"
+                    },
+                    &[("credential_count", &credential_count.to_string())]
+                )
+            )
+            .unwrap();
+            writeln!(
+                output,
+                "{}",
+                message(
+                    if count == 1 {
+                        "deny_credential"
+                    } else {
+                        "deny_credentials"
+                    },
+                    &[]
+                )
+            )
+            .unwrap();
+        }
+        Some("network_allow") => {
+            let count = view["request_history"]["equivalent_request_count"]
+                .as_u64()
+                .unwrap_or(1);
+            writeln!(
+                output,
+                "{}",
+                message(
+                    "network_observed",
+                    &[
+                        (
+                            "scheme",
+                            &safe(text(&view["authority"]["scheme"])).to_ascii_uppercase()
+                        ),
+                        ("count", &count.to_string()),
+                        ("plural", if count == 1 { "" } else { "s" })
+                    ]
+                )
+            )
+            .unwrap();
+            writeln!(
+                output,
+                "{}",
+                message("network_permission", &[("agent", &agent)])
+            )
+            .unwrap();
+            writeln!(output, "{}", message("deny_network", &[])).unwrap();
+        }
+        Some("diagnostic_disclosure") => {
+            writeln!(output, "{}", disclosure(view)).unwrap();
+            writeln!(output, "{}", message("deny_disclosure", &[])).unwrap();
+        }
+        _ => {
+            writeln!(output, "Effect: {}", safe(text(&view["effect"]))).unwrap();
+            writeln!(output, "{}", message("deny_other", &[])).unwrap();
+        }
+    }
+    for (key, id) in choices(view) {
+        writeln!(output, "  {key}  {}", scope_label(view, id)).unwrap();
+    }
+    output.push_str(&message("common_choices", &[]));
+    output.push('\n');
+    output.push_str(&message("choice_prompt", &[]));
+    output
+}
+
+fn line(editor: &mut DefaultEditor, prompt: &str) -> Result<Option<String>, Error> {
+    match editor.readline(prompt) {
+        Ok(answer) => Ok(Some(answer.trim().to_ascii_lowercase())),
+        Err(ReadlineError::Eof) => Ok(None),
+        Err(ReadlineError::Interrupted) => {
+            Err(std::io::Error::from(std::io::ErrorKind::Interrupted).into())
+        }
+        Err(error) => Err(error.into()),
+    }
+}
+
+fn details(
+    config: &Path,
+    number: usize,
+    view: &Value,
+    editor: &mut DefaultEditor,
+    handle: &tokio::runtime::Handle,
+) -> Result<(), Error> {
+    let id = view["approval_id"]
+        .as_str()
+        .ok_or("approval identity unavailable")?;
+    println!(
+        "{}",
+        message(
+            "details",
+            &[
+                ("agent", text(&view["agent"])),
+                ("number", &number.to_string())
+            ]
+        )
+    );
+    if view["action"]["kind"] == "credential_allow" {
+        let observations = view["action"]["credential_observations"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|observation| {
+                format!(
+                    "{} in {}",
+                    display_value(&observation["credential_type"]),
+                    display_value(&observation["header"])
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        println!(
+            "{}",
+            message(
+                "credential_details",
+                &[
+                    ("method", &display_value(&view["authority"]["method"])),
+                    ("scheme", &display_value(&view["authority"]["scheme"])),
+                    ("target", text(&view["approval"]["target"])),
+                    ("port", &display_value(&view["authority"]["port"])),
+                    (
+                        "path",
+                        view["request_history"]["path"]
+                            .as_str()
+                            .unwrap_or(" (request path unavailable)")
+                    ),
+                    ("detection", &observations)
+                ]
+            )
+        );
+    } else {
+        show_review_fact("  Effect", &view["effect"]);
+    }
+    for (key, id) in choices(view) {
+        println!("  {key}  {}", scope_label(view, id));
+    }
+    if view["action"]["kind"] == "diagnostic_disclosure" {
+        println!("{}", disclosure(view));
+    }
     let context = handle
         .block_on(approval_context(config, id, None, false))
         .ok();
-    let context_usable = context.as_ref().is_some_and(|value| {
+    let usable = context.as_ref().is_some_and(|value| {
         value["context"]["status"] == "answered"
-            || value["context"]["delivery"] != "unavailable"
-                && !value["context"]["delivery"].is_null()
+            || value["context"]["delivery"]
+                .as_str()
+                .is_some_and(|delivery| delivery != "unavailable")
     });
-    if context_usable {
-        println!(
-            "  c  Read agent context (untrusted)
-  ask  Request current context"
-        );
+    if usable {
+        println!("  c  Ask the agent for context");
     }
-    let mut selected_option = None::<String>;
+    println!("{}", message("details_choices", &[]));
     loop {
-        let prompt = format!("Request #{number} [choice / d / r / l / q] > ");
-        let Some(answer) = line(editor, &prompt)? else {
+        match line(editor, &message("details_prompt", &[]))?.as_deref() {
+            None | Some("" | "b") => return Ok(()),
+            Some("i") => show_approval_details(view)?,
+            Some("c") if usable => match handle.block_on(approval_context(
+                config,
+                id,
+                None,
+                context
+                    .as_ref()
+                    .is_none_or(|value| value["context"]["status"] == "none"),
+            )) {
+                Ok(value) if value["context"]["status"] == "answered" => show_context(&value)?,
+                Ok(_) => println!("{}", message("context_requested", &[])),
+                Err(_) => println!("{}", message("context_unavailable", &[])),
+            },
+            _ => println!("Choose i, b{}.", if usable { " or c" } else { "" }),
+        }
+    }
+}
+
+fn review(
+    config: &Path,
+    number: usize,
+    entry: &Value,
+    first: Option<String>,
+    editor: &mut DefaultEditor,
+    handle: &tokio::runtime::Handle,
+    requests: &Mutex<PendingRequests>,
+) -> Result<bool, Error> {
+    let id = entry["approval_id"]
+        .as_str()
+        .ok_or("approval identity unavailable")?;
+    let mut view = entry.clone();
+    let mut first = first;
+    let mut uncertain = false;
+    let mut needs_review = false;
+    loop {
+        let answer = match first.take() {
+            Some(answer) => Some(answer),
+            None => line(editor, "")?,
+        };
+        let Some(answer) = answer else {
             return Ok(false);
         };
-        let trimmed = answer.trim();
-        let normalized = if let Ok(number) = trimmed.parse::<usize>() {
-            choices
-                .get(number.wrapping_sub(1))
-                .map(|(id, _)| format!("approve {id}"))
-                .unwrap_or_else(|| trimmed.to_owned())
-        } else {
-            match trimmed {
-                "r" => "reject".to_owned(),
-                "l" => "later".to_owned(),
-                _ => trimmed.to_owned(),
-            }
-        };
-        let parts: Vec<_> = normalized.split_whitespace().collect();
-        match parts.as_slice() {
-            ["q" | "quit"] => return Ok(false),
-            [] => {
-                println!("No decision selected. Choose a displayed key; l leaves it pending.");
-            }
-            ["later" | "back"] => {
+        match answer.as_str() {
+            "q" => return Ok(false),
+            "" | "l" => {
                 requests
                     .lock()
                     .map_err(|_| "pending view unavailable")?
                     .deferred
                     .insert(number);
-                println!(
-                    "{} No decision sent for request #{number}. Use list or {number} to inspect current pending state.",
-                    cue("UNCHANGED", "33", color)
-                );
+                println!("{}", message("deferred", &[]));
                 return Ok(true);
             }
-            ["list"] => {
-                print!(
-                    "{}",
-                    requests
-                        .lock()
-                        .map_err(|_| "pending view unavailable")?
-                        .render(color)?
-                );
-            }
-            [command @ ("ask" | "context" | "c")] => {
-                if !context_usable {
-                    println!(
-                        "Agent context is unavailable. The displayed decision choices remain usable."
-                    );
+            "e" if !uncertain && !needs_review => details(config, number, &view, editor, handle)?,
+            "r" if uncertain || needs_review => match handle.block_on(approval(config, id, None)) {
+                Ok(current)
+                    if matches!(current["status"].as_str(), Some("approved" | "rejected")) =>
+                {
+                    return Ok(true);
+                }
+                Ok(current) if current["status"] == "pending" => {
+                    if uncertain {
+                        println!("{}", message("not_applied", &[]));
+                    }
+                    uncertain = false;
+                    needs_review = false;
+                    view = current;
+                    print!("{}", primary(&view));
+                    std::io::stdout().flush()?;
                     continue;
                 }
-                match handle.block_on(approval_context(config, id, None, *command == "ask")) {
-                    Ok(context) => show_context(&context)?,
-                    Err(error) => println!(
-                        "Agent context unavailable: {}. Approve/reject remains available.",
-                        safe(&error.to_string())
-                    ),
-                }
-            }
-            ["d" | "details"] => match handle.block_on(explain(config, id, None, None)) {
-                Ok(value) => show_explanation(&value)?,
-                Err(error) => println!(
-                    "Explanation unavailable: {}. Decision choices remain available.",
-                    safe(&error.to_string())
+                _ => println!(
+                    "{}",
+                    message(
+                        if uncertain {
+                            "still_unknown"
+                        } else {
+                            "current_unavailable"
+                        },
+                        &[]
+                    )
                 ),
             },
-            ["explain" | "e"] | ["explain" | "e", _] => {
-                let option = parts.get(1).copied().or(selected_option.as_deref());
-                match handle.block_on(explain(config, id, None, option)) {
-                    Ok(explanation) => {
-                        show_explanation(&explanation)?;
-                        selected_option = explanation["selected_option"]["id"]
-                            .as_str()
-                            .map(str::to_owned);
-                    }
-                    Err(error) => println!("Explanation unavailable: {}", safe(&error.to_string())),
-                }
-            }
-            ["approve"] | ["approve", _] | ["reject"] => {
-                let decision = parts[0];
-                let option = if decision == "approve" {
-                    parts
-                        .get(1)
-                        .map(|value| (*value).to_owned())
-                        .or(selected_option.clone())
+            "a" | "p" | "s" | "d" if !uncertain && !needs_review => {
+                let selected = choices(&view)
+                    .into_iter()
+                    .find(|(key, _)| *key == answer)
+                    .map(|(_, id)| id);
+                if answer != "d" && selected.is_none() {
+                    println!("{}", invalid(&view));
                 } else {
-                    None
-                };
-                if decision == "approve" && option.is_none() && choices.len() > 1 {
-                    println!("Select a displayed number to choose the exact approval scope.");
-                    continue;
-                }
-                // resolve_preview re-reads identity, scope, options and current
-                // status. It reconciles a lost response without replaying POST.
-                match handle.block_on(resolve_preview(
-                    config,
-                    &view,
-                    decision,
-                    None,
-                    option.as_deref(),
-                )) {
-                    Ok(outcome) => {
-                        println!(
-                            "{} Request #{number}: {}",
-                            cue("CANONICAL OUTCOME", "36", color),
-                            safe(text(&outcome["status"]))
-                        );
-                        if outcome["status"] == "pending" || outcome["status"] == "stale" {
+                    // Read current canonical content and effective option availability
+                    // before deciding. Subscriber inventory is not decision authority.
+                    let current = handle.block_on(approval(config, id, None));
+                    match current {
+                        Ok(current)
+                            if matches!(
+                                current["status"].as_str(),
+                                Some("approved" | "rejected")
+                            ) =>
+                        {
                             println!(
-                                "The decision was not applied. Select this request again to review current state."
+                                "{}",
+                                message("resolved", &[("number", &number.to_string())])
                             );
+                            return Ok(true);
                         }
+                        Ok(current)
+                            if current["status"] != "pending"
+                                || !same_approval_review(&current, &view)
+                                || current["options"] != view["options"] =>
+                        {
+                            needs_review = true;
+                            println!("{}", message("stale", &[("number", &number.to_string())]));
+                        }
+                        Err(_) => {
+                            needs_review = true;
+                            println!("{}", message("current_unavailable", &[]));
+                        }
+                        Ok(_) => match handle.block_on(resolve_preview(
+                            config,
+                            &view,
+                            if answer == "d" { "reject" } else { "approve" },
+                            None,
+                            selected,
+                        )) {
+                            Ok(outcome)
+                                if matches!(
+                                    outcome["status"].as_str(),
+                                    Some("stale" | "pending")
+                                ) =>
+                            {
+                                needs_review = true;
+                                println!(
+                                    "{}",
+                                    message("stale", &[("number", &number.to_string())])
+                                );
+                            }
+                            Ok(outcome) => {
+                                if outcome["result"]["applied"] == false
+                                    || outcome["result"]["status"] == "failed"
+                                {
+                                    println!("{}", message("inactive", &[]));
+                                    show_review_fact("Recovery", &outcome["result"]["recovery"]);
+                                } else if answer == "d" && outcome["status"] == "rejected" {
+                                    println!("{}", message("denied", &[]));
+                                }
+                                return Ok(true);
+                            }
+                            Err(error) if error.downcast_ref::<DecisionUnconfirmed>().is_some() => {
+                                uncertain = true;
+                                println!(
+                                    "{}\n{}",
+                                    message("unknown", &[]),
+                                    message("still_unknown", &[])
+                                );
+                            }
+                            Err(_) => {
+                                needs_review = true;
+                                println!("{}", message("current_unavailable", &[]));
+                            }
+                        },
                     }
-                    Err(error) => println!(
-                        "{} Request #{number}: {}. No decision is retried automatically; select this request again to inspect current state.",
-                        cue("DECISION NOT CONFIRMED", "31", color),
-                        safe(&error.to_string())
-                    ),
                 }
-                return Ok(true);
             }
             _ => println!(
-                "Choose a displayed number, r (reject), d (details), l (leave pending), or q (detach)."
+                "{}",
+                if uncertain || needs_review {
+                    message("recovery_invalid", &[])
+                } else {
+                    invalid(&view)
+                }
             ),
         }
+        print!("{}", message("choice_prompt", &[]));
+        std::io::stdout().flush()?;
     }
 }
 
-pub(crate) async fn run(config: &Path, no_color: bool) -> Result<(), Error> {
+pub(crate) async fn run(config: &Path, _no_color: bool, once: bool) -> Result<(), Error> {
+    run_scoped(config, None, once).await
+}
+
+pub(super) async fn run_scoped(
+    config: &Path,
+    agent: Option<String>,
+    once: bool,
+) -> Result<(), Error> {
+    let snapshot = loop {
+        match approval_snapshot(config).await {
+            Ok(snapshot) => break Some(snapshot),
+            Err(error) if !once => {
+                eprintln!("{}", safe(&error.to_string()));
+                break None;
+            }
+            Err(error) => {
+                eprintln!(
+                    "{}",
+                    message(
+                        "unavailable",
+                        &[
+                            (
+                                "instance",
+                                &crate::operator_output::path(config.parent().unwrap_or(config))
+                            ),
+                            ("cause", &safe(&error.to_string()))
+                        ]
+                    )
+                );
+                if crate::terminal_input::choice(
+                    &message("unavailable_prompt", &[]),
+                    &[
+                        crate::cli_spec::watch_key("refresh"),
+                        crate::cli_spec::watch_key("quit"),
+                    ],
+                    Some(crate::cli_spec::watch_key("quit")),
+                    "Choose r or q.",
+                )?
+                .as_deref()
+                    != Some(crate::cli_spec::watch_key("refresh"))
+                {
+                    return Ok(());
+                }
+            }
+        }
+    };
     let config = config.to_owned();
     let handle = tokio::runtime::Handle::current();
-    tokio::task::spawn_blocking(move || host_platform::with_config(config.clone(), || -> Result<(), Error> {
-        let color = !no_color && std::env::var_os("NO_COLOR").is_none()
-            && std::env::var("TERM").is_ok_and(|term| term != "dumb");
-        let mut editor = DefaultEditor::new()?;
-        let mut printer = editor.create_external_printer()?;
-        let requests = Arc::new(Mutex::new(PendingRequests::default()));
-        println!("SafeYolo live approvals | Instance configuration: {}", safe(&config.display().to_string()));
-        println!("Type a displayed request number to review it; list revisits pending requests; later leaves a request pending; q or Ctrl-C detaches. Waiting for current pending state.");
-        let received_requests = requests.clone();
-        let receiving_config = config.clone();
-        let receiver = handle.spawn(async move {
-            let mut stream_current = true;
-            follow(&receiving_config, false, |update| {
-                let output = {
-                    let mut pending = received_requests.lock().map_err(|_| "pending view unavailable")?;
-                    match update {
-                        WatchUpdate::Display(output) => output,
-                        WatchUpdate::Approvals { current, .. } => {
-                            if pending.replace(current, stream_current) { pending.render(color)? } else { String::new() }
-                        }
-                        WatchUpdate::StreamUnavailable(notice) => {
-                            stream_current = false;
-                            pending.current = false;
-                            notice.map(|notice| format!("{}: {notice}\n", cue("STALE / UNAVAILABLE", "31", color))).unwrap_or_default()
-                        }
-                        WatchUpdate::ApprovalsUnavailable(notice) => {
-                            pending.current = false;
-                            format!("{}: {notice}\n", cue("STALE / UNAVAILABLE", "31", color))
-                        }
-                        WatchUpdate::StreamRecovered(notice) => {
-                            stream_current = true;
-                            pending.current = true;
-                            format!("{notice}\n{}", pending.render(color)?)
-                        }
-                        WatchUpdate::Notice(notice) => format!("{notice}\n"),
-                    }
-                };
-                if !output.is_empty() { printer.print(output)?; }
-                Ok(())
-            }).await
-        });
-        let result = (|| -> Result<(), Error> {
-            loop {
-                let Some(answer) = line(&mut editor, "watch> ")? else { break; };
-                let answer = answer.trim();
-                if matches!(answer, "q" | "quit") { break; }
-                if matches!(answer, "" | "list" | "l") {
-                    print!("{}", requests.lock().map_err(|_| "pending view unavailable")?.render(color)?);
-                    continue;
+    tokio::task::spawn_blocking(move || {
+        host_platform::with_config(config.clone(), || -> Result<(), Error> {
+            let mut editor = DefaultEditor::new()?;
+            let requests = Arc::new(Mutex::new(PendingRequests {
+                agent,
+                ..PendingRequests::default()
+            }));
+            if let Some(snapshot) = snapshot {
+                let mut pending = requests.lock().map_err(|_| "pending view unavailable")?;
+                pending.replace(snapshot, true);
+                let output = pending.draw();
+                if output.is_empty() {
+                    println!("{}", message(if once { "empty" } else { "idle" }, &[]));
                 }
-                let selected = answer.trim_start_matches('#').parse::<usize>().ok().and_then(|number| {
-                    requests.lock().ok()?.numbered.get(&number).cloned().map(|entry| (number, entry))
-                });
-                let Some((number, entry)) = selected else {
-                    println!("Choose a current request number or list. Resolved numbers are never reassigned.");
-                    continue;
-                };
-                if !review(&config, number, &entry, &mut editor, &handle, &requests, color)? { break; }
+                print!("{output}");
+                std::io::stdout().flush()?;
             }
-            Ok(())
-        })();
-        receiver.abort();
-        // Release readline's external printer before joining its sender.
-        drop(editor);
-        match handle.block_on(receiver) {
-            Ok(result) => result?,
-            Err(error) if error.is_cancelled() => {},
-            Err(error) => return Err(error.into()),
-        }
-        result?;
-        println!("Detached. Undecided requests remain pending.");
-        Ok(())
-    })).await?
+            let expiry_notices = if !once {
+                let printer = editor.create_external_printer()?;
+                println!("Type expiry to see and extend expiring access.");
+                Some(
+                    handle.spawn(expiry::notify(
+                        config.clone(),
+                        requests
+                            .lock()
+                            .map_err(|_| "pending view unavailable")?
+                            .agent
+                            .clone(),
+                        printer,
+                    )),
+                )
+            } else {
+                None
+            };
+            let receiver = if !once {
+                let mut printer = editor.create_external_printer()?;
+                let received = requests.clone();
+                let source = config.clone();
+                Some(handle.spawn(async move {
+                    follow(&source, false, |update| {
+                        let output = {
+                            let mut pending =
+                                received.lock().map_err(|_| "pending view unavailable")?;
+                            match update {
+                                WatchUpdate::Approvals { current, .. } => {
+                                    pending.replace(current, true);
+                                    pending.draw()
+                                }
+                                WatchUpdate::Display(output) => output,
+                                WatchUpdate::StreamUnavailable(notice) => {
+                                    pending.current = false;
+                                    notice
+                                        .map(|notice| format!("{notice}\n"))
+                                        .unwrap_or_default()
+                                }
+                                WatchUpdate::ApprovalsUnavailable(notice) => {
+                                    pending.current = false;
+                                    format!("{notice}\nPending requests are unknown.\n")
+                                }
+                                WatchUpdate::StreamRecovered(notice)
+                                | WatchUpdate::ApprovalsRecovered(notice) => {
+                                    let mut output = format!("{notice}\n");
+                                    if pending.numbered.is_empty() {
+                                        writeln!(output, "{}", message("empty", &[]))?;
+                                    }
+                                    output
+                                }
+                                WatchUpdate::Notice(notice) => format!("{notice}\n"),
+                            }
+                        };
+                        if !output.is_empty() {
+                            printer.print(output)?;
+                        }
+                        Ok(())
+                    })
+                    .await
+                }))
+            } else {
+                None
+            };
+            let result = (|| -> Result<(), Error> {
+                loop {
+                    if once {
+                        let pending = requests.lock().map_err(|_| "pending view unavailable")?;
+                        if pending
+                            .numbered
+                            .keys()
+                            .all(|number| pending.deferred.contains(number))
+                        {
+                            break;
+                        }
+                    }
+                    let Some(answer) = line(&mut editor, "")? else {
+                        break;
+                    };
+                    if !once && answer == "expiry" {
+                        let agent = requests
+                            .lock()
+                            .map_err(|_| "pending view unavailable")?
+                            .agent
+                            .clone();
+                        expiry::review(&config, agent.as_deref(), &mut editor, &handle)?;
+                        continue;
+                    }
+                    let selected = {
+                        let mut pending =
+                            requests.lock().map_err(|_| "pending view unavailable")?;
+                        if let Some((number, view)) = pending.presented.clone() {
+                            Some((number, view, Some(answer.clone())))
+                        } else if answer == "l" || answer.is_empty() {
+                            let numbers = pending.numbered.keys().copied().collect::<Vec<_>>();
+                            pending.deferred.extend(numbers);
+                            pending.listed = false;
+                            println!("{}", message("deferred", &[]));
+                            continue;
+                        } else if answer == "q" {
+                            None
+                        } else if let Ok(number) = answer.parse::<usize>() {
+                            pending.numbered.get(&number).cloned().map(|view| {
+                                pending.presented = Some((number, view.clone()));
+                                pending.waiting_count = pending.numbered.len().saturating_sub(1);
+                                print!("{}", primary(&view));
+                                let _ = std::io::stdout().flush();
+                                (number, view, None)
+                            })
+                        } else {
+                            None
+                        }
+                    };
+                    if answer == "q" && selected.is_none() {
+                        break;
+                    }
+                    if let Some((number, view, first)) = selected {
+                        if !review(
+                            &config,
+                            number,
+                            &view,
+                            first,
+                            &mut editor,
+                            &handle,
+                            &requests,
+                        )? {
+                            break;
+                        }
+                        let snapshot = handle.block_on(approval_snapshot(&config))?;
+                        let mut pending =
+                            requests.lock().map_err(|_| "pending view unavailable")?;
+                        pending.presented = None;
+                        pending.listed = false;
+                        pending.replace(snapshot, true);
+                        print!("{}", pending.draw());
+                    } else {
+                        if once {
+                            eprintln!("Choose a displayed request number, l or q.");
+                        } else {
+                            eprintln!("Choose a displayed request number, expiry, l or q.");
+                        }
+                    }
+                    std::io::stdout().flush()?;
+                    if once {
+                        let pending = requests.lock().map_err(|_| "pending view unavailable")?;
+                        if pending
+                            .numbered
+                            .keys()
+                            .all(|number| pending.deferred.contains(number))
+                        {
+                            break;
+                        }
+                    }
+                }
+                Ok(())
+            })();
+            if let Some(notices) = expiry_notices {
+                notices.abort();
+            }
+            if let Some(receiver) = receiver {
+                receiver.abort();
+                drop(editor);
+                match handle.block_on(receiver) {
+                    Ok(result) => result?,
+                    Err(error) if error.is_cancelled() => {}
+                    Err(error) => return Err(error.into()),
+                }
+            }
+            result
+        })
+    })
+    .await?
 }

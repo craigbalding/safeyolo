@@ -12,7 +12,7 @@ use std::{
 pub const HELPER: &str = "/safeyolo/safeyolo-guest";
 pub const WRAPPER: &[u8] = b"#!/bin/sh\n# SafeYolo configured-command observation\nif [ ! -x /safeyolo/safeyolo-guest ]; then\n    echo 'Required guest helper is missing: /safeyolo/safeyolo-guest; restage the installed guest assets' >&2\n    exit 127\nfi\nexec /safeyolo/safeyolo-guest observe exec -- \"$0.payload\" \"$@\"\n";
 
-pub(crate) fn payload_identity(path: &Path) -> Result<Value, Error> {
+pub fn payload_identity(path: &Path) -> Result<Value, Error> {
     let info = fs::symlink_metadata(path)?;
     if !info.is_file() && !info.file_type().is_symlink() {
         return Err(format!("preserving unrecognized command payload {}", path.display()).into());
@@ -25,7 +25,7 @@ pub(crate) fn payload_identity(path: &Path) -> Result<Value, Error> {
     ]))
 }
 
-pub(crate) fn write_json(path: &Path, value: &Value) -> Result<(), Error> {
+pub fn write_json(path: &Path, value: &Value) -> Result<(), Error> {
     write_json_with_mode(path, value, 0o600)
 }
 
@@ -56,6 +56,14 @@ pub fn read_state(path: &Path) -> Result<Option<Value>, Error> {
 }
 
 pub(crate) fn read_state_bounded(path: &Path, limit: u64) -> Result<Option<Value>, Error> {
+    let Some((file, _)) = open_state(path)? else {
+        return Ok(None);
+    };
+    read_open_state_bounded(&file, limit).map(Some)
+}
+
+/// Use the same no-follow regular-file boundary for descriptor-bound status reads.
+pub(crate) fn open_state(path: &Path) -> Result<Option<(fs::File, fs::Metadata)>, Error> {
     let file = match fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
@@ -65,16 +73,21 @@ pub(crate) fn read_state_bounded(path: &Path, limit: u64) -> Result<Option<Value
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error.into()),
     };
-    if !file.metadata()?.is_file() {
+    let metadata = file.metadata()?;
+    if !metadata.is_file() {
         return Err("command state must be a regular file; completion is unverified".into());
     }
+    Ok(Some((file, metadata)))
+}
+
+pub(crate) fn read_open_state_bounded(file: &fs::File, limit: u64) -> Result<Value, Error> {
     let mut source = Vec::new();
     file.take(limit.saturating_add(1))
         .read_to_end(&mut source)?;
     if source.len() as u64 > limit {
         return Err("command state exceeds the diagnostic limit".into());
     }
-    Ok(Some(serde_json::from_slice(&source)?))
+    Ok(serde_json::from_slice(&source)?)
 }
 
 pub(crate) fn copy_executable(source: &Path, destination: &Path, mode: u32) -> Result<(), Error> {

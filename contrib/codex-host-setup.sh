@@ -12,6 +12,7 @@
 # See contrib/HOST_SCRIPT_GUIDE.md for the contract.
 
 set -euo pipefail
+umask 077
 
 : "${SAFEYOLO_AGENT_NAME:?run via agent create/configure --host-script (see HOST_SCRIPT_GUIDE.md)}"
 : "${SAFEYOLO_AGENT_HOME:?run via agent create/configure --host-script (see HOST_SCRIPT_GUIDE.md)}"
@@ -30,10 +31,7 @@ stage_safeyolo_context "$AGENT_HOME" codex
 # The curated @codex-coord wrapper opts into a deterministic guest-side
 # supervisor. Normal @codex runs never enter this branch.
 if [ "${SAFEYOLO_CODEX_COORD_SUPERVISOR:-0}" = "1" ]; then
-    # Native staging uses the host executable and a checked Linux guest artifact.
-    # shellcheck source=lib/stage-coord-native.sh
-    . "$SCRIPT_DIR/lib/stage-coord-native.sh"
-    stage_coord_native "$AGENT_HOME"
+    # Shared context has already staged the checked runtime and set coord_host.
     snapshot=${SAFEYOLO_FACTORY_SNAPSHOT:-${SAFEYOLO_CODEX_FACTORY_SNAPSHOT:-}}
     if [ -n "$snapshot" ]; then
         role=${SAFEYOLO_FACTORY_ROLE:-${SAFEYOLO_CODEX_FACTORY_ROLE:-}}
@@ -68,15 +66,13 @@ if [ "${SAFEYOLO_CODEX_COORD_SUPERVISOR:-0}" = "1" ]; then
 fi
 
 # --- Stage and register the coord MCP server ---------------------------------
-# The shared bootstrap stages the native adapter and preserves harness config.
+# Register against the runtime staged by shared context, preserving harness config.
 if [ "${SAFEYOLO_CODEX_COORD_SUPERVISOR:-0}" = "1" ] &&
    [ "${SAFEYOLO_FACTORY_PREPARE_ONLY:-0}" != "1" ]; then
-    "$SCRIPT_DIR/coord-mcp-bootstrap.sh" \
-        --home "$AGENT_HOME" \
-        --harness codex \
+    stage_coord_mcp "$AGENT_HOME" codex \
         --require-agent-local
 else
-    "$SCRIPT_DIR/coord-mcp-bootstrap.sh" --home "$AGENT_HOME" --harness codex
+    stage_coord_mcp "$AGENT_HOME" codex
 fi
 
 echo "codex-host-setup: $SAFEYOLO_AGENT_NAME ready at $AGENT_HOME"

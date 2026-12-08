@@ -1,5 +1,7 @@
 //! Prepare the installed guest inputs for one stopped sandbox incarnation.
 
+pub(crate) use safeyolo_boot::stage_skills;
+
 use crate::{Error, host_agents::Agent, host_platform::config_dir};
 use serde_json::{Value, json};
 use std::{
@@ -185,7 +187,7 @@ pub(crate) async fn setup(
 ) -> Result<(), Error> {
     let root = config_dir();
     let home = root.join("agents").join(&agent.name).join("home");
-    fs::create_dir_all(&home)?;
+    crate::coord_setup::directory(&home)?;
     let script = Path::new(
         agent
             .host_script
@@ -194,7 +196,7 @@ pub(crate) async fn setup(
     )
     .canonicalize()?;
     validate_script_for_agent(agent, script.to_str().ok_or("invalid host script path")?)?;
-    let mut command = tokio::process::Command::new(script);
+    let mut command = tokio::process::Command::new(&script);
     command
         .stdout(std::process::Stdio::from(std::io::stderr()))
         .env("SAFEYOLO_AGENT_NAME", &agent.name)
@@ -235,17 +237,65 @@ pub(crate) async fn setup(
                 if preparing { "1" } else { "0" },
             );
     }
-    let result = command.status().await?;
+    let shipped = ["claude-host-setup.sh", "codex-host-setup.sh"]
+        .iter()
+        .any(|name| {
+            root.join("assets/contrib")
+                .join(name)
+                .canonicalize()
+                .is_ok_and(|candidate| candidate == script)
+        });
+    let result = if shipped {
+        // The parent already presented host setup and workspace consent.
+        // Retain failed helper diagnostics; successful plumbing is not a screen.
+        let output = command
+            .stdin(std::process::Stdio::inherit())
+            .output()
+            .await?;
+        if !output.status.success() {
+            return Err(format!(
+                "Host setup failed ({}): {}. Saved state retained.",
+                output.status,
+                crate::network_guard::sanitize_with_limit(
+                    &String::from_utf8_lossy(&output.stderr),
+                    usize::MAX
+                )
+            )
+            .into());
+        }
+        output.status
+    } else {
+        command.status().await?
+    };
     if !result.success() {
         return Err(format!(
             "host setup script failed ({result}); saved configuration is unchanged"
         )
         .into());
     }
+    crate::coord_supervisor::atomic_write(
+        &root
+            .join("agents")
+            .join(&agent.name)
+            .join("host-setup.json"),
+        &serde_json::to_vec(&setup_identity(agent)?)?,
+        0o600,
+    )?;
     Ok(())
 }
 
-pub(crate) async fn stage(agent: &Agent, ip: &str, run_id: &str) -> Result<Value, Error> {
+pub(crate) fn setup_identity(agent: &Agent) -> Result<Value, Error> {
+    let script = std::fs::canonicalize(
+        agent
+            .host_script
+            .as_deref()
+            .ok_or("host script is missing")?,
+    )?;
+    Ok(json!({"agent_id":agent.id,"script":script,
+        "sha256":crate::coord_setup::sha256(&std::fs::read(&script)?)}))
+}
+
+pub async fn stage(agent: &Agent, ip: &str, run_id: &str) -> Result<Value, Error> {
     validate_sandbox(agent)?;
     let root = config_dir();
     crate::instance::verify_guest_assets(&root)?;
@@ -255,9 +305,10 @@ pub(crate) async fn stage(agent: &Agent, ip: &str, run_id: &str) -> Result<Value
     let home = directory.join("home");
     let share = directory.join("config-share");
     let status = directory.join("status");
-    for path in [&directory, &home, &share, &status] {
+    for path in [&directory, &share, &status] {
         fs::create_dir_all(path)?;
     }
+    crate::coord_setup::directory(&home)?;
     crate::signals::stage_startup(&root, &agent.name, run_id)?;
     let workspace = workspace(
         Path::new(agent.folder.as_deref().ok_or("missing workspace")?),
@@ -293,7 +344,8 @@ pub(crate) async fn stage(agent: &Agent, ip: &str, run_id: &str) -> Result<Value
     }
     let previous = crate::guest_commands::read_state(&share.join("host-launch-context.json"))?
         .unwrap_or(Value::Null);
-    let context = json!({"generation":run_id,"agent_id":agent.id,"ip":ip,"workspace":workspace,"memory_mb":agent.memory_mb.unwrap_or(4096),
+    let mut context = json!({"generation":run_id,"agent_id":agent.id,"ip":ip,"workspace":workspace,"memory_mb":agent.memory_mb.unwrap_or(4096),
+        "kfence_sample_interval_ms":agent.kfence_sample_interval_ms,
         "guest_inputs":guest_inputs,"host_package":host_package,
         "extra_shares":shares.iter().map(|(host,guest,ro)| json!({"host_path":host,"guest_path":guest,"read_only":ro})).collect::<Vec<_>>(),
         "writable_mounts":shares.iter().filter(|(_,_,ro)| !ro).map(|(host,_,_)| host).collect::<Vec<_>>(),
@@ -390,6 +442,7 @@ pub(crate) async fn stage(agent: &Agent, ip: &str, run_id: &str) -> Result<Value
         }
         let rootfs = rootfs.canonicalize()?;
         let spec = oci(
+            run_id,
             &root,
             &directory,
             &rootfs,
@@ -403,165 +456,28 @@ pub(crate) async fn stage(agent: &Agent, ip: &str, run_id: &str) -> Result<Value
     }
     // Select the new context and command wrappers only after host preparation
     // succeeds. Command staging restores unwrapped inputs if publication fails.
-    crate::guest_commands::stage(&home, &share, &host_package.join("assets/guest"), context)
-}
-
-async fn stage_skills(source: &Path, share: &Path) -> Result<(), Error> {
-    if !source.join("safeyolo/SKILL.md").is_file() {
+    context["vmcore"] =
+        crate::kernel_vmcore::stage(agent, &share, &guest_inputs, run_id, &previous)?;
+    let staged = crate::guest_commands::stage(
+        &home,
+        &share,
+        &host_package.join("assets/guest"),
+        context.clone(),
+    );
+    if let Err(error) = &staged
+        && let Err(cleanup) = crate::kernel_vmcore::release_unused(&context)
+    {
         return Err(format!(
-            "installed SafeYolo skills are missing: {}",
-            source.display()
+            "{error}; unused vmcore storage retained at {}: {cleanup}",
+            context["vmcore"]["host_directory"]
         )
         .into());
     }
-    // Replace the stopped guest's whole skill tree so removed files cannot
-    // survive an artifact refresh. Keep the prior tree if staging fails.
-    let temporary = tempfile::TempDir::new_in(share)?;
-    let staged = temporary.path().join("skills");
-    let copied = tokio::process::Command::new("cp")
-        .arg("-R")
-        .arg(source)
-        .arg(&staged)
-        .status()
-        .await?;
-    if !copied.success() {
-        return Err("could not stage installed SafeYolo skills; prior skills remain intact".into());
-    }
-    let destination = share.join("skills");
-    let backup = temporary.path().join("previous");
-    let previous = destination.try_exists()?;
-    if previous {
-        fs::rename(&destination, &backup)?;
-    }
-    if let Err(error) = fs::rename(&staged, &destination) {
-        if previous {
-            fs::rename(&backup, &destination)?;
-        }
-        return Err(error.into());
-    }
-    Ok(())
+    staged
 }
 
 #[cfg(target_os = "linux")]
-// Keep the staged filesystem paths and the two guest modes explicit at this
-// boundary rather than introducing another configuration record for OCI output.
-#[allow(clippy::too_many_arguments)]
-fn oci(
-    root: &Path,
-    directory: &Path,
-    rootfs: &Path,
-    guest_inputs: &Path,
-    workspace: &Path,
-    shares: &[(PathBuf, String, bool)],
-    ephemeral: bool,
-    nested_docker: bool,
-) -> Result<Value, Error> {
-    let name = directory
-        .file_name()
-        .and_then(|name| name.to_str())
-        .ok_or("agent directory has no name")?;
-    let bind = |host: &Path, guest: &str, ro: bool| json!({"destination":guest,"type":"bind","source":host,"options":if ro {vec!["rbind","ro","nosuid","nodev"]} else {vec!["rbind","rw","nosuid","nodev","dcache=0"]}});
-    let mut mounts = vec![
-        json!({"destination":"/proc","type":"proc","source":"proc"}),
-        json!({"destination":"/dev","type":"tmpfs","source":"tmpfs","options":["nosuid","strictatime","mode=755","size=65536k"]}),
-        json!({"destination":"/sys","type":"sysfs","source":"sysfs","options":["nosuid","noexec","nodev","ro"]}),
-        json!({"destination":"/tmp","type":"tmpfs","source":"tmpfs","options":["nosuid","nodev","mode=1777"]}),
-        bind(workspace, "/workspace", false),
-        bind(&directory.join("config-share"), "/safeyolo", true),
-        bind(&directory.join("status"), "/safeyolo-status", false),
-        bind(&directory.join("home"), "/home/agent", false),
-        bind(
-            &root.join("certs/mitmproxy-ca-cert.pem"),
-            "/usr/local/share/ca-certificates/safeyolo.crt",
-            true,
-        ),
-        bind(&directory.join("proxy"), "/safeyolo/proxy", true),
-    ];
-    if nested_docker {
-        // This is gVisor's virtual cgroup filesystem, not a bind of host
-        // cgroups. The outer sandbox keeps its existing host resource limits.
-        mounts.push(json!({"destination":"/sys/fs/cgroup","type":"cgroup","source":"cgroup","options":["nosuid","noexec","nodev","rw"]}));
-    }
-    // runsc's file-backed tmpfs upper disappears with the sandbox. Keep the
-    // native queues in this agent's existing overlay directory instead. A
-    // reset of that directory removes them; memory mode uses the fresh rootfs.
-    if !ephemeral
-        && rootfs
-            .join("usr/local/lib/safeyolo/scheduling.sh")
-            .is_file()
-    {
-        let spool = directory.join("overlay/var/spool/cron");
-        fs::create_dir_all(&spool)?;
-        mounts.push(bind(&spool, "/var/spool/cron", false));
-    }
-    // Extra sources are served by isolated Gofers after runsc start. Their
-    // guest targets are prepared inside the sentry, not through host home
-    // paths. An OCI bind would leave the source in the root Gofer tree.
-    let caches = directory.join("cache-paths.txt");
-    let caches = if caches.is_file() {
-        caches
-    } else {
-        guest_inputs.join("cache-paths.txt")
-    };
-    if caches.is_file() {
-        for guest in fs::read_to_string(caches)?
-            .lines()
-            .filter(|line| !line.is_empty())
-        {
-            if shares.iter().any(|(_, selected, _)| selected == guest) {
-                continue;
-            }
-            if !Path::new(guest).is_absolute()
-                || Path::new(guest)
-                    .components()
-                    .any(|part| part == std::path::Component::ParentDir)
-            {
-                return Err("invalid rootfs cache path".into());
-            }
-            let host = directory.join("cache").join(guest.trim_start_matches('/'));
-            fs::create_dir_all(&host)?;
-            fs::set_permissions(&host, fs::Permissions::from_mode(0o755))?;
-            mounts.push(bind(&host, guest, false));
-        }
-    }
-    let mut caps = vec![
-        "CAP_CHOWN",
-        "CAP_DAC_OVERRIDE",
-        "CAP_FOWNER",
-        "CAP_FSETID",
-        "CAP_KILL",
-        "CAP_SETGID",
-        "CAP_SETUID",
-        "CAP_SETPCAP",
-        "CAP_NET_BIND_SERVICE",
-        "CAP_SYS_CHROOT",
-        "CAP_NET_ADMIN",
-        "CAP_MKNOD",
-        "CAP_AUDIT_WRITE",
-        "CAP_SETFCAP",
-        "CAP_SYS_PTRACE",
-    ];
-    if nested_docker {
-        // runc needs mounts and namespaces inside the sentry. Guest
-        // capabilities are never granted to the host kernel. Host networking
-        // and bridge=none avoid a need for raw or packet-socket writes.
-        caps.push("CAP_SYS_ADMIN");
-    }
-    let syscalls = if nested_docker {
-        json!([])
-    } else {
-        json!([{"names":["unshare"],"action":"SCMP_ACT_ERRNO","errnoRet":1}])
-    };
-    Ok(
-        json!({"ociVersion":"1.0.0","root":{"path":rootfs,"readonly":false},"hostname":name,
-        "process":{"terminal":false,"user":{"uid":0,"gid":0},"cwd":"/",
-            "args":["/bin/bash","-c","while [ ! -f /safeyolo/per-run-go ]; do /bin/sleep 0.1; done; export BASH_ENV=/etc/mise-activate.sh; mkdir -p /var/log /safeyolo-status && : > /safeyolo-status/boot.log && ln -sf /safeyolo-status/boot.log /var/log/safeyolo-boot.log && exec /safeyolo/guest-init >> /safeyolo-status/boot.log 2>&1"],
-            "env":["PATH=/home/agent/.mise/shims:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin","HOME=/home/agent","USER=agent","TERM=xterm-256color","BASH_ENV=","MISE_DATA_DIR=/home/agent/.mise","MISE_CONFIG_DIR=/home/agent/.mise","MISE_CACHE_DIR=/home/agent/.mise/cache","MISE_OVERRIDE_CONFIG_FILENAMES=/etc/safeyolo/mise-project-config-disabled.toml","MISE_OVERRIDE_TOOL_VERSIONS_FILENAMES=none"],
-            "capabilities":{"bounding":caps,"effective":caps,"permitted":caps,"ambient":caps},"rlimits":[{"type":"RLIMIT_NOFILE","hard":65536,"soft":65536}],"noNewPrivileges":false},
-        "mounts":mounts,"linux":{"namespaces":[{"type":"pid"},{"type":"ipc"},{"type":"uts"},{"type":"mount"}],"seccomp":{"defaultAction":"SCMP_ACT_ALLOW","architectures":["SCMP_ARCH_X86_64","SCMP_ARCH_AARCH64"],"syscalls":syscalls}}}),
-    )
-}
-
+pub(crate) use safeyolo_boot::oci;
 #[cfg(test)]
 mod mount_tests {
     use super::*;
@@ -574,9 +490,31 @@ mod mount_tests {
         let root = fixture.path();
         let directory = root.join("agents/alice");
         fs::create_dir_all(&directory).unwrap();
-        let ordinary = oci(root, &directory, root, root, root, &[], false, false).unwrap();
+        let ordinary = oci(
+            "test-generation",
+            root,
+            &directory,
+            root,
+            root,
+            root,
+            &[],
+            false,
+            false,
+        )
+        .unwrap();
         assert_eq!(ordinary["hostname"], "alice");
-        let nested = oci(root, &directory, root, root, root, &[], false, true).unwrap();
+        let nested = oci(
+            "test-generation",
+            root,
+            &directory,
+            root,
+            root,
+            root,
+            &[],
+            false,
+            true,
+        )
+        .unwrap();
         let mut expected_mounts = ordinary["mounts"].as_array().unwrap().clone();
         expected_mounts.push(json!({"destination":"/sys/fs/cgroup","type":"cgroup","source":"cgroup","options":["nosuid","noexec","nodev","rw"]}));
         assert_eq!(nested["mounts"], json!(expected_mounts));
@@ -620,6 +558,7 @@ mod mount_tests {
             ),
         ];
         let spec = oci(
+            "test-generation",
             root,
             &directory,
             &root.join("rootfs"),
@@ -669,13 +608,30 @@ mod mount_tests {
         let root = fixture.path();
         let directory = root.join("agents/alice");
         fs::create_dir_all(&directory).unwrap();
-        let spec = oci(root, &directory, root, root, root, &[], false, false).unwrap();
+        let spec = oci(
+            "test-generation",
+            root,
+            &directory,
+            root,
+            root,
+            root,
+            &[],
+            false,
+            false,
+        )
+        .unwrap();
         assert!(
             spec["process"]["env"]
                 .as_array()
                 .unwrap()
                 .iter()
                 .any(|value| value == "BASH_ENV=")
+        );
+        assert!(
+            spec["process"]["env"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("SAFEYOLO_RELAY_RUN_ID=test-generation"))
         );
         let entry = spec["process"]["args"][2].as_str().unwrap();
         let prefix = entry.split_once("mkdir -p /var/log").unwrap().0;
@@ -704,71 +660,6 @@ mod mount_tests {
                 .success()
         );
         assert_eq!(fs::read_to_string(started).unwrap(), "started");
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn scheduler_spool_is_per_agent_and_survives_boot_staging() {
-        let fixture = tempfile::tempdir().unwrap();
-        let root = fixture.path();
-        let rootfs = root.join("rootfs");
-        let alice = root.join("agents/alice");
-        let bob = root.join("agents/bob");
-        let spool = alice.join("overlay/var/spool/cron");
-        fs::create_dir_all(&rootfs).unwrap();
-        let spec = |directory: &Path, ephemeral| {
-            oci(root, directory, &rootfs, root, root, &[], ephemeral, false).unwrap()
-        };
-        let mounted_spool = |spec: Value| {
-            spec["mounts"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .find(|mount| mount["destination"] == "/var/spool/cron")
-                .cloned()
-        };
-        // Custom images that omit the integration need no new bind target.
-        assert!(mounted_spool(spec(&alice, false)).is_none());
-        assert!(!spool.exists());
-        fs::create_dir_all(rootfs.join("usr/local/lib/safeyolo")).unwrap();
-        fs::write(rootfs.join("usr/local/lib/safeyolo/scheduling.sh"), "").unwrap();
-        let mount = mounted_spool(spec(&alice, false)).unwrap();
-        assert_eq!(mount["source"], json!(spool));
-        for option in ["rw", "nosuid", "nodev"] {
-            assert!(
-                mount["options"]
-                    .as_array()
-                    .unwrap()
-                    .contains(&json!(option))
-            );
-        }
-        for job in ["crontabs/agent", "atjobs/a00001000000"] {
-            let path = spool.join(job);
-            fs::create_dir_all(path.parent().unwrap()).unwrap();
-            fs::write(&path, job).unwrap();
-            fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
-        }
-        // A later run must reuse the queues without rewriting job metadata.
-        assert_eq!(mounted_spool(spec(&alice, false)).unwrap(), mount);
-        for job in ["crontabs/agent", "atjobs/a00001000000"] {
-            assert_eq!(fs::read_to_string(spool.join(job)).unwrap(), job);
-            assert_eq!(fs::metadata(spool.join(job)).unwrap().mode() & 0o777, 0o600);
-        }
-        let bob_spool = bob.join("overlay/var/spool/cron");
-        assert_eq!(
-            mounted_spool(spec(&bob, false)).unwrap()["source"],
-            json!(bob_spool)
-        );
-        assert_eq!(fs::read_dir(&bob_spool).unwrap().count(), 0);
-        assert!(mounted_spool(spec(&alice, true)).is_none());
-        assert!(spool.join("crontabs/agent").is_file());
-        // Reset/removal of the existing overlay also discards the queues.
-        fs::remove_dir_all(alice.join("overlay")).unwrap();
-        spec(&alice, false);
-        assert_eq!(fs::read_dir(&spool).unwrap().count(), 0);
-        fs::remove_dir_all(bob.join("overlay")).unwrap();
-        fs::write(bob.join("overlay"), "not a directory").unwrap();
-        assert!(oci(root, &bob, &rootfs, root, root, &[], false, false).is_err());
     }
 
     #[test]
@@ -856,255 +747,5 @@ mod mount_tests {
                 .contains("mount requires")
             );
         }
-    }
-}
-
-#[cfg(test)]
-mod package_tests {
-    use super::*;
-
-    #[cfg(target_os = "linux")]
-    #[tokio::test]
-    async fn boot_stages_selected_rootfs_and_caches_together_without_discovery() {
-        let fixture = tempfile::tempdir().unwrap();
-        let root = fixture.path();
-        fs::write(root.join("config.toml"), "").unwrap();
-        let mapping = crate::linux_host::mapping_for_root(root).unwrap();
-        let platform = if std::env::consts::ARCH == "aarch64" {
-            "arm64"
-        } else {
-            "amd64"
-        };
-        fs::write(root.join("package-info"), format!(
-            "source_commit={}\nprofile=debug\nplatform=linux-{platform}\nminimum_runtime=2.34\nguest_compatibility=v1\nguest_repository={}\nguest_discovery_tag=compat-v1\n",
-            "a".repeat(40), crate::guest_oci::REPOSITORY,
-        )).unwrap();
-        fs::create_dir_all(root.join("assets/guest")).unwrap();
-        for name in [
-            "guest-init",
-            "guest-init-static",
-            "guest-init-per-run",
-            "guest-proxy-forwarder",
-            "guest-shell-bridge",
-            "guest-desktop",
-        ] {
-            fs::write(root.join("assets/guest").join(name), "#!/bin/sh\n").unwrap();
-        }
-        fs::write(
-            root.join("assets/guest/safeyolo-guest"),
-            b"\x7fELF0000000000000000",
-        )
-        .unwrap();
-        fs::create_dir_all(root.join("assets/skills/safeyolo")).unwrap();
-        fs::write(root.join("assets/skills/safeyolo/SKILL.md"), "fixture").unwrap();
-        fs::create_dir(root.join("certs")).unwrap();
-        fs::write(root.join("certs/mitmproxy-ca-cert.pem"), "fixture CA").unwrap();
-        for version in ["g1", "g2"] {
-            let inputs = root.join(version);
-            for path in [
-                "etc",
-                "workspace",
-                "safeyolo",
-                "safeyolo-status",
-                "home/agent",
-                "usr/local/share/ca-certificates",
-            ] {
-                fs::create_dir_all(inputs.join("rootfs-tree").join(path)).unwrap();
-            }
-            fs::write(
-                inputs.join("rootfs-tree/usr/local/share/ca-certificates/safeyolo.crt"),
-                "",
-            )
-            .unwrap();
-            fs::write(
-                inputs.join("cache-paths.txt"),
-                format!("/var/cache/{version}\n"),
-            )
-            .unwrap();
-            // Synthetic staging inputs use the selected host mapping.
-            // Archive ownership is checked separately.
-            let tree = inputs.join("rootfs-tree");
-            fs::set_permissions(&tree, fs::Permissions::from_mode(0o777)).unwrap();
-            assert!(
-                std::process::Command::new("sudo")
-                    .args(["-n", "chown"])
-                    .arg(format!("{}:{}", mapping.uid_base, mapping.gid_base))
-                    .arg(&tree)
-                    .status()
-                    .unwrap()
-                    .success()
-            );
-        }
-        fs::create_dir(root.join("share")).unwrap();
-        std::os::unix::fs::symlink(root.join("g1/rootfs-tree"), root.join("share/rootfs-tree"))
-            .unwrap();
-        fs::copy(
-            root.join("g1/cache-paths.txt"),
-            root.join("share/cache-paths.txt"),
-        )
-        .unwrap();
-        let selection = |version: &str, hex: &str| {
-            json!({
-                "version":"guest-2026-10-12.1", "repository":crate::guest_oci::REPOSITORY,
-                "compatibility":"v1", "platform":format!("linux/{platform}"),
-                "index":{"digest":format!("sha256:{}", hex.repeat(64)),"size":1},
-                "manifest":{"digest":format!("sha256:{}", hex.repeat(64)),"size":1},
-                "archive":{"digest":format!("sha256:{}", hex.repeat(64)),"size":1},
-                "assets":root.join(version),
-            })
-        };
-        let g1 = selection("g1", "a");
-        let mut g2 = selection("g2", "b");
-        g2["installed_assets"] = json!(root.join("g2"));
-        g2["previous"] = g1.clone();
-        let path = root.join("share/guest-selection.json");
-        crate::coord_supervisor::atomic_write(&path, &serde_json::to_vec(&g1).unwrap(), 0o600)
-            .unwrap();
-        let agent = Agent {
-            name: "alice".into(),
-            id: uuid::Uuid::new_v4().to_string(),
-            folder: Some(root.display().to_string()),
-            launcher: None,
-            host_script: None,
-            memory_mb: None,
-            rootfs_overlay: None,
-            nested_docker: false,
-            user_default_args: vec![],
-            mounts: vec![],
-            dangerously_allow_unowned: false,
-            lifecycle: None,
-        };
-        crate::host_platform::in_instance(root.to_owned(), async {
-            let old_context = stage(&agent, "10.200.0.1", &"1".repeat(32)).await.unwrap();
-            let config = root.join("agents/alice/config.json");
-            let old_spec: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
-            crate::coord_supervisor::atomic_write(&path, &serde_json::to_vec(&g2).unwrap(), 0o600)
-                .unwrap();
-            assert_eq!(old_context["guest_inputs"], json!(root.join("share")));
-            assert_eq!(old_spec["root"]["path"], json!(root.join("g1/rootfs-tree")));
-            let new_context = stage(&agent, "10.200.0.1", &"2".repeat(32)).await.unwrap();
-            let new_spec: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
-            assert_eq!(new_context["guest_inputs"], json!(root.join("g2")));
-            assert_eq!(new_spec["root"]["path"], json!(root.join("g2/rootfs-tree")));
-            for (spec, expected, rejected) in [
-                (&old_spec, "/var/cache/g1", "/var/cache/g2"),
-                (&new_spec, "/var/cache/g2", "/var/cache/g1"),
-            ] {
-                let mounts = spec["mounts"].as_array().unwrap();
-                assert!(mounts.iter().any(|mount| mount["destination"] == expected));
-                assert!(mounts.iter().all(|mount| mount["destination"] != rejected));
-            }
-            // A custom profile with explicit inputs does not consume the default.
-            let directory = root.join("agents/alice");
-            std::os::unix::fs::symlink(root.join("g1/rootfs-tree"), directory.join("rootfs"))
-                .unwrap();
-            fs::write(directory.join("cache-paths.txt"), "/var/cache/custom\n").unwrap();
-            fs::rename(root.join("g2"), root.join("unused-g2")).unwrap();
-            stage(&agent, "10.200.0.1", &"4".repeat(32)).await.unwrap();
-            let custom: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
-            assert_eq!(custom["root"]["path"], json!(root.join("g1/rootfs-tree")));
-            assert!(
-                custom["mounts"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .any(|mount| mount["destination"] == "/var/cache/custom")
-            );
-            fs::rename(root.join("unused-g2"), root.join("g2")).unwrap();
-            fs::remove_file(directory.join("rootfs")).unwrap();
-            fs::remove_file(directory.join("cache-paths.txt")).unwrap();
-            crate::coord_supervisor::atomic_write(&path, &serde_json::to_vec(&g1).unwrap(), 0o600)
-                .unwrap();
-            stage(&agent, "10.200.0.1", &"3".repeat(32)).await.unwrap();
-            let restored: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
-            assert_eq!(restored["root"]["path"], old_spec["root"]["path"]);
-
-            // A complete host/guest switch must capture both from the same
-            // retained pair, even when the old top-level receipt differs.
-            for (name, compatibility, guest) in [("one", "v1", &g1), ("two", "v2", &g2)] {
-                let pair = root.join("versions").join(name);
-                fs::create_dir_all(pair.join("host/assets/guest")).unwrap();
-                fs::create_dir(pair.join("share")).unwrap();
-                fs::write(
-                    pair.join("host/package-info"),
-                    fs::read_to_string(root.join("package-info"))
-                        .unwrap()
-                        .replace("v1", compatibility),
-                )
-                .unwrap();
-                for entry in fs::read_dir(root.join("assets/guest")).unwrap() {
-                    let entry = entry.unwrap();
-                    fs::copy(
-                        entry.path(),
-                        pair.join("host/assets/guest").join(entry.file_name()),
-                    )
-                    .unwrap();
-                }
-                fs::write(pair.join("host/assets/guest/guest-init"), compatibility).unwrap();
-                std::os::unix::fs::symlink(
-                    root.join("assets/skills"),
-                    pair.join("host/assets/skills"),
-                )
-                .unwrap();
-                std::os::unix::fs::symlink(
-                    root.join("g1/rootfs-tree"),
-                    pair.join("share/rootfs-tree"),
-                )
-                .unwrap();
-                fs::copy(
-                    root.join("g1/cache-paths.txt"),
-                    pair.join("share/cache-paths.txt"),
-                )
-                .unwrap();
-                let mut guest = guest.clone();
-                guest["compatibility"] = json!(compatibility);
-                fs::write(
-                    pair.join("share/guest-selection.json"),
-                    serde_json::to_vec(&guest).unwrap(),
-                )
-                .unwrap();
-            }
-            let one = root.join("versions/one");
-            let two = root.join("versions/two");
-            std::os::unix::fs::symlink(&one, root.join("current")).unwrap();
-            let first = stage(&agent, "10.200.0.1", &"5".repeat(32)).await.unwrap();
-            assert_eq!(first["host_package"], json!(one.join("host")));
-            assert_eq!(first["guest_inputs"], json!(one.join("share")));
-            assert_eq!(
-                fs::read_to_string(root.join("agents/alice/config-share/guest-init")).unwrap(),
-                "v1"
-            );
-            std::os::unix::fs::symlink(&two, root.join("next")).unwrap();
-            fs::rename(root.join("next"), root.join("current")).unwrap();
-            let second = stage(&agent, "10.200.0.1", &"6".repeat(32)).await.unwrap();
-            assert_eq!(second["host_package"], json!(two.join("host")));
-            assert_eq!(second["guest_inputs"], json!(root.join("g2")));
-            assert_eq!(
-                fs::read_to_string(root.join("agents/alice/config-share/guest-init")).unwrap(),
-                "v2"
-            );
-            assert_eq!(first["host_package"], json!(one.join("host")));
-        })
-        .await;
-    }
-
-    #[tokio::test]
-    async fn installed_skills_replace_stale_files_and_survive_missing_input() {
-        let fixture = tempfile::tempdir().unwrap();
-        let source = fixture.path().join("assets/skills");
-        let share = fixture.path().join("share");
-        fs::create_dir_all(source.join("safeyolo")).unwrap();
-        fs::create_dir_all(share.join("skills")).unwrap();
-        fs::write(source.join("safeyolo/SKILL.md"), "installed skill").unwrap();
-        fs::write(share.join("skills/retired.py"), "old input").unwrap();
-        stage_skills(&source, &share).await.unwrap();
-        assert!(!share.join("skills/retired.py").exists());
-        assert_eq!(
-            fs::read_to_string(share.join("skills/safeyolo/SKILL.md")).unwrap(),
-            "installed skill"
-        );
-        fs::remove_file(source.join("safeyolo/SKILL.md")).unwrap();
-        assert!(stage_skills(&source, &share).await.is_err());
-        assert!(share.join("skills/safeyolo/SKILL.md").is_file());
     }
 }

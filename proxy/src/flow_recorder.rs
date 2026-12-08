@@ -142,6 +142,20 @@ impl FlowRecorder {
         stats
     }
 
+    pub(crate) fn resources(&self) -> Value {
+        let mut report = self.stats();
+        report["storage"] = self
+            .store
+            .as_ref()
+            .map(|store| store.storage_resources())
+            .unwrap_or_else(|| serde_json::json!({"status":"disabled"}));
+        report["queue"] = self.writer.as_ref().map_or_else(
+            || serde_json::json!({"status":"disabled_or_unavailable"}),
+            FlowWriter::resources,
+        );
+        report
+    }
+
     pub(crate) fn shutdown(&self) -> bool {
         self.writer
             .as_ref()

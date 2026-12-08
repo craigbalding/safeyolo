@@ -39,7 +39,7 @@ def analysis(tmp_path, monkeypatch):
     symbols = subprocess.check_output(["aarch64-linux-gnu-nm", "-n", str(source / "vmlinux")], text=True)
     (source / "System.map").write_text(symbols)
     address = next(line.split()[0] for line in symbols.splitlines() if line.endswith(" kernel_probe"))
-    (source / ".config").write_text("CONFIG_DEBUG_INFO=y\nCONFIG_KALLSYMS=y\n# CONFIG_KFENCE is not set\n")
+    (source / ".config").write_text("CONFIG_DEBUG_INFO=y\nCONFIG_KALLSYMS=y\n# CONFIG_KFENCE is not set\nCONFIG_KEXEC_FILE=y\nCONFIG_CRASH_DUMP=y\nCONFIG_PROC_VMCORE=y\n")
     tarball = tmp_path / "source.tar.xz"
     with tarfile.open(tarball, "w:xz") as archive:
         archive.add(probe, arcname="kernel-probe.c")
@@ -80,7 +80,11 @@ def test_recorded_image_survives_installed_replacement_and_resolves_arm64_source
     assert subject in result.stdout and "KFENCE=false" in result.stdout
     structured = invoke(native_cli, tmp_path, "--image-sha256", subject, "--assets", assets, "--json")
     assert structured.returncode == 0, structured.stderr
-    assert json.loads(structured.stdout)["image_sha256"] == subject
+    support = json.loads(structured.stdout)
+    assert support["image_sha256"] == subject
+    assert support["support"]["kexec_file"] is True
+    assert support["support"]["kexec"] is False
+    assert support["support"]["proc_vmcore"] is True
 
 
 @pytest.mark.parametrize("file", ["Image", "vmlinux", "System.map", "config", "source.tar.xz", "inputs.json"])

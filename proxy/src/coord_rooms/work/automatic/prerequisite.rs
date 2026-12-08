@@ -52,6 +52,10 @@ pub(crate) fn read(
     id: &str,
 ) -> Result<Value, WorkError> {
     let room_id = authorize(conn, room, actor, false)?;
+    if id.starts_with("publication-") {
+        return checks::execution::publication::read(conn, &room_id, id)
+            .map_err(|e| invalid(&e.to_string()));
+    }
     let invocation = load(conn, id)?
         .filter(|i| i.room_id == room_id)
         .ok_or_else(|| invalid("prerequisite invocation not found in this room"))?;

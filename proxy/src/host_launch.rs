@@ -1,31 +1,13 @@
 //! First use composes the installed host, agent and operator operations.
 
 use std::{
-    io::{IsTerminal, Write},
-    os::unix::{ffi::OsStrExt, fs::PermissionsExt},
+    io::IsTerminal,
+    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     time::Duration,
 };
 
-use hyper::Method;
-use serde_json::Value;
-
 use crate::{Error, host_agents, host_boot, host_commands, host_lifecycle, host_platform};
-
-pub(crate) const HELP: &str = "safeyolo [--instance-dir PATH] agent launch [WORKSPACE] [--name NAME] [--harness claude|codex] [--launcher LAUNCHER] [--authentication client|host-vault] [--dangerously-allow-unowned]
-WORKSPACE reuses the named agent’s saved folder, or defaults to the current directory. An omitted harness reuses the saved
-workspace/name binding. New agents default to Claude. Use --name to select between
-multiple saved agents; --harness explicitly selects Claude or Codex.
-Launch asks before host setup, workspace sharing and optional authentication copying,
-then starts the installed services and opens the agent terminal. Choose host-vault to guide host import, selected service authorization and native configuration without guest token exports. Use agent auth NAME or agent auth NAME --json to return to that choice. Host-vault launches fetch a current scoped token; after invalidation stop/relaunch the client. For client-held authentication in a stopped Codex
-agent, select a trusted subscription login to authorize before startup, or keep normal
-login/approvals. The first import asks for credential storage. Passphrase storage
-requires explicit unlock; installation asks no storage question. If the agent has no login, launch also copies the selected host file.
-In tmux, press Ctrl-b then d to return here for approvals.
-Numbered requests use the existing inspect/approve/reject operations. Network approval is
-agent-specific and reusable; credential approval changes persistent instance-shared policy.
-Repeat launch keeps the same agent, home and workspace. Quit preserves the current sandbox state.
-Use agent stop NAME when you want to stop that agent.";
 
 #[derive(Default)]
 struct Options {
@@ -35,6 +17,7 @@ struct Options {
     authentication: Option<String>,
     launcher: Option<String>,
     allow_unowned: bool,
+    keep_running: bool,
 }
 
 impl Options {
@@ -43,12 +26,12 @@ impl Options {
         let mut args = args.iter();
         while let Some(arg) = args.next() {
             match arg.as_str() {
-                "--name" | "--harness" | "--launcher" | "--authentication" => {
+                "--name" | "--harness" | "--launcher" | "--authentication" | "--auth" => {
                     let value = args.next().ok_or_else(|| format!("{arg} needs a value"))?;
                     let field = match arg.as_str() {
                         "--name" => &mut options.name,
                         "--harness" => &mut options.harness,
-                        "--authentication" => &mut options.authentication,
+                        "--authentication" | "--auth" => &mut options.authentication,
                         _ => &mut options.launcher,
                     };
                     if field.replace(value.clone()).is_some() {
@@ -56,6 +39,7 @@ impl Options {
                     }
                 }
                 "--dangerously-allow-unowned" => options.allow_unowned = true,
+                "--keep-running" => options.keep_running = true,
                 value if value.starts_with('-') => {
                     return Err(
                         format!("unknown launch option: {value}; use agent launch --help").into(),
@@ -73,7 +57,12 @@ impl Options {
             .as_ref()
             .is_some_and(|name| !host_platform::valid_agent_name(name))
         {
-            return Err("invalid agent name".into());
+            return Err(crate::cli_spec::UsageError(crate::cli_spec::template(
+                "agent",
+                "invalid_name",
+                &[("name", options.name.as_deref().unwrap_or_default())],
+            ))
+            .into());
         }
         if options
             .authentication
@@ -99,21 +88,52 @@ fn default_name(workspace: &Path) -> String {
                 '-'
             }
         })
-        .take(32)
+        .take(63)
         .collect();
-    let digest = ring::digest::digest(&ring::digest::SHA256, workspace.as_os_str().as_bytes());
-    let suffix: String = digest.as_ref()[..6]
+    let stem = stem.trim_matches('-');
+    if stem.is_empty() {
+        "workspace".into()
+    } else {
+        stem.into()
+    }
+}
+
+/// Scripted project launch uses the same saved-agent option checks as the
+/// ordinary terminal path. Explicit runtime selections cannot be ignored.
+pub(crate) fn project_agent(
+    args: &[String],
+    name: &str,
+) -> Result<(host_agents::Agent, bool), Error> {
+    let options = Options::parse(args)?;
+    let inventory = host_agents::list()?;
+    let agent = inventory
         .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
-    format!(
-        "{}-{suffix}",
-        if stem.trim_matches('-').is_empty() {
-            "workspace"
-        } else {
-            stem.trim_matches('-')
-        }
-    )
+        .find(|agent| agent.name == name)
+        .ok_or("selected project agent is unavailable")?;
+    let workspace = host_boot::workspace(
+        Path::new(
+            agent
+                .folder
+                .as_deref()
+                .ok_or("selected project agent has no workspace")?,
+        ),
+        options.allow_unowned || agent.dangerously_allow_unowned,
+    )?;
+    let script = options
+        .harness
+        .as_deref()
+        .map(|harness| {
+            harness_setup(&host_platform::config_dir(), harness).map(|(script, _)| script)
+        })
+        .transpose()?;
+    let (_, selected) = select(&options, &workspace, script.as_deref())?;
+    let agent = selected.ok_or("project launch requires the selected existing agent")?;
+    if let Some(requested) = &options.authentication
+        && agent.authentication.as_ref() != Some(requested)
+    {
+        return Err("requested authentication differs from the saved project agent; select it through agent auth in this same instance before starting".into());
+    }
+    Ok((agent, options.allow_unowned))
 }
 
 fn matches(agent: &host_agents::Agent, workspace: &Path, script: Option<&Path>) -> bool {
@@ -155,11 +175,32 @@ fn select(
                 if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
                     return Err(format!("more than one matching agent ({choices}); repeat agent launch with --name NAME to select a saved binding").into());
                 }
-                println!("Saved agents for this workspace: {choices}");
-                let answer = input("Agent name (Enter to leave unchanged): ")?.unwrap_or_default();
-                matching.iter().find(|agent| agent.name == answer)
-                    .ok_or_else(|| format!("no saved agent selected; repeat agent launch with --name NAME ({choices})"))?
-                    .name.clone()
+                for (index, agent) in matching.iter().enumerate() {
+                    println!(
+                        "  {}  {}  {}",
+                        index + 1,
+                        agent.name,
+                        crate::host_client_auth::client(agent).unwrap_or("custom")
+                    );
+                }
+                let keys = (1..=matching.len())
+                    .map(|index| index.to_string())
+                    .collect::<Vec<_>>();
+                let prompt = crate::cli_spec::template(
+                    "launch",
+                    "agent_prompt",
+                    &[("choices", &keys.join("/"))],
+                );
+                let Some(answer) = crate::terminal_input::choice(
+                    &prompt,
+                    &keys.iter().map(String::as_str).collect::<Vec<_>>(),
+                    None,
+                    &crate::cli_spec::template("launch", "agent_invalid", &[]),
+                )?
+                else {
+                    return Err(crate::terminal_input::Cancelled.into());
+                };
+                matching[answer.parse::<usize>()? - 1].name.clone()
             }
         }
     };
@@ -181,6 +222,27 @@ fn select(
         } else {
             true
         };
+        if agent
+            .folder
+            .as_deref()
+            .is_some_and(|folder| Path::new(folder) != workspace)
+        {
+            return Err(crate::cli_spec::template(
+                "agent",
+                "collision",
+                &[
+                    ("name", &name),
+                    (
+                        "existing_workspace",
+                        &crate::operator_output::path(Path::new(agent.folder.as_deref().unwrap())),
+                    ),
+                    ("workspace", &crate::operator_output::path(workspace)),
+                    ("command", &host_lifecycle::current_instance_command()?),
+                    ("alternative_name", &format!("{name}-review")),
+                ],
+            )
+            .into());
+        }
         if !matches(agent, workspace, script) || !launcher_matches {
             return Err(format!("agent {name} has a different workspace, harness or launcher; its configuration is unchanged. Choose another --name or use its configured workspace").into());
         }
@@ -189,15 +251,14 @@ fn select(
 }
 
 pub(crate) fn input(prompt: &str) -> Result<Option<String>, Error> {
-    print!("{prompt}");
-    std::io::stdout().flush()?;
-    let mut answer = String::new();
-    Ok((std::io::stdin().read_line(&mut answer)? != 0).then(|| answer.trim().to_owned()))
+    Ok(crate::terminal_input::prompt(prompt)?)
 }
 
 fn consent(prompt: &str) -> Result<bool, Error> {
-    Ok(input(prompt)?
-        .is_some_and(|answer| matches!(answer.to_ascii_lowercase().as_str(), "y" | "yes")))
+    Ok(
+        crate::terminal_input::choice(prompt, &["y", "n"], Some("n"), "Enter y or n.")?.as_deref()
+            == Some("y"),
+    )
 }
 
 fn phase(name: &str, error: impl std::fmt::Display) -> Error {
@@ -277,94 +338,66 @@ async fn codex_login(
         crate::subscription_login::inspect(&auth, crate::subscription_login::Client::Codex);
     let host_login =
         crate::subscription_login::inspect(&host_auth, crate::subscription_login::Client::Codex);
-    println!(
-        "Codex authentication for {}: client-held (readable by this guest).",
-        agent.name
-    );
-    for (label, state) in [("Agent login", &agent_login), ("Host login", &host_login)] {
-        println!(
-            "{label}: {}{}",
-            crate::operator_output::text(&state["state"]),
-            state["kind"]
-                .as_str()
-                .map(|kind| format!(
-                    " ({kind}; local file inspected, provider validity unverified)"
-                ))
-                .unwrap_or_default()
-        );
-        crate::operator_output::field("  Recorded account", &state["account_id"]);
-    }
     if resume_existing && agent_login["state"] == "found" {
-        println!(
-            "Resuming the agent's saved login. No import, reset or new authorization is requested. Use agent auth {} to choose another authentication action.",
-            agent.name
-        );
         return Ok(CodexLogin::NormalApprovals);
     }
     let agent_present = agent_login["state"] != "missing";
     let agent_subscription =
         agent_login["state"] == "found" && agent_login["kind"] == "subscription";
+    let authorized =
+        agent_subscription && crate::host_client_auth::codex_adoption_recorded(agent).await;
     let host_subscription =
         !agent_present && host_login["state"] == "found" && host_login["kind"] == "subscription";
     let host_api_key =
         !agent_present && host_login["state"] == "found" && host_login["kind"] == "API key";
-    if agent_subscription {
+    if !agent_present && host_login["state"] != "found" {
         println!(
-            "  a  Authorize the agent's selected subscription for this agent until removed or replaced"
+            "{}",
+            crate::cli_spec::template("launch", "codex_missing", &[])
         );
+        loop {
+            match input(&crate::cli_spec::template("launch", "codex_sign_in", &[]))?.as_deref() {
+                Some("") => return Ok(CodexLogin::NormalApprovals),
+                None | Some("q" | "Q") => return Ok(CodexLogin::Cancelled),
+                _ => eprintln!("Press Enter to sign in, or q to cancel."),
+            }
+        }
     }
-    if host_subscription {
-        println!(
-            "  h  Copy the found host subscription to this empty agent, then authorize it for this agent until removed or replaced"
-        );
-    }
-    if host_api_key {
-        println!(
-            "  h  Copy the found host API-key login into this empty agent (readable by guest commands; host original unchanged)"
-        );
-        println!(
-            "The key uses its provider's API billing. Existing network and credential policy still applies; copying grants no additional access."
-        );
-    }
-    if agent_subscription || host_subscription {
-        println!(
-            "Authorization uses the host encrypted store to recognize only this login and verified renewals at Codex's provider. It does not change explicit network/credential denials. A copied login stays readable by the guest; the host original is unchanged. Storage is selected on first import."
-        );
-    }
-    if agent_present {
-        println!(
-            "Enter resumes retained agent state; it does not force a new sign-in. Existing approvals still apply."
-        );
-    } else {
-        let prefix = host_lifecycle::current_instance_command()?;
-        let name = host_lifecycle::shell_quote(&agent.name);
-        println!(
-            "Enter starts Codex without preloaded authentication. Use its supported sign-in in the guest. If routing discovery times out after a delayed decision, retain the saved login. A grant for an old run does not authorize a new run.\nRecovery for this selected instance and agent:\n  {prefix} agent stop {name}\n  {prefix} agent auth {name}\n  {prefix} agent launch --name {name}\nIn authentication setup, select client-held state and authorize the found subscription through the existing import. Inspect prior task effects before retrying a task."
-        );
-    }
+    println!(
+        "{}",
+        crate::cli_spec::template(
+            "launch",
+            if agent_present {
+                if authorized {
+                    "codex_retained"
+                } else {
+                    "codex_retained_unapproved"
+                }
+            } else {
+                "codex_host"
+            },
+            &[(
+                "account",
+                (if agent_present {
+                    &agent_login
+                } else {
+                    &host_login
+                })["account_id"]
+                    .as_str()
+                    .unwrap_or("account identity unavailable")
+            )]
+        )
+    );
     loop {
-        let prompt = if agent_present {
-            "Codex login [displayed action / Enter: continue / q: cancel]: "
-        } else {
-            "Codex login [displayed action / file PATH / Enter: continue / q: cancel]: "
-        };
-        let Some(choice) = input(prompt)? else {
+        let Some(choice) = crate::cli_spec::choose("launch", "codex", &[], None)? else {
             return Ok(CodexLogin::Cancelled);
         };
         let source = match choice.as_str() {
-            "" => return Ok(CodexLogin::NormalApprovals),
-            "q" => return Ok(CodexLogin::Cancelled),
-            "a" if agent_subscription => auth.clone(),
-            "h" if host_subscription || host_api_key => host_auth.clone(),
-            _ if !agent_present && choice.starts_with("file ") => {
-                PathBuf::from(choice.trim_start_matches("file "))
-            }
-            _ => {
-                println!(
-                    "Choose a displayed action, Enter to continue, or q to cancel. Existing login state is retained."
-                );
-                continue;
-            }
+            "2" => return Ok(CodexLogin::NormalApprovals),
+            "1" if agent_subscription => auth.clone(),
+            "1" if host_subscription || host_api_key => host_auth.clone(),
+            "1" => return Ok(CodexLogin::NormalApprovals),
+            _ => unreachable!(),
         };
         let selected =
             crate::subscription_login::inspect(&source, crate::subscription_login::Client::Codex);
@@ -387,6 +420,13 @@ async fn codex_login(
                 println!("API-key login copied for {}. The host original and access policy are unchanged.", agent.name);
                 return Ok(());
             }
+            if crate::host_client_auth::codex_adoption_recorded(agent).await { return Ok(()); }
+            println!("{}", crate::cli_spec::template("launch", "codex_adoption", &[("name", &agent.name)]));
+            match crate::cli_spec::choose("launch", "codex_adopt", &[], None)?.as_deref() {
+                Some("y") => {},
+                Some("n") => return Ok(()),
+                _ => return Err(crate::terminal_input::Cancelled.into()),
+            }
             // Use the existing trusted import operation. Neither copying nor
             // an adoption marker is evidence for an automatic credential grant.
             let status = tokio::process::Command::new(root.join("bin/safeyolo"))
@@ -402,6 +442,13 @@ async fn codex_login(
         }.await;
         match result {
             Ok(()) => return Ok(CodexLogin::Imported),
+            Err(error)
+                if error
+                    .downcast_ref::<crate::terminal_input::Cancelled>()
+                    .is_some() =>
+            {
+                return Ok(CodexLogin::Cancelled);
+            }
             Err(error) => {
                 return Err(phase(
                     "Codex authorization",
@@ -416,6 +463,121 @@ async fn codex_login(
 }
 
 pub(crate) async fn select_codex_login(agent: &host_agents::Agent) -> Result<(), Error> {
+    let home = host_platform::config_dir()
+        .join("agents")
+        .join(&agent.name)
+        .join("home");
+    let login = crate::subscription_login::inspect(
+        &home.join(".codex/auth.json"),
+        crate::subscription_login::Client::Codex,
+    );
+    if login["state"] == "missing" {
+        let runtime = host_lifecycle::runtime(agent).await?;
+        println!(
+            "{}",
+            crate::cli_spec::template(
+                "launch",
+                "codex_review_missing",
+                &[
+                    ("name", &agent.name),
+                    (
+                        "state",
+                        &crate::operator_output::text(&runtime["runtime_state"])
+                    )
+                ]
+            )
+        );
+        if crate::cli_spec::choose("launch", "codex_file", &[], None)?.as_deref() != Some("i") {
+            return Ok(());
+        }
+        if runtime["runtime_state"] != "stopped" {
+            return Err(format!("Stop {} before changing authentication.", agent.name).into());
+        }
+        let Some(file) = input(&crate::cli_spec::template(
+            "launch",
+            "codex_file_prompt",
+            &[],
+        ))?
+        else {
+            return Ok(());
+        };
+        if file.eq_ignore_ascii_case("q") {
+            return Ok(());
+        }
+        let source = PathBuf::from(file);
+        let observed =
+            crate::subscription_login::inspect(&source, crate::subscription_login::Client::Codex);
+        if observed["state"] != "found" {
+            return Err(crate::cli_spec::template(
+                "credentials",
+                if observed["state"] == "unreadable" {
+                    "unreadable_file"
+                } else {
+                    "unsupported_file"
+                },
+                &[("client", "Codex")],
+            )
+            .into());
+        }
+        println!(
+            "{}",
+            crate::cli_spec::template(
+                "launch",
+                "codex_file_found",
+                &[(
+                    "account",
+                    observed["account_id"]
+                        .as_str()
+                        .unwrap_or("account identity unavailable")
+                )]
+            )
+        );
+        if crate::cli_spec::choose("launch", "codex_copy", &[("name", &agent.name)], None)?
+            .as_deref()
+            != Some("y")
+        {
+            return Ok(());
+        }
+        let directory = host_platform::config_dir().join("agents").join(&agent.name);
+        let _lock = tokio::task::spawn_blocking(move || {
+            host_lifecycle::SetupLock::acquire_in(&directory, None)
+        })
+        .await??;
+        current_selection(agent)?;
+        if host_lifecycle::runtime(agent).await?["runtime_state"] != "stopped" {
+            return Err(format!("Stop {} before changing authentication.", agent.name).into());
+        }
+        let command = host_lifecycle::current_instance_command()?;
+        if home.join(".codex/auth.json").try_exists()? {
+            return Err(crate::cli_spec::template(
+                "launch",
+                "codex_copy_conflict",
+                &[("name", &agent.name), ("command", &command)],
+            )
+            .into());
+        }
+        crate::coord_setup::copy_codex_login(&home, &source).map_err(|error| -> Error {
+            format!(
+                "{}\n{}",
+                crate::cli_spec::template(
+                    "launch",
+                    "codex_copy_failed",
+                    &[("name", &agent.name), ("command", &command)]
+                ),
+                crate::network_guard::sanitize_with_limit(&error.to_string(), usize::MAX)
+            )
+            .into()
+        })?;
+        println!(
+            "{}",
+            crate::cli_spec::template(
+                "launch",
+                "codex_copied",
+                &[("name", &agent.name), ("command", &command)]
+            )
+        );
+        return Ok(());
+    }
     if matches!(codex_login(agent, false).await?, CodexLogin::Cancelled) {
         println!("Authentication selection cancelled; retained login and approvals are unchanged.");
     }
@@ -442,8 +604,78 @@ pub(crate) fn harness_setup(root: &Path, harness: &str) -> Result<(PathBuf, &'st
 }
 
 pub(crate) async fn run(args: &[String]) -> Result<i32, Error> {
+    let result = run_inner(args).await;
+    if result.as_ref().is_err_and(|error| {
+        error
+            .downcast_ref::<crate::terminal_input::Cancelled>()
+            .is_some()
+    }) {
+        eprintln!(
+            "{}",
+            crate::cli_spec::template("launch", "cancelled_new", &[])
+        );
+        return Ok(0);
+    }
+    if result.as_ref().is_err_and(|error| {
+        error
+            .downcast_ref::<std::io::Error>()
+            .is_some_and(|error| error.kind() == std::io::ErrorKind::Interrupted)
+    }) {
+        // Recovery output must not replace the original interrupt if a second
+        // read fails or the workspace has disappeared during cancellation.
+        let saved = (|| -> Result<_, Error> {
+            let options = Options::parse(args)?;
+            let workspace = options
+                .workspace
+                .clone()
+                .unwrap_or(std::env::current_dir()?)
+                .canonicalize()?;
+            Ok(host_agents::list()?.into_iter().find(|agent| {
+                options.name.as_deref().map_or_else(
+                    || {
+                        agent
+                            .folder
+                            .as_deref()
+                            .is_some_and(|folder| Path::new(folder) == workspace)
+                    },
+                    |name| agent.name == name,
+                )
+            }))
+        })();
+        if let Ok(Some(agent)) = saved {
+            if host_lifecycle::runtime(&agent)
+                .await
+                .is_ok_and(|observed| observed["runtime_state"] == "stopped")
+                && let Ok(command) = host_lifecycle::current_instance_command()
+            {
+                eprintln!(
+                    "{}",
+                    crate::cli_spec::template(
+                        "launch",
+                        "incomplete",
+                        &[("name", &agent.name), ("command", &command)]
+                    )
+                );
+            }
+        } else if matches!(saved, Ok(None)) {
+            eprintln!(
+                "{}",
+                crate::cli_spec::template("launch", "cancelled_new", &[])
+            );
+        }
+    }
+    result
+}
+
+async fn run_inner(args: &[String]) -> Result<i32, Error> {
+    use crate::{cli_spec, host_client_auth};
     if args == ["--help"] {
-        println!("{HELP}");
+        print!(
+            "{}",
+            crate::cli_spec::find(&["agent", "launch"])
+                .expect("compiled command")
+                .help()
+        );
         return Ok(0);
     }
     let options = Options::parse(args)?;
@@ -481,118 +713,180 @@ pub(crate) async fn run(args: &[String]) -> Result<i32, Error> {
         options.allow_unowned,
     )?;
     let (name, existing) = select(&options, &workspace, requested_script.as_deref())?;
+    let terminal = std::io::stdin().is_terminal()
+        && std::io::stdout().is_terminal()
+        && !crate::operator_output::json_requested();
     let harness = if let Some(harness) = options.harness.as_deref() {
         harness
     } else if let Some(agent) = &existing {
-        let saved = agent
-            .host_script
-            .as_ref()
-            .and_then(|path| Path::new(path).canonicalize().ok());
-        ["claude", "codex"].into_iter().find(|harness| {
-            harness_setup(&root, harness).is_ok_and(|(script, _)| Some(script) == saved)
-        }).ok_or_else(|| format!("agent {name}'s saved harness setup is unavailable or is not a shipped Claude/Codex setup; inspect agent diagnostics {name} and use agent start {name} for its configured command"))?
+        host_client_auth::client(agent)?
     } else {
-        "claude"
+        if !terminal {
+            return Err(cli_spec::UsageError(cli_spec::template(
+                "launch",
+                "harness_nonterminal",
+                &[],
+            ))
+            .into());
+        }
+        println!("{}", cli_spec::template("launch", "harness", &[]));
+        match cli_spec::choose("launch", "harness", &[], None)?.as_deref() {
+            Some("1") => "claude",
+            Some("2") => "codex",
+            _ => {
+                println!("{}", cli_spec::template("launch", "cancelled_new", &[]));
+                return Ok(0);
+            }
+        }
     };
-    let (script, client) = harness_setup(&root, harness)?;
-    if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
-        return Err("agent launch needs an interactive host terminal for consent, login and approvals; use explicit agent create/start commands for automation".into());
-    }
-    let displayed_workspace =
-        crate::network_guard::sanitize_with_limit(&workspace.to_string_lossy(), usize::MAX);
-    println!("SafeYolo host — agent {name}, workspace {displayed_workspace}");
-    let create = existing.is_none();
-    let mut authentication = options.authentication.clone();
-    let command = root
+    let (script, _) = harness_setup(&root, harness)?;
+    let client = if harness == "claude" {
+        "Claude Code"
+    } else {
+        "Codex"
+    };
+    let saved_gateway = existing
+        .as_ref()
+        .map(|agent| {
+            crate::coding_client::selected(
+                &root.join("agents").join(&agent.name).join("home"),
+                harness,
+            )
+        })
+        .transpose()?
+        .unwrap_or(false);
+    let saved_command = root
         .join("agents")
         .join(&name)
         .join("home/.safeyolo-command");
-    let command_exists = command
-        .metadata()
-        .is_ok_and(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0);
-    let repair = if let Some(agent) = &existing
-        && !command_exists
-    {
-        !host_lifecycle::reuses_current_launch(&host_lifecycle::runtime(agent).await?)
-    } else {
-        false
-    };
-    let agent = if let Some(agent) = existing.filter(|_| !repair) {
-        println!(
-            "Reusing agent {} ({}) and its persistent home.",
-            agent.name, agent.id
-        );
-        agent
-    } else {
-        if repair {
-            println!(
-                "The stopped agent's harness command is missing or not executable. Setup will repair it and retain the agent identity and home."
-            );
-        }
-        println!(
-            "Setup runs the shipped {harness} host script as your host account. The script writes this agent's persistent home, SafeYolo context and MCP settings. The guest can read and write {displayed_workspace} at /workspace. {client} may run tools without per-tool prompts inside this sandbox; SafeYolo network and credential policy still applies.",
-        );
-        if !consent("Run this setup and share this workspace? [y/N] ")? {
-            println!("Setup declined; saved agents and services are unchanged.");
+    let repair = existing.as_ref().is_some_and(|_| {
+        !saved_command
+            .metadata()
+            .is_ok_and(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
+    });
+    let create = existing.is_none();
+    let mut authentication = options.authentication.clone().or_else(|| {
+        existing
+            .as_ref()
+            .and_then(|agent| agent.authentication.clone())
+            .or_else(|| {
+                existing.as_ref().map(|_| {
+                    if saved_gateway {
+                        "host-vault"
+                    } else {
+                        "client"
+                    }
+                    .into()
+                })
+            })
+    });
+    if !terminal && (create || repair || authentication.is_none()) {
+        return Err(cli_spec::UsageError("Agent setup needs a terminal for workspace consent. Use complete agent create/start commands for automation.".into()).into());
+    }
+    let command = host_lifecycle::current_instance_command()?;
+    let saved_host_binding = existing
+        .as_ref()
+        .map(|agent| host_client_auth::saved_host_binding(agent, harness))
+        .transpose()?
+        .unwrap_or(false);
+    let mut host_selection = None;
+    if authentication.is_none() {
+        if crate::credential_source::select(&host_platform::config_path(), false)
+            .await?
+            .is_none()
+        {
             return Ok(0);
         }
-        if authentication.is_none() {
+        loop {
             println!(
-                "Choose credential custody for {client}. Client-held authentication is readable by the guest. Host-vault authentication keeps the selected {harness} subscription login in the host encrypted store and sends only scoped service tokens to the guest. The first import selects storage; passphrase storage requires explicit unlock. Host renewal can rotate refresh tokens and make another client using the original login require sign-in again. Import grants no service, network, credential or risky-route approval."
+                "{}",
+                cli_spec::template(
+                    "launch",
+                    "authentication",
+                    &[(
+                        "client",
+                        if harness == "claude" {
+                            "Claude"
+                        } else {
+                            "Codex"
+                        }
+                    )]
+                )
             );
-            let choice =
-                input("Authentication [host-vault/client, Enter: client]: ")?.unwrap_or_default();
-            authentication = Some(
-                match choice.as_str() {
-                    "" | "client" => "client",
-                    "host-vault" => "host-vault",
-                    _ => {
-                        return Err(
-                            "select host-vault or client; saved setup was not changed".into()
-                        );
+            match cli_spec::choose("launch", "authentication", &[], None)?.as_deref() {
+                Some("1") => match host_client_auth::select_host(harness).await? {
+                    host_client_auth::HostSelection::Selected(selection) => {
+                        host_selection = Some(host_client_auth::HostSelection::Selected(selection));
+                        authentication = Some("host-vault".into());
+                        break;
                     }
+                    host_client_auth::HostSelection::Back => continue,
+                    host_client_auth::HostSelection::Cancelled => return Ok(0),
+                },
+                Some("2") => {
+                    authentication = Some("client".into());
+                    break;
                 }
-                .into(),
-            );
-        }
-        let copy = if authentication.as_deref() == Some("host-vault") {
-            Some(false)
-        } else if harness == "claude" {
-            let host_home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
-            let login = crate::subscription_login::inspect(
-                &host_home.join(".claude/.credentials.json"),
-                crate::subscription_login::Client::Claude,
-            );
-            println!(
-                "Host Claude login: {} (local file inspection; provider validity unverified).",
-                crate::operator_output::text(&login["state"])
-            );
-            if login["state"] == "found"
-                || host_home.join(".claude.json").is_file()
-                || host_home.join(".claude/settings.json").is_file()
-            {
-                println!(
-                    "Optional copy: selected identity/settings, plugins, commands, agents and skills into this agent home. {} Guest commands can read copied inputs. Sessions and history are excluded. The host originals stay unchanged.",
-                    if login["state"] == "found" {
-                        "A supported subscription login is included."
-                    } else {
-                        "No supported subscription login was found; copying settings does not establish authentication."
-                    }
-                );
-                Some(consent("Copy these available host inputs? [y/N] ")?)
-            } else {
-                println!(
-                    "No supported host login or settings found. Sign in with Claude inside the agent; no host inputs will be copied."
-                );
-                Some(false)
+                _ => {
+                    println!("{}", cli_spec::template("launch", "cancelled_new", &[]));
+                    return Ok(0);
+                }
             }
-        } else {
+        }
+    } else if authentication.as_deref() == Some("host-vault")
+        && (!saved_gateway || !saved_host_binding)
+    {
+        if crate::credential_source::select(&host_platform::config_path(), false)
+            .await?
+            .is_none()
+        {
+            return Ok(0);
+        }
+        host_selection = Some(host_client_auth::select_host(harness).await?);
+        if !matches!(
+            host_selection,
+            Some(host_client_auth::HostSelection::Selected(_))
+        ) {
+            return Ok(0);
+        }
+    }
+    let agent = if let Some(agent) = existing.filter(|_| !repair) {
+        agent
+    } else {
+        println!(
+            "{}",
+            cli_spec::template(
+                "launch",
+                "consent",
+                &[
+                    ("name", &name),
+                    ("harness", client),
+                    ("workspace", &crate::operator_output::path(&workspace))
+                ]
+            )
+        );
+        if !consent(&cli_spec::template("launch", "consent_prompt", &[]))? {
             println!(
-                "Codex uses authentication and settings in this agent's ~/.codex. Setup preserves that state; a host login choice follows."
+                "{}",
+                cli_spec::template(
+                    "launch",
+                    if create {
+                        "cancelled_new"
+                    } else {
+                        "cancelled_saved"
+                    },
+                    &[("command", &command), ("name", &name)]
+                )
             );
-            None
-        };
+            return Ok(0);
+        }
         let mut settings = vec![
+            (
+                "authentication".into(),
+                authentication
+                    .clone()
+                    .ok_or("authentication selection missing")?,
+            ),
             ("folder".into(), workspace.to_string_lossy().into_owned()),
             ("host_script".into(), script.to_string_lossy().into_owned()),
         ];
@@ -602,179 +896,66 @@ pub(crate) async fn run(args: &[String]) -> Result<i32, Error> {
         if options.allow_unowned {
             settings.push(("dangerously_allow_unowned".into(), "true".into()));
         }
-        println!("Preparing the shipped harness setup…");
-        host_agents::configure_with_host_state(&name, &settings, create, None, copy)
+        host_agents::configure_with_host_state(&name, &settings, create, None, Some(false))
             .await
             .map_err(|error| phase("host setup", error))?
     };
-    let saved_gateway = crate::coding_client::selected(
-        &root.join("agents").join(&agent.name).join("home"),
-        harness,
-    )?;
-    let host_vault = authentication.as_deref() == Some("host-vault")
-        || authentication.is_none() && saved_gateway;
-    if authentication.as_deref() == Some("client") && saved_gateway {
-        crate::host_client_auth::guide(&agent, "client").await?;
+    let host_vault = authentication.as_deref() == Some("host-vault");
+    if !host_vault && saved_gateway {
+        host_client_auth::guide(&agent, "client").await?;
     }
-    let login = if harness == "codex" && !host_vault {
-        codex_login(&agent, !create)
-            .await
-            .map_err(|error| phase("Codex login selection", error))?
-    } else {
-        CodexLogin::NormalApprovals
-    };
-    if matches!(login, CodexLogin::Cancelled) {
+    if harness == "codex"
+        && !host_vault
+        && matches!(codex_login(&agent, !create).await?, CodexLogin::Cancelled)
+    {
         println!(
-            "Launch cancelled; saved agent state is retained. Services and the coding client were not started by this launch."
+            "{}",
+            cli_spec::template(
+                "launch",
+                "cancelled_saved",
+                &[("name", &name), ("command", &command)]
+            )
         );
         return Ok(0);
     }
-    println!("Starting or reusing the installed services…");
-    let started = host_commands::start_proxy()
+    host_commands::start_proxy()
         .await
         .map_err(|error| phase("services", error))?;
-    crate::native_client::admin(
-        &host_platform::config_path(),
-        "/admin/instance",
-        Method::GET,
-        Value::Null,
-        Duration::from_secs(5),
-    )
-    .await
-    .map_err(|error| phase("proxy readiness", error))?;
-    if crate::coord_rooms::status(&root)
-        .await
-        .map_err(|error| phase("Coord readiness", error))?["state"]
-        != "running"
+    if host_vault
+        && let Some(selection) = host_selection
+        && !host_client_auth::authorize_selected(&agent, selection, false).await?
     {
-        return Err(phase(
-            "Coord readiness",
-            "managed NATS is not healthy; inspect coord status and the owned NATS log",
-        ));
+        println!(
+            "{}",
+            cli_spec::template(
+                "launch",
+                "incomplete",
+                &[("name", &name), ("command", &command)]
+            )
+        );
+        return Ok(0);
     }
     if host_vault {
-        crate::host_client_auth::guide(&agent, "host-vault")
-            .await
-            .map_err(|error| phase("host-vault authentication", error))?;
-        crate::host_client_auth::ready(&agent).await?;
-    } else {
-        println!(
-            "Authentication: client-held. Use agent auth {} to inspect or choose host-vault authentication for this agent.",
-            agent.name
-        );
+        host_client_auth::ready(&agent).await?;
     }
-    // An offline import cannot unlock a future process. After readiness, ask
-    // explicitly for that process's unlock before starting the selected client.
-    // Imports into a reused proxy already unlock through the credential command.
-    if matches!(login, CodexLogin::Imported)
-        && started.is_some()
-        && crate::credentials::storage(
-            &crate::native_config::read(&host_platform::config_path())?.data_dir(),
-        )? == Some(crate::credentials::Storage::Passphrase)
-    {
-        println!("Unlock credential storage for the imported Codex login before client startup.");
-        let status = tokio::process::Command::new(root.join("bin/safeyolo"))
-            .arg("--config")
-            .arg(host_platform::config_path())
-            .args(["credentials", "unlock"])
-            .kill_on_drop(true)
-            .status()
-            .await?;
-        if !status.success() {
-            return Err(phase(
-                "credential unlock",
-                "proxy remains ready; run credentials unlock before retrying launch",
-            ));
+    let previous = host_lifecycle::runtime(&agent).await?;
+    let started = start(&agent);
+    tokio::pin!(started);
+    tokio::select! {
+        result = &mut started => result?,
+        _ = tokio::time::sleep(Duration::from_secs(2)) => {
+            eprintln!("{}", cli_spec::template("launch", "wait", &[("name", &name)]));
+            started.await?;
         }
     }
-    println!(
-        "Starting or resuming {harness}. First use may download tools; sign in if {client} asks. In tmux, Ctrl-b then d returns to trusted SafeYolo approvals in this terminal."
-    );
-    start(&agent)
+    let selected = host_lifecycle::runtime(&agent).await?;
+    if previous["launch_id"] != selected["launch_id"] {
+        host_lifecycle::set_interactive_exit(&agent, &selected, !options.keep_running)?;
+    }
+    let code = host_lifecycle::attach(&agent)
         .await
-        .map_err(|error| phase("sandbox/harness startup", error))?;
-    let mut attach = true;
-    loop {
-        current_selection(&agent)?;
-        if attach {
-            let result = host_lifecycle::attach(&agent).await;
-            // Guest output stays inside the attached terminal. Host prompts
-            // resume only after the operator returns through the host launcher.
-            print!("\x1b[0m\x1b[2J\x1b[H");
-            match result {
-                Err(error) => eprintln!("{}", phase("terminal attachment", error)),
-                Ok(code) if code != 0 => eprintln!(
-                    "{}",
-                    phase(
-                        "terminal attachment",
-                        format!("launcher returned exit status {code}")
-                    )
-                ),
-                _ => {}
-            }
-            let observed = host_lifecycle::runtime(&agent).await?;
-            if matches!(
-                observed["agent_state"].as_str(),
-                Some("failed" | "exited" | "stopped")
-            ) {
-                println!(
-                    "Harness session: {}. Sandbox: {}. Exit status: {}.",
-                    observed["agent_state"], observed["runtime_state"], observed["exit_code"]
-                );
-                if let Some(error) = observed["error"].as_str() {
-                    eprintln!("{}", phase("harness session", error));
-                }
-                println!(
-                    "If installation or login failed, inspect pending requests before retrying. The retry opens an interactive session; check any previous task's effects before giving it again."
-                );
-            }
-        }
-        println!(
-            "SafeYolo host controls — {} ({})\nEnter: return to agent | a: inspect pending requests | h: authentication | r: retry a stopped harness | q: keep current state and exit",
-            agent.name, agent.id
-        );
-        match input("SafeYolo host> ")?.as_deref() {
-            None | Some("q" | "quit") => return Ok(0),
-            Some("") => attach = true,
-            Some("a") => {
-                if let Err(error) =
-                    crate::operator_commands::review_pending(&root, &agent.name).await
-                {
-                    eprintln!("{}", phase("approvals", error));
-                }
-                attach = false;
-            }
-            Some("r") => {
-                println!(
-                    "This opens an interactive session only. Check any previous task's effects before giving it again."
-                );
-                let result = async {
-                    crate::host_client_auth::ready(&agent).await?;
-                    start(&agent).await
-                }
-                .await;
-                match result {
-                    Ok(()) => attach = true,
-                    Err(error) => {
-                        eprintln!("{}", phase("sandbox/harness retry", error));
-                        attach = false;
-                    }
-                }
-            }
-            Some("h") => {
-                if let Err(error) =
-                    crate::host_client_auth::run(std::slice::from_ref(&agent.name)).await
-                {
-                    eprintln!("{}", phase("authentication", error));
-                }
-                attach = false;
-            }
-            _ => {
-                println!("Choose Enter, a, h, r or q.");
-                attach = false;
-            }
-        }
-    }
+        .map_err(|error| phase("terminal attachment", error))?;
+    host_lifecycle::finish_interactive(&agent, &selected, code).await
 }
 
 #[cfg(test)]
@@ -784,7 +965,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[tokio::test]
     async fn launch_wait_reuses_start_observation_and_refreshes_pending_commands() {
-        use serde_json::json;
+        use serde_json::{Value, json};
         use std::{fs, process::Command};
 
         const TEST: &str = "host_launch::tests::launch_wait_reuses_start_observation_and_refreshes_pending_commands";
@@ -895,11 +1076,11 @@ esac
     }
 
     #[test]
-    fn name_is_stable_and_distinguishes_equal_basenames() {
+    fn first_use_default_names_use_readable_basenames_and_leave_collision_selection_explicit() {
         let a = default_name(Path::new("/a/a project"));
-        assert_eq!(a, default_name(Path::new("/a/a project")));
+        assert_eq!(a, "a-project");
         assert!(host_platform::valid_agent_name(&a));
-        assert_ne!(a, default_name(Path::new("/b/a project")));
+        assert_eq!(a, default_name(Path::new("/b/a project")));
         assert!(host_platform::valid_agent_name(&default_name(Path::new(
             "/"
         ))));

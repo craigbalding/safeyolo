@@ -17,6 +17,7 @@ import ssl
 import stat
 import struct
 import subprocess
+import sys
 import tarfile
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -28,6 +29,30 @@ from scripts import build_host_packages as builder
 
 REPO = Path(__file__).resolve().parents[1]
 REVISION = "a" * 40
+
+
+@pytest.mark.parametrize("defect", [None, "hash", "pid"])
+def test_runsc_creation_hook_verifies_live_sentry_before_execution(tmp_path, defect):
+    if not Path("/proc/self/exe").exists():
+        pytest.skip("running sentry verification requires Linux procfs")
+    executable = Path(f"/proc/{os.getpid()}/exe")
+    expected = hashlib.sha256(executable.read_bytes()).hexdigest()
+    if defect == "hash":
+        expected = "0" * 64
+    state = {"id": "qualification", "pid": -1 if defect == "pid" else os.getpid()}
+    state_report, hash_report = tmp_path / "state.json", tmp_path / "sentry-sha256.txt"
+    result = run(
+        sys.executable, str(REPO / "scripts/check_runsc_sentry.py"), expected,
+        str(state_report), str(hash_report), input=json.dumps(state),
+    )
+    assert (result.returncode == 0) == (defect is None), result.stderr
+    assert json.loads(state_report.read_text()) == state
+    if defect == "pid":
+        assert not hash_report.exists()
+    else:
+        assert hash_report.read_text().split()[0] == hashlib.sha256(executable.read_bytes()).hexdigest()
+    if defect == "hash":
+        assert "running sentry differs from the selected bundle" in result.stderr
 
 
 @pytest.fixture
@@ -728,6 +753,10 @@ def executable(path, identity, guest_exit=None, guest_assets=None):
 
 @pytest.fixture
 def package_inputs(tmp_path, request, monkeypatch):
+    return prepare_package_inputs(tmp_path, monkeypatch, variant=getattr(request, "param", None))
+
+
+def prepare_package_inputs(tmp_path, monkeypatch, *, variant=None):
     if os.uname().sysname != "Linux":
         pytest.skip("controlled ELF producer fixture runs on Linux; macOS uses actual Tart artifacts")
     source = tmp_path / "source"
@@ -758,7 +787,7 @@ def package_inputs(tmp_path, request, monkeypatch):
     for name in ("tmux-common", "tmux-window", "tmux-pane"):
         (assets / "launchers" / f"{name}.sh").write_text("#!/bin/sh\nexit 0\n")
     skill = assets / "agent_context/skills/safeyolo"
-    if getattr(request, "param", None) == "shipped-skill":
+    if variant == "shipped-skill":
         shutil.copytree(REPO / "cli/src/safeyolo/agent_context/skills/safeyolo", skill, dirs_exist_ok=True)
     else:
         (skill / "scripts/__pycache__").mkdir(parents=True)
@@ -775,6 +804,11 @@ def package_inputs(tmp_path, request, monkeypatch):
     (source / "docs").mkdir()
     (source / "docs/AGENTS.md").write_text("fixture baseline\n")
     shutil.copy2(REPO / "docs/signals.md", source / "docs/signals.md")
+    shutil.copy2(REPO / "docs/github-check-jobs.md", source / "docs/github-check-jobs.md")
+    shutil.copytree(REPO / "jobs/checks", source / "jobs/checks", ignore=shutil.ignore_patterns("__pycache__"))
+    (source / "tools/assurance").mkdir(parents=True)
+    shutil.copy2(REPO / "tools/review_evidence.py", source / "tools/review_evidence.py")
+    shutil.copy2(REPO / "tools/assurance/check_map_checksum.py", source / "tools/assurance/check_map_checksum.py")
     (source / "guest/rootfs").mkdir(parents=True)
     (source / "guest/rootfs/safeyolo-sudo").write_text("#!/bin/sh\nexit 0\n")
     shutil.copytree(REPO / "contrib", source / "contrib")
@@ -792,7 +826,7 @@ def package_inputs(tmp_path, request, monkeypatch):
     prepared = tmp_path / "prepared-guest"
     (prepared / "rootfs-tree").mkdir(parents=True)
     (prepared / "cache-paths.txt").write_text("/var/cache/apt\n")
-    profile = "production" if getattr(request, "param", None) == "production" else "debug"
+    profile = "production" if variant == "production" else "debug"
     for name in ("safeyolo", "safeyolo-proxy", "safeyolo-coord"):
         executable(host / name, f"{name} 0.1.0 commit={revision} profile={profile}",
                    guest_assets=str(prepared) if name == "safeyolo" else None)
@@ -952,6 +986,36 @@ def test_native_source_fixture_selects_matching_profile_inputs(monkeypatch, prof
     assert guest == REPO / "guest/command/target" / directory
 
 
+@pytest.mark.parametrize("bundle", [False, True], ids=["source", "bundle"])
+def test_local_policy_refusals_select_cli_without_installing(tmp_path, monkeypatch, bundle):
+    from tests.proxy_contracts import test_native_policy_cli as native_policy
+
+    monkeypatch.setenv("SAFEYOLO_NATIVE_ARTIFACTS", str(tmp_path / "host"))
+    monkeypatch.delenv("SAFEYOLO_NATIVE_BUNDLE", raising=False)
+    expected = tmp_path / "host/safeyolo"
+    if bundle:
+        monkeypatch.setenv("SAFEYOLO_NATIVE_BUNDLE", str(tmp_path / "bundle"))
+        expected = tmp_path / "bundle/bin/safeyolo"
+    calls = []
+
+    def invoke(command, **kwargs):
+        assert command[0] == str(expected)
+        calls.append(command)
+        return subprocess.CompletedProcess(command, 1, stderr="unsupported field; missing required context field(s): agent")
+
+    monkeypatch.setattr(native_policy.subprocess, "run", invoke)
+    policy, context = tmp_path / "policy", tmp_path / "context"
+    policy.mkdir()
+    context.mkdir()
+    native_policy.test_native_check_rejects_replaced_policy_fields(policy, '[addons.network_guard]\nenabled=false')
+    native_policy.test_installed_context_invalid_input_keeps_previous_file(
+        context, ["--run", "native"], "missing required context field(s): agent",
+    )
+    assert len(calls) == 2
+    assert not list((policy / "selected-instance").iterdir())
+    assert not list((context / "selected-instance").iterdir())
+
+
 def test_native_product_fixture_refuses_debug_bundle_when_production_is_selected(tmp_path, monkeypatch):
     from tests.proxy_contracts import test_native_policy_cli as native_policy
 
@@ -1082,12 +1146,18 @@ def test_native_bundle_archives_checked_bytes_and_private_runtime(package_inputs
         skill_path, = [name for name in names if name.endswith("/assets/skills/safeyolo/SKILL.md")]
         assert stream.extractfile(skill_path).read() == b"fixture skill\n- Keep the next instruction.\n"
         assert not any(name.endswith("/repo_map.py") for name in names)
-        for relative in ("repo-map.toml", "docs/AGENTS.md", "docs/signals.md", "contrib/codex-command.sh",
+        for relative in ("repo-map.toml", "docs/AGENTS.md", "docs/signals.md", "docs/github-check-jobs.md", "contrib/codex-command.sh",
                          "contrib/coord-mcp-bootstrap.sh", "contrib/safeyolo-coord-mcp-launcher.sh",
                          "contrib/codex-coord-host-setup.sh", "contrib/pi-host-setup.sh",
                          "contrib/pi-coord-host-setup.sh", "contrib/pi-coord-extension.ts"):
             path, = [name for name in names if name.endswith(f"/assets/{relative}")]
             assert stream.extractfile(path).read() == (package_inputs[0] / relative).read_bytes()
+        check_assets = {path.name: path for path in (package_inputs[0] / "jobs/checks").glob("*.py")}
+        check_assets["review_evidence_verifier.py"] = package_inputs[0] / "tools/review_evidence.py"
+        check_assets["check_map_checksum.py"] = package_inputs[0] / "tools/assurance/check_map_checksum.py"
+        for name, original in check_assets.items():
+            path, = [member for member in names if member.endswith(f"/assets/github-checks/{name}")]
+            assert stream.extractfile(path).read() == original.read_bytes()
         assert any(name.endswith("/libexec/tmux") for name in names)
         assert any(name.endswith("/assets/licenses/tmux.txt") for name in names)
         assert any(name.endswith("/LICENSE") for name in names)

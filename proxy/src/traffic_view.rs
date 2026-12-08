@@ -13,9 +13,11 @@ use indexmap::IndexMap;
 use serde_json::{Map, Value, json};
 use zeroize::{Zeroize, Zeroizing};
 
-mod codec_tables;
 pub(crate) mod export;
 mod filter;
+pub(crate) mod follow;
+mod resources;
+pub(crate) use resources::ResourceSubject;
 mod websocket;
 
 pub use filter::FilterError;
@@ -58,6 +60,7 @@ pub enum Side {
 }
 
 pub struct TrafficView {
+    pub(crate) followers: follow::Followers,
     state: Mutex<State>,
     case_sensitive: bool,
 }
@@ -68,16 +71,19 @@ struct State {
     user_filter: Arc<filter::UserFilter>,
     max_flows: usize,
     max_body_bytes: usize,
+    pruned_flows: u64,
 }
 
 /// Only the view owns retained evidence. A handle holds a weak view reference,
 /// so retaining an exchange cannot keep a stopped process's view alive.
 pub struct Exchange {
+    agent: Option<String>,
     view: Weak<TrafficView>,
     id: Zeroizing<String>,
 }
 
 struct Row {
+    resource_subject: Option<crate::host_runs::AgentRun>,
     handle: Weak<Exchange>,
     request: RequestInfo,
     metadata: Value,
@@ -224,12 +230,14 @@ impl TrafficView {
     fn with_case_mode(max_flows: usize, max_body_bytes: usize, case_sensitive: bool) -> Self {
         Self {
             case_sensitive,
+            followers: follow::Followers::default(),
             state: Mutex::new(State {
                 rows: IndexMap::new(),
                 scope: Scope::default(),
                 user_filter: Arc::new(filter::UserFilter::empty()),
                 max_flows,
                 max_body_bytes,
+                pruned_flows: 0,
             }),
         }
     }
@@ -243,7 +251,9 @@ impl TrafficView {
     }
 
     pub fn begin(self: &Arc<Self>, info: RequestInfo) -> Arc<Exchange> {
+        self.followers.request(&info);
         let handle = Arc::new(Exchange {
+            agent: info.agent.clone(),
             view: Arc::downgrade(self),
             id: Zeroizing::new(info.id.clone()),
         });
@@ -260,6 +270,7 @@ impl TrafficView {
         state.rows.insert(
             info.id.clone(),
             Row {
+                resource_subject: None,
                 handle: Arc::downgrade(&handle),
                 request: info,
                 metadata: Value::Object(metadata),
@@ -479,6 +490,21 @@ impl TrafficView {
 }
 
 impl Exchange {
+    pub(crate) fn follow_body(&self, side: Side, data: &[u8]) {
+        if let Some(view) = self.view.upgrade() {
+            view.followers
+                .body(self.agent.as_deref(), &self.id, side, data);
+        }
+    }
+
+    /// Only the trusted connection owner supplies durable subject/run identity.
+    pub(crate) fn resource_subject(&self, run: &crate::host_runs::AgentRun) {
+        self.update(|row| {
+            if row.request.agent.as_deref() == Some(run.agent.as_str()) {
+                row.resource_subject = Some(run.clone());
+            }
+        });
+    }
     fn update(&self, change: impl FnOnce(&mut Row)) {
         if let Some(view) = self.view.upgrade() {
             let mut state = view.lock();
@@ -582,6 +608,10 @@ impl Exchange {
             }
             if row.response_head_observed.is_none() {
                 row.response_head_observed = Some(observed);
+                if let Some(view) = self.view.upgrade() {
+                    view.followers
+                        .response(&row.request, observed, status, &row.response_headers);
+                }
             }
         });
         wipe_headers(&mut headers);
@@ -766,6 +796,7 @@ impl State {
                 break;
             }
             if let Some((mut key, row)) = self.rows.shift_remove_entry(id.as_str()) {
+                self.pruned_flows = self.pruned_flows.saturating_add(1);
                 key.zeroize();
                 bytes -= row.retained_bytes();
             }

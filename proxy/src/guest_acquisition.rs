@@ -28,7 +28,7 @@ use crate::{
     guest_oci::{self, ConsumerPlatform, Descriptor, GuestIndex},
 };
 
-#[path = "guest_acquisition/archive.rs"]
+#[path = "guest_acquisition/runtime_archive.rs"]
 mod archive;
 #[path = "guest_acquisition/components.rs"]
 mod components;
@@ -42,6 +42,7 @@ mod namespace;
 #[path = "guest_acquisition/upgrade.rs"]
 mod upgrade;
 
+pub(crate) use components::hash_file as sha256_file;
 use download_timing::DownloadTiming;
 
 /// Select a complete installed host/guest pair without initializing state.
@@ -60,160 +61,11 @@ pub(crate) fn validate_prepared_linux_assets(
     archive::validate_assets(path, consumer_platform()?, mapping)
 }
 
-pub const HELP: &str = "safeyolo [--instance-dir PATH] guest upgrade [--index sha256:DIGEST]\nsafeyolo [--instance-dir PATH] guest rollback\nUpgrade the installed default guest, or restore its previous selection without a registry request.\nUpgrade resolves the installed host's compatibility tag once. --index pins an explicit OCI index.\nThe selected guest applies to the next sandbox boot. Running guests keep their existing inputs.\nStop and start an agent to use the selected guest. Host binaries and persistent state stay unchanged.\nPrint the selected guest and its previous selection as JSON.\n\nsafeyolo [--instance-dir PATH] guest acquire --package-info FILE --write-selection FILE [--store DIRECTORY] [--index sha256:DIGEST]\nPrepare a compatible guest for the verified installer.\nWithout --index, resolve the package compatibility tag. --index pins the OCI index for first acquisition.\nPrint the prepared asset directory and write its OCI selection as JSON.\nExisting installed selections are retained even with --index; use guest upgrade to change them.\nDownloads and prepared trees stay in HOME/.local/share/safeyolo/guests by default.\nKeep this directory: installations and rollback selections reference its trees. --store selects another persistent directory.\n\nsafeyolo guest download --package-info FILE [--store DIRECTORY] [--index sha256:DIGEST] [--prepare]\nDownload and verify the compatible guest archive. By default, do not extract it.\n--prepare also attempts early cache extraction without changing host settings or asking for authentication.\nDuring download, --prepare decodes into a private temporary tar file. Extraction waits for archive size and digest verification. Temporary disk use includes the decoded archive.\nLinux uses existing validated UID/GID ranges and namespace authorization without sudo. Missing host setup defers preparation to the ordinary installer after host consent.\nThe installer checks its actual host settings and guest selection before activation.\nPrint its verified index digest. The installer can then acquire that exact index and reuse the archive.\nInterrupting the download removes its partial blob and retains completed verified blobs.\nDuring early extraction, interruption waits for extraction and private staging cleanup before exit. A completed verified tree remains reusable.\nExplicit platform inputs remain available through install.sh --platform-assets DIRECTORY.\n\nsafeyolo guest kernel-assets --help\nObtain and verify kernel analysis files for a recorded boot Image, separately from ordinary installation.";
+pub const HELP: &str = crate::cli_spec::usage::GUEST;
 
-#[derive(Debug)]
-struct PackageGuest {
-    compatibility: String,
-    repository: String,
-    discovery_tag: String,
-    platform: ConsumerPlatform,
-    current_only_runtime: bool,
-}
+pub(crate) use safeyolo_guest_archive::{PackageGuest, PackageUse};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum PackageUse {
-    NewTarget,
-    Installed,
-    CurrentHost,
-}
-
-impl PackageGuest {
-    fn read(path: &Path, usage: PackageUse) -> Result<Self, Error> {
-        let text = fs::read_to_string(path)?;
-        let mut fields = BTreeMap::new();
-        for line in text.split_terminator('\n') {
-            let (key, value) = line.split_once('=').ok_or("invalid package-info field")?;
-            if !matches!(
-                key,
-                "source_commit"
-                    | "profile"
-                    | "platform"
-                    | "minimum_runtime"
-                    | "libc"
-                    | "guest_compatibility"
-                    | "guest_repository"
-                    | "guest_discovery_tag"
-                    | "runsc_version"
-                    | "runsc_source"
-                    | "runsc_origin"
-            ) {
-                return Err(format!("unknown package field: {key}").into());
-            }
-            if fields.insert(key, value).is_some() {
-                return Err(format!("duplicate package field: {key}").into());
-            }
-        }
-        let field = |key| {
-            fields
-                .get(key)
-                .copied()
-                .ok_or_else(|| format!("missing package field: {key}"))
-        };
-        let source = field("source_commit")?;
-        if source.len() != 40
-            || !source
-                .bytes()
-                .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
-            || !matches!(field("profile")?, "debug" | "production")
-        {
-            return Err("invalid source/profile metadata".into());
-        }
-        let minimum = field("minimum_runtime")?;
-        if fields
-            .get("libc")
-            .is_some_and(|value| !matches!(*value, "glibc" | "musl"))
-        {
-            return Err("invalid package libc".into());
-        }
-        let parts: Vec<_> = minimum.split('.').collect();
-        if !(2..=3).contains(&parts.len())
-            || parts
-                .iter()
-                .any(|p| p.is_empty() || !p.bytes().all(|b| b.is_ascii_digit()))
-        {
-            return Err("invalid minimum runtime".into());
-        }
-        let platform = match field("platform")? {
-            "darwin-arm64" => ConsumerPlatform::DarwinArm64,
-            "linux-amd64" => ConsumerPlatform::LinuxAmd64,
-            "linux-arm64" => ConsumerPlatform::LinuxArm64,
-            _ => return Err("unsupported guest consumer platform".into()),
-        };
-        if fields.get("libc") == Some(&"musl") && platform == ConsumerPlatform::DarwinArm64 {
-            return Err("musl requires a Linux package platform".into());
-        }
-        let mut current_only_runtime = false;
-        if ["runsc_version", "runsc_source", "runsc_origin"]
-            .iter()
-            .any(|key| fields.contains_key(key))
-        {
-            let runtime = (field("runsc_version")?, field("runsc_source")?);
-            // This pin can be verified only as the selected host for forward
-            // replacement. It remains inadmissible as a new or rollback target.
-            current_only_runtime = usage == PackageUse::CurrentHost
-                && runtime
-                    == (
-                        "release-20261005.0-safeyolo.1",
-                        "https://github.com/google/gvisor/commit/97e8e896904cb364319cd9758241d3f0bd27a6f4",
-                    );
-            // Upgrade and rollback can read the preceding bundled runtime.
-            // New targets must use the current build with its exact source.
-            let known_runtime = runtime
-                == (
-                    "release-20261109.0-safeyolo.1",
-                    "https://github.com/google/gvisor/commit/a0e6be6fb5e03d8ebea13592f36a097c7e9a41b9",
-                )
-                || (usage != PackageUse::NewTarget
-                    && runtime
-                        == (
-                            "release-20261005.0-safeyolo.2",
-                            "https://github.com/google/gvisor/commit/97e8e896904cb364319cd9758241d3f0bd27a6f4",
-                        ))
-                || current_only_runtime;
-            if platform == ConsumerPlatform::DarwinArm64
-                || !known_runtime
-                || field("runsc_origin")? != "bundled"
-            {
-                return Err("invalid gVisor package metadata".into());
-            }
-        }
-        if platform != consumer_platform()? {
-            return Err("package platform differs from this host".into());
-        }
-        let compatibility = field("guest_compatibility")?;
-        let discovery_tag = field("guest_discovery_tag")?;
-        if compatibility.is_empty()
-            || compatibility.len() > 121
-            || !compatibility
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
-            || discovery_tag != format!("compat-{compatibility}")
-        {
-            return Err("invalid guest compatibility/discovery metadata".into());
-        }
-        let repository = field("guest_repository")?;
-        if repository != guest_oci::REPOSITORY {
-            return Err("untrusted guest repository".into());
-        }
-        Ok(Self {
-            compatibility: compatibility.into(),
-            repository: repository.into(),
-            discovery_tag: discovery_tag.into(),
-            platform,
-            current_only_runtime,
-        })
-    }
-}
-
-fn consumer_platform() -> Result<ConsumerPlatform, Error> {
-    match (std::env::consts::OS, std::env::consts::ARCH) {
-        ("macos", "aarch64") => Ok(ConsumerPlatform::DarwinArm64),
-        ("linux", "x86_64") => Ok(ConsumerPlatform::LinuxAmd64),
-        ("linux", "aarch64") => Ok(ConsumerPlatform::LinuxArm64),
-        _ => Err("unsupported guest consumer platform".into()),
-    }
-}
+use safeyolo_guest_archive::consumer_platform;
 
 fn registry_client() -> Result<Client, Error> {
     // oci-client's no-provider feature uses our existing ring implementation.
@@ -283,6 +135,16 @@ struct GuestSelection {
     previous: Option<Box<GuestSelection>>,
 }
 
+fn upgrade_progress() -> bool {
+    let words = std::env::args_os()
+        .skip(1)
+        .take_while(|word| word != "--")
+        .collect::<Vec<_>>();
+    words
+        .windows(2)
+        .any(|pair| pair[0] == "guest" && pair[1] == "upgrade")
+}
+
 async fn blob(
     client: &Client,
     reference: &Reference,
@@ -323,6 +185,12 @@ async fn blob(
         return Ok(input);
     }
     let temporary = tempfile::NamedTempFile::new_in(&directory)?;
+    let progress = upgrade_progress();
+    let interactive_progress = progress && std::io::IsTerminal::is_terminal(&std::io::stderr());
+    let mut last_progress = std::time::Instant::now();
+    if progress && !interactive_progress {
+        eprintln!("{}", crate::cli_spec::template("guest", "downloading", &[]));
+    }
     // Batch network chunks instead of scheduling a blocking file write for each one.
     let mut output = tokio::io::BufWriter::with_capacity(
         1024 * 1024,
@@ -366,6 +234,21 @@ async fn blob(
         size = size
             .checked_add(bytes.len() as u64)
             .ok_or("guest content size overflow")?;
+        if interactive_progress
+            && (last_progress.elapsed() >= Duration::from_millis(200) || size == descriptor.size)
+        {
+            let bytes = format!(
+                "{} MiB / {} MiB",
+                size / (1024 * 1024),
+                descriptor.size / (1024 * 1024)
+            );
+            eprint!(
+                "\r{}",
+                crate::cli_spec::template("guest", "progress", &[("bytes", &bytes)])
+            );
+            std::io::Write::flush(&mut std::io::stderr())?;
+            last_progress = std::time::Instant::now();
+        }
         if size > descriptor.size {
             return Err("guest descriptor size mismatch".into());
         }
@@ -395,6 +278,12 @@ async fn blob(
         }
     }
     descriptor.check_size(size)?;
+    if interactive_progress {
+        eprintln!();
+    }
+    if progress {
+        eprintln!("{}", crate::cli_spec::template("guest", "verifying", &[]));
+    }
     if let Some(timing) = timing.as_deref_mut() {
         timing.compressed_flush.start();
     }
@@ -552,6 +441,9 @@ async fn acquire(
     if assets.try_exists()? {
         archive::validate_assets(&assets, package.platform, mapping)?;
     } else {
+        if upgrade_progress() {
+            eprintln!("{}", crate::cli_spec::template("guest", "preparing", &[]));
+        }
         let input = input.ok_or("retained guest inputs disappeared during acquisition")?;
         let destination = assets.clone();
         let platform = package.platform;
@@ -1036,7 +928,3 @@ pub async fn run(root: &Path, arguments: &[OsString]) -> Result<(), Error> {
     }
     write_selection(&selection, &selection_file)
 }
-
-#[cfg(test)]
-#[path = "guest_acquisition/tests.rs"]
-mod tests;

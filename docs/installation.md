@@ -153,8 +153,10 @@ missing Linux helpers and invokes the installed `agent launch` operation.
 Current source retains this composition; a source capability alone does not
 prove a clean installed journey on every platform.
 
-The default instance is `$HOME/.safeyolo`. `SAFEYOLO_CONFIG_DIR` or
-`SAFEYOLO_HOME` can select another root. The installer exposes `safeyolo` in
+The installer defaults to `$HOME/.safeyolo`. `SAFEYOLO_CONFIG_DIR` or
+`SAFEYOLO_HOME` can select another directory. The installed command selects its
+own instance unless an explicit option or environment setting selects another.
+The installer exposes `safeyolo` in
 `$HOME/.local/bin` or `/usr/local/bin` when that directory is already on PATH.
 It preserves unrelated commands and reports collisions. It can request sudo
 for the host operations described in [Linux host preparation](#linux-host-preparation-in-new-source-bundles).
@@ -313,7 +315,10 @@ Declining authentication copy uses Claude's supported `/login` route, without
 proving a fresh sign-in here. Claude's own tool prompts are disabled;
 SafeYOLO's policy still applies.
 
-The same-terminal host controls remain available after Ctrl-b then d in tmux.
+With default tmux bindings, Ctrl-b then d returns to the same-terminal host
+controls. If you launched from an existing tmux session, press Ctrl-b twice
+then d instead. This sends the detach command to SafeYOLO's inner tmux server
+and keeps your outer session attached.
 Use `a`, choose a displayed request number, read its effect and enter `approve`,
 `reject`, or Enter to leave it unchanged. Enter backs out of request review;
 Enter at the host controls returns to Claude. `q` exits the client and retains
@@ -362,8 +367,8 @@ leave incomplete files; the next invocation reports them and preserves them.
 ## Upgrade host and guest components
 
 In your host terminal, run the guided upgrade for the installed instance.
-The default instance is `$HOME/.safeyolo`. For a custom instance, put
-`--instance-dir PATH` before `upgrade`, with its absolute directory in place of `ROOT`.
+The installed command selects its own instance. To select a different instance,
+put `--instance-dir PATH` before `upgrade`, replacing `PATH` with its directory.
 
 ```sh
 safeyolo upgrade
@@ -518,9 +523,10 @@ persistent guest store: current and rollback selections use their files.
 
 ## Other installation paths
 
-The ordinary commands use `$HOME/.safeyolo`. To install a separate instance,
-choose a fresh directory with `install.sh --instance-dir PATH` and select it with
-`safeyolo --instance-dir PATH COMMAND`. For example, `safeyolo --instance-dir /path/to/instance status`
+The installed command uses the instance that contains its executable. To install
+a separate instance, choose a fresh directory with `install.sh --instance-dir PATH`.
+To select another instance explicitly, use `safeyolo --instance-dir PATH COMMAND`.
+For example, `safeyolo --instance-dir /path/to/instance status`
 reads that instance; replace the path with the directory you installed. These
 options do not move or convert existing state. Commands that edit files also
 need the matching paths inside that instance.
@@ -537,7 +543,9 @@ safeyolo status
 `SAFEYOLO_NATIVE_CONFIG_PATH` selects a TOML configuration file and takes
 precedence over either directory variable. Explicit `--instance-dir PATH` or
 `--config FILE` overrides environment selection. Relative paths in a selected
-configuration belong to its directory. The ordinary default installation
+configuration belong to its directory. Without an option or environment selector,
+commands use the instance containing the installed executable, then
+`$HOME/.safeyolo` if there is no containing instance. An ordinary installation
 requires none of these settings.
 
 For a different command location, the installer accepts `--command-dir DIRECTORY`.
@@ -685,9 +693,10 @@ Alpine uses `shadow-subids`, `shadow-libs` and `util-linux-misc` for the
 corresponding rootless tools and allocator. Ubuntu package names stay unchanged.
 Guest acquisition needs tar's owner, ACL and extended-attribute options and
 find's numeric owner predicates. Shared-directory startup needs unshare's
-child-cleanup option. Alpine preparation installs `tar`, `findutils` or
-`util-linux-misc` when the existing command lacks the required options,
-including BusyBox variants.
+child-cleanup option and setpriv's credential and capability options for
+FUSE-backed directories, including virtiofs. Alpine preparation installs `tar`,
+`findutils`, `util-linux-misc` or `setpriv` when the existing command lacks the
+required options, including BusyBox variants.
 It reuses suitable subordinate UID and GID ranges independently. If either
 range is missing, shadow's locked account allocator selects an unused range.
 Another account's allocation at 100000–165535 does not prevent installation.

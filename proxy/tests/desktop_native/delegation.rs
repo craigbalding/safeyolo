@@ -8,7 +8,10 @@ pub(super) const BOB: &str = "ag-22222222222222222222222222222222";
 #[test]
 fn delegated_desktop_preserves_independent_sources_and_disconnects_revoked_viewers() {
     let _environment = DESKTOP_TEST_ENV.lock().unwrap_or_else(|e| e.into_inner());
-    tokio::runtime::Builder::new_current_thread()
+    // Match the proxy's runtime: synchronous host probes must not starve the
+    // preview and result-delivery tasks during the one-second authority.
+    tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
         .enable_all()
         .build()
         .unwrap()
@@ -18,7 +21,8 @@ fn delegated_desktop_preserves_independent_sources_and_disconnects_revoked_viewe
 #[test]
 fn delegated_desktop_result_reference_recovers_interrupted_decision() {
     let _environment = DESKTOP_TEST_ENV.lock().unwrap_or_else(|e| e.into_inner());
-    tokio::runtime::Builder::new_current_thread()
+    tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
         .enable_all()
         .build()
         .unwrap()
@@ -204,7 +208,22 @@ async fn check(reference_reader: bool) {
     let preview_port = listener.local_addr().unwrap().port();
     drop(listener);
     fs::write(root.path().join("policy.toml"),format!("[agents.alice]\nagent_id='{ID}'\n[agents.bob]\nagent_id='{BOB}'\n[controls.credentials]\nenabled=false\n")).unwrap();
-    fs::write(root.path().join("config.toml"),format!("admin_port=0\nadmin_api_token_file='token'\npolicy_file='policy.toml'\nreadiness_file='ready.json'\naudit_log_path='audit.jsonl'\n[desktop]\nsize='1280x800'\npresent_host_port={preview_port}\n")).unwrap();
+    // Prepare the same mapping that host setup saves before issuing authority.
+    // Namespace probes still validate its ownership and live process mappings;
+    // they need not select the allocation again during the one-second preview.
+    let (uid_base, gid_base) = owned_run::subordinate_bases();
+    let host_uid = unsafe { libc::getuid() };
+    let host_gid = unsafe { libc::getgid() };
+    let runsc = serde_json::to_string(&root.path().join("libexec/runsc")).unwrap();
+    fs::write(
+        root.path().join("config.toml"),
+        format!(
+            "admin_port=0\nadmin_api_token_file='token'\npolicy_file='policy.toml'\nreadiness_file='ready.json'\naudit_log_path='audit.jsonl'\n\
+             [desktop]\nsize='1280x800'\npresent_host_port={preview_port}\n\
+             [linux]\nhost_uid={host_uid}\nhost_gid={host_gid}\nuid_base={uid_base}\ngid_base={gid_base}\nrunsc={runsc}\nrunsc_origin='bundled'\n"
+        ),
+    )
+    .unwrap();
     for (program, source) in [
         (
             "xdpyinfo",
@@ -671,13 +690,14 @@ async fn check(reference_reader: bool) {
         "recreating identical delegation content must not revive an old source"
     );
     let short = ask(root.path(), 1, None).await;
-    assert_eq!(
-        status(&decide(root.path(), &short, "approve", "desktop").await),
-        200
-    );
+    let started = decide(root.path(), &short, "approve", "desktop").await;
+    assert_eq!(status(&started), 200);
+    let started = body(&started);
+    assert_eq!(started["result"]["status"], "started", "{started}");
     tokio::time::sleep(Duration::from_millis(1200)).await;
     viewer_message(&mut independent, "alice").await;
-    assert_eq!(inspect(port, &short).await["result"]["status"], "expired");
+    let expired = inspect(port, &short).await;
+    assert_eq!(expired["result"]["status"], "expired", "{expired}");
     let raced = ask(root.path(), 24, None).await;
     let before = fs::read_to_string(root.path().join("opened"))
         .unwrap()

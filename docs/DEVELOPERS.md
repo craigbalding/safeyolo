@@ -283,6 +283,128 @@ fall back to Python. Source `install.sh` and the unpacked bundle use the same
 [installer](installation.md#install-and-start). Builds remain separate
 from an operator's ordinary install/start journey.
 
+### Focused inspection, terminal and maintained-feed checks
+
+From the repository root, use Rust 1.94.0 and the compatible debug target.
+The inspection crate owns scanning, lossless header text, secret ownership,
+HTTP decoding, pinned host-name presentation codecs, credential rule compilation,
+header detection, fingerprints and temporary-buffer counters.
+The operator CLI crate owns the
+existing command-specification generator, terminal input and human rendering.
+Its table-layout, sanitization and timestamp checks use that production renderer.
+Their private
+tests run without compiling the proxy unit-test executable:
+
+```sh
+CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 scripts/cargo_with_space.sh test --locked --manifest-path proxy/src/inspection/Cargo.toml
+CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 scripts/cargo_with_space.sh test --locked --manifest-path proxy/src/operator_cli/Cargo.toml
+```
+
+Host-name codec checks run in the inspection crate. The retained `host_names`
+integration target checks the decoded value against the proxy-owned network guard.
+Credential detection checks also run in the inspection crate. The retained
+`credential_guard` target checks policy ordering, budgets, configuration publication,
+shared counters and refusal evidence. Subscription authority stays in the proxy.
+Both crates participate in normal workspace discovery. Transport, policy,
+identity, privileged runtime and lifecycle checks retain their proxy owners.
+The command paths in `proxy/operator-cli.json` drive terminal help and the
+HTML emitted by `safeyolo cli reference`. Put the purpose, options and example
+on the command record. Use Details for the selected action’s prerequisites,
+effects and recovery steps. Put instructions for other actions on those
+actions’ records. Parent help lists public child paths. A bare group shows
+help when it has no command record of its own.
+
+The Pages build runs `safeyolo cli reference` with the CLI it just built. The
+site assembly step takes that HTML as its second argument and adds the site
+layout at `/cli/`. After Jekyll renders the site, the build runs
+`python3 scripts/site_reference.py agent-text ./_site` to generate Markdown page copies with
+Pandoc. The same step builds short `llms.txt` indexes at the root and in
+`how-it-works/` and `journey/`. Edit the command contract or website page to
+change either version.
+Python oracle checks retain their explicit environment requirements and ignored
+status.
+
+For maintained-feed or approval caller edits, supply matching native CLI/proxy
+executables through `SAFEYOLO_NATIVE_CLI` and `SAFEYOLO_NATIVE_PROXY_BINARY`.
+The existing fixture verifies source/profile identities. These commands invoke
+no Cargo:
+
+```sh
+uv run --frozen pytest -q tests/proxy_contracts/test_native_policy_feeds.py
+uv run --frozen pytest -q tests/proxy_contracts/test_native_desktop_approvals.py
+```
+
+Feed contracts retain refresh, restart, rollback, failure, interrupted acquisition
+and selected policy-directory assertions. The captured-policy assessment remains
+in `proxy/tests/native_policy_feeds.rs` because it checks the private snapshot.
+Approval contracts retain process and namespace ownership, request history,
+untrusted detail, rejection, expiry and interrupted-decision assertions. They
+require Linux with the existing subordinate-ID namespace fixture; they do not
+prove graphical presentation or installed guests. The ordinary installed-policy
+and approval CI steps consume these Python contracts and matching built binaries.
+
+### Focused Python-compatible JSON checks
+
+The proxy and CLI share the production formatter and strict byte decoder in
+`proxy/python-json`. From the repository root, use the existing frozen Python
+test environment and a compatible Cargo target:
+
+```sh
+SAFEYOLO_POLICY_PYTHON="$PWD/.venv/bin/python" \
+  SAFEYOLO_CARGO_SPACE_POLL_SECONDS=1 \
+  scripts/cargo_with_space.sh test --locked --manifest-path proxy/python-json/Cargo.toml
+```
+
+This command runs the component tests, including the live Python byte and
+numeric oracles. It does not compile the proxy's unit-test executable.
+The component also belongs to the proxy workspace's default test selection.
+After a production edit, check the shipping callers separately:
+
+```sh
+SAFEYOLO_CARGO_SPACE_POLL_SECONDS=1 \
+  scripts/cargo_with_space.sh check --locked --manifest-path proxy/Cargo.toml --bins
+```
+
+### Focused audit, circuit, archive and boot checks
+
+The production component crates own their private unit tests. Run only the
+changed component during development. For example, from the repository root:
+
+```sh
+scripts/cargo_with_space.sh test --locked --manifest-path proxy/src/audit/Cargo.toml
+scripts/cargo_with_space.sh test --locked --manifest-path proxy/Cargo.toml \
+  -p safeyolo-circuits -p safeyolo-guest-archive -p safeyolo-boot
+```
+
+These commands do not compile the proxy unit-test executable. Pure test files
+live in `proxy/component-tests`, outside the production definition hash paths.
+The files remain private modules selected by `cfg(test)` in their owning crate.
+
+The native configuration and composite boot consumers link the production
+library through ordinary integration targets:
+
+```sh
+scripts/cargo_with_space.sh test --locked --manifest-path proxy/Cargo.toml \
+  -p safeyolo-proxy --test native_configuration --test native_boot
+```
+
+OCI acquisition through the registry and installed CLI uses the existing
+Python fixture on Linux, with zstd and its existing namespace authorization
+(sudo by default). Build the matching CLI once, then run either case
+without compiling Rust again:
+
+```sh
+scripts/cargo_with_space.sh build --locked --manifest-path proxy/Cargo.toml --bin safeyolo
+SAFEYOLO_NATIVE_CLI="$PWD/proxy/target/debug/safeyolo" \
+  uv run --frozen pytest -q tests/test_guest_acquisition.py \
+  -k 'acquisition_installs_backend_inputs_and_reuses_selected_digests or partial_and_corrupt_pulls_do_not_publish_blobs_or_trees'
+```
+
+The ordinary Ubuntu workflow selects these component and integration targets
+and the registry fixture. Clippy and the distinct integration and standalone
+lanes retain their existing checks. The optional installed-share witness is
+prepared only for a consumer that requests that Rust witness explicitly.
+
 ### Cargo disk-space guard and target retirement
 
 Use `scripts/cargo_with_space.sh` for factory Rust builds and tests on shared
@@ -324,6 +446,14 @@ outputs. macOS contract-test compilation and execution select package
 optimization level 1 through the same command-specific Cargo override. Linux
 tests, dependencies and production builds keep their release settings.
 The post-test production build restores the normal optimized executables.
+The focused Ubuntu diagnostics use the proxy from the preceding production
+build to check its revision, production profile and source-line symbols.
+They invoke no Cargo command and verify that the shipping executables stay
+unchanged. Run `python3 tests/test_rust_build_identity.py` for the guest
+build-script identity cases and optimized panic backtrace. This standard-library
+test compiles the guest build script and a small panic fixture directly with
+`rustc`, independently of the proxy package. Both the focused Ubuntu diagnostics
+and the full Linux/macOS Rust lane run it.
 The dependency cache does not supply these workspace executables. Completed Cargo timing
 reports are retained even when a later compilation step fails; an interrupted
 compiler can leave no report for its unfinished command. The verbose job log
@@ -359,6 +489,20 @@ library test executable and unrelated test targets. The normal broader
 `cargo test --manifest-path proxy/Cargo.toml --locked` command also discovers
 this suite. Integration-target selection removes unrelated test compilation;
 it does not guarantee a faster production-edit build.
+
+For project manifest, reference and binding changes, the production resolver
+and its private tests are in `proxy/project`. From the repository root, use:
+
+```sh
+scripts/cargo_with_space.sh test --manifest-path proxy/Cargo.toml --locked -p safeyolo-project
+```
+
+This command does not compile the proxy's unit-test executable. The normal
+workspace defaults also discover these tests. The native loader adapters stay
+with the policy, configuration, service and Factory owners. Their external
+journeys use matching built CLI bytes through
+`tests/proxy_contracts/test_native_project_cli.py`; set `SAFEYOLO_NATIVE_CLI`
+and run that pytest file. Editing those journeys requires no Rust compilation.
 
 For candidate-versus-mutant sensitivity tests, create one scratch source tree
 at the exact candidate commit and reuse it for the complete batch. Reuse one
@@ -985,8 +1129,13 @@ Run `make -C vm test-admission` for connection-limit tests. They check rejection
 before VZ connection creation, concurrent callers, pending attempts, slot reuse,
 and terminal callbacks arriving after a timeout. The guest forwarder tests in
 `cli/tests/test_guest_proxy_admission.py` use real socat with a local Unix-socket
-substitute for VZ. They verify queueing, continued traffic on an existing flow,
-slot reuse, and unchanged Linux UDS admission. They do not establish the native
+substitute for VZ. The Linux case also executes the native guest helper. Build
+`guest/command` in release mode or set `SAFEYOLO_GUEST_HELPER` to a built Linux
+executable. The installed relay check in `tests/blackbox/installed_guest_proxy_relay.py`
+uses a disposable Linux instance and the packaged host launcher to exercise UID
+selection, port 8080, storage recovery, and a controlled Codex turn. The
+admission tests verify queueing, continued traffic on an existing flow,
+slot reuse, and Linux UDS admission. They do not establish the native
 framework's resource ceiling. See [connection admission](microvm-architecture.md#connection-admission-on-macos)
 for the shipped limits and their scope.
 
@@ -1010,6 +1159,24 @@ uv run pytest tests/test_http_integration.py -v   # integration only
 ```bash
 uv run pytest cli/tests/ -v
 ```
+
+For CLI discovery, stopped-agent status and human-output checks on Linux and
+macOS, use the existing Python contract group from the repository root.
+First select a directory containing
+`safeyolo` built from the same production sources as the checkout. Set
+`SAFEYOLO_NATIVE_ARTIFACTS` to that directory. The profile defaults to
+`production`; set `SAFEYOLO_BUILD_PROFILE=debug` for a development binary.
+After the Python test environment is prepared, run:
+
+```bash
+uv run --frozen pytest -v tests/proxy_contracts/test_native_human_cli.py
+```
+
+The nineteen cases use temporary instances and require only the selected CLI.
+Editing these tests requires no Rust compilation. The Ubuntu focused workflow
+runs this group after building the CLI. Full Linux and macOS contract runs
+discover the same Python cases. Private vault assertions, runtime-owned checks
+and the remaining terminal/host journeys retain their Rust lanes.
 
 **Test credential detection:**
 ```bash
@@ -1396,6 +1563,118 @@ changed Cargo package. Build and hash each mutant. Restore and rebuild the
 candidate last; its hash must match the first candidate build, and mutant
 hashes must be distinct. Retire the disposable target after the disposition
 while preserving required binaries, patches, commands, hashes, and results.
+
+### Review evidence
+
+When a change needs a binary, record the existing build and focused test with
+`tools/review_evidence.py`. The recorder uses the author's ordinary environment.
+It does not need a GitHub check-writing credential. Keep the binary, build
+record, test record and log on the workers' shared storage until Lens consumes
+them. A verification run hashes the existing file and leaves it in place.
+
+In a clean, committed checkout on the build machine, wrap the build command
+you already need. Select the binary's existing output path. Use a readable
+shared output directory for the two records. In this example, the shared
+directory `/evidence/my-change` already exists. Its `target` directory is the
+selected shared Cargo target, so the binary and records are all readable by Lens:
+
+```sh
+python3 tools/review_evidence.py build \
+  --binary /evidence/my-change/target/release/safeyolo \
+  --output /evidence/my-change/build.json \
+  --compiler "$(rustc -vV)" --profile production --target "$(rustc -vV | sed -n 's/^host: //p')" \
+  -- env CARGO_TARGET_DIR=/evidence/my-change/target \
+     scripts/cargo_with_space.sh build --release --locked \
+     --manifest-path proxy/Cargo.toml --bin safeyolo
+```
+
+The recorder sets `SAFEYOLO_BUILD_REVISION` to the committed source for the
+build. It records that source, the binary SHA-256, build command, compiler,
+profile and target. For a compiled test executable, add `--test-binary` so
+changes to external test source also invalidate that executable. A production
+runtime can be reused after external tests change. Embedded tests, shipped
+skills, build scripts and `docs/AGENTS.md` remain build inputs.
+
+From the same checkout, record the focused test that exercises the change.
+Replace the example arguments after `--` with that test's arguments. The
+`{binary}` placeholder selects the recorded executable:
+
+```sh
+python3 tools/review_evidence.py test \
+  --build /evidence/my-change/build.json \
+  --output /evidence/my-change/review-evidence.json \
+  -- '{binary}' dispatch check-site
+```
+
+For a Python contract test that selects its binary through an environment
+variable, use the fixture's existing selector, for example
+`--binary-env SAFEYOLO_NATIVE_CLI`, followed by the existing Python test command.
+The recorder runs the command and retains its selector, source, selected binary
+checksum, exit code and log checksum. It returns the test's exit code and reports
+indirect binary use as unverified. A selector alone does not establish that the
+test ran the binary. The verifier therefore refuses indirect commands, including
+successful tests, until their actual binary use can be established. Direct
+commands beginning with `{binary}` remain verifiable. Lens must still check that
+the test exercises the changed behavior; metadata does not establish coverage or
+independent acceptance. A failed result remains available for diagnosis and
+cannot pass verification. Use a fresh output filename for each test attempt.
+
+In the PR's **Verification** section, include the printed source, checksum,
+command and result. Add one plain reference line:
+
+```text
+Review evidence: /evidence/my-change/review-evidence.json
+```
+
+For a hosted build, use the same recorder around its existing build and test.
+Pass the existing job display name in `--actions-job` and its test step name in
+`--actions-test-step`. The verifier checks that step's successful Actions result.
+Upload `review-evidence.json`, its `.log` file and the binary in the existing
+Actions artifact. Place the record at the artifact root and keep its binary
+path relative within that artifact. Use the resulting artifact link instead
+of a local reference:
+
+```text
+Review evidence: https://github.com/craigbalding/safeyolo/actions/runs/RUN_ID/artifacts/ARTIFACT_ID
+```
+
+The trusted factory verifier runs from an adopted checkout, outside the
+candidate's execution environment. Its Git object store must contain the PR's
+base/head and recorded build/test commits. Its shared root must be Lens's
+nonsecret evidence mount; its scratch directory must be disk-backed. Run:
+
+```sh
+python3 -I tools/review_evidence.py verify \
+  --repository /path/to/trusted-git --pr PR_NUMBER --head FULL_HEAD_SHA \
+  --shared-root /evidence --scratch /path/to/download-scratch
+```
+
+The verifier reads candidate Git objects and evidence as data. It does not
+check out, import or execute candidate code. Local paths cannot escape the
+selected share through links. Hosted verification checks GitHub's artifact
+digest, producer source/attempt, retained binary and test result. It can report
+when the artifact and passing test are available, while unrelated jobs continue.
+Missing files, changed bytes, missing or failed test results and changed build
+inputs fail verification. A new head needs a new verdict. Test-only changes
+can reuse the build but need the current test result. Unchanged test inputs
+permit reuse after a documentation edit.
+
+The command emits the check name, selected head, verdict, summary and evidence
+reference as JSON. It does not publish a GitHub check or change repository rules.
+The trusted publication route is a separate protected binding. That publisher
+must run an adopted verifier outside candidate execution and keep its credential
+outside author environments. It must confirm the current head before posting
+**Review evidence** and invoke verification for new heads, changed evidence and
+newly available Actions artifacts. Configure the required check with the selected
+App's `integration_id`; a same-name candidate-authored or GitHub Actions result
+does not satisfy that binding. Source publication alone does not establish this
+activation. The remaining live publication and author/consumer proof belong to
+[#1920](https://github.com/craigbalding/safeyolo/issues/1920).
+
+Documentation-only changes pass without a binary. For another change that
+needs no binary, the trusted reviewer can supply `--no-binary` with the reason;
+the candidate cannot select that option in its evidence. Lens still makes the
+independent acceptance decision through the normal review contract.
 
 ### Repository publication
 

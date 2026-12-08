@@ -45,7 +45,7 @@ use std::{
 };
 use transport::Source;
 
-pub const HELP: &str = "safeyolo [--instance-dir PATH] signals configure FILE\nsafeyolo [--instance-dir PATH] signals status\nsafeyolo [--instance-dir PATH] signals assess RULE\nsafeyolo [--instance-dir PATH] signals publish SOURCE KEY FILE\nsafeyolo signals keygen-update PRIVATE_KEY.der\nsafeyolo signals sign-update BUNDLE.json PRIVATE_KEY.der SIGNED.json\n\nconfigure validates and saves private host sources and response rules. The running proxy follows NATS KV current state and reconciles responses through its existing control loop. No proxy means no automatic response. assess requests current Debian package collection for an explicitly adopted rule; read status for completion. It starts no stopped agent. status shows retained evidence, freshness, authority and action results; delivery is not verification. publish validates an evidence envelope and writes through the selected host-held NATS credential; broker ACLs own publication authority. keygen-update creates a private Ed25519 PKCS#8 key and reports its public key. sign-update writes a signed immutable native check/challenge bundle without executing or adopting it. Source credentials, publisher private keys and endpoints stay outside guests. See docs/signals.md.";
+pub const HELP: &str = crate::cli_spec::usage::SIGNALS;
 
 fn now() -> u64 {
     time::OffsetDateTime::now_utc().unix_timestamp().max(0) as u64
@@ -241,10 +241,11 @@ impl Update {
         Ok(())
     }
     fn fresh(&self, source: &Source, at: u64) -> bool {
-        at >= self.observed_at
-            && at < self.expires_at
-            && at - self.observed_at < source.max_age_seconds
+        fresh(self.observed_at, self.expires_at, source, at)
     }
+}
+fn fresh(observed: u64, expires: u64, source: &Source, at: u64) -> bool {
+    at >= observed && at < expires && at - observed < source.max_age_seconds
 }
 #[derive(Clone, Serialize, Deserialize)]
 struct Accepted {
@@ -507,10 +508,22 @@ pub async fn command(root: &Path, args: &[String]) -> Result<(), Error> {
             let _lock = crate::approvals::lock_policy(&root.join("policy.toml"))?;
             temp.persist(root.join("signals.toml"))?;
             fs::File::open(root)?.sync_all()?;
-            println!(
-                "Saved signal sources and rules for {}. The running proxy activates them on its next policy-control pass.",
-                root.display()
-            );
+            if crate::operator_output::json_requested() {
+                crate::operator_output::json(&json!({"saved":true,"activation":"pending"}))?;
+            } else {
+                println!(
+                    "{}",
+                    crate::cli_spec::template(
+                        "signals",
+                        if crate::host_commands::proxy_live() {
+                            "saved"
+                        } else {
+                            "saved_stopped"
+                        },
+                        &[]
+                    )
+                );
+            }
         }
         [show] if show == "status" => show_status(&status(root)?)?,
         [assess, rule] if assess == "assess" => {
@@ -518,9 +531,12 @@ pub async fn command(root: &Path, args: &[String]) -> Result<(), Error> {
             let config = configuration(root)?;
             let selected = config.rules.get(rule).ok_or("unknown signal rule")?;
             if selected.guest_inventory.is_none() {
-                return Err(
-                    "rule has no adopted guest_inventory collection; see docs/signals.md".into(),
-                );
+                return Err(crate::cli_spec::template(
+                    "signals",
+                    "invalid_rule",
+                    &[("rule", rule)],
+                )
+                .into());
             }
             let request =
                 json!({"request_id":uuid::Uuid::new_v4().to_string(),"requested_at":now()});
@@ -531,7 +547,18 @@ pub async fn command(root: &Path, args: &[String]) -> Result<(), Error> {
                 crate::operator_output::json(&value)?;
             } else {
                 println!(
-                    "Assessment requested for {rule}. Read signals status after the next control pass; no stopped agent was started and completion is not yet observed."
+                    "{}",
+                    crate::cli_spec::template(
+                        "signals",
+                        "requested",
+                        &[
+                            ("rule", rule),
+                            (
+                                "command",
+                                &crate::host_lifecycle::current_instance_command()?
+                            )
+                        ]
+                    )
                 );
             }
         }
@@ -540,6 +567,7 @@ pub async fn command(root: &Path, args: &[String]) -> Result<(), Error> {
         }
         [generate, key] if generate == "keygen-update" => control_updates::keygen(Path::new(key))?,
         [publish, source, key, file] if publish == "publish" => {
+            let source_name = source.clone();
             let config = configuration(root)?;
             let source = config.sources.get(source).ok_or("unknown source")?;
             let bytes = fs::read(file)?;
@@ -580,8 +608,12 @@ pub async fn command(root: &Path, args: &[String]) -> Result<(), Error> {
                 )?;
             } else {
                 println!(
-                    "Broker accepted signal revision {} at KV revision {revision}. Response execution is unverified; inspect signals status.",
-                    update.revision
+                    "{}",
+                    crate::cli_spec::template(
+                        "signals",
+                        "published",
+                        &[("source", &source_name), ("key", key)]
+                    )
                 );
             }
         }
@@ -596,40 +628,110 @@ pub fn status(root: &Path) -> Result<Value, Error> {
         let health = crate::guest_commands::read_state(
             &directory(root).join("sources").join(format!("{name}.json")),
         )?;
-        let updates = read_accepted(root, name, source)?
-            .into_iter()
-            .map(|a| {
-                let mut evidence=serde_json::to_value(&a.update).expect("serializable accepted evidence");
-                if let Evidence::List{body}=&a.update.evidence {
-                    evidence["evidence"]=json!({"kind":"list","body_bytes":body.len(),"body_sha256":crate::policy::checks::content_digest(body.as_bytes())});
-                }
-                json!({"evidence":evidence,"fresh":a.update.fresh(source,now())})
-            })
-            .collect::<Vec<_>>();
+        let updates = accepted_status(root, name, source)?;
         sources.insert(name,json!({"source_id":source.source_id,"bucket":source.bucket,"keys":source.keys,"health":health,"accepted":updates}));
     }
     Ok(
-        json!({"root":root,"read_at":now(),"response_observations":"recorded at each selection observed_at; reading status does not collect guest state","sources":sources,"responses":responses::status(root)?,"control_updates":control_updates::status(root)?,"automatic":"while the native proxy is running"}),
+        json!({"root":root,"read_at":now(),"response_observations":"recorded at each selection observed_at; reading status does not collect guest state","sources":sources,"responses":responses::status(root,&config)?,"control_updates":control_updates::status_with_configuration(root,&config)?,"automatic":"while the native proxy is running"}),
     )
 }
-fn read_accepted(root: &Path, name: &str, source: &Source) -> Result<Vec<Accepted>, Error> {
+fn status_path(root: &Path, source: &str, path: &Path) -> PathBuf {
+    directory(root)
+        .join("status")
+        .join(source)
+        .join(path.file_name().expect("accepted filename"))
+}
+
+#[derive(Serialize, Deserialize)]
+struct AcceptedStatus {
+    source_digest: String,
+    observed_at: u64,
+    expires_at: u64,
+    update: Value,
+}
+impl Accepted {
+    fn status_projection(&self) -> AcceptedStatus {
+        let u = &self.update;
+        let evidence = match &u.evidence {
+            Evidence::List { body } => {
+                json!({"kind":"list","body_bytes":body.len(),"body_sha256":crate::policy::checks::content_digest(body.as_bytes())})
+            }
+            other => json!(other),
+        };
+        AcceptedStatus {
+            source_digest: self.source_digest.clone(),
+            observed_at: u.observed_at,
+            expires_at: u.expires_at,
+            update: json!({"source_id":u.source_id,"id":u.id,"revision":u.revision,"observed_at":u.observed_at,"expires_at":u.expires_at,
+                "withdrawn":u.withdrawn,"evidence_refs":u.evidence_refs,"evidence":evidence}),
+        }
+    }
+}
+fn accepted_status(root: &Path, name: &str, source: &Source) -> Result<Vec<Value>, Error> {
+    let mut updates = vec![];
+    let source_digest = digest(source);
+    let limit = source.max_bytes as u64 + 65536;
+    for path in accepted_paths(root, name)? {
+        let view = crate::policy_feeds::status_projection::read(
+            &path,
+            &status_path(root, name, &path),
+            limit,
+            |value| {
+                let item: Accepted = serde_json::from_value(value)?;
+                let cacheable = item.source_digest == source_digest
+                    && matches!(item.update.evidence, Evidence::List { .. });
+                Ok((item.status_projection(), cacheable))
+            },
+        )?
+        .ok_or("accepted signal disappeared")?;
+        if view.source_digest == source_digest {
+            updates.push(json!({"evidence":view.update,"fresh":fresh(view.observed_at,view.expires_at,source,now())}));
+        }
+    }
+    Ok(updates)
+}
+fn accepted_key(
+    root: &Path,
+    source_name: &str,
+    source: &Source,
+    key: &str,
+) -> Result<Option<Accepted>, Error> {
+    name(key)?;
+    let path = accepted_path(root, source_name, key);
+    let Some(value) =
+        crate::guest_commands::read_state_bounded(&path, source.max_bytes as u64 + 65536)?
+    else {
+        return Ok(None);
+    };
+    let accepted: Accepted = serde_json::from_value(value)?;
+    Ok((accepted.source_digest == digest(source) && accepted.update.id == key).then_some(accepted))
+}
+
+fn accepted_paths(root: &Path, name: &str) -> Result<Vec<PathBuf>, Error> {
     let path = directory(root).join("accepted").join(name);
     if !path.try_exists()? {
         return Ok(vec![]);
     }
-    let mut values = vec![];
+    let mut paths = Vec::new();
     for entry in fs::read_dir(path)? {
-        let entry = entry?;
-        if entry.path().extension().is_none_or(|e| e != "json") {
-            continue;
+        let path = entry?.path();
+        if path.extension().is_some_and(|e| e == "json") {
+            paths.push(path);
         }
-        let value = crate::guest_commands::read_state_bounded(
-            &entry.path(),
-            source.max_bytes as u64 + 65536,
-        )?
+    }
+    Ok(paths)
+}
+fn read_accepted_file(path: &Path, limit: u64) -> Result<Accepted, Error> {
+    let value = crate::guest_commands::read_state_bounded(path, limit)?
         .ok_or("accepted signal disappeared")?;
-        let accepted: Accepted = serde_json::from_value(value)?;
-        if accepted.source_digest == digest(source) {
+    Ok(serde_json::from_value(value)?)
+}
+fn read_accepted(root: &Path, name: &str, source: &Source) -> Result<Vec<Accepted>, Error> {
+    let mut values = Vec::new();
+    let source_digest = digest(source);
+    for path in accepted_paths(root, name)? {
+        let accepted = read_accepted_file(&path, source.max_bytes as u64 + 65536)?;
+        if accepted.source_digest == source_digest {
             values.push(accepted);
         }
     }
@@ -730,25 +832,78 @@ fn show_status(value: &Value) -> Result<(), Error> {
     if crate::operator_output::json_requested() {
         return crate::operator_output::json(value);
     }
-    crate::operator_output::field("Instance", &value["root"]);
+    use crate::{cli_spec, operator_output::table};
     if let Some(sources) = value["sources"].as_object() {
         if sources.is_empty() {
-            println!("No signal sources configured.");
+            println!("{}", cli_spec::template("signals", "empty", &[]));
+            return Ok(());
         }
-        for (name, source) in sources {
+        let rows = sources
+            .iter()
+            .map(|(name, source)| {
+                let records = source["accepted"].as_array();
+                let at = records
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|record| record["evidence"]["observed_at"].as_u64())
+                    .max()
+                    .map(|at| {
+                        i64::try_from(at)
+                            .ok()
+                            .and_then(|at| time::OffsetDateTime::from_unix_timestamp(at).ok())
+                            .and_then(|at| {
+                                at.format(&time::format_description::well_known::Rfc3339)
+                                    .ok()
+                            })
+                            .unwrap_or_else(|| at.to_string())
+                    })
+                    .unwrap_or_else(|| "unavailable".into());
+                let health = cli_spec::template(
+                    "signals",
+                    if source["health"].is_null() {
+                        "health_unknown"
+                    } else {
+                        "health_recorded"
+                    },
+                    &[],
+                );
+                vec![
+                    crate::network_guard::sanitize(name),
+                    records
+                        .map_or_else(|| "unavailable".into(), |records| records.len().to_string()),
+                    cli_spec::template(
+                        "signals",
+                        "source_evidence",
+                        &[("at", &at), ("health", &health)],
+                    ),
+                ]
+            })
+            .collect::<Vec<_>>();
+        table(&["SOURCE", "RECORDS", "EVIDENCE"], &rows);
+    }
+    for response in value["responses"].as_array().into_iter().flatten() {
+        if !response["assessment_request"]["request_id"].is_null() {
             println!(
-                "{name}: {} accepted records; {}",
-                source["accepted"].as_array().map_or(0, Vec::len),
-                if source["health"].is_null() {
-                    "source health unavailable"
-                } else {
-                    "recorded source health; inspect --json for freshness"
-                }
+                "{}",
+                cli_spec::template(
+                    "signals",
+                    if response["assessment_pending"] == true {
+                        "request_pending"
+                    } else {
+                        "request_complete"
+                    },
+                    &[
+                        ("rule", response["rule"].as_str().unwrap_or("unavailable")),
+                        (
+                            "at",
+                            &crate::operator_output::text(
+                                &response["recorded_collection"]["observed_at"]
+                            )
+                        )
+                    ]
+                )
             );
         }
     }
-    println!(
-        "Reading status does not collect guest state. Responses and control updates retain recorded evidence; use --json for full records and freshness."
-    );
     Ok(())
 }

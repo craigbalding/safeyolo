@@ -233,13 +233,7 @@ struct Presentation {
 static PRESENTATIONS: LazyLock<Mutex<BTreeMap<String, Presentation>>> =
     LazyLock::new(|| Mutex::new(BTreeMap::new()));
 
-pub(crate) fn valid_agent_id(agent_id: &str) -> bool {
-    !agent_id.is_empty()
-        && agent_id.len() <= 128
-        && agent_id
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
-}
+pub(crate) use safeyolo_audit_log::valid_agent_id;
 
 pub(crate) fn available() -> bool {
     cfg!(any(target_os = "linux", target_os = "macos"))
@@ -393,6 +387,31 @@ fn response(id: &str, name: &str, preview: &Preview, code: String, reused: bool)
     json!({"agent_id":id, "agent":name, "url":preview.url, "unlock_code":code, "reused":reused})
 }
 
+pub(crate) async fn expiring_access() -> Vec<crate::expiring_access::ExpiringAccess> {
+    let mut presentations = PRESENTATIONS.lock().await;
+    presentations
+        .values_mut()
+        .filter_map(|presentation| {
+            let item = presentation.preview.expiring_access()?;
+            presentation.preview.is_running().then_some(item)
+        })
+        .collect()
+}
+
+pub(crate) async fn extend_expiring_access(
+    request: &crate::expiring_access::Extend,
+) -> Result<crate::expiring_access::Extension, &'static str> {
+    let mut presentations = PRESENTATIONS.lock().await;
+    let presentation = presentations
+        .values_mut()
+        .find(|presentation| presentation.preview.expiring_access_id() == request.id)
+        .ok_or("The preview ended or was replaced. Refresh expiring access.")?;
+    if !presentation.preview.is_running() {
+        return Err("The preview ended or was replaced. Refresh expiring access.");
+    }
+    presentation.preview.extend_expiring_access(request)
+}
+
 /// Recover operator presentation material without adding authority or replaying
 /// an opener. No guest-facing projection calls this function.
 pub(crate) async fn inspect(agent_id: &str, approval_id: Option<&str>) -> Option<Value> {
@@ -409,13 +428,14 @@ pub(crate) async fn inspect(agent_id: &str, approval_id: Option<&str>) -> Option
 
 /// An in-progress presentation owns this lock. Report unknown rather than
 /// waiting for its external effect or mistaking a saved receipt for activation.
-pub(crate) fn source_active(agent_id: &str, approval_id: &str) -> Option<bool> {
+pub(crate) fn source_state(agent_id: &str, approval_id: &str) -> Option<(bool, Option<String>)> {
     let presentations = PRESENTATIONS.try_lock().ok()?;
-    Some(
-        presentations
-            .get(agent_id)
-            .is_some_and(|p| p.preview.authority_active(approval_id)),
-    )
+    Some(presentations.get(agent_id).map_or((false, None), |p| {
+        (
+            p.preview.authority_active(approval_id),
+            p.preview.authority_expiry(approval_id),
+        )
+    }))
 }
 
 async fn desktop_command_status(name: &str, command: &str) -> std::io::Result<i32> {

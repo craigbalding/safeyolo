@@ -505,6 +505,17 @@ impl Client {
                 Value::Null,
                 60.0,
             ),
+            "read_work_timeline" => (
+                Method::GET,
+                format!(
+                    "{base}/work?work_id={}&timeline=true&after={}&limit={}",
+                    segment(text(args, "work_id")?),
+                    segment(args.get("after").and_then(Value::as_str).unwrap_or("")),
+                    integer(args, "limit", 50)?
+                ),
+                Value::Null,
+                60.0,
+            ),
             "read_work" => (
                 Method::GET,
                 format!(
@@ -887,7 +898,7 @@ pub fn tools() -> Vec<Value> {
     );
     add(
         "read_work_prerequisite",
-        "Read a durable before-admission action invocation, including before Work exists. Supply the invocation ID from the held protected operation. Current room receive authority is required. Inspect exact request, binding, reached state, attempts and version before recovery. The record does not imply exactly-once remote effects or protected completion.",
+        "Read a durable before-admission prerequisite or required native publisher invocation. Supply the reported invocation ID. Current room receive authority is required; publisher reads also require its retained native Work in that room. Inspect the exact subject, binding, verifier finding and reached publication before recovery. The record does not imply exactly-once remote effects or output acceptance.",
         json!({"room_name":string,"invocation_id":string}),
         &["room_name", "invocation_id"],
     );
@@ -986,8 +997,14 @@ pub fn tools() -> Vec<Value> {
     );
     add(
         "read_work",
-        "Read current canonical work with derived review_status and acceptance_status, or an exact immutable work version when version is supplied. acceptance_status explains selected obligations and current/stale/conflicting eligible decisions without vote counts. Check answers, requirements and decision history remain in immutable revisions. Room receive permission is checked on every read. Execution completion, check conclusion and output acceptance are separate facts.",
+        "Read current canonical work with derived review_status and acceptance_status, or an exact immutable work version when version is supplied. acceptance_status explains selected obligations and current/stale/conflicting eligible decisions without vote counts. Check answers, requirements and decision history remain in immutable revisions. Room receive permission is checked on every read. Execution completion, check conclusion and output acceptance are separate facts. A matching authenticated current participant read retains first access for its action without claiming or changing Work versions. Historical reads do not. If optional observation storage fails, the successful Work read includes participant_observation.status=unavailable.",
         json!({"room_name":string,"work_id":string,"version":integer}),
+        &["room_name", "work_id"],
+    );
+    add(
+        "read_work_timeline",
+        "Read the versioned, bounded Work timeline, including related exact-subject checks, immutable delivery receipts and first matching participant access. Current room receive permission is checked on every page. Pass next_after as after. Event IDs agree with the operator timeline read. Cursor pages keep their original observation cutoff; current state is labelled separately. Missing historical access and execution observations remain unknown. Timeline reads never count as participant pickup or claim Work. No raw Work prose, command arguments or private messages are included.",
+        json!({"room_name":string,"work_id":string,"after":string,"limit":integer}),
         &["room_name", "work_id"],
     );
     add(
@@ -1218,7 +1235,7 @@ pub fn tools() -> Vec<Value> {
             "scope":{"type":"object","properties":{
                 "audit":{"type":"boolean"},"runtime":{"type":"boolean"},"incidents":{"type":"boolean","description":"Raw retained VZ evidence for the selected outer VM durable subjects, including any nested workers' data. Separate from runtime inspection."},"snapshot":{"type":"boolean"},
                 "rooms":{"type":"array","items":{"type":"object","properties":{"room_id":string,"history":{"type":"boolean"},"membership":{"type":"boolean"},"attention":{"type":"boolean"}},"required":["room_id","history","membership","attention"],"additionalProperties":false}},
-                "system_categories":{"type":"array","items":{"type":"string","enum":["coord_health","audit_health"]}},
+                "system_categories":{"type":"array","items":{"type":"string","enum":["coord_health","audit_health","resource_summary","resource_detail","resource_instance_detail","resource_events"]}},
                 "history":{"type":"object","properties":{"since":{"type":["string","null"]},"until":{"type":["string","null"]},"future":{"type":"boolean"}},"required":["since","until","future"],"additionalProperties":false},
                 "runs":{"type":"object","additionalProperties":{"type":"array","items":string}}},"required":["audit","runtime","snapshot","rooms","system_categories","history"],"additionalProperties":false},
             "expires_at":{"type":["string","null"]},"reason":string}),
@@ -1235,7 +1252,7 @@ pub fn tools() -> Vec<Value> {
         "query_diagnostic_evidence",
         "Read/filter/correlate an approved local disclosure. Every read and page checks current requester, subject, instance and grant authority. Use the canonical approval's grant ID. A snapshot freezes one bounded collection across all queries and pages. Other grants freeze each operation_id collection for retries/pagination. Reuse exact filters, limit, operation_id and the returned page token for continuation. Changed filters need a new operation_id for a non-snapshot result. Request/connection correlation requires runtime_id and never follows unrelated raw records or references. Inspect sources, applied_scope, truncation and retention limitations; empty matches do not prove that no event occurred. Lost/expired snapshot data is reported rather than recollected. Narrow/revoke using the owning operator's support grant controls; disclosed bytes cannot be recalled.",
         json!({"operation_id":string,"grant":string,"limit":{"type":"integer","minimum":1,"maximum":200},"page_token":{"type":["string","null"]},
-            "filter":{"type":"object","properties":{"sources":{"type":"array","items":string},"subject_ids":{"type":"array","items":string},"events":{"type":"array","items":string},"since":string,"until":string,"runtime_id":string,"run_id":string,"request_id":string,"connection_id":string,"failures_only":{"type":"boolean"}},"additionalProperties":false}}),
+            "filter":{"type":"object","properties":{"sources":{"type":"array","items":string},"subject_ids":{"type":"array","items":string},"events":{"type":"array","items":string},"since":string,"until":string,"runtime_id":string,"run_id":string,"request_id":string,"connection_id":string,"failures_only":{"type":"boolean"},"resource_deep":{"type":"boolean"},"resource_offset":{"type":"integer","minimum":0},"resource_stream":string},"additionalProperties":false}}),
         &["operation_id", "grant"],
     );
     add(

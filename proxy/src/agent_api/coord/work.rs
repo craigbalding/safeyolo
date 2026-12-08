@@ -23,6 +23,27 @@ pub(super) async fn respond(
         let Ok(Value::Object(mut document)) = serde_json::from_slice::<Value>(payload) else {
             return response(400, json!({"error":"JSON body must be an object"}));
         };
+        if document.get("action").and_then(Value::as_str) == Some("observe_supervisor") {
+            if runtime_state.is_some_and(|state| {
+                state.read().ok().is_none_or(|runtime| {
+                    runtime
+                        .policy
+                        .as_ref()
+                        .is_none_or(|policy| !client.work_caller_current(policy))
+                })
+            }) {
+                return response(403, json!({"error":"requester run changed"}));
+            }
+            document.remove("action");
+            let observation = document.remove("observation");
+            if !document.is_empty() || observation.is_none() {
+                return response(
+                    400,
+                    json!({"error":"expected only a structured supervisor observation"}),
+                );
+            }
+            return observe_supervisor(client, room, principal, observation.unwrap()).await;
+        }
         let operation = match document.remove("operation_id") {
             None => None,
             Some(Value::String(id)) => Some(id),
@@ -53,6 +74,7 @@ pub(super) async fn respond(
         "actions",
         "include_received",
         "invocation_id",
+        "timeline",
     ]
     .map(|key| query_parameter(request.path_and_query, key));
     let [
@@ -67,11 +89,32 @@ pub(super) async fn respond(
         Ok(actions),
         Ok(include_received),
         Ok(invocation_id),
+        Ok(timeline),
     ] = fields
     else {
         return response(400, json!({"error":"invalid work query"}));
     };
     let after = after.unwrap_or_default();
+    let timeline = match timeline.as_deref() {
+        None | Some("false") => false,
+        Some("true") if work_id.is_some() && request.method == "GET" => true,
+        _ => return response(400, json!({"error":"timeline=true requires a Work GET"})),
+    };
+    if timeline
+        && [
+            attestations.as_ref(),
+            outputs.as_ref(),
+            reviews.as_ref(),
+            version.as_ref(),
+            actions.as_ref(),
+            include_received.as_ref(),
+            invocation_id.as_ref(),
+        ]
+        .iter()
+        .any(|v| v.is_some())
+    {
+        return response(400, json!({"error":"timeline excludes other work views"}));
+    }
     let actions = match actions.as_deref() {
         None | Some("false") => false,
         Some("true") if work_id.is_some() => true,
@@ -221,6 +264,18 @@ pub(super) async fn respond(
                 invocation_id.as_deref().unwrap(),
             ),
             None => match work_id {
+                Some(id) if timeline => work::timeline::read(
+                    &mut conn,
+                    &room,
+                    actor,
+                    &id,
+                    safeyolo_coord_timeline::PageOptions {
+                        after: &after,
+                        limit,
+                        stale: false,
+                    },
+                    active_policy.as_deref(),
+                ),
                 Some(id) if actions => {
                     work::actions::read(&mut conn, &room, actor, &id, include_received)
                 }
@@ -237,7 +292,35 @@ pub(super) async fn respond(
                     work::attestations::list(&mut conn, &room, actor, &id, &after, limit)
                 }
                 Some(id) => {
-                    work::read_with_policy(&mut conn, &room, actor, &id, active_policy.as_deref())
+                    let mut value = work::read_with_policy(
+                        &mut conn,
+                        &room,
+                        actor,
+                        &id,
+                        active_policy.as_deref(),
+                    )?;
+                    // Telemetry has its own short write, after the successful read.
+                    // A read-only or busy store must not prevent ordinary progress.
+                    let observed = open_db(&db, true)
+                        .map_err(|_| {
+                            work::WorkError(503, "participant observation store unavailable".into())
+                        })
+                        .and_then(|mut writer| {
+                            writer.busy_timeout(std::time::Duration::from_millis(50))?;
+                            work::timeline::observe_read(
+                                &mut writer,
+                                &room,
+                                actor,
+                                &id,
+                                value["version"].as_i64().unwrap(),
+                                &value["acceptance_status"],
+                            )
+                        });
+                    if let Err(error) = observed {
+                        value["participant_observation"] =
+                            json!({"status":"unavailable","detail":error.1});
+                    }
+                    Ok(value)
                 }
                 None => work::list_with_policy(
                     &mut conn,
@@ -256,5 +339,56 @@ pub(super) async fn respond(
         Ok(Ok(value)) => response(200, value),
         Ok(Err(error)) => response(error.0, json!({"error":error.1})),
         Err(_) => response(503, json!({"error":"work store unavailable"})),
+    }
+}
+
+/// A separate optional write: no Work revision, receipt, attention or acceptance.
+/// The route proves the reporter and canonical action, never guest code origin.
+async fn observe_supervisor(
+    client: &CoordClient,
+    room: &str,
+    principal: &str,
+    document: Value,
+) -> Outcome<'static> {
+    let report =
+        match serde_json::from_value::<safeyolo_coord_timeline::supervisor::Report>(document) {
+            Ok(report) => report,
+            Err(_) => return response(400, json!({"error":"invalid supervisor observation"})),
+        };
+    let client = client.clone();
+    let room = room.to_owned();
+    let principal = principal.to_owned();
+    let result = tokio::task::spawn_blocking(move || {
+        client.bound_current().map_err(|_| work::WorkError(403,"requester run changed".into()))?;
+        let mut conn = open_db(&client.owner.data_dir.join("v0.db"), true)
+            .map_err(|_| work::WorkError(503,"supervisor observation store unavailable".into()))?;
+        conn.busy_timeout(std::time::Duration::from_millis(50))?;
+        let tx = conn.transaction()?;
+        let actor = client.remote.as_ref().map_or(Actor::Agent(&principal), Actor::Remote);
+        let room_id = work::authorize(&tx, &room, actor, true)?;
+        report.validate().map_err(|e| work::WorkError(e.0,e.1))?;
+        for value in report.actions() {
+            let action: work::actions::Action = serde_json::from_value(value.clone())
+                .map_err(|_|work::WorkError(400,"invalid supervisor action".into()))?;
+            let revision:Option<String> = tx.query_row("SELECT document_json FROM coord_work_revisions WHERE room_id=?1 AND work_id=?2 AND version=?3",
+                rusqlite::params![room_id,action.work_id,action.work_version],|r|r.get(0)).optional()?;
+            let historical = serde_json::from_str::<work::Work>(&revision.ok_or_else(||work::WorkError(404,"Work revision not found or not accessible".into()))?)?;
+            if !work::actions::for_work(&tx, &historical, actor)?.contains(&action) {
+                return Err(work::WorkError(403,"observation does not match the reporter's canonical action".into()));
+            }
+        }
+        let received_at = (time::OffsetDateTime::now_utc().unix_timestamp_nanos() / 1_000_000) as i64;
+        safeyolo_coord_timeline::supervisor::record(&tx, &room_id, &principal, &report, received_at)
+            .map_err(|e| work::WorkError(e.0,e.1))?;
+        tx.commit()?;
+        Ok::<_,work::WorkError>(json!({"status":"recorded","origin":"authenticated_participant_report","process_origin":"unverified"}))
+    }).await;
+    match result {
+        Ok(Ok(value)) => response(200, value),
+        Ok(Err(error)) => response(error.0, json!({"error":error.1})),
+        Err(_) => response(
+            503,
+            json!({"error":"supervisor observation store unavailable"}),
+        ),
     }
 }

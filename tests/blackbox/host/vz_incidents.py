@@ -72,7 +72,7 @@ def run(args):
         return json.loads(response["body"])
 
     def incidents():
-        return host("agent", "diagnostics", args.target, "incidents")["incidents"]
+        return host("agent", "diagnostics", "incidents", args.target)["incidents"]
 
     def incident(kind, run_id):
         return next((row for row in incidents() if row["run_id"] == run_id
@@ -167,13 +167,13 @@ def run(args):
         sample("log-flood", agent_id, run_id)
         report["warning"] = warning
         output = args.scratch / "console-range"
-        exported = host("agent", "diagnostics", args.target, "incident", warning["incident_id"],
+        exported = host("agent", "diagnostics", "incident", args.target, warning["incident_id"],
                         "console", "--length", "4096", "--output", str(output))
         assert exported["written_bytes"] == output.stat().st_size <= 4096
         raw = bytearray()
         offset = 0
         while True:
-            part = host("agent", "diagnostics", args.target, "incident", warning["incident_id"],
+            part = host("agent", "diagnostics", "incident", args.target, warning["incident_id"],
                         "console", "--offset", str(offset), "--length", "65536")
             raw.extend(base64.b64decode(part["data_base64"]))
             if part["next_offset"] is None:

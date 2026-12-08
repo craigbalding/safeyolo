@@ -638,3 +638,73 @@ fn concurrent_corrections_choose_one_revision_and_revoke_wins_before_waiting_wri
     tx.commit().unwrap();
     assert_eq!(waiter.join().unwrap().unwrap_err().0, 404);
 }
+
+#[test]
+fn watch_metadata_skips_counts_across_pages_while_public_totals_stay_exact() {
+    use rusqlite::trace::{TraceEvent, TraceEventCodes};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let root = fixture();
+    let mut conn = db(&root);
+    for n in 0..5 {
+        let operation = format!("watch-{n}");
+        mutate(
+            &mut conn,
+            "owned",
+            Actor::Agent("alice"),
+            create(&operation, "blocker"),
+            Some(&operation),
+        )
+        .unwrap();
+    }
+    let count = Arc::new(AtomicUsize::new(0));
+    let observed = count.clone();
+    conn.trace_v2(
+        TraceEventCodes::SQLITE_TRACE_STMT,
+        Some(move |event: TraceEvent<'_>| {
+            if let TraceEvent::Stmt(_, sql) = event
+                && sql.contains("SELECT count(*) FROM coord_signals")
+            {
+                observed.fetch_add(1, Ordering::Relaxed);
+            }
+        }),
+    )
+    .unwrap();
+    let mut cursor = String::new();
+    let mut seen = Vec::new();
+    loop {
+        let before = count.load(Ordering::Relaxed);
+        let read = |include_total| {
+            page(
+                &conn,
+                None,
+                &cursor,
+                2,
+                Some("current"),
+                true,
+                PageView::Metadata { include_total },
+            )
+            .unwrap()
+        };
+        let watch = read(false);
+        assert!(watch.get("total").is_none());
+        assert_eq!(count.load(Ordering::Relaxed), before);
+        let mut public = read(true);
+        assert_eq!(
+            public.as_object_mut().unwrap().remove("total"),
+            Some(json!(5))
+        );
+        assert_eq!(count.load(Ordering::Relaxed), before + 1);
+        assert_eq!(watch, public);
+        for item in watch["items"].as_array().unwrap() {
+            seen.push(item["signal_id"].as_str().unwrap().to_owned());
+        }
+        let Some(next) = watch["next_after"].as_str() else {
+            break;
+        };
+        assert!(next > cursor.as_str());
+        cursor = next.to_owned();
+    }
+    assert_eq!(count.load(Ordering::Relaxed), 3);
+    assert_eq!(seen.len(), 5);
+    assert!(seen.windows(2).all(|pair| pair[0] < pair[1]));
+}

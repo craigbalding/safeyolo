@@ -2290,7 +2290,7 @@ def test_selected_rust_runner_requires_native_policy_provenance(tmp_path, monkey
     monkeypatch.setenv("SAFEYOLO_RUST_PROXY", str(binary))
 
     @contextmanager
-    def fake_child_process(command, directory, env):
+    def fake_child_process(command, directory, env, *, process_group=False):
         assert command[0] == str(binary)
         yield object()
 
@@ -2696,8 +2696,21 @@ def test_selected_installed_identity_requires_native_source_binary_and_instance(
     packaged.write_bytes(b'selected native bytes')
     cli = package / 'bin/safeyolo'
     root = tmp_path / 'instance'
-    diagnostic = {'proxy_state': 'running', 'root': str(root)}
-    cli.write_text(f'#!{sys.executable}\nimport json\nprint({json.dumps(json.dumps(diagnostic))})\n')
+    status = {'proxy_state': 'running', 'root': str(root)}
+    diagnostic = {'root': str(root), 'checks': [
+        {'name': 'Proxy process', 'status': 'pass'},
+        {'name': 'Admin API and runtime identity', 'status': 'pass'},
+    ], 'counts': {'pass': 2, 'warn': 0, 'fail': 0, 'skip': 0, 'unknown': 0},
+        'exit_code': 0, 'verdict': 'pass'}
+
+    def write_cli():
+        cli.write_text(f'''#!{sys.executable}
+import json, sys
+assert sys.argv[1:4] == ['--instance-dir', {str(root)!r}, '--json'], sys.argv
+print(json.dumps({{'status': {status!r}, 'doctor': {diagnostic!r}}}[sys.argv[4]]))
+''')
+
+    write_cli()
     cli.chmod(0o755)
     runtime = {'status': 'attached_ready', 'instance': {'config_dir': str(root)},
                'cli': {'path': str(cli), 'package_root': str(package), 'source_revision': revision, 'profile': 'debug'},
@@ -2707,6 +2720,7 @@ def test_selected_installed_identity_requires_native_source_binary_and_instance(
     selected_checkout = None if artifact_install else checkout
     selected = installed_identity(runtime, selected_checkout, expected_revision=revision)
     assert selected['build_identity']['source_revision'] == revision
+    assert selected['cli_status'] == status
     assert selected['cli_diagnostics'] == diagnostic
     with pytest.raises(AssertionError, match='CLI source differs'):
         installed_identity(runtime, selected_checkout, expected_revision=OTHER_REVISION)
@@ -2714,10 +2728,23 @@ def test_selected_installed_identity_requires_native_source_binary_and_instance(
     with pytest.raises(AssertionError):
         installed_identity(runtime, selected_checkout, expected_revision=revision)
     packaged.write_bytes(b'selected native bytes')
-    diagnostic['root'] = str(tmp_path / 'other')
-    cli.write_text(f'#!{sys.executable}\nprint({json.dumps(json.dumps(diagnostic))})\n')
-    with pytest.raises(AssertionError, match='selected running instance'):
+    for observation in (status, diagnostic):
+        observation['root'] = str(tmp_path / 'other')
+        write_cli()
+        with pytest.raises(AssertionError, match='selected running instance'):
+            installed_identity(runtime, selected_checkout, expected_revision=revision)
+        observation['root'] = str(root)
+    status['proxy_state'] = 'unavailable'
+    write_cli()
+    with pytest.raises(AssertionError, match='running proxy'):
         installed_identity(runtime, selected_checkout, expected_revision=revision)
+    status['proxy_state'] = 'running'
+    for check in diagnostic['checks']:
+        check['status'] = 'warn'
+        write_cli()
+        with pytest.raises(AssertionError, match='authenticated runtime'):
+            installed_identity(runtime, selected_checkout, expected_revision=revision)
+        check['status'] = 'pass'
 
 
 def test_install_commit_option_needs_an_installed_selection(tmp_path):

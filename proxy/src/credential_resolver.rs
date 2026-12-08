@@ -8,6 +8,46 @@ use zeroize::Zeroizing;
 
 use crate::credentials::{ExternalReference, Secret};
 
+pub fn executable(configured: Option<&Path>) -> Option<std::path::PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+    if let Some(path) = configured {
+        return (path.is_absolute()
+            && path.metadata().is_ok_and(|metadata| {
+                metadata.is_file() && metadata.permissions().mode() & 0o111 != 0
+            }))
+        .then(|| path.to_owned());
+    }
+    std::env::split_paths(&std::env::var_os("PATH")?)
+        .map(|directory| directory.join("op"))
+        .find(|path| {
+            path.is_absolute()
+                && path.metadata().is_ok_and(|metadata| {
+                    metadata.is_file() && metadata.permissions().mode() & 0o111 != 0
+                })
+        })
+}
+
+/// Inspect authentication in this process's environment without reading a secret.
+/// The caller is the authenticated host API; provider stdout is discarded.
+pub async fn readiness(configured: Option<&Path>) -> &'static str {
+    let Some(executable) = executable(configured) else {
+        return "missing";
+    };
+    let mut command = tokio::process::Command::new(executable);
+    command
+        .args(["whoami", "--format", "json"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    match tokio::time::timeout(TIMEOUT, command.status()).await {
+        Ok(Ok(status)) if status.success() => "usable",
+        Ok(Ok(_)) => "unavailable",
+        Ok(Err(error)) if error.kind() == std::io::ErrorKind::NotFound => "missing",
+        _ => "unknown",
+    }
+}
+
 // Match the existing OAuth process boundary's ten-second network deadline.
 pub const TIMEOUT: Duration = Duration::from_secs(10);
 // An injected HTTP header is finite. Bound a faulty provider's stdout before it
@@ -54,9 +94,7 @@ pub async fn resolve(
     executable: Option<&Path>,
 ) -> Result<Secret, Failure> {
     let ExternalReference::Onepassword(reference) = reference;
-    let executable = executable
-        .filter(|path| path.is_absolute())
-        .ok_or(Failure::Unavailable)?;
+    let executable = self::executable(executable).ok_or(Failure::Unavailable)?;
     // The host chooses the executable. There is no shell, request-supplied
     // argv, stdin, provider output in diagnostics, or fallback to local state.
     let mut child = tokio::process::Command::new(executable)

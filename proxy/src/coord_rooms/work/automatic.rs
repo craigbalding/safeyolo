@@ -46,7 +46,7 @@ pub(crate) struct Obligation {
 }
 
 pub(crate) struct Configuration {
-    policy: Option<Arc<Policy>>,
+    pub(super) policy: Option<Arc<Policy>>,
     root: Option<PathBuf>,
 }
 
@@ -196,6 +196,10 @@ fn subject(binding: &Binding, work: &Work) -> Result<Subject, WorkError> {
             json!({"work_id":work.work_id,"target_generation":work.target_generation,
                 "target_ref":work.target_ref,"artifact_base64":artifact}).to_string()
         }
+        Boundary::PublishCheck => json!({"room_id":work.room_id,"work_id":work.work_id,
+            "claim_generation":work.claim_generation,"target_generation":work.target_generation,
+            "target_ref":work.target_ref,"requirements_version":work.acceptance_requirements.as_ref().map(|r|r.version),
+            "factory":work.factory.as_ref().map(|f|&f.reference)}).to_string(),
         Boundary::AfterComplete => json!({"work_id":work.work_id,"claim_generation":work.claim_generation,
             "target_generation":work.target_generation,"target_ref":work.target_ref,
             "short_result":work.short_result,
@@ -236,15 +240,78 @@ fn admission_bindings<'a>(
         .collect()
 }
 
+fn publication_scope<'a>(
+    configuration: &'a Configuration,
+    room: &str,
+    input: &Value,
+    work: Option<&Work>,
+) -> Vec<&'a Binding> {
+    if !matches!(
+        input["action"].as_str(),
+        Some("create" | "claim" | "reassign" | "continue")
+    ) || work.is_some_and(|w| w.check.is_some() || w.challenge.is_some())
+    {
+        return vec![];
+    }
+    let reference = work
+        .and_then(|w| w.external_ref.as_deref())
+        .or_else(|| input["external_ref"].as_str());
+    selected(configuration, room)
+        .filter(|b| b.boundary == Boundary::PublishCheck && issue(b, reference).is_some())
+        .collect()
+}
+
+fn output_binding_applies(binding: &Binding, work: &Work) -> bool {
+    work.check.is_none()
+        && work.challenge.is_none()
+        && (work
+            .factory
+            .as_ref()
+            .is_some_and(|f| f.reference.name == binding.factory)
+            || binding.boundary == Boundary::PublishCheck
+                && issue(binding, work.external_ref.as_deref()).is_some())
+}
+
 fn active_verifiers<'a>(
     configuration: &'a Configuration,
     room: &str,
     work: &Work,
 ) -> Vec<&'a Binding> {
-    let factory = work.factory.as_ref().map(|f| f.reference.name.as_str());
     selected(configuration, room)
-        .filter(|b| b.boundary == Boundary::VerifyOutput && Some(b.factory.as_str()) == factory)
+        .filter(|b| {
+            matches!(b.boundary, Boundary::VerifyOutput | Boundary::PublishCheck)
+                && output_binding_applies(b, work)
+        })
         .collect()
+}
+
+fn publication_satisfied(policy: &Policy, record: &Obligation) -> bool {
+    let Some(check) = policy.named_checks().checks.get(&record.binding.job) else {
+        return false;
+    };
+    let Some(p) = check.publication.as_ref() else {
+        return false;
+    };
+    let Some(evidence) = record.evidence.as_ref() else {
+        return false;
+    };
+    let Some(execution) = evidence.execution.as_ref() else {
+        return false;
+    };
+    let Ok(receipt) =
+        serde_json::from_value::<safeyolo_github_checks::Receipt>(execution["publication"].clone())
+    else {
+        return false;
+    };
+    receipt.verifier_qualified
+        && receipt.binding == p.binding
+        && execution["work_binding_invocation"] == record.id
+        && policy.named_checks().work_truth(
+            &record.binding,
+            &record.subject,
+            evidence.clone(),
+            now() as u64,
+        ) == Truth::True
 }
 
 pub(super) fn guard(
@@ -263,10 +330,41 @@ pub(super) fn guard(
         required.extend(active_verifiers(configuration, room, work));
     }
     let mut guard = Guard::default();
+    for binding in publication_scope(configuration, room, input, work.as_ref()) {
+        if let Some(factory) = work.as_ref().and_then(|w| w.factory.as_ref()) {
+            if factory.reference.name != binding.factory {
+                return Err(conflict("publisher scope requires its adopted Factory"));
+            }
+            continue;
+        }
+        let reference = crate::factory::work::current_reference(
+            configuration
+                .root
+                .as_deref()
+                .ok_or_else(|| invalid("publisher scope requires instance root"))?,
+            &binding.factory,
+        )
+        .map_err(|e| conflict(&e.to_string()))?;
+        if input
+            .get("factory")
+            .is_some_and(|f| !f.is_null() && *f != json!(reference))
+            || guard
+                .factory
+                .as_ref()
+                .is_some_and(|f| f.name != reference.name)
+        {
+            return Err(conflict(
+                "protected issue must use its publisher binding's approved Factory",
+            ));
+        }
+        guard.factory = Some(reference);
+    }
     if approving && let Some(work) = &work {
         for record in work.automatic.iter().filter(|r| {
-            r.binding.boundary == Boundary::VerifyOutput
-                && r.target_generation == work.target_generation
+            matches!(
+                r.binding.boundary,
+                Boundary::VerifyOutput | Boundary::PublishCheck
+            ) && r.target_generation == work.target_generation
                 && !matches!(r.state, State::Cancelled)
                 && !required.iter().any(|b| b.name == r.binding.name)
         }) {
@@ -321,7 +419,9 @@ pub(super) fn guard(
                         && r.subject == expected_subject
                 })
                 .ok_or_else(|| conflict("required automatic evidence is absent or substituted"))?;
-            let satisfied = if binding.effectful(policy.named_checks()) {
+            let satisfied = if binding.boundary == Boundary::PublishCheck {
+                matches!(record.state, State::Satisfied) && publication_satisfied(policy, record)
+            } else if binding.effectful(policy.named_checks()) {
                 matches!(record.state, State::Completed) && prerequisite::current(conn, record)?
             } else {
                 record.evidence.as_ref().is_some_and(|e| {
@@ -417,20 +517,21 @@ pub(crate) fn retain(
     at: i64,
 ) -> Result<(), WorkError> {
     apply(work, guard);
-    let Some(factory) = work.factory.as_ref() else {
-        return Ok(());
-    };
-    let boundary = match action {
-        "publish_output" => Boundary::VerifyOutput,
-        "complete" if work.check.is_none() && work.challenge.is_none() => Boundary::AfterComplete,
+    let boundaries: &[Boundary] = match action {
+        "publish_output" => &[Boundary::VerifyOutput, Boundary::PublishCheck],
+        "complete" if work.check.is_none() && work.challenge.is_none() => {
+            &[Boundary::AfterComplete]
+        }
         _ => return Ok(()),
     };
-    if boundary == Boundary::VerifyOutput {
-        work.automatic.retain(|r| r.binding.boundary != boundary);
+    if action == "publish_output" {
+        work.automatic
+            .retain(|r| !boundaries.contains(&r.binding.boundary));
     }
-    for binding in selected(configuration, room)
-        .filter(|b| b.boundary == boundary && b.factory == factory.reference.name)
-    {
+    let bindings: Vec<_> = selected(configuration, room)
+        .filter(|b| boundaries.contains(&b.boundary) && output_binding_applies(b, work))
+        .collect();
+    for binding in bindings {
         let mapped = subject(binding, work);
         let (subject, state, detail) = match mapped {
             Ok(subject) => (
@@ -487,20 +588,19 @@ pub(crate) fn observations(
         .into_iter()
         .flat_map(|p| &p.named_checks().work_bindings)
         .filter(|b| {
-            b.boundary == Boundary::VerifyOutput
+            matches!(b.boundary, Boundary::VerifyOutput | Boundary::PublishCheck)
                 && b.room == room
-                && work
-                    .factory
-                    .as_ref()
-                    .is_some_and(|f| f.reference.name == b.factory)
+                && output_binding_applies(b, work)
         })
         .collect();
     let records: Vec<&Obligation> = work
         .automatic
         .iter()
         .filter(|r| {
-            r.binding.boundary == Boundary::VerifyOutput
-                && r.target_generation == work.target_generation
+            matches!(
+                r.binding.boundary,
+                Boundary::VerifyOutput | Boundary::PublishCheck
+            ) && r.target_generation == work.target_generation
                 && !matches!(r.state, State::Cancelled)
                 && (policy.is_none() || active.iter().any(|b| b.name == r.binding.name))
         })
@@ -508,18 +608,41 @@ pub(crate) fn observations(
     let mut result: Vec<Value> = records.iter().map(|record| {
         let fresh = record.evidence.as_ref().is_some_and(|e| e.unavailable.is_none()
             && e.expires_at_ms.is_some_and(|until| now() >= 0 && (now() as u64) < until));
+        let services_current = policy.is_none_or(|policy| record.service_definitions_hash.as_ref() == Some(&policy.work_service_definitions_digest()));
         let applicable = policy.is_none_or(|policy| authority.as_ref() == Some(&record.policy_hash)
-            && record.service_definitions_hash.as_ref() == Some(&policy.work_service_definitions_digest())
+            && (record.service_definitions_hash.is_none() || services_current)
             && policy.named_checks().work_bindings.iter().any(|b| json!(b) == json!(record.binding))
-            && source_current(record)
-            && record.evidence.as_ref().is_some_and(|e| policy.named_checks().work_truth(&record.binding, &record.subject, e.clone(), now() as u64) == Truth::True));
-        let satisfied = applicable && matches!(record.state, State::Satisfied) && fresh && record.target_generation == work.target_generation;
-        json!({"kind":"automatic_check","binding":record.binding.name,"job":record.binding.job,
+            && source_current(record));
+        let qualifies = policy.is_none_or(|policy| record.evidence.as_ref().is_some_and(|e| policy.named_checks().work_truth(&record.binding, &record.subject, e.clone(), now() as u64) == Truth::True));
+        let satisfied = applicable && services_current && qualifies && matches!(record.state, State::Satisfied) && fresh && record.target_generation == work.target_generation
+            && (record.binding.boundary!=Boundary::PublishCheck || record.claim_generation==work.claim_generation && subject(&record.binding,work).ok()==Some(record.subject.clone()))
+            && (record.binding.boundary != Boundary::PublishCheck || policy.is_some_and(|p|publication_satisfied(p,record)));
+        let execution = record.evidence.as_ref().and_then(|e| e.execution.as_ref());
+        let recovery = if !applicable {
+            "use the running proxy to re-evaluate the current output under current adopted authority".into()
+        } else if execution.is_some_and(|e| e["publication_state"] == "uncertain") {
+            format!("reconcile publication invocation {} before any further write; then re-evaluate the same Work obligation", execution.unwrap()["publication_invocation_id"].as_str().unwrap_or("retained with this result"))
+        } else if execution.is_some_and(|e| e["publication_state"] == "confirmed") {
+            "the confirmed publication is retained; restore the failed read or input and re-evaluate the same Work obligation".into()
+        } else if let Some(recovery) = execution.and_then(|e| e["publication_recovery"].as_str()) {
+            recovery.to_owned()
+        } else {
+            "inspect the retained cause, restore the required input or access, then request pending re-evaluation of this Work obligation through the running proxy".into()
+        };
+        let detail = if !applicable {
+            "adopted policy, service definition or job authority changed; re-evaluate under current authority"
+        } else if let Some(unavailable) = record.evidence.as_ref().and_then(|e| e.unavailable.as_deref()) {
+            unavailable
+        } else if !fresh && matches!(record.state, State::Satisfied) {
+            "required evidence is absent, stale or unavailable"
+        } else {
+            &record.detail
+        };
+        json!({"kind":"automatic_check","binding":record.binding.name,"job":record.binding.job,"obligation_id":record.id,
             "status":if satisfied {"satisfied"}else{"pending"},"state":record.state,
             "authority":{"factory":record.binding.factory,"policy_hash":record.policy_hash},
             "target_generation":record.target_generation,"result":record.evidence,
-            "detail":if !applicable {"adopted policy, service definition or job authority changed; re-evaluate under current authority"}else if !fresh {"required evidence is absent, stale or unavailable"}else{&record.detail},
-            "recovery":"use the running proxy to inspect or re-evaluate the current output under current adopted authority"})
+            "detail":detail,"recovery":recovery})
     }).collect();
     for binding in active
         .iter()
@@ -577,11 +700,13 @@ fn files(runtime: &Runtime) -> Option<(&Path, &Path)> {
 }
 
 async fn invoke(runtime: &Runtime, state: &RuntimeState, mut record: Obligation) -> Obligation {
-    let action = record.binding.boundary == Boundary::AfterComplete
-        || runtime
-            .policy
-            .as_ref()
-            .is_some_and(|p| record.binding.effectful(p.named_checks()));
+    let publisher = record.binding.boundary == Boundary::PublishCheck;
+    let action = !publisher
+        && (record.binding.boundary == Boundary::AfterComplete
+            || runtime
+                .policy
+                .as_ref()
+                .is_some_and(|p| record.binding.effectful(p.named_checks())));
     let Some(policy) = runtime.policy.as_ref() else {
         record.state = State::Unavailable;
         record.detail = "adopted job policy unavailable".into();
@@ -604,7 +729,7 @@ async fn invoke(runtime: &Runtime, state: &RuntimeState, mut record: Obligation)
             runtime,
             state,
             record.binding.boundary,
-            (action && record.binding.boundary == Boundary::AdmitIssue)
+            (publisher || action && record.binding.boundary == Boundary::AdmitIssue)
                 .then_some(record.id.as_str()),
         )
         .await;
@@ -768,6 +893,7 @@ pub(crate) async fn mutate(
         if let Some(record) = work.as_ref().and_then(|w| {
             w.automatic.iter().find(|r| {
                 binding.boundary != Boundary::AdmitIssue
+                    && binding.boundary != Boundary::PublishCheck
                     && r.binding.name == binding.name
                     && json!(r.binding) == json!(binding)
                     && r.policy_hash == policy.work_authority_digest()
@@ -801,7 +927,73 @@ pub(crate) async fn mutate(
             resolution: None,
             updated_at: now(),
         };
-        let record = if binding.effectful(policy.named_checks()) {
+        let record = if binding.boundary == Boundary::PublishCheck {
+            // Acceptance revalidates the retained external receipt. It never starts
+            // a new publishing effect as part of the approval request.
+            let prior = work
+                .as_ref()
+                .and_then(|w| {
+                    w.automatic.iter().find(|r| {
+                        r.binding.name == binding.name
+                            && r.subject == record.subject
+                            && r.policy_hash == record.policy_hash
+                            && json!(r.binding) == json!(binding)
+                    })
+                })
+                .ok_or_else(|| {
+                    conflict(
+                        "required publication is pending; inspect the retained output obligation",
+                    )
+                })?;
+            let evidence = prior.evidence.clone().ok_or_else(|| {
+                conflict(&format!(
+                    "required publication unavailable: {}",
+                    prior.detail
+                ))
+            })?;
+            if let Some(reason) = &evidence.unavailable {
+                return Err(conflict(reason));
+            }
+            let check = policy.named_checks().checks.get(&binding.job).unwrap();
+            let evidence =
+                match checks::execution::publication::refresh(&runtime, state, check, evidence)
+                    .await
+                {
+                    Ok(evidence) => evidence,
+                    Err(error) => {
+                        // This read did not approve anything. Retain the current
+                        // failure alongside the known receipt for the next reader.
+                        let mut unavailable = prior.clone();
+                        unavailable.state = State::Unavailable;
+                        unavailable.detail = error.to_string();
+                        unavailable.updated_at = now();
+                        if let Some(evidence) = &mut unavailable.evidence {
+                            evidence.unavailable = Some(error.to_string());
+                            if let Some(execution) = &mut evidence.execution {
+                                execution["publication_state"] = json!("confirmed");
+                                if let Some(refusal) = error
+                                .downcast_ref::<safeyolo_github_checks::transport::LocalRefusal>(
+                            ) {
+                                execution["publication_refusal"] = json!(refusal);
+                            }
+                            }
+                        }
+                        let work = work.as_ref().unwrap();
+                        update(
+                            root,
+                            &work.room_id,
+                            &work.work_id,
+                            &unavailable,
+                            prior.state.clone(),
+                            Some((state, &runtime)),
+                        )?;
+                        return Err(conflict(&error.to_string()));
+                    }
+                };
+            let mut retained = prior.clone();
+            retained.evidence = Some(evidence);
+            retained
+        } else if binding.effectful(policy.named_checks()) {
             prerequisite::invoke(root, room, actor, operation, &prepared, record).await?
         } else {
             invoke(&runtime, state, record).await
@@ -908,9 +1100,16 @@ fn update(
 /// nor retries dispatching effectful actions after a crash.
 fn retained(root: &Path, work_id: Option<&str>) -> Result<Vec<Work>, WorkError> {
     let conn = open(root)?;
-    let mut query = conn.prepare("SELECT document_json FROM coord_work WHERE (?1 IS NULL OR work_id=?1) AND json_array_length(json_extract(document_json,'$.automatic'))>0")?;
+    let scope = if work_id.is_some() {
+        "work_id=?1 AND"
+    } else {
+        ""
+    };
+    let mut query = conn.prepare(&format!("SELECT document_json FROM coord_work WHERE {scope} json_array_length(json_extract(document_json,'$.automatic'))>0"))?;
     query
-        .query_map([work_id], |r| r.get::<_, String>(0))?
+        .query_map(rusqlite::params_from_iter(work_id), |r| {
+            r.get::<_, String>(0)
+        })?
         .map(|r| Ok(serde_json::from_str::<Work>(&r?)?))
         .collect()
 }
@@ -1010,7 +1209,10 @@ pub(crate) fn recover(state: &RuntimeState) {
                 if !matches!(record.state, State::Dispatching) {
                     continue;
                 }
-                if record.binding.boundary == Boundary::AfterComplete {
+                if matches!(
+                    record.binding.boundary,
+                    Boundary::AfterComplete | Boundary::PublishCheck
+                ) {
                     record.state = State::Uncertain;
                     record.detail = "proxy restarted after action dispatch was retained; inspect external authority using obligation_id; automatic retry is forbidden".into();
                 } else {
@@ -1066,7 +1268,10 @@ pub(crate) fn requires_runtime(
         && input["verdict"] == "approve"
         && work.as_ref().is_some_and(|w| {
             w.automatic.iter().any(|r| {
-                r.binding.boundary == Boundary::VerifyOutput && !matches!(r.state, State::Cancelled)
+                matches!(
+                    r.binding.boundary,
+                    Boundary::VerifyOutput | Boundary::PublishCheck
+                ) && !matches!(r.state, State::Cancelled)
             })
         })
     {
@@ -1075,19 +1280,25 @@ pub(crate) fn requires_runtime(
     if !admission_bindings(&configuration, room, &input, work.as_ref()).is_empty() {
         return Ok(true);
     }
+    if !publication_scope(&configuration, room, &input, work.as_ref()).is_empty() {
+        return Ok(true);
+    }
     Ok(work.as_ref().is_some_and(|work| {
-        let factory = work.factory.as_ref().map(|f| f.reference.name.as_str());
         selected(&configuration, room).any(|b| {
-            Some(b.factory.as_str()) == factory
+            output_binding_applies(b, work)
                 && matches!(
                     input["action"].as_str(),
-                    Some("complete" | "publish_output" | "decide_acceptance")
+                    Some("complete" | "publish_output" | "decide_acceptance" | "resolve_action")
                 )
         })
     }))
 }
 
+// Reconciliation needs the current policy, participant and exact action context.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn resolve(
+    configuration: &Configuration,
+    room: &str,
     work: &mut Work,
     actor: Actor<'_>,
     id: &str,
@@ -1096,6 +1307,57 @@ pub(crate) fn resolve(
     evidence_refs: Vec<String>,
     at: i64,
 ) -> Result<(), WorkError> {
+    let publisher = selected(configuration, room).find(|b| {
+        b.boundary == Boundary::PublishCheck
+            && output_binding_applies(b, work)
+            && (b.name == id
+                || work
+                    .automatic
+                    .iter()
+                    .any(|r| r.id == id && r.binding.name == b.name))
+    });
+    if let Some(binding) = publisher {
+        let participant = actor.kind() == "agent"
+            && (work.claim_agent_id.as_deref() == Some(actor.id())
+                || work.created_by["id"] == actor.id()
+                || work
+                    .acceptance_requirements
+                    .as_ref()
+                    .is_some_and(|r| r.deciders.contains(&actor.principal())));
+        if !matches!(actor, Actor::Operator) && !participant {
+            return Err(WorkError(403,"only a current Work participant or operator may request publication reconciliation".into()));
+        }
+        if !matches!(outcome, State::Pending) {
+            return Err(invalid(
+                "publisher reconciliation accepts pending only; findings and receipts must come from the adopted job and GitHub",
+            ));
+        }
+        subjects::evidence(&summary, &evidence_refs)?;
+        let policy = configuration.policy.as_ref().unwrap();
+        let record = Obligation {
+            id: format!(
+                "{}/{}/{}/{}",
+                work.work_id, work.claim_generation, work.target_generation, binding.name
+            ),
+            binding: binding.clone(),
+            policy_hash: policy.work_authority_digest(),
+            service_definitions_hash: None,
+            subject: subject(binding, work)?,
+            target_generation: work.target_generation,
+            claim_generation: work.claim_generation,
+            state: State::Pending,
+            evidence: None,
+            detail: "publication reconciliation requested under current adopted authority".into(),
+            source_version: None,
+            updated_at: at,
+            resolution: Some(
+                json!({"author":actor.principal(),"summary":summary,"evidence_refs":evidence_refs,"observed_at":at}),
+            ),
+        };
+        work.automatic.retain(|r| r.binding.name != binding.name);
+        work.automatic.push(record);
+        return Ok(());
+    }
     if !matches!(actor, Actor::Operator) {
         return Err(WorkError(
             403,

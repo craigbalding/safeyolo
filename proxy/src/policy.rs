@@ -96,7 +96,7 @@ pub enum ErrorKind {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum BaselineSerializationError {
+pub enum BaselineSerializationError {
     NonJsonTimestamp,
 }
 
@@ -145,6 +145,11 @@ impl fmt::Display for PolicyError {
     }
 }
 impl std::error::Error for PolicyError {}
+impl From<safeyolo_python_json::temporal::Error> for PolicyError {
+    fn from(error: safeyolo_python_json::temporal::Error) -> Self {
+        invalid(error.to_string())
+    }
+}
 
 type Result<T> = std::result::Result<T, PolicyError>;
 
@@ -979,9 +984,7 @@ impl Policy {
     /// Borrow the internal canonical baseline. This value may contain gateway
     /// tokens and must not enter diagnostics or event logs. Agent responses
     /// must exclude credential-bearing fields.
-    pub(crate) fn baseline(
-        &self,
-    ) -> std::result::Result<Option<&Value>, BaselineSerializationError> {
+    pub fn baseline(&self) -> std::result::Result<Option<&Value>, BaselineSerializationError> {
         if self
             .baseline
             .as_ref()
@@ -2205,14 +2208,9 @@ fn local_list_members(source: &str) -> Vec<String> {
     members
 }
 
-// Python str.strip/split also treat the four information separators as space;
-// Rust's Unicode White_Space predicate omits them. Host-list entries must not
-// retain these bytes and accidentally fall through a permissive default rule.
-pub(crate) fn python_whitespace(character: char) -> bool {
-    character.is_whitespace() || matches!(character, '\u{1c}'..='\u{1f}')
-}
+pub(crate) use safeyolo_inspection::text::python_whitespace;
 
-pub(crate) fn current_time_ms() -> f64 {
+pub fn current_time_ms() -> f64 {
     time::OffsetDateTime::now_utc().unix_timestamp_nanos() as f64 / 1_000_000.0
 }
 
@@ -2253,138 +2251,7 @@ pub(crate) fn expired_host_entries(document: &Value, now_ms: f64) -> Result<Expi
     Ok(expired)
 }
 
-/// The calendar/week dates, basic/extended times, arbitrary date separator,
-/// fractional seconds and UTC offsets accepted by datetime.fromisoformat.
-/// Invalid values remain unexpired, matching the existing loader's warning path.
-pub(crate) fn parse_expiry(value: &str) -> Option<time::OffsetDateTime> {
-    use time::{Duration, Time, UtcOffset};
-    let (date, clock) = expiry_parts(value)?;
-    let Some(clock) = clock else {
-        return Some(date.midnight().assume_utc());
-    };
-    let zone = clock
-        .char_indices()
-        .find(|(_, character)| matches!(character, '+' | '-' | 'Z'));
-    let (clock, offset_ns) = match zone {
-        Some((index, 'Z')) if index + 1 == clock.len() => (&clock[..index], 0),
-        Some((index, sign @ ('+' | '-'))) => (
-            &clock[..index],
-            clock_nanoseconds(&clock[index + 1..], true)? * if sign == '-' { -1 } else { 1 },
-        ),
-        Some(_) => return None,
-        None => (clock, 0),
-    };
-    // CPython treats an offset with zero whole seconds as UTC, ignoring its
-    // fractional part. Retain that existing timestamp interpretation.
-    let offset_ns = if offset_ns.abs() < 1_000_000_000 {
-        0
-    } else {
-        offset_ns
-    };
-    let clock_ns = clock_nanoseconds(clock, false)?;
-    let hour = (clock_ns / 3_600_000_000_000) as u8;
-    let minute = (clock_ns / 60_000_000_000 % 60) as u8;
-    let second = (clock_ns / 1_000_000_000 % 60) as u8;
-    let micros = (clock_ns % 1_000_000_000 / 1000) as u32;
-    let datetime = date.with_time(Time::from_hms_micro(hour, minute, second, micros).ok()?);
-    if offset_ns % 1_000_000_000 == 0 {
-        let offset = UtcOffset::from_whole_seconds((offset_ns / 1_000_000_000) as i32).ok()?;
-        Some(datetime.assume_offset(offset))
-    } else {
-        datetime
-            .assume_utc()
-            .checked_sub(Duration::nanoseconds_i128(offset_ns))
-    }
-}
-
-pub(crate) fn expiry_has_offset(value: &str) -> bool {
-    expiry_parts(value)
-        .is_some_and(|(_, clock)| clock.is_some_and(|clock| clock.contains(['+', '-', 'Z'])))
-}
-
-fn expiry_parts(value: &str) -> Option<(time::Date, Option<&str>)> {
-    use time::{Date, format_description::well_known::Iso8601};
-    let bytes = value.as_bytes();
-    if bytes.len() < 7 {
-        return None;
-    }
-    let (length, week_without_day) = if bytes.get(4) == Some(&b'-') && bytes.get(5) == Some(&b'W') {
-        if bytes.get(8) == Some(&b'-') && bytes.get(9).is_some_and(u8::is_ascii_digit) {
-            (10, false)
-        } else {
-            (8, true)
-        }
-    } else if bytes.get(4) == Some(&b'W') {
-        if bytes.get(7).is_some_and(u8::is_ascii_digit) {
-            (8, false)
-        } else {
-            (7, true)
-        }
-    } else if bytes.get(4) == Some(&b'-') {
-        (10, false)
-    } else {
-        (8, false)
-    };
-    let date = value.get(..length)?;
-    let date = if week_without_day {
-        format!("{date}{}", if date.contains('-') { "-1" } else { "1" })
-    } else {
-        date.to_owned()
-    };
-    let date = Date::parse(&date, &Iso8601::DEFAULT).ok()?;
-    let remaining = value.get(length..)?;
-    if remaining.is_empty() {
-        return Some((date, None));
-    }
-    let separator = remaining.chars().next()?;
-    let clock = &remaining[separator.len_utf8()..];
-    Some((date, Some(clock)))
-}
-
-fn clock_nanoseconds(value: &str, offset: bool) -> Option<i128> {
-    let (whole, fraction) = value.find(['.', ',']).map_or((value, None), |index| {
-        (&value[..index], Some(&value[index + 1..]))
-    });
-    let parts: Vec<&str> = if whole.contains(':') {
-        whole.split(':').collect()
-    } else {
-        if !matches!(whole.len(), 2 | 4 | 6) || !whole.is_ascii() {
-            return None;
-        }
-        (0..whole.len())
-            .step_by(2)
-            .map(|index| &whole[index..index + 2])
-            .collect()
-    };
-    if parts.is_empty()
-        || parts.len() > 3
-        || parts
-            .iter()
-            .any(|part| part.len() != 2 || !part.bytes().all(|byte| byte.is_ascii_digit()))
-    {
-        return None;
-    }
-    let hour = parts[0].parse::<i128>().ok()?;
-    let minute = parts
-        .get(1)
-        .map_or(Some(0), |value| value.parse::<i128>().ok())?;
-    let second = parts
-        .get(2)
-        .map_or(Some(0), |value| value.parse::<i128>().ok())?;
-    let seconds = hour * 3600 + minute * 60 + second;
-    if (offset && seconds >= 86400) || (!offset && (hour >= 24 || minute >= 60 || second >= 60)) {
-        return None;
-    }
-    let micros = match fraction {
-        None => 0,
-        Some(value) if !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()) => {
-            let count = value.len().min(6);
-            value[..count].parse::<i128>().ok()? * 10i128.pow((6 - count) as u32)
-        }
-        Some(_) => return None,
-    };
-    Some(seconds * 1_000_000_000 + micros * 1000)
-}
+pub(crate) use safeyolo_python_json::temporal::{expiry_has_offset, parse_expiry};
 
 fn raw_decision(rule: Option<&Rule>, default: Effect) -> Decision {
     Decision {
@@ -4353,5 +4220,11 @@ mod task_activation_tests {
                 .is_err()
         );
         assert_eq!(active.policy_hash(), first_config["policy_hash"]);
+    }
+}
+
+impl safeyolo_circuits::CircuitPolicy for Policy {
+    fn circuit_settings(&self) -> safeyolo_circuits::CircuitSettings<'_> {
+        self.circuit_settings()
     }
 }

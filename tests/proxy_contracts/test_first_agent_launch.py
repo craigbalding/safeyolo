@@ -37,6 +37,14 @@ agent_id="ag-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 agent_id="ag-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 '''
 REPO = Path(__file__).resolve().parents[2]
+OPERATOR_CLI = json.loads((REPO / "proxy/operator-cli.json").read_text())
+
+
+def prompt(group, state, **bindings):
+    text = OPERATOR_CLI["outputs"][group][state]
+    for key, value in bindings.items():
+        text = text.replace("{" + key + "}", str(value))
+    return text.encode()
 
 
 def _wait_for_active_policy(instance):
@@ -63,18 +71,14 @@ headers=["authorization"]
         status, _, _ = request(instance.paths["alice"], target, headers=headers)
         assert status == 428 and origin.accepts == 0
         with terminal(instance, ["approvals", "review", "--agent", "alice"]) as (process, master, until):
-            output = until(b"Type a displayed request number (for example, 1; Enter returns): ")
-            os.write(master, b"1\n")
-            output += until(b"approve persistent / reject")
+            output = until(prompt("watch", "choice_prompt"))
             if kind == "network":
-                assert b"Allow reusable network access for alice" in output
-                assert b"until explicitly removed" in output
+                assert prompt("watch", "allow_persistent", agent="alice") in output
             else:
-                assert b"all agents in this instance, including future agents" in output
-                assert b"shared persistent policy" in output
+                assert prompt("watch", "allow_credential_persistent") in output
                 assert b"first-launch-key" not in output
-            os.write(master, decision.encode() + b"\n")
-            output += until(b"No pending requests")
+            key = OPERATOR_CLI["decisions"]["watch"]["approve" if decision == "approve" else "reject"]
+            os.write(master, key.encode() + b"\n")
             assert wait_terminal_exit(process, master, bytearray(), timeout=5) == 0
             assert b"first-launch-key" not in output
         _wait_for_active_policy(instance)
@@ -125,15 +129,22 @@ def test_launch_refusal_has_no_setup_service_or_agent_effect(tmp_path, choice, h
     shutil.copy2(REPO / f"contrib/{harness}-host-setup.sh", scripts)
     instance = SimpleNamespace(root=root, environment={**os.environ, "SAFEYOLO_DANGEROUSLY_ALLOW_ROOT": "1", "TERM": "xterm-256color"})
     policy = (root / "policy.toml").read_bytes()
-    # Keep the default Claude caller as well as explicit Codex selection.
-    arguments = ["agent", "launch"] + (["--harness", harness] if harness == "codex" else [])
+    # Keep guided Claude selection as well as explicit Codex selection.
+    arguments = ["agent", "launch", "--auth", "client"] + (["--harness", harness] if harness == "codex" else [])
     with terminal(instance, arguments, cwd=workspace) as (process, master, until):
-        output = until(b"Run this setup and share this workspace?")
-        assert b"guest can read and write" in output
-        assert str(workspace).encode() in output
+        if harness == "claude":
+            until(prompt("launch", "harness_prompt"))
+            os.write(master, b"1\n")
+        output = until(prompt("launch", "consent_prompt"))
+        assert b"Shared read/write:" in output and b"runs in YOLO mode" in output
+        canonical_workspace = workspace.resolve()
+        home = Path.home().resolve()
+        displayed_workspace = ("~/" + str(canonical_workspace.relative_to(home))
+                               if canonical_workspace.is_relative_to(home) else str(canonical_workspace))
+        assert displayed_workspace.encode() in output
         if choice == "decline":
             os.write(master, b"n\n")
-            until(b"Setup declined")
+            until(prompt("launch", "cancelled_new"))
             assert wait_terminal_exit(process, master, bytearray(), timeout=5) == 0
         else:
             process.send_signal(signal.SIGINT)
@@ -177,7 +188,7 @@ def codex_login_launch(tmp_path, _binary_cache):
     instance = SimpleNamespace(root=root, environment={**os.environ, "SAFEYOLO_DANGEROUSLY_ALLOW_ROOT": "1", "TERM": "xterm-256color",
                                                      "CODEX_HOME": str(host_codex),
                                                      "SAFEYOLO_NATS_TEST_INSTANCE": str(root)})
-    instance.arguments = ["agent", "launch", str(workspace), "--name", "first", "--harness", "codex"]
+    instance.arguments = ["agent", "launch", str(workspace), "--name", "first", "--harness", "codex", "--auth", "client"]
     instance.login = login
     instance.config_path = root / "config.toml"
     instance.policy = root / "policy.toml"
@@ -210,21 +221,35 @@ def codex_login_launch(tmp_path, _binary_cache):
             assert token is not None and token != saved["token"], saved
 
 
-def _codex_choice(until, master, *, new=True, subscription=True):
+def _codex_choice(until, master, *, new=True):
     if new:
-        until(b"Run this setup and share this workspace?")
+        until(prompt("launch", "consent_prompt"))
         os.write(master, b"y\n")
-        until(b"Authentication [host-vault/client")
-        os.write(master, b"client\n")
-    output = until(b"Codex login [")
-    assert b"client-held (readable by this guest)" in output
-    if subscription:
-        assert b"does not change explicit network/credential denials" in output
-    else:
-        assert b"provider's API billing" in output
-        assert b"copying grants no additional access" in output
+    output = until(prompt("launch", "codex_choice"))
+    assert b"Codex login" in output
     assert b"synthetic-first-launch-access" not in output
     assert b"synthetic-first-launch-refresh" not in output
+
+
+def _copy_codex_file(instance):
+    with terminal(instance, ["agent", "auth", "first"]) as (process, master, until):
+        until(prompt("launch", "codex_review_prompt"))
+        os.write(master, b"i\n")
+        until(prompt("launch", "codex_file_prompt"))
+        os.write(master, str(instance.login).encode() + b"\n")
+        until(prompt("launch", "codex_file_copy_prompt", name="first"))
+        os.write(master, b"y\n")
+        output = until(b"Login copied to first.")
+        assert wait_terminal_exit(process, master, bytearray(), timeout=5) == 0
+        return output
+
+
+def _codex_adoption(until, master):
+    os.write(master, b"1\n")
+    output = until(prompt("launch", "codex_adoption_prompt"))
+    assert b"Network and other credential controls still apply." in output
+    os.write(master, b"y\n")
+    return output + until(prompt("credentials", "storage_prompt"))
 
 
 @pytest.mark.parametrize("selection", ["host", "file"])
@@ -236,15 +261,24 @@ def test_codex_client_api_key_copy_preserves_custody_policy_and_does_not_create_
     key = "sk-proj-" + "a1b2c3d4e5f6g7h8i9j0" * 4
     instance.login.write_text(json.dumps({"OPENAI_API_KEY": key}) + "\n")
     original = instance.login.read_bytes()
+    if selection == "file":
+        with terminal(instance, instance.arguments) as (process, master, until):
+            _codex_choice(until, master)
+            os.write(master, b"q\n")
+            assert wait_terminal_exit(process, master, bytearray(), timeout=5) == 0
+        copied_output = _copy_codex_file(instance)
+        assert b"Login copied to first." in copied_output and key.encode() not in copied_output
     with terminal(instance, instance.arguments) as (process, master, until):
-        _codex_choice(until, master, subscription=False)
+        if selection == "host":
+            _codex_choice(until, master)
         policy = (instance.root / "policy.toml").read_bytes()
-        choice = "h" if selection == "host" else "file " + str(instance.login)
-        os.write(master, choice.encode() + b"\n")
+        if selection == "host":
+            os.write(master, b"1\n")
         output = until(b"First-agent services failed")
-        assert b"API-key login copied for first" in output
+        if selection == "host":
+            assert b"API-key login copied for first" in output
         assert key.encode() not in output
-        assert b"Choose credential storage" not in output
+        assert prompt("credentials", "storage_prompt") not in output
         assert wait_terminal_exit(process, master, bytearray(), timeout=5) != 0
     copied = instance.root / "agents/first/home/.codex/auth.json"
     assert copied.read_bytes() == original == instance.login.read_bytes()
@@ -286,7 +320,7 @@ def test_codex_client_api_key_copy_preserves_custody_policy_and_does_not_create_
 def test_return_launch_reuses_saved_codex_without_repeating_the_harness(codex_login_launch, custom_name):
     instance = codex_login_launch
     workspace = instance.arguments[2]
-    arguments = ["agent", "launch", workspace, "--harness", "codex"]
+    arguments = ["agent", "launch", workspace, "--harness", "codex", "--auth", "client"]
     if custom_name:
         arguments += ["--name", "my-codex"]
     with terminal(instance, arguments) as (process, master, until):
@@ -299,9 +333,10 @@ def test_return_launch_reuses_saved_codex_without_repeating_the_harness(codex_lo
     # Both workspace lookup and explicit name retain generated/custom names.
     for selection in ([workspace], [workspace, "--name", name], ["--name", name]):
         with terminal(instance, ["agent", "launch", *selection]) as (process, master, until):
-            output = until(b"Codex login [")
-            assert f"Reusing agent {name} ({identifier})".encode() in output
-            assert b"Run this setup" not in output
+            output = until(prompt("launch", "codex_choice"))
+            assert b"Copy the supported host login" in output
+            assert identifier.encode() not in output
+            assert prompt("launch", "consent_prompt") not in output
             os.write(master, b"q\n")
             assert wait_terminal_exit(process, master, bytearray(), timeout=5) == 0
         assert (instance.root / "policy.toml").read_bytes() == policy
@@ -329,16 +364,16 @@ def test_return_launch_resolves_ambiguity_and_respects_explicit_harness(codex_lo
     assert result.returncode != 0
     assert "first" in result.stderr and "other" in result.stderr and "--name NAME" in result.stderr
     with terminal(instance, ["agent", "launch", workspace]) as (process, master, until):
-        output = until(b"Agent name")
+        output = until(b"Agent [")
         assert b"first" in output and b"other" in output
-        os.write(master, b"first\n")
-        until(b"Codex login [")
+        os.write(master, b"1\n")
+        until(prompt("launch", "codex_choice"))
         os.write(master, b"q\n")
         assert wait_terminal_exit(process, master, bytearray(), timeout=5) == 0
     # An explicit harness selects the matching saved binding before any default.
     with terminal(instance, ["agent", "launch", workspace, "--harness", "codex"]) as (process, master, until):
-        output = until(b"Codex login [")
-        assert b"Reusing agent first" in output and b"Agent name" not in output
+        output = until(prompt("launch", "codex_choice"))
+        assert b"Copy the supported host login" in output and b"Agent [" not in output
         os.write(master, b"q\n")
         assert wait_terminal_exit(process, master, bytearray(), timeout=5) == 0
     conflict = subprocess.run([str(binary), "--instance-dir", str(instance.root), "agent", "launch", workspace,
@@ -355,21 +390,27 @@ def test_codex_launch_authorizes_selected_login_for_created_identity_before_star
         instance.environment.pop("CODEX_HOME")
         instance.environment["HOME"] = str(instance.login.parent.parent)
     original = instance.login.read_bytes(), instance.login.stat()
-    with terminal(instance, instance.arguments) as (process, master, until):
-        _codex_choice(until, master)
+    if selection == "file":
+        with terminal(instance, instance.arguments) as (process, master, until):
+            _codex_choice(until, master)
+            os.write(master, b"q\n")
+            assert wait_terminal_exit(process, master, bytearray(), timeout=5) == 0
+        _copy_codex_file(instance)
+    arguments = ["agent", "auth", "first"] if selection == "file" else instance.arguments
+    with terminal(instance, arguments) as (process, master, until):
+        _codex_choice(until, master, new=selection != "file")
         assert instance.cli("credentials", "list") == []
         policy = (instance.root / "policy.toml").read_bytes()
         agent = tomllib.loads(policy.decode())["agents"]["first"]
-        choice = "file " + str(instance.login) if selection == "file" else "h"
-        os.write(master, choice.encode() + b"\n")
-        output = until(b"Choose credential storage")
+        output = _codex_adoption(until, master)
         assert not (instance.root / "data/credentials.key").exists()
-        os.write(master, b"local\n")
-        output += until(b"First-agent services failed")
-        assert b"Codex login authorized for first" in output
-        assert output.index(b"Codex login authorized") < output.index(b"Starting or reusing the installed services")
+        os.write(master, b"1\n")
+        output += until(b"Codex login adoption recorded for first")
+        if selection != "file":
+            output += until(b"First-agent services failed")
+            assert output.index(b"Codex login adoption recorded") < output.index(b"First-agent services failed")
         assert b"synthetic-first-launch-access" not in output and b"synthetic-first-launch-refresh" not in output
-        assert wait_terminal_exit(process, master, bytearray(), timeout=5) != 0
+        assert (wait_terminal_exit(process, master, bytearray(), timeout=5) == 0) == (selection == "file")
     imported, = instance.cli("credentials", "list")
     assert imported["type"] == "codex_subscription"
     assert imported["codex"]["agent"] == "first"
@@ -391,9 +432,8 @@ def test_codex_launch_authorizes_selected_login_for_created_identity_before_star
             instance.cli("credentials", "remove", imported["name"])
         with terminal(instance, instance.arguments) as (process, master, until):
             output = until(b"First-agent services failed")
-            assert b"Resuming the agent's saved login" in output
-            assert b"Codex login [" not in output
-            assert b"Codex login authorized" not in output
+            assert prompt("launch", "codex_choice") not in output
+            assert b"Codex login adoption recorded" not in output
             assert wait_terminal_exit(process, master, bytearray(), timeout=5) != 0
         assert instance.cli("credentials", "list") == ([] if revoke else [imported])
         for path in (auth, marker):
@@ -401,12 +441,11 @@ def test_codex_launch_authorizes_selected_login_for_created_identity_before_star
         if not revoke:
             assert (instance.root / "data/credentials.enc").read_bytes() == saved[instance.root / "data/credentials.enc"]
     with terminal(instance, ["agent", "auth", "first"]) as (process, master, until):
-        until(b"Authentication [client/host-vault")
-        os.write(master, b"client\n")
         _codex_choice(until, master, new=False)
-        os.write(master, b"a\n")
-        output = until(b"Codex login authorized for first")
-        assert b"Codex login authorized for first" in output
+        os.write(master, b"1\n")
+        until(prompt("launch", "codex_adoption_prompt"))
+        os.write(master, b"y\n")
+        until(b"Codex login adoption recorded for first")
         assert wait_terminal_exit(process, master, bytearray(), timeout=5) == 0
     restored, = instance.cli("credentials", "list")
     assert restored["codex"]["agent_id"] == agent["agent_id"]
@@ -419,16 +458,15 @@ def test_codex_launch_offers_passphrase_storage_on_its_first_import(codex_login_
     protected = b"synthetic-codex-storage-passphrase"
     with terminal(instance, instance.arguments) as (process, master, until):
         _codex_choice(until, master)
-        os.write(master, b"h\n")
-        output = until(b"Choose credential storage")
+        output = _codex_adoption(until, master)
         assert not (instance.root / "data/credentials.key").exists()
-        os.write(master, b"passphrase\n")
-        output += until(b"Storage passphrase:")
+        os.write(master, b"2\n")
+        output += until(prompt("credentials", "new_passphrase"))
         os.write(master, protected + b"\n")
-        output += until(b"Confirm storage passphrase:")
+        output += until(prompt("credentials", "repeat_passphrase"))
         os.write(master, protected + b"\n")
         output += until(b"First-agent services failed")
-        assert b"Codex login authorized for first" in output
+        assert b"Codex login adoption recorded for first" in output
         assert protected not in output
         assert b"synthetic-first-launch-access" not in output
         assert wait_terminal_exit(process, master, bytearray(), timeout=5) != 0
@@ -561,11 +599,10 @@ def test_codex_login_selection_uses_the_launch_config(codex_login_launch):
     binary = str(instance.root / "bin/safeyolo")
     with terminal(instance, command=[binary, "--config", str(config), *instance.arguments]) as (process, master, until):
         _codex_choice(until, master)
-        os.write(master, b"h\n")
-        until(b"Choose credential storage")
-        os.write(master, b"local\n")
+        _codex_adoption(until, master)
+        os.write(master, b"1\n")
         output = until(b"First-agent services failed")
-        assert b"Codex login authorized for first" in output
+        assert b"Codex login adoption recorded for first" in output
         assert wait_terminal_exit(process, master, bytearray(), timeout=5) != 0
     result = subprocess.run([binary, "--config", str(config), "--json", "credentials", "list"],
                             env=instance.environment, capture_output=True, text=True, timeout=15)
@@ -583,7 +620,7 @@ def test_codex_login_refusal_and_failed_selection_create_no_authority(codex_logi
     with terminal(instance, instance.arguments) as (process, master, until):
         _codex_choice(until, master)
         if choice == "skip":
-            os.write(master, b"\n")
+            os.write(master, b"2\n")
             until(b"First-agent services failed")
         elif choice == "interrupt":
             process.send_signal(signal.SIGINT)
@@ -595,13 +632,13 @@ def test_codex_login_refusal_and_failed_selection_create_no_authority(codex_logi
             document = tomlkit.parse(policy.read_text())
             document["agents"]["first"]["agent_id"] = "ag-" + "f" * 32
             policy.write_text(tomlkit.dumps(document))
-            os.write(master, b"h\n")
+            os.write(master, b"1\n")
             until(b"configuration identity changed")
         else:
             if choice == "bad_input":
-                os.write(master, b"file /no/such/login.json\n")
-                output = until(b"Codex login [")
-                assert b"Selected input is missing" in output
+                os.write(master, b"not-a-choice\n")
+                output = until(prompt("launch", "codex_choice"))
+                assert OPERATOR_CLI["decisions"]["launch"]["codex"]["invalid"].encode() in output
             os.write(master, b"q\n")
             until(b"Launch cancelled")
         code = wait_terminal_exit(process, master, bytearray(), timeout=5)
@@ -629,38 +666,44 @@ def test_codex_login_import_errors_preserve_owned_login_and_allow_cancellation(c
     instance = codex_login_launch
     with terminal(instance, instance.arguments) as (process, master, until):
         _codex_choice(until, master)
-        auth = instance.root / "agents/first/home/.codex/auth.json"
-        source = instance.login
-        if failure == "malformed":
-            source.write_text('{"tokens": "invalid-synthetic-login"}\n')
-            diagnostic = b"Selected input is unsupported"
-        elif failure == "existing_login":
-            auth.write_bytes(b"existing-agent-login\n")
-            auth.chmod(0o600)
-            diagnostic = b"selected agent already has Codex authentication"
-        elif failure == "symlink":
-            auth.symlink_to(source)
-            diagnostic = b"unsafe agent-local path"
+        os.write(master, b"q\n")
+        assert wait_terminal_exit(process, master, bytearray(), timeout=5) == 0
+    auth = instance.root / "agents/first/home/.codex/auth.json"
+    source = instance.login
+    if failure == "malformed":
+        source.write_text('{"tokens": "invalid-synthetic-login"}\n')
+    elif failure == "directory":
+        source = instance.login.parent
+    original = instance.login.read_bytes()
+    with terminal(instance, ["agent", "auth", "first"]) as (process, master, until):
+        until(prompt("launch", "codex_review_prompt"))
+        os.write(master, b"i\n")
+        until(prompt("launch", "codex_file_prompt"))
+        os.write(master, str(source).encode() + b"\n")
+        if failure in ("existing_login", "symlink"):
+            until(prompt("launch", "codex_file_copy_prompt", name="first"))
+            if failure == "existing_login":
+                auth.write_bytes(b"existing-agent-login\n")
+                auth.chmod(0o600)
+            else:
+                auth.symlink_to(source)
+            os.write(master, b"y\n")
+            output = until(b"Host import refused: this agent now has login state.")
         else:
-            source = instance.login.parent
-            diagnostic = b"Selected input is unsupported"
-        original = instance.login.read_bytes()
-        os.write(master, ("file " + str(source)).encode() + b"\n")
-        recoverable = failure in ("malformed", "directory")
-        output = until(b"Codex login [" if recoverable else diagnostic)
-        assert diagnostic in output
+            output = until(prompt("credentials", "unsupported_file", client="Codex"))
         for secret in (b"synthetic-first-launch-access", b"synthetic-first-launch-refresh", b"invalid-synthetic-login"):
             assert secret not in output
-        assert instance.cli("credentials", "list") == []
-        if recoverable:
-            os.write(master, b"q\n")
-            until(b"Launch cancelled")
-        assert (wait_terminal_exit(process, master, bytearray(), timeout=5) == 0) == recoverable
+        assert wait_terminal_exit(process, master, bytearray(), timeout=5) != 0
+    # The failed command grants nothing and leaves the original files intact.
+    # Reopening the supported review gives a separate, cancellable selection.
+    with terminal(instance, ["agent", "auth", "first"]) as (process, master, until):
+        until(prompt("launch", "codex_choice") if failure in ("existing_login", "symlink")
+              else prompt("launch", "codex_review_prompt"))
+        os.write(master, b"q\n")
+        assert wait_terminal_exit(process, master, bytearray(), timeout=5) == 0
+    assert instance.cli("credentials", "list") == []
     assert instance.login.read_bytes() == original
-    if failure == "malformed":
-        # Inspection rejects unsupported input before copying or authorizing.
-        assert not auth.exists()
-    elif failure == "existing_login":
+    if failure == "existing_login":
         assert auth.read_bytes() == b"existing-agent-login\n"
     elif failure == "symlink":
         assert auth.is_symlink()
@@ -681,9 +724,6 @@ def test_codex_auth_offers_only_actions_supported_by_inspected_sources(codex_log
     if sources in ("agent", "both"):
         auth.write_bytes(login)
         auth.chmod(0o600)
-        artifacts, _, _ = native_inputs()
-        subprocess.run([str(artifacts / "safeyolo-coord"), "codex-state", "--home",
-                        str(auth.parent.parent), "adopt"], check=True, capture_output=True, text=True, timeout=15)
     if sources in ("absent", "agent"):
         instance.login.unlink()
     elif sources == "unsupported":
@@ -692,22 +732,34 @@ def test_codex_auth_offers_only_actions_supported_by_inspected_sources(codex_log
         instance.login.chmod(0)
     original_policy = instance.policy.read_bytes()
     with terminal(instance, ["agent", "auth", "first"]) as (process, master, until):
-        until(b"Authentication [client/host-vault")
-        os.write(master, b"client\n")
-        output = until(b"q: cancel]: ")
-        expected_agent = b"found" if sources in ("agent", "both") else b"missing"
-        expected_host = {"absent": b"missing", "agent": b"missing", "unsupported": b"unsupported",
-                         "unreadable": b"unreadable"}.get(sources, b"found")
-        assert b"Agent login: " + expected_agent in output
-        assert b"Host login: " + expected_host in output
-        assert (b"  h  Copy" in output) == (sources == "host")
-        assert (b"  a  Authorize" in output) == (sources in ("agent", "both"))
-        assert (b"file PATH" in output) == (sources not in ("agent", "both"))
-        assert b"synthetic-first-launch-access" not in output
         if sources in ("agent", "both"):
-            assert b"does not force a new sign-in" in output
-        os.write(master, b"q\n")
-        assert wait_terminal_exit(process, master, bytearray(), timeout=5) == 0
+            output = until(prompt("launch", "codex_choice"))
+            assert b"Review authorization for this agent's saved login" in output
+            assert b"Host import unavailable: this agent already has login state." in output
+            assert b"Copy the supported host login" not in output
+            os.write(master, b"q\n")
+            expected_code = 0
+        else:
+            output = until(prompt("launch", "codex_review_prompt"))
+            assert b"sandbox-held login missing" in output
+            assert b"Copy an existing login file" in output
+            if sources == "absent":
+                os.write(master, b"q\n")
+                expected_code = 0
+            else:
+                os.write(master, b"i\n")
+                until(prompt("launch", "codex_file_prompt"))
+                os.write(master, str(instance.login).encode() + b"\n")
+                if sources == "host":
+                    output += until(prompt("launch", "codex_file_copy_prompt", name="first"))
+                    assert b"Supported Codex login found" in output
+                    os.write(master, b"n\n")
+                    expected_code = 0
+                else:
+                    output += until(prompt("credentials", "unreadable_file" if sources == "unreadable" else "unsupported_file", client="Codex"))
+                    expected_code = 1
+        assert b"synthetic-first-launch-access" not in output
+        assert wait_terminal_exit(process, master, bytearray(), timeout=5) == expected_code
     if sources == "unreadable":
         instance.login.chmod(0o600)
     assert auth.exists() == (sources in ("agent", "both"))
@@ -726,10 +778,9 @@ def test_codex_authorization_failure_reports_and_retains_the_completed_copy(code
         # A failed storage write happens after the actual selected-login copy.
         # This owned directory supplies that failure without changing the source.
         policy = instance.policy.read_bytes()
-        os.write(master, b"h\n")
-        until(b"Choose credential storage")
+        _codex_adoption(until, master)
         (instance.root / "data/credentials.enc").mkdir()
-        os.write(master, b"local\n")
+        os.write(master, b"1\n")
         output = until(b"no failed authorization is retried automatically")
         assert b"Any completed copy is retained" in output
         assert b"agent auth first --json" in output
@@ -756,13 +807,10 @@ def test_codex_authorization_failure_reports_and_retains_the_completed_copy(code
     (instance.root / "data/credentials.enc").rmdir()
     assert instance.cli("credentials", "list") == []
     with terminal(instance, ["agent", "auth", "first"]) as (process, master, until):
-        until(b"Authentication [client/host-vault")
-        os.write(master, b"client\n")
         _codex_choice(until, master, new=False)
-        os.write(master, b"a\n")
-        output = until(b"Choose credential storage")
-        os.write(master, b"local\n")
-        output += until(b"Codex login authorized for first")
+        output = _codex_adoption(until, master)
+        os.write(master, b"1\n")
+        output += until(b"Codex login adoption recorded for first")
         assert b"synthetic-first-launch-access" not in output
         assert wait_terminal_exit(process, master, bytearray(), timeout=5) == 0
     imported, = instance.cli("credentials", "list")
@@ -794,6 +842,7 @@ headers=["authorization"]
     configured["agents"]["alice"]["host_script"] = str(
         tmp_path / "installed/assets/contrib/codex-host-setup.sh"
     )
+    configured["agents"]["alice"]["authentication"] = "client"
     public, private = blackbox_chain_material
     with mapped_https_origin(public / "sinkhole.crt", private / "sinkhole.key",
                              ("chatgpt.com", "attacker.com")) as (origin, parent), native_instance(
@@ -832,18 +881,18 @@ headers=["authorization"]
         assert instance.cli("approvals", "show", identifier).returncode == 0
         assert instance.show()["saved_matches_active"]
         assert instance.cli("agent", "stop", "alice").returncode == 0
-        for choice in (b"q\n", b"a\n"):
+        for choice in (b"q\n", b"1\n"):
             with terminal(instance, ["agent", "auth", "alice"]) as (process, master, until):
-                until(b"Authentication [client/host-vault")
-                os.write(master, b"client\n")
-                output = until(b"q: cancel]: ")
-                assert b"Agent login: found (subscription" in output
-                assert b"does not force a new sign-in" in output
+                output = until(prompt("launch", "codex_choice"))
+                assert b"Review authorization for this agent's saved login" in output
+                assert b"Host import unavailable: this agent already has login state." in output
                 os.write(master, choice)
-                if choice == b"a\n":
-                    output += until(b"Choose credential storage")
-                    os.write(master, b"local\n")
-                    output += until(b"Codex login authorized for alice")
+                if choice == b"1\n":
+                    output += until(prompt("launch", "codex_adoption_prompt"))
+                    os.write(master, b"y\n")
+                    output += until(prompt("credentials", "storage_prompt"))
+                    os.write(master, b"1\n")
+                    output += until(b"Codex login adoption recorded for alice")
                 assert wait_terminal_exit(process, master, bytearray(), timeout=5) == 0
                 assert access.encode() not in output
             assert auth.read_bytes() == saved_login and auth.stat().st_mode & 0o777 == 0o600
@@ -911,46 +960,32 @@ def test_missing_guest_retry_keeps_agent_setup_services_and_unrelated_traffic(mi
         started = instance.cli(*arguments)
         assert started.returncode == 0, started.stderr
         nats = json.loads(started.stdout)
-        harness_args = ["--harness", harness] if harness == "codex" else []
+        harness_args = ["--harness", harness, "--auth", "client"]
         try:
             receipt = instance.root / "assets/guest/safeyolo-coord.sha256"
             missing = receipt.with_name("coord-checksum.fixture-missing")
             policy_before_setup = instance.policy.read_bytes()
             receipt.rename(missing)
             try:
-                with terminal(instance, ["agent", "launch", str(workspace), "--name", "first", "--harness", harness]) as (process, master, until):
-                    until(b"Run this setup and share this workspace?")
+                with terminal(instance, ["agent", "launch", str(workspace), "--name", "first", *harness_args]) as (process, master, until):
+                    until(prompt("launch", "consent_prompt"))
                     os.write(master, b"y\n")
-                    until(b"Authentication [host-vault/client")
-                    os.write(master, b"client\n")
-                    if host_settings:
-                        until(b"Copy these available host inputs?")
-                        os.write(master, b"n\n")
                     output = until(b"First-agent host setup failed", timeout=30)
-                    if harness == "claude" and not host_settings:
-                        assert b"no host inputs will be copied" in output
-                        assert b"Copy these available host inputs?" not in output
+                    assert b"Copy these available host inputs?" not in output
                     assert wait_terminal_exit(process, master, bytearray(), timeout=5) != 0
                 assert instance.policy.read_bytes() == policy_before_setup
                 assert instance.process.poll() is None
             finally:
                 missing.rename(receipt)
             with terminal(instance, ["agent", "launch", str(workspace), "--name", "first", *harness_args]) as (process, master, until):
-                until(b"Run this setup and share this workspace?")
+                until(prompt("launch", "consent_prompt"))
                 os.write(master, b"y\n")
-                until(b"Authentication [host-vault/client")
-                os.write(master, b"client\n")
-                if host_settings:
-                    until(b"Copy these available host inputs?")
-                    os.write(master, b"n\n")
                 output = b""
                 if harness == "codex":
-                    output = until(b"Codex login [")
+                    output = until(prompt("launch", "codex_sign_in"))
                     os.write(master, b"\n")
-                output += until(b"First-agent sandbox/harness startup failed", timeout=30)
-                assert b"Preparing the shipped harness setup" in output
+                output += until(diagnostic, timeout=30)
                 if harness == "codex":
-                    assert b"Codex uses authentication and settings" in output
                     assert b"Copy these available host inputs?" not in output
                 assert diagnostic in output, output
                 assert wait_terminal_exit(process, master, bytearray(), timeout=5) != 0
@@ -989,11 +1024,10 @@ def test_missing_guest_retry_keeps_agent_setup_services_and_unrelated_traffic(mi
             with terminal(instance, ["agent", "launch", str(workspace), "--launcher", "tmux-window", *harness_args]) as (process, master, until):
                 output = b""
                 if harness == "codex":
-                    output = until(b"Codex login [")
-                    os.write(master, b"\n")
-                output += until(b"First-agent sandbox/harness startup failed", timeout=30)
-                assert b"Reusing agent first" in output
-                assert b"Preparing the shipped harness setup" not in output
+                    output = until(prompt("launch", "codex_choice"))
+                    os.write(master, b"2\n")
+                output += until(diagnostic, timeout=30)
+                assert prompt("launch", "consent_prompt") not in output
                 assert diagnostic in output, output
                 assert wait_terminal_exit(process, master, bytearray(), timeout=5) != 0
             assert not runtime.exists()
@@ -1001,18 +1035,12 @@ def test_missing_guest_retry_keeps_agent_setup_services_and_unrelated_traffic(mi
             assert command.stat().st_ino == previous.st_ino and command.read_bytes() == command_bytes
             command.unlink()
             with terminal(instance, ["agent", "launch", str(workspace), *harness_args]) as (process, master, until):
-                output = until(b"Run this setup and share this workspace?")
-                assert b"harness command is missing" in output
+                until(prompt("launch", "consent_prompt"))
                 os.write(master, b"y\n")
-                until(b"Authentication [host-vault/client")
-                os.write(master, b"client\n")
-                if host_settings:
-                    until(b"Copy these available host inputs?")
-                    os.write(master, b"n\n")
                 if harness == "codex":
-                    until(b"Codex login [")
-                    os.write(master, b"\n")
-                output = until(b"First-agent sandbox/harness startup failed", timeout=30)
+                    until(prompt("launch", "codex_choice"))
+                    os.write(master, b"2\n")
+                output = until(diagnostic, timeout=30)
                 assert diagnostic in output, output
                 assert wait_terminal_exit(process, master, bytearray(), timeout=5) != 0
             assert not runtime.exists()
@@ -1032,7 +1060,9 @@ def test_missing_guest_retry_keeps_agent_setup_services_and_unrelated_traffic(mi
             other = tmp_path / "other-workspace"
             other.mkdir()
             conflict = instance.cli("agent", "launch", str(other), "--name", "first", *harness_args)
-            assert conflict.returncode != 0 and "different workspace" in conflict.stderr
+            assert conflict.returncode != 0
+            assert prompt("agent", "collision", name="first", existing_workspace=str(workspace),
+                          command="safeyolo", workspace=str(other), alternative_name="first-review").decode() in conflict.stderr
             other_harness = "claude" if harness == "codex" else "codex"
             conflict = instance.cli("agent", "launch", str(workspace), "--name", "first", "--harness", other_harness)
             assert conflict.returncode != 0 and "different workspace, harness or launcher" in conflict.stderr
@@ -1086,16 +1116,14 @@ def test_codex_launch_keeps_selected_authentication_on_setup_refusal(tmp_path, a
             diagnostic = b"codex-state adopt"
         original_auth = auth.read_bytes()
         policy = instance.policy.read_bytes()
-        with terminal(instance, ["agent", "launch", str(workspace), "--name", "first", "--harness", "codex"]) as (process, master, until):
-            until(b"Run this setup and share this workspace?")
+        with terminal(instance, ["agent", "launch", str(workspace), "--name", "first", "--harness", "codex", "--auth", "client"]) as (process, master, until):
+            until(prompt("launch", "consent_prompt"))
             os.write(master, b"y\n")
-            until(b"Authentication [host-vault/client")
-            os.write(master, b"client\n")
             output = until(b"First-agent host setup failed", timeout=30)
             assert diagnostic in output
             assert original_auth not in output
             assert b"Copy these available host inputs?" not in output
-            assert b"Starting or reusing the installed services" not in output
+            assert not (instance.root / "agents/first/runtime.json").exists()
             assert wait_terminal_exit(process, master, bytearray(), timeout=5) != 0
         assert instance.policy.read_bytes() == policy
         assert config.read_bytes() == original_config
@@ -1152,7 +1180,7 @@ def test_pending_credential_list_does_not_derive_authority_from_retained_audit(t
 
 
 @pytest.mark.parametrize("surface", ["approvals", "inspect"])
-@pytest.mark.parametrize("window", ["list", "detail"])
+@pytest.mark.parametrize("window", ["primary", "detail"])
 @pytest.mark.parametrize("decision", ["approve", "reject"])
 def test_credential_retry_keeps_the_inspected_action(tmp_path, surface, window, decision):
     policy = CREDENTIAL_RETRY_POLICY
@@ -1166,12 +1194,12 @@ def test_credential_retry_keeps_the_inspected_action(tmp_path, surface, window, 
                      else ["inspect", "--agent", "alice"])
         with terminal(instance, arguments) as (process, master, until):
             if surface == "inspect":
-                until(b"inspect> ")
-                os.write(master, b"review\n")
-            output = until(b"Type a displayed request number (for example, 1; Enter returns): ")
+                until(prompt("inspect", "prompt"))
+                os.write(master, b"a\n")
+            output = until(prompt("watch", "choice_prompt"))
             if window == "detail":
-                os.write(master, b"1\n")
-                output += until(b"approve persistent / reject")
+                os.write(master, b"e\n")
+                output += until(prompt("watch", "details_prompt"))
             assert request(instance.paths["alice"], target, headers=headers)[0] == 428
             newest = instance.admin("GET", "/admin/approvals")["approvals"][0]
             assert newest["approval_id"] == original
@@ -1181,16 +1209,15 @@ def test_credential_retry_keeps_the_inspected_action(tmp_path, surface, window, 
             view = json.loads(shown.stdout)
             assert view["approval_id"] == original and view["status"] == "pending"
             assert view["request_id"] == first["request_id"]
-            if window == "list":
-                os.write(master, b"1\n")
-                output += until(b"approve persistent / reject")
-            assert b"all agents in this instance, including future agents" in output
-            os.write(master, decision.encode() + b"\n")
-            output += until(b"No pending requests")
+            if window == "detail":
+                os.write(master, b"b\n")
+                until(prompt("watch", "choice_prompt"))
+            assert prompt("watch", "allow_credential_persistent") in output
+            key = OPERATOR_CLI["decisions"]["watch"]["approve" if decision == "approve" else "reject"]
+            os.write(master, key.encode() + b"\n")
             if surface == "inspect":
-                if b"inspect> " not in output:
-                    until(b"inspect> ")
-                os.write(master, b"quit\n")
+                until(prompt("inspect", "prompt"))
+                os.write(master, b"q\n")
             assert wait_terminal_exit(process, master, bytearray(), timeout=5) == 0
             assert b"API 404 " not in output and b"first-launch-key" not in output
         assert origin.accepts == 0
@@ -1200,7 +1227,7 @@ def test_credential_retry_keeps_the_inspected_action(tmp_path, surface, window, 
         assert origin.accepts == (1 if decision == "approve" else 0)
 
 
-@pytest.mark.parametrize("window", ["list", "detail"])
+@pytest.mark.parametrize("window", ["primary", "detail"])
 @pytest.mark.parametrize("change", ["other_agent", "fingerprint", "destination", "identity", "refusal", "policy_allow"])
 def test_credential_selection_retains_its_authority_and_rechecks_policy(tmp_path, window, change):
     policy = CREDENTIAL_RETRY_POLICY
@@ -1211,10 +1238,10 @@ def test_credential_selection_retains_its_authority_and_rechecks_policy(tmp_path
         identifier = instance.admin("GET", "/admin/approvals")["approvals"][0]["approval_id"]
         view = json.loads(instance.cli("approvals", "show", identifier, "--json").stdout)
         with terminal(instance, ["approvals", "review", "--agent", "alice"]) as (process, master, until):
-            until(b"Type a displayed request number (for example, 1; Enter returns): ")
+            until(prompt("watch", "choice_prompt"))
             if window == "detail":
-                os.write(master, b"1\n")
-                until(b"approve persistent / reject")
+                os.write(master, b"e\n")
+                until(prompt("watch", "details_prompt"))
             if change == "other_agent":
                 assert request(instance.paths["bob"], target, headers=headers)[0] == 428
             elif change in ("fingerprint", "destination"):
@@ -1238,11 +1265,10 @@ def test_credential_selection_retains_its_authority_and_rechecks_policy(tmp_path
                 assert current["authority_digest"] == view["authority_digest"]
                 pending = instance.admin("GET", "/admin/approvals")["approvals"]
                 assert len({row["approval_id"] for row in pending}) == 2
-                if window == "list":
-                    os.write(master, b"1\n")
-                    until(b"approve persistent / reject")
-                os.write(master, b"approve\n")
-                until(b"No pending requests")
+                if window == "detail":
+                    os.write(master, b"b\n")
+                    until(prompt("watch", "choice_prompt"))
+                os.write(master, b"a\n")
                 assert wait_terminal_exit(process, master, bytearray(), timeout=5) == 0
                 approved = instance.admin("GET", f"/admin/approvals/{identifier}")
                 assert approved["status"] == "approved" and approved["action"] == view["action"]
@@ -1253,9 +1279,16 @@ def test_credential_selection_retains_its_authority_and_rechecks_policy(tmp_path
                 else:
                     assert request(instance.paths["alice"], changed_target, headers=changed_headers)[0] == 428
                 return
-            os.write(master, b"1\n" if window == "list" else b"approve\n")
-            output = until(b"No pending requests")
-            assert b"API 404 " not in output and b"approve persistent / reject" not in output
+            if window == "detail":
+                os.write(master, b"b\n")
+                until(prompt("watch", "choice_prompt"))
+            os.write(master, b"a\n")
+            if change != "refusal":
+                output = until(prompt("watch", "stale", number=1).replace(b"\n", b"\r\n"))
+                os.write(master, b"q\n")
+            else:
+                output = until(prompt("watch", "resolved", number=1))
+            assert b"API 404 " not in output
             assert wait_terminal_exit(process, master, bytearray(), timeout=5) == 0
             assert instance.policy.read_bytes() == before and origin.accepts == 0
             after_events = [row for row in audit.read_text().splitlines() if '"admin.approval_added"' in row or '"admin.denial"' in row]
@@ -1293,16 +1326,18 @@ def test_direct_credential_decision_keeps_the_selected_destination(tmp_path, dec
             assert json.loads(result.stdout)["status"] == expected
         else:
             with terminal(instance, ["inspect", "--agent", "alice"]) as (process, master, until):
-                until(b"inspect> ")
+                until(prompt("inspect", "prompt"))
                 os.write(master, f"approval {identifier}\n".encode())
-                output = until(b"inspect> ")
-                assert b"Status: pending" in output
+                output = until(prompt("inspect", "prompt"))
+                assert prompt("watch", "allow_credential_persistent") in output
+                assert b"127.0.0.1" in output
+                assert instance.admin("GET", f"/admin/approvals/{identifier}")["status"] == "pending"
                 os.write(master, f"{decision} {identifier}\n".encode())
-                output = until(b"inspect> ")
+                output = until(prompt("inspect", "prompt"))
                 outcome = f"Request {identifier}: {expected}".encode()
                 assert output.count(outcome) == 1, output
                 assert b"first-launch-key" not in output
-                os.write(master, b"quit\n")
+                os.write(master, b"q\n")
                 assert wait_terminal_exit(process, master, bytearray(), timeout=5) == 0
         canonical = instance.admin("GET", f"/admin/approvals/{identifier}")
         assert canonical["status"] == expected and canonical["action"]["host"] == "127.0.0.1"

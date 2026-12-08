@@ -304,15 +304,7 @@ impl CredentialGuard {
             matches!(
                 name,
                 "authorization" | "proxy-authorization" | "cookie" | "cookie2" | "trailer"
-            ) || snapshot
-                .auth_headers
-                .iter()
-                .any(|auth| auth.eq_ignore_ascii_case(name))
-                || snapshot.rules.iter().any(|rule| {
-                    rule.headers
-                        .iter()
-                        .any(|auth| auth.eq_ignore_ascii_case(name))
-                })
+            ) || snapshot.is_credential_header(name)
         }) {
             return Ok(None);
         }
@@ -389,7 +381,7 @@ fn root_current(credential: &Credential, policy: &Policy, identity: Identity<'_>
         && credential
             .is_expired(OffsetDateTime::now_utc())
             .is_ok_and(|expired| !expired)
-        && scope.agent == agent
+        // The import-time name is metadata; a rename retains this identity.
         && policy.evidence_agent_id(agent) == Some(scope.agent_id.as_str())
         && scope.run_id.as_ref().is_none_or(|id| {
             identity.run().is_some_and(|run| {

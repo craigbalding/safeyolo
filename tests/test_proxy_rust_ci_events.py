@@ -8,6 +8,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import pytest
@@ -26,12 +27,14 @@ def rust_workflow() -> dict:
 
 
 def test_quick_acquisition_finishes_before_any_cargo_compilation():
-    steps = rust_workflow()["jobs"]["focused-pr"]["steps"]
+    job = rust_workflow()["jobs"]["focused-pr"]
+    assert job["env"]["SAFEYOLO_CARGO_SPACE_POLL_SECONDS"] == "1"
+    steps = job["steps"]
     first_compile = next(index for index, step in enumerate(steps)
                          if "cargo_with_space.sh" in step.get("run", ""))
     for name in (
         "Install uv", "Install the native CLI test environment", "Install preview test system dependency",
-        "Install patched runtime build dependencies", "Prepare the pinned NATS test binary",
+        "Check space for patched runtime", "Install patched runtime build dependencies", "Prepare the pinned NATS test binary",
         "Install the pinned Codex execpolicy test consumer", "Prepare the complete patched gVisor runtime",
         "Install Linux guest build tools",
     ):
@@ -50,6 +53,59 @@ def test_quick_acquisition_finishes_before_any_cargo_compilation():
         "SAFEYOLO_NATS_TEST_INSTANCE": "quick-inputs",
         "SAFEYOLO_COORD_DATA_DIR": "${{ runner.temp }}/nats-inputs",
     }
+
+
+@pytest.mark.parametrize("rust,hit,available_kib,install_status,expected_status,installed", [
+    ("true", "true", 10485760, 0, 0, False),
+    ("true", "false", 10485760, 0, 0, True),
+    ("true", "", 10485760, 0, 0, True),
+    ("false", "", 10485760, 0, 0, False),
+    ("true", "true", 10485759, 0, 1, False),
+    ("true", "false", 10485759, 0, 1, False),
+    ("true", "false", 10485760, 37, 37, True),
+])
+def test_quick_runtime_restores_before_cold_dependencies_and_keeps_disk_guard(
+    tmp_path, rust, hit, available_kib, install_status, expected_status, installed,
+):
+    steps = rust_workflow()["jobs"]["focused-pr"]["steps"]
+    guard = next(step for step in steps if step.get("name") == "Check space for patched runtime")
+    restore = next(step for step in steps if step.get("id") == "runsc_cache")
+    install = next(step for step in steps if step.get("name") == "Install patched runtime build dependencies")
+    prepare = next(step for step in steps if step.get("id") == "runsc_inputs")
+    assert steps.index(guard) < steps.index(restore) < steps.index(install) < steps.index(prepare)
+    assert guard["if"] == restore["if"] == prepare["if"]
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    (tools / "df").write_text(
+        '#!/bin/sh\nprintf "Filesystem 1024-blocks Used Available Capacity Mounted\\n'
+        'fixture 30000000 0 %s 0%% /fixture\\n" "$AVAILABLE_KIB"\n',
+    )
+    (tools / "sudo").write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$INSTALL_CALLS"\nexit "$INSTALL_STATUS"\n')
+    for tool in tools.iterdir():
+        tool.chmod(0o755)
+    commands = []
+    for step in (guard, install):
+        condition = step["if"].replace("needs.native-changes.outputs.rust", shlex.quote(rust))
+        condition = condition.replace("steps.runsc_cache.outputs.cache-hit", shlex.quote(hit))
+        commands.append(f"if [[ {condition} ]]; then\n{step['run']}\nfi")
+    calls = tmp_path / "install-calls"
+    admitted = tmp_path / "runtime-preparation-admitted"
+    # Match the default Actions shell: Bash -e, without implicit pipefail.
+    result = subprocess.run(
+        ["bash", "-e", "-c", "\n".join(commands) + f"\ntouch {shlex.quote(str(admitted))}"],
+        capture_output=True, text=True,
+        env=dict(os.environ, BASH_ENV=os.devnull, PATH=f"{tools}:{os.environ['PATH']}",
+                 RUNNER_TEMP=str(tmp_path), AVAILABLE_KIB=str(available_kib),
+                 INSTALL_CALLS=str(calls), INSTALL_STATUS=str(install_status)),
+    )
+    assert result.returncode == expected_status, result.stderr
+    assert admitted.exists() == (expected_status == 0)
+    assert calls.exists() == installed
+    if installed:
+        assert shlex.split(calls.read_text()) == [
+            "-n", "apt-get", "install", "-y", "-qq", "--no-install-recommends",
+            "crossbuild-essential-arm64", "clang", "libbpf-dev",
+        ]
 
 
 @pytest.mark.parametrize("failure", [False, True])
@@ -216,7 +272,16 @@ def test_focused_pr_job_covers_fast_positive_and_negative_boundaries() -> None:
     site_check = steps["Validate the Dispatch publication tree"]
     assert "--bin safeyolo" in cli_build["run"]
     assert step_names.index(cli_build["name"]) < step_names.index(site_check["name"])
-    assert site_check["run"] == "proxy/target/release/safeyolo dispatch check-site"
+    assert "tools/review_evidence.py build" in cli_build["run"]
+    assert '--binary "$PWD/proxy/target/release/safeyolo"' in cli_build["run"]
+    assert "tools/review_evidence.py test" in site_check["run"]
+    assert "-- '{binary}' dispatch check-site" in site_check["run"]
+    evidence = steps["Retain the existing CLI and its recorded test"]
+    assert step_names.index(site_check["name"]) < step_names.index(evidence["name"])
+    assert set(evidence["with"]["path"].split()) == {
+        "proxy/target/release/safeyolo", "proxy/target/release/review-evidence.json",
+        "proxy/target/release/review-evidence.log",
+    }
     assert "--ignored" not in native["run"]
     runs = "\n".join(step.get("run", "") for step in job["steps"])
     for required in (
@@ -235,8 +300,9 @@ def test_focused_pr_job_covers_fast_positive_and_negative_boundaries() -> None:
         "cli/tests/test_host_setup_scripts.py::test_claude_setup_does_not_write_through_guest_created_host_links",
         "cargo_with_space.sh test --release --locked --test agent_api_audit",
         "cargo_with_space.sh test --release --locked --test gateway_workflow oauth_refresh_reaches_origin_once_and_shared_flight_reuses_token -- --exact",
-        "cargo_with_space.sh test --release --locked --lib native_config::tests",
-        "cargo_with_space.sh test --release --locked --lib policy::native::tests",
+        "cargo_with_space.sh test --release --locked --manifest-path src/audit/Cargo.toml",
+        "cargo_with_space.sh test --release --locked -p safeyolo-circuits -p safeyolo-guest-archive -p safeyolo-boot",
+        "cargo_with_space.sh test --release --locked -p safeyolo-proxy --test native_configuration --test native_boot",
     ):
         assert required in runs
     assert "../scripts/cargo_with_space.sh test --release --locked --lib" not in native["run"].splitlines()
@@ -295,7 +361,7 @@ def test_linux_input_retention_requires_successful_producers_after_test_failure(
     assert not job.get("continue-on-error")
 
 
-@pytest.mark.parametrize("failure", [None, "identity", "symbol", "line", "lookup", "panic"])
+@pytest.mark.parametrize("failure", [None, "identity", "profile", "symbol", "line", "lookup", "panic", "rebuilt"])
 def test_production_diagnostics_check_the_retained_executable_and_panic(tmp_path, failure):
     steps = rust_workflow()["jobs"]["focused-pr"]["steps"]
     check = next(step for step in steps if step.get("name") == "Verify production proxy diagnostics")
@@ -307,15 +373,22 @@ def test_production_diagnostics_check_the_retained_executable_and_panic(tmp_path
         (tmp_path / directory).mkdir(parents=True)
     revision = "a" * 40
     selected = "b" * 40 if failure == "identity" else revision
+    profile = "debug" if failure == "profile" else "production"
     programs = {
+        "proxy/target/release/safeyolo": "exit 0\n",
+        "proxy/target/release/safeyolo-coord": "exit 0\n",
         "proxy/target/release/safeyolo-proxy":
-            f"printf 'safeyolo-proxy 0.1.0 commit={selected} profile=production\\n'\n",
+            f"printf 'safeyolo-proxy 0.1.0 commit={selected} profile={profile}\\n'\n",
         "commands/nm": "printf '00000001 t safeyolo_proxy::" +
             ("other" if failure == "symbol" else "main") + "\\n'\n",
         "commands/addr2line": "exit 42\n" if failure == "lookup" else
             "printf '" + ("??:0" if failure == "line" else "/source/proxy/src/main.rs:11") + "\\n'\n",
         "scripts/cargo_with_space.sh":
-            'printf "%s\\n" "$*" > cargo-call\n' + ("exit 43\n" if failure == "panic" else ""),
+            'touch cargo-call\nexit 99\n',
+        "commands/cargo": 'touch cargo-call\nexit 99\n',
+        "commands/python3": 'printf "%s\\n" "$*" > python-call\n' +
+            ("exit 43\n" if failure == "panic" else
+             "printf '\\n' >> proxy/target/release/safeyolo-proxy\n" if failure == "rebuilt" else ""),
     }
     for name, body in programs.items():
         path = tmp_path / name
@@ -327,80 +400,79 @@ def test_production_diagnostics_check_the_retained_executable_and_panic(tmp_path
                  SAFEYOLO_BUILD_REVISION=revision, BASH_ENV=os.devnull), timeout=10,
     )
     assert (result.returncode == 0) == (failure is None), result.stderr
-    if failure in (None, "panic"):
-        assert (tmp_path / "cargo-call").read_text().strip() == (
-            "test --release --manifest-path proxy/Cargo.toml --locked --test version"
-        )
+    assert not (tmp_path / "cargo-call").exists()
+    if failure in (None, "panic", "rebuilt"):
+        assert (tmp_path / "python-call").read_text().strip() == "tests/test_rust_build_identity.py"
     else:
-        assert not (tmp_path / "cargo-call").exists()
+        assert not (tmp_path / "python-call").exists()
 
 
-@pytest.mark.parametrize("failure", [None, "compiler", "missing", "ambiguous", "entry"])
-def test_installed_share_test_staging_refuses_incomplete_compiler_output(tmp_path, failure):
+@pytest.mark.parametrize("failure", [None, "component", "integration"])
+def test_focused_native_boundaries_preserve_component_and_caller_failures(tmp_path, failure):
     steps = rust_workflow()["jobs"]["focused-pr"]["steps"]
-    stage = next(step for step in steps if step.get("id") == "linux_share_test")
-    upload = next(step for step in steps
-                  if step.get("with", {}).get("name") == "linux-share-test-amd64-production")
-    assert upload["if"] == "${{ !cancelled() && steps.linux_share_test.outcome == 'success' }}"
-    assert upload["with"]["path"] == "${{ runner.temp }}/linux-share-test/native-library-test"
-    assert steps.index(stage) < steps.index(upload)
     focused = next(step for step in steps if step.get("name") == "Test focused native boundaries")
-    for artifact in ("linux-host-amd64-production", "linux-guest-amd64-production", "linux-share-test-amd64-production"):
+    runs = "\n".join(step.get("run", "") for step in steps)
+    assert "--lib --no-run" not in runs
+    assert "test --release --locked --lib" not in runs
+    assert not any(step.get("id") == "linux_share_test" for step in steps)
+    assert not any(step.get("with", {}).get("name") == "linux-share-test-amd64-production" for step in steps)
+    for artifact in ("linux-host-amd64-production", "linux-guest-amd64-production"):
         retained = next(step for step in steps if step.get("with", {}).get("name") == artifact)
-        producer = stage if artifact == "linux-share-test-amd64-production" else next(
-            step for step in steps if step.get("id") == "linux_host_inputs"
-        )
+        producer = next(step for step in steps if step.get("id") == "linux_host_inputs")
         assert steps.index(producer) < steps.index(retained) < steps.index(focused)
-    for directory in ("scripts", ".venv/bin", "proxy/target", "runner temp", "commands"):
-        (tmp_path / directory).mkdir(parents=True)
-    (tmp_path / ".venv/bin/python").symlink_to(sys.executable)
-    for name in ("rustc", "cargo"):
-        compiler = tmp_path / "commands" / name
-        compiler.write_text('#!/bin/sh\nprintf "fixture compiler\\n"\n')
-        compiler.chmod(0o755)
-    test_binary = tmp_path / "library test"
-    entry = "other::test" if failure == "entry" else "linux_host::shares::tests::installed_share_operation"
-    test_binary.write_text(f'#!/bin/sh\n[ "$1" = --list ] && [ "$2" = --exact ] || exit 31\nprintf "%s: test\\n" {shlex.quote(entry)}\n')
-    test_binary.chmod(0o755)
-    artifact = {"reason": "compiler-artifact", "target": {"name": "safeyolo_proxy"},
-                "profile": {"test": True}, "executable": str(test_binary)}
-    rows = [{**artifact, "target": {"name": "safeyolo"}}, {**artifact, "executable": None}]
-    if failure != "missing":
-        rows.append(artifact)
-    if failure == "ambiguous":
-        rows.append(artifact)
-    output = tmp_path / "compiler-output.jsonl"
-    output.write_text("".join(json.dumps(row) + "\n" for row in rows))
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "proxy").mkdir()
     cargo = tmp_path / "scripts/cargo_with_space.sh"
-    cargo.write_text('#!/bin/sh\ncat "$FIXTURE_CARGO_OUTPUT"\nexit "$FIXTURE_CARGO_EXIT"\n')
-    cargo.chmod(0o755)
-    result = subprocess.run(
-        ["bash", "-c", stage["run"]], cwd=tmp_path,
-        env=dict(os.environ, BASH_ENV="", RUNNER_TEMP=str(tmp_path / "runner temp"),
-                 PATH=f"{tmp_path / 'commands'}:{os.environ['PATH']}",
-                 FIXTURE_CARGO_OUTPUT=str(output), FIXTURE_CARGO_EXIT="17" if failure == "compiler" else "0"),
-        capture_output=True, text=True,
+    cargo.write_text(
+        '#!/bin/sh\nprintf "%s\n" "$*" >> "$FIXTURE_CALLS"\n'
+        'case "$*" in\n'
+        '  *src/audit/Cargo.toml*) [ "$FIXTURE_FAILURE" != component ] || exit 17 ;;\n'
+        '  *native_configuration*) [ "$FIXTURE_FAILURE" != integration ] || exit 23 ;;\n'
+        'esac\n'
     )
-    retained = tmp_path / "runner temp/linux-share-test/native-library-test"
-    if failure is None:
-        assert result.returncode == 0, result.stderr
-        assert retained.read_bytes() == test_binary.read_bytes()
-        assert os.access(retained, os.X_OK)
-    else:
-        assert result.returncode != 0, result.stdout
-        assert not retained.exists()
+    cargo.chmod(0o755)
+    calls = tmp_path / "calls"
+    result = subprocess.run(
+        ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", focused["run"]],
+        cwd=tmp_path / "proxy", capture_output=True, text=True,
+        env=dict(os.environ, BASH_ENV=os.devnull, FIXTURE_CALLS=str(calls),
+                 FIXTURE_FAILURE=failure or ""), timeout=10,
+    )
+    assert result.returncode == {None: 0, "component": 17, "integration": 23}[failure], result.stderr
+    executed = calls.read_text().splitlines()
+    assert any("agent_api_audit" in line for line in executed)
+    assert any("src/audit/Cargo.toml" in line for line in executed)
+    assert any("native_configuration" in line for line in executed) == (failure != "component")
+    assert any("command_centre_lifecycle" in line for line in executed) == (failure is None)
 
 
-@pytest.mark.parametrize("failure", ["build", "tests"])
-def test_installed_linux_tests_keep_their_failure_after_build_separation(tmp_path, failure):
+@pytest.mark.parametrize("failure", [None, "preparation", "build", "policy", "factory", "host", "cancelled"])
+def test_installed_linux_groups_retain_results_before_later_failures(tmp_path, failure):
+    run_installed_group_controls(tmp_path, failure)
+
+
+def run_installed_group_controls(tmp_path, failure, retained_reports=None):
+    """Exercise the workflow shell and upload inputs without compiling or running the product.
+
+    A caller may supply retained policy/factory reports for the original-run
+    visibility demonstration. Those bytes remain original evidence, not a new test run.
+    """
     steps = rust_workflow()["jobs"]["focused-pr"]["steps"]
-    build = next(step for step in steps if step.get("id") == "linux_host_inputs")
+    build = next(step for step in steps if step.get("id") == "installed_test_inputs")
     tests = next(step for step in steps if step.get("name") == "Test installed native policy commands")
     assert steps.index(build) < steps.index(tests)
     diagnostics = next(step for step in steps if step.get("name") == "Retain runtime preparation and installed policy diagnostics")
     native_tests = next(step for step in steps if step.get("name") == "Test native desktop presentation and host entry")
     assert steps.index(tests) < steps.index(diagnostics) < steps.index(native_tests)
-    assert not tests.get("continue-on-error")
+    discovery = next(step for step in steps if step.get("name") == "Test native human CLI contracts")
+    cli_build = next(step for step in steps if step.get("name") == "Build the native CLI for recovery and Dispatch checks")
+    assert steps.index(cli_build) < steps.index(discovery) < steps.index(tests)
+    assert discovery["if"] == build["if"] == "needs.native-changes.outputs.rust == 'true'"
+    assert discovery["run"].startswith(
+        "uv run --frozen pytest -v tests/proxy_contracts/test_native_human_cli.py "
+    )
+    assert "native-discovery.xml" in diagnostics["with"]["path"]
+    assert "strategy" not in rust_workflow()["jobs"]["focused-pr"]
     commands = tmp_path / "commands"
     commands.mkdir()
     scripts = tmp_path / "scripts"
@@ -410,32 +482,115 @@ def test_installed_linux_tests_keep_their_failure_after_build_separation(tmp_pat
     cargo.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$FIXTURE_BUILD_CALLS"\nexit ' + ("29" if failure == "build" else "0") + '\n')
     cargo.chmod(0o755)
     uv = commands / "uv"
-    uv.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$FIXTURE_UV_CALLS"\nexit 23\n')
+    uv.write_text(f'#!{sys.executable}\n' + '''import json, os, shutil, sys
+from pathlib import Path
+args = sys.argv[1:]
+report = Path(args[args.index("--junitxml") + 1])
+group = report.stem.removeprefix("native-")
+with open(os.environ["FIXTURE_UV_CALLS"], "a") as stream:
+    stream.write(json.dumps({"args": args, "bundle": os.environ.get("SAFEYOLO_NATIVE_BUNDLE")}) + "\\n")
+original = Path(os.environ["FIXTURE_RETAINED_REPORTS"]) / report.name
+if os.environ["FIXTURE_RETAINED_REPORTS"] and original.exists():
+    shutil.copyfile(original, report)
+else:
+    count = 7 if group == "factory" else 1
+    failed = int(os.environ["FIXTURE_FAILURE"] == group)
+    report.write_text(f'<testsuites><testsuite tests="{count}" failures="{failed}" errors="0" skipped="0"/></testsuites>')
+if group == "host":
+    print("host running", flush=True)
+    input()
+sys.exit(23 if os.environ["FIXTURE_FAILURE"] == group else 0)
+''')
     uv.chmod(0o755)
     calls = tmp_path / "uv-calls"
-    script = tmp_path / "installed-tests.sh"
-    script.write_text(tests["run"])
-    # Hosted Bash has no sandbox startup file that replaces the fixture PATH.
-    result = subprocess.run(["bash", "-e", str(script)], cwd=tmp_path,
-                            capture_output=True, text=True,
-                            env=dict(os.environ, PATH=f"{commands}:{os.environ['PATH']}",
-                                     BASH_ENV=os.devnull, RUNNER_TEMP=str(tmp_path),
-                                     FIXTURE_BUILD_CALLS=str(build_calls), FIXTURE_UV_CALLS=str(calls)))
-    assert build_calls.read_text().splitlines() == [
-        "build --release --manifest-path proxy/Cargo.toml --locked --bin safeyolo --bin safeyolo-coord --bin safeyolo-proxy"
-    ]
-    if failure == "build":
-        assert result.returncode == 29, result.stderr
-        assert not calls.exists()
-    else:
-        assert result.returncode == 23, result.stderr
-        assert calls.read_text().splitlines() == [
-            "run --frozen pytest -v tests/proxy_contracts/test_native_policy_cli.py "
-            "tests/proxy_contracts/test_first_agent_launch.py "
-            "cli/tests/test_host_setup_scripts.py::test_claude_host_state_choice_controls_auth_preferences_and_extensions "
-            "cli/tests/test_host_setup_scripts.py::test_claude_setup_does_not_write_through_guest_created_host_links "
-            f"--basetemp {tmp_path}/native-policy --junitxml {tmp_path}/native-policy.xml"
-        ]
+    environment = dict(os.environ, PATH=f"{commands}:{os.environ['PATH']}",
+                       BASH_ENV=os.devnull, RUNNER_TEMP=str(tmp_path),
+                       FIXTURE_BUILD_CALLS=str(build_calls), FIXTURE_UV_CALLS=str(calls),
+                       FIXTURE_FAILURE=failure or "", FIXTURE_RETAINED_REPORTS=str(retained_reports or ""),
+                       SAFEYOLO_BUILD_REVISION="c77128a96b7e70cebbafd0eb3a2c63380a461363",
+                       GITHUB_SERVER_URL="https://github.com", GITHUB_REPOSITORY="craigbalding/safeyolo",
+                       GITHUB_RUN_ID="47519667490", GITHUB_RUN_ATTEMPT="1",
+                       GITHUB_STEP_SUMMARY=str(tmp_path / "summary.md"))
+    environment.pop("SAFEYOLO_NATIVE_BUNDLE", None)
+    outcomes = {}
+    failed = failure == "preparation"
+    artifacts = tmp_path / "artifacts"
+    early_factory = None
+    for step in steps[steps.index(build):steps.index(diagnostics)]:
+        assert not step.get("continue-on-error")
+        condition = step["if"]
+        if step.get("id", "").startswith("installed_") and step is not build:
+            assert condition == "!cancelled() && steps.installed_test_inputs.outcome == 'success'"
+        # Actions adds success() only when there is no explicit status function.
+        admitted = not failed or "cancelled()" in condition or "always()" in condition
+        condition = condition.replace("!cancelled()", shlex.quote(str(failure != "cancelled")) + " == 'True'")
+        condition = condition.replace("always()", "'true' == 'true'")
+        condition = condition.replace("needs.native-changes.outputs.rust", "'true'")
+        for step_id, outcome in outcomes.items():
+            condition = condition.replace(f"steps.{step_id}.outcome", shlex.quote(outcome))
+        check = subprocess.run(["bash", "-e", "-c", f"[[ {condition} ]]"],
+                               capture_output=True, text=True, env=environment)
+        assert check.returncode in (0, 1), check.stderr
+        if not admitted or check.returncode:
+            if "id" in step:
+                outcomes[step["id"]] = "skipped"
+            continue
+        if "uses" in step:
+            assert step["uses"].startswith("actions/upload-artifact@")
+            assert step["with"]["if-no-files-found"] == "error"
+            target = artifacts / step["with"]["name"]
+            target.mkdir(parents=True)
+            # Retain exactly the action's inputs at this workflow position.
+            for path in step["with"]["path"].splitlines():
+                source = Path(path.replace("${{ runner.temp }}", str(tmp_path)))
+                if source.exists():
+                    shutil.copyfile(source, target / source.name)
+            assert list(target.glob("*-result.md"))
+            continue
+        script = tmp_path / "installed-step.sh"
+        script.write_text(step["run"])
+        step_env = dict(environment)
+        if "env" in step:
+            reference = step["env"]["TEST_OUTCOME"].removeprefix("${{ steps.").removesuffix(".outcome }}")
+            step_env["TEST_OUTCOME"] = outcomes[reference]
+        # Default hosted Linux shell is bash -e; explicit bash adds pipefail.
+        shell = ["bash", "--noprofile", "--norc", "-eo", "pipefail"] if step.get("shell") == "bash" else ["bash", "-e"]
+        with subprocess.Popen(shell + [str(script)], cwd=tmp_path, env=step_env,
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as process:
+            if step.get("id") == "installed_host":
+                assert process.stdout.readline() == "host running\n"
+                assert process.poll() is None
+                report = artifacts / "native-factory-results" / "native-factory.xml"
+                early_factory = report.read_bytes()
+                suites = ET.fromstring(early_factory).findall("testsuite")
+                assert sum(int(suite.attrib["tests"]) for suite in suites) == 7
+                assert (artifacts / "native-factory-results" / "native-factory-result.md").exists()
+            _, stderr = process.communicate("finish\n", timeout=10)
+            status = process.returncode
+        if "id" in step:
+            outcomes[step["id"]] = "success" if status == 0 else "failure"
+        failed = failed or status != 0
+        assert status == (29 if step is build and failure == "build" else
+                          23 if step.get("id") == f"installed_{failure}" else 0), stderr
+    assert failed == (failure not in (None, "cancelled"))
+    actual_builds = build_calls.read_text().splitlines() if build_calls.exists() else []
+    assert actual_builds == [build["run"].removeprefix("scripts/cargo_with_space.sh ")] * (failure != "preparation")
+    selected = failure not in ("preparation", "build", "cancelled")
+    executed = [json.loads(line) for line in calls.read_text().splitlines()] if calls.exists() else []
+    assert len(executed) == (3 if selected else 0)
+    if selected:
+        assert [row["bundle"] for row in executed] == [str(tmp_path / "uds-host-package"), None, None]
+    for group in ("policy", "factory", "host"):
+        report_name = f"native-{group}.xml"
+        assert report_name in diagnostics["with"]["path"]
+        result = artifacts / f"native-{group}-results" / f"native-{group}-result.md"
+        assert ("never ran" in result.read_text()) == (not selected)
+        assert environment["SAFEYOLO_BUILD_REVISION"] in result.read_text()
+        assert "/actions/runs/47519667490/attempts/1" in result.read_text()
+        assert (result.parent / report_name).exists() == selected
+        if selected:
+            assert ("failure" if failure == group else "success") in result.read_text()
+    return early_factory, outcomes
 
 
 @pytest.mark.parametrize("failure", [None, "build", "fixture"])
@@ -572,6 +727,9 @@ def test_full_matrix_is_overnight_or_explicit_and_uses_the_exact_head() -> None:
     steps = {step.get("name"): step for step in job["steps"]}
     assert steps["Test the Rust proxy"]["timeout-minutes"] == (
         "${{ matrix.os == 'macos-latest' && 20 || 15 }}"
+    )
+    assert steps["Check build identity and panic backtraces"]["run"] == (
+        "python3 tests/test_rust_build_identity.py"
     )
     assert steps["Stop the native Coord fixture"]["if"] == "always()"
     peer = steps["Provide the macOS owned HTTP peer addresses"]
@@ -1024,8 +1182,11 @@ def test_linux_build_environment_uses_runner_cpus_and_incremental_compilation(tm
     ("tests/reference/safeyolo/platform/linux.py", {"linux": "true"}, "available"),
     ("tests/reference/safeyolo/platform/darwin.py", {"macos": "true"}, "available"),
     ("proxy/src/host_platform.rs", {"rust": "true", "linux": "true", "macos": "true"}, "available"),
+    ("proxy/src/host_boot/lib.rs", {"rust": "true", "linux": "true", "macos": "true"}, "available"),
+    ("proxy/component-tests/boot.rs", {"rust": "true"}, "available"),
     ("host-executor/src/package.rs", {"rust": "true", "macos": "true"}, "available"),
     ("tests/proxy_contracts/test_native_policy_cli.py", {"rust": "true"}, "available"),
+    ("tests/proxy_contracts/test_native_human_cli.py", {"rust": "true"}, "available"),
     ("tests/proxy_contracts/test_first_agent_launch.py", {"rust": "true"}, "available"),
     ("tests/proxy_contracts/test_readiness.py", {}, "available"),
     ("docs/DEVELOPERS.md", {}, "available"),
@@ -1042,7 +1203,7 @@ def test_linux_build_environment_uses_runner_cpus_and_incremental_compilation(tm
     ("guest/command/src/main.rs", {"guest": "true"}, "available"),
     ("proxy/src/host_platform.rs", {}, "missing"),
     ("proxy/src/host_platform.rs", {}, "failing"),
-], ids=["linux-only", "mac-only", "shared-native", "shared-executor", "native-policy-only", "first-agent-only", "readiness-only",
+], ids=["linux-only", "mac-only", "shared-native", "boot-component", "private-boot-tests", "shared-executor", "native-policy-only", "native-human-only", "first-agent-only", "readiness-only",
         "docs-only", "dispatch-content", "dispatch-workflow",
         "native-profile-workflow", "shared-profile-workflow", "python-profile-workflow", "rust-cache-command",
         "cargo-wrapper-only", "coord-fixture-only", "workflow-controls-only", "blackbox-only", "guest-only",
@@ -1115,7 +1276,7 @@ def test_pr_change_selection_runs_the_matching_platform_checks(tmp_path, path, e
         )
     if matcher != "available" or expected.get("guest") or expected.get("dispatch"):
         return
-    installed = next(step for step in steps if step.get("name") == "Test installed native policy commands")
+    installed = next(step for step in steps if step.get("id") == "installed_test_inputs")
     for name in (
         "Install the pinned Rust toolchain", "Restore Rust dependency cache", "Install Linux guest build tools",
         "Build the native guest command artifact", "Build Linux production inputs",
@@ -1129,6 +1290,8 @@ def test_pr_change_selection_runs_the_matching_platform_checks(tmp_path, path, e
         condition = prerequisite.get("if", "true")
         for key in ("rust", "guest", "dispatch"):
             condition = condition.replace(f"needs.native-changes.outputs.{key}", shlex.quote(actual.get(key, "")))
+        # A first run has no restored runtime, so it needs the cold-build tools.
+        condition = condition.replace("steps.runsc_cache.outputs.cache-hit", "''")
         # These string comparisons and disjunctions share Actions' truth table.
         admission = subprocess.run(["bash", "-e", "-c", f"[[ {condition} ]]"],
                                    capture_output=True, text=True, env=dict(os.environ, BASH_ENV=os.devnull))

@@ -5,7 +5,7 @@ use time::OffsetDateTime;
 use zeroize::{Zeroize, Zeroizing};
 
 use super::{Error, ErrorKind, Result};
-use crate::circuits::CircuitValue;
+use safeyolo_python_json::circuit_value::CircuitValue;
 
 macro_rules! names {
     ($name:ident { $($variant:ident => $value:literal),+ $(,)? }) => {
@@ -47,7 +47,7 @@ pub struct Approval {
 /// Details retain the existing typed JSON number and temporal representation.
 pub struct Event {
     validation_failed: bool,
-    pub(crate) request_scope: Option<RequestScope>,
+    pub request_scope: Option<RequestScope>,
     pub event: String,
     pub kind: Kind,
     pub severity: Severity,
@@ -65,16 +65,16 @@ pub struct Event {
 
 /// Set only by the native connection owner at a request-path publication.
 #[derive(Clone)]
-pub(crate) struct RequestScope {
-    pub(crate) instance_id: String,
-    pub(crate) runtime_id: String,
-    pub(crate) client_connection_id: String,
-    pub(crate) sandbox_run: Option<crate::host_runs::AgentRun>,
+pub struct RequestScope {
+    pub instance_id: String,
+    pub runtime_id: String,
+    pub client_connection_id: String,
+    pub sandbox_run: Option<safeyolo_host_executor::AgentRun>,
 }
 
 impl Event {
     /// Preserve a producer's complete current envelope in a transactional outbox.
-    pub(crate) fn encode_at(&self, at: OffsetDateTime) -> Result<String> {
+    pub fn encode_at(&self, at: OffsetDateTime) -> Result<String> {
         self.envelope(at)?
             .render_json(false)
             .map_err(|_| Error(ErrorKind::Encoding))
@@ -105,12 +105,12 @@ impl Event {
         }
     }
 
-    pub(crate) fn bind_request_scope(
+    pub fn bind_request_scope(
         &mut self,
         instance: &str,
         runtime: &str,
         client: &str,
-        sandbox_run: Option<&crate::host_runs::AgentRun>,
+        sandbox_run: Option<&safeyolo_host_executor::AgentRun>,
     ) {
         self.request_scope = Some(RequestScope {
             instance_id: instance.into(),
@@ -352,7 +352,7 @@ fn model_value(value: &CircuitValue, depth: usize) -> Result<CircuitValue> {
     }
 }
 
-fn temporal(value: &crate::policy::TemporalValue) -> Result<CircuitValue> {
+fn temporal(value: &safeyolo_python_json::temporal::TemporalValue) -> Result<CircuitValue> {
     let mut encoded = Zeroizing::new(Vec::new());
     value
         .write_model_json(&mut *encoded)
@@ -365,7 +365,7 @@ fn temporal(value: &crate::policy::TemporalValue) -> Result<CircuitValue> {
 }
 fn annotated(
     value: &Value,
-    types: &crate::policy::TimestampPaths,
+    types: &safeyolo_python_json::temporal::TimestampPaths,
     path: &mut Vec<String>,
     depth: usize,
 ) -> Result<CircuitValue> {
@@ -444,8 +444,32 @@ fn timestamp(now: OffsetDateTime) -> String {
     text
 }
 
-pub(super) struct Record(CircuitValue);
+pub struct Record(CircuitValue);
 impl Record {
+    pub(super) fn owned_bytes(&self) -> u64 {
+        use std::mem::size_of;
+        let mut bytes = 0;
+        let mut pending = vec![&self.0];
+        while let Some(value) = pending.pop() {
+            match value {
+                CircuitValue::Other(value) => bytes += crate::json_owned_bytes(value),
+                CircuitValue::Integer(value) => bytes += (value.bits() / 8) as usize,
+                CircuitValue::Array(values) => {
+                    bytes += values.capacity() * size_of::<CircuitValue>();
+                    pending.extend(values);
+                }
+                CircuitValue::Object(values) => {
+                    bytes += values.capacity() * size_of::<(String, CircuitValue)>();
+                    for (key, value) in values {
+                        bytes += key.capacity();
+                        pending.push(value);
+                    }
+                }
+                _ => {}
+            }
+        }
+        bytes as u64
+    }
     pub(super) fn from_json(line: &str) -> Result<Self> {
         Ok(Self(super::parse_record(line)?.into()))
     }
@@ -455,7 +479,7 @@ impl Record {
         {
             let mut value = value;
             if let CircuitValue::Other(Value::String(name)) = &mut value {
-                *name = crate::policy::native::control_label(name).to_owned();
+                *name = crate::control_label(name).to_owned();
             }
             fields.insert("control".into(), value);
         }
@@ -485,10 +509,10 @@ impl Drop for Record {
         wipe(&mut self.0);
     }
 }
-pub(crate) fn wipe(value: &mut CircuitValue) {
+pub fn wipe(value: &mut CircuitValue) {
     fn drain(value: &mut CircuitValue, pending: &mut Vec<CircuitValue>) {
         match value {
-            CircuitValue::Other(value) => crate::credentials::wipe_json(value),
+            CircuitValue::Other(value) => crate::wipe_json(value),
             CircuitValue::Array(values) => pending.append(values),
             CircuitValue::Object(values) => {
                 // IndexMap keeps keys immutable while indexed: take entries first.
@@ -508,4 +532,5 @@ pub(crate) fn wipe(value: &mut CircuitValue) {
 }
 
 #[cfg(test)]
+#[path = "../../component-tests/audit/envelope.rs"]
 mod tests;

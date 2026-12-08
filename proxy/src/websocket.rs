@@ -448,6 +448,13 @@ impl MessageContent {
         self.bytes.len()
     }
 
+    pub(crate) fn storage_bytes(&self) -> (u64, u64) {
+        match &self.bytes {
+            StoredBytes::Memory(bytes) => (bytes.capacity() as u64, 0),
+            StoredBytes::File { len, .. } => (0, *len),
+        }
+    }
+
     /// Call on a blocking worker. Allocation is bounded by the requested range
     /// and actual remaining bytes; no complete spilled payload is materialized.
     pub(crate) fn read_range(

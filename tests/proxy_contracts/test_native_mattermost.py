@@ -1,4 +1,4 @@
-"""Native #818 G6 exchange/actions through installed CLI, HTTPS and real NATS.
+"""Native #818 G6 exchange/actions through native CLI, HTTPS and real NATS.
 
 Reuse the owned native instance, pinned NATS and CONNECT parent. The controlled
 Mattermost REST server supplies protocol shapes and uncertain outcomes. Python
@@ -41,13 +41,20 @@ from tests.proxy_contracts.test_native_coord_operator import (
     stream_control,
 )
 
-native_coord_instance = coord_fixture.instance
-
 BOT = "b" * 26
 HUMAN = "o" * 26
 CHANNEL = "c" * 26
 TOKEN = "synthetic-native-mattermost-token-never-in-diagnostics"
 SCHEMA = "safeyolo.coord.mattermost.operator/v1"
+
+
+@pytest.fixture
+def native_coord_instance(tmp_path):
+    # Mattermost consumes native commands and a real proxy/NATS, not a guest
+    # runtime or package installer. Reuse the existing source fixture.
+    with coord_fixture.coord_room_instance(tmp_path, source_fixture=True) as instance:
+        instance.root.chmod(0o700)
+        yield instance
 
 
 class Mattermost(ThreadingHTTPServer):
@@ -70,7 +77,8 @@ class Mattermost(ThreadingHTTPServer):
         self.operator_verification_started = threading.Event()
         self.operator_verification_release = threading.Event()
         self.operator_verification_release.set()
-        self.human = {"id": HUMAN, "delete_at": 0}
+        self.human = {"id": HUMAN, "delete_at": 0, "username": "backlog.operator"}
+        self.notification_posts = []
         self.lock = threading.RLock()
         super().__init__(("127.0.0.1", 0), MattermostRequest)
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -180,7 +188,13 @@ class MattermostRequest(BaseHTTPRequestHandler):
                 self.respond(200, {"order": [post["id"] for post in posts],
                                    "posts": {post["id"]: post for post in posts}})
             elif self.command == "POST" and path.path == "/api/v4/posts":
-                assert parse_qs(path.query) == {"silent": ["true"]}
+                if "safeyolo_expiry" in payload["props"]:
+                    assert not path.query
+                elif not path.query:
+                    assert payload["message"].startswith(f'@{remote.human["username"]} ')
+                    remote.notification_posts.append(payload["message"])
+                else:
+                    assert parse_qs(path.query) == {"silent": ["true"]}
                 assert set(payload) == {"channel_id", "message", "props"}
                 remote.creates += 1
                 remote.create_attempts.append(payload["channel_id"])
@@ -309,6 +323,8 @@ def daemon(instance):
         if process.poll() is None:
             process.terminate()
         stdout, stderr = process.communicate(timeout=10)
+        with (instance.root / "mattermost-process.log").open("ab") as log:
+            log.write((stdout + stderr).replace(TOKEN.encode(), b"<redacted>"))
         assert TOKEN.encode() not in stdout + stderr
         process.captured = stdout + stderr
 
@@ -1018,6 +1034,88 @@ def test_native_uncertain_coord_reply_never_replays_after_restart(exchange, thre
             "unknown acceptance", "independent later reply"]
 
 
+@pytest.mark.parametrize("authority", ["both", "notification-only", "action-only"])
+def test_native_room_notifies_only_for_live_requests_from_configured_agent(exchange, authority):
+    instance, remote = exchange
+    config = instance.root / "coord-mattermost.toml"
+    settings = config.read_text()
+    if authority == "notification-only":
+        settings = "\n".join(line for line in settings.splitlines() if not line.startswith(
+            ("action_listener_port=", "public_callback_base_url=", "trusted_action_agent_ids="))) + "\n"
+    if authority != "action-only":
+        settings += 'notification_agent_id="ag-' + 'a' * 32 + '"\n'
+    config.write_text(settings)
+    agent_send(instance, semantic_body(), declared_content_type="text/plain")
+    with daemon(instance):
+        until(lambda: len(remote.projected()) == 1)
+        assert not remote.notification_posts
+
+    for kind in ("question", "decision", "high-priority", "status"):
+        body = json.loads(semantic_body())
+        body.update(kind=kind, title=kind.replace("-", " "), details=["@all"])
+        if kind != "decision":
+            body["allowed_actions"] = []
+        agent_send(instance, json.dumps(body), declared_content_type="text/plain")
+    agent_send(instance, semantic_body(), sender="bob", declared_content_type="text/plain")
+    agent_send(instance, "Routine factory health check @backlog.operator")
+    malformed = json.loads(semantic_body())
+    malformed["unknown"] = "ignored fields must not notify"
+    invalid_actions = json.loads(semantic_body())
+    invalid_actions["kind"] = "question"
+    for body, content_type in (
+        (json.dumps(malformed), "text/plain"),
+        (json.dumps(invalid_actions), "text/plain"),
+        (semantic_body().replace('"kind": "decision"', '"kind": "decision", "kind": "decision"'), "text/plain"),
+        (semantic_body(), "text/markdown"),
+    ):
+        agent_send(instance, body, declared_content_type=content_type)
+    no_approval = json.loads(semantic_body())
+    no_approval.update(title="No approval requested", allowed_actions=["acknowledge"])
+    agent_send(instance, json.dumps(no_approval), declared_content_type="text/plain")
+
+    with daemon(instance):
+        until(lambda: len(remote.projected()) == 12)
+        posts = remote.projected()
+        expected = [] if authority == "action-only" else [
+            "@backlog.operator question", "@backlog.operator decision", "@backlog.operator high priority"
+        ]
+        assert [message.splitlines()[0] for message in remote.notification_posts] == expected
+        buttons = posts[2]["props"]["attachments"][0]["actions"]
+        if authority == "notification-only":
+            assert buttons == []
+            assert ledger(instance, "SELECT COUNT(*) FROM action_capability") == 0
+            with pytest.raises(OSError):
+                socket.create_connection(("127.0.0.1", instance.callback_port), timeout=1)
+        else:
+            assert buttons[0]["id"] == "approve"
+            assert ledger(instance, "SELECT COUNT(*) FROM action_capability") == 3
+            until(lambda: healthy(instance))
+            payload = {"user_id": HUMAN, "channel_id": CHANNEL, "post_id": posts[2]["id"],
+                       "context": buttons[0]["integration"]["context"]}
+            assert callback(instance, dict(payload, user_id="x" * 26))[0] == 403
+            assert callback(instance, payload)[0] == 200
+            assert callback(instance, payload)[0] == 409
+            assert len(operator_requests(instance)) == 1
+            body = json.loads(operator_requests(instance)[0]["body"])
+            assert body["action"] == "approve"
+            assert body["correlation"]["mattermost_post_id"] == posts[2]["id"]
+        assert "@all" not in posts[1]["props"]["attachments"][0]["text"]
+        assert "＠backlog.operator" in MarkdownIt("commonmark").render(posts[6]["message"])
+        assert all(post["props"]["attachments"] == [] for post in posts[7:11])
+        requests = [query for method, path, query, _ in remote.requests
+                    if method == "POST" and path == "/api/v4/posts"]
+        assert requests.count({}) == len(expected)
+        assert requests.count({"silent": ["true"]}) == 12 - len(expected)
+        if authority != "action-only":
+            with remote.lock:
+                remote.human["username"] = "renamed.operator"
+            renamed = json.loads(semantic_body())
+            renamed.update(kind="question", title="Resolved current recipient", allowed_actions=[])
+            agent_send(instance, json.dumps(renamed), declared_content_type="text/plain")
+            until(lambda: len(remote.projected()) == 13)
+            assert remote.notification_posts[-1].splitlines()[0] == "@renamed.operator Resolved current recipient"
+
+
 def test_native_callback_wire_limits_and_untrusted_schema(exchange):
     instance, remote = exchange
     for body in ("arbitrary [approve](mmaction://approve)",
@@ -1047,3 +1145,49 @@ def test_native_callback_wire_limits_and_untrusted_schema(exchange):
         for wire in (b"POST /safeyolo/mattermost/actions HTTP/1.1\r\n",
                      b"POST /safeyolo/mattermost/actions HTTP/1.1\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{"):
             assert callback(instance, raw=wire)[0] == 400
+
+
+def test_expiry_warning_extends_the_reviewed_declaration_once(exchange):
+    instance, remote = exchange
+    config = instance.root / "coord-mattermost.toml"
+    config.write_text(config.read_text().replace(
+        "[[rooms]]",
+        f'expiry_warning_room="{ROOM}"\nexpiry_warning_lead_seconds=90\n'
+        'expiry_warning_extend_seconds=120\n[[rooms]]',
+        1,
+    ))
+    context = "run=operator-expiry-proof;agent=alice"
+    instance.agent_api("alice", "/api/test-context/current", method="POST",
+                       body={"context": context, "ttl": 60})
+    before = instance.admin("GET", "/admin/expiring-access")["items"][0]
+
+    def warning():
+        with remote.lock:
+            return next((copy.deepcopy(post) for post in remote.posts
+                         if "safeyolo_expiry" in post["props"]), None)
+
+    with daemon(instance):
+        post = until(warning)
+        assert "operator-expiry-proof" not in json.dumps(post)
+        button = post["props"]["attachments"][0]["actions"][0]
+        assert button["name"] == "Extend by 2 minutes"
+        payload = {"user_id": HUMAN, "channel_id": CHANNEL, "post_id": post["id"],
+                   "context": button["integration"]["context"]}
+        assert callback(instance, dict(payload, user_id="x" * 26))[0] == 403
+        assert callback(instance, dict(payload, post_id="x" * 26))[0] == 403
+        assert callback(instance, payload)[0] == 200
+        after = instance.admin("GET", "/admin/expiring-access")["items"][0]
+        assert after["id"] == before["id"] and after["revision"] != before["revision"]
+        assert abs(after["expires_at"] - before["expires_at"] - 120) <= 1
+        assert callback(instance, payload)[0] == 200
+        assert instance.admin("GET", "/admin/expiring-access")["items"][0]["revision"] == after["revision"]
+        live = instance.agent_api("alice", "/api/test-context/current")
+        assert live["context"] == {"run": "operator-expiry-proof", "agent": "alice"}
+        with remote.lock:
+            updated = next(item for item in remote.posts if item["id"] == post["id"])
+            assert updated["props"]["attachments"] == []
+            assert "now expires" in updated["message"]
+        instance.agent_api("alice", "/api/test-context/current", method="DELETE")
+        status, response = callback(instance, payload)
+        assert status == 409, response
+        assert instance.admin("GET", "/admin/expiring-access")["items"] == []

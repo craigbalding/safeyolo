@@ -13,12 +13,12 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
     io::{Read, Write},
-    os::unix::fs::{OpenOptionsExt, PermissionsExt},
+    os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
     time::Duration,
 };
 
-pub const HELP: &str = "safeyolo [--instance-dir PATH] factory setup FILE [--workspace ROLE=PATH ...] [--preview] [--yes] [--login ROLE ...] [--confirm-fresh-identity]\nsafeyolo [--instance-dir PATH] factory check FILE [--json]\nsafeyolo [--instance-dir PATH] factory approve FILE [--yes] [--json]\nsafeyolo [--instance-dir PATH] factory prepare NAME --workspace ROLE=PATH [--workspace ROLE=PATH ...] [--dangerously-allow-unowned]\nsafeyolo [--instance-dir PATH] factory login NAME ROLE\nsafeyolo [--instance-dir PATH] factory run NAME [--workspace ROLE=PATH ...] [--confirm-fresh-identity]\nsafeyolo [--instance-dir PATH] factory doctor|stop NAME\nsafeyolo [--instance-dir PATH] factory send NAME TEXT\nsafeyolo [--instance-dir PATH] factory history NAME [--since SEQUENCE]\nsafeyolo [--instance-dir PATH] factory release NAME --target URL [--target URL ...] [--room ROOM] [--yes]\n\nsetup guides the selected contract through approval, preparation, role-local authentication and supervised start. --preview shows contract changes and current role observations without changes. Select --preview --json for complete proposed/previous contracts, or type details before approval. --yes approves only the snapshot; it does not confirm fresh identities. Repeat setup to reuse valid staging, identities, workspaces and checkpoints.\ncheck validates the contract. approve selects its immutable content; it does not start roles. Select --json for the complete check or approval receipt; approval prompts stay on stderr.\nprepare provisions declared agents, rooms and staging without starting a model. Each harness needs its own agent-local login.\nrun starts the approved roles and verifies their actual readiness. Missing checkpoints require --confirm-fresh-identity once, only when those roles' configured identities or memberships have never received targeted attention in any configured room. Clearing room messages does not reset attention.\nstop preserves identities, checkpoints and messages; run restarts that same state without confirmation.\ndoctor is read-only and names the failed role or room. send targets the approved operator-input role. Direct agent diagnosis and recovery remain available.";
+pub const HELP: &str = crate::cli_spec::usage::FACTORY;
 
 fn codex() -> String {
     "codex".into()
@@ -180,7 +180,24 @@ pub(crate) async fn management_state(root: &Path, snapshot: &Snapshot) -> Result
 
 fn load_file(path: &Path) -> Result<Snapshot, Error> {
     let path = path.canonicalize()?;
-    let mut raw = crate::policy::parse_toml_document(std::str::from_utf8(&read(&path)?)?)?;
+    definition(std::str::from_utf8(&read(&path)?)?, |source| {
+        Ok(String::from_utf8(read(
+            &path
+                .parent()
+                .ok_or("Factory file has no parent")?
+                .join(source)
+                .canonicalize()?,
+        )?)?)
+    })
+}
+
+/// Compile the same Factory definition from retained project inputs. Only the
+/// caller's input resolver may read contracts; validation never follows paths.
+fn definition(
+    source: &str,
+    mut contract: impl FnMut(&str) -> Result<String, Error>,
+) -> Result<Snapshot, Error> {
+    let mut raw = crate::policy::parse_toml_document(source)?;
     let roles = raw["roles"]
         .as_object_mut()
         .ok_or("Factory roles must be a table")?;
@@ -199,13 +216,7 @@ fn load_file(path: &Path) -> Result<Snapshot, Error> {
             .and_then(Value::as_str)
             .filter(|p| !p.is_empty() && !Path::new(p).is_absolute())
             .ok_or("role contract must be an explicit relative path")?;
-        let text = String::from_utf8(read(
-            &path
-                .parent()
-                .ok_or("Factory file has no parent")?
-                .join(source)
-                .canonicalize()?,
-        )?)?;
+        let text = contract(source)?;
         fields.insert("contract_bytes".into(), json!(text.len()));
         fields.insert(
             "contract_sha256".into(),
@@ -222,6 +233,101 @@ fn load_file(path: &Path) -> Result<Snapshot, Error> {
     snapshot.validate()?;
     Ok(snapshot)
 }
+
+pub(crate) fn check_project(
+    source: &str,
+    contracts: &BTreeMap<String, Vec<u8>>,
+) -> Result<(), Error> {
+    definition(source, |path| {
+        Ok(String::from_utf8(
+            contracts
+                .get(path)
+                .ok_or("Factory contract input is unresolved")?
+                .clone(),
+        )?)
+    })?
+    .id()?;
+    Ok(())
+}
+
+/// Resolve the exact adopted contract through the ordinary Factory parser.
+/// Local names do not rewrite the retained Markdown or harness/model arguments.
+pub(crate) fn project_snapshot(
+    root: &Path,
+    candidate: &safeyolo_project::Candidate,
+    reference: &str,
+    deployment: &safeyolo_project::adoption::Deployment,
+) -> Result<Snapshot, Error> {
+    let file = candidate
+        .files
+        .get(reference)
+        .ok_or("adopted Factory input missing")?;
+    let mut snapshot = definition(std::str::from_utf8(&file.bytes)?, |path| {
+        let selected = candidate
+            .dependencies
+            .get(reference)
+            .and_then(|edges| edges.get(path))
+            .and_then(|key| candidate.files.get(key))
+            .ok_or("adopted Factory contract missing")?;
+        Ok(String::from_utf8(selected.bytes.clone())?)
+    })?;
+    let requested = safeyolo_project::lifecycle::agent_settings(candidate, deployment)?;
+    for role in snapshot.roles.values_mut() {
+        role.agent = deployment
+            .agents
+            .get(&role.agent)
+            .ok_or_else(|| {
+                format!(
+                    "bind logical Factory agent {} through project review --agent",
+                    role.agent
+                )
+            })?
+            .clone();
+        for (field, value) in role_settings(root, role)? {
+            if requested[&role.agent]
+                .get(&field)
+                .is_some_and(|fixed| *fixed != value)
+            {
+                return Err(format!("Factory setting {field} for agent {} conflicts with the adopted fixed requirement; correct and readopt the definitions before preparation",role.agent).into());
+            }
+        }
+    }
+    if let Some(room) = deployment.rooms.get(&snapshot.room) {
+        snapshot.room = room.clone();
+    }
+    snapshot.validate()?;
+    Ok(snapshot)
+}
+
+pub(crate) async fn prepare_project(root: &Path, snapshot: &Snapshot) -> Result<Value, Error> {
+    let same = approved(root, &snapshot.name)
+        .is_ok_and(|(current, _)| current.id().ok() == snapshot.id().ok());
+    let path = if same {
+        approved(root, &snapshot.name)?.1
+    } else {
+        approve(root, snapshot)?
+    };
+    let choices = Preparation {
+        workspaces: BTreeMap::new(),
+        allow_unowned: false,
+    };
+    prepare_roles(root, snapshot, &path, &choices, false, true).await?;
+    Ok(
+        json!({"factory":snapshot.name,"room":snapshot.room,"snapshot":snapshot.id()?,
+        "approved":true,"prepared":true,"readiness":doctor(root,snapshot).await?}),
+    )
+}
+
+pub(crate) async fn run_project(
+    root: &Path,
+    snapshot: &Snapshot,
+    fresh: bool,
+) -> Result<Value, Error> {
+    if approved(root, &snapshot.name)?.0.id()? != snapshot.id()? {
+        return Err("Factory approval changed; inspect factory doctor before starting".into());
+    }
+    start_roles(root, snapshot, fresh, false).await
+}
 fn directory(root: &Path, name: &str) -> Result<PathBuf, Error> {
     named(name)?;
     for path in [
@@ -237,7 +343,10 @@ fn approve(root: &Path, snapshot: &Snapshot) -> Result<PathBuf, Error> {
     let id = snapshot.id()?;
     let directory = directory(root, &snapshot.name)?;
     let snapshots = directory.join("snapshots");
-    fs::create_dir_all(&snapshots)?;
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&snapshots)?;
     let path = snapshots.join(format!("{id}.json"));
     let bytes = snapshot.bytes()?;
     match fs::OpenOptions::new()
@@ -388,6 +497,25 @@ fn setup_script(root: &Path, harness: &str) -> Result<PathBuf, Error> {
     }
     Ok(path)
 }
+
+fn role_settings(root: &Path, role: &Role) -> Result<Vec<(String, Value)>, Error> {
+    let mut fields = vec![
+        ("launcher".into(), json!("supervisor")),
+        (
+            "host_script".into(),
+            json!(
+                setup_script(root, &role.harness)?
+                    .to_str()
+                    .ok_or("setup path must be UTF-8")?
+            ),
+        ),
+    ];
+    if let Some(args) = &role.args {
+        fields.push(("user_default_args".into(), json!(args)));
+    }
+    Ok(fields)
+}
+
 async fn prepare_roles(
     root: &Path,
     snapshot: &Snapshot,
@@ -439,16 +567,16 @@ async fn prepare_roles(
             continue;
         }
         let existing = configured.iter().find(|agent| agent.name == role.agent);
-        let mut fields = vec![
-            ("launcher".into(), "supervisor".into()),
-            (
-                "host_script".into(),
-                setup_script(root, &role.harness)?
-                    .to_str()
-                    .ok_or("setup path must be UTF-8")?
-                    .into(),
-            ),
-        ];
+        let mut fields: Vec<_> = role_settings(root, role)?
+            .into_iter()
+            .map(|(field, value)| {
+                let value = value
+                    .as_str()
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| value.to_string());
+                (field, value)
+            })
+            .collect();
         if let Some(folder) = options.workspaces.get(name) {
             fields.push((
                 "folder".into(),
@@ -461,12 +589,26 @@ async fn prepare_roles(
         if options.allow_unowned {
             fields.push(("dangerously_allow_unowned".into(), "true".into()));
         }
-        if let Some(args) = &role.args {
-            fields.push(("user_default_args".into(), serde_json::to_string(args)?));
-        }
         host_agents::configure(&role.agent, &fields, existing.is_none(), Some((path, name.as_str(), !require_login))).await.map_err(|error| format!("role {name} agent {} setup failed: {error}; use factory prepare and factory login for agent-local authentication", role.agent))?;
     }
     crate::coord_rooms::start(root, None, None, None).await?;
+    for (name, role) in &snapshot.roles {
+        let config = coord_setup::factory_config(
+            &serde_json::to_value(snapshot)?,
+            &role.agent,
+            name,
+            &role.harness,
+        )?;
+        coord_supervisor::host::retain_checkpoint(root, &role.agent)?;
+        coord_supervisor::atomic_write(
+            &root
+                .join("agents")
+                .join(&role.agent)
+                .join("coord-supervisor-config.json"),
+            &serde_json::to_vec(&config)?,
+            0o600,
+        )?;
+    }
     crate::coord_rooms::ensure_factory_rooms(
         &host_platform::config_path(),
         &snapshot.room,
@@ -474,6 +616,48 @@ async fn prepare_roles(
     )
     .await?;
     Ok(())
+}
+
+/// Only host preparation writes this selection; guest staging is not authority
+/// to select a trusted dispatcher or its configuration.
+pub(crate) fn host_supervisor_config(
+    root: &Path,
+    agent: &str,
+) -> Result<Option<coord_supervisor::Config>, Error> {
+    let path = root
+        .join("agents")
+        .join(agent)
+        .join("coord-supervisor-config.json");
+    if !path.try_exists()? {
+        return Ok(None);
+    }
+    let config = coord_supervisor::Config::load(&path)?;
+    let binding = config
+        .factory
+        .as_ref()
+        .ok_or("host supervisor requires an approved Factory selection")?;
+    let (snapshot, _) = approved(root, &binding.name)?;
+    if snapshot.id()? != binding.snapshot_id {
+        return Err("host supervisor selection differs from the approved snapshot; prepare the selected Factory".into());
+    }
+    let role = snapshot
+        .roles
+        .get(&binding.role)
+        .ok_or("host supervisor role is absent")?;
+    if role.agent != agent {
+        return Err("host supervisor agent differs".into());
+    }
+    let expected = coord_setup::factory_config(
+        &serde_json::to_value(&snapshot)?,
+        agent,
+        &binding.role,
+        &role.harness,
+    )?;
+    if serde_json::to_value(&config)? != serde_json::to_value(&expected)? {
+        return Err("host supervisor configuration differs from the approved snapshot".into());
+    }
+    staged(root, &snapshot, &binding.role, role)?;
+    Ok(Some(expected))
 }
 fn staged(root: &Path, snapshot: &Snapshot, role_name: &str, role: &Role) -> Result<(), Error> {
     let home = home(root, role);
@@ -658,7 +842,7 @@ async fn guest_preflight(role: &Role, args: &[String]) -> Result<(), Error> {
     Ok(())
 }
 
-async fn doctor(root: &Path, snapshot: &Snapshot) -> Result<Value, Error> {
+pub(crate) async fn doctor(root: &Path, snapshot: &Snapshot) -> Result<Value, Error> {
     let mut checks = Vec::new();
     checks.push(json!({"component":"snapshot","status":"PASS","snapshot":snapshot.id()?}));
     checks.push(json!({"component":"proxy","status":if crate::host_commands::proxy_live() {"PASS"} else {"FAIL"},"recovery":"safeyolo start"}));
@@ -686,10 +870,11 @@ async fn doctor(root: &Path, snapshot: &Snapshot) -> Result<Value, Error> {
         Ok(_) => json!({"component":"operator-approvals","status":"WARN","error":"pending approvals response is malformed; current decisions are unverified"}),
         Err(error) => json!({"component":"operator-approvals","status":"WARN","error":error.to_string(),"recovery":"Pending decisions are unverified; use the approval commands when the Admin route is available."}),
     });
+    let mut inventory = host_lifecycle::Inventory::new();
     for (name, role) in &snapshot.roles {
         let binding = staged_binding(root, role);
         let runtime = match configured.iter().find(|agent| agent.name == role.agent) {
-            Some(agent) => host_lifecycle::runtime(agent).await.unwrap_or_else(
+            Some(agent) => inventory.observe(agent).await.unwrap_or_else(
                 |error| json!({"runtime_state":"unknown","error":error.to_string()}),
             ),
             None => json!({"runtime_state":"missing"}),
@@ -705,7 +890,7 @@ async fn doctor(root: &Path, snapshot: &Snapshot) -> Result<Value, Error> {
             crate::coord_rooms::factory_access(root, &format!("{}-agent", role.agent), &agent.id)?;
             if runtime["runtime_state"]=="stopped"
                 && matches!(runtime["lifecycle"]["state"].as_str(),Some("dormant"|"paused")) {
-                let path=home(root,role).join(".safeyolo/coord-supervisor-state.json");
+                let path=coord_supervisor::host::state_path(root,&role.agent);
                 let checkpoint=if path.try_exists()? {coord_supervisor::inspect(&path)?}
                     else {
                         let prior:i64=crate::coord_rooms::open(root)?.query_row(
@@ -718,7 +903,7 @@ async fn doctor(root: &Path, snapshot: &Snapshot) -> Result<Value, Error> {
                     "operating_state":runtime["lifecycle"]["state"],"running_ready":false}));
             }
             if runtime["runtime_state"] != "running" || runtime["agent_state"] != "running" || runtime["proxy_attachment"]["state"] != "ready" { return Err(format!("role runtime is not ready: {runtime}").into()); }
-            let state = home(root, role).join(".safeyolo/coord-supervisor-state.json");
+            let state = coord_supervisor::host::state_path(root, &role.agent);
             let checkpoint = coord_supervisor::inspect(&state)?;
             if role.harness == "claude" && checkpoint["phase"] == "uncertain" {
                 return Err("Claude's last turn is uncertain; inspect agent watch and retained native Work before retrying".into());
@@ -752,6 +937,7 @@ async fn start_roles(
     root: &Path,
     snapshot: &Snapshot,
     confirm_fresh_identity: bool,
+    print_failure: bool,
 ) -> Result<Value, Error> {
     let agents = host_agents::list()?;
     for (name, role) in &snapshot.roles {
@@ -763,7 +949,7 @@ async fn start_roles(
         crate::coord_rooms::factory_access(root, &snapshot.room, &agent.id)?;
         crate::coord_rooms::factory_access(root, &format!("{}-agent", role.agent), &agent.id)?;
         coord_supervisor::State::load_for_start(
-            &home(root, role).join(".safeyolo/coord-supervisor-state.json"),
+            &coord_supervisor::host::state_path(root, &role.agent),
             confirm_fresh_identity,
         )
         .map_err(|error| format!("role {name}: {error}; for fresh roles, use factory run {} --confirm-fresh-identity", snapshot.name))?;
@@ -803,7 +989,9 @@ async fn start_roles(
             return Ok(report);
         }
         if tokio::time::Instant::now() >= deadline {
-            show_report(&report)?;
+            if print_failure {
+                show_report(&report)?;
+            }
             return Err("Factory did not become ready; inspect factory doctor. Started roles and checkpoints are preserved".into());
         }
         tokio::time::sleep(Duration::from_millis(250)).await;
@@ -824,10 +1012,16 @@ async fn stop_roles(snapshot: &Snapshot) -> Result<(), Error> {
     if !errors.is_empty() {
         return Err(errors.join("; ").into());
     }
-    println!(
-        "Stopped Factory {} roles; approved contract, identities, checkpoints and room history retained",
-        snapshot.name
-    );
+    if crate::operator_output::json_requested() {
+        crate::operator_output::json(
+            &json!({"factory":snapshot.name,"state":"stopped","identities_retained":true,"checkpoints_retained":true,"messages_retained":true}),
+        )?;
+    } else {
+        println!(
+            "{}",
+            crate::cli_spec::template("factory", "stopped", &[("factory", &snapshot.name)])
+        );
+    }
     Ok(())
 }
 async fn login(snapshot: &Snapshot, name: &str) -> Result<(), Error> {
@@ -881,10 +1075,8 @@ async fn release(
             .iter()
             .find(|agent| agent.name == role.agent)
             .ok_or("required Factory agent is not registered")?;
-        let path = home(root, role).join(".safeyolo/coord-supervisor-state.json");
-        for directory in [home(root, role), home(root, role).join(".safeyolo")] {
-            coord_setup::safe(&directory, true, None)?;
-        }
+        let path = coord_supervisor::host::state_path(root, &role.agent);
+        coord_setup::safe(&root.join("agents").join(&role.agent), true, None)?;
         if !coord_setup::safe(&path, false, None)? {
             continue;
         }
@@ -989,10 +1181,11 @@ async fn release(
     Ok(())
 }
 fn confirm(prompt: &str) -> Result<(), Error> {
-    eprint!("{prompt}");
-    std::io::stderr().flush()?;
     let mut input = String::new();
-    std::io::stdin().read_line(&mut input)?;
+    crate::terminal_input::read_line(&mut input, || {
+        eprint!("{prompt}");
+        std::io::stderr().flush()
+    })?;
     if !["y", "yes"].contains(&input.trim().to_ascii_lowercase().as_str()) {
         return Err("Factory operation cancelled".into());
     }
@@ -1014,9 +1207,10 @@ pub async fn run(config: &Path, args: &[String]) -> Result<(), Error> {
     host_platform::in_config(config, async {
         let root = host_platform::config_dir();
         match args {
+            [kind,name,options @ ..] if kind=="report" => crate::coord_rooms::timeline_cli::factory_report(&root,name,options).await,
             [kind,file,options @ ..] if kind=="setup" => setup::run(&root,Path::new(file),options).await,
             [kind,file,rest @ ..] if kind=="check" || kind=="approve" => {
-                if kind=="check" && !rest.is_empty() || kind=="approve" && !rest.is_empty() && rest!=["--yes"] { return Err("usage: factory check FILE | approve FILE [--yes]".into()); }
+                if kind=="check" && !rest.is_empty() || kind=="approve" && !rest.is_empty() && rest!=["--yes"] { return Err(crate::cli_spec::usage::FACTORY_CHECK.into()); }
                 let snapshot = load_file(Path::new(file))?;
                 let json = crate::operator_output::json_requested();
                 if !json { print!("{}", describe(&snapshot)?); }
@@ -1046,9 +1240,9 @@ pub async fn run(config: &Path, args: &[String]) -> Result<(), Error> {
                         if !options.is_empty() { return Err("stop the Factory roles before changing preparation choices".into()); }
                         for (role_name,role) in &snapshot.roles { staged(&root,&snapshot,role_name,role)?; }
                     } else { prepare_roles(&root,&snapshot,&path,&choices,true,false).await?; }
-                    let report=start_roles(&root,&snapshot,confirm_fresh_identity).await?;
-                    show_report(&report)?;
-                    if !crate::operator_output::json_requested() { println!("Started Factory {name}; observed all approved roles ready"); }
+                    let report=start_roles(&root,&snapshot,confirm_fresh_identity,true).await?;
+                    if crate::operator_output::json_requested() { show_report(&report)?; }
+                    else { println!("{}", crate::cli_spec::template("factory", "running", &[("factory", name)])); }
                 }
                 Ok(())
             }
@@ -1070,7 +1264,7 @@ pub async fn run(config: &Path, args: &[String]) -> Result<(), Error> {
             }
             [kind,name,options @ ..] if kind=="history" => {
                 let(snapshot,_)=approved(&root,name)?;
-                let since=match options { []=>0, [flag,sequence] if flag=="--since"=>sequence.parse()?, _=>return Err("usage: factory history NAME [--since SEQUENCE]".into()) };
+                let since=match options { []=>0, [flag,sequence] if flag=="--since"=>sequence.parse()?, _=>return Err(crate::cli_spec::usage::FACTORY_HISTORY.into()) };
                 let operator = OperatorCoord::open(&host_platform::config_path())?;
                 let (_cancel, cancellation) = tokio::sync::watch::channel(false);
                 let result = operator.read(&snapshot.room, since, 200, false, cancellation).await;
@@ -1080,7 +1274,7 @@ pub async fn run(config: &Path, args: &[String]) -> Result<(), Error> {
             [kind,name,options @ ..] if kind=="release" => {
                 let(snapshot,_)=approved(&root,name)?;
                 let mut targets=Vec::new(); let mut yes=false; let mut room=snapshot.room.clone(); let mut options=options.iter();
-                while let Some(option)=options.next() { match option.as_str() { "--yes"=>yes=true,"--room"=>room=options.next().ok_or("--room requires a name")?.clone(),"--target"=>targets.push(options.next().ok_or("--target requires a URL")?.clone()),_=>return Err("usage: factory release NAME --target URL [--room ROOM] [--yes]".into()) } }
+                while let Some(option)=options.next() { match option.as_str() { "--yes"=>yes=true,"--room"=>room=options.next().ok_or("--room requires a name")?.clone(),"--target"=>targets.push(options.next().ok_or("--target requires a URL")?.clone()),_=>return Err(crate::cli_spec::usage::FACTORY_RELEASE.into()) } }
                 named(&room)?;
                 let agents=host_agents::list()?;
                 // Hold every role's existing setup lock in sorted name order,
@@ -1091,7 +1285,7 @@ pub async fn run(config: &Path, args: &[String]) -> Result<(), Error> {
                 for agent in &selected { let directory=root.join("agents").join(&agent.name); locks.push(tokio::task::spawn_blocking(move||host_lifecycle::SetupLock::acquire_in(&directory,None)).await??); }
                 release(&root,&snapshot,&room,&targets,yes).await
             }
-            _=>Err("usage: safeyolo factory --help".into()),
+            _=>Err(crate::cli_spec::usage::FACTORY.into()),
         }
     }).await
 }
@@ -1102,6 +1296,26 @@ mod tests;
 fn show_report(report: &Value) -> Result<(), Error> {
     if crate::operator_output::json_requested() {
         return crate::operator_output::json(report);
+    }
+    if report["status"] == "ready" {
+        println!(
+            "{}",
+            crate::cli_spec::template(
+                "factory",
+                "ready",
+                &[("factory", &crate::operator_output::text(&report["factory"]))]
+            )
+        );
+        for check in report["checks"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|check| check["status"] == "WARN")
+        {
+            crate::operator_output::field("  Observation", &check["error"]);
+            crate::operator_output::field("  Next action", &check["recovery"]);
+        }
+        return Ok(());
     }
     crate::operator_output::field("Factory", &report["factory"]);
     crate::operator_output::field("Status", &report["status"]);
@@ -1118,6 +1332,9 @@ fn show_report(report: &Value) -> Result<(), Error> {
             }
         }
     }
-    println!("Use factory doctor NAME --json for the complete readiness evidence.");
+    println!(
+        "{}",
+        crate::cli_spec::template("factory", "readiness_detail", &[])
+    );
     Ok(())
 }

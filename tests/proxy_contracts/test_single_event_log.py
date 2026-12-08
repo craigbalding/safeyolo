@@ -19,14 +19,21 @@ egress = "deny"
 '''
 
 
-def operator_logs(directory, *, agent=None):
+def operator_logs(directory, *, agent=None, request_id=None, event=None, file=None):
     binary = Path(os.environ.get("SAFEYOLO_NATIVE_CLI", REPO / "proxy/target/release/safeyolo"))
     command = [str(binary), "logs", "--lines", "100", "--json"]
     if agent:
         command += ["--agent", agent]
+    if request_id:
+        command += ["--request-id", request_id]
+    if event:
+        command += ["--event", event]
+    if file:
+        command += ["--file", str(file)]
     result = subprocess.run(command, env=dict(os.environ, SAFEYOLO_NATIVE_CONFIG_PATH=str(directory / "config.toml")),
                             text=True, capture_output=True, check=True, timeout=10)
-    return json.loads(result.stdout)["events"]
+    report = json.loads(result.stdout)
+    return [entry["record"] for entry in report["inputs"][0]["events"]] if file else report["events"]
 
 
 @pytest.mark.parametrize("filters", ["global", "agent", "destination"])

@@ -9,14 +9,16 @@ use std::{
         unix::ffi::OsStrExt,
         unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
     },
-    path::PathBuf,
+    path::{Path, PathBuf},
 };
 
 use serde_json::{Value, json};
 
 use crate::{Error, host_agents::Agent};
 
+mod rename;
 pub(crate) mod scheduled;
+pub(crate) use rename::rename;
 
 fn tmux_command() -> tokio::process::Command {
     tokio::process::Command::new(crate::host_platform::config_dir().join("bin/tmux"))
@@ -48,6 +50,7 @@ impl SetupLock {
         let file = Self::open_in(directory)?;
         loop {
             if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+                rename::check_pending(directory)?;
                 return Ok(Self { _file: file });
             }
             let error = std::io::Error::last_os_error();
@@ -64,6 +67,7 @@ impl SetupLock {
     ) -> Result<Self, Error> {
         let file = Self::open_in(directory)?;
         lock_until(&file, deadline)?;
+        rename::check_pending(directory)?;
         Ok(Self { _file: file })
     }
 
@@ -90,10 +94,22 @@ impl SetupLock {
         if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
             return Err(std::io::Error::last_os_error().into());
         }
+        rename::check_pending(directory)?;
         Ok(Self { _file: file })
     }
 
     fn open_in(directory: &std::path::Path) -> Result<File, Error> {
+        rename::check_pending(directory)?;
+        Self::open_directory(directory)
+    }
+
+    fn acquire_for_rename(directory: &std::path::Path) -> Result<Self, Error> {
+        let file = Self::open_directory(directory)?;
+        lock_until(&file, None)?;
+        Ok(Self { _file: file })
+    }
+
+    fn open_directory(directory: &std::path::Path) -> Result<File, Error> {
         // Agent home is writable by the guest UID. Keeping this host lock
         // there lets the guest unlink it and make concurrent host callers
         // lock different inodes while the first sandbox is still starting.
@@ -357,7 +373,7 @@ fn write_json(path: &std::path::Path, value: &Value) -> Result<(), Error> {
     Ok(())
 }
 
-fn update_launch(
+pub(super) fn update_launch(
     name: &str,
     launch_id: &str,
     changes: &serde_json::Map<String, Value>,
@@ -487,6 +503,16 @@ async fn run_entrypoint_inner(name: &str, launch_id: &str) -> Result<i32, Error>
     if !run_hook(name, &record, "pre_launch").await {
         return Err("pre-launch hook failed; the coding-agent command was not started".into());
     }
+    if record["supervisor_origin"] == "host" {
+        let result = crate::coord_supervisor::host::guard(
+            &crate::host_platform::config_dir(),
+            name,
+            &record,
+        )
+        .await;
+        run_hook(name, &record, "on_exit").await;
+        return result;
+    }
     let mut interrupt = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
     let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     let mut hangup = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup())?;
@@ -550,7 +576,7 @@ async fn run_entrypoint_inner(name: &str, launch_id: &str) -> Result<i32, Error>
     Ok(code)
 }
 
-async fn run_hook(name: &str, record: &Value, action: &str) -> bool {
+pub(super) async fn run_hook(name: &str, record: &Value, action: &str) -> bool {
     let Some(script) = record.pointer("/launcher/script").and_then(Value::as_str) else {
         return true;
     };
@@ -696,7 +722,9 @@ async fn attach_pane(record: &Value) -> Result<i32, Error> {
     let name = record["name"]
         .as_str()
         .ok_or("recorded agent name is absent")?;
-    name_terminal(socket, pane, name, true).await?;
+    if let Err(error) = name_terminal(socket, pane, name, true).await {
+        eprintln!("Agent {name}: terminal title was not updated: {error}. Continuing attachment.");
+    }
     let current = std::env::var("TMUX").unwrap_or_default();
     let own_socket = current
         .rsplit_once(',')
@@ -704,8 +732,11 @@ async fn attach_pane(record: &Value) -> Result<i32, Error> {
         .map(|(socket, _)| socket);
     if let Some(invoking_socket) = own_socket.filter(|current| *current != socket)
         && let Ok(invoking_pane) = std::env::var("TMUX_PANE")
+        && let Err(error) = name_terminal(invoking_socket, &invoking_pane, name, false).await
     {
-        name_terminal(invoking_socket, &invoking_pane, name, false).await?;
+        eprintln!(
+            "Agent {name}: invoking window title was not updated: {error}. Continuing attachment."
+        );
     }
     let mut command = tmux_command();
     command.args(["-S", socket]);
@@ -1115,12 +1146,18 @@ pub(crate) fn selected_launcher(agent: &Agent) -> Result<Value, Error> {
                 .default
         }
     };
+    launcher_selection(agent, configured)
+}
+
+fn launcher_selection(agent: &Agent, configured: Option<String>) -> Result<Value, Error> {
     let (value, source) = match configured {
         Some(value) if agent.launcher.is_some() => (value, "agent"),
         Some(value) => (value, "host default"),
         None => ("tmux-window".to_owned(), "built-in"),
     };
-    let kind = if value.starts_with("manager:") {
+    let kind = if value == "interactive" {
+        "tmux-window"
+    } else if value.starts_with("manager:") {
         "manager"
     } else if value.starts_with('/') {
         "script"
@@ -1166,7 +1203,7 @@ fn harness(agent: &Agent) -> Option<&'static str> {
 }
 
 #[cfg(target_os = "linux")]
-pub(crate) fn process_token(pid: i64) -> Option<String> {
+pub fn process_token(pid: i64) -> Option<String> {
     if pid <= 0 {
         return None;
     }
@@ -1180,11 +1217,11 @@ pub(crate) fn process_token(pid: i64) -> Option<String> {
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) fn process_token(pid: i64) -> Option<String> {
+pub fn process_token(pid: i64) -> Option<String> {
     crate::host_platform::macos_process_token(pid)
 }
 
-fn process_matches(record: &Value, pid_key: &str, token_key: &str) -> bool {
+pub(super) fn process_matches(record: &Value, pid_key: &str, token_key: &str) -> bool {
     let Some(pid) = record.get(pid_key).and_then(Value::as_i64) else {
         return false;
     };
@@ -1322,9 +1359,51 @@ fn confirm_observed_command(agent: &Agent, record: &Value, run_id: &Value) -> Re
     Ok(true)
 }
 
+pub(crate) struct Inventory {
+    config: Result<crate::Config, Error>,
+    lifecycle: Result<Option<rusqlite::Connection>, Error>,
+}
+
+impl Inventory {
+    pub(crate) fn new() -> Self {
+        let config = crate::native_config::read(&crate::host_platform::config_path());
+        let lifecycle = (|| {
+            let root = crate::host_platform::config_dir();
+            if crate::coord_rooms::directory(&root)?
+                .join("v0.db")
+                .try_exists()?
+            {
+                return Ok(Some(crate::coord_rooms::open(&root)?));
+            }
+            Ok(None)
+        })();
+        Self { config, lifecycle }
+    }
+
+    pub(crate) async fn observe(&mut self, agent: &Agent) -> Result<Value, Error> {
+        let sandbox = crate::host_runs::observe(&agent.name).await;
+        let mut row = runtime_observation(agent, sandbox, &self.config).await?;
+        let receipt = match &self.lifecycle {
+            Ok(Some(store)) => scheduled::load(store, &agent.id),
+            Ok(None) => Ok(None),
+            Err(error) => Err(error.to_string().into()),
+        };
+        row["lifecycle"] =
+            scheduled::observation_with_receipt(agent, &row["runtime_state"], receipt);
+        Ok(row)
+    }
+}
+
 pub(crate) async fn runtime(agent: &Agent) -> Result<Value, Error> {
-    let sandbox = crate::host_runs::observe(&agent.name).await;
-    let proxy_attachment = match crate::native_config::read(&crate::host_platform::config_path()) {
+    Inventory::new().observe(agent).await
+}
+
+async fn runtime_observation(
+    agent: &Agent,
+    sandbox: Value,
+    config: &Result<crate::Config, Error>,
+) -> Result<Value, Error> {
+    let mut proxy_attachment = match config {
         Ok(config) => match config
             .listeners
             .iter()
@@ -1346,13 +1425,16 @@ pub(crate) async fn runtime(agent: &Agent) -> Result<Value, Error> {
         },
         Err(error) => json!({"state":"unknown","error":error.to_string()}),
     };
+    proxy_attachment["probe_origin"] = json!("host to configured agent Unix socket");
     let live_mounts = if sandbox["runtime_state"] == "stopped" {
         json!([])
     } else {
         match crate::host_runs::read(&agent.name) {
             Ok(run) => run
                 .filter(|run| run["run_id"] == sandbox["run_id"])
-                .map_or(Value::Null, |run| crate::host_mounts::recorded(&run)),
+                .map_or(Value::Null, |run| {
+                    crate::host_mounts::observed(&agent.name, &run)
+                }),
             Err(error) => json!({"state":"unknown","error":error.to_string()}),
         }
     };
@@ -1403,8 +1485,21 @@ pub(crate) async fn runtime(agent: &Agent) -> Result<Value, Error> {
         .and_then(|value| value.get("launcher"))
         .cloned()
         .unwrap_or_else(|| {
-            selected_launcher(agent)
-                .unwrap_or_else(|error| json!({"kind":"unknown","error":error.to_string()}))
+            match config
+                .as_ref()
+                .ok()
+                .and_then(|cfg| cfg.native_settings.as_ref())
+            {
+                Some(settings) => launcher_selection(
+                    agent,
+                    agent
+                        .launcher
+                        .clone()
+                        .or_else(|| settings.agent_launcher.default.clone()),
+                ),
+                None => selected_launcher(agent),
+            }
+            .unwrap_or_else(|error| json!({"kind":"unknown","error":error.to_string()}))
         });
     let mut state = "stopped".to_owned();
     let mut launch_id = Value::Null;
@@ -1432,12 +1527,16 @@ pub(crate) async fn runtime(agent: &Agent) -> Result<Value, Error> {
             .and_then(Value::as_str)
             .unwrap_or("unknown");
         if !ready {
-            if matches!(recorded, "launching" | "running" | "stopping" | "finishing")
-                && process_matches(record, "runner_pid", "runner_token")
+            if matches!(
+                recorded,
+                "launching" | "running" | "restarting" | "stopping" | "finishing"
+            ) && process_matches(record, "runner_pid", "runner_token")
             {
                 state = "finishing".to_owned();
             }
-        } else if launcher.get("kind").and_then(Value::as_str) == Some("supervisor") {
+        } else if launcher.get("kind").and_then(Value::as_str) == Some("supervisor")
+            && record["supervisor_origin"] != "host"
+        {
             if recorded == "starting" {
                 state = "starting".to_owned();
             } else {
@@ -1460,14 +1559,20 @@ pub(crate) async fn runtime(agent: &Agent) -> Result<Value, Error> {
             }
         } else {
             state = recorded.to_owned();
-            if matches!(recorded, "launching" | "running" | "stopping" | "finishing")
-                && record.get("runner_pid").is_some()
+            if matches!(
+                recorded,
+                "launching" | "running" | "restarting" | "stopping" | "finishing"
+            ) && record.get("runner_pid").is_some()
                 && !process_matches(record, "runner_pid", "runner_token")
             {
                 state = "exited".to_owned();
                 if error.is_null() {
                     error = "Launch process exited without recording its result".into();
                 }
+            } else if record["supervisor_origin"] == "host"
+                && matches!(recorded, "running" | "restarting")
+            {
+                state = recorded.to_owned();
             } else if recorded == "running"
                 || (recorded == "launching" && record.get("pid").is_some())
             {
@@ -1566,12 +1671,12 @@ pub(crate) async fn runtime(agent: &Agent) -> Result<Value, Error> {
         "exec":sandbox["exec"],"port_forward":sandbox["port_forward"],
         "proxy_attachment":proxy_attachment,"traffic":{"state":"unknown","source":"proxy traffic telemetry"},
         "effective_configuration":effective_configuration,
-        "live_mounts":live_mounts,"live_mounts_source":"current-run receipts; partial states require retry or explicit stop/start",
+        "live_mounts":live_mounts,"live_mounts_source":"current-run receipts and observed file-server availability; partial states require retry or explicit stop/start",
         "next_start_configuration":{"workspace":agent.folder,"memory_mb":agent.memory_mb.unwrap_or(4096),"mounts":agent.mounts},
         "terminal_state":if attachable {"running"} else {"absent"},
         "agent_state":state,"launcher":launcher,"attachable":attachable,
-        "lifecycle":scheduled::observation(&crate::host_platform::config_dir(),agent,&sandbox["runtime_state"]),
         "launch_id":launch_id,"exit_code":exit_code,"error":error,
+        "launch_configuration":record.as_ref().and_then(|record|record.get("configuration")),
         "hook_errors":hook_errors,"harness":harness(agent)
     }))
 }
@@ -1579,13 +1684,22 @@ pub(crate) async fn runtime(agent: &Agent) -> Result<Value, Error> {
 pub(crate) async fn operate(operation: &str, agent_id: Option<&str>) -> Result<Value, Error> {
     let agents = crate::host_agents::list()?;
     if operation == "list" && agent_id.is_none() {
+        let mut inventory = Inventory::new();
         let mut observed = Vec::with_capacity(agents.len());
         for agent in &agents {
-            observed.push(match runtime(agent).await {
+            let mut row = match inventory.observe(agent).await {
                 Ok(value) => value,
-                Err(error) => json!({"agent_id":agent.id,"name":agent.name,"sandbox_state":"unknown","runtime_state":"unknown","control_state":"unknown","agent_state":"unknown","terminal_state":"unknown","attachable":false,"exec":false,"error":error.to_string(),"next_action":"inspect agent diagnostics; existing runtime evidence is preserved"}),
-            });
+                Err(error) => {
+                    json!({"agent_id":agent.id,"name":agent.name,"sandbox_state":"unknown","runtime_state":"unknown","control_state":"unknown","agent_state":"unknown","terminal_state":"unknown","attachable":false,"exec":false,"error":error.to_string(),"next_action":"inspect agent diagnostics; existing runtime evidence is preserved"})
+                }
+            };
+            row["host_script"] = json!(agent.host_script);
+            if row["next_start_configuration"].is_null() {
+                row["next_start_configuration"] = json!({"workspace":agent.folder,"memory_mb":agent.memory_mb.unwrap_or(4096),"mounts":agent.mounts});
+            }
+            observed.push(row);
         }
+        observed.sort_by(|left, right| left["name"].as_str().cmp(&right["name"].as_str()));
         return Ok(json!({"agents":observed}));
     }
     let selected = agent_id
@@ -1678,7 +1792,7 @@ pub(super) async fn start_inner(
     let agent = &current;
     let observed = runtime(agent).await?;
     check()?;
-    let result: Result<Value, Error> = async {
+    let mut result: Result<Value, Error> = async {
     let state = observed
         .get("agent_state")
         .and_then(Value::as_str)
@@ -1798,13 +1912,23 @@ pub(super) async fn start_inner(
     let timestamp =
         time::OffsetDateTime::now_utc().format(&time::format_description::well_known::Rfc3339)?;
     let session = tmux_session()?;
-    let record = json!({
+    let host_config = if !debug_command && agent.launcher.as_deref() == Some("supervisor") {
+        crate::factory::host_supervisor_config(&crate::host_platform::config_dir(), &agent.name)?
+    } else { None };
+    let mut record = json!({
         "name":agent.name,"agent_id":agent.id,"launch_id":launch_id,
         "launcher":launcher,"workspace":workspace,"mode":if foreground {"foreground"} else {"background"},
         "command":command,"state":"starting","tmux_session":session,
         "started_at":timestamp,"requester_pid":std::process::id(),
+        "configuration":serde_json::to_value(agent)?,
         "requester_token":process_token(std::process::id() as i64)
     });
+    if let Some(config) = host_config {
+        record["supervisor_origin"] = json!("host");
+        record["coord_supervisor_config"] = serde_json::to_value(config)?;
+        record["harness_args"] = json!(agent.user_default_args.iter().filter(|a| a.as_str() != "--confirm-fresh-identity").collect::<Vec<_>>());
+        record["confirm_fresh_identity"] = json!(agent.user_default_args.iter().any(|a| a == "--confirm-fresh-identity"));
+    }
     {
         let _launch_lock = LaunchLock::acquire(&agent.name)?;
         check()?;
@@ -1835,6 +1959,10 @@ pub(super) async fn start_inner(
     );
     runtime(agent).await
     }.await;
+    if let Ok(observed) = &mut result {
+        let capture = crate::kernel_vmcore::observe(agent, observed).await;
+        observed["vmcore"] = capture;
+    }
     if !result.as_ref().is_ok_and(|value| {
         value["status_code"]
             .as_u64()
@@ -1877,7 +2005,7 @@ pub(super) async fn start_inner(
 // Retire it before synchronizing listeners so a failed update cannot keep
 // this known preboot record active.
 // A changed record or generation no longer belongs to this failed start.
-async fn rollback_preboot_start(agent: &Agent, run: &Value) -> Result<(), Error> {
+pub async fn rollback_preboot_start(agent: &Agent, run: &Value) -> Result<(), Error> {
     let Some(saved) = crate::host_runs::read(&agent.name)? else {
         return Ok(());
     };
@@ -1958,23 +2086,230 @@ fn configured_guest_command(agent: &Agent, interactive: bool) -> Result<String, 
 }
 
 pub(crate) fn current_instance_command() -> Result<String, Error> {
-    Ok(format!(
-        "{} --config {}",
-        shell_quote(&std::env::current_exe()?.to_string_lossy()),
-        shell_quote(&crate::host_platform::config_path().to_string_lossy())
-    ))
+    use std::os::unix::fs::MetadataExt;
+    let executable = std::env::current_exe()?;
+    let identity = std::fs::metadata(&executable)?;
+    let on_path = std::env::var_os("PATH").is_some_and(|paths| {
+        std::env::split_paths(&paths)
+            .map(|path| path.join("safeyolo"))
+            .find(|path| path.is_file())
+            .is_some_and(|path| {
+                std::fs::metadata(path).is_ok_and(|other| {
+                    other.dev() == identity.dev() && other.ino() == identity.ino()
+                })
+            })
+    });
+    let command = if on_path {
+        "safeyolo".into()
+    } else {
+        shell_quote(&executable.to_string_lossy())
+    };
+    let selected = crate::host_platform::config_path();
+    let inferred = std::env::var_os("SAFEYOLO_NATIVE_CONFIG_PATH")
+        .map(PathBuf::from)
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|extension| extension == "toml")
+        })
+        .or_else(|| {
+            std::env::var_os("SAFEYOLO_CONFIG_DIR")
+                .or_else(|| std::env::var_os("SAFEYOLO_HOME"))
+                .map(|path| PathBuf::from(path).join("config.toml"))
+        })
+        .or_else(|| {
+            executable
+                .ancestors()
+                .skip(1)
+                .find(|directory| {
+                    directory.join("bin/safeyolo").is_file()
+                        && (directory.join("config.toml").is_file()
+                            || directory.join("data/instance_id").is_file())
+                })
+                .map(|root| root.join("config.toml"))
+        })
+        .unwrap_or_else(|| {
+            PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
+                .join(".safeyolo/config.toml")
+        });
+    let same = |a: &Path, b: &Path| {
+        a.canonicalize().unwrap_or_else(|_| a.to_owned())
+            == b.canonicalize().unwrap_or_else(|_| b.to_owned())
+    };
+    if same(&selected, &inferred) {
+        return Ok(command);
+    }
+    Ok(
+        if selected
+            .file_name()
+            .is_some_and(|name| name == "config.toml")
+        {
+            format!(
+                "{command} --instance-dir {}",
+                shell_quote(
+                    &selected
+                        .parent()
+                        .ok_or("configuration has no directory")?
+                        .to_string_lossy()
+                )
+            )
+        } else {
+            format!(
+                "{command} --config {}",
+                shell_quote(&selected.to_string_lossy())
+            )
+        },
+    )
 }
 
-pub(crate) fn shell_quote(value: &str) -> String {
-    if !value.is_empty()
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || b"_@%+=:,./-".contains(&byte))
-    {
-        return value.to_owned();
+/// Capture the ordinary terminal owner's explicit lifetime on this launch.
+/// Attach clients reuse it; background/supervisor records never acquire it.
+pub(crate) fn set_interactive_exit(
+    agent: &Agent,
+    observed: &Value,
+    stop: bool,
+) -> Result<(), Error> {
+    let _lock = LaunchLock::acquire(&agent.name)?;
+    let mut record = read_json(&launch_path(&agent.name))?.ok_or("coding launch missing")?;
+    if record["launch_id"] != observed["launch_id"] || record["agent_id"] != agent.id {
+        return Err("coding launch changed; lifetime was not changed".into());
     }
-    format!("'{}'", value.replace('\'', "'\\''"))
+    if record.get("stop_on_success").is_none() {
+        record["stop_on_success"] = stop.into();
+        write_json(&launch_path(&agent.name), &record)?;
+    }
+    Ok(())
 }
+
+pub(crate) async fn finish_interactive(
+    agent: &Agent,
+    selected: &Value,
+    attach_code: i32,
+) -> Result<i32, Error> {
+    let current = runtime(agent).await?;
+    let command = current_instance_command()?;
+    let harness = if agent
+        .host_script
+        .as_deref()
+        .is_some_and(|path| path.ends_with("claude-host-setup.sh"))
+    {
+        "Claude Code"
+    } else {
+        "Coding agent"
+    };
+    if current["launch_id"] != selected["launch_id"] || current["run_id"] != selected["run_id"] {
+        return Err("Agent run changed during attachment. The current run was left intact; inspect its status before continuing.".into());
+    }
+    if current["agent_state"] == "running" {
+        println!(
+            "{}",
+            crate::cli_spec::template(
+                "launch",
+                "detached",
+                &[("name", &agent.name), ("command", &command)]
+            )
+        );
+        return Ok(attach_code);
+    }
+    if current["agent_state"] != "exited" || current["exit_code"] != 0 {
+        eprintln!(
+            "{}",
+            crate::cli_spec::template(
+                "launch",
+                "failed_exit",
+                &[
+                    ("harness", harness),
+                    ("code", &crate::operator_output::text(&current["exit_code"])),
+                    ("name", &agent.name),
+                    ("command", &command)
+                ]
+            )
+        );
+        return Ok(if attach_code == 0 { 1 } else { attach_code });
+    }
+    let record = read_json(&launch_path(&agent.name))?.ok_or("coding launch missing")?;
+    if record["stop_on_success"] != true {
+        return Ok(0);
+    }
+    let ownership = if record["launcher"]["kind"] == "supervisor" {
+        Some("supervised")
+    } else if agent
+        .lifecycle
+        .as_ref()
+        .is_some_and(|configuration| configuration.mode != scheduled::Mode::OnDemand)
+    {
+        Some("scheduled or continuous")
+    } else {
+        let publications = crate::native_client::admin(
+            &crate::host_platform::config_path(),
+            &format!("/admin/agents/{}/web", agent.id),
+            hyper::Method::GET,
+            Value::Null,
+            std::time::Duration::from_secs(5),
+        )
+        .await?;
+        if publications["publications"]
+            .as_array()
+            .is_some_and(|items| !items.is_empty())
+        {
+            Some("published service")
+        } else {
+            let services = crate::native_client::admin(
+                &crate::host_platform::config_path(),
+                "/admin/services",
+                hyper::Method::GET,
+                Value::Null,
+                std::time::Duration::from_secs(5),
+            )
+            .await?;
+            services["services"]
+                .as_array()
+                .is_some_and(|services| {
+                    services
+                        .iter()
+                        .any(|service| service["provider"] == agent.name)
+                })
+                .then_some("service")
+        }
+    };
+    if let Some(ownership) = ownership {
+        println!(
+            "{}",
+            crate::cli_spec::template(
+                "launch",
+                "lifecycle_owned",
+                &[
+                    ("name", &agent.name),
+                    ("ownership", ownership),
+                    ("command", &command)
+                ]
+            )
+        );
+        return Ok(0);
+    }
+    let check = || -> Result<(), Error> {
+        let current = read_json(&launch_path(&agent.name))?.ok_or("coding launch missing")?;
+        let run = crate::host_runs::read(&agent.name)?.ok_or("sandbox run missing")?;
+        if current["launch_id"] != selected["launch_id"] || run["run_id"] != selected["run_id"] {
+            return Err("Agent run changed before stopping. The new run was left intact.".into());
+        }
+        Ok(())
+    };
+    match stop_authorized(agent, None, &check).await {
+        Ok(result) if result["runtime_state"] == "stopped" => Ok(0),
+        _ => Err(crate::cli_spec::template(
+            "launch",
+            "stop_failed",
+            &[
+                ("harness", harness),
+                ("name", &agent.name),
+                ("command", &command),
+            ],
+        )
+        .into()),
+    }
+}
+
+pub(crate) use safeyolo_audit_log::shell_quote;
 
 fn tmux_session() -> Result<String, Error> {
     let session = crate::native_config::host_settings()?
@@ -2187,6 +2522,53 @@ async fn invoke_launcher(agent: &Agent, record: &Value) -> Result<(), Error> {
         .ok_or("launch ID is missing")?;
     match kind {
         "supervisor" => {
+            if record["supervisor_origin"] == "host" {
+                validate_host_script(
+                    &crate::host_platform::config_dir()
+                        .join("bin/safeyolo")
+                        .canonicalize()?,
+                )?;
+                validate_host_path(&agent_dir(&agent.name).canonicalize()?)?;
+                let log_path = agent_dir(&agent.name).join("coord-supervisor.log");
+                let log = OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .mode(0o600)
+                    .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+                    .open(log_path)?;
+                if !log.metadata()?.is_file() {
+                    return Err("host supervisor log must be a regular file".into());
+                }
+                let mut command = tokio::process::Command::new(
+                    crate::host_platform::config_dir().join("bin/safeyolo"),
+                );
+                command
+                    .arg("--instance-dir")
+                    .arg(crate::host_platform::config_dir())
+                    .args(["agent", "entrypoint", &agent.name, launch_id])
+                    .stdin(std::process::Stdio::null())
+                    .stdout(log.try_clone()?)
+                    .stderr(log);
+                unsafe {
+                    command.pre_exec(|| {
+                        if libc::setsid() < 0 {
+                            return Err(std::io::Error::last_os_error());
+                        }
+                        Ok(())
+                    });
+                }
+                let child = command.spawn()?;
+                let pid = i64::from(child.id().ok_or("host supervisor has no PID")?);
+                update_launch(
+                    &agent.name,
+                    launch_id,
+                    &serde_json::Map::from_iter([
+                        ("guardian_pid".into(), pid.into()),
+                        ("guardian_token".into(), process_token(pid).into()),
+                    ]),
+                )?;
+                return Ok(());
+            }
             let directory = agent_dir(&agent.name);
             let share = directory.join("config-share");
             let context =
@@ -2222,6 +2604,11 @@ pub(crate) fn validate_host_script(path: &std::path::Path) -> Result<(), Error> 
     if !path.is_file() || path.metadata()?.permissions().mode() & 0o111 == 0 {
         return Err("Host launcher is missing or not executable".into());
     }
+    validate_host_path(path)
+}
+
+/// Apply the existing writable-mount boundary to protected host state too.
+pub(crate) fn validate_host_path(path: &std::path::Path) -> Result<(), Error> {
     for agent in crate::host_agents::list()? {
         let directory = agent_dir(&agent.name);
         let mut writable = vec![
@@ -2274,7 +2661,7 @@ pub(crate) fn validate_host_script(path: &std::path::Path) -> Result<(), Error> 
         for root in writable {
             match root.canonicalize() {
                 Ok(root) if path.starts_with(&root) => {
-                    return Err("Host launcher is inside an agent-writable mount".into());
+                    return Err("Protected host path is inside an agent-writable mount".into());
                 }
                 Ok(_) => {}
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -2475,6 +2862,22 @@ async fn stop_locked(
         json!({"reason":"user_request"}),
     );
     let mut result = runtime(agent).await?;
+    if result["runtime_state"] == "stopped" {
+        let capture_cleanup = (|| {
+            let context = crate::guest_commands::read_state(
+                &agent_dir(&agent.name).join("config-share/host-launch-context.json"),
+            )?;
+            if let Some(context) = context {
+                crate::kernel_vmcore::release_unused(&context)?;
+            }
+            Ok::<_, Error>(())
+        })();
+        if let Err(error) = capture_cleanup {
+            result["vmcore_storage_warning"] = json!(format!(
+                "VM stopped; unused capture storage was retained: {error}"
+            ));
+        }
+    }
     if let Some(warning) = command_warning {
         result["command_stop_warning"] = warning.into();
     }
@@ -2616,20 +3019,58 @@ async fn cleanup_stopped(agent: &Agent) -> Result<Value, Error> {
 
 /// Local operator path; support lifecycle authority does not include retirement.
 pub(crate) async fn retire(selected: &Agent, apply: bool) -> Result<Value, Error> {
+    remove_agent(selected, apply, true, true).await
+}
+
+pub(crate) async fn remove(selected: &Agent, apply: bool, keep_home: bool) -> Result<Value, Error> {
+    remove_agent(selected, apply, keep_home, false).await
+}
+
+async fn remove_agent(
+    selected: &Agent,
+    apply: bool,
+    keep_home: bool,
+    legacy: bool,
+) -> Result<Value, Error> {
     let directory = agent_dir(&selected.name);
     let _setup =
         tokio::task::spawn_blocking(move || SetupLock::acquire_in(&directory, None)).await??;
     let agent = crate::host_agents::refresh(selected)?;
-    let mut result = json!({"ok":true,"operation":"retire","root":crate::host_platform::config_dir(),
+    if !legacy && (agent.folder != selected.folder || agent.mounts != selected.mounts) {
+        return Err("The agent's project folder or mounts changed. Run agent remove again to review the current settings.".into());
+    }
+    let verb = if legacy { "retire" } else { "remove" };
+    let home = agent_dir(&agent.name).join("home");
+    let mut result = json!({"ok":true,"operation":verb,"root":crate::host_platform::config_dir(),
         "agent":agent.name,"agent_id":agent.id,"retirement_state":"preview",
-        "definition_removed":false,"home_retained":true,"home":agent_dir(&agent.name).join("home"),
+        "definition_removed":false,"home_retained":true,"home":home,"keep_home_requested":keep_home,
         "workspace_retained":agent.folder,"saved_mount_sources_retained":agent.mounts.iter().map(|spec| spec.split(':').next().unwrap_or(spec)).collect::<Vec<_>>(),
-        "effects":"Stop this agent and its coding harness, clean its runtime records, then remove only its saved agents table. Its home, workspace and extra mount sources remain. Grants, credentials, factory snapshots and Coord records remain unchanged.",
+        "effects":if keep_home {"Stop the agent, clean up its runtime, and remove its saved definition. Keep its private home, project folder, and extra mount sources."} else {"Stop the agent, clean up its runtime, and remove its saved definition and private home. Keep its project folder and extra mount sources."},
         "retained_references":crate::host_agents::retained_references(&agent),
-        "apply_command":["safeyolo","--instance-dir",crate::host_platform::config_dir().to_string_lossy().as_ref(),"agent","retire",agent.name.as_str(),"--yes"]});
+        "apply_command":["safeyolo","--instance-dir",crate::host_platform::config_dir().to_string_lossy().as_ref(),"agent",verb,agent.name.as_str(),"--yes"]});
+    if keep_home && !legacy {
+        result["apply_command"]
+            .as_array_mut()
+            .unwrap()
+            .push("--keep-home".into());
+    }
+    if !legacy {
+        result
+            .as_object_mut()
+            .unwrap()
+            .shift_remove("retirement_state");
+        result["state"] = "preview".into();
+    }
     // Existing delegation validation can refuse removal. Disclose it before
     // stopping and revalidate the fresh document after stop/cleanup waits.
-    if let Err(error) = crate::host_agents::remove_definition(&agent, false).await {
+    let preflight = async {
+        let policy = crate::host_agents::RemovalPolicy::acquire().await?;
+        if !keep_home {
+            private_home_removable(&home, &policy.agents()?)?;
+        }
+        policy.remove_definition(&agent, false)
+    };
+    if let Err(error) = preflight.await {
         result["ok"] = false.into();
         result["error"] = error.to_string().into();
         result["failed_stage"] = "preflight".into();
@@ -2647,18 +3088,104 @@ pub(crate) async fn retire(selected: &Agent, apply: bool) -> Result<Value, Error
         return Ok(retirement_failure(result, &agent, "cleanup", error).await);
     }
     result["cleanup_completed"] = true.into();
-    if let Err(error) = crate::host_agents::remove_definition(&agent, true).await {
+    let policy = match crate::host_agents::RemovalPolicy::acquire().await {
+        Ok(policy) => policy,
+        Err(error) => return Ok(retirement_failure(result, &agent, "saved_removal", error).await),
+    };
+    if !keep_home
+        && let Err(error) = policy
+            .agents()
+            .and_then(|agents| private_home_removable(&home, &agents))
+    {
+        drop(policy);
+        return Ok(retirement_failure(result, &agent, "home_preflight", error).await);
+    }
+    if let Err(error) = policy.remove_definition(&agent, true) {
+        drop(policy);
         return Ok(retirement_failure(result, &agent, "saved_removal", error).await);
     }
     result["definition_removed"] = true.into();
-    result["retirement_state"] = "retired".into();
+    if !keep_home {
+        // A saved edit can use this directory as its project or mount source.
+        // Keep the policy lock until the disappearing path cannot be saved.
+        let path = home.clone();
+        let removed = tokio::task::spawn_blocking(move || {
+            let _policy = policy;
+            match std::fs::remove_dir_all(path) {
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                result => result,
+            }
+        })
+        .await;
+        let removed = removed
+            .map_err(Error::from)
+            .and_then(|result| result.map_err(Error::from));
+        if let Err(error) = removed {
+            let mut failed = retirement_failure(result, &agent, "home_removal", error).await;
+            failed["home_retained"] = Value::Null;
+            failed["recovery"] = format!(
+                "The saved definition was removed. Inspect {} for remaining private files.",
+                home.display()
+            )
+            .into();
+            return Ok(failed);
+        }
+        result["home_retained"] = false.into();
+    }
+    if legacy {
+        result["retirement_state"] = "retired".into();
+    } else {
+        result["state"] = "removed".into();
+    }
     result["runtime_state"] = "stopped".into();
     Ok(result)
 }
 
+fn private_home_removable(home: &std::path::Path, agents: &[Agent]) -> Result<(), Error> {
+    match std::fs::symlink_metadata(home) {
+        Ok(metadata) if !metadata.is_dir() => {
+            return Err("Private home is not a directory. Inspect it or use --keep-home.".into());
+        }
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error.into()),
+    }
+    let home = home.canonicalize()?;
+    for selected in agents {
+        for path in selected.folder.iter().map(String::as_str).chain(
+            selected
+                .mounts
+                .iter()
+                .map(|mount| mount.split(':').next().unwrap_or(mount)),
+        ) {
+            let resolved =
+                crate::native_config::resolve_protected_directory(std::path::Path::new(path))?;
+            if resolved.starts_with(&home) {
+                return Err(format!(
+                    "{} is inside this private home. Use --keep-home to preserve it.",
+                    resolved.display()
+                )
+                .into());
+            }
+        }
+        // A VM dump directory can also point into another agent's private home.
+        if let Some(directory) = &selected.vmcore_directory
+            && crate::native_config::resolve_protected_directory(std::path::Path::new(directory))?
+                .starts_with(&home)
+        {
+            return Err("A guest crash dump directory is inside this private home. Use --keep-home to preserve it.".into());
+        }
+    }
+    Ok(())
+}
+
 async fn retirement_failure(mut result: Value, agent: &Agent, stage: &str, error: Error) -> Value {
     result["ok"] = false.into();
-    result["retirement_state"] = "incomplete".into();
+    if result["operation"] == "retire" {
+        result["retirement_state"] = "incomplete".into();
+    } else {
+        result["state"] = "incomplete".into();
+    }
     result["failed_stage"] = stage.into();
     result["error"] = error.to_string().into();
     result["runtime_state"] = crate::host_runs::observe(&agent.name).await["runtime_state"].clone();
@@ -2676,11 +3203,17 @@ async fn retirement_failure(mut result: Value, agent: &Agent, stage: &str, error
         Some("present") => false.into(),
         _ => Value::Null,
     };
-    result["recovery"] = format!("Inspect agent status {} and the saved definition at this root. Resolve the reported {stage} failure before retrying agent retire {} --yes. If the definition is already absent, do not recreate it merely to retry; verify policy-file durability. The retained home is unchanged.", agent.name, agent.name).into();
+    let verb = result["operation"].as_str().unwrap_or("remove");
+    result["recovery"] = format!("Inspect agent status {} and the saved definition at this root. Resolve the reported {stage} failure before retrying agent {verb} {}. If the definition is already absent, verify policy-file durability.", agent.name, agent.name).into();
     result
 }
 
 async fn stop_supervisor(name: &str) -> Result<(), Error> {
+    if let Some(record) = read_json(&launch_path(name))?
+        && record["supervisor_origin"] == "host"
+    {
+        return crate::coord_supervisor::host::stop(name, &record).await;
+    }
     let marker = agent_dir(name).join("config-share/command-supervisor-enabled");
     match std::fs::remove_file(marker) {
         Ok(()) => {}
@@ -2781,6 +3314,58 @@ async fn stop_launcher(agent: &Agent) -> Result<(), Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn inventory_observes_current_receipts_and_isolates_a_broken_agent() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        std::fs::create_dir(root.join("data")).unwrap();
+        std::fs::write(root.join("data/instance_id"), "sy-inventory-test").unwrap();
+        std::fs::write(root.join("config.toml"), "").unwrap();
+        std::fs::write(root.join("policy.toml"),
+            "[agents.alice]\nagent_id='ag-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'\n[agents.bob]\nagent_id='ag-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'\n").unwrap();
+        crate::host_platform::in_instance(root.to_owned(), async {
+            crate::coord_rooms::bootstrap(root).unwrap();
+            let conn = crate::coord_rooms::open(root).unwrap();
+            let agents = crate::host_agents::list().unwrap();
+            let mut inventory = Inventory::new();
+            assert!(inventory.observe(&agents[0]).await.unwrap()["lifecycle"].is_null());
+            conn.execute(
+                "INSERT INTO coord_lifecycle(agent_id,document_json) VALUES(?1,'{'),(?2,'{}')",
+                [&agents[0].id, &agents[1].id],
+            )
+            .unwrap();
+            assert_eq!(
+                inventory.observe(&agents[0]).await.unwrap()["lifecycle"]["state"],
+                "unavailable"
+            );
+            let healthy = inventory.observe(&agents[1]).await.unwrap();
+            assert_eq!(healthy["agent_id"], agents[1].id);
+            assert_eq!(healthy["lifecycle"]["receipt"], serde_json::json!({}));
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn first_use_attachment_survives_title_failure_but_refuses_wrong_or_dead_launches() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        std::fs::create_dir(root.join("bin")).unwrap();
+        let tmux = root.join("bin/tmux");
+        std::fs::write(&tmux, format!("#!/bin/sh\ncase \"$3\" in\nshow-options) printf launch;;\ndisplay-message) case \"$*\" in *'#{{pane_dead}}'*) if [ -e {root}/dead ]; then printf 1; else printf 0; fi;; *) echo 'invoking window unavailable' >&2; exit 1;; esac;;\nattach-session|switch-client) echo attached >> {root}/attached;;\n*) exit 7;;\nesac\n", root=shell_quote(&root.to_string_lossy()))).unwrap();
+        std::fs::set_permissions(&tmux, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::host_platform::in_instance(root.to_owned(), async {
+            let mut record = json!({"tmux_socket":"owned-socket","pane_id":"%1","launch_id":"launch","name":"demo"});
+            assert_eq!(attach_pane(&record).await.unwrap(), 0);
+            assert_eq!(std::fs::read_to_string(root.join("attached")).unwrap(), "attached\n");
+            record["launch_id"] = json!("another-launch");
+            assert!(attach_pane(&record).await.unwrap_err().to_string().contains("another launch"));
+            record["launch_id"] = json!("launch");
+            std::fs::write(root.join("dead"), "").unwrap();
+            assert!(attach_pane(&record).await.unwrap_err().to_string().contains("terminal has exited"));
+            assert_eq!(std::fs::read_to_string(root.join("attached")).unwrap(), "attached\n");
+        }).await;
+    }
 
     #[tokio::test]
     #[ignore = "requires the installed tmux executable; run explicitly for terminal identity changes"]
@@ -2944,109 +3529,6 @@ mod tests {
                 crate::native_config::host_settings().unwrap().trace.ttl_s,
                 12
             );
-        })
-        .await;
-    }
-
-    #[tokio::test]
-    async fn preboot_rollback_preserves_changed_runtime_and_generation() {
-        let temp = tempfile::tempdir().unwrap();
-        crate::host_platform::in_instance(temp.path().to_owned(), async {
-            let agent = crate::host_agents::configure(
-                "marker",
-                &[("folder".into(), temp.path().to_string_lossy().into_owned())],
-                true,
-                None,
-            )
-            .await
-            .unwrap();
-            let run_id = "0123456789abcdef0123456789abcdef";
-            let run = json!({"name":agent.name,"agent_id":agent.id,"run_id":run_id,"ip":"10.200.0.1","state":"starting"});
-            let context = agent_dir(&agent.name).join("config-share/host-launch-context.json");
-            let config_path = crate::host_platform::config_path();
-            let peer = json!({"agent_id":"peer","socket_path":temp.path().join("peer.sock")});
-            std::fs::write(&config_path, toml::to_string(&json!({"listeners":[
-                crate::host_platform::agent_proxy_listener(&agent.name, "10.200.0.1"),
-                peer.clone(),
-            ]})).unwrap()).unwrap();
-            let saved_config = std::fs::read(&config_path).unwrap();
-            let map = temp.path().join("data/agent_map.json");
-            write_json(&map, &json!({"marker":{"ip":"10.200.0.1"},"peer":{"ip":"10.200.0.2"}})).unwrap();
-            let saved_map = std::fs::read(&map).unwrap();
-            let pid = std::process::id();
-            for (field, replacement) in [
-                ("run_id", json!("fedcba9876543210fedcba9876543210")),
-                ("agent_id", json!("foreign-agent")),
-                ("backend_pid", json!(pid)),
-                ("backend_token", json!(process_token(i64::from(pid)).unwrap())),
-                ("holder_pid", json!(pid)),
-                ("state", json!("running")),
-                ("context", json!("fedcba9876543210fedcba9876543210")),
-                ("corrupt", Value::Null),
-            ] {
-                write_json(&context, &json!({"generation":run_id})).unwrap();
-                let mut changed = run.clone();
-                if field == "context" {
-                    write_json(&context, &json!({"generation":replacement})).unwrap();
-                } else {
-                    changed[field] = replacement;
-                }
-                crate::host_runs::save(&agent.name, &changed).unwrap();
-                if field == "corrupt" {
-                    std::fs::write(crate::host_runs::path(&agent.name), b"corrupt").unwrap();
-                }
-                let saved = std::fs::read(crate::host_runs::path(&agent.name)).unwrap();
-                assert!(rollback_preboot_start(&agent, &run).await.is_err(), "{field}");
-                assert_eq!(std::fs::read(crate::host_runs::path(&agent.name)).unwrap(), saved, "{field}");
-                assert_eq!(std::fs::read(&config_path).unwrap(), saved_config, "{field}");
-                assert_eq!(std::fs::read(&map).unwrap(), saved_map, "{field}");
-            }
-            #[cfg(target_os = "linux")]
-            for path in [
-                agent_dir(&agent.name).join("userns.pid"),
-                agent_dir(&agent.name).join("container.pid"),
-                crate::host_platform::runsc_root().join(format!("safeyolo-{run_id}_sandbox:safeyolo-{run_id}.state")),
-                crate::host_platform::runsc_root().join(format!("safeyolo-{run_id}_sandbox:safeyolo-{run_id}.lock")),
-            ] {
-                write_json(&context, &json!({"generation":run_id})).unwrap();
-                crate::host_runs::save(&agent.name, &run).unwrap();
-                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-                for dangling in [false, true] {
-                    if dangling {
-                        std::os::unix::fs::symlink("absent", &path).unwrap();
-                    } else {
-                        std::fs::write(&path, pid.to_string()).unwrap();
-                    }
-                    assert!(rollback_preboot_start(&agent, &run).await.is_err(), "{}", path.display());
-                    assert_eq!(crate::host_runs::read(&agent.name).unwrap(), Some(run.clone()));
-                    assert_eq!(std::fs::read(&config_path).unwrap(), saved_config);
-                    assert_eq!(std::fs::read(&map).unwrap(), saved_map);
-                    assert!(std::fs::symlink_metadata(&path).is_ok());
-                    std::fs::remove_file(&path).unwrap();
-                }
-            }
-            write_json(&context, &json!({"generation":run_id})).unwrap();
-            crate::host_runs::save(&agent.name, &run).unwrap();
-            // A failed listener update must report failure, but must not leave
-            // this known preboot record holding status/retry indefinitely.
-            let listener_lock = temp.path().join("data/native-listeners.lock");
-            std::fs::create_dir(&listener_lock).unwrap();
-            assert!(rollback_preboot_start(&agent, &run).await.is_err());
-            assert!(!crate::host_runs::path(&agent.name).exists());
-            assert_eq!(crate::host_runs::observe(&agent.name).await["runtime_state"], "stopped");
-            assert_eq!(std::fs::read(&config_path).unwrap(), saved_config);
-            assert_eq!(std::fs::read(&map).unwrap(), saved_map);
-            std::fs::remove_dir(&listener_lock).unwrap();
-            // Even an unusable retired map must not prevent listener rollback.
-            std::fs::remove_file(&map).unwrap();
-            std::fs::create_dir(&map).unwrap();
-            crate::host_runs::save(&agent.name, &run).unwrap();
-            rollback_preboot_start(&agent, &run).await.unwrap();
-            assert!(!crate::host_runs::path(&agent.name).exists());
-            assert_eq!(crate::host_runs::observe(&agent.name).await["runtime_state"], "stopped");
-            let listeners = crate::native_config::read(&config_path).unwrap().listeners;
-            assert_eq!(serde_json::to_value(listeners).unwrap(), json!([peer]));
-            assert!(map.is_dir());
         })
         .await;
     }

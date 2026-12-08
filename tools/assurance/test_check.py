@@ -242,6 +242,21 @@ impl View {
         self.assertEqual(report["status"], "drift")
         self.assertIn("proxy/Cargo.toml", report["input_changes"])
 
+    def test_python_json_component_keeps_source_and_manifest_in_scope(self) -> None:
+        source = "proxy/python-json/src/lib.rs"
+        manifest = "proxy/python-json/Cargo.toml"
+        oracle = "proxy/python-json/tests/oracles/formatting.rs"
+        self.write(self.candidate, source, 'pub fn encode() { TcpStream::connect("example.test:443"); }\n')
+        self.write(self.candidate, manifest, '[package]\nname = "safeyolo-python-json"\n')
+        self.write(self.candidate, oracle, 'fn oracle() { TcpStream::connect("fixture.test:443"); }\n')
+        report = self.report()
+        self.assertIn(source, report["source_files_added"])
+        self.assertIn(manifest, report["input_changes"])
+        self.assertNotIn(oracle, report["source_files_added"])
+        self.assertTrue(any(item["path"] == source and item["symbol"] == "encode"
+                            for item in report["operations_added"]))
+        self.assertFalse(any(item["path"] == oracle for item in report["operations_added"]))
+
     def test_new_build_script_is_input_change(self) -> None:
         self.write(self.candidate, "proxy/build.rs", "fn main() { println!(\"cargo:rerun-if-changed=build.rs\"); }\n")
         report = self.report()

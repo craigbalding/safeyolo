@@ -2614,6 +2614,94 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
 
 [[package]]
+name = "safeyolo-audit-log"
+version = "0.1.0"
+dependencies = [
+ "indexmap",
+ "libc",
+ "num-bigint 0.4.8",
+ "regex",
+ "safeyolo-host-executor",
+ "safeyolo-python-json",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "time",
+ "tokio",
+ "uuid",
+ "zeroize",
+]
+
+[[package]]
+name = "safeyolo-boot"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
+name = "safeyolo-circuits"
+version = "0.1.0"
+dependencies = [
+ "indexmap",
+ "libc",
+ "num-bigint 0.4.8",
+ "safeyolo-audit-log",
+ "safeyolo-python-json",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "uuid",
+]
+
+[[package]]
+name = "safeyolo-coord-timeline"
+version = "0.1.0"
+dependencies = [
+ "ring",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "time",
+]
+
+[[package]]
+name = "safeyolo-github-checks"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "bytes",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "ring",
+ "serde",
+ "serde_json",
+ "tokio",
+ "zeroize",
+]
+
+[[package]]
+name = "safeyolo-guest-archive"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "libc",
+ "regex",
+ "ring",
+ "safeyolo-audit-log",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "time",
+ "tokio",
+ "zstd",
+]
+
+[[package]]
 name = "safeyolo-host-executor"
 version = "0.1.0"
 dependencies = [
@@ -2628,6 +2716,56 @@ dependencies = [
  "serde_json",
  "windows-sys 0.61.2",
  "zeroize",
+]
+
+[[package]]
+name = "safeyolo-inspection"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "brotli-decompressor",
+ "bzip2",
+ "encoding_rs",
+ "fancy-regex",
+ "flate2",
+ "percent-encoding",
+ "regex",
+ "ring",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "zeroize",
+ "zstd",
+]
+
+[[package]]
+name = "safeyolo-operator-cli"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "proc-macro2",
+ "quote",
+ "safeyolo-audit-log",
+ "serde_json",
+ "shlex",
+ "syn 2.0.119",
+ "time",
+ "zeroize",
+]
+
+[[package]]
+name = "safeyolo-project"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "percent-encoding",
+ "schemars",
+ "serde",
+ "serde_json",
+ "sha2 0.11.0",
+ "tempfile",
+ "toml",
+ "toml_edit",
 ]
 
 [[package]]
@@ -2665,11 +2803,22 @@ dependencies = [
  "rustls",
  "rustls-native-certs",
  "rustyline",
+ "safeyolo-audit-log",
+ "safeyolo-boot",
+ "safeyolo-circuits",
+ "safeyolo-coord-timeline",
+ "safeyolo-github-checks",
+ "safeyolo-guest-archive",
  "safeyolo-host-executor",
+ "safeyolo-inspection",
+ "safeyolo-operator-cli",
+ "safeyolo-project",
+ "safeyolo-python-json",
  "schemars",
  "serde",
  "serde_json",
  "sha2 0.11.0",
+ "shlex",
  "subtle",
  "tempfile",
  "time",
@@ -2687,6 +2836,19 @@ dependencies = [
  "yaml-rust2",
  "zeroize",
  "zstd",
+]
+
+[[package]]
+name = "safeyolo-python-json"
+version = "0.1.0"
+dependencies = [
+ "indexmap",
+ "num-bigint 0.4.8",
+ "serde",
+ "serde_json",
+ "time",
+ "toml_edit",
+ "zeroize",
 ]
 
 [[package]]
@@ -2846,10 +3008,11 @@ dependencies = [
 
 [[package]]
 name = "serde_json"
-version = "1.0.151"
+version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c841b55ecdae098c80dcae9cf767f6f8a0c2cdb3416bbef72181df4d0fe73f14"
+checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
+ "foldhash",
  "indexmap",
  "itoa",
  "memchr",

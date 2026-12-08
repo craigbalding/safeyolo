@@ -11,70 +11,28 @@
 
 use crate::{
     credentials::Secret,
-    inspection::{PatternIssue, compile_python_pattern},
     network_guard::{AuditDecision, Identity, PdpEffect, Response, Severity, sanitize},
-    policy::{Addon, CredentialRequest, Effect, NetworkRequest, Policy, python_whitespace},
+    policy::{Addon, CredentialRequest, Effect, NetworkRequest, Policy},
 };
-use base64::{
-    Engine, alphabet,
-    engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig},
-};
-use fancy_regex::Regex;
 use ring::hmac;
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
-    fmt,
     sync::{Arc, Mutex, RwLock},
 };
-use zeroize::Zeroizing;
+
+// Preserve the guard API while the inspection component owns detection.
+pub(crate) use safeyolo_inspection::credential_detection::decode_basic_credentials;
+use safeyolo_inspection::credential_detection::{
+    CredentialRules, Detection, classify, compile_rules,
+};
+pub use safeyolo_inspection::credential_detection::{Error, Finding, Header, LoadReport};
+type Result<T> = std::result::Result<T, Error>;
 
 pub mod codex;
 pub(crate) mod ghcr;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Error {
-    InvalidConfig,
-    InvalidEvent,
-    InvalidHeaderEncoding,
-    RegexCompatibility,
-    RegexRuntime,
-    EntropyRuntime,
-    State,
-}
-impl fmt::Display for Error {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::InvalidConfig => "invalid credential detection configuration",
-            Self::InvalidEvent => "invalid credential policy event",
-            Self::InvalidHeaderEncoding => "security header name encoding is unsupported",
-            Self::RegexCompatibility => "credential pattern requires Python regex compatibility",
-            Self::RegexRuntime => "credential pattern evaluation failed",
-            Self::EntropyRuntime => "credential entropy evaluation failed",
-            Self::State => "credential guard state unavailable",
-        })
-    }
-}
-impl std::error::Error for Error {}
-type Result<T> = std::result::Result<T, Error>;
-
-/// Values are borrowed only during inspection. This type deliberately has no
-/// Debug or Serialize implementation, even when the caller owns secret strings.
-///
-/// ```compile_fail
-/// use safeyolo_proxy::credential_guard::Header;
-/// fn debug(header: &Header<'_>) { let _ = format!("{header:?}"); }
-/// ```
-/// ```compile_fail
-/// use safeyolo_proxy::credential_guard::Header;
-/// fn serialize(header: &Header<'_>) { let _ = serde_json::to_string(header); }
-/// ```
-pub struct Header<'a> {
-    pub name: &'a str,
-    pub value: &'a Secret,
-}
 pub struct Request<'a> {
     pub identity: Identity<'a>,
     pub host: &'a str,
@@ -113,16 +71,6 @@ impl Default for Options {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
-pub struct Finding {
-    pub rule: String,
-    /// None when the PDP is unconfigured: the second classifier did not run.
-    pub credential_type: Option<String>,
-    pub header: String,
-    pub fingerprint: String,
-    pub confidence: &'static str,
-    pub tier: u8,
-}
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct ApprovalIntent {
     pub required: bool,
@@ -234,66 +182,10 @@ pub struct Stats {
     pub blocked: u64,
     pub warned: u64,
 }
-#[derive(Clone, Debug, PartialEq, Serialize)]
-pub struct LoadReport {
-    pub rules_count: usize,
-    pub invalid_patterns: usize,
-    pub invalid_rules: usize,
-}
-
-struct Rule {
-    name: String,
-    patterns: Vec<Regex>,
-    allowed_hosts: Vec<String>,
-    headers: Vec<String>,
-}
-impl Rule {
-    fn find<'a>(&self, value: &'a str) -> Result<Option<&'a str>> {
-        for pattern in &self.patterns {
-            if let Some(found) = pattern.find(value).map_err(|_| Error::RegexRuntime)? {
-                return Ok(Some(found.as_str()));
-            }
-        }
-        Ok(None)
-    }
-}
-struct Snapshot {
-    rules: Vec<Rule>,
-    level: String,
-    auth_headers: Vec<String>,
-    safe: Vec<String>,
-    min_length: f64,
-    diversity: f64,
-    entropy: f64,
-    hash: String,
-}
-impl Default for Snapshot {
-    fn default() -> Self {
-        Self {
-            rules: vec![],
-            level: "standard".into(),
-            auth_headers: [
-                "authorization",
-                "x-api-key",
-                "api-key",
-                "x-auth-token",
-                "apikey",
-                "x-goog-api-key",
-            ]
-            .map(str::to_owned)
-            .into(),
-            safe: vec![],
-            min_length: 20.,
-            diversity: 0.5,
-            entropy: 3.5,
-            hash: String::new(),
-        }
-    }
-}
 #[derive(Clone)]
 pub struct CredentialGuard {
     key: Arc<hmac::Key>,
-    snapshot: Arc<RwLock<Arc<Snapshot>>>,
+    snapshot: Arc<RwLock<Arc<CredentialRules>>>,
     stats: Arc<Mutex<Stats>>,
     ghcr_tokens: Arc<Mutex<ghcr::Tokens>>,
     codex_vault: Option<crate::credentials::Vault>,
@@ -304,7 +196,7 @@ impl CredentialGuard {
     pub fn new(key: &[u8]) -> Self {
         Self {
             key: Arc::new(hmac::Key::new(hmac::HMAC_SHA256, key)),
-            snapshot: Arc::new(RwLock::new(Arc::new(Snapshot::default()))),
+            snapshot: Arc::new(RwLock::new(Arc::new(CredentialRules::default()))),
             stats: Arc::new(Mutex::new(Stats::default())),
             ghcr_tokens: Arc::new(Mutex::new(ghcr::Tokens::default())),
             codex_vault: None,
@@ -312,7 +204,7 @@ impl CredentialGuard {
     }
     pub fn stats(&self) -> Result<Stats> {
         let mut stats = self.stats.lock().map_err(|_| Error::State)?.clone();
-        stats.rules_count = self.snapshot()?.rules.len();
+        stats.rules_count = self.snapshot()?.rules_count();
         Ok(stats)
     }
     pub fn stats_json(&self) -> Result<Value> {
@@ -322,7 +214,7 @@ impl CredentialGuard {
         )
     }
     pub fn load_sensor_config(&self, source: &Value) -> Result<LoadReport> {
-        let (snapshot, report) = compile(source)?;
+        let (snapshot, report) = compile_rules(source)?;
         let mut current = self.snapshot.write().map_err(|_| Error::State)?;
         *current = Arc::new(snapshot);
         Ok(report)
@@ -341,7 +233,7 @@ impl CredentialGuard {
         key: Option<&[u8]>,
     ) -> Result<(Self, LoadReport)> {
         let (snapshot, report) = policy
-            .with_credential_guard_config(compile)
+            .with_credential_guard_config(compile_rules)
             .map_err(|_| Error::InvalidConfig)??;
         Ok((
             Self {
@@ -371,24 +263,24 @@ impl CredentialGuard {
             .get("policy_hash")
             .and_then(Value::as_str)
             .unwrap_or("");
-        if self.snapshot.read().map_err(|_| Error::State)?.hash == hash {
+        if self
+            .snapshot
+            .read()
+            .map_err(|_| Error::State)?
+            .policy_hash()
+            == hash
+        {
             return Ok(None);
         }
         self.load_sensor_config(source).map(Some)
     }
-    fn snapshot(&self) -> Result<Arc<Snapshot>> {
+    fn snapshot(&self) -> Result<Arc<CredentialRules>> {
         Ok(self.snapshot.read().map_err(|_| Error::State)?.clone())
     }
     /// Safe detection evidence; no match text escapes this method.
     pub fn classify_headers(&self, headers: &[Header<'_>]) -> Result<Vec<Finding>> {
         let snapshot = self.snapshot()?;
-        self.detect(&snapshot, headers)?
-            .into_iter()
-            .map(|mut detection| {
-                classify(&snapshot, &mut detection)?;
-                Ok(detection.finding)
-            })
-            .collect::<Result<Vec<_>>>()
+        snapshot.classify_headers(&self.key, headers)
     }
 
     /// Adapt parser-owned ordered fields and enforce one request in a
@@ -452,7 +344,7 @@ impl CredentialGuard {
         }
         let adapted = crate::credential_text::Headers::from_ordered(fields)
             .map_err(|_| Error::InvalidHeaderEncoding)?;
-        let headers = adapted.as_guard_headers();
+        let headers = crate::credential_text::guard_headers(&adapted);
         self.enforce(
             pdp,
             Request {
@@ -470,12 +362,6 @@ impl CredentialGuard {
             options,
             now_ms,
         )
-    }
-    fn fingerprint(&self, value: &str) -> String {
-        hmac::sign(&self.key, &crate::credential_text::source_bytes(value)).as_ref()[..8]
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect()
     }
     /// Bind a vaulted reference to its current contents without serializing a
     /// secret-bearing record or retaining plaintext in approval state.
@@ -532,6 +418,10 @@ impl CredentialGuard {
             binding.update(b"codex-authorization\0");
             binding.update(&serde_json::to_vec(codex).expect("Codex scope"));
         }
+        if let Some(app) = &credential.github_app {
+            binding.update(b"github-app\0");
+            binding.update(&serde_json::to_vec(app).expect("GitHub App authority"));
+        }
         format!(
             "hmac256:{}",
             binding
@@ -556,94 +446,6 @@ impl CredentialGuard {
                 .map(|byte| format!("{byte:02x}"))
                 .collect::<String>()
         )
-    }
-    fn detect(&self, snapshot: &Snapshot, headers: &[Header<'_>]) -> Result<Vec<Detection>> {
-        let mut detections = Vec::<Detection>::new();
-        for header in headers {
-            let name = header.name.to_lowercase();
-            if snapshot
-                .safe
-                .iter()
-                .any(|pattern| name.contains(&pattern.to_lowercase()))
-            {
-                continue;
-            }
-            let raw = header.value.expose_secret();
-            let values = if name == "authorization" {
-                authorization_values(raw)
-            } else {
-                vec![raw]
-            };
-            for raw in values {
-                let extracted = if name == "authorization" {
-                    extract(raw)
-                } else {
-                    None
-                };
-                let value = extracted.as_ref().map_or(raw, |value| value.as_str());
-                let standard = snapshot.auth_headers.contains(&name);
-                let mut matched = None;
-                if standard {
-                    for rule in &snapshot.rules {
-                        if rule.headers.contains(&name)
-                            && let Some(value) = rule.find(value)?.filter(|value| !value.is_empty())
-                        {
-                            matched = Some((value, rule.name.as_str(), "high", 1));
-                            break;
-                        }
-                    }
-                }
-                if matched.is_none()
-                    && standard
-                    && name == "authorization"
-                    && raw
-                        .get(..7)
-                        .is_some_and(|scheme| scheme.eq_ignore_ascii_case("Bearer "))
-                    && !value.is_empty()
-                {
-                    // The supported Bearer scheme declares a credential even
-                    // when its value fails the entropy heuristic. Classification
-                    // grants no permission: unknown values use normal policy,
-                    // approval, and audit, including explicit credential denials.
-                    matched = Some((value, "unknown_secret", "high", 1));
-                }
-                if matched.is_none()
-                    && ((standard && ["standard", "paranoid"].contains(&snapshot.level.as_str()))
-                        || (!standard && snapshot.level == "paranoid"))
-                    && looks_secret(snapshot, value)?
-                {
-                    matched = Some((
-                        value,
-                        "unknown_secret",
-                        if standard { "medium" } else { "low" },
-                        2,
-                    ));
-                }
-                if let Some((value, rule, confidence, tier)) = matched {
-                    // Repeated copies in one header use the same approval and
-                    // must not charge a credential budget more than once.
-                    if detections.iter().any(|detection| {
-                        detection.finding.header.eq_ignore_ascii_case(header.name)
-                            && detection.value.expose_secret() == value
-                    }) {
-                        continue;
-                    }
-                    detections.push(Detection {
-                        classified: String::new(),
-                        value: Secret::new(value),
-                        finding: Finding {
-                            rule: rule.into(),
-                            credential_type: None,
-                            header: header.name.into(),
-                            fingerprint: self.fingerprint(value),
-                            confidence,
-                            tier,
-                        },
-                    });
-                }
-            }
-        }
-        Ok(detections)
     }
     pub fn enforce(
         &self,
@@ -735,10 +537,9 @@ impl CredentialGuard {
         }
         let snapshot = self.snapshot()?;
         let detections = if let Some((value, _)) = refresh_credential {
-            vec![Detection {
-                classified: String::new(),
-                value: Secret::new(value),
-                finding: Finding {
+            vec![Detection::new(
+                Secret::new(value),
+                Finding {
                     rule: "unknown_secret".into(),
                     credential_type: None,
                     header: "refresh_token".into(),
@@ -746,9 +547,9 @@ impl CredentialGuard {
                     confidence: "high",
                     tier: 1,
                 },
-            }]
+            )]
         } else {
-            self.detect(&snapshot, request.headers)?
+            snapshot.detect(&self.key, request.headers)?
         };
         if detections.is_empty() {
             output.kind = OutcomeKind::NoDetection;
@@ -805,13 +606,7 @@ impl CredentialGuard {
                 observed_ghcr_pull || observed_codex || gateway_credential,
             );
             let fingerprint = format!("hmac:{}", detection.finding.fingerprint);
-            let expected = snapshot
-                .rules
-                .iter()
-                .find(|rule| rule.name == detection.classified);
-            let expected_hosts = expected
-                .map(|rule| rule.allowed_hosts.clone())
-                .unwrap_or_default();
+            let expected_hosts = snapshot.expected_hosts(&detection);
             let mut details = json!({"rule":detection.finding.rule,"location":format!("header:{}",detection.finding.header),"fingerprint":fingerprint,"confidence":detection.finding.confidence,"tier":detection.finding.tier,"project_id":project,"reason_codes":decision.codes,"method":request.method,"port":request.port,"connection_id":request.connection_id});
             if observed_ghcr_pull {
                 details["observed_anonymous_ghcr_pull"] = json!(true);
@@ -863,7 +658,7 @@ impl CredentialGuard {
                 if decision.effect == PdpEffect::Deny {
                     details["expected_hosts"] = json!(expected_hosts);
                 }
-                let approval=matches!(decision.effect,PdpEffect::Deny|PdpEffect::RequireApproval).then(||ApprovalIntent {required:true,approval_type:"credential",key:fingerprint.clone(),target:host.clone(),scope_hint:json!({"rule":detection.finding.rule,"expected_hosts":expected_hosts})});
+                let approval=matches!(decision.effect,PdpEffect::Deny|PdpEffect::RequireApproval).then(||ApprovalIntent {required:true,approval_type:"credential",key:fingerprint.clone(),target:host.clone(),scope_hint:json!({"rule":detection.finding.rule,"credential_type":detection.finding.credential_type,"header":detection.finding.header,"expected_hosts":expected_hosts})});
                 let mode = if options.block {
                     output.kind = OutcomeKind::Blocked;
                     output.metadata["blocked_by"] = json!("credential-guard");
@@ -944,30 +739,6 @@ impl CredentialGuard {
         Ok(output)
     }
 }
-struct Detection {
-    value: Secret,
-    classified: String,
-    finding: Finding,
-}
-fn classify(snapshot: &Snapshot, detection: &mut Detection) -> Result<()> {
-    let mut name = "unknown";
-    for rule in &snapshot.rules {
-        if rule
-            .find(detection.value.expose_secret())?
-            .is_some_and(|value| !value.is_empty())
-        {
-            name = &rule.name;
-            break;
-        }
-    }
-    detection.classified = name.into();
-    detection.finding.credential_type = Some(if name.is_empty() {
-        "unknown".into()
-    } else {
-        name.to_lowercase()
-    });
-    Ok(())
-}
 fn trace(
     method: &str,
     state: &'static str,
@@ -996,252 +767,6 @@ fn response(status: u16, body: Value) -> Response {
         ],
         body,
     }
-}
-/// Bearer and Basic encodings cannot contain a comma. Inspect each supported
-/// entry when a sender or intermediary has already combined Authorization
-/// fields. Keep the original inspection for other authentication syntax.
-fn authorization_values(value: &str) -> Vec<&str> {
-    if !value.contains(',') {
-        return vec![value];
-    }
-    let mut values = Vec::new();
-    let mut other_syntax = false;
-    for part in value.split(',') {
-        let part = part.trim_matches(python_whitespace);
-        if ["bearer ", "basic "].iter().any(|scheme| {
-            part.get(..scheme.len())
-                .is_some_and(|prefix| prefix.eq_ignore_ascii_case(scheme))
-        }) {
-            values.push(part);
-        } else {
-            other_syntax = true;
-        }
-    }
-    if other_syntax {
-        values.insert(0, value);
-    }
-    values
-}
-
-fn extract(value: &str) -> Option<Zeroizing<String>> {
-    if value
-        .get(..7)
-        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("bearer "))
-    {
-        return Some(Zeroizing::new(
-            value[7..].trim_matches(python_whitespace).into(),
-        ));
-    }
-    if !value
-        .get(..6)
-        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("basic "))
-    {
-        return None;
-    }
-    let value = value[6..].trim_matches(python_whitespace);
-    let decoded = decode_basic_credentials(value.as_bytes())?;
-    let decoded = std::str::from_utf8(&decoded).ok()?;
-    decoded
-        .split_once(':')
-        .map(|(_, password)| Zeroizing::new(password.into()))
-}
-
-/// Share the guard's accepted Basic encoding with gateway token detection and
-/// selection, so a padding alias cannot escape credential binding checks.
-pub(crate) fn decode_basic_credentials(value: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
-    // The pinned Python validate=True accepts non-canonical pad bits, but
-    // rejects missing/redundant padding and padding before subsequent data.
-    let first_pad = value
-        .iter()
-        .position(|byte| *byte == b'=')
-        .unwrap_or(value.len());
-    if value[first_pad..].iter().any(|byte| *byte != b'=') {
-        return None;
-    }
-    let tail = first_pad % 4;
-    let padding = value.len() - first_pad;
-    if !matches!((tail, padding), (0, 0) | (2, 2) | (3, 1)) {
-        return None;
-    }
-    let config = GeneralPurposeConfig::new()
-        .with_decode_allow_trailing_bits(true)
-        .with_decode_padding_mode(DecodePaddingMode::Indifferent);
-    Some(Zeroizing::new(
-        GeneralPurpose::new(&alphabet::STANDARD, config)
-            .decode(&value[..if tail == 0 { first_pad } else { value.len() }])
-            .ok()?,
-    ))
-}
-fn looks_secret(config: &Snapshot, value: &str) -> Result<bool> {
-    let length = value.chars().count();
-    if (length as f64) < config.min_length {
-        return Ok(false);
-    }
-    if length == 0 {
-        return Err(Error::EntropyRuntime);
-    }
-    // Preserve Python Counter insertion order and summation order.
-    let mut counts = Vec::<(char, usize)>::new();
-    let mut indices = HashMap::new();
-    for ch in value.chars() {
-        let index = *indices.entry(ch).or_insert_with(|| {
-            counts.push((ch, 0));
-            counts.len() - 1
-        });
-        counts[index].1 += 1;
-    }
-    if counts.len() as f64 / (length as f64) < config.diversity {
-        return Ok(false);
-    }
-    let entropy = -counts
-        .into_iter()
-        .map(|(_, count)| {
-            let p = count as f64 / length as f64;
-            p * p.log2()
-        })
-        .sum::<f64>();
-    Ok(entropy >= config.entropy)
-}
-fn strings(value: Option<&Value>, default: &[&str]) -> Result<Vec<String>> {
-    match value {
-        None => Ok(default.iter().map(|value| (*value).into()).collect()),
-        Some(Value::Array(values)) => values
-            .iter()
-            .map(|value| {
-                value
-                    .as_str()
-                    .map(str::to_owned)
-                    .ok_or(Error::InvalidConfig)
-            })
-            .collect(),
-        _ => Err(Error::InvalidConfig),
-    }
-}
-fn compile(source: &Value) -> Result<(Snapshot, LoadReport)> {
-    if !source.is_object() {
-        return Err(Error::InvalidConfig);
-    }
-    let mut snapshot = Snapshot::default();
-    if let Some(hash) = source.get("policy_hash") {
-        snapshot.hash = hash.as_str().ok_or(Error::InvalidConfig)?.into();
-    }
-    let config = source
-        .get("addons")
-        .map(|addons| addons.as_object().ok_or(Error::InvalidConfig))
-        .transpose()?
-        .and_then(|addons| addons.get("credential_guard"))
-        .map(|config| config.as_object().ok_or(Error::InvalidConfig))
-        .transpose()?;
-    if let Some(config) = config {
-        if let Some(level) = config.get("detection_level") {
-            snapshot.level = level.as_str().ok_or(Error::InvalidConfig)?.into();
-        }
-        if let Some(headers) = config.get("standard_auth_headers") {
-            snapshot.auth_headers = strings(Some(headers), &[])?;
-        }
-        if let Some(safe) = config.get("safe_headers") {
-            snapshot.safe = strings(
-                safe.as_object()
-                    .ok_or(Error::InvalidConfig)?
-                    .get("safe_patterns"),
-                &[],
-            )?;
-        }
-        if let Some(entropy) = config.get("entropy") {
-            let entropy = entropy.as_object().ok_or(Error::InvalidConfig)?;
-            for (name, target) in [
-                ("min_length", &mut snapshot.min_length),
-                ("min_charset_diversity", &mut snapshot.diversity),
-                ("min_shannon_entropy", &mut snapshot.entropy),
-            ] {
-                if let Some(value) = entropy.get(name) {
-                    *target = if let Some(value) = value.as_bool() {
-                        f64::from(value)
-                    } else {
-                        value.as_f64().ok_or(Error::InvalidConfig)?
-                    };
-                }
-            }
-        }
-    }
-    let defaults = config
-        .and_then(|config| config.get("use_default_credential_rules"))
-        .map_or(Ok(true), |value| {
-            value.as_bool().ok_or(Error::InvalidConfig)
-        })?;
-    let builtin: Value =
-        serde_json::from_str(include_str!("../data/credential_guard/catalogue.json"))
-            .expect("generated catalogue");
-    let mut configs = if defaults {
-        builtin.as_array().unwrap().clone()
-    } else {
-        vec![]
-    };
-    if let Some(rules) = source.get("credential_rules") {
-        configs.extend(
-            rules
-                .as_array()
-                .ok_or(Error::InvalidConfig)?
-                .iter()
-                .cloned(),
-        );
-    }
-    let mut report = LoadReport {
-        rules_count: 0,
-        invalid_patterns: 0,
-        invalid_rules: 0,
-    };
-    for raw in configs {
-        let parsed = (|| -> Result<Rule> {
-            let raw = raw.as_object().ok_or(Error::InvalidConfig)?;
-            let name = raw
-                .get("name")
-                .and_then(Value::as_str)
-                .ok_or(Error::InvalidConfig)?
-                .into();
-            let patterns = strings(raw.get("patterns"), &[])?;
-            let allowed_hosts = strings(raw.get("allowed_hosts"), &[])?;
-            let headers = strings(
-                raw.get("header_names").filter(|value| !value.is_null()),
-                &["authorization", "x-api-key"],
-            )?
-            .into_iter()
-            .map(|header| header.to_lowercase())
-            .collect();
-            let _suggested_url = raw
-                .get("suggested_url")
-                .map_or(Ok(""), |value| value.as_str().ok_or(Error::InvalidConfig))?;
-            let mut compiled = vec![];
-            for pattern in patterns {
-                if [r"(.+)+", r"(.*)*", r"(.+)*", r"(.*)+", r"(\w+)+", r"(\d+)+"]
-                    .iter()
-                    .any(|indicator| pattern.contains(indicator))
-                {
-                    report.invalid_patterns += 1;
-                    continue;
-                }
-                let pattern = crate::credential_text::source_pattern(&pattern);
-                match compile_python_pattern(&pattern, false) {
-                    Ok(pattern) => compiled.push(pattern),
-                    Err(PatternIssue::Invalid) => report.invalid_patterns += 1,
-                    Err(PatternIssue::Compatibility) => return Err(Error::RegexCompatibility),
-                }
-            }
-            Ok(Rule {
-                name,
-                patterns: compiled,
-                allowed_hosts,
-                headers,
-            })
-        })();
-        match parsed {
-            Ok(rule) => snapshot.rules.push(rule),
-            Err(Error::InvalidConfig) => report.invalid_rules += 1,
-            Err(error) => return Err(error),
-        }
-    }
-    report.rules_count = snapshot.rules.len();
-    Ok((snapshot, report))
 }
 struct Decision {
     effect: PdpEffect,

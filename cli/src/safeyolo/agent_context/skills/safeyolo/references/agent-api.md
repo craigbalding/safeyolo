@@ -109,8 +109,10 @@ instance, agent, app and port. Guest loopback, the SafeYOLO host's loopback and
 the operator's computer are separate targets. Ordinary work on your own app
 does not require a peer-support grant.
 
-Submit `action_id: "web.publish"` with typed parameters
-`{"guest_port":3000,"audience":"tailnet","ttl_seconds":900}` through the
+Use the operator’s duration in whole seconds. If the operator did not specify
+a duration, ask how long they need the publication and wait for their answer
+before submitting. For a four-hour publication, submit `action_id: "web.publish"`
+with `{"guest_port":3000,"audience":"tailnet","ttl_seconds":14400}` through the
 existing authenticated `POST /operator-actions`. `audience` is `local` or
 `tailnet`; optional `tailnet_port` selects an unused HTTPS port. The request is
 bound to your current run and cannot select another agent. The existing
@@ -1103,7 +1105,7 @@ kernel. An inner worker's identity or a runtime-inspection grant does not disclo
 the enclosing VM. A same-name recreated agent does not inherit historical access.
 The owning host captures evidence independently of a working guest shell or
 proxy relay. Agent reads still need a surviving authorised API; the host owner
-can use `agent diagnostics NAME incidents` while the proxy is unavailable.
+can use `agent diagnostics incidents NAME` while the proxy is unavailable.
 
 Unattributed system categories are separate: `audit_health` projects retained
 audit-validation failures; `coord_health` projects current Coord component

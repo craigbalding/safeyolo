@@ -21,8 +21,15 @@ use zeroize::Zeroizing;
 
 #[path = "safeyolo/credential_commands.rs"]
 mod credential_commands;
+#[path = "safeyolo/handlers.rs"]
+mod handlers;
 #[path = "safeyolo/help.rs"]
 mod help;
+#[cfg(target_os = "linux")]
+#[path = "safeyolo/share_launcher.rs"]
+mod share_launcher;
+use handlers::Owner;
+use safeyolo_proxy::cli_spec::Handler;
 
 fn policy_directory(config: &Path) -> Result<PathBuf, Error> {
     if config.exists() {
@@ -44,7 +51,14 @@ fn check(path: &Path, root: &Path) -> Result<(), Error> {
     if safeyolo_proxy::operator_output::json_requested() {
         safeyolo_proxy::operator_output::json(&json!({"valid":true,"policy_file":path}))?;
     } else {
-        println!("Policy is valid: {}", path.display());
+        println!(
+            "{}",
+            safeyolo_proxy::cli_spec::template(
+                "policy",
+                "valid",
+                &[("path", &path.display().to_string())]
+            )
+        );
     }
     Ok(())
 }
@@ -156,12 +170,6 @@ fn initialize(root: &Path, config: &Path) -> Result<(), Error> {
 }
 
 async fn context_command(arguments: &[String]) -> Result<(), Error> {
-    if arguments == ["--help"] {
-        println!(
-            "safeyolo test-context --run ID --agent NAME [--role VALUE] [--suite VALUE] [--subject VALUE] [--step VALUE] [--test VALUE] [--intent VALUE] [--expect VALUE] [--field KEY=VALUE] [--header] [--write FILE]\nsafeyolo test-context declare --socket SOCKET --token-file FILE --run ID --agent NAME [--ttl SECONDS]\nsafeyolo test-context current|clear --socket SOCKET --token-file FILE\n\nrun and agent are required annotations. The trusted listener owns identity.\nFields use [A-Za-z0-9_.:-], at most 20 pairs, with no duplicates.\n--write atomically replaces a watched file. Declare uses an Agent API token; the policy controls injection and maximum TTL (default 900 seconds)."
-        );
-        return Ok(());
-    }
     let mut pairs = Vec::new();
     let mut header = false;
     let mut write = None;
@@ -264,22 +272,38 @@ async fn context_command(arguments: &[String]) -> Result<(), Error> {
     Ok(())
 }
 
-fn take_global_flags(arguments: &mut Vec<OsString>) {
+fn take_global_flags(arguments: &mut Vec<OsString>, json: &mut bool) {
     // Stop at the command or an option with a value. Its arguments, including
     // literal flag names and everything after `--`, belong to that parser.
     while let Some(argument) = arguments.first() {
         if argument == safeyolo_proxy::host_root::FLAG {
             safeyolo_proxy::host_root::allow_by_flag();
-        } else if argument != "--json" {
+        } else if argument == "--json" {
+            *json = true;
+        } else {
             break;
         }
         arguments.remove(0);
     }
 }
 
+fn installed_instance(executable: &Path) -> Option<PathBuf> {
+    executable
+        .ancestors()
+        .skip(1)
+        .find(|directory| {
+            directory.join("bin/safeyolo").is_file()
+                && (directory.join("config.toml").is_file()
+                    || directory.join("data/instance_id").is_file()
+                    || directory.join("data").is_dir() && directory.join("package-info").is_file())
+        })
+        .map(Path::to_path_buf)
+}
+
 async fn run() -> Result<(), Error> {
     let mut arguments: Vec<OsString> = std::env::args_os().skip(1).collect();
-    take_global_flags(&mut arguments);
+    let mut json = false;
+    take_global_flags(&mut arguments, &mut json);
     let upgrade_command = std::env::args_os().next().is_some_and(|path| {
         Path::new(&path)
             .file_name()
@@ -306,6 +330,41 @@ async fn run() -> Result<(), Error> {
                     .is_some_and(|extension| extension == "toml")
             })
     };
+    take_global_flags(&mut arguments, &mut json);
+    if upgrade_command && !matches!(arguments.as_slice(), [flag] if flag == "--version") {
+        arguments.insert(0, "upgrade".into());
+    }
+    if help::show(&arguments)? {
+        return Ok(());
+    }
+    if matches!(arguments.as_slice(), [flag] if flag == "--version") {
+        println!(
+            "safeyolo {} commit={} profile={}",
+            env!("CARGO_PKG_VERSION"),
+            env!("SAFEYOLO_BUILD_REVISION"),
+            env!("SAFEYOLO_BUILD_PROFILE")
+        );
+        return Ok(());
+    }
+    let words: Vec<_> = arguments
+        .iter()
+        .take_while(|arg| *arg != "--")
+        .map(|arg| arg.to_string_lossy())
+        .collect();
+    let (command, path_len) = safeyolo_proxy::cli_spec::resolve(&words).ok_or_else(|| {
+        safeyolo_proxy::cli_spec::UsageError(help::usage_error(
+            &words.iter().map(AsRef::as_ref).collect::<Vec<_>>(),
+        ))
+    })?;
+    let owner = handlers::owner(command.handler);
+    let (operands, json) = command.parse(&arguments[path_len..], json)?;
+    safeyolo_proxy::operator_output::set_json_requested(json);
+    let arguments = command
+        .path
+        .split_whitespace()
+        .map(OsString::from)
+        .chain(operands)
+        .collect::<Vec<_>>();
     let root = if explicit_root {
         selected.clone().unwrap()
     } else if selected.is_some() {
@@ -320,6 +379,11 @@ async fn run() -> Result<(), Error> {
         std::env::var_os("SAFEYOLO_CONFIG_DIR")
             .or_else(|| std::env::var_os("SAFEYOLO_HOME"))
             .map(PathBuf::from)
+            .or_else(|| {
+                std::env::current_exe()
+                    .ok()
+                    .and_then(|path| installed_instance(&path))
+            })
             .or_else(|| {
                 upgrade_command
                     .then(|| {
@@ -342,46 +406,40 @@ async fn run() -> Result<(), Error> {
     } else {
         root.join("config.toml")
     };
-    // A global output option lets automation select structured output even
-    // where a leaf command has no other options. Existing leaf --json remains
-    // accepted by its owner. Neither form changes terminal interaction.
-    take_global_flags(&mut arguments);
-    if !upgrade_command && help::show(&arguments) {
-        return Ok(());
-    }
-    if arguments.first().is_some_and(|value| value == "instance") {
-        let code = safeyolo_proxy::instance::run(&root, &arguments[1..]).await?;
-        if code != 0 {
-            std::process::exit(code);
+    // Path-taking owners retain original Unix filename bytes.
+    let text_args = || -> Result<Vec<String>, Error> {
+        arguments
+            .iter()
+            .map(|arg| {
+                arg.to_str()
+                    .map(str::to_owned)
+                    .ok_or_else(|| "command arguments must be UTF-8 text".into())
+            })
+            .collect()
+    };
+    match owner {
+        Owner::Instance => {
+            exit_status(safeyolo_proxy::instance::run(&root, &arguments[1..]).await?)
         }
-        return Ok(());
-    }
-    // Proposal file options retain Unix filename bytes through the shared
-    // parser, as do the native guest CLI's existing path-taking commands.
-    if upgrade_command && !matches!(arguments.as_slice(), [version] if version == "--version") {
-        return safeyolo_proxy::guest_acquisition::upgrade_components(&root, &arguments).await;
-    }
-    if arguments.first().is_some_and(|value| value == "upgrade") {
-        return safeyolo_proxy::guest_acquisition::upgrade_components(&root, &arguments[1..]).await;
-    }
-    if arguments.first().is_some_and(|value| value == "guest") {
-        return safeyolo_proxy::guest_acquisition::run(&root, &arguments[1..]).await;
-    }
-    if arguments
-        .first()
-        .is_some_and(|value| value == "host-package")
-    {
-        return match &arguments[1..] {
-            [help] if help == "--help" => {
-                println!("{}", safeyolo_proxy::host_package::HELP);
-                Ok(())
-            }
+        Owner::Guest => safeyolo_proxy::guest_acquisition::run(&root, &arguments[1..]).await,
+        Owner::Upgrade => {
+            safeyolo_proxy::guest_acquisition::upgrade_components(&root, &arguments[1..]).await
+        }
+        Owner::Proposals => {
+            safeyolo_proxy::factory_proposals::run_operator(&config, &arguments[1..]).await
+        }
+        Owner::HostPackage => match &arguments[1..] {
             [operation, archive] if operation == "gunzip" => {
                 safeyolo_proxy::host_package::gunzip(Path::new(archive))
             }
-            [operation, input, save, archive, checksum, expected]
-                if operation == "gunzip" && save == "--save" && checksum == "--sha256" =>
-            {
+            [operation, input, first_flag, first, second_flag, second] if operation == "gunzip" => {
+                let (archive, expected) = if first_flag == "--save" && second_flag == "--sha256" {
+                    (first, second)
+                } else if first_flag == "--sha256" && second_flag == "--save" {
+                    (second, first)
+                } else {
+                    return Err(safeyolo_proxy::host_package::HELP.into());
+                };
                 safeyolo_proxy::host_package::save_gunzip(
                     Path::new(input),
                     Path::new(archive),
@@ -391,164 +449,139 @@ async fn run() -> Result<(), Error> {
                 )
             }
             _ => Err(safeyolo_proxy::host_package::HELP.into()),
-        };
-    }
-    if matches!(arguments.as_slice(), [coord, kind, ..] if coord == "coord" && (kind == "completion-notes" || kind == "proposals"))
-    {
-        return safeyolo_proxy::factory_proposals::run_operator(&config, &arguments[1..]).await;
-    }
-    let mut arguments: Vec<String> = arguments
-        .into_iter()
-        .map(|argument| {
-            argument
-                .into_string()
-                .map_err(|_| "command arguments must be UTF-8 text")
-        })
-        .collect::<Result<_, _>>()?;
-    if arguments.first().is_some_and(|value| value == "policy") {
-        arguments = safeyolo_proxy::operator_output::without_json(&arguments);
-    }
-    if arguments.first().is_some_and(|value| value == "codex") {
-        return safeyolo_proxy::codex_package::run(&arguments[1..]).await;
-    }
-    if arguments.first().is_some_and(|value| value == "host") {
-        return safeyolo_proxy::linux_host::run(&root, &arguments[1..]);
-    }
-    if arguments.first().is_some_and(|value| value == "tls") {
-        return safeyolo_proxy::tls_commands::run(&config, &arguments[1..]).await;
-    }
-    if arguments.first().is_some_and(|value| value == "job") {
-        let code = safeyolo_proxy::jobs::command(&config, &arguments[1..]).await?;
-        if code != 0 {
-            std::process::exit(code);
-        }
-        return Ok(());
-    }
-    if arguments.first().is_some_and(|value| value == "demo") {
-        return safeyolo_proxy::demo::run(&config, &arguments[1..]).await;
-    }
-    if arguments.first().is_some_and(|value| value == "lab") {
-        let code = safeyolo_proxy::lab::run(config, &arguments[1..]).await?;
-        if code != 0 {
-            std::process::exit(code);
-        }
-        return Ok(());
-    }
-    if arguments
-        .first()
-        .is_some_and(|argument| argument == "factory")
-    {
-        return safeyolo_proxy::factory::run(&config, &arguments[1..]).await;
-    }
-    if safeyolo_proxy::operator_commands::handles(&arguments) {
-        return safeyolo_proxy::operator_commands::run(&config, &arguments).await;
-    }
-    if arguments.first().is_some_and(|arg| arg == "watch") {
-        return safeyolo_proxy::coord_operator::watch(&config, &arguments[1..]).await;
-    }
-    if arguments
-        .first()
-        .is_some_and(|argument| argument == "dispatch")
-    {
-        return safeyolo_proxy::dispatch::run(&arguments[1..]);
-    }
-    if safeyolo_proxy::host_commands::handles(&arguments) {
-        let code = safeyolo_proxy::host_commands::run(config, &arguments).await?;
-        if code != 0 {
-            std::process::exit(code);
-        }
-        return Ok(());
-    }
-    match arguments.as_slice() {
-        [command, help] if command == "ssh-proxy" && help == "--help" => {
-            println!("{}", safeyolo_proxy::ssh_proxy::HELP);
+        },
+        Owner::Cli => {
+            match command.handler {
+                Handler::CliSpec => print!("{}", safeyolo_proxy::cli_spec::source()),
+                Handler::CliReference => print!("{}", safeyolo_proxy::cli_spec::reference()),
+                Handler::CliRust => print!("{}", safeyolo_proxy::cli_spec::generated_rust()),
+                Handler::CliInstallHandoff => println!(
+                    "{}",
+                    safeyolo_proxy::cli_spec::template(
+                        "installer",
+                        "installed",
+                        &[
+                            ("root", &safeyolo_proxy::operator_output::path(&root)),
+                            (
+                                "command",
+                                &safeyolo_proxy::operator_output::instance_command(&config)?
+                            )
+                        ]
+                    )
+                ),
+                _ => return Err(safeyolo_proxy::cli_spec::usage::CLI.into()),
+            }
             Ok(())
         }
-        [command, host, port] if command == "ssh-proxy" => {
+        Owner::Project => {
+            exit_status(safeyolo_proxy::project::run(&config, &text_args()?[1..]).await?)
+        }
+        Owner::Host | Owner::Operator | Owner::Watch => {
+            let arguments = text_args()?;
+            let result = match owner {
+                Owner::Host => safeyolo_proxy::host_commands::run(config, &arguments).await,
+                Owner::Operator => safeyolo_proxy::operator_commands::run(&config, &arguments)
+                    .await
+                    .map(|()| 0),
+                Owner::Watch => safeyolo_proxy::coord_operator::watch(&config, &arguments[1..])
+                    .await
+                    .map(|()| 0),
+                _ => unreachable!(),
+            };
+            let code = match result {
+                Ok(code) => code,
+                Err(error) => {
+                    if safeyolo_proxy::operator_output::json_requested() {
+                        safeyolo_proxy::operator_output::json(&json!({
+                            "command": command.path,
+                            "ok": false,
+                            "error": error.to_string(),
+                        }))?;
+                    }
+                    return Err(error);
+                }
+            };
+            exit_status(code)
+        }
+        Owner::Codex => safeyolo_proxy::codex_package::run(&text_args()?[1..]).await,
+        Owner::LinuxHost => safeyolo_proxy::linux_host::run(&root, &text_args()?[1..]),
+        Owner::Tls => safeyolo_proxy::tls_commands::run(&config, &text_args()?[1..]).await,
+        Owner::Jobs => {
+            exit_status(safeyolo_proxy::jobs::command(&config, &text_args()?[1..]).await?)
+        }
+        Owner::Demo => safeyolo_proxy::demo::run(&config, &text_args()?[1..]).await,
+        Owner::Lab => exit_status(safeyolo_proxy::lab::run(config, &text_args()?[1..]).await?),
+        Owner::Factory => safeyolo_proxy::factory::run(&config, &text_args()?[1..]).await,
+        Owner::Dispatch => safeyolo_proxy::dispatch::run(&text_args()?[1..]),
+        Owner::Credentials => credential_commands::credentials(&config, &text_args()?[1..]).await,
+        Owner::Services => credential_commands::services(&config, &text_args()?[1..]).await,
+        Owner::Context => context_command(&text_args()?[1..]).await,
+        Owner::Coord => safeyolo_proxy::coord_rooms::run(&config, &text_args()?[1..]).await,
+        Owner::Signals => {
+            safeyolo_proxy::signals::command(&policy_directory(&config)?, &text_args()?[1..]).await
+        }
+        Owner::Feeds => {
+            let directory = if matches!(
+                command.handler,
+                Handler::PolicyFeedsExampleHagezi | Handler::PolicyFeedsExampleStevenblack
+            ) {
+                config.parent().unwrap_or(Path::new(".")).to_owned()
+            } else {
+                policy_directory(&config)?
+            };
+            safeyolo_proxy::policy_feeds::command(&directory, &text_args()?[2..]).await
+        }
+        Owner::Builtin => builtin(command, &root, &config, &text_args()?[path_len..]).await,
+    }
+}
+
+fn exit_status(code: i32) -> Result<(), Error> {
+    if code != 0 {
+        std::process::exit(code);
+    }
+    Ok(())
+}
+
+async fn builtin(
+    command: &safeyolo_proxy::cli_spec::Command,
+    root: &Path,
+    config: &Path,
+    arguments: &[String],
+) -> Result<(), Error> {
+    match (command.handler, arguments) {
+        (Handler::SshProxy, [host, port]) => {
             safeyolo_proxy::ssh_proxy::run(host, port.parse()?).await
         }
-        [command] if command == "init" => {
+        (Handler::Init, []) => {
             safeyolo_proxy::host_root::refuse_root("create an instance")?;
-            initialize(&root, &config)
+            initialize(root, config)
         }
-        [version] if version == "--version" => {
-            println!(
-                "safeyolo {} commit={} profile={}",
-                env!("CARGO_PKG_VERSION"),
-                env!("SAFEYOLO_BUILD_REVISION"),
-                env!("SAFEYOLO_BUILD_PROFILE"),
-            );
-            Ok(())
-        }
-        [policy, command] if policy == "policy" && command == "capabilities" => {
-            safeyolo_proxy::policy::capabilities::print(
-                safeyolo_proxy::operator_output::json_requested(),
-            )
-        }
-        [policy, command, flag]
-            if policy == "policy" && command == "capabilities" && flag == "--json" =>
-        {
-            safeyolo_proxy::policy::capabilities::print(true)
-        }
-        [signals, rest @ ..] if signals == "signals" => {
-            let directory = if rest.first().is_some_and(|arg| arg == "--help") {
-                config.parent().unwrap_or(Path::new(".")).to_owned()
-            } else {
-                policy_directory(&config)?
-            };
-            safeyolo_proxy::signals::command(&directory, rest).await
-        }
-        [policy, feeds, rest @ ..] if policy == "policy" && feeds == "feeds" => {
-            let directory = if rest
-                .first()
-                .is_some_and(|argument| matches!(argument.as_str(), "--help" | "example"))
-            {
-                config.parent().unwrap_or(Path::new(".")).to_owned()
-            } else {
-                policy_directory(&config)?
-            };
-            safeyolo_proxy::policy_feeds::command(&directory, rest).await
-        }
-        [policy, command, path] if policy == "policy" && command == "check" => {
-            check(Path::new(path), &policy_directory(&config)?)
-        }
-        [policy, command, snapshot, path, rest @ ..]
-            if policy == "policy" && command == "assess" =>
-        {
-            if !rest.is_empty() && rest != ["--json"] {
-                return Err(
-                    "usage: safeyolo policy assess SNAPSHOT_REQUEST_ID FILE [--json]".into(),
-                );
-            }
+        (Handler::PolicyCapabilities, []) => safeyolo_proxy::policy::capabilities::print(
+            safeyolo_proxy::operator_output::json_requested(),
+        ),
+        (Handler::PolicyCheck, [path]) => check(Path::new(path), &policy_directory(config)?),
+        (Handler::PolicyAssess, [snapshot, path]) => {
             let source = zeroize::Zeroizing::new(std::fs::read_to_string(path)?);
             let definitions = safeyolo_proxy::policy::capabilities::discover();
-            let result = admin(&config,"/admin/policy/assess",Method::POST,
+            let result = admin(config,"/admin/policy/assess",Method::POST,
                 json!({"snapshot_request_id":snapshot,"source":source.as_str(),"definition_version":definitions["definition_version"]}),Duration::from_secs(60)).await?;
-            if rest == ["--json"] || safeyolo_proxy::operator_output::json_requested() {
+            if safeyolo_proxy::operator_output::json_requested() {
                 println!("{}", serde_json::to_string_pretty(&result)?);
             } else {
                 safeyolo_proxy::operator_commands::show_policy_assessment(&result);
             }
             Ok(())
         }
-        [policy, command, approval, flag, operation, rest @ ..]
-            if policy == "policy" && command == "restore" && flag == "--operation-id" =>
-        {
-            if !rest.is_empty() && rest != ["--json"] {
-                return Err(
-                    "usage: safeyolo policy restore APPROVAL_ID --operation-id req-ID [--json]"
-                        .into(),
-                );
-            }
+        (Handler::PolicyRestore, [approval, flag, operation]) if flag == "--operation-id" => {
             let result = admin(
-                &config,
+                config,
                 "/admin/policy/restore",
                 Method::POST,
                 json!({"approval_id":approval,"operation_id":operation}),
                 Duration::from_secs(60),
             )
             .await?;
-            if rest == ["--json"] || safeyolo_proxy::operator_output::json_requested() {
+            if safeyolo_proxy::operator_output::json_requested() {
                 println!("{}", serde_json::to_string_pretty(&result)?);
             } else {
                 safeyolo_proxy::operator_commands::show_policy_assessment(&result["assessment"]);
@@ -559,9 +592,9 @@ async fn run() -> Result<(), Error> {
             }
             Ok(())
         }
-        [policy, command, path, request] if policy == "policy" && command == "evaluate" => {
+        (Handler::PolicyEvaluate, [path, request]) => {
             let policy =
-                Policy::from_native_candidate(Path::new(path), &policy_directory(&config)?)?;
+                Policy::from_native_candidate(Path::new(path), &policy_directory(config)?)?;
             let candidate: safeyolo_proxy::policy::checks::Candidate =
                 serde_json::from_slice(&std::fs::read(request)?)?;
             let result = policy.evaluate_candidate(&candidate.request()).await?;
@@ -570,28 +603,19 @@ async fn run() -> Result<(), Error> {
             )?;
             Ok(())
         }
-        [config, command, path] if config == "config" && command == "check" => {
+        (Handler::ConfigCheck, [path]) => {
             native_config::read(Path::new(path))?;
             if safeyolo_proxy::operator_output::json_requested() {
                 safeyolo_proxy::operator_output::json(&json!({"valid":true,"config":path}))?;
             } else {
-                println!("Configuration is valid: {path}");
+                println!(
+                    "{}",
+                    safeyolo_proxy::cli_spec::template("policy", "config_valid", &[("path", path)])
+                );
             }
             Ok(())
         }
-        [command, rest @ ..] if command == "credentials" => {
-            credential_commands::credentials(&config, rest).await
-        }
-        [command, rest @ ..] if command == "services" => {
-            credential_commands::services(&config, rest).await
-        }
-        [command, rest @ ..] if command == "test-context" => context_command(rest).await,
-        [command, rest @ ..] if command == "coord" => {
-            safeyolo_proxy::coord_rooms::run(&config, rest).await
-        }
-        [guest, stage, home, share, assets, context]
-            if guest == "guest-command" && stage == "stage" =>
-        {
+        (Handler::GuestCommandStage, [home, share, assets, context]) => {
             let context = serde_json::from_slice(&std::fs::read(context)?)?;
             let result = safeyolo_proxy::guest_commands::stage(
                 Path::new(home),
@@ -602,9 +626,9 @@ async fn run() -> Result<(), Error> {
             println!("{}", serde_json::to_string_pretty(&result)?);
             Ok(())
         }
-        [policy, command] if policy == "policy" && command == "show" => {
+        (Handler::PolicyShow, []) => {
             let result = admin(
-                &config,
+                config,
                 "/admin/policy/baseline",
                 Method::GET,
                 Value::Null,
@@ -612,23 +636,24 @@ async fn run() -> Result<(), Error> {
             )
             .await
             .or_else(|error| {
-                safeyolo_proxy::operator_output::saved_policy(&config, &error.to_string())
+                safeyolo_proxy::operator_output::saved_policy(config, &error.to_string())
             })?;
             safeyolo_proxy::operator_output::policy(&result)?;
             Ok(())
         }
-        [policy, command, path] if policy == "policy" && command == "apply" => {
-            Policy::from_native_candidate(Path::new(path), &policy_directory(&config)?)?;
+        (Handler::PolicyApply, [path]) => {
+            Policy::from_native_candidate(Path::new(path), &policy_directory(config)?)?;
             let source = Policy::read_native_candidate(Path::new(path))?;
-            match admin(&config, "/admin/policy/baseline", Method::PUT, json!({"source":source.as_str()}), Duration::from_secs(5)).await {
+            match admin(config, "/admin/policy/baseline", Method::PUT, json!({"source":source.as_str()}), Duration::from_secs(5)).await {
                 Ok(result) if result["status"] == "active" => {
-                    safeyolo_proxy::operator_output::policy(&result)?;
+                    if safeyolo_proxy::operator_output::json_requested() { safeyolo_proxy::operator_output::json(&result)?; }
+                    else { println!("{}", safeyolo_proxy::cli_spec::template("policy", "active", &[])); }
                     Ok(())
                 }
                 Ok(_) => Err("Admin API did not confirm activation; run policy show to inspect saved and active state".into()),
                 Err(error) => {
                     eprintln!("Policy apply failed: {error}");
-                    match admin(&config, "/admin/policy/baseline", Method::GET, Value::Null, Duration::from_secs(5)).await {
+                    match admin(config, "/admin/policy/baseline", Method::GET, Value::Null, Duration::from_secs(5)).await {
                         Ok(status) => {
                             eprintln!("Policy status: {}; saved source matches active: {}", status["status"], status["saved_matches_active"]);
                             if let Some(repair) = status.get("repair").and_then(Value::as_str) { eprintln!("{repair}"); }
@@ -639,14 +664,46 @@ async fn run() -> Result<(), Error> {
                 }
             }
         }
-        _ => Err(help::usage_error(&arguments).into()),
+        _ => Err(safeyolo_proxy::cli_spec::UsageError(command.usage()).into()),
     }
 }
 
+fn main() {
+    // The per-share waiter inherits only the mount launch descriptors. Run it
+    // before creating any async worker threads or opening an instance.
+    #[cfg(target_os = "linux")]
+    {
+        let mut args = std::env::args_os().skip(1);
+        if args.next().as_deref() == Some(std::ffi::OsStr::new("--wait-share-gofer")) {
+            if let Err(error) = share_launcher::watch(args) {
+                eprintln!("share launcher observation failed: {error}");
+                std::process::exit(1);
+            }
+            return;
+        }
+    }
+    operator_main();
+}
+
 #[tokio::main]
-async fn main() {
+async fn operator_main() {
     if let Err(error) = run().await {
-        eprintln!("safeyolo: {error}");
-        std::process::exit(1);
+        if error
+            .downcast_ref::<std::io::Error>()
+            .is_some_and(|error| error.kind() == std::io::ErrorKind::Interrupted)
+        {
+            std::process::exit(130);
+        }
+        eprintln!("{error}");
+        std::process::exit(
+            if error
+                .downcast_ref::<safeyolo_proxy::cli_spec::UsageError>()
+                .is_some()
+            {
+                2
+            } else {
+                1
+            },
+        );
     }
 }

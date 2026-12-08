@@ -24,10 +24,9 @@ mod runsc;
 #[path = "linux_host/shares.rs"]
 pub(crate) mod shares;
 
-pub const HELP: &str = "safeyolo [--instance-dir PATH] host prepare [--system-runsc PATH] [--yes]\nCheck and prepare the Ubuntu or Alpine host for rootless agents.\nReuse valid subordinate UID/GID ranges. Allocate missing ranges through shadow's locked allocator.\nInstall only missing host tools. Prepare an installation-scoped namespace entry and AppArmor profiles when required.\nShow exact host commands and effects before consent and execution, even with cached/passwordless sudo. --yes accepts the explained changes.\nThe agent and proxy continue to run as your host account. Repeat preserves existing instances.\n--system-runsc selects a complete tested system payload; the bundled runtime remains unchanged.";
+pub const HELP: &str = crate::cli_spec::usage::HOST;
 
-pub const ID_COUNT: u32 = 65536;
-pub const ARCHIVE_BASE: u32 = 100000;
+pub use safeyolo_guest_archive::{ARCHIVE_BASE, ID_COUNT};
 
 /// Saved in config.toml. UID and GID allocations need not have the same base.
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
@@ -42,62 +41,7 @@ pub struct Settings {
     pub apparmor_profile: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct Mapping {
-    pub host_uid: u32,
-    pub host_gid: u32,
-    pub uid_base: u32,
-    pub gid_base: u32,
-}
-
-impl Mapping {
-    pub(crate) fn for_bases(uid_base: u32, gid_base: u32) -> Self {
-        Self {
-            uid_base,
-            gid_base,
-            host_uid: unsafe { libc::getuid() },
-            host_gid: unsafe { libc::getgid() },
-        }
-    }
-    pub(crate) fn validate(self) -> Result<Self, Error> {
-        if self.host_uid == 0 {
-            return Err(
-                "Linux agent mappings require an ordinary host account, not host root".into(),
-            );
-        }
-        for (base, host) in [
-            (self.uid_base, self.host_uid),
-            (self.gid_base, self.host_gid),
-        ] {
-            if base == 0 || base.checked_add(ID_COUNT).is_none() {
-                return Err("subordinate ID range must fit 65536 IDs below 4294967295".into());
-            }
-            if (base..base + ID_COUNT).contains(&host) {
-                return Err(
-                    "host account ID overlaps the selected subordinate range; use an unused range"
-                        .into(),
-                );
-            }
-        }
-        Ok(self)
-    }
-
-    #[cfg(any(target_os = "linux", test))]
-    pub(crate) fn entries(base: u32, operator: u32) -> [(u32, u32, u32); 3] {
-        [
-            (0, base, 1000),
-            (1000, operator, 1),
-            (1001, base + 1001, 64535),
-        ]
-    }
-
-    pub(crate) fn tree_name(self, digest: &str) -> String {
-        format!(
-            "{digest}-uid{}-gid{}-user{}-group{}",
-            self.uid_base, self.gid_base, self.host_uid, self.host_gid
-        )
-    }
-}
+pub use safeyolo_guest_archive::Mapping;
 
 impl Settings {
     pub(crate) fn mapping(&self) -> Result<Mapping, Error> {
@@ -143,7 +87,7 @@ pub(crate) fn mapping_from_settings(path: &Path) -> Result<Mapping, Error> {
     Ok(mapping)
 }
 
-pub(crate) fn mapping_for_root(root: &Path) -> Result<Mapping, Error> {
+pub fn mapping_for_root(root: &Path) -> Result<Mapping, Error> {
     let path = root.join("config.toml");
     if path.try_exists()?
         && let Some(settings) = crate::native_config::read(&path)?

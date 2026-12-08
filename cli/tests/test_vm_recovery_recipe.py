@@ -21,6 +21,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
+OPERATOR_CLI = json.loads((ROOT / "proxy/operator-cli.json").read_text())
 GUEST = Path(os.environ.get("SAFEYOLO_GUEST_HELPER", ROOT / "guest/command/target/release/safeyolo-guest"))
 pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="Selected native guest probe requires Linux")
 
@@ -93,7 +94,6 @@ def test_recipe_collects_real_probe_and_matching_guest_acknowledgement(staged_gu
         assert f"Guest UID: {os.getuid()}" in response.stdout
         assert "SSH banner observed: no" in response.stdout
         # A completed guest probe does not verify this fixture's synthetic run.
-        assert "Agent demo: runtime unknown" in response.stdout
         assert "Runtime observation: invalid sandbox generation" in response.stdout
         assert "The probe does not start or resume the coding agent." in response.stdout
         inspect = response.stdout.split("Inspect: ", 1)[1].splitlines()[0]
@@ -102,9 +102,14 @@ def test_recipe_collects_real_probe_and_matching_guest_acknowledgement(staged_gu
         lifecycle = json.loads(followup.stdout)
         assert lifecycle["name"] == "demo"
         assert lifecycle["runtime_state"] == "unknown"
-        assert f"coding agent {lifecycle['agent_state']}; terminal {lifecycle['terminal_state']}." in response.stdout
+        assert OPERATOR_CLI["outputs"]["agent"]["diagnostics"].format(name="demo") in response.stdout
+        for label, state in (("Sandbox", "unknown"), ("Coding agent", lifecycle["agent_state"]),
+                             ("Terminal", lifecycle["terminal_state"])):
+            row, = [line.strip() for line in response.stdout.splitlines()
+                    if line.strip().startswith(label + " ")]
+            assert row[len(label):].split()[0] == state
         selected = shlex.split(inspect)
-        assert selected[selected.index("--config") + 1] == str(staged_guest["root"] / "config.toml")
+        assert selected[selected.index("--instance-dir") + 1] == str(staged_guest["root"])
     else:
         observed = json.loads(response.stdout)["guest_probe"]
         assert observed["generation"] == "recovery-run"

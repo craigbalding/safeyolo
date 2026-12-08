@@ -7,8 +7,8 @@ artifacts use `ghcr.io/craigbalding/safeyolo-guest` in GitHub Container Registry
 (GHCR).
 
 This document defines the source contract for publication, guest acquisition
-and explicit guest upgrades. The [Rust validator](../proxy/src/guest_oci.rs)
-and its [focused tests](../proxy/src/guest_oci/tests.rs) implement the shared
+and explicit guest upgrades. The [Rust validator](../proxy/src/guest_acquisition/guest_oci.rs)
+and its [focused tests](../proxy/component-tests/guest_archive/oci.rs) implement the shared
 rules. The default-guest archive producer and ORAS publisher are described
 below. [Guest acquisition](../proxy/src/guest_acquisition.rs) and the
 [existing installer](../scripts/install_native.sh) obtain and install the
@@ -557,6 +557,15 @@ sandbox to use the restored selection. Preserve home, workspace and required
 customisations through their existing owners; home-installed tools, the host's
 gVisor runtime and the separately supplied VZ boot kernel need their own updates.
 
+After recreation, the worker follows the shipped
+[guest restoration guidance](../cli/src/safeyolo/agent_context/skills/safeyolo/references/guest-tools.md#retain-and-restore-guest-changes)
+to inspect retained package/configuration state, restore missing task
+prerequisites within existing authority and verify useful work can continue.
+Keep setup purpose in the retained task note. Reuse satisfactory prerequisites;
+report unavailable restoration or configuration conflicts without widening access.
+The Debian capture integration requires its prepared image and matching staged
+helper; other distributions retain their own package mechanisms.
+
 For already-running Debian agents, [adopted signal assessment](signals.md#assess-running-debian-guests)
 can collect actual installed packages on explicit request or at a selected
 interval. It reassesses retained advisories without waiting for republication
@@ -645,10 +654,11 @@ No product rebuild, repackaging or OCI metadata rewrite occurs during promotion.
 Before moving `compat-v1`, the guard verifies every staged archive again,
 rechecks the current channel and pause state, rejects replacement of a newer
 accepted selection, and records the decision. It moves the tag by index digest
-and verifies readback. All normal manual and scheduled promotion uses this guard.
-There is no age bypass or automatic security exception. The existing publication
-concurrency group serializes all versions and generations; direct maintainer
-writes must use that same exclusive publication window. OCI tags have no
+and verifies readback. The `promote` activity and the schedule both require the
+full wait. The operator-only `promote-override` activity waives the wait for one
+selected staged digest. The existing publication concurrency group serializes all
+versions and generations. Direct maintainer writes must use that same exclusive
+publication window. OCI tags have no
 compare-and-swap operation. After an uncertain write, inspect the live tag and
 retained decision before retrying.
 
@@ -698,8 +708,37 @@ Actions logs and build artifacts expire. An inventory does not promise a
 bit-for-bit rebuild from future live APT repositories; the retained candidate
 provides the exact bytes.
 
+#### Promote a staged guest before the 48-hour wait ends
+
+Inspect the retained candidate by version tag and copy its index digest. In
+GitHub Actions, open **Prepare and publish guest OCI releases**, select **Run
+workflow** on the default branch, and choose **promote-override**. Set
+`compatibility` to the target channel identifier, `override_index` to the full
+`sha256:` index digest, and `override_reason` to the reason for publishing early.
+The reason is retained in GHCR. Dispatch and reruns require repository write,
+maintain, or admin permission.
+
+From the same authenticated checkout, set `STAGED_INDEX` to the inspected
+digest and `OVERRIDE_REASON` to the reason. To request promotion to `compat-v1`,
+run:
+
+```sh
+gh workflow run guest-oci.yml --repo craigbalding/safeyolo --ref master \
+  -f activity=promote-override -f compatibility=v1 \
+  -f override_index="$STAGED_INDEX" -f override_reason="$OVERRIDE_REASON"
+```
+
+The override still requires trusted staging, native verification of the staged
+content, and successful installed smoke for all platforms on that digest. The
+publisher also checks the workflow pause state and refuses to replace a newer
+accepted selection. The Actions summary and retained promotion receipts show the
+approving account, reason, previous and requested digests, and registry readback
+when available.
+
+#### Recover a promotion or rollback decision
+
 To recover a decision when its candidate identity is missing, set
-`PROMOTION_JOB_ID` to the original Actions promotion job ID. Choose a new output
+`PROMOTION_JOB_ID` to the original Actions promotion or rollback job ID. Choose a new output
 path outside the checkout for `INSPECTION_FILE`. With authenticated `gh` and
 the publisher tools on `PATH`, run from the checkout:
 
@@ -779,7 +818,43 @@ remains separate. To inspect recent runs:
 gh run list --repo craigbalding/safeyolo --workflow guest-oci.yml --limit 10
 ```
 
-During an incident or explicit rollback, disable the workflow first. This pauses
+#### Roll back the published compatibility channel
+
+In GitHub Actions, open **Prepare and publish guest OCI releases** and select
+**Run workflow** on the default branch. Choose **rollback**, set
+`compatibility` to the affected channel identifier, and enter the full
+`sha256:` index digest in `rollback_index` and your reason in
+`rollback_reason`. Use a digest with a retained successful promotion receipt
+for that channel. Dispatch and reruns require repository write, maintain, or
+admin permission.
+
+From the authenticated maintainer checkout, set `ACCEPTED_INDEX` to the
+previously accepted digest and `ROLLBACK_REASON` to your reason. To restore
+`compat-v1`, run:
+
+```sh
+gh workflow run guest-oci.yml --repo craigbalding/safeyolo --ref master \
+  -f activity=rollback -f compatibility=v1 \
+  -f rollback_index="$ACCEPTED_INDEX" -f rollback_reason="$ROLLBACK_REASON"
+```
+
+The rollback job uses the shared publication lock. It records the operator,
+reason, prior acceptance, and old and requested digests before disabling the
+workflow. It verifies the workflow is disabled before moving the tag. The
+Actions summary and retained receipt report the pause state and the registry
+readback when available. Compare the readback with the requested digest.
+If the job was interrupted, inspect the live tag, workflow state, and retained
+decision before retrying.
+
+Leave the workflow disabled until the incident is resolved. This pauses both
+scheduled staging and promotion. Use the enable command below to resume both
+activities deliberately. To restore the previous guest on an installed
+instance, use [local guest rollback](#upgrade-or-roll-back-the-installed-default-guest).
+
+#### Recover the channel using registry credentials
+
+If you need to restore the channel while the workflow is unavailable, disable
+the workflow first. This pauses
 both automatic guest activities. A promoter checks the workflow state before
 its tag write. A write that has already started can still finish. From the same authenticated maintainer terminal:
 
@@ -1050,6 +1125,162 @@ ARM64-capable tool. The output contains function names and source locations.
 An unknown relocation offset, corrupt or mismatched file, unavailable tool, or
 unresolved address remains an explicit error. The retained source archive
 supplies the matching source when the temporary build directory no longer
-exists. Kernel debug information does not itself enable KFENCE, kdump, vmcore
-capture or physical-VZ incident collection. Other runtimes keep their existing
-diagnostics. A newly installed Image applies only to a subsequent guest boot.
+exists. Kernel debug information does not itself enable detection or capture.
+KFENCE and opt-in [Linux vmcore capture](#opt-in-linux-vmcore-capture) have
+separate selections below. Physical-VZ incident collection remains separate. Other runtimes
+keep their existing diagnostics. A newly installed Image applies only to a
+subsequent guest boot.
+
+
+## KFENCE memory-error detection
+
+The maintained ARM64 kernel configuration includes Kernel Electric-Fence
+(KFENCE), with sampling disabled by default. The existing kernel builder and
+analysis publication retain the effective configuration and matching symbols.
+`guest kernel-assets` reports build support for its recorded Image. This report
+does not establish the state of a running guest.
+
+On the trusted macOS host, use the account that owns the selected instance and
+an existing managed VZ agent named `work`. Select an instance with the usual
+`--instance-dir PATH` option when needed. The guest must boot a kernel with
+KFENCE support. These commands save a 100 millisecond sampling interval, stop
+the selected agent, and start a new guest boot. The stop interrupts its current
+work; preserve that work before running the sequence.
+
+```sh
+safeyolo agent configure work --kfence-sample-interval-ms 100
+safeyolo agent stop work
+safeyolo agent start work
+safeyolo agent diagnostics work
+```
+
+Configuration output identifies the saved value and its next-start scope.
+Diagnostics reports the selected interval separately from the observed kernel,
+boot identity, interval and KFENCE enabled flag. `--json` includes the statistics,
+observation time and run identity. `active` requires a successful current guest
+read with a nonzero interval and an enabled flag. `inactive` means the interval
+is nonzero but the kernel reports KFENCE disabled. Missing statistics, an
+unsupported or unobserved custom kernel, a failed guest command, or a changed
+run leaves active state unknown. Installing a CLI, saving a setting, or replacing
+an Image cannot establish activation. Linux gVisor uses its host kernel and
+reports this managed-kernel selection as not applicable.
+
+To disable sampling, save `--kfence-sample-interval-ms 0`, then stop/start that
+agent when its work can be interrupted. Diagnostics reports the observed zero
+interval as `disabled`. With no saved selection, the kernel build default applies:
+zero in the managed kernel. An explicit selection overrides a custom kernel's
+compiled default.
+Managed VZ startup mounts the kernel's debug filesystem for runtime statistics;
+a mount failure is visible and does not prevent ordinary guest startup.
+An older guest without those statistics remains unknown until they can be read.
+
+KFENCE samples eligible kernel heap allocations. It can detect guarded
+out-of-bounds accesses, use-after-free and invalid frees. Most allocations are
+not sampled. The fixed pool can fill, large allocations and excluded allocation
+paths are not covered, and writes within the bounds of a valid object are not
+detected. A clean run does not prove that memory corruption is absent. The
+sampling timer can wake an idle CPU. With the default 255 objects and 4 KiB
+pages, the guarded pool uses 2 MiB when allocated, plus metadata and page tables.
+The [kernel documentation](https://docs.kernel.org/dev-tools/kfence.html)
+describes sampling and coverage.
+
+Keep sampling off as the production default until representative native
+measurements justify a different selection. Emulated functional results do not
+establish native VZ overhead. KFENCE is a detection option; it is not a fix for
+the unidentified corruption motivating issue #1686.
+
+
+## Opt-in Linux vmcore capture
+
+The managed ARM64 kernel includes kexec file loading, crash-dump support and
+`/proc/vmcore`. Ordinary boots reserve no capture RAM or destination storage.
+The existing initramfs also serves as the capture userspace; the capture kernel
+is the same exact `Image`. Analysis assets use the existing Image-bound
+publication described above. A custom kernel must supply these facilities;
+configuration or build support alone does not establish current readiness.
+
+On the trusted macOS host, use the account owning the selected instance and a
+managed VZ agent named `work`. Choose a private durable directory on a filesystem
+with enough available space. The following saves the choice, interrupts that
+agent at the explicit stop, and starts a new VM boot:
+
+```sh
+safeyolo agent configure work --vmcore true --vmcore-directory /private/path/dumps
+safeyolo agent stop work
+safeyolo agent start work
+safeyolo agent diagnostics work
+```
+
+Select another instance with the usual `--instance-dir PATH`. Capture is off by
+default. Selection reserves 128 MiB of guest RAM; `--vmcore-memory-mb MB` changes
+that reservation when a particular supported kernel needs more. The reservation
+must be smaller than the VM's memory. Startup preallocates VM memory plus 1 MiB
+of destination space for the ELF header and notes, and refuses an unavailable
+reservation. A 4096 MiB VM therefore needs 4097 MiB of free capture storage.
+Saving a choice allocates neither RAM nor dump space. Changes apply only after
+stop/start. Linux gVisor reports this managed-kernel selection as not applicable;
+it does not capture the Linux host's memory.
+
+Startup and diagnostics report the saved selection separately from the running
+boot's preparation, actual crash-kernel load flag and reserved RAM. `ready`
+requires a successful load, a matching run and boot identity, and a present
+reserved destination. `not_ready` retains the preparation failure, including
+unsupported kernels, insufficient crash memory, bad kernel inputs or an
+unavailable destination. `stale` means preparation belongs to another boot or
+run. A failed observation leaves readiness unknown. Use `--json` for the full
+observation and its identities. Readiness describes preparation; only a completed
+capture establishes a dump. It cannot guarantee that devices, storage or the
+capture kernel will survive a later failure.
+
+A kernel panic transfers control to the loaded capture kernel. It writes Linux
+ELF core memory from `/proc/vmcore` to the selected run directory, then powers
+off. The directory is created as 0700 and files as 0600. Completed files are
+`vmcore-RUN.elf` and `vmcore-RUN.json`; the JSON records the original run, boot,
+Image hash, size and dump SHA-256. A failed write retains `.incomplete` material
+and prints the failure on the console; it publishes no completion receipt.
+An untouched reservation is released after the VM is confirmed stopped or at
+its next boot preparation. Partial and completed dumps remain with the existing
+evidence and retention owner. Disabling capture uses `--vmcore false` followed
+by stop/start; this does not delete retained dumps.
+
+Raw dumps may contain credentials and memory belonging to several inner
+workers. Keep the selected directory private and apply existing disclosure and
+retention rules. An inner worker's identity, diagnostics access or peer
+inspection does not grant access to the outer VM dump. Peer inspection reports
+capture state and resource facts without exposing destination paths or raw
+memory. No arbitrary host-file reader is added by capture.
+
+For analysis, take the Image hash from the completed dump receipt and obtain its
+exact assets through `safeyolo guest kernel-assets --image-sha256 sha256:DIGEST`.
+Verify the receipt's dump hash before analysis. Use a reader supporting that
+kernel and ARM64 layout; symbols for another Image are insufficient. For
+example, with matching unstripped `vmlinux`, the Python `drgn` API can inspect
+each present CPU's current task and saved stack:
+
+```python
+import drgn
+from drgn.helpers.linux.cpumask import for_each_present_cpu
+from drgn.helpers.linux.sched import cpu_curr
+
+program = drgn.Program()
+program.set_core_dump('/private/path/vmcore-RUN.elf')
+program.load_debug_info(['/private/path/kernel-analysis/vmlinux'])
+for cpu in for_each_present_cpu(program):
+    task = cpu_curr(program, cpu)
+    print(cpu, task.comm.string_(), program.stack_trace(task))
+```
+
+This opt-in path handles failures that enter the Linux panic/crash path.
+It does not change panic policy for an oops or warning, and does not turn every
+hang into a panic. A nonresponsive CPU or broken kexec path may prevent capture.
+Console logs and panic backtraces are useful but are not a memory dump. A VZ
+saved machine state is also distinct from a Linux vmcore. Even a usable dump
+may show the eventual victim without identifying the earlier corrupting write.
+
+The maintained functional probe is `tests/blackbox/kernel_vmcore.py`, with the
+disposable PID 1 fixture in `tests/fixtures/vmcore-init.c`. Run it only in an
+owned disposable ARM64 QEMU runtime: the positive case deliberately causes a
+panic after preparation. Its negative cases cover disabled capture, absent
+reservation, mismatched or unloadable Image, unavailable destination, stale
+boot state and a failed dump write. QEMU functional results do not establish
+physical VZ behaviour or native performance.

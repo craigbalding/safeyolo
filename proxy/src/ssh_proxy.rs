@@ -12,7 +12,7 @@ use std::{
 };
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
-pub const HELP: &str = "safeyolo ssh-proxy HOST PORT\nOpenSSH ProxyCommand through HTTPS_PROXY or HTTP_PROXY; no direct fallback. HTTPS uses system/configured CA trust.";
+pub const HELP: &str = crate::cli_spec::usage::SSH_PROXY;
 
 fn authority(host: &str, port: u16) -> Result<String, Error> {
     if host.is_empty()

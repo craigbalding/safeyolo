@@ -9,19 +9,21 @@ import hashlib
 import io
 import json
 import os
-import pty
 import shutil
 import socket
 import sqlite3
 import subprocess
 import tarfile
+import time
 import tomllib
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from tests import test_guest_acquisition as acquisition
 from tests import test_host_packages as packages
+from tests.proxy_contracts.test_native_coord_operator import terminal, wait_terminal_exit
 from tests.test_guest_acquisition import (
     compressed_archive,
     digest,
@@ -35,6 +37,13 @@ native_cli = acquisition.native_cli
 registry = acquisition.registry
 guest_store = acquisition.guest_store
 package_inputs = packages.package_inputs
+
+
+@pytest.fixture(autouse=True)
+def isolated_component_home(tmp_path, monkeypatch):
+    # Agent observations use the operator's home as well as the selected root.
+    # Controlled instances must not observe another retained test installation.
+    monkeypatch.setenv("HOME", str(tmp_path / "consumer"))
 
 
 @pytest.fixture(autouse=True)
@@ -78,6 +87,22 @@ def host_pair(package_inputs, tmp_path, monkeypatch):
         path.with_suffix(".sha256").write_text(hashlib.sha256(path.read_bytes()).hexdigest() + "\n")
     checksums(second)
     return first, second
+
+
+@pytest.fixture(scope="module")
+def shell_bundle_template(tmp_path_factory):
+    directory = tmp_path_factory.mktemp("shell-verifier-package")
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        inputs = packages.prepare_package_inputs(directory, monkeypatch)
+        return build_bundle(inputs, directory)
+
+
+@pytest.fixture
+def shell_bundle(tmp_path, shell_bundle_template):
+    # Each control can change its bundle without affecting another case.
+    bundle = tmp_path / "bundle"
+    shutil.copytree(shell_bundle_template, bundle, symlinks=True)
+    return bundle
 
 
 def previous_runsc(bundle, version="release-20261005.0-safeyolo.2"):
@@ -135,11 +160,11 @@ def test_previous_installed_pair_status_upgrade_and_rollback(
     assert selected["current"]["host"]["runsc_version"] == "release-20261109.0-safeyolo.1"
     assert selected["previous"] == original["current"]
     assert selected["current"]["guest"] == original["current"]["guest"]
-    assert upgrade(native_cli, root, environment, "status") == selected
+    assert_upgrade_status(native_cli, root, environment, selected)
     link = os.readlink(root / "current")
     assert upgrade(native_cli, root, environment, "--bundle", target) == selected
     assert os.readlink(root / "current") == link
-    assert upgrade(native_cli, root, environment, "rollback") == original
+    assert_selected_pair(upgrade(native_cli, root, environment, "rollback"), original)
     assert (root / "SHA256SUMS").read_bytes() == receipt
     assert (root / "share/rootfs-tree").resolve() == tree
     assert (tree.stat().st_ino, tree.stat().st_uid, tree.stat().st_gid) == tree_identity
@@ -166,14 +191,7 @@ def test_current_only_host_forward_selection_retains_files_without_rollback(
     preview = upgrade(native_cli, root, environment, "--bundle", target, "--preview")
     assert preview["outcome"] == "preview_only"
     assert "Component rollback to that runtime is unavailable" in preview["effect"]["rollback"]
-    assert upgrade(native_cli, root, environment, "status") == original
-    human = subprocess.run(
-        [str(native_cli), "--instance-dir", str(root), "upgrade", "--bundle", str(target), "--preview"],
-        env=environment, capture_output=True, text=True, timeout=30,
-    )
-    assert human.returncode == 0, human.stderr
-    assert "Component rollback to that runtime is unavailable" in human.stdout
-    assert str(root) in human.stdout
+    assert_upgrade_status(native_cli, root, environment, original)
     selected = upgrade(native_cli, root, environment, "--bundle", target)
     assert selected["current"]["host"]["runsc_version"] == "release-20261109.0-safeyolo.1"
     assert selected["current"]["guest"] == original["current"]["guest"]
@@ -186,7 +204,7 @@ def test_current_only_host_forward_selection_retains_files_without_rollback(
     assert (root / "share/rootfs-tree").resolve() == tree
     assert_preserved(root, saved)
     published = Path(os.environ.get("SAFEYOLO_PUBLISHED_TARGET_CLI", native_cli))
-    assert upgrade(published, root, environment, "status") == selected
+    assert_upgrade_status(published, root, environment, selected)
     current = os.readlink(root / "current")
     assert upgrade(native_cli, root, environment, "--bundle", target) == selected
     assert os.readlink(root / "current") == current
@@ -199,6 +217,40 @@ def test_current_only_host_forward_selection_retains_files_without_rollback(
     assert "invalid gVisor package metadata" in refused.stderr
     assert os.readlink(root / "current") == current
     assert_preserved(root, saved)
+
+
+@pytest.mark.parametrize("previous_installation", ["release-20261005.0-safeyolo.1"], indirect=True)
+@pytest.mark.parametrize("package_inputs", ["production"], indirect=True)
+def test_current_only_host_human_preview_discloses_rollback_limit(
+        native_cli, previous_installation, registry):
+    root, target = previous_installation
+    contents, _requests, _faults, environment = registry
+    original = upgrade(native_cli, root, environment, "status")
+    saved = state_files(root)
+    published, _archive_key = publish_host(contents, target)
+    contents["/repos/craigbalding/safeyolo/releases"] = json.dumps([published]).encode()
+    instance = SimpleNamespace(root=root, environment=environment)
+    with terminal(instance, command=[str(native_cli), "--instance-dir", str(root), "upgrade"]) as (process, fd, until):
+        until(b"Release [1/q]")
+        os.write(fd, b"1\n")
+        until(b"Choice [q]")
+        os.write(fd, b"d\n")
+        detail = until(b"Choice [q]")
+        assert b"Component rollback to that runtime is unavailable" in detail
+        assert str(root).encode() in detail
+        os.write(fd, b"q\n")
+        assert wait_terminal_exit(process, fd, bytearray(), timeout=5) == 0
+    assert_upgrade_status(native_cli, root, environment, original)
+    assert_preserved(root, saved)
+    human = subprocess.run(
+        [str(native_cli), "--instance-dir", str(root), "upgrade", "--bundle", str(target), "--preview"],
+        env=environment, capture_output=True, text=True, timeout=30,
+    )
+    assert human.returncode == 0, human.stderr
+    # Keep human disclosure separate from forward selection and rollback
+    # refusal so a rendering failure cannot mask either behavior.
+    assert "Component rollback to that runtime is unavailable" in human.stdout
+    assert str(root) in human.stdout
 
 
 @pytest.mark.parametrize("previous_installation", [
@@ -259,7 +311,7 @@ def test_runsc_pin_refusals_preserve_current_and_state(
     assert (root / "share/guest-selection.json").read_bytes() == selection
     assert_preserved(root, saved)
     if not invalid_metadata:
-        assert upgrade(native_cli, root, environment, "status") == original
+        assert_upgrade_status(native_cli, root, environment, original)
 
 
 @pytest.mark.parametrize("fault", ["checksum", "runtime"])
@@ -283,7 +335,7 @@ def test_bad_retained_previous_runtime_cannot_replace_current_on_rollback(
     assert refused.returncode != 0
     assert "checksum" in refused.stderr or "incompatible gVisor runtime" in refused.stderr
     assert os.readlink(root / "current") == current
-    assert upgrade(native_cli, root, environment, "status") == selected
+    assert_upgrade_status(native_cli, root, environment, selected)
     assert_preserved(root, saved)
 
 
@@ -337,14 +389,14 @@ def test_rollback_checks_retained_coord_before_selection(
         result = command(native_cli, root, environment, "upgrade", "rollback")
         if store_state in ("absent", "compatible"):
             assert result.returncode == 0, result.stderr
-            assert json.loads(result.stdout) == original
+            assert_selected_pair(json.loads(result.stdout), original)
         else:
             assert result.returncode != 0
             assert "rollback refused before changing selection" in result.stderr
             assert "selected pair and retained state are unchanged" in result.stderr
             assert "start" in result.stderr and str(root) in result.stderr
             assert os.readlink(root / "current") == current
-            assert upgrade(native_cli, root, environment, "status") == selected
+            assert_upgrade_status(native_cli, root, environment, selected)
             if store_state == "incompatible":
                 assert "expected version" in result.stderr
             if store_state == "identity":
@@ -367,8 +419,8 @@ def test_rollback_checks_retained_coord_before_selection(
     "release-20261109.0-safeyolo.1", "release-20261005.0-safeyolo.2", "release-20261005.0-safeyolo.1",
 ])
 @pytest.mark.parametrize("mode", ["", "--installed", "--current-host"])
-def test_shell_verifier_distinguishes_installed_and_target_runsc_pins(host_pair, version, mode):
-    bundle, _target = host_pair
+def test_shell_verifier_distinguishes_installed_and_target_runsc_pins(shell_bundle, version, mode):
+    bundle = shell_bundle
     if version != "release-20261109.0-safeyolo.1":
         previous_runsc(bundle, version)
     result = packages.run(
@@ -387,8 +439,8 @@ def test_shell_verifier_distinguishes_installed_and_target_runsc_pins(host_pair,
     ("release-20261005.0-safeyolo.1", "--current-host"),
 ])
 @pytest.mark.parametrize("fault", ["checksum", "runtime", "source", "origin", "missing", "unlisted"])
-def test_shell_installed_previous_runtime_keeps_integrity_checks(host_pair, fault, version, mode):
-    bundle, _target = host_pair
+def test_shell_installed_previous_runtime_keeps_integrity_checks(shell_bundle, fault, version, mode):
+    bundle = shell_bundle
     previous_runsc(bundle, version)
     if fault == "checksum":
         with (bundle / "libexec/gvisor-bin/gvisor_sentry").open("ab") as stream:
@@ -465,9 +517,37 @@ def installation(binary, root, bundle, store, environment, *, legacy=False, omit
 
 
 def upgrade(binary, root, environment, *arguments):
+    started = int(time.time())
     result = command(binary, root, environment, "upgrade", *map(str, arguments))
     assert result.returncode == 0, result.stderr
-    return json.loads(result.stdout)
+    value = json.loads(result.stdout)
+    if arguments == ("status",):
+        observed = value["observed"]
+        assert set(observed) == {"observed_at", "proxy", "agents"}
+        assert type(observed["observed_at"]) is int
+        assert started <= observed["observed_at"] <= int(time.time())
+    return value
+
+
+def assert_selected_pair(actual, expected):
+    # Selection/rollback replies have no observation; status adds a fresh one.
+    assert {key: value for key, value in actual.items() if key != "observed"} == {
+        key: value for key, value in expected.items() if key != "observed"
+    }
+
+
+def assert_upgrade_status(binary, root, environment, expected, *, observed=None):
+    actual = upgrade(binary, root, environment, "status")
+    assert_selected_pair(actual, expected)
+    if observed is None:
+        observed = expected.get("observed", {
+            "proxy": {"state": "unknown", "reason": "no owned proxy process record"},
+            "agents": [],
+        })
+    # Compare every observed proxy/agent field, allowing only the fresh clock.
+    assert {key: value for key, value in actual["observed"].items() if key != "observed_at"} == {
+        key: value for key, value in observed.items() if key != "observed_at"
+    }
 
 
 def test_original_installer_layout_upgrades_and_rolls_back_without_rewriting_receipts(
@@ -510,7 +590,7 @@ def test_installed_layout_still_refuses_missing_or_changed_payload(
     saved = preserved(root)
     refused = command(native_cli, root, environment, "upgrade", "--bundle", str(second))
     assert refused.returncode != 0
-    assert upgrade(native_cli, root, environment, "status") == original
+    assert_upgrade_status(native_cli, root, environment, original)
     assert_preserved(root, saved)
 
 
@@ -652,7 +732,12 @@ def test_host_only_reuses_guest_and_retains_complete_pair_and_upgrader(
     helper_status = subprocess.run([str(helper), "status", "--json"], env=environment,
                                    capture_output=True, text=True, timeout=30)
     assert helper_status.returncode == 0, helper_status.stderr
-    assert json.loads(helper_status.stdout) == selected
+    helper_view = json.loads(helper_status.stdout)
+    assert_selected_pair(helper_view, selected)
+    assert helper_view["observed"]["proxy"] == {
+        "state": "unknown", "reason": "no owned proxy process record",
+    }
+    assert helper_view["observed"]["agents"] == []
     rolled_back = subprocess.run([str(helper), "rollback", "--json"], env=environment,
                                 capture_output=True, text=True, timeout=30)
     assert rolled_back.returncode == 0, rolled_back.stderr
@@ -735,7 +820,7 @@ def test_bad_component_targets_leave_active_pair_and_state_unchanged(
         arguments += ["--guest-index", index]
     refused = command(native_cli, root, environment, "upgrade", *arguments)
     assert refused.returncode != 0
-    assert upgrade(native_cli, root, environment, "status") == original
+    assert_upgrade_status(native_cli, root, environment, original)
     assert_preserved(root, saved)
     if fault == "upgrader-path":
         assert (root / "safeyolo-upgrade").read_bytes() == b"operator file; preserve"
@@ -787,7 +872,7 @@ def test_killed_component_pull_keeps_the_old_pair_and_recovers_on_retry(
         assert faults["entered"].wait(timeout=20)
         process.kill()
         process.communicate(timeout=10)
-        assert upgrade(native_cli, root, environment, "status") == original
+        assert_upgrade_status(native_cli, root, environment, original)
         assert_preserved(root, saved)
     finally:
         if process.poll() is None:
@@ -846,7 +931,7 @@ def test_explicit_host_release_uses_the_existing_bootstrap_and_verified_cache(
             faults["partial"] = archive_key
         failed = command(native_cli, root, environment, "upgrade", "--release", tag)
         assert failed.returncode != 0
-        assert upgrade(native_cli, root, environment, "status") == original
+        assert_upgrade_status(native_cli, root, environment, original)
         contents[archive_key] = archive_bytes
         faults["partial"] = None
     selected = upgrade(native_cli, root, environment, "--release", tag)
@@ -906,26 +991,32 @@ def test_guided_discovery_preview_and_failed_acquisition_reuse_verified_target(
     assert failed.returncode != 0
     failure = json.loads(failed.stdout)
     assert failure["outcome"] == "incomplete"
-    assert failure["selected"] == original
+    assert_selected_pair(failure["selected"], original)
     assert failure["root"] == str(root.resolve())
     assert "inspect" in failure["next_action"]
     assert "rollback" not in failure["next_action"]
     faults["partial"] = None
     view = upgrade(native_cli, root, environment, "--preview")
     assert view["outcome"] == "preview_only"
-    assert view["selected"] == original
+    assert_selected_pair(view["selected"], original)
     assert view["proposed"]["host"]["source_commit"] == "b" * 40
     assert view["proposed"]["guest"] == original["current"]["guest"]
     assert view["observed"]["proxy"]["state"] == "unknown"
     assert not (root / "safeyolo-upgrade").exists()
-    assert upgrade(native_cli, root, environment, "status") == original
+    assert_upgrade_status(native_cli, root, environment, original)
     assert_preserved(root, saved)
     before = len(requests)
     view = upgrade(native_cli, root, environment, "--release", published["tag_name"], "--preview")
     assert view["proposed"]["guest"] == original["current"]["guest"]
     assert archive_key not in requests[before:]
     assert all("/v2/" not in path for path in requests[before:])
-    assert upgrade(native_cli, root, environment, "status") == original
+    human = subprocess.run(
+        [str(native_cli), "--instance-dir", str(root), "upgrade", "--bundle", str(target), "--preview"],
+        env=environment, capture_output=True, text=True, timeout=30,
+    )
+    assert human.returncode == 0, human.stderr
+    assert human.stdout == "Verified upgrade prepared. Selection and running processes are unchanged.\n"
+    assert_upgrade_status(native_cli, root, environment, original)
 
 
 def test_guided_preview_pins_discovered_compatible_guest_and_reports_unknown_discovery(
@@ -946,7 +1037,7 @@ def test_guided_preview_pins_discovered_compatible_guest_and_reports_unknown_dis
     failure = json.loads(failed.stdout)
     assert "compatible guest discovery unavailable" in failure["error"]
     assert "--guest-index" in failure["error"]
-    assert failure["selected"] == original
+    assert_selected_pair(failure["selected"], original)
     archive = compressed_archive(content=b"G2")
     discovered = release(archive, version="guest-2026-11-09.1", compatibility="v2")
     index = discovered.pop("manifests/compat-v1")
@@ -960,7 +1051,7 @@ def test_guided_preview_pins_discovered_compatible_guest_and_reports_unknown_dis
     failure = json.loads(failed.stdout)
     retry = failure["next_action"]["retry_after_inspection"]
     assert retry[retry.index("--guest-index") + 1] == digest(index)
-    assert failure["selected"] == original
+    assert_selected_pair(failure["selected"], original)
     faults["partial"] = None
     assert requests[before:].count(acquisition.PREFIX + "manifests/compat-v2") == 1
     # Retry the exact pinned target even after discovery disappears.
@@ -969,7 +1060,7 @@ def test_guided_preview_pins_discovered_compatible_guest_and_reports_unknown_dis
                    "--guest-index", digest(index), "--preview")
     assert view["proposed"]["guest"]["compatibility"] == "v2"
     assert view["proposed"]["guest"]["index"]["digest"] == digest(index)
-    assert upgrade(native_cli, root, environment, "status") == original
+    assert_upgrade_status(native_cli, root, environment, original)
     assert_preserved(root, saved)
 
 
@@ -999,9 +1090,9 @@ def test_guided_unavailable_host_discovery_retains_explicit_bundle_path(
         assert str(root) in human.stdout and "unavailable" in human.stdout
         assert "Explicit selection: upgrade --release host-COMMIT or --bundle DIRECTORY" in human.stdout
         assert not human.stdout.lstrip().startswith("{")
-        assert upgrade(native_cli, root, environment, "status") == original
+        assert_upgrade_status(native_cli, root, environment, original)
     preview = upgrade(native_cli, root, environment, "--bundle", target, "--preview")
-    assert preview["selected"] == original
+    assert_selected_pair(preview["selected"], original)
     assert preview["outcome"] == "preview_only"
 
 
@@ -1032,7 +1123,7 @@ def test_guided_activation_failure_reports_selected_pair_and_retained_rollback(
         assert "can refuse without changing selection" in failure["next_action"]["limit"]
         assert "only after rollback succeeds" in failure["next_action"]["limit"]
         if coord_state == "compatible":
-            assert upgrade(native_cli, root, environment, "rollback") == original
+            assert_selected_pair(upgrade(native_cli, root, environment, "rollback"), original)
         else:
             store = root / "data/coord/v0.db"
             if prior.resolve() == native_cli.resolve():
@@ -1047,7 +1138,7 @@ def test_guided_activation_failure_reports_selected_pair_and_retained_rollback(
             assert "expected version" in refused.stderr
             assert os.readlink(root / "current") == link
             assert store.read_bytes() == retained
-            assert upgrade(native_cli, root, environment, "status") == failure["selected"]
+            assert_upgrade_status(native_cli, root, environment, failure["selected"], observed=failure["observed"])
         assert_preserved(root, saved)
     finally:
         assert command(native_cli, root, environment, "stop").returncode == 0
@@ -1068,20 +1159,16 @@ def test_terminal_upgrade_can_defer_activation_after_choosing_a_release(
     contents["/repos/craigbalding/safeyolo/releases"] = json.dumps([published]).encode()
     environment = {**environment, "HOME": str(tmp_path / "consumer"),
                    "CURL_CA_BUNDLE": environment["SSL_CERT_FILE"]}
-    terminal, slave = pty.openpty()
-    try:
-        # Choose the displayed default release, then defer activation through
-        # the real terminal interface, without spelling a release identifier.
-        os.write(terminal, b"\nn\n")
-        deferred = subprocess.run([str(native_cli), "--instance-dir", str(root), "upgrade"],
-                                  env=environment, stdin=slave, stderr=slave,
-                                  stdout=subprocess.PIPE, text=True, timeout=30)
-        assert deferred.returncode == 0, deferred.stdout
-        assert "Selection is unchanged" in deferred.stdout
-    finally:
-        os.close(slave)
-        os.close(terminal)
-    assert upgrade(native_cli, root, environment, "status") == original
+    # Select the displayed release, then cancel at its impact review. Saving
+    # with s would select it; this control promises to retain the original pair.
+    instance = SimpleNamespace(root=root, environment=environment)
+    with terminal(instance, command=[str(native_cli), "--instance-dir", str(root), "upgrade"]) as (process, fd, until):
+        until(b"Release [1/q]")
+        os.write(fd, b"1\n")
+        until(b"Choice [q]")
+        os.write(fd, b"q\n")
+        assert wait_terminal_exit(process, fd, bytearray(), timeout=5) == 0
+    assert_upgrade_status(native_cli, root, environment, original)
     assert not (root / "safeyolo-upgrade").exists()
     assert not (root / "data/proxy-process.json").exists()
     assert_preserved(root, saved)
@@ -1099,7 +1186,7 @@ def test_guided_invalid_agent_choice_does_not_select_or_interrupt(
                      "--activate", "--restart-agent", "missing")
     assert failed.returncode != 0
     assert "agent not found: missing" in failed.stderr
-    assert upgrade(native_cli, root, environment, "status") == original
+    assert_upgrade_status(native_cli, root, environment, original)
     assert not (root / "safeyolo-upgrade").exists()
 
 

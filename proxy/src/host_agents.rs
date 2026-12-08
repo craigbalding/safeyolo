@@ -17,7 +17,12 @@ pub(crate) const CONFIGURATION_FIELDS: &[&str] = &[
     "folder",
     "launcher",
     "host_script",
+    "authentication",
     "memory_mb",
+    "kfence_sample_interval_ms",
+    "vmcore",
+    "vmcore_directory",
+    "vmcore_memory_mb",
     "rootfs_overlay",
     "nested_docker",
     "user_default_args",
@@ -29,13 +34,18 @@ pub(crate) const CONFIGURATION_FIELDS: &[&str] = &[
 ];
 
 #[derive(Clone, serde::Serialize)]
-pub(crate) struct Agent {
-    pub(crate) name: String,
-    pub(crate) id: String,
+pub struct Agent {
+    pub name: String,
+    pub id: String,
     pub(crate) folder: Option<String>,
     pub(crate) launcher: Option<String>,
     pub(crate) host_script: Option<String>,
+    pub(crate) authentication: Option<String>,
     pub(crate) memory_mb: Option<i64>,
+    pub(crate) kfence_sample_interval_ms: Option<i64>,
+    pub(crate) vmcore: bool,
+    pub(crate) vmcore_directory: Option<String>,
+    pub(crate) vmcore_memory_mb: Option<i64>,
     pub(crate) rootfs_overlay: Option<String>,
     pub(crate) nested_docker: bool,
     pub(crate) user_default_args: Vec<String>,
@@ -46,6 +56,10 @@ pub(crate) struct Agent {
 
 impl Agent {
     fn from_item(name: String, item: &Item) -> Result<Self, Error> {
+        Self::definition(name, item, true)
+    }
+
+    fn definition(name: String, item: &Item, require_identity: bool) -> Result<Self, Error> {
         let table = item
             .as_table_like()
             .ok_or("agent metadata must be a TOML table")?;
@@ -54,7 +68,9 @@ impl Agent {
             "folder",
             "launcher",
             "host_script",
+            "authentication",
             "rootfs_overlay",
+            "vmcore_directory",
         ] {
             if table.get(key).is_some_and(|item| item.as_str().is_none()) {
                 return Err(format!("agent {key} must be a string").into());
@@ -66,13 +82,42 @@ impl Agent {
         {
             return Err("agent memory_mb must be a positive integer".into());
         }
-        for key in ["dangerously_allow_unowned", "nested_docker"] {
+        for key in ["dangerously_allow_unowned", "nested_docker", "vmcore"] {
             if table.get(key).is_some_and(|item| item.as_bool().is_none()) {
                 return Err(format!("{key} must be a Boolean").into());
             }
         }
         let string = |key| table.get(key).and_then(Item::as_str).map(str::to_owned);
+        if string("authentication")
+            .is_some_and(|mode| !matches!(mode.as_str(), "client" | "host-vault"))
+        {
+            return Err("agent authentication must be client or host-vault".into());
+        }
+        if table
+            .get("kfence_sample_interval_ms")
+            .is_some_and(|item| item.as_integer().is_none_or(|value| value < 0))
+        {
+            return Err("agent kfence_sample_interval_ms must be a nonnegative integer".into());
+        }
         let integer = |key| table.get(key).and_then(Item::as_integer);
+        if table
+            .get("vmcore_memory_mb")
+            .is_some_and(|item| item.as_integer().is_none_or(|value| value <= 0))
+        {
+            return Err("agent vmcore_memory_mb must be a positive integer".into());
+        }
+        let vmcore = table.get("vmcore").and_then(Item::as_bool).unwrap_or(false);
+        if vmcore && string("vmcore_directory").is_none_or(|directory| directory.is_empty()) {
+            return Err(
+                "vmcore capture needs --vmcore-directory for its private durable output".into(),
+            );
+        }
+        if vmcore
+            && integer("vmcore_memory_mb").unwrap_or(crate::kernel_vmcore::DEFAULT_MEMORY_MB)
+                >= integer("memory_mb").unwrap_or(4096)
+        {
+            return Err("capture memory must be smaller than the VM's total memory".into());
+        }
         let strings = |key| -> Result<Vec<String>, Error> {
             let Some(item) = table.get(key) else {
                 return Ok(Vec::new());
@@ -92,11 +137,20 @@ impl Agent {
         };
         Ok(Self {
             name,
-            id: string("agent_id").ok_or("agent identity is missing")?,
+            id: match string("agent_id") {
+                Some(id) => id,
+                None if !require_identity => String::new(),
+                None => return Err("agent identity is missing".into()),
+            },
             folder: string("folder"),
             launcher: string("launcher"),
             host_script: string("host_script"),
+            authentication: string("authentication"),
             memory_mb: integer("memory_mb"),
+            kfence_sample_interval_ms: integer("kfence_sample_interval_ms"),
+            vmcore,
+            vmcore_directory: string("vmcore_directory"),
+            vmcore_memory_mb: integer("vmcore_memory_mb"),
             rootfs_overlay: string("rootfs_overlay"),
             nested_docker: table
                 .get("nested_docker")
@@ -120,6 +174,25 @@ impl Agent {
                 .transpose()?,
         })
     }
+}
+
+/// Project roles have logical names. Durable identity is assigned by adoption,
+/// while their authored launcher/resource fields use the ordinary validator.
+pub(crate) fn check_project(source: &str) -> Result<(), Error> {
+    let document: DocumentMut = source.parse()?;
+    if let Some(agents) = document.get("agents") {
+        for (name, item) in agents
+            .as_table_like()
+            .ok_or("agents must be a table")?
+            .iter()
+        {
+            if !crate::host_platform::valid_agent_name(name) {
+                return Err("invalid logical agent name".into());
+            }
+            Agent::definition(name.into(), item, false)?;
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn policy_path() -> Result<PathBuf, Error> {
@@ -219,10 +292,7 @@ pub(crate) async fn saved_mount(
             (destination, Some(operand))
         }
         "remove" => (crate::host_boot::guest_mount_destination(operand)?, None),
-        _ => return Err(
-            "use agent mounts add|update NAME HOST:GUEST[:ro], or agent mounts remove NAME GUEST"
-                .into(),
-        ),
+        _ => return Err(crate::cli_spec::usage::AGENT_MOUNTS.into()),
     };
     let mut document = read_document(&path)?;
     let before = document.to_string();
@@ -246,21 +316,217 @@ pub(crate) async fn saved_mount(
     )
 }
 
-/// Caller holds the selected agent's setup lock through final publication.
-pub(crate) async fn remove_definition(selected: &Agent, apply: bool) -> Result<(), Error> {
-    let path = policy_path()?;
-    let lock_path = path.clone();
-    let _policy =
-        tokio::task::spawn_blocking(move || crate::approvals::lock_policy(&lock_path)).await??;
-    refresh(selected)?;
-    let mut document = read_document(&path)?;
-    document["agents"]
+/// Keep saved path references stable through publication and optional home deletion.
+pub(crate) struct RemovalPolicy {
+    path: PathBuf,
+    _lock: File,
+}
+
+impl RemovalPolicy {
+    pub(crate) async fn acquire() -> Result<Self, Error> {
+        let path = policy_path()?;
+        let lock_path = path.clone();
+        let lock = tokio::task::spawn_blocking(move || crate::approvals::lock_policy(&lock_path))
+            .await??;
+        Ok(Self { path, _lock: lock })
+    }
+
+    pub(crate) fn agents(&self) -> Result<Vec<Agent>, Error> {
+        list_from(&self.path)
+    }
+
+    /// Rename the saved definition and its identity-bound policy references.
+    /// The caller holds the stopped agent's setup lock and moves its state.
+    pub(crate) fn rename_definition(
+        &self,
+        selected: &Agent,
+        name: &str,
+        apply: bool,
+    ) -> Result<Agent, Error> {
+        refresh_from(&self.agents()?, selected)?;
+        let mut document = read_document(&self.path)?;
+        let original = validate_document(&self.path, &document)?;
+        let agents = document["agents"]
+            .as_table_like_mut()
+            .ok_or("agents table is missing")?;
+        if agents.contains_key(name) {
+            return Err(
+                format!("agent name {name} is already configured; choose an unused name").into(),
+            );
+        }
+        let definition = agents.remove(&selected.name).ok_or("agent not found")?;
+        agents.insert(name, definition);
+        rename_policy_references(&mut document, &original, selected, name, &self.path)?;
+        let agent = Agent::from_item(name.into(), &document["agents"][name])?;
+        validate_document(&self.path, &document)?;
+        if apply {
+            save_document(&self.path, &document)?;
+        }
+        Ok(agent)
+    }
+
+    /// The caller also holds the selected agent's setup lock.
+    pub(crate) fn remove_definition(&self, selected: &Agent, apply: bool) -> Result<(), Error> {
+        refresh_from(&self.agents()?, selected)?;
+        let mut document = read_document(&self.path)?;
+        document["agents"]
+            .as_table_like_mut()
+            .ok_or("agents table is missing")?
+            .remove(&selected.name);
+        validate_document(&self.path, &document).map_err(|error| format!("cannot remove agent {}: {error}. Resolve the reported policy error through its configuration owner before retrying removal; use configure approvals for named approval dependencies", selected.name))?;
+        if apply {
+            save_document(&self.path, &document)?;
+        }
+        Ok(())
+    }
+}
+
+/// A host-owned rename changes names and paths, never grant scopes or lifetimes.
+fn rename_policy_references(
+    document: &mut DocumentMut,
+    original: &crate::policy::Policy,
+    selected: &Agent,
+    name: &str,
+    path: &Path,
+) -> Result<(), Error> {
+    let matches = |current: &str, id: &str| current == selected.name && id == selected.id;
+    for (key, mut grant) in original.support_grants() {
+        let before = grant.revision();
+        if grant.support_instance_id.is_none()
+            && matches(&grant.support.name, &grant.support.agent_id)
+        {
+            grant.support.name = name.into();
+        }
+        for target in &mut grant.targets {
+            if matches(&target.name, &target.agent_id) {
+                target.name = name.into();
+            }
+        }
+        if grant.revision() != before {
+            grant.acknowledgment = Some(grant.revision());
+            document["support_grants"][&key] = value(serde_json::to_string(&grant)?);
+        }
+    }
+    let mut delegation_revisions = std::collections::BTreeMap::new();
+    for (key, original) in original.delegations() {
+        let mut grant = original.clone();
+        for reviewer in &mut grant.reviewers {
+            if reviewer.instance_id.is_none() && matches(&reviewer.name, &reviewer.agent_id) {
+                reviewer.name = name.into();
+            }
+        }
+        for beneficiary in &mut grant.beneficiaries {
+            if matches(&beneficiary.name, &beneficiary.agent_id) {
+                beneficiary.name = name.into();
+            }
+        }
+        for scope in &mut grant.scopes {
+            if let crate::policy::delegation::Scope::DesktopPresent { run, .. } = scope
+                && matches(&run.agent, &run.agent_id)
+            {
+                run.agent = name.into();
+            }
+        }
+        if grant.revision() != original.revision() {
+            grant.acknowledgment = Some(grant.revision());
+            document["approval_delegations"][key] = value(serde_json::to_string(&grant)?);
+        }
+        delegation_revisions.insert(key, grant.revision());
+    }
+    let root = crate::host_platform::config_dir().join("agents");
+    let old_path = root.join(&selected.name).to_string_lossy().into_owned();
+    let new_path = root.join(name).to_string_lossy().into_owned();
+    let relocate = |text: &str| {
+        text.strip_prefix(&old_path)
+            .filter(|tail| tail.is_empty() || tail.starts_with('/') || tail.starts_with(':'))
+            .map(|tail| format!("{new_path}{tail}"))
+    };
+    for (_, agent) in document["agents"]
         .as_table_like_mut()
         .ok_or("agents table is missing")?
-        .remove(&selected.name);
-    validate_document(&path, &document).map_err(|error| format!("cannot remove agent {}: {error}. Resolve the reported policy error through its configuration owner before retrying retirement; use configure approvals for named approval dependencies", selected.name))?;
-    if apply {
-        save_document(&path, &document)?;
+        .iter_mut()
+    {
+        for field in [
+            "folder",
+            "host_script",
+            "rootfs_overlay",
+            "vmcore_directory",
+        ] {
+            if let Some(replacement) = agent.get(field).and_then(Item::as_str).and_then(&relocate) {
+                agent[field] = value(replacement);
+            }
+        }
+        for field in ["mounts", "user_default_args"] {
+            if agent.get(field).is_none() {
+                continue;
+            }
+            if let Some(values) = agent[field].as_array_mut() {
+                for item in values.iter_mut() {
+                    if let Some(replacement) = item.as_str().and_then(&relocate) {
+                        *item = toml_edit::Value::from(replacement);
+                    }
+                }
+            }
+        }
+    }
+    let mut issued = Vec::new();
+    for agent in list_from(path)? {
+        let new_name = if agent.id == selected.id {
+            name
+        } else {
+            &agent.name
+        };
+        for kind in [
+            "network_grants",
+            "credential_grants",
+            "service_grants",
+            "binding_grants",
+            "coord_grants",
+            "desktop_grants",
+        ] {
+            for mut grant in original.issued_access(&agent.name, kind) {
+                let was_current = grant.source_applicable(original);
+                if grant.reviewer.instance_id.is_none()
+                    && matches(&grant.reviewer.name, &grant.reviewer.agent_id)
+                {
+                    grant.reviewer.name = name.into();
+                }
+                if matches(&grant.beneficiary.agent, &grant.beneficiary.agent_id) {
+                    grant.beneficiary.agent = name.into();
+                }
+                if grant.action["agent_id"] == selected.id && grant.action["agent"] == selected.name
+                {
+                    grant.action["agent"] = json!(name);
+                }
+                if grant.action["run"]["agent_id"] == selected.id
+                    && grant.action["run"]["agent"] == selected.name
+                {
+                    grant.action["run"]["agent"] = json!(name);
+                }
+                if was_current && let Some(revision) = delegation_revisions.get(&grant.delegation) {
+                    grant.delegation_revision = revision.clone();
+                }
+                // Move identity-bound records before validating their new table owner.
+                document["agents"][new_name][kind][&grant.approval_id] =
+                    value(serde_json::to_string(&grant)?);
+                issued.push((new_name.to_owned(), kind, was_current, grant));
+            }
+        }
+    }
+    let current = validate_document(path, document)?;
+    for (new_name, kind, was_current, mut grant) in issued {
+        if was_current {
+            grant.policy_revision = crate::approvals::pending::revision(&current, &grant.action)
+                .ok_or("renamed grant policy revision is unavailable")?;
+        } else if grant.source_applicable(&current) {
+            // Renaming back must not revive an older, invalidated source binding.
+            grant.policy_revision = crate::approvals::pending::digest(&json!({
+                "inactive_before_rename":grant.policy_revision,"agent_id":selected.id,
+                "previous_name":selected.name,"name":name
+            }));
+        }
+        document["agents"][&new_name][kind][&grant.approval_id] =
+            value(serde_json::to_string(&grant)?);
     }
     Ok(())
 }
@@ -313,13 +579,58 @@ fn reference_result(result: Result<Value, Error>) -> Value {
 
 /// Local operator configuration only. Executables and arguments are never
 /// accepted by the remote lifecycle API.
-pub(crate) async fn configure(
+pub async fn configure(
     name: &str,
     options: &[(String, String)],
     create: bool,
     factory: Option<(&Path, &str, bool)>,
 ) -> Result<Agent, Error> {
     configure_with_host_state(name, options, create, factory, None).await
+}
+
+/// Prepare the saved selection without changing authority or repeating a
+/// completed host setup. The ordinary setup lock also serializes start.
+pub(crate) async fn prepare_saved(agent: &Agent) -> Result<serde_json::Value, Error> {
+    let directory = crate::host_platform::config_dir()
+        .join("agents")
+        .join(&agent.name);
+    let _setup = crate::host_lifecycle::SetupLock::acquire_in_async(&directory).await?;
+    let current = refresh(agent)?;
+    crate::host_boot::validate(&current)?;
+    let command = directory.join("home/.safeyolo-command");
+    let receipt = crate::guest_commands::read_state(&directory.join("host-setup.json"))?;
+    let identity = current
+        .host_script
+        .as_ref()
+        .map(|_| crate::host_boot::setup_identity(&current))
+        .transpose()?;
+    if command.is_file() && (identity.is_none() || receipt.as_ref() == identity.as_ref()) {
+        return Ok(
+            serde_json::json!({"state":"prepared","reused":true,"source":"existing agent setup"}),
+        );
+    }
+    let runtime = crate::host_lifecycle::runtime(&current).await?;
+    if runtime["runtime_state"] != "stopped" {
+        // Existing agents can predate setup receipts. Keep a working staged
+        // command, while disclosing that its original setup source is unknown.
+        if command.is_file() && receipt.is_none() {
+            return Ok(
+                serde_json::json!({"state":"prepared","reused":true,"source":"existing command; original host setup receipt unavailable"}),
+            );
+        }
+        return Err(format!("agent {} has pending setup; inspect agent diagnostics and stop this agent before staging changed host setup", current.name).into());
+    }
+    if identity.is_none() {
+        return Err(format!("agent {} has no staged command or saved host setup script; use agent configure {} --host-script PATH", current.name,current.name).into());
+    }
+    crate::host_boot::setup(&current, None, Some(false)).await?;
+    if !command.is_file() {
+        return Err(
+            "host setup completed without a staged command; inspect the selected setup script"
+                .into(),
+        );
+    }
+    Ok(serde_json::json!({"state":"prepared","reused":false,"source":"saved agent host setup"}))
 }
 
 /// The first-launch host prompt supplies a scoped choice. Existing explicit
@@ -376,17 +687,39 @@ pub(crate) async fn configure_with_host_state(
                 .to_string_lossy()
                 .as_ref(),
             ),
-            "memory_mb" => {
+            "memory_mb" | "vmcore_memory_mb" => {
                 let memory: i64 = text.parse()?;
                 if memory <= 0 {
-                    return Err("agent memory_mb must be positive".into());
+                    return Err(format!("agent {key} must be positive").into());
                 }
                 value(memory)
             }
-            "dangerously_allow_unowned" | "nested_docker" => value(text.parse::<bool>()?),
+            "dangerously_allow_unowned" | "nested_docker" | "vmcore" => {
+                value(text.parse::<bool>()?)
+            }
+            "vmcore_directory" => value(std::path::absolute(text)?.to_string_lossy().as_ref()),
+            "kfence_sample_interval_ms" => {
+                let interval: i64 = text.parse()?;
+                if interval < 0 {
+                    return Err("agent kfence_sample_interval_ms must be nonnegative".into());
+                }
+                value(interval)
+            }
             "mounts" => {
                 let (_, destination, _) = crate::host_boot::mount(text)?;
                 edit_mounts(&mut document["agents"][name], &destination, Some(text))?;
+                continue;
+            }
+            "remove_mount" => {
+                edit_mounts(
+                    &mut document["agents"][name],
+                    text.trim_end_matches('/'),
+                    None,
+                )?;
+                continue;
+            }
+            "clear_mounts" => {
+                document["agents"][name]["mounts"] = value(toml_edit::Array::new());
                 continue;
             }
             "user_default_args" => {
@@ -397,7 +730,17 @@ pub(crate) async fn configure_with_host_state(
                 }
                 value(array)
             }
+            "launcher" if text.is_empty() => {
+                document["agents"][name]
+                    .as_table_like_mut()
+                    .expect("validated agent table")
+                    .remove("launcher");
+                continue;
+            }
             "launcher" | "host_script" | "rootfs_overlay" => value(text.as_str()),
+            "authentication" if matches!(text.as_str(), "client" | "host-vault") => {
+                value(text.as_str())
+            }
             _ => return Err(format!("unsupported agent setting: {key}").into()),
         };
     }
@@ -420,7 +763,32 @@ pub(crate) async fn configure_with_host_state(
 /// Policy-only overrides do not create host agents. Fresh creation owns ID
 /// assignment; status does not migrate or rewrite configuration.
 pub(crate) fn list() -> Result<Vec<Agent>, Error> {
-    let document = read_document(&policy_path()?)?;
+    list_from(&policy_path()?)
+}
+
+/// Keep the selected custody in the existing agent definition after its client
+/// configuration has been saved. The caller retains this agent's setup lock.
+pub(crate) async fn remember_authentication(
+    selected: &Agent,
+    mode: &str,
+    _setup: &crate::host_lifecycle::SetupLock,
+) -> Result<(), Error> {
+    if !matches!(mode, "client" | "host-vault") {
+        return Err("unknown authentication mode".into());
+    }
+    let path = policy_path()?;
+    let lock_path = path.clone();
+    let _policy =
+        tokio::task::spawn_blocking(move || crate::approvals::lock_policy(&lock_path)).await??;
+    let current = refresh(selected)?;
+    let mut document = read_document(&path)?;
+    document["agents"][&current.name]["authentication"] = value(mode);
+    validate_document(&path, &document)?;
+    save_document(&path, &document)
+}
+
+fn list_from(path: &Path) -> Result<Vec<Agent>, Error> {
+    let document = read_document(path)?;
     let mut agents = Vec::new();
     if let Some(table) = document.get("agents").and_then(Item::as_table_like) {
         for (name, item) in table.iter() {
@@ -468,8 +836,11 @@ pub(crate) fn by_id<'a>(agents: &'a [Agent], id: &str) -> Result<Option<&'a Agen
 
 /// Reread configuration without replacing a previously selected name or ID.
 pub(crate) fn refresh(selected: &Agent) -> Result<Agent, Error> {
-    let agents = list()?;
-    by_id(&agents, &selected.id)?
+    refresh_from(&list()?, selected)
+}
+
+fn refresh_from(agents: &[Agent], selected: &Agent) -> Result<Agent, Error> {
+    by_id(agents, &selected.id)?
         .filter(|current| current.name == selected.name)
         .cloned()
         .ok_or_else(|| {
@@ -733,6 +1104,149 @@ mod tests {
         }).await;
     }
 
+    #[tokio::test]
+    async fn first_use_rename_preserves_acknowledged_delegation_identity_scope_and_expiry() {
+        let root = tempfile::tempdir().unwrap();
+        crate::host_platform::in_instance(root.path().to_owned(), async {
+            let options = [("folder".into(), root.path().to_string_lossy().into_owned())];
+            let alice = configure("alice", &options, true, None).await.unwrap();
+            let bob = configure("bob", &options, true, None).await.unwrap();
+            let mut delegation: crate::policy::delegation::Delegation = serde_json::from_value(json!({
+                "reviewers":[{"name":bob.name,"agent_id":bob.id}],
+                "beneficiaries":[{"name":alice.name,"agent_id":alice.id}],
+                "scopes":[{"type":"network_egress","host":"example.com","ports":[443],"all_ports":false,"actions":["request"]}],
+                "expires_at":"2027-01-01T00:00:00Z","grant_seconds":120,"gateway_once":true,"acknowledgment":null
+            })).unwrap();
+            delegation.acknowledgment = Some(delegation.revision());
+            let path = policy_path().unwrap();
+            let mut document = read_document(&path).unwrap();
+            document["approval_delegations"]["local"] = value(serde_json::to_string(&delegation).unwrap());
+            let mut support: crate::policy::support::Grant = serde_json::from_value(json!({
+                "instance_id":"test-instance","support":{"name":bob.name,"agent_id":bob.id},
+                "targets":[{"name":alice.name,"agent_id":alice.id}],"guest_admin":false,
+                "guest_logs":[],"lifecycle":[],"expires_at":"2027-01-01T00:00:00Z","acknowledgment":null
+            })).unwrap();
+            support.acknowledgment = Some(support.revision());
+            document["support_grants"]["support"] = value(serde_json::to_string(&support).unwrap());
+            save_document(&path, &document).unwrap();
+            let policy = crate::policy::Policy::from_native_path(&path).unwrap();
+            let run = json!({"agent":alice.name,"agent_id":alice.id,"run_id":"0123456789abcdef0123456789abcdef"});
+            let action = json!({"kind":"network_allow","agent":alice.name,"agent_id":alice.id,"run":run,"host":"example.com","port":443,"network_action":"request"});
+            let issued = crate::policy::delegation::IssuedAccess {
+                delegation:"local".into(),delegation_revision:delegation.revision(),
+                reviewer:delegation.reviewers[0].clone(),beneficiary:serde_json::from_value(run).unwrap(),
+                approval_id:"apr-0123456789abcdef0123456789abcdef".into(),
+                policy_revision:crate::approvals::pending::revision(&policy,&action).unwrap(),
+                action,expires_at:Some("2027-01-01T00:00:00Z".into()),option:"run".into(),
+            };
+            assert!(issued.source_applicable(&policy));
+            document["agents"]["alice"]["network_grants"][&issued.approval_id] = value(serde_json::to_string(&issued).unwrap());
+            let mut stale = issued.clone();
+            stale.approval_id = "apr-1123456789abcdef0123456789abcdef".into();
+            stale.policy_revision = "f".repeat(64);
+            assert!(!stale.source_applicable(&policy));
+            document["agents"]["alice"]["network_grants"][&stale.approval_id] = value(serde_json::to_string(&stale).unwrap());
+            save_document(&path,&document).unwrap();
+            let owner = RemovalPolicy::acquire().await.unwrap();
+            let renamed = owner.rename_definition(&alice, "readable", true).unwrap();
+            let policy = crate::policy::Policy::from_native_path(&path).unwrap();
+            let current = &policy.delegations()["local"];
+            assert_eq!(current.beneficiaries[0].name, "readable");
+            assert_eq!(current.beneficiaries[0].agent_id, alice.id);
+            assert_eq!(json!(current.scopes), json!(delegation.scopes));
+            assert_eq!(current.expires_at, delegation.expires_at);
+            assert_eq!(current.grant_seconds, delegation.grant_seconds);
+            assert_eq!(current.acknowledgment.as_deref(), Some(current.revision().as_str()));
+            assert_eq!(policy.evidence_agent_id("readable"), Some(alice.id.as_str()));
+            assert!(policy.evidence_agent_id("alice").is_none());
+            let current_support = policy.support_grants().remove("support").unwrap();
+            assert_eq!(current_support.targets[0].name,"readable");
+            assert_eq!(current_support.targets[0].agent_id,alice.id);
+            assert_eq!(current_support.expires_at,support.expires_at);
+            assert_eq!(current_support.guest_admin,support.guest_admin);
+            assert!(current_support.active());
+            let grants = policy.issued_access("readable","network_grants");
+            let current_issued = grants.iter().find(|grant|grant.approval_id==issued.approval_id).unwrap();
+            assert!(current_issued.source_applicable(&policy));
+            assert_eq!(current_issued.beneficiary.agent,"readable");
+            assert_eq!(current_issued.beneficiary.run_id,issued.beneficiary.run_id);
+            assert_eq!(current_issued.expires_at,issued.expires_at);
+            assert_eq!(current_issued.action["host"],issued.action["host"]);
+            let retained_stale = grants.iter().find(|grant|grant.approval_id==stale.approval_id).unwrap();
+            assert!(!retained_stale.source_applicable(&policy));
+            assert_eq!(retained_stale.expires_at,stale.expires_at);
+            // A stale grant can retain the original name's policy/delegation
+            // revisions. Returning to that name must not make it current again.
+            let mut older = issued.clone();
+            older.approval_id = stale.approval_id.clone();
+            older.beneficiary.agent = "readable".into();
+            older.action["agent"] = json!("readable");
+            older.action["run"]["agent"] = json!("readable");
+            assert!(!older.source_applicable(&policy));
+            let mut document = read_document(&path).unwrap();
+            document["agents"]["readable"]["network_grants"][&older.approval_id] = value(serde_json::to_string(&older).unwrap());
+            save_document(&path,&document).unwrap();
+            let restored = owner.rename_definition(&renamed,"alice",true).unwrap();
+            let restored_policy = crate::policy::Policy::from_native_path(&path).unwrap();
+            let restored_grants = restored_policy.issued_access("alice","network_grants");
+            let inactive = restored_grants.iter().find(|grant|grant.approval_id==older.approval_id).unwrap();
+            assert!(!inactive.source_applicable(&restored_policy));
+            assert_eq!(inactive.expires_at,issued.expires_at);
+            // Invalid acknowledgments cannot be converted into new authority by rename.
+            let mut document = read_document(&path).unwrap();
+            delegation.acknowledgment = None;
+            document["approval_delegations"]["local"] = value(serde_json::to_string(&delegation).unwrap());
+            let invalid = document.to_string();
+            std::fs::write(&path,&invalid).unwrap();
+            assert!(owner.rename_definition(&restored,"another",true).is_err());
+            assert_eq!(std::fs::read_to_string(&path).unwrap(),invalid);
+        }).await;
+    }
+
+    #[tokio::test]
+    async fn home_removal_rechecks_mounts_after_acquiring_the_final_policy_lock() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir(root.path().join("data")).unwrap();
+        std::fs::write(root.path().join("config.toml"), "listeners = []\n").unwrap();
+        crate::host_platform::in_instance(root.path().to_owned(), async {
+            let options = [("folder".into(), root.path().to_string_lossy().into_owned())];
+            let alice = configure("alice", &options, true, None).await.unwrap();
+            configure("bob", &options, true, None).await.unwrap();
+            let shared = root.path().join("agents/alice/home/shared");
+            std::fs::create_dir_all(&shared).unwrap();
+            let evidence = shared.join("project.txt");
+            std::fs::write(&evidence, b"preserve me").unwrap();
+
+            let path = policy_path().unwrap();
+            let other_policy = path.clone();
+            let mount = format!("{}:/reference:ro", shared.display());
+            let expected_mount = mount.clone();
+            // Schedule a competing writer after the first preflight and just
+            // before removal acquires its final policy lock.
+            crate::approvals::before_next_policy_lock(path.clone(), move || {
+                crate::approvals::before_next_policy_lock(other_policy.clone(), move || {
+                    let _lock = crate::approvals::lock_policy(&other_policy).unwrap();
+                    let mut document = read_document(&other_policy).unwrap();
+                    edit_mounts(&mut document["agents"]["bob"], "/reference", Some(&mount))
+                        .unwrap();
+                    validate_document(&other_policy, &document).unwrap();
+                    save_document(&other_policy, &document).unwrap();
+                });
+            });
+
+            let result = crate::host_lifecycle::remove(&alice, true, false)
+                .await
+                .unwrap();
+            assert_eq!(result["failed_stage"], "home_preflight", "{result}");
+            assert_eq!(result["definition_removed"], false);
+            assert_eq!(std::fs::read(&evidence).unwrap(), b"preserve me");
+            let agents = list().unwrap();
+            assert_eq!(agents[0].id, alice.id);
+            assert_eq!(agents[1].mounts, [expected_mount]);
+        })
+        .await;
+    }
+
     #[test]
     fn nested_docker_is_an_explicit_boolean_operator_setting() {
         for (setting, enabled) in [
@@ -756,6 +1270,28 @@ mod tests {
                 .err()
                 .unwrap();
             assert_eq!(error.to_string(), "nested_docker must be a Boolean");
+        }
+    }
+
+    #[test]
+    fn kfence_selection_accepts_zero_and_rejects_invalid_authored_values() {
+        for (authored, interval) in [
+            ("", None),
+            ("kfence_sample_interval_ms=0", Some(0)),
+            ("kfence_sample_interval_ms=100", Some(100)),
+        ] {
+            let document =
+                DocumentMut::from_str(&format!("[agents.work]\nagent_id='ag-work'\n{authored}\n"))
+                    .unwrap();
+            let agent = Agent::from_item("work".into(), &document["agents"]["work"]).unwrap();
+            assert_eq!(agent.kfence_sample_interval_ms, interval);
+        }
+        for authored in ["-1", "'100'", "true", "[]"] {
+            let document = DocumentMut::from_str(&format!(
+                "[agents.work]\nagent_id='ag-work'\nkfence_sample_interval_ms={authored}\n"
+            ))
+            .unwrap();
+            assert!(Agent::from_item("work".into(), &document["agents"]["work"]).is_err());
         }
     }
 

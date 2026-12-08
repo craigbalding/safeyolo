@@ -47,6 +47,12 @@ def relocate_policy_inputs(policy, policy_path):
         key = "path" if source["kind"] == "recorded" else "spec" if source["kind"] == "job" else None
         if key:
             source[key] = str((policy_path.parent / source[key]).resolve())
+        if publication := check.get("publication"):
+            publication["git"] = str((policy_path.parent / publication["git"]).resolve())
+            for entry in publication["files"].values():
+                entry["path"] = str((policy_path.parent / entry["path"]).resolve())
+            for entry in publication.get("evidence", {}).values():
+                entry["path"] = str((policy_path.parent / entry["path"]).resolve())
 
 
 def prepare(args):

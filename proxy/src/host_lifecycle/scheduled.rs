@@ -13,7 +13,7 @@ use std::{path::Path, time::Duration};
 
 pub(crate) use broker::Follow;
 
-pub(crate) const HELP: &str = "safeyolo [--instance-dir PATH] agent lifecycle NAME configure FILE.json\nsafeyolo [--instance-dir PATH] agent lifecycle NAME status|pause|resume\nLifecycle configuration selects on_demand, continuous or scheduled operation, an optional native NATS calendar/timezone, elapsed operating window and stop boundary, and an adopted completion check. The running proxy reconciles schedules. pause disables future scheduled starts; agent stop ends the current run and preserves its schedule. An active run retains its captured cutoff. See docs/worker-lifecycle.md.";
+pub(crate) const HELP: &str = crate::cli_spec::usage::AGENT_LIFECYCLE;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -143,7 +143,7 @@ fn revision(agent: &Agent) -> Result<String, Error> {
     )?))
 }
 
-fn load(conn: &Connection, agent_id: &str) -> Result<Option<Value>, Error> {
+pub(super) fn load(conn: &Connection, agent_id: &str) -> Result<Option<Value>, Error> {
     conn.query_row(
         "SELECT document_json FROM coord_lifecycle WHERE agent_id=?1",
         [agent_id],
@@ -223,7 +223,14 @@ pub(crate) fn work_deferred(
 }
 
 pub(crate) fn observation(root: &Path, agent: &Agent, sandbox_state: &Value) -> Value {
-    let state = retained(root, &agent.id);
+    observation_with_receipt(agent, sandbox_state, retained(root, &agent.id))
+}
+
+pub(super) fn observation_with_receipt(
+    agent: &Agent,
+    sandbox_state: &Value,
+    state: Result<Option<Value>, Error>,
+) -> Value {
     match state {
         Ok(receipt) => {
             if agent.lifecycle.is_none() && receipt.is_none() {

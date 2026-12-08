@@ -15,9 +15,12 @@ use serde_json::{Value, json};
 use zeroize::{Zeroize, Zeroizing};
 
 use super::{Writer, wipe, writer};
-use crate::circuits::CircuitValue;
+use safeyolo_python_json::circuit_value::CircuitValue;
 
 const MAX_LINES: usize = 10_000;
+// Only request-local copies of the authenticated owner's candidate records are
+// retained. Above this budget, linked explain uses the original rescan path.
+const LINK_REPLAY_BYTES: usize = 1 << 20;
 const DRAIN: Duration = Duration::from_millis(500);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -80,10 +83,24 @@ pub(super) fn explain(
         let ids = std::iter::once(request_id)
             .chain(scan.related_ids.iter().map(|id| id.as_str()))
             .collect::<HashSet<_>>();
-        let mut linked = scan_requests(&files, &ids, Some(agent), None)?;
-        linked.read_error |= scan.read_error;
-        linked.incomplete |= scan.incomplete;
-        scan = linked;
+        if let Some(rows) = scan.replay.take() {
+            let mut events = Vec::new();
+            for (id, line) in rows {
+                if ids.contains(id.as_str()) {
+                    // This exact owner-scoped byte sequence passed parse_record above.
+                    let entry = serde_json::from_slice::<Value>(&line)
+                        .expect("validated retained audit record");
+                    events.push(CircuitValue::from(entry));
+                }
+            }
+            wipe(&mut scan.events);
+            scan.events = CircuitValue::Array(events);
+        } else {
+            let mut linked = scan_requests(&files, &ids, Some(agent), None)?;
+            linked.read_error |= scan.read_error;
+            linked.incomplete |= scan.incomplete;
+            scan = linked;
+        }
     }
     let status = if scan.read_error || freshness.is_err() {
         "error"
@@ -130,7 +147,7 @@ fn exists(path: &Path) -> Result<bool> {
     }
 }
 
-pub(super) fn retained(current: &Path, backups: &BigInt) -> Result<Vec<PathBuf>> {
+pub fn retained(current: &Path, backups: &BigInt) -> Result<Vec<PathBuf>> {
     // pathlib.Path("") denotes the current directory, unlike metadata("").
     let current = if current.as_os_str().is_empty() {
         Path::new(".")
@@ -161,11 +178,14 @@ pub(super) fn retained(current: &Path, backups: &BigInt) -> Result<Vec<PathBuf>>
     Ok(files)
 }
 
+type ReplayRow = (Zeroizing<String>, Zeroizing<Vec<u8>>);
+
 struct Scan {
     events: CircuitValue,
     incomplete: bool,
     read_error: bool,
     related_ids: HashSet<String>,
+    replay: Option<Vec<ReplayRow>>,
 }
 impl Drop for Scan {
     fn drop(&mut self) {
@@ -196,7 +216,9 @@ fn scan_requests(
         incomplete: false,
         read_error: false,
         related_ids: HashSet::new(),
+        replay: find_connect_links.map(|_| Vec::new()),
     };
+    let mut budget = LINK_REPLAY_BYTES;
     for path in files {
         let (lines, incomplete) = match tail_file(path) {
             Ok(tail) => tail,
@@ -216,19 +238,15 @@ fn scan_requests(
             if text.trim().is_empty() {
                 continue;
             }
-            let mut entry = CircuitValue::from(
-                super::parse_record(text).map_err(|_| ExplainError(ExplainErrorKind::Value))?,
-            );
-            let object = entry.as_object().expect("validated current audit envelope");
-            let matches = |key, expected: &str| matches!(object.get(key), Some(CircuitValue::Other(Value::String(value))) if value == expected);
-            let owned = agent.is_none_or(|agent| matches("agent", agent));
+            let mut entry =
+                super::parse_record(text).map_err(|_| ExplainError(ExplainErrorKind::Value))?;
+            let owned = agent.is_none_or(|agent| entry["agent"].as_str() == Some(agent));
+            let id = entry["request_id"].as_str();
             if owned
                 && let Some(query) = find_connect_links
-                && matches("event", "traffic.connect_request")
-                && let Some(details) = object.get("details").and_then(CircuitValue::as_object)
-                && let Some(CircuitValue::Other(Value::String(parent))) =
-                    details.get("connect_request_id")
-                && let Some(CircuitValue::Other(Value::String(child))) = object.get("request_id")
+                && entry["event"].as_str() == Some("traffic.connect_request")
+                && let Some(parent) = entry["details"]["connect_request_id"].as_str()
+                && let Some(child) = id
             {
                 let related = if child == query {
                     Some(parent)
@@ -238,20 +256,31 @@ fn scan_requests(
                     None
                 };
                 if let Some(related) = related {
-                    result.related_ids.insert(related.clone());
+                    result.related_ids.insert(related.to_owned());
                 }
             }
-            let selected = object.get("request_id").is_some_and(|id| {
-                matches!(id, CircuitValue::Other(Value::String(id)) if request_ids.contains(id.as_str()))
-            });
-            if owned && selected {
-                let CircuitValue::Array(events) = &mut result.events else {
-                    unreachable!()
-                };
-                events.push(entry);
-            } else {
-                wipe(&mut entry);
+            if owned && let Some(id) = id {
+                if let Some(rows) = &mut result.replay {
+                    let bytes = line
+                        .capacity()
+                        .saturating_add(id.len())
+                        .saturating_add(2 * std::mem::size_of::<ReplayRow>());
+                    if let Some(left) = budget.checked_sub(bytes) {
+                        rows.push((Zeroizing::new(id.to_owned()), line));
+                        budget = left;
+                    } else {
+                        result.replay = None;
+                    }
+                }
+                if request_ids.contains(id) {
+                    let CircuitValue::Array(events) = &mut result.events else {
+                        unreachable!()
+                    };
+                    events.push(CircuitValue::from(entry));
+                    continue;
+                }
             }
+            super::wipe_json(&mut entry);
         }
     }
     Ok(result)
@@ -375,4 +404,5 @@ fn push_line(lines: &mut Lines, line: Zeroizing<Vec<u8>>, incomplete: &mut bool)
 }
 
 #[cfg(test)]
+#[path = "../../component-tests/audit/explain.rs"]
 mod tests;

@@ -53,7 +53,7 @@ pub(super) async fn respond(
             .0
             .render_json(false)
             .map(Zeroizing::new)
-            .map_err(|error| ExplainFailure::Rendering(error.kind()))
+            .map_err(|error| ExplainFailure::Rendering(error.kind().into()))
     })
     .await;
     match result {

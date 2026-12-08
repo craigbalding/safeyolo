@@ -11,23 +11,27 @@ import pytest
 from tests.blackbox import native_credentials
 
 
-@pytest.mark.parametrize("storage_option", [False, True])
+@pytest.mark.parametrize("storage_help_path", [None, ("credentials", "add"), ("credentials",)])
 @pytest.mark.parametrize("write_exit", [0, 1])
 def test_credential_setup_selects_supported_storage_before_one_private_write(
-        tmp_path, monkeypatch, capsys, storage_option, write_exit):
+        tmp_path, monkeypatch, capsys, storage_help_path, write_exit):
     binary = tmp_path / "safeyolo"
     data = tmp_path / "instance/data"
     secrets = {"--value-file": "synthetic-access", "--refresh-token-file": "synthetic-refresh",
                "--client-secret-file": "synthetic-client-secret"}
     writes = []
     inputs = []
+    storage_option = storage_help_path is not None
 
     def run(command, **kwargs):
         if command[1:] == ["--version"]:
             output = "safeyolo 0.1.0 commit=selected profile=production"
-        elif command[1:] == ["credentials", "--help"]:
+        elif command[-1] == "--help":
+            assert tuple(command[1:-1]) in (("credentials", "add"), ("credentials",))
             assert not data.exists()
-            output = "credentials add NAME [--storage local|passphrase]" if storage_option else "credentials add NAME"
+            output = "credentials add NAME"
+            if tuple(command[1:-1]) == storage_help_path:
+                output += " [--storage local|passphrase]"
         else:
             writes.append(command)
             assert ("--storage" in command) == storage_option
@@ -77,7 +81,7 @@ def test_credential_setup_help_failure_stops_before_writing(tmp_path, monkeypatc
         commands.append(command)
         if command[1:] == ["--version"]:
             return subprocess.CompletedProcess(command, 0, "safeyolo 0.1.0 commit=selected profile=production", "")
-        assert command[1:] == ["credentials", "--help"]
+        assert command[1:] in (["credentials", "add", "--help"], ["credentials", "--help"])
         return subprocess.CompletedProcess(command, 1, "private help output", "private help error")
 
     monkeypatch.setattr(native_credentials.subprocess, "run", run)
@@ -85,4 +89,4 @@ def test_credential_setup_help_failure_stops_before_writing(tmp_path, monkeypatc
     with pytest.raises(RuntimeError, match="cannot read credentials help") as error:
         native_credentials.store_credential(data, "fixture", "synthetic-access", binary=tmp_path / "safeyolo")
     assert "private help" not in str(error.value)
-    assert len(commands) == 2 and not data.parent.exists()
+    assert len(commands) == 3 and not data.parent.exists()

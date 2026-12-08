@@ -11,6 +11,8 @@ pub mod approvals;
 pub mod audit;
 mod circuit_runtime;
 pub mod circuits;
+pub use safeyolo_operator_cli::cli_spec;
+mod client_observations;
 pub mod codex_package;
 pub mod coding_client;
 mod command_centre;
@@ -33,6 +35,7 @@ pub mod credential_guard;
 mod credential_hmac;
 pub mod credential_injection;
 pub mod credential_resolver;
+pub mod credential_source;
 mod credential_text;
 pub mod credentials;
 pub mod demo;
@@ -53,7 +56,7 @@ pub mod github_git;
 pub mod grants;
 pub mod guest_acquisition;
 pub mod guest_commands;
-pub mod guest_oci;
+pub use safeyolo_guest_archive::guest_oci;
 mod host_agents;
 mod host_boot;
 mod host_client_auth;
@@ -78,6 +81,7 @@ pub mod mattermost;
 pub mod observations;
 pub mod operator_output;
 mod packet_capture;
+pub use safeyolo_operator_cli::terminal_input;
 pub mod tls_commands;
 mod vm_incidents;
 
@@ -91,14 +95,16 @@ pub fn recover_guest_probe(
 }
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 mod heap_release;
-pub mod host_names;
+pub use safeyolo_inspection::host_names;
 pub mod host_package;
 mod host_platform;
 mod http;
-pub mod http_content;
+pub use safeyolo_inspection::http_content;
 pub mod ignored_host_logger;
-pub mod inspection;
+pub use safeyolo_inspection as inspection;
 pub mod jobs;
+mod kernel_kfence;
+mod kernel_vmcore;
 pub mod memory_monitor;
 mod memory_runtime;
 pub mod metrics;
@@ -116,13 +122,15 @@ mod peer_support;
 pub mod policy;
 pub mod policy_feeds;
 mod policy_runtime;
+pub mod project;
 mod prompt_injection;
 mod provider_stream;
-mod python_json;
+use safeyolo_python_json as python_json;
+mod expiring_access;
 mod python_text;
 pub mod repo_map;
 mod request_headers;
-mod request_logger;
+pub mod request_logger;
 mod request_trace;
 mod security_indicators;
 #[cfg(test)]
@@ -461,6 +469,7 @@ pub(crate) struct Runtime {
     /// Serialize project admission through durable effect recording. This is
     /// process-local; Docker's other administrators retain their own access.
     docker_projects: Arc<tokio::sync::Mutex<()>>,
+    diagnostic_retention: Arc<peer_support::diagnostics::Retention>,
     /// Keep cancelled check cleanup joined across policy reload and shutdown.
     check_tasks: Arc<std::sync::Mutex<tokio::task::JoinSet<()>>>,
     credential_guard: Option<credential_guard::CredentialGuard>,
@@ -872,6 +881,9 @@ impl Runtime {
                 gateway_grants,
                 check_tasks: previous
                     .map(|runtime| runtime.check_tasks.clone())
+                    .unwrap_or_default(),
+                diagnostic_retention: previous
+                    .map(|runtime| runtime.diagnostic_retention.clone())
                     .unwrap_or_default(),
                 docker_projects: previous
                     .map(|runtime| runtime.docker_projects.clone())
@@ -1930,9 +1942,13 @@ async fn accept_agents(
                     };
                     let connection_runtime = runtime.clone();
                     let connection_stop = stop.clone();
+                    let publication_transport = job.as_ref().and_then(|job| job.publication_transport.clone());
                     connections.spawn(async move {
                         let _memory = memory;
                         let tasks = connection_tasks::ConnectionTasks::new(connection_stop.clone());
+                        if let Some(transport) = publication_transport {
+                            let _ = tasks.publication_transport.set(transport);
+                        }
                         if let Some(connection) = &connection {
                             let _ = tasks.ingress.set(connection.clone());
                         }
@@ -2139,6 +2155,7 @@ pub struct Proxy {
     circuit_snapshots: Option<circuit_runtime::Snapshots>,
     coord_delivery: Option<agent_api::coord::outbox::Delivery>,
     coord_federation: Option<agent_api::coord::federation::Running>,
+    resource_sampling: Option<operator_stats::resources::Sampling>,
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     heap_release: Option<heap_release::HeapRelease>,
     service_files: Option<services::CatalogMetadata>,
@@ -2206,6 +2223,7 @@ impl Proxy {
             circuit_snapshots: None,
             coord_delivery: None,
             coord_federation: None,
+            resource_sampling: None,
             #[cfg(all(target_os = "linux", target_env = "gnu"))]
             heap_release: None,
             service_check_at: service_files.as_ref().map(|_| tokio::time::Instant::now()),
@@ -2258,6 +2276,7 @@ impl Proxy {
         startup.record("listeners_readiness");
         proxy.coord_federation =
             agent_api::coord::federation::Running::start(proxy.runtime.clone());
+        proxy.resource_sampling = Some(operator_stats::resources::start(proxy.runtime.clone()));
         {
             let runtime = proxy
                 .runtime
@@ -2670,6 +2689,9 @@ impl Proxy {
     }
 
     pub async fn shutdown(mut self) {
+        if let Some(task) = self.resource_sampling.take() {
+            task.stop().await;
+        }
         self.feed_refresh = policy_feeds::Refresh::default();
         self.signal_follow = signals::Follow::default();
         clear_readiness(&self.readiness_file, &self.default_via);

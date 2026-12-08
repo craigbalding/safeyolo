@@ -9,8 +9,6 @@ use std::{
     time::Duration,
 };
 
-pub(crate) const HELP: &str = "safeyolo [--instance-dir PATH] agent auth NAME [--json]\nsafeyolo [--instance-dir PATH] agent auth NAME --authentication client|host-vault [--credential NAME] [--auth-file HOST_FILE] [--authorize] [--remove-guest-auth] [--storage local|passphrase] [--passphrase-file FILE] [--json]\nWith no options, guide authentication in a host terminal. --json alone reads current state. Changes require a stopped agent and its shipped Codex/Claude setup. --auth-file uses credentials import-client once; import grants no access. --authorize explicitly selects this agent's inference service and credential until revoked/replaced. Existing network, credential and risky-route policy still applies. No host-wide network approval is added. --remove-guest-auth explicitly removes the displayed client authentication inputs; omit it to retain them and refuse a conflicting custody change. Unrelated settings and denies are retained. Later launches fetch a fresh scoped token; after invalidation stop/relaunch the client. Check prior task effects before retrying. No automatic unlock or model-request replay.";
-
 pub(crate) fn client(agent: &host_agents::Agent) -> Result<&'static str, Error> {
     let configured = Path::new(
         agent
@@ -102,23 +100,8 @@ pub(crate) async fn report(agent: &host_agents::Agent) -> Result<Value, Error> {
     }))
 }
 
-fn explain(agent: &host_agents::Agent, client: &str) {
-    println!(
-        "Authentication — {} ({}) at {}. Provider: {client}; service: {client}/inference. Select the credential account by its vault entry or host login file. Provider validity remains unknown until a real request succeeds.",
-        agent.name,
-        agent.id,
-        crate::network_guard::sanitize_with_limit(
-            &host_platform::config_dir().display().to_string(),
-            usize::MAX
-        )
-    );
-    println!(
-        "Client-held authentication stays in the guest and can be read by the guest. Host-vault authentication keeps the selected provider login in the host's encrypted store; the guest receives only this agent's scoped service token. Storage selection happens on first import. Passphrase storage requires explicit unlock after proxy restart or lock. Host login/import leaves the original file unchanged; rotating refresh tokens can make another client using that original login require sign-in again. Import grants no service, network, credential or risky-route approval."
-    );
-}
-
 #[derive(Default)]
-struct Options {
+pub(crate) struct Options {
     mode: Option<String>,
     credential: Option<String>,
     auth_file: Option<PathBuf>,
@@ -136,14 +119,14 @@ fn parse(arguments: &[String]) -> Result<Options, Error> {
             "--json" => {}
             "--authorize" => options.authorize = true,
             "--remove-guest-auth" => options.remove = true,
-            "--authentication" | "--credential" | "--auth-file" | "--storage"
+            "--authentication" | "--auth" | "--credential" | "--auth-file" | "--storage"
             | "--passphrase-file" => {
                 let value = args
                     .next()
                     .ok_or_else(|| format!("{arg} needs a value"))?
                     .clone();
                 let duplicate = match arg.as_str() {
-                    "--authentication" => options.mode.replace(value).is_some(),
+                    "--authentication" | "--auth" => options.mode.replace(value).is_some(),
                     "--credential" => options.credential.replace(value).is_some(),
                     "--auth-file" => options.auth_file.replace(value.into()).is_some(),
                     "--storage" => options.storage.replace(value).is_some(),
@@ -247,6 +230,7 @@ async fn apply(agent: &host_agents::Agent, options: Options) -> Result<(), Error
     // Saved client configuration is the return point. A later failure never
     // replays an import, authorization or client request on the operator's behalf.
     coding_client::configure(&home(&current), client, mode, options.remove)?;
+    host_agents::remember_authentication(&current, mode, &_lock).await?;
     crate::host_boot::setup(&current, None, Some(false)).await?;
     if let Some(source) = source {
         let mut command =
@@ -295,121 +279,352 @@ async fn apply(agent: &host_agents::Agent, options: Options) -> Result<(), Error
     Ok(())
 }
 
-pub(crate) async fn guide(agent: &host_agents::Agent, mode: &str) -> Result<(), Error> {
+pub(crate) enum HostSelection {
+    Selected(Options),
+    Back,
+    Cancelled,
+}
+
+/// Saved authority is only used to resume the appropriate selection screen.
+/// ready() checks the running consumer before any coding-agent launch.
+pub(crate) fn saved_host_binding(agent: &host_agents::Agent, client: &str) -> Result<bool, Error> {
+    let policy = crate::policy::Policy::from_native_path(&host_agents::policy_path()?)?;
+    Ok(policy.service_credential(&agent.name, client).is_some())
+}
+
+fn display_client(client: &str) -> &str {
+    if client == "claude" {
+        "Claude"
+    } else {
+        "Codex"
+    }
+}
+
+async fn metadata() -> Result<Value, Error> {
+    if let Ok(status) = admin("/admin/credentials/status", Method::GET, Value::Null).await {
+        return Ok(status);
+    }
+    let data = crate::native_config::read(&host_platform::config_path())?.data_dir();
+    let availability = match crate::credentials::storage(&data)? {
+        None => "absent",
+        Some(_) if !data.join("credentials.enc").is_file() => "unavailable",
+        Some(crate::credentials::Storage::Passphrase) => "locked",
+        Some(crate::credentials::Storage::Local) => {
+            let records = crate::credentials::open_existing(&data)?
+                .map(|vault| vault.metadata())
+                .transpose()?;
+            return Ok(json!({"availability":"available", "credentials":records}));
+        }
+    };
+    Ok(json!({"availability":availability,"credentials":Value::Null}))
+}
+
+pub(crate) async fn codex_adoption_recorded(agent: &host_agents::Agent) -> bool {
+    let Ok(status) = metadata().await else {
+        return false;
+    };
+    status["credentials"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|entry| {
+            entry["codex"]["agent_id"] == agent.id
+                && entry["codex"]["run_id"].is_null()
+                && (entry["expires_at"].is_null()
+                    || entry["expires_at"].as_str().is_some_and(|expiry| {
+                        time::OffsetDateTime::parse(
+                            expiry,
+                            &time::format_description::well_known::Rfc3339,
+                        )
+                        .is_ok_and(|expiry| expiry > time::OffsetDateTime::now_utc())
+                    }))
+        })
+}
+
+/// Inspect actual sources before asking for a credential name or creating an
+/// agent. This selection grants nothing; apply/authorize revalidate later.
+pub(crate) async fn select_host(client: &str) -> Result<HostSelection, Error> {
+    use crate::{cli_spec, terminal_input};
+    let kind = if client == "claude" {
+        crate::subscription_login::Client::Claude
+    } else {
+        crate::subscription_login::Client::Codex
+    };
+    println!(
+        "{}",
+        cli_spec::template(
+            "credentials",
+            "host_title",
+            &[("client", display_client(client))]
+        )
+    );
+    let status = metadata().await?;
+    let mut entries = status["credentials"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|entry| entry["subscription_client"] == client)
+        .cloned()
+        .collect::<Vec<_>>();
+    entries.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
+    let host_home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+    let host_file = if client == "claude" {
+        host_home.join(".claude/.credentials.json")
+    } else {
+        std::env::var_os("CODEX_HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| host_home.join(".codex"))
+            .join("auth.json")
+    };
+    let found = crate::subscription_login::inspect(&host_file, kind)["state"] == "found";
+    if crate::credential_source::preference(&host_platform::config_path())?
+        == Some(crate::native_config::CredentialSource::Onepassword)
+    {
+        println!(
+            "{}",
+            cli_spec::template(
+                "credentials",
+                "subscription_source",
+                &[("client", display_client(client))]
+            )
+        );
+    }
+    let selected = if entries.is_empty() && !found {
+        let readable = match status["availability"].as_str() {
+            Some("locked") => {
+                println!("{}", cli_spec::template("credentials", "locked", &[]));
+                false
+            }
+            Some("unavailable") => {
+                println!(
+                    "{}",
+                    cli_spec::template("credentials", "host_unavailable", &[])
+                );
+                false
+            }
+            _ => true,
+        };
+        println!(
+            "{}",
+            cli_spec::template(
+                "credentials",
+                if readable {
+                    "host_absent"
+                } else {
+                    "host_sources_unknown"
+                },
+                &[]
+            )
+        );
+        let choice = cli_spec::choose("credentials", "host_absent", &[], None)?;
+        match choice.as_deref() {
+            Some("b") => return Ok(HostSelection::Back),
+            Some("f") => None,
+            _ => return Ok(HostSelection::Cancelled),
+        }
+    } else {
+        for (index, entry) in entries.iter().enumerate() {
+            println!(
+                "  {}  {}  Subscription login",
+                index + 1,
+                crate::operator_output::text(&entry["name"])
+            );
+        }
+        println!(
+            "{}",
+            cli_spec::template(
+                "credentials",
+                if found {
+                    "host_import_found"
+                } else {
+                    "host_import_other"
+                },
+                &[]
+            )
+        );
+        let mut keys = (1..=entries.len())
+            .map(|number| number.to_string())
+            .collect::<Vec<_>>();
+        keys.extend(["i".into(), "b".into()]);
+        let prompt = cli_spec::template(
+            "credentials",
+            "credential_prompt",
+            &[("choices", &keys.join("/"))],
+        );
+        let choice = terminal_input::choice(
+            &prompt,
+            &keys.iter().map(String::as_str).collect::<Vec<_>>(),
+            None,
+            "Choose a displayed credential, i, b or q.",
+        )?;
+        match choice.as_deref() {
+            None => return Ok(HostSelection::Cancelled),
+            Some("b") => return Ok(HostSelection::Back),
+            Some("i") => None,
+            Some(number) => Some(
+                entries[number.parse::<usize>()? - 1]["name"]
+                    .as_str()
+                    .ok_or("credential name unavailable")?
+                    .to_owned(),
+            ),
+        }
+    };
+    let mut options = Options {
+        mode: Some("host-vault".into()),
+        ..Options::default()
+    };
+    if let Some(credential) = selected {
+        options.credential = Some(credential);
+    } else {
+        let source = if found {
+            host_file
+        } else {
+            let Some(source) =
+                terminal_input::prompt(&cli_spec::template("credentials", "host_file", &[]))?
+            else {
+                return Ok(HostSelection::Cancelled);
+            };
+            if source == "q" {
+                return Ok(HostSelection::Cancelled);
+            }
+            PathBuf::from(source)
+        };
+        let observed = crate::subscription_login::inspect(&source, kind);
+        if observed["state"] != "found" {
+            return Err(cli_spec::template(
+                "credentials",
+                "unsupported_login",
+                &[("client", display_client(client))],
+            )
+            .into());
+        }
+        let default = format!("{client}-main");
+        let Some(name) = terminal_input::prompt(&cli_spec::template(
+            "credentials",
+            "import_name_prompt",
+            &[("default", &default)],
+        ))?
+        else {
+            return Ok(HostSelection::Cancelled);
+        };
+        if name == "q" {
+            return Ok(HostSelection::Cancelled);
+        }
+        options.credential = Some(if name.is_empty() { default } else { name });
+        options.auth_file = Some(source);
+        println!(
+            "{}",
+            cli_spec::template("credentials", "import_consent", &[])
+        );
+        if cli_spec::choose("credentials", "import", &[], None)?.as_deref() != Some("y") {
+            return Ok(HostSelection::Cancelled);
+        }
+    }
+    Ok(HostSelection::Selected(options))
+}
+
+pub(crate) async fn authorize_selected(
+    agent: &host_agents::Agent,
+    selection: HostSelection,
+    show_start: bool,
+) -> Result<bool, Error> {
+    use crate::cli_spec;
+    let HostSelection::Selected(mut options) = selection else {
+        return Ok(false);
+    };
     let client = client(agent)?;
-    explain(agent, client);
+    let conflicts = coding_client::conflicts(&home(agent), client)?;
+    if !conflicts.is_empty() {
+        println!(
+            "{}",
+            cli_spec::template(
+                "credentials",
+                "retained_guest",
+                &[("name", &agent.name), ("client", display_client(client))]
+            )
+        );
+        loop {
+            let answer = cli_spec::choose("credentials", "remove_guest", &[], None)?;
+            match answer.as_deref() {
+                Some("d") => {
+                    for path in &conflicts {
+                        println!("{}", crate::operator_output::text(&json!(path)));
+                    }
+                }
+                Some("y") => {
+                    options.remove = true;
+                    break;
+                }
+                _ => {
+                    println!("{}", cli_spec::template("credentials", "guest_kept", &[]));
+                    return Ok(false);
+                }
+            }
+        }
+    }
+    let credential = options
+        .credential
+        .as_deref()
+        .ok_or("credential selection missing")?;
+    println!(
+        "{}",
+        cli_spec::template(
+            "credentials",
+            "authorize",
+            &[
+                ("name", &agent.name),
+                ("credential", credential),
+                ("client", display_client(client))
+            ]
+        )
+    );
+    if cli_spec::choose("credentials", "authorize", &[], None)?.as_deref() != Some("y") {
+        return Ok(false);
+    }
+    options.authorize = true;
+    apply(agent, options).await?;
+    println!(
+        "{}",
+        cli_spec::template(
+            "credentials",
+            if show_start {
+                "authorized"
+            } else {
+                "authorized_launch"
+            },
+            &[
+                ("name", &agent.name),
+                (
+                    "command",
+                    &crate::host_lifecycle::current_instance_command()?
+                )
+            ]
+        )
+    );
+    Ok(true)
+}
+
+pub(crate) async fn guide(agent: &host_agents::Agent, mode: &str) -> Result<(), Error> {
     if mode == "client" {
-        apply(
+        return apply(
             agent,
             Options {
                 mode: Some(mode.into()),
                 ..Options::default()
             },
         )
-        .await?;
-        return Ok(());
+        .await;
     }
-    let conflicts = coding_client::conflicts(&home(agent), client)?;
-    let remove = if conflicts.is_empty() {
-        false
-    } else {
-        println!(
-            "Retained guest authentication: {}. Removing these inputs does not revoke copies already read by the guest.",
-            conflicts.join(", ")
-        );
-        let answer = crate::host_launch::input(
-            "Type remove to remove these inputs, or Enter to keep client-held authentication: ",
-        )?
-        .ok_or("authentication selection cancelled; saved state retained")?;
-        if answer.is_empty() {
-            if coding_client::selected(&home(agent), client)? {
-                return apply(
-                    agent,
-                    Options {
-                        mode: Some("client".into()),
-                        ..Options::default()
-                    },
-                )
-                .await;
-            }
-            return Ok(());
-        }
-        if answer != "remove" {
-            return Err("select remove or Enter; authentication is unchanged".into());
-        }
-        true
-    };
-    if coding_client::selected(&home(agent), client)?
-        && !remove
-        && let Ok(row) = binding(agent, client).await
-        && !row.is_null()
+    if coding_client::selected(&home(agent), client(agent)?)?
+        && binding(agent, client(agent)?)
+            .await
+            .is_ok_and(|binding| !binding.is_null())
     {
-        println!(
-            "Reusing saved host-vault configuration and the current service binding. No login was reimported and no authorization was repeated."
-        );
         return Ok(());
     }
-    println!(
-        "Select an existing vault credential account by name. To import a file-backed host login, enter a new credential name, then select the host file. For a missing login, run the native client's supported login on the host (Codex: codex login; Claude: claude auth login), then return here. The importer does not read a keychain."
-    );
-    let credential =
-        crate::host_launch::input("Vault credential name (Enter: save configuration only): ")?
-            .unwrap_or_default();
-    let mut options = Options {
-        mode: Some(mode.into()),
-        remove,
-        ..Options::default()
-    };
-    if !credential.is_empty() {
-        options.credential = Some(credential);
-        let source = crate::host_launch::input(
-            "Host login file (Enter: use the stored credential without reimporting): ",
-        )?
-        .unwrap_or_default();
-        let selection = if !source.is_empty() {
-            let source = host_input(agent, Path::new(&source))?;
-            let record = crate::subscription_login::import_login(
-                if client == "codex" {
-                    crate::subscription_login::Client::Codex
-                } else {
-                    crate::subscription_login::Client::Claude
-                },
-                options.credential.as_deref().unwrap(),
-                std::fs::File::open(&source)?,
-            )?;
-            options.auth_file = Some(source);
-            json!(record.metadata())
-        } else {
-            let status = admin("/admin/credentials/status", Method::GET, Value::Null).await?;
-            status["credentials"]
-                .as_array()
-                .and_then(|rows| {
-                    rows.iter()
-                        .find(|row| row["name"] == options.credential.as_deref().unwrap())
-                })
-                .cloned()
-                .unwrap_or(Value::Null)
-        };
-        println!(
-            "Selected provider/account metadata: {}. Missing account identity and provider validity remain unknown.",
-            serde_json::to_string(&selection)?
-        );
-        println!(
-            "Authorize only {} ({}) for {client}/inference using vault account {} until revoked or replaced. This replaces that service's previous binding. Existing explicit denies and separate approvals still apply.",
-            agent.name,
-            agent.id,
-            crate::network_guard::sanitize_with_limit(
-                options.credential.as_deref().unwrap(),
-                usize::MAX
-            )
-        );
-        options.authorize = matches!(
-            crate::host_launch::input("Authorize this selected service binding? [y/N] ")?
-                .as_deref(),
-            Some("y" | "yes")
-        );
-    }
-    apply(agent, options).await
+    let selection = select_host(client(agent)?).await?;
+    authorize_selected(agent, selection, true).await?;
+    Ok(())
 }
 
 pub(crate) async fn ready(agent: &host_agents::Agent) -> Result<(), Error> {
@@ -417,7 +632,6 @@ pub(crate) async fn ready(agent: &host_agents::Agent) -> Result<(), Error> {
     if observed["configuration"] != "host-vault" {
         return Ok(());
     }
-    show(&observed)?;
     if observed["vault"]["availability"] == "locked" {
         if crate::host_launch::input("Passphrase vault is locked. Type unlock for the existing hidden passphrase prompt, or Enter to return: ")?.as_deref() == Some("unlock") {
             let status = tokio::process::Command::new(host_platform::config_dir().join("bin/safeyolo"))
@@ -435,7 +649,12 @@ pub(crate) async fn ready(agent: &host_agents::Agent) -> Result<(), Error> {
 
 pub(crate) async fn run(arguments: &[String]) -> Result<i32, Error> {
     if arguments.is_empty() || arguments == ["--help"] {
-        println!("{HELP}");
+        print!(
+            "{}",
+            crate::cli_spec::find(&["agent", "auth"])
+                .expect("compiled command")
+                .help()
+        );
         return Ok(0);
     }
     let name = &arguments[0];
@@ -451,26 +670,77 @@ pub(crate) async fn run(arguments: &[String]) -> Result<i32, Error> {
             return Err("use --json to inspect authentication, or select --authentication for noninteractive setup".into());
         }
         let client = client(&agent)?;
-        explain(&agent, client);
+        if client == "codex" && agent.authentication.as_deref() == Some("client") {
+            crate::host_launch::select_codex_login(&agent).await?;
+            return Ok(0);
+        }
+        if crate::credential_source::select(&host_platform::config_path(), false)
+            .await?
+            .is_none()
+        {
+            return Ok(0);
+        }
+        let observed = crate::host_lifecycle::runtime(&agent).await?;
         let saved = if coding_client::selected(&home(&agent), client)? {
             "host-vault"
         } else {
             "client"
         };
-        let mode = crate::host_launch::input(&format!(
-            "Authentication [client/host-vault, Enter: keep {saved}]: "
-        ))?
-        .unwrap_or_default();
-        if mode.is_empty() {
+        let authentication = if saved == "host-vault" {
+            "host-held configuration saved"
+        } else {
+            "sandbox-held authentication"
+        };
+        println!(
+            "{}",
+            crate::cli_spec::template(
+                "credentials",
+                "auth_status",
+                &[
+                    ("name", &agent.name),
+                    ("authentication", authentication),
+                    (
+                        "client",
+                        if client == "claude" {
+                            "Claude Code"
+                        } else {
+                            "Codex"
+                        }
+                    ),
+                    (
+                        "state",
+                        crate::operator_output::text(&observed["runtime_state"]).as_str()
+                    )
+                ]
+            )
+        );
+        let saved = if coding_client::selected(&home(&agent), client)? {
+            "host-vault"
+        } else {
+            "client"
+        };
+        println!(
+            "{}",
+            crate::cli_spec::template(
+                "launch",
+                "authentication",
+                &[("client", display_client(client))]
+            )
+        );
+        let choice = crate::cli_spec::choose("launch", "authentication", &[], None)?;
+        let mode = match choice.as_deref() {
+            Some("1") => "host-vault",
+            Some("2") => "client",
+            _ => return Ok(0),
+        };
+        if mode == saved && mode == "client" {
             Ok(())
-        } else if matches!(mode.as_str(), "client" | "host-vault") {
-            guide(&agent, &mode).await?;
+        } else {
+            guide(&agent, mode).await?;
             if mode == "client" && client == "codex" {
                 crate::host_launch::select_codex_login(&agent).await?;
             }
             Ok(())
-        } else {
-            Err("select client or host-vault".into())
         }
     } else {
         Ok(())
@@ -490,7 +760,9 @@ pub(crate) async fn run(arguments: &[String]) -> Result<i32, Error> {
             usize::MAX
         ));
     }
-    show(&report)?;
+    if !ok || crate::operator_output::json_requested() || arguments.len() != 1 {
+        show(&report)?;
+    }
     Ok(if ok { 0 } else { 1 })
 }
 

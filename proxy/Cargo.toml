@@ -6,11 +6,25 @@ rust-version = "1.94"
 publish = false
 license-file = "../LICENSE"
 
+[workspace]
+members = ["src/inspection", "src/operator_cli", "project", "python-json", "coord-timeline", "src/audit", "src/circuits", "src/guest_acquisition", "src/host_boot", "github-checks"]
+default-members = ["src/inspection", "src/operator_cli", ".", "project", "python-json", "coord-timeline", "src/audit", "src/circuits", "src/guest_acquisition", "src/host_boot", "github-checks"]
+
 [profile.release.package.safeyolo-proxy]
 # Keep optimized proxy frames useful without rebuilding dependencies with debug info.
 debug = "line-tables-only"
 
 [dependencies]
+safeyolo-github-checks = { path = "github-checks" }
+safeyolo-inspection = { path = "src/inspection" }
+safeyolo-operator-cli = { path = "src/operator_cli" }
+safeyolo-boot = { path = "src/host_boot" }
+safeyolo-guest-archive = { path = "src/guest_acquisition" }
+safeyolo-circuits = { path = "src/circuits" }
+safeyolo-audit-log = { path = "src/audit" }
+safeyolo-project = { path = "project" }
+safeyolo-python-json = { path = "python-json" }
+safeyolo-coord-timeline = { path = "coord-timeline" }
 safeyolo-host-executor = { path = "../host-executor" }
 async-nats = { version = "0.47", default-features = false, features = ["jetstream", "kv", "ring", "nuid", "server_2_10", "server_2_11", "server_2_12"] }
 base64 = "0.23"
@@ -44,6 +58,7 @@ rusqlite = { version = "=0.41.0", default-features = false, features = ["bundled
 schemars = "1.2.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order", "arbitrary_precision", "raw_value"] }
+shlex = "2"
 subtle = "2.6.1"
 tempfile = "3"
 toml_edit = "0.25"
@@ -67,11 +82,13 @@ zstd = { version = "=0.14.3", default-features = false }
 russh = { version = "=0.65.1", default-features = false, features = ["ring"] }
 
 [build-dependencies]
+serde_json = { version = "1", features = ["preserve_order"] }
 sha2 = "0.11"
 
 [dev-dependencies]
-tokio = { version = "1", features = ["test-util"] }
+rusqlite = { version = "=0.41.0", default-features = false, features = ["trace"] }
 toml = { version = "1.1", features = ["preserve_order"] }
+tokio = { version = "1", features = ["test-util"] }
 
 [[bin]]
 name = "safeyolo-proxy"

@@ -68,6 +68,21 @@ def _codex_state(home, *args, check=True):
     return subprocess.run([str(COORD_NATIVE_BINARY), "codex-state", "--home", str(home), *args], capture_output=True, text=True, check=check)
 
 
+@pytest.fixture
+def coord_staging_calls(native_coord_receipts, monkeypatch, tmp_path):
+    calls = tmp_path / "staging-calls"
+    calls.touch()
+    executable = tmp_path / "coord-host"
+    executable.write_text(
+        '#!/bin/bash\n'
+        f'if [ "$1" = stage-runtime ]; then printf "%s\\n" "$2" >> {shlex.quote(str(calls))}; fi\n'
+        f'exec {shlex.quote(str(COORD_NATIVE_BINARY))} "$@"\n'
+    )
+    executable.chmod(0o700)
+    monkeypatch.setenv("SAFEYOLO_COORD_EXECUTABLE", str(executable))
+    return calls
+
+
 @pytest.mark.parametrize("component", [b"ascii", "caf\u00e9".encode(), *[
     pytest.param(value, marks=pytest.mark.skipif(sys.platform == "darwin", reason="APFS filenames require UTF-8"))
     for value in (b"\x80", b"\xff", b"part-\x80\xff")
@@ -129,6 +144,34 @@ def _run_setup(
         text=True,
     )
     return result
+
+
+@pytest.mark.parametrize("script", ["claude-host-setup.sh", "codex-host-setup.sh", "mise-shell-host-setup.sh"])
+@pytest.mark.parametrize("mask", ["0002", "0022", "0077"])
+def test_first_use_shipped_setup_creates_private_managed_directories(tmp_path, script, mask):
+    operator_home, agent_home = tmp_path / "operator", tmp_path / "agent"
+    operator_home.mkdir(mode=0o700)
+    agent_home.mkdir(mode=0o700)
+    env = _setup_env(operator_home, agent_home, tmp_path)
+    env["SAFEYOLO_CLAUDE_COPY_HOST_STATE"] = "0"
+    result = subprocess.run(
+        ["bash", "-c", 'umask "$1"; shift; exec "$@"', "setup-test", mask,
+         str(REPO_ROOT / "contrib" / script)],
+        env=env, capture_output=True, text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    managed = [".safeyolo"]
+    if script != "mise-shell-host-setup.sh":
+        managed += [".local", ".local/bin"]
+    if script.startswith("claude"):
+        managed += [".claude"]
+    elif script.startswith("codex"):
+        managed += [".codex", ".agents", ".agents/skills"]
+    for relative in managed:
+        path = agent_home / relative
+        assert path.stat().st_mode & 0o777 == 0o700, (relative, oct(path.stat().st_mode))
+    assert not (agent_home / ".claude/.credentials.json").exists()
+    assert not (agent_home / ".codex/auth.json").exists()
 
 
 def _host_command(command: Path) -> Path:
@@ -227,6 +270,7 @@ def _assert_managed_context(agent_home: Path, consumer_dir: str | None) -> None:
     if consumer_dir is not None:
         expected_links = {
             "safeyolo": SKILL_LINK_TARGET,
+            "human-acceptance": "/safeyolo/skills/human-acceptance",
             "safeyolo-commission": "/safeyolo/skills/safeyolo-commission",
             "harness-authoring": "/safeyolo/skills/harness-authoring",
         }
@@ -479,6 +523,7 @@ def test_context_staging_is_idempotent_and_preserves_user_files(
 def test_bundled_setup_registers_coord_mcp_idempotently_and_preserves_config(
     tmp_path: Path,
     script_name: str,
+    coord_staging_calls,
 ) -> None:
     operator_home = tmp_path / "operator"
     agent_home = tmp_path / "agent"
@@ -497,6 +542,7 @@ def test_bundled_setup_registers_coord_mcp_idempotently_and_preserves_config(
 
     _run_setup(script_name, operator_home, agent_home, tmp_path)
     _run_setup(script_name, operator_home, agent_home, tmp_path)
+    assert coord_staging_calls.read_text().splitlines() == [str(agent_home)] * 2
 
     staged_shim = agent_home / ".safeyolo/safeyolo-coord"
     staged_launcher = agent_home / ".safeyolo/safeyolo-coord-mcp-launcher"
@@ -528,6 +574,30 @@ def test_bundled_setup_registers_coord_mcp_idempotently_and_preserves_config(
         expected["tool_timeout_sec"] = 330
         assert expected["tool_timeout_sec"] > 300
     assert managed == expected
+
+    # Direct bootstrap stages independently, even after earlier host setup.
+    staged_shim.unlink()
+    subprocess.run([str(COORD_BOOTSTRAP_SOURCE), "--home", str(agent_home),
+                    "--harness", script_name.split("-")[0]],
+                   check=True, capture_output=True, text=True)
+    assert coord_staging_calls.read_text().splitlines() == [str(agent_home)] * 3
+    assert staged_shim.read_bytes() == COORD_GUEST_BINARY.read_bytes()
+
+    # Existing staging never excuses validating a newly selected input. A
+    # refused replacement must leave the published runtime intact.
+    rejected = tmp_path / "rejected-guest"
+    with COORD_GUEST_BINARY.open("rb") as source:
+        rejected.write_bytes(source.read(20))
+    rejected.with_suffix(".version").write_bytes(COORD_GUEST_BINARY.with_suffix(".version").read_bytes())
+    rejected.with_suffix(".sha256").write_text("0" * 64 + "\n")
+    result = subprocess.run([str(COORD_BOOTSTRAP_SOURCE), "--home", str(agent_home),
+                             "--harness", script_name.split("-")[0]],
+                            env={**os.environ, "SAFEYOLO_COORD_GUEST_BINARY": str(rejected)},
+                            capture_output=True, text=True)
+    assert result.returncode != 0 and "differ from their build receipt" in result.stderr
+    assert coord_staging_calls.read_text().splitlines() == [str(agent_home)] * 4
+    assert staged_shim.read_bytes() == COORD_GUEST_BINARY.read_bytes()
+    assert staged_shim.stat().st_mode & 0o777 == 0o755
 
 
 def test_codex_setup_round_trips_multiline_and_quoted_toml(
@@ -902,7 +972,7 @@ def test_pi_setup_is_agent_local_and_launches_with_reviewed_flags(tmp_path: Path
 
 
 @pytest.mark.parametrize("harness_name", ["pi", "claude"])
-def test_pi_coord_setup_stages_the_common_factory_supervisor(tmp_path: Path, harness_name) -> None:
+def test_pi_coord_setup_stages_the_common_factory_supervisor(tmp_path: Path, harness_name, coord_staging_calls) -> None:
     operator_home = tmp_path / "operator"
     agent_home = tmp_path / "agent"
     operator_home.mkdir()
@@ -960,6 +1030,7 @@ def test_pi_coord_setup_stages_the_common_factory_supervisor(tmp_path: Path, har
     )
 
     assert result.returncode == 0, result.stderr
+    assert coord_staging_calls.read_text().splitlines() == [str(agent_home)]
     config = json.loads((agent_home / ".safeyolo/coord-supervisor.json").read_text())
     assert config["harness"] == harness_name
     interactive_command = agent_home / ".safeyolo-interactive-command"
@@ -1283,7 +1354,7 @@ def test_pi_repair_fails_closed_on_checksum_mismatch(tmp_path: Path) -> None:
     assert not list(tmp_path.glob("safeyolo-pi.*"))
 
 
-def test_codex_coord_setup_is_explicit_private_and_idempotent(tmp_path: Path) -> None:
+def test_codex_coord_setup_is_explicit_private_and_idempotent(tmp_path: Path, coord_staging_calls) -> None:
     operator_home = tmp_path / "operator"
     agent_home = tmp_path / "agent"
     operator_home.mkdir()
@@ -1322,6 +1393,7 @@ def test_codex_coord_setup_is_explicit_private_and_idempotent(tmp_path: Path) ->
     config_path = agent_home / ".safeyolo/coord-supervisor.json"
     config = json.loads(config_path.read_text())
     assert first_command == (agent_home / ".safeyolo-command").read_bytes()
+    assert coord_staging_calls.read_text().splitlines() == [str(agent_home)] * 2
     assert first_interactive_command == (agent_home / ".safeyolo-interactive-command").read_bytes()
     assert first_interactive_command != first_command
     assert b'exec "$HOME/.safeyolo/safeyolo-coord" client-exec codex -- codex' in first_interactive_command
@@ -1367,7 +1439,7 @@ def test_fresh_codex_coord_setup_requires_normal_login_first(tmp_path: Path) -> 
     assert "/home/agent/.safeyolo/safeyolo-coord codex-state adopt" in result.stderr
 
 
-def test_codex_coord_setup_stages_one_verified_factory_role(tmp_path: Path) -> None:
+def test_codex_coord_setup_stages_one_verified_factory_role(tmp_path: Path, coord_staging_calls) -> None:
     operator_home = tmp_path / "operator"
     agent_home = tmp_path / "agent"
     operator_home.mkdir()
@@ -1435,6 +1507,7 @@ def test_codex_coord_setup_stages_one_verified_factory_role(tmp_path: Path) -> N
     )
 
     config = json.loads((agent_home / ".safeyolo/coord-supervisor.json").read_text())
+    assert coord_staging_calls.read_text().splitlines() == [str(agent_home)]
     assert config["harness"] == "codex"
     assert config["agent_name"] == "test-agent"
     assert config["rooms"] == ["backlog"]
@@ -1753,7 +1826,7 @@ def test_context_staging_migrates_legacy_managed_skill_link(
         ("claude-host-setup.sh", ".claude"),
     ],
 )
-@pytest.mark.parametrize("skill_name", ["safeyolo", "safeyolo-commission", "harness-authoring", "operator-ux"])
+@pytest.mark.parametrize("skill_name", ["safeyolo", "safeyolo-commission", "harness-authoring", "operator-ux", "human-acceptance"])
 def test_context_staging_refuses_user_owned_safeyolo_skill(
     tmp_path: Path,
     script_name: str,
@@ -2194,7 +2267,7 @@ def test_claude_setup_stages_personal_skills_but_reserves_managed_names(
     personal = operator_home / ".claude/skills/personal/SKILL.md"
     personal.parent.mkdir(parents=True)
     personal.write_text("operator personal skill\n")
-    reserved = ["safeyolo", "safeyolo-lab-controller", "safeyolo-factory", "job-authoring", "safeyolo-commission", "harness-authoring", "operator-ux"]
+    reserved = ["safeyolo", "safeyolo-lab-controller", "safeyolo-factory", "job-authoring", "safeyolo-commission", "harness-authoring", "operator-ux", "human-acceptance"]
     for name in reserved:
         colliding = operator_home / ".claude/skills" / name / "SKILL.md"
         colliding.parent.mkdir(parents=True)
@@ -2217,7 +2290,7 @@ def test_claude_setup_stages_personal_skills_but_reserves_managed_names(
         assert os.readlink(agent_home / ".claude/skills" / name) == f"/safeyolo/skills/{name}"
 
 
-@pytest.mark.parametrize("skill_name", ["safeyolo", "safeyolo-lab-controller", "safeyolo-factory", "job-authoring", "safeyolo-commission", "harness-authoring", "operator-ux"])
+@pytest.mark.parametrize("skill_name", ["safeyolo", "safeyolo-lab-controller", "safeyolo-factory", "job-authoring", "safeyolo-commission", "harness-authoring", "operator-ux", "human-acceptance"])
 @pytest.mark.parametrize("kind", ["directory", "file", "symlink", "parent-symlink"])
 def test_claude_managed_skill_conflicts_preserve_user_paths(tmp_path, skill_name, kind):
     operator, home = tmp_path / "operator", tmp_path / "agent"
@@ -2542,7 +2615,7 @@ def test_factory_skill_is_shared_and_self_contained() -> None:
 
 
 @pytest.mark.parametrize("consumer", ["codex", "claude"])
-@pytest.mark.parametrize("skill_name", ["readme-usability", "operator-ux"])
+@pytest.mark.parametrize("skill_name", ["readme-usability", "operator-ux", "human-acceptance"])
 def test_repository_skill_discovery_and_user_collision(tmp_path, consumer, skill_name):
     source = REPO_ROOT / "cli/src/safeyolo/agent_context/skills" / skill_name
     harness_dir = ".agents" if consumer == "codex" else ".claude"

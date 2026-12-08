@@ -173,6 +173,7 @@ pub enum ResponseOutcome {
 
 #[derive(Debug, Clone, Default)]
 struct Snapshot {
+    verified_policy: Option<(ring::digest::Digest, OffsetDateTime)>,
     grants: Vec<Grant>,
     bindings: Vec<StoredBinding>,
     ephemeral_grants: BTreeSet<String>,
@@ -484,6 +485,73 @@ impl Store {
             .collect())
     }
 
+    pub(crate) fn expiring_access(
+        &self,
+        runtime: &crate::Runtime,
+        policy: &crate::policy::Policy,
+    ) -> Result<Vec<crate::expiring_access::ExpiringAccess>> {
+        let now = OffsetDateTime::now_utc();
+        let reserved = self
+            .lock()?
+            .reservations
+            .keys()
+            .cloned()
+            .collect::<std::collections::BTreeSet<_>>();
+        self.current_grants_for_report(now).map(|listed| {
+            listed
+                .into_iter()
+                .filter(|entry| !entry.expired && !reserved.contains(&entry.grant.grant_id))
+                .filter_map(|entry| gateway_expiry_view(&entry.grant, runtime, policy, now))
+                .collect()
+        })
+    }
+
+    pub(crate) fn extend_expiring_access(
+        &self,
+        runtime: &crate::Runtime,
+        policy: &crate::policy::Policy,
+        request: &crate::expiring_access::Extend,
+        activate: impl FnMut(&str) -> std::result::Result<(), String>,
+    ) -> Result<crate::expiring_access::Extension> {
+        use crate::expiring_access::{Extension, deadline_after};
+        let id = request
+            .id
+            .strip_prefix("gateway-grant:")
+            .ok_or_else(|| invalid("Select a current gateway grant."))?;
+        self.transaction(OffsetDateTime::now_utc(), true, |document, state, context| {
+            if state.reservations.contains_key(id) { return Err(invalid("The grant is in use. Refresh expiring access.")); }
+            let grant = state.grants.iter_mut().find(|grant| grant.grant_id == id)
+                .ok_or_else(|| invalid("The gateway grant ended or was replaced. Refresh expiring access."))?;
+            let now = OffsetDateTime::now_utc();
+            let previous = gateway_expiry_view(grant, runtime, policy, now)
+                .filter(|view| view.revision == request.revision)
+                .ok_or_else(|| invalid("The gateway grant changed or is no longer active. Refresh expiring access."))?;
+            let mut end = parse_expiry(&grant.expires).ok_or_else(|| invalid("Invalid gateway grant expiry."))?;
+            if let Some(encoded) = &grant.delegated {
+                let mut issued: crate::policy::delegation::IssuedAccess = serde_json::from_str(encoded)
+                    .map_err(|_| invalid("Invalid gateway grant authority."))?;
+                if let Some(bound) = issued.expires_at.as_deref().and_then(parse_expiry) {
+                    end = end.min(bound);
+                }
+                if request.add_seconds == 0 || request.add_seconds > issued.max_extension(policy, end, now) {
+                    return Err(invalid("The extension exceeds the current delegation bounds. Refresh expiring access."));
+                }
+                end = deadline_after(end, request.add_seconds)?;
+                issued.extend_expiry(end).map_err(|error| invalid(error.to_string()))?;
+                grant.delegated = Some(serde_json::to_string(&issued).map_err(|_| invalid("Cannot encode gateway grant authority."))?);
+            } else {
+                end = deadline_after(end, request.add_seconds)?;
+            }
+            grant.expires = timestamp(end)?;
+            if !state.ephemeral_grants.contains(id) && !upsert_record(document, &grant.agent, "grants", "grant_id", id, grant_record(grant)?, None, context)? {
+                return Err(invalid("The gateway grant is no longer configured."));
+            }
+            let current = gateway_expiry_view(grant, runtime, policy, now)
+                .ok_or_else(|| invalid("The extended gateway grant is unavailable."))?;
+            Ok(Extension { previous, current })
+        }, activate)
+    }
+
     /// Reporting reads current persisted permissions with this owner's live
     /// sessions. It never saves, activates or reserves a permission.
     pub(crate) fn current_grants_for_report(
@@ -532,19 +600,30 @@ impl Store {
         now: OffsetDateTime,
         skip_unchanged: bool,
         mutate: impl FnOnce(&mut DocumentMut, &mut Snapshot, &mut LargeIntegerContext) -> Result<T>,
-        activate: impl FnMut(&str) -> std::result::Result<(), String>,
+        mut activate: impl FnMut(&str) -> std::result::Result<(), String>,
     ) -> Result<T> {
         let mut current = self.lock()?;
-        let (result, next) = update_policy(
+        let (result, next) = crate::approvals::policy_transaction(
             &self.path,
             skip_unchanged,
-            |document, context| {
-                normalize_legacy_records(document, now, context)?;
-                let mut next = Snapshot::from_document(document, now, Some(&current), context)?;
-                let result = mutate(document, &mut next, context)?;
-                Ok((result, next))
+            |original| {
+                let ((result, mut next), source) =
+                    crate::approvals::prepare_policy_edit(original, |document, context| {
+                        normalize_legacy_records(document, now, context)?;
+                        let mut next =
+                            Snapshot::from_document(document, now, Some(&current), context)?;
+                        let result = mutate(document, &mut next, context)?;
+                        Ok((result, next))
+                    })?;
+                if source == original {
+                    next.verified_policy = Some((
+                        ring::digest::digest(&ring::digest::SHA256, source.as_bytes()),
+                        now,
+                    ));
+                }
+                Ok(((result, next), source))
             },
-            activate,
+            |source, _| activate(source),
         )?;
         *current = next;
         Ok(result)
@@ -946,16 +1025,71 @@ impl Store {
         matches_authority: impl Fn(&Grant) -> bool,
         activate: impl FnMut(&str) -> std::result::Result<(), String>,
     ) -> Result<Option<GrantLease>> {
+        let lease = |(grant, reservation)| GrantLease {
+            grant,
+            reservation,
+            state: Arc::downgrade(&self.state),
+            release_on_drop: true,
+            consume_on_success: true,
+        };
+        let reserve = |state: &mut Snapshot| {
+            let grant = state
+                .grants
+                .iter()
+                .find(|grant| {
+                    grant.matches(scope, now)
+                        && matches_authority(grant)
+                        && match grant.delegated.as_deref() {
+                            None => true,
+                            Some(encoded) => {
+                                authority.is_some_and(|(policy, run, capability, binding)| {
+                                    let Ok(issued) = serde_json::from_str::<
+                                        crate::policy::delegation::IssuedAccess,
+                                    >(encoded) else {
+                                        return false;
+                                    };
+                                    issued.beneficiary == *run
+                                        && issued.active(policy)
+                                        && issued.action["capability"] == capability
+                                        && issued.action["binding_id"].as_str() == binding
+                                })
+                            }
+                        }
+                        && !state.reservations.contains_key(&grant.grant_id)
+                })
+                .cloned()?;
+            let reservation = identifier("use");
+            if grant.scope == GrantScope::Once {
+                state
+                    .reservations
+                    .insert(grant.grant_id.clone(), reservation.clone());
+            }
+            Some((grant, reservation))
+        };
         let expired: Vec<_> = {
-            let state = self.lock()?;
-            state
+            let mut state = self.lock()?;
+            let expired: Vec<_> = state
                 .grants
                 .iter()
                 .filter(|grant| {
                     grant.is_expired(now) && !state.reservations.contains_key(&grant.grant_id)
                 })
                 .cloned()
-                .collect()
+                .collect();
+            if expired.is_empty()
+                && let Some((expected, verified_at)) = state.verified_policy
+                && now >= verified_at
+            {
+                // Use the writer's lock and the actual bytes: an external edit or
+                // replacement must be visible even when size and mtime coincide.
+                let _lock = crate::approvals::lock_policy(&self.path)?;
+                let saved = zeroize::Zeroizing::new(std::fs::read(&self.path)?);
+                if ring::digest::digest(&ring::digest::SHA256, &saved).as_ref() == expected.as_ref()
+                {
+                    return Ok(reserve(&mut state).map(lease));
+                }
+            }
+            expired
         };
         let selected = self.transaction(
             now,
@@ -984,53 +1118,11 @@ impl Store {
                     state.ephemeral_grants.remove(&expired.grant_id);
                     state.reservations.remove(&expired.grant_id);
                 }
-                let Some(grant) = state
-                    .grants
-                    .iter()
-                    .find(|grant| {
-                        grant.matches(scope, now)
-                            && matches_authority(grant)
-                            && match grant.delegated.as_deref() {
-                                None => true,
-                                Some(encoded) => {
-                                    authority.is_some_and(|(policy, run, capability, binding)| {
-                                        let Ok(issued) =
-                                            serde_json::from_str::<
-                                                crate::policy::delegation::IssuedAccess,
-                                            >(encoded)
-                                        else {
-                                            return false;
-                                        };
-                                        issued.beneficiary == *run
-                                            && issued.active(policy)
-                                            && issued.action["capability"] == capability
-                                            && issued.action["binding_id"].as_str() == binding
-                                    })
-                                }
-                            }
-                            && !state.reservations.contains_key(&grant.grant_id)
-                    })
-                    .cloned()
-                else {
-                    return Ok(None);
-                };
-                let reservation = identifier("use");
-                if grant.scope == GrantScope::Once {
-                    state
-                        .reservations
-                        .insert(grant.grant_id.clone(), reservation.clone());
-                }
-                Ok(Some((grant, reservation)))
+                Ok(reserve(state))
             },
             activate,
         )?;
-        Ok(selected.map(|(grant, reservation)| GrantLease {
-            grant,
-            reservation,
-            state: Arc::downgrade(&self.state),
-            release_on_drop: true,
-            consume_on_success: true,
-        }))
+        Ok(selected.map(lease))
     }
     pub fn finish_response(
         &self,
@@ -1108,6 +1200,51 @@ impl Drop for GrantLease {
             state.reservations.remove(&self.grant.grant_id);
         }
     }
+}
+
+fn gateway_expiry_view(
+    grant: &Grant,
+    runtime: &crate::Runtime,
+    policy: &crate::policy::Policy,
+    now: OffsetDateTime,
+) -> Option<crate::expiring_access::ExpiringAccess> {
+    if grant.is_expired(now) {
+        return None;
+    }
+    let mut end = parse_expiry(&grant.expires)?;
+    if let Some(encoded) = &grant.delegated {
+        let issued: crate::policy::delegation::IssuedAccess = serde_json::from_str(encoded).ok()?;
+        if !issued.active(policy)
+            || !crate::approvals::pending::issued_credentials_current(runtime, &issued)
+        {
+            return None;
+        }
+        if let Some(bound) = issued.expires_at.as_deref().and_then(parse_expiry) {
+            end = end.min(bound);
+        }
+    }
+    Some(crate::expiring_access::ExpiringAccess {
+        id: format!("gateway-grant:{}", grant.grant_id),
+        revision: crate::expiring_access::expiry_revision(grant),
+        kind: "gateway_grant".into(),
+        agent: grant.agent.clone(),
+        expires_at: Some(end.unix_timestamp()),
+        end_condition: match grant.scope {
+            GrantScope::Once => Some("One-time grant ends when consumed".into()),
+            GrantScope::Session => Some("Proxy session ends".into()),
+            GrantScope::Remembered => None,
+        },
+        guest_port: None,
+        audience: None,
+        max_add_seconds: grant
+            .delegated
+            .as_deref()
+            .and_then(|encoded| {
+                serde_json::from_str::<crate::policy::delegation::IssuedAccess>(encoded).ok()
+            })
+            .map_or(u32::MAX, |issued| issued.max_extension(policy, end, now)),
+        scope: Some(format!("{} {} {}", grant.service, grant.method, grant.path)),
+    })
 }
 
 fn grant_record(grant: &Grant) -> Result<Json> {

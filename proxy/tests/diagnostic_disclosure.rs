@@ -15,10 +15,448 @@ mod coord;
 mod fixture;
 #[path = "diagnostic_disclosure/incidents.rs"]
 mod incidents;
+#[path = "support/operator_pty.rs"]
+mod operator_pty;
 mod test_owned_endpoint;
 use fixture::{Fixture, HELPER_ID, WORKER_ID};
 const PEER_ID: &str = "ag-33333333333333333333333333333333";
 const RUN: &str = "0123456789abcdef0123456789abcdef";
+
+struct ManagedResourceBroker(std::path::PathBuf);
+struct PausedResourceBroker(i32);
+impl Drop for PausedResourceBroker {
+    fn drop(&mut self) {
+        // Resume only the child suspended by this test, including after failure.
+        unsafe {
+            libc::kill(self.0, libc::SIGCONT);
+        }
+    }
+}
+struct ResourceBrokerChild(std::process::Child);
+impl Drop for ResourceBrokerChild {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+impl Drop for ManagedResourceBroker {
+    fn drop(&mut self) {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_safeyolo"))
+            .env(safeyolo_proxy::host_root::ENVIRONMENT, "1")
+            .arg("--instance-dir")
+            .arg(&self.0)
+            .args(["coord", "stop"])
+            .output();
+        if !output.is_ok_and(|o| o.status.success()) {
+            eprintln!(
+                "owned resource-test broker cleanup failed at {}",
+                self.0.display()
+            );
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn resource_diagnosis_reads_real_nats_backlog_and_jetstream_accounting() {
+    use futures_util::StreamExt;
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+    let f = Fixture::with_installed_settings().await;
+    let binary =
+        std::env::var_os("SAFEYOLO_COORD_NATS_BINARY").expect("set the pinned NATS executable");
+    let ports = [
+        std::net::TcpListener::bind("127.0.0.1:0").unwrap(),
+        std::net::TcpListener::bind("127.0.0.1:0").unwrap(),
+    ];
+    let selected = [
+        ports[0].local_addr().unwrap().port(),
+        ports[1].local_addr().unwrap().port(),
+    ];
+    drop(ports);
+    let saved = safeyolo_proxy::coord_rooms::start(
+        f.root.path(),
+        Some(std::path::Path::new(&binary)),
+        Some(selected[0]),
+        Some(selected[1]),
+    )
+    .await
+    .unwrap();
+    let owned = ManagedResourceBroker(f.root.path().to_owned());
+    let password = zeroize::Zeroizing::new(
+        fs::read_to_string(f.root.path().join("data/coord/nats/creds")).unwrap(),
+    );
+    let client = async_nats::ConnectOptions::new()
+        .user_and_password("safeyolo".into(), password.trim().into())
+        .connect(format!("nats://127.0.0.1:{}", selected[0]))
+        .await
+        .unwrap();
+    let js = async_nats::jetstream::new(client.clone());
+    let stream = js
+        .create_stream(async_nats::jetstream::stream::Config {
+            name: "RESOURCE_TEST".into(),
+            subjects: vec!["resource.test".into()],
+            storage: async_nats::jetstream::stream::StorageType::Memory,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let consumer = stream
+        .create_consumer(async_nats::jetstream::consumer::pull::Config {
+            durable_name: Some("resource-test".into()),
+            ack_wait: Duration::from_millis(50),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    for _ in 0..3 {
+        js.publish(
+            "resource.test",
+            bytes::Bytes::from_static(b"private diagnostic fixture"),
+        )
+        .await
+        .unwrap()
+        .await
+        .unwrap();
+    }
+    let mut delivery = consumer.fetch().max_messages(1).messages().await.unwrap();
+    let _unacked = delivery.next().await.unwrap().unwrap();
+    let mut slow = tokio::io::BufReader::new(
+        tokio::net::TcpStream::connect(("127.0.0.1", selected[0]))
+            .await
+            .unwrap(),
+    );
+    slow.get_mut()
+        .write_all(
+            format!(
+                "CONNECT {}\r\nSUB resource.buffer 1\r\nPING\r\n",
+                json!({"user":"safeyolo","pass":password.trim(),"verbose":false})
+            )
+            .as_bytes(),
+        )
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            let mut line = String::new();
+            assert!(slow.read_line(&mut line).await.unwrap() > 0);
+            if line.trim() == "PONG" {
+                break;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    let payload = bytes::Bytes::from(vec![b'x'; 1024 * 1024]);
+    for _ in 0..16 {
+        client
+            .publish("resource.buffer", payload.clone())
+            .await
+            .unwrap();
+    }
+    client.flush().await.unwrap();
+    let report = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let reply = f.admin("GET", "/admin/resources?deep=true", None).await;
+            assert_eq!(reply.status, 200);
+            let report = reply.json();
+            if report["nats"]["connections_page"]["clients"]
+                .as_array()
+                .is_some_and(|clients| {
+                    clients
+                        .iter()
+                        .any(|c| c["pending_bytes"].as_u64().unwrap_or(0) > 0)
+                })
+            {
+                break report;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the controlled nonreading client must expose pending broker bytes");
+    assert_eq!(report["nats"]["status"], "observed");
+    assert_eq!(report["nats"]["process"]["pid"], saved["pid"]);
+    assert!(report["nats"]["process"]["rss_bytes"].as_u64().unwrap() > 0);
+    assert!(
+        report["nats"]["jetstream"]["memory_bytes"]
+            .as_u64()
+            .unwrap()
+            > 0
+    );
+    assert_eq!(report["nats"]["jetstream"]["file_bytes"], 0);
+    let stream = report["nats"]["jetstream"]["detail"]["streams"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["name"] == "RESOURCE_TEST")
+        .unwrap();
+    assert_eq!(stream["messages"], 3);
+    assert_eq!(stream["consumers"][0]["ack_pending"], 1);
+    assert_eq!(stream["consumers"][0]["pending"], 2);
+    assert!(!report.to_string().contains("private diagnostic fixture"));
+    assert!(!report.to_string().contains(password.trim()));
+    assert!(!report.to_string().contains("resource.buffer"));
+    drop((slow, client, js, consumer, _unacked));
+    let paused = PausedResourceBroker(saved["pid"].as_i64().unwrap() as i32);
+    assert_eq!(unsafe { libc::kill(paused.0, libc::SIGSTOP) }, 0);
+    let unavailable = f.admin("GET", "/admin/resources", None).await.json();
+    assert_eq!(unavailable["nats"]["status"], "unavailable");
+    drop(paused);
+    let recovered = f.admin("GET", "/admin/resources", None).await.json();
+    assert_eq!(recovered["nats"]["status"], "observed");
+    safeyolo_proxy::coord_rooms::stop(f.root.path())
+        .await
+        .unwrap();
+    let stopped = f.admin("GET", "/admin/resources", None).await.json();
+    assert_eq!(stopped["nats"]["status"], "not_configured");
+    // Start the same owned, verified executable/config path without JetStream.
+    // This is a private broker fixture, never a running factory broker.
+    let directory = f.root.path().join("data/coord/nats");
+    let config = directory.join("server.conf");
+    let without_js = fs::read_to_string(&config)
+        .unwrap()
+        .lines()
+        .filter(|line| !line.starts_with("jetstream "))
+        .collect::<Vec<_>>()
+        .join("\n");
+    fs::write(&config, without_js).unwrap();
+    let child = ResourceBrokerChild(
+        std::process::Command::new(directory.join("bin/2.14.5/nats-server"))
+            .args(["--config"])
+            .arg(&config)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    let pid = child.0.id();
+    // Bind the fixture record to this actual Linux process birth, matching the
+    // current production identity producer rather than reusing the stopped PID.
+    let stat = fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
+    let start = stat
+        .rsplit_once(')')
+        .unwrap()
+        .1
+        .split_whitespace()
+        .nth(19)
+        .unwrap();
+    let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id").unwrap();
+    let mut saved = saved;
+    saved["pid"] = json!(pid);
+    saved["token"] = json!(format!("linux:{}:{pid}:{start}", boot.trim()));
+    fs::write(
+        directory.join("process.json"),
+        serde_json::to_vec(&saved).unwrap(),
+    )
+    .unwrap();
+    let disabled = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let report = f
+                .admin("GET", "/admin/resources?deep=true", None)
+                .await
+                .json();
+            if report["nats"]["status"] == "observed" {
+                break report;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(disabled["nats"]["jetstream"]["status"], "disabled");
+    drop(child);
+    drop(owned);
+    f.stop().await;
+}
+
+#[tokio::test]
+async fn resource_diagnosis_uses_the_operator_and_scoped_disclosure_boundaries() {
+    let f = Fixture::with_installed_settings().await;
+    let _runs = runs(&f);
+    for agent in ["helper", "worker", "peer"] {
+        assert_eq!(f.network(agent, f.address).await.status, 428);
+    }
+    let operator = f.admin("GET", "/admin/resources?deep=true", None).await;
+    assert_eq!(operator.status, 200, "{}", operator.json());
+    let report = operator.json();
+    assert_eq!(report["retained_traffic"]["status"], "observed");
+    assert!(report["retained_traffic"]["flows"].as_u64().unwrap() >= 3);
+    assert!(report["proxy_process"]["rss_bytes"].as_u64().unwrap() > 0);
+    assert!(report["retained_traffic"]["duplicates"].is_object());
+    fs::write(f.root.path().join("config.toml"),"policy_file='policy.toml'\nreadiness_file='ready.json'\nadmin_api_token_file='admin_token'\nadmin_port=0\n").unwrap();
+    for structured in [false, true] {
+        let root = f.root.path().to_owned();
+        let output = tokio::task::spawn_blocking(move || {
+            let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_safeyolo"));
+            cmd.env(safeyolo_proxy::host_root::ENVIRONMENT, "1")
+                .arg("--instance-dir")
+                .arg(root)
+                .arg("resources");
+            if structured {
+                cmd.arg("--json");
+            } else {
+                cmd.arg("--deep");
+            }
+            cmd.output().unwrap()
+        })
+        .await
+        .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        if structured {
+            let output: Value = serde_json::from_slice(&output.stdout).unwrap();
+            assert_eq!(output["instance_id"], "sy-11111111111111111111111111111111");
+        } else {
+            let text = String::from_utf8(output.stdout).unwrap();
+            assert!(text.contains("Resource diagnosis for the selected instance"));
+            assert!(text.contains("Largest measured retained payload owners"));
+        }
+    }
+    assert_eq!(
+        f.admin_with_token("wrong", "GET", "/admin/resources", None)
+            .await
+            .status,
+        401
+    );
+    let mut selected = request("resource-subjects", false, vec!["helper"]);
+    selected["scope"]["audit"] = json!(false);
+    selected["scope"]["system_categories"] = json!(["resource_detail"]);
+    let pending = submit(&f, selected).await;
+    let id = pending["approval_id"].as_str().unwrap();
+    let input = json!({"operation_id":"resource-read","grant":id,"filter":{"sources":["resource_detail"],"resource_deep":true}});
+    assert_eq!(query(&f, input.clone()).await.status, 403);
+    let mut broad = request("resource-instance-explanation", false, vec!["helper"]);
+    broad["scope"]["audit"] = json!(false);
+    broad["scope"]["system_categories"] = json!(["resource_instance_detail"]);
+    let broad = submit(&f, broad).await;
+    let broad_id = broad["approval_id"].as_str().unwrap().to_owned();
+    let root = f.root.path().to_owned();
+    let shown_id = broad_id.clone();
+    let (shown, explained) = tokio::task::spawn_blocking(move || {
+        let run = |command: &str| {
+            let output = std::process::Command::new(env!("CARGO_BIN_EXE_safeyolo"))
+                .env(safeyolo_proxy::host_root::ENVIRONMENT, "1")
+                .arg("--instance-dir")
+                .arg(&root)
+                .args(["approvals", command, &shown_id])
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            String::from_utf8(output.stdout).unwrap()
+        };
+        (run("show"), run("explain"))
+    })
+    .await
+    .unwrap();
+    assert!(
+        shown.contains("all instance agents' resource details"),
+        "{shown}"
+    );
+    let explanation = explained;
+    assert!(
+        explanation.contains("All agents in this instance"),
+        "{explanation}"
+    );
+    assert!(explanation.contains("peers outside the selected agents"));
+    assert_eq!(
+        f.admin(
+            "POST",
+            &format!("/admin/approvals/{broad_id}"),
+            Some(json!({"decision":"reject"}))
+        )
+        .await
+        .status,
+        200
+    );
+    assert_eq!(
+        query(
+            &f,
+            json!({"operation_id":"resource-rejected","grant":broad_id})
+        )
+        .await
+        .status,
+        403
+    );
+    approve(&f, id).await;
+    let disclosed = query(&f, input.clone()).await;
+    assert_eq!(disclosed.status, 200, "{}", disclosed.json());
+    let disclosed = disclosed.json();
+    assert!(
+        !disclosed["rows"].as_array().unwrap().is_empty(),
+        "{disclosed}"
+    );
+    for row in disclosed["rows"].as_array().unwrap() {
+        assert_eq!(row["subject_id"], HELPER_ID);
+        let report = &row["record"]["observation"];
+        assert!(report["proxy_process"].is_null());
+        assert!(report["recent"].is_null());
+        assert!(!report.to_string().contains("peer"));
+        assert!(
+            report["retained_traffic"]["contributors"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|r| r["agent"] == "helper")
+        );
+    }
+    let mut wrong = input.clone();
+    wrong["filter"]["subject_ids"] = json!([PEER_ID]);
+    assert_eq!(query(&f, wrong).await.status, 400);
+    let mut outside = input.clone();
+    outside["filter"]["sources"] = json!(["resource_instance_detail"]);
+    assert_eq!(query(&f, outside).await.status, 403);
+    // A cached all-run aggregate must not survive a newly narrowed run scope.
+    let mut proposal = json!({"expected_revision":disclosed["applied_scope"]["acknowledgment"],"grant":disclosed["applied_scope"]});
+    proposal["grant"]["diagnostics"]["runs"][HELPER_ID] = json!([RUN]);
+    let preview = f
+        .admin(
+            "POST",
+            &format!("/admin/support-grants/{id}/preview"),
+            Some(proposal.clone()),
+        )
+        .await;
+    assert_eq!(preview.status, 200, "{}", preview.json());
+    proposal["grant"] = preview.json()["after"].clone();
+    proposal["grant"]["acknowledgment"] = preview.json()["acknowledgment"].clone();
+    proposal["authority"] = preview.json()["authority"].clone();
+    let applied = f
+        .admin(
+            "POST",
+            &format!("/admin/support-grants/{id}/apply"),
+            Some(proposal),
+        )
+        .await;
+    assert_eq!(applied.status, 200, "{}", applied.json());
+    let narrowed = query(&f, input.clone()).await;
+    assert_eq!(narrowed.status, 200, "{}", narrowed.json());
+    assert!(narrowed.json()["rows"].as_array().unwrap().is_empty());
+    let mut fresh = input.clone();
+    fresh["operation_id"] = json!("resource-new-run-selection");
+    let fresh = query(&f, fresh).await;
+    assert_eq!(fresh.status, 200, "{}", fresh.json());
+    assert!(fresh.json()["rows"].as_array().unwrap().iter().any(|row| {
+        row["record"]["observation"]["retained_traffic"]["flows"]
+            .as_u64()
+            .unwrap_or(0)
+            > 0
+    }));
+    let revoked = f
+        .admin(
+            "POST",
+            &format!("/admin/support-grants/{id}/revoke"),
+            Some(json!({"expected_revision":fresh.json()["applied_scope"]["acknowledgment"]})),
+        )
+        .await;
+    assert_eq!(revoked.status, 200, "{}", revoked.json());
+    assert_eq!(query(&f, input).await.status, 403);
+    f.stop().await;
+}
 
 impl Fixture {
     async fn with_installed_settings() -> Self {
@@ -49,11 +487,15 @@ async fn submit(f: &Fixture, value: Value) -> Value {
     response.json()
 }
 async fn approve(f: &Fixture, id: &str) -> Value {
+    let reviewed = f
+        .admin("GET", &format!("/admin/approvals/{id}"), None)
+        .await
+        .json();
     let response = f
         .admin(
             "POST",
             &format!("/admin/approvals/{id}"),
-            Some(json!({"decision":"approve","option":"diagnostics"})),
+            Some(json!({"decision":"approve","option":"diagnostics", "expected_selection_revision":reviewed["result"]["selection_revision"]})),
         )
         .await;
     assert_eq!(response.status, 200, "{}", response.json());
@@ -72,6 +514,174 @@ fn runs(f: &Fixture) -> Vec<controlled_runs::Backend> {
     .iter()
     .map(|(name, id)| controlled_runs::agent_run(f.root.path(), name, id, RUN))
     .collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn diagnostic_primary_review_shows_selected_scope_and_details_never_denies() {
+    let f = Fixture::new().await;
+    let _runs = runs(&f);
+    fs::write(
+        f.root.path().join("config.toml"),
+        format!(
+            "admin_port={}\nadmin_api_token_file='admin_token'\npolicy_file='policy.toml'\n",
+            f.admin
+        ),
+    )
+    .unwrap();
+    let mut selected = request("primary-diagnostic-scope", true, vec!["worker"]);
+    selected["scope"]["runtime"] = json!(true);
+    selected["scope"]["history"]["since"] = json!("2026-01-01T00:00:00Z");
+    let pending = submit(&f, selected.clone()).await;
+    let id = pending["approval_id"].as_str().unwrap();
+    let mut terminal = operator_pty::Terminal::start(f.root.path(), &["watch", "--no-follow"]);
+    let primary = terminal.until(0, "Choice [l]:").await;
+    for expected in [
+        "Subjects: worker",
+        "Evidence sources: retained audit events; current runtime observations",
+        "Historical range: 2026-01-01T00:00:00Z to ",
+        "Access lifetime: until revoked",
+        "Snapshot: one bounded fixed collection",
+        "  d  Deny",
+        "  e  Details",
+    ] {
+        assert!(primary.contains(expected), "{expected}: {primary}");
+    }
+    terminal.send("e\r");
+    terminal.until(0, "Details [b]:").await;
+    let view = f
+        .admin("GET", &format!("/admin/approvals/{id}"), None)
+        .await;
+    assert_eq!(view.json()["status"], "pending");
+    let after = terminal.mark();
+    terminal.send("b\r");
+    terminal.until(after, "Choice [l]:").await;
+    terminal.send("d\r");
+    terminal.until(after, "Denied.").await;
+    terminal.wait_success().await;
+    assert_eq!(
+        f.admin("GET", &format!("/admin/approvals/{id}"), None)
+            .await
+            .json()["status"],
+        "rejected"
+    );
+    assert_eq!(
+        query(
+            &f,
+            json!({"operation_id":"denied-primary-read","grant":id,"limit":200})
+        )
+        .await
+        .status,
+        403
+    );
+    selected["operation_id"] = json!("explicit-new-diagnostic-request");
+    let requested = submit(&f, selected).await;
+    assert_ne!(requested["approval_id"], id);
+    assert_eq!(
+        f.admin("GET", &format!("/admin/approvals/{id}"), None)
+            .await
+            .json()["status"],
+        "rejected"
+    );
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn diagnostic_changed_selection_requires_fresh_terminal_review_and_revision() {
+    let f = Fixture::new().await;
+    let _runs = runs(&f);
+    fs::write(
+        f.root.path().join("config.toml"),
+        format!(
+            "admin_port={}\nadmin_api_token_file='admin_token'\npolicy_file='policy.toml'\n",
+            f.admin
+        ),
+    )
+    .unwrap();
+    let selected = request(
+        "changed-diagnostic-selection",
+        true,
+        vec!["worker", "helper"],
+    );
+    let pending = submit(&f, selected.clone()).await;
+    let id = pending["approval_id"].as_str().unwrap();
+    let worker = f.admin("POST", &format!("/admin/approvals/{id}/diagnostic-selection"), Some(json!({
+        "expected_authority_digest":pending["authority_digest"], "expected_selection_revision":null,
+        "subject_ids":[WORKER_ID], "scope":selected["scope"], "expires_at":null,
+    }))).await;
+    assert_eq!(worker.status, 200, "{}", worker.json());
+    let mut terminal = operator_pty::Terminal::start(f.root.path(), &["watch", "--no-follow"]);
+    let primary = terminal.until(0, "Choice [l]:").await;
+    assert!(primary.contains("Subjects: worker"), "{primary}");
+    assert!(!primary.contains("Subjects: helper"), "{primary}");
+    let helper = f
+        .admin(
+            "POST",
+            &format!("/admin/approvals/{id}/diagnostic-selection"),
+            Some(json!({
+                "expected_authority_digest":pending["authority_digest"],
+                "expected_selection_revision":worker.json()["result"]["selection_revision"],
+                "subject_ids":[HELPER_ID], "scope":selected["scope"], "expires_at":null,
+            })),
+        )
+        .await;
+    assert_eq!(helper.status, 200, "{}", helper.json());
+    // The owner also refuses a narrowing between a caller's read and decision,
+    // and a caller cannot bypass that check by omitting the reviewed revision.
+    for revision in [
+        Value::Null,
+        worker.json()["result"]["selection_revision"].clone(),
+    ] {
+        let stale = f.admin("POST", &format!("/admin/approvals/{id}"), Some(json!({
+            "decision":"approve", "option":"diagnostics", "expected_selection_revision":revision,
+        }))).await;
+        assert_eq!(stale.status, 409, "{}", stale.json());
+        assert!(
+            stale.json()["error"]
+                .as_str()
+                .unwrap()
+                .contains("selection changed")
+        );
+    }
+    let after = terminal.mark();
+    terminal.send("a\r");
+    terminal.until(after, "No decision was applied.").await;
+    assert_eq!(
+        f.admin("GET", &format!("/admin/approvals/{id}"), None)
+            .await
+            .json()["status"],
+        "pending"
+    );
+    assert_eq!(
+        query(&f, json!({"operation_id":"stale-view-read", "grant":id}))
+            .await
+            .status,
+        403
+    );
+    let after = terminal.mark();
+    terminal.send("r\r");
+    let refreshed = terminal.until(after, "Choice [l]:").await;
+    assert!(
+        refreshed[after..].contains("Subjects: helper"),
+        "{refreshed}"
+    );
+    terminal.send("a\r");
+    terminal.wait_success().await;
+    let approved = f
+        .admin("GET", &format!("/admin/approvals/{id}"), None)
+        .await
+        .json();
+    assert_eq!(approved["status"], "approved", "{approved}");
+    assert_eq!(
+        approved["result"]["disclosure"]["targets"],
+        json!([{"name":"helper","agent_id":HELPER_ID}])
+    );
+    assert_eq!(
+        query(&f, json!({"operation_id":"fresh-view-read", "grant":id}))
+            .await
+            .status,
+        200
+    );
+    f.stop().await;
 }
 
 #[test]
@@ -619,5 +1229,90 @@ async fn operator_narrows_the_canonical_request_and_sources_fail_honestly_withou
     let loss = query(&f, json!({"operation_id":"lost-source","grant":missing})).await;
     assert_eq!(loss.status, 200, "{}", loss.json());
     assert_eq!(loss.json()["sources"][0]["status"], "unavailable");
+    f.stop().await;
+}
+
+#[tokio::test]
+#[ignore = "manual retained diagnostic scaling measurement"]
+async fn measure_diagnostic_query_and_continuation() {
+    use std::time::Instant;
+    let f = Fixture::with_installed_settings().await;
+    let _runs = runs(&f);
+    assert_eq!(f.network("worker", f.address).await.status, 428);
+    let mut definition = request("profile", false, vec!["worker", "helper"]);
+    definition["scope"]["runtime"] = json!(true);
+    let pending = submit(&f, definition).await;
+    let id = pending["approval_id"].as_str().unwrap();
+    approve(&f, id).await;
+    let retained = f.root.path().join("data/support-diagnostics");
+    fs::create_dir_all(&retained).unwrap();
+    let at = time::OffsetDateTime::now_utc().unix_timestamp();
+    let fixture = json!({"retain_until":at+50000,"rows":["x".repeat(32768)]}).to_string();
+    let audit = f.root.path().join("audit.jsonl");
+    let row = fs::read_to_string(&audit)
+        .unwrap()
+        .lines()
+        .find(|line| line.contains("worker"))
+        .unwrap()
+        .to_string()
+        + "\n";
+    let fixed = json!({"operation_id":"fixed-page","grant":id,"limit":1});
+    let first = query(&f, fixed.clone()).await;
+    assert_eq!(first.status, 200);
+    let first = first.json();
+    let mut fixed = fixed;
+    fixed["page_token"] = first["next_page_token"].clone();
+    assert!(fixed["page_token"].is_string());
+    for (count, rotations, records) in [(30, 1, 100), (300, 4, 1000)] {
+        for i in 0..count {
+            let path = retained.join(format!("diagnostic-fixture-{i}.json"));
+            if !path.exists() {
+                fs::write(path, &fixture).unwrap();
+            }
+        }
+        let mut elapsed = Vec::new();
+        for _ in 0..4 {
+            let start = Instant::now();
+            let page = query(&f, fixed.clone()).await;
+            elapsed.push(start.elapsed().as_micros());
+            assert_eq!(page.status, 200);
+            assert_eq!(page.json()["collection_id"], first["collection_id"]);
+            assert_eq!(page.json()["total_matches"], first["total_matches"]);
+        }
+        eprintln!(
+            "fixed page unrelated={count} cold_us={} warm_us={:?}",
+            elapsed[0],
+            &elapsed[1..]
+        );
+        for r in 1..=rotations {
+            fs::write(
+                audit.with_extension(format!("jsonl.{r}")),
+                row.repeat(records),
+            )
+            .unwrap();
+        }
+        let query_input = json!({"operation_id":format!("profile-{count}"),"grant":id,"limit":1});
+        let start = Instant::now();
+        let initial = query(&f, query_input.clone()).await;
+        assert_eq!(initial.status, 200, "{}", initial.json());
+        let cold = start.elapsed();
+        let initial = initial.json();
+        let expected = initial["total_matches"].clone();
+        let mut next = query_input;
+        next["page_token"] = initial["next_page_token"].clone();
+        let start = Instant::now();
+        for _ in 0..3 {
+            let page = query(&f, next.clone()).await;
+            assert_eq!(page.status, 200, "{}", page.json());
+            assert_eq!(page.json()["total_matches"], expected);
+        }
+        eprintln!(
+            "diagnostics unrelated={count} retained_bytes={} rotations={rotations} audit_rows={} fresh_ms={} continuation_mean_ms={}",
+            fixture.len() * count,
+            rotations * records,
+            cold.as_millis(),
+            start.elapsed().as_millis() / 3
+        );
+    }
     f.stop().await;
 }

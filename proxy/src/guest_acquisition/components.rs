@@ -19,7 +19,7 @@ use super::*;
 #[path = "guided.rs"]
 mod guided;
 
-pub(super) const HELP: &str = "safeyolo [--instance-dir PATH] upgrade\nsafeyolo [--instance-dir PATH] upgrade releases\nsafeyolo [--instance-dir PATH] upgrade [--release host-COMMIT | --bundle DIRECTORY] [--guest-index sha256:DIGEST] --preview\nsafeyolo [--instance-dir PATH] upgrade [--release host-COMMIT | --bundle DIRECTORY] [--guest-index sha256:DIGEST] --activate [--restart-agent NAME]...\nWithout options, choose a published production host in a terminal, inspect its impact, then choose when to activate and which agents to restart.\n--preview acquires and verifies inputs without changing selection or interrupting processes. --activate performs the displayed stop/select/start operations without a prompt. Without an explicit target these options choose the newest supported published host.\nThe guided path retains a compatible guest or resolves the target host compatibility tag once and pins its OCI index. Unknown discovery retains the explicit selection path.\nsafeyolo [--instance-dir PATH] upgrade status\nsafeyolo [--instance-dir PATH] upgrade --release host-COMMIT [--guest-index sha256:DIGEST]\nsafeyolo [--instance-dir PATH] upgrade --bundle UNPACKED_DIRECTORY [--guest-index sha256:DIGEST]\nsafeyolo [--instance-dir PATH] upgrade rollback\nSelect an explicit host release or verified local bundle. Keep the installed guest unless --guest-index selects another OCI index.\nValidate and stage the complete compatible pair before activation. Existing processes keep running; restart the proxy and agents to use the selected components.\nRollback validates the previous host against retained Coord state before restoring the host/guest pair without a download. An incompatible or unavailable store check leaves selection unchanged; keep the selected host or use a newer compatible bundle. Component rollback does not reverse later store or user-state changes. Configuration, credentials, logs and agent homes stay in ROOT.\nGuest-only changes remain available through guest upgrade and guest rollback.\nFor an older host without this command, run a new bundle's bin/safeyolo --instance-dir PATH upgrade --bundle UNPACKED_DIRECTORY.\nThe first upgrade retains ROOT/safeyolo-upgrade. Use ROOT/safeyolo-upgrade status, --release, --bundle or rollback even after selecting an older host.\nKeep ROOT/versions, ROOT/host-packages and ROOT/upgrade-tools: active, rollback and upgrade commands use them.";
+pub(super) const HELP: &str = crate::cli_spec::usage::UPGRADE;
 
 // These are the host payload paths produced by build_host_packages.sh.
 const HOST_PATHS: &[&str] = &[
@@ -46,7 +46,7 @@ fn legacy_installer_omissions(package: &Path) -> bool {
     })
 }
 
-fn hash_file(path: &Path) -> Result<String, Error> {
+pub(crate) fn hash_file(path: &Path) -> Result<String, Error> {
     let mut input = fs::File::open(path)?;
     let mut hash = Context::new(&SHA256);
     let mut buffer = [0_u8; 64 * 1024];
@@ -602,7 +602,9 @@ pub(super) async fn run(root: &Path, arguments: &[OsString]) -> Result<(), Error
     // The same lock serializes existing guest-only upgrades and complete pairs.
     let _lock = crate::host_platform::lock_host_state(&root.join("guest-install.lock"))?;
     if status_requested {
-        show_status(&status(&root)?)?;
+        let mut current = status(&root)?;
+        current["observed"] = guided::observations(&root).await;
+        show_status(&current)?;
         return Ok(());
     }
     if rollback_requested {
@@ -798,6 +800,73 @@ pub(super) fn show_status(value: &Value) -> Result<(), Error> {
     use crate::operator_output::{field, text};
     if crate::operator_output::json_requested() {
         return crate::operator_output::json(value);
+    }
+    if value["outcome"] == "preview_only" {
+        println!("{}", crate::cli_spec::template("upgrade", "preview", &[]));
+        if value["effect"]["rollback"] == CURRENT_ONLY_ROLLBACK_NOTICE {
+            field("Instance", &value["root"]);
+            println!("{CURRENT_ONLY_ROLLBACK_NOTICE}");
+        }
+        return Ok(());
+    }
+    if value["current"].is_object() && value["observed"].is_object() {
+        let release = value["current"]["host"]["source_commit"]
+            .as_str()
+            .map(|commit| format!("host-{commit}"))
+            .unwrap_or_else(|| "unknown".into());
+        let proxy = &value["observed"]["proxy"];
+        let running = if proxy["state"] == "running" && proxy["matches_selected_host"] == true {
+            "selected host".to_owned()
+        } else if proxy["state"] == "running" {
+            format!("host-{}", text(&proxy["host"]["source_commit"]))
+        } else {
+            text(&proxy["state"])
+        };
+        println!(
+            "{}",
+            crate::cli_spec::template(
+                "upgrade",
+                "status",
+                &[("release", &release), ("proxy", &running)]
+            )
+        );
+        if let Some(agents) = value["observed"]["agents"].as_array() {
+            let current = agents
+                .iter()
+                .filter(|agent| {
+                    agent["runtime"]["runtime_state"] == "running"
+                        && agent["running_inputs"]["matches_selected_inputs"] == true
+                })
+                .count();
+            println!(
+                "{}",
+                crate::cli_spec::template(
+                    "upgrade",
+                    "current_agents",
+                    &[("count", &current.to_string())]
+                )
+            );
+            for agent in agents.iter().filter(|agent| {
+                agent["runtime"]["runtime_state"] != "stopped"
+                    && agent["running_inputs"]["matches_selected_inputs"] != true
+            }) {
+                println!(
+                    "{}",
+                    crate::cli_spec::template(
+                        "upgrade",
+                        "other_agent",
+                        &[
+                            ("name", &text(&agent["name"])),
+                            ("state", &text(&agent["runtime"]["runtime_state"])),
+                            ("inputs", &text(&agent["running_inputs"]["state"]))
+                        ]
+                    )
+                );
+            }
+        } else {
+            field("Agent observations", &value["observed"]["agents"]);
+        }
+        return Ok(());
     }
     field("Instance", &value["root"]);
     field("State", &value["state"]);

@@ -380,3 +380,49 @@ async fn circuit_audit_failure_preserves_partial_state_and_later_stats() {
     proxy.shutdown().await;
     assert!(!directory.path().join("alice.sock").exists());
 }
+
+#[tokio::test]
+async fn expiring_access_api_renews_a_declaration_and_audits_without_exposing_its_context() {
+    let directory = tempfile::tempdir().unwrap();
+    let proxy = Proxy::start(config(directory.path())).await.unwrap();
+    let runtime = proxy.runtime.read().unwrap().clone();
+    seed(&runtime);
+    let route = "/admin/expiring-access";
+    assert_eq!(stats_at(&runtime, route, false).await.0, 401);
+    let (status, snapshot) = stats_at(&runtime, route, true).await;
+    assert_eq!(status, 200);
+    let items = snapshot["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1);
+    let item = &items[0];
+    assert_eq!(item["kind"], "test_context");
+    assert_eq!(item["agent"], "alice");
+    assert!(item.get("context").is_none());
+    let body = json!({"id":item["id"],"revision":item["revision"],"add_seconds":60}).to_string();
+    let request = format!(
+        "POST {route} HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {TOKEN}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    let send = || async {
+        exchange(
+            TcpStream::connect(runtime.admin_address.unwrap())
+                .await
+                .unwrap(),
+            request.as_bytes(),
+        )
+        .await
+    };
+    let (status, body) = send().await;
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    let updated: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(updated["extension"]["current"]["id"], item["id"]);
+    assert_eq!(updated["extension"]["current"]["revision"], 2);
+    assert_eq!(send().await.0, 409);
+    let audit = records(directory.path())
+        .into_iter()
+        .find(|row| row["event"] == "admin.expiring_access_extended")
+        .unwrap();
+    assert_eq!(audit["details"]["operator"], "operator");
+    assert_eq!(audit["details"]["extension"], updated["extension"]);
+    assert!(!audit.to_string().contains("run=live"));
+    proxy.shutdown().await;
+}

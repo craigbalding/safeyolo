@@ -12,6 +12,20 @@ pub(crate) fn recorded(run: &Value) -> Value {
     shares.clone()
 }
 
+pub(crate) fn observed(name: &str, run: &Value) -> Value {
+    #[cfg(target_os = "linux")]
+    {
+        let mut shares = recorded(run);
+        crate::linux_host::shares::observe(name, run, &mut shares);
+        shares
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = name;
+        recorded(run)
+    }
+}
+
 fn validate_writable_source(source: &Path) -> Result<(), Error> {
     let mut scripts = Vec::new();
     for agent in host_agents::list()? {
@@ -124,16 +138,19 @@ pub(crate) async fn operate(
         return Err("sandbox incarnation changed while waiting for its lifecycle lock; no mount was changed".into());
     }
     let observed = host_runs::observe(&agent.name).await;
-    if observed["runtime_state"] != "running"
-        || observed["run_id"] != run["run_id"]
-        || run["agent_id"] != agent.id
-    {
-        return Err("live mounts require this agent's verified running sandbox; inspect agent status. No mount or saved configuration was changed".into());
+    const VERIFY_RUN: &str = "live mounts require this agent's verified running sandbox; inspect agent status. No mount or saved configuration was changed";
+    if observed["run_id"] != run["run_id"] || run["agent_id"] != agent.id {
+        return Err(VERIFY_RUN.into());
     }
     let generation = run["run_id"]
         .as_str()
         .ok_or("sandbox generation is missing")?;
     let change = async {
+        // Even when guest control is unavailable, the host can report a
+        // dead gofer for this same run without attempting a mount mutation.
+        if observed["runtime_state"] != "running" {
+            return Err(VERIFY_RUN.into());
+        }
         if operation == "mount" {
             let (source, target, read_only) = host_boot::mount(operand)?;
             // Preserve the existing host-launcher boundary when a live share
@@ -166,12 +183,32 @@ pub(crate) async fn operate(
         Err("live extra mounts are unsupported on this platform".into())
     }
     .await;
-    let (ok, share, error) = match change {
+    let (ok, share, mut error) = match change {
         Ok(share) => (true, share, Value::Null),
         Err(error) => (false, Value::Null, json!(error.to_string())),
     };
-    let current = host_runs::read(&agent.name)?;
     let next_start = host_lifecycle::runtime(&agent).await?;
+    let live_mounts = &next_start["live_mounts"];
+    let destination = if operation == "mount" {
+        host_boot::mount_destination(operand).ok()
+    } else {
+        Some(operand.to_owned())
+    };
+    let failed_mount = live_mounts.as_array().and_then(|shares| {
+        shares.iter().rev().find(|share| {
+            share["state"] == "unavailable"
+                && share["guest_path"].as_str().map(Path::new)
+                    == destination.as_deref().map(Path::new)
+        })
+    });
+    if !ok && let Some(mount) = failed_mount {
+        error = format!(
+            "{} {}",
+            mount["diagnostic"].as_str().unwrap_or_default(),
+            error.as_str().unwrap_or_default()
+        )
+        .into();
+    }
     let returns_on_restart = operation == "unmount"
         && agent.mounts.iter().any(|spec| {
             host_boot::mount_destination(spec)
@@ -179,12 +216,12 @@ pub(crate) async fn operate(
         });
     Ok(
         json!({"ok":ok,"operation":operation,"root":host_platform::config_dir(),"agent":agent.name,"agent_id":agent.id,"run_id":generation,
-        "share":share,"error":error,"live_mounts":current.as_ref().map(recorded),
+        "share":share,"error":error,"destination":destination,"live_mounts":live_mounts,
         "saved_mounts":agent.mounts,"saved_configuration_changed":false,
         "next_start_configuration":next_start["next_start_configuration"],
         "saved_mount_returns_on_restart":returns_on_restart,
         "scope":if returns_on_restart {"current sandbox only; this saved mount returns on the next explicit start. Use agent mounts remove to remove its saved entry."} else {"current sandbox only; saved mounts are unchanged. The next explicit start uses saved mounts; unsaved live additions disappear."},
-        "recovery":if ok {Value::Null} else {json!(format!("Inspect agent status {}. Retry the same action when safe. An uncertain backend outcome retains its owned resources and can require an explicit stop/start; no restart was performed.",agent.name))}}),
+        "recovery":if ok {Value::Null} else if let Some(mount) = failed_mount {mount["recovery"].clone()} else {json!(format!("Inspect agent status {}. Retry the same action when safe. An uncertain backend outcome retains its owned resources and can require an explicit stop/start; no restart was performed.",agent.name))}}),
     )
 }
 

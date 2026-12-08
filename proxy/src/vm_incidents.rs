@@ -309,7 +309,7 @@ pub(crate) fn owner_list(agent: &crate::host_agents::Agent) -> Result<Value, Err
         "Managed Linux VZ agents capture incidents on macOS. Other runtimes retain their existing runtime diagnostics; this path does not supply gVisor Sentry, host-kernel or vmcore capture."
     );
     value["next_action"] = json!(format!(
-        "Use agent diagnostics {} incident latest or previous, or select an incident's incident_id for a stable scripted read.",
+        "Use agent diagnostics incident {} latest or previous, or select an incident's incident_id for a stable scripted read.",
         agent.name
     ));
     Ok(value)

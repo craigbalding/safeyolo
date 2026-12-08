@@ -230,6 +230,7 @@ fn config(root: &Path) -> Config {
         via_token: Some("gateway-workflow-test".into()),
         inspection: None,
         collaboration: Default::default(),
+        resource_diagnostics: Default::default(),
     }
 }
 
@@ -1014,6 +1015,52 @@ async fn run_live_refresh_response_case(
     };
     assert!(audit.contains(event), "{case}");
     assert!(audit.contains(expected_reason), "{case}");
+    let rows: Vec<Value> = audit
+        .lines()
+        .map(|line| safeyolo_proxy::audit::parse_record(line).unwrap())
+        .collect();
+    let failure = rows.iter().find(|row| row["event"] == event).unwrap();
+    let flow = rows
+        .iter()
+        .find(|row| row["event"] == "traffic.flow" && row["request_id"] == failure["request_id"])
+        .unwrap();
+    assert_eq!(flow["details"]["prepared_status"], 503);
+    assert!(flow["details"]["upstream_status"].is_null());
+    assert!(flow["details"]["server_connection_id"].is_null());
+    let output = Command::new(
+        std::env::var_os("SAFEYOLO_NATIVE_CLI")
+            .unwrap_or_else(|| env!("CARGO_BIN_EXE_safeyolo").into()),
+    )
+    .args([
+        "--dangerously-allow-root",
+        "logs",
+        "request",
+        flow["request_id"].as_str().unwrap(),
+        "--instance",
+        flow["details"]["instance_id"].as_str().unwrap(),
+        "--runtime",
+        flow["details"]["runtime_id"].as_str().unwrap(),
+        "--agent",
+        "alice",
+        "--file",
+    ])
+    .arg(root_path.join("audit.jsonl"))
+    .arg("--json")
+    .output()
+    .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let lookup: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(
+        lookup["records"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| &entry["record"] == failure)
+    );
     for secret in [
         &gateway_token,
         "synthetic-expired-access",
@@ -1985,6 +2032,10 @@ async fn oauth_refresh_live_invalid_expiry_and_http_failures_are_categorical() {
         None,
     )
     .await;
+}
+
+#[tokio::test]
+async fn oauth_refresh_live_vault_save_and_unavailability_fail_before_injection() {
     run_live_refresh_response_case(
         200,
         br#"{"access_token":"synthetic-new","expires_in":3600}"#,

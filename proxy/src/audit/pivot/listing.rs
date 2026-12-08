@@ -42,7 +42,7 @@ fn references(line: RecordLine, row: &Value) -> Vec<Value> {
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn read(
     paths: &[PathBuf],
-    tails: Vec<super::super::reader::LocalTail>,
+    tails: Vec<super::super::LocalTail>,
     explicit: bool,
     lines: usize,
     instance: Option<&str>,
@@ -62,7 +62,7 @@ pub(crate) fn read(
         tails
             .iter()
             .flat_map(|tail| &tail.rows)
-            .filter(|(_, row)| !super::super::nsm::is_scoped(row))
+            .filter(|(_, row)| !super::super::is_scoped(row))
             .count()
     );
     let retained = retained_rows(tails, explicit, true, |row| {

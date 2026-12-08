@@ -32,7 +32,8 @@ pub(super) fn prepared(
             .args
             .as_ref()
             .is_none_or(|args| args == &agent.user_default_args)
-        && staged(root, snapshot, name, role).is_ok())
+        && staged(root, snapshot, name, role).is_ok()
+        && host_supervisor_config(root, &role.agent).is_ok_and(|config| config.is_some()))
 }
 
 fn command(root: &Path, args: &[&str]) -> String {
@@ -67,102 +68,83 @@ fn report(value: &Value) -> Result<(), Error> {
     if crate::operator_output::json_requested() {
         return crate::operator_output::json(value);
     }
-    use crate::operator_output::{field, rows};
-    for (label, key) in [
-        ("Instance", "root"),
-        ("Factory", "factory"),
-        ("Room", "room"),
-        ("Source", "source"),
-        ("Snapshot", "snapshot"),
-        ("Status", "status"),
-        ("Approved", "approved"),
-        ("Fresh identities confirmed", "confirm_fresh_identity"),
-        ("Allow unowned workspaces", "dangerously_allow_unowned"),
-    ] {
-        field(label, &value[key]);
-    }
-    if let Some(roles) = value["roles"].as_array() {
-        rows(
-            roles,
-            &[
-                ("ROLE", "role"),
-                ("AGENT", "agent"),
-                ("RUNTIME", "/runtime/runtime_state"),
-                ("PREPARED", "prepared"),
-                ("AUTHENTICATION", "authentication"),
-            ],
-        );
-        for role in roles {
-            if let Some(workspace) = role["workspace"].as_str() {
-                println!(
-                    "Workspace for {}: {}",
-                    crate::operator_output::text(&role["role"]),
-                    visible(workspace)
-                );
-            }
-            if role["previous_workspace"] != role["workspace"] {
-                field("  Previous workspace", &role["previous_workspace"]);
-            }
-            field("  Staging issue", &role["staging_error"]);
-            field("  Preparation issue", &role["preparation_error"]);
-        }
-    }
-    if let Some(roles) = value["login_roles"].as_array() {
+    let factory = crate::operator_output::text(&value["factory"]);
+    if value["status"] == "preview" {
         println!(
-            "Authenticate roles: {}",
-            if roles.is_empty() {
-                "none selected".to_owned()
-            } else {
-                roles
-                    .iter()
-                    .map(crate::operator_output::text)
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            }
+            "{}",
+            crate::cli_spec::template("factory", "proposed", &[("factory", &factory)])
         );
-    }
-    if let Some(selected) = value["selected_contract"].as_object() {
-        let previous = &value["previous_contract"];
-        for (key, selected) in selected {
-            if previous[key] != *selected {
-                println!("Contract change: {key}");
-                if key == "roles" {
-                    for (role, old) in previous["roles"].as_object().into_iter().flatten() {
-                        if selected.get(role).is_none() {
-                            println!(
-                                "  Removed role {role} (agent {})",
-                                crate::operator_output::text(&old["agent"])
-                            );
-                        }
-                    }
-                    for (role, selected) in selected.as_object().into_iter().flatten() {
-                        for (field, selected) in selected.as_object().into_iter().flatten() {
-                            if field != "contract_text"
-                                && previous["roles"][role][field] != *selected
-                            {
-                                println!("  {role} {field}: {}", visible(&selected.to_string()));
+        for role in value["roles"].as_array().into_iter().flatten() {
+            let name = crate::operator_output::text(&role["role"]);
+            let label = name
+                .chars()
+                .next()
+                .map(|first| first.to_uppercase().collect::<String>() + &name[first.len_utf8()..])
+                .unwrap_or_default();
+            println!(
+                "{}",
+                crate::cli_spec::template(
+                    "factory",
+                    "role",
+                    &[
+                        ("role", &label),
+                        ("agent", &crate::operator_output::text(&role["agent"])),
+                        (
+                            "harness",
+                            match role["harness"].as_str() {
+                                Some("codex") => "Codex",
+                                Some("claude") => "Claude Code",
+                                _ => "selected harness",
                             }
-                        }
-                    }
+                        )
+                    ]
+                )
+            );
+            if role["previous_workspace"] != role["workspace"] {
+                crate::operator_output::field("  Selected workspace", &role["workspace"]);
+                crate::operator_output::field("  Previous workspace", &role["previous_workspace"]);
+            }
+        }
+        println!(
+            "{}",
+            crate::cli_spec::template(
+                "factory",
+                "room",
+                &[("room", &crate::operator_output::text(&value["room"]))]
+            )
+        );
+        let existing = value["roles"]
+            .as_array()
+            .is_some_and(|roles| roles.iter().all(|role| role["agent_id"].is_string()));
+        println!(
+            "{}",
+            crate::cli_spec::template(
+                "factory",
+                if existing { "reuse" } else { "new_identities" },
+                &[]
+            )
+        );
+        if let Some(previous) = value["previous_contract"].as_object() {
+            for (key, old) in previous {
+                if value["selected_contract"][key] != *old {
+                    println!(
+                        "{}",
+                        crate::cli_spec::template("factory", "change", &[("field", key)])
+                    );
                 }
             }
         }
-        println!(
-            "Exact previous/selected contracts: repeat setup with --preview --json, or type details before approval."
-        );
-    }
-    for (label, key) in [
-        ("Effects", "effects"),
-        ("Error", "error"),
-        ("Next action", "next"),
-        ("Resume", "resume"),
-    ] {
-        if let Some(text) = value[key].as_str() {
-            println!("{label}: {}", visible(text));
+        if value["preview_only"] == true {
+            println!(
+                "{}",
+                crate::cli_spec::template("factory", "no_changes", &[])
+            );
         }
-    }
-    if value["readiness"].is_object() {
-        show_report(&value["readiness"])?;
+    } else if value["status"] == "running" {
+        println!(
+            "{}",
+            crate::cli_spec::template("factory", "setup_running", &[("factory", &factory)])
+        );
     }
     Ok(())
 }
@@ -173,16 +155,23 @@ fn visible(text: &str) -> String {
 
 fn confirm_contract(value: &Value) -> Result<(), Error> {
     loop {
-        print!("Approve this exact Factory contract? [y/N/details] ");
-        std::io::stdout().flush()?;
-        let mut input = String::new();
-        std::io::stdin().read_line(&mut input)?;
-        match input.trim().to_ascii_lowercase().as_str() {
-            "y" | "yes" => return Ok(()),
-            "details" => crate::operator_output::json(
-                &json!({"previous_contract":value["previous_contract"],"selected_contract":value["selected_contract"]}),
-            )?,
-            _ => return Err("Factory operation cancelled".into()),
+        match crate::terminal_input::choice(
+            &crate::cli_spec::template("factory", "approval_prompt", &[]),
+            &["y", "n", "d"],
+            Some("n"),
+            "Enter y, n or d.",
+        )?
+        .as_deref()
+        {
+            Some("y") => return Ok(()),
+            Some("d") => {
+                println!("{}", crate::cli_spec::template("factory", "details", &[]));
+                crate::operator_output::evidence(
+                    &json!({"previous_contract":value["previous_contract"],"selected_contract":value["selected_contract"]}),
+                    2,
+                );
+            }
+            _ => return Err(crate::terminal_input::Cancelled.into()),
         }
     }
 }
@@ -191,8 +180,30 @@ fn pending(value: &mut Value, state: &str, next: String, error: &str) -> Result<
     value["status"] = json!(state);
     value["next"] = json!(next);
     value["error"] = json!(error);
-    report(value)?;
-    Err(format!("Factory setup incomplete: {error}; next: {}", value["next"]).into())
+    if crate::operator_output::json_requested() {
+        report(value)?;
+    }
+    Err(crate::cli_spec::template(
+        "factory",
+        "incomplete",
+        &[
+            ("factory", &crate::operator_output::text(&value["factory"])),
+            (
+                "state",
+                if value["approved"] == true {
+                    "approved"
+                } else {
+                    "not approved"
+                },
+            ),
+            ("error", &visible(error)),
+            (
+                "next",
+                value["next"].as_str().unwrap_or("inspect factory doctor"),
+            ),
+        ],
+    )
+    .into())
 }
 
 /// Starts only an authentication sandbox, checks the actual installed harness,
@@ -287,7 +298,13 @@ async fn refresh(
 
 pub(super) async fn run(root: &Path, file: &Path, options: &[String]) -> Result<(), Error> {
     let file = file.canonicalize()?;
-    let snapshot = load_file(&file)?;
+    let snapshot = load_file(&file).map_err(|error| {
+        crate::cli_spec::template(
+            "factory",
+            "invalid",
+            &[("error", &visible(&error.to_string()))],
+        )
+    })?;
     let mut preview = false;
     let mut yes = false;
     let mut fresh = false;
@@ -348,10 +365,11 @@ pub(super) async fn run(root: &Path, file: &Path, options: &[String]) -> Result<
                     )?,
                 );
             } else if interactive {
-                print!("Workspace for role {name} (agent {}): ", role.agent);
-                std::io::stdout().flush()?;
                 let mut input = String::new();
-                std::io::stdin().read_line(&mut input)?;
+                crate::terminal_input::read_line(&mut input, || {
+                    print!("Workspace for role {name} (agent {}): ", role.agent);
+                    std::io::stdout().flush()
+                })?;
                 choices.workspaces.insert(
                     name.clone(),
                     host_boot::workspace(Path::new(input.trim()), choices.allow_unowned)?,
@@ -366,13 +384,13 @@ pub(super) async fn run(root: &Path, file: &Path, options: &[String]) -> Result<
         let staging_error = staged(root, &snapshot, name, role)
             .err()
             .map(|e| e.to_string());
-        roles.push(json!({"role":name,"agent":role.agent,"agent_id":agent.map(|a| &a.id),
+        roles.push(json!({"role":name,"agent":role.agent,"agent_id":agent.map(|a| &a.id),"harness":role.harness,
             "workspace":choices.workspaces.get(name),"previous_workspace":agent.and_then(|a| a.folder.as_ref()),"runtime":runtime,
             "prepared":agent.map(|a| prepared(root,&snapshot,name,role,a,&choices)).transpose()?.unwrap_or(false),
             "staging_error":staging_error,"authentication":"unverified"}));
     }
     let mut value = json!({"root":root,"source":file,"factory":snapshot.name,"room":snapshot.room,"snapshot":id,
-        "approved":same,"status":"preview","roles":roles,"resume":resume(root,&file,&choices,&[]),
+        "approved":same,"status":"preview","preview_only":preview,"roles":roles,"resume":resume(root,&file,&choices,&[]),
         "login_roles":logins,"confirm_fresh_identity":fresh,"dangerously_allow_unowned":choices.allow_unowned,
         "previous_contract":if same {None} else {previous.as_ref()},
         "selected_contract":if !same || preview {Some(&snapshot)} else {None},
@@ -402,7 +420,17 @@ pub(super) async fn run(root: &Path, file: &Path, options: &[String]) -> Result<
                     "the selected exact snapshot has not been approved",
                 );
             }
-            confirm_contract(&value)?;
+            match confirm_contract(&value) {
+                Err(error)
+                    if error
+                        .downcast_ref::<crate::terminal_input::Cancelled>()
+                        .is_some() =>
+                {
+                    println!("{}", crate::cli_spec::template("factory", "cancelled", &[]));
+                    return Ok(());
+                }
+                result => result?,
+            }
         }
         approve(root, &snapshot)?;
         value["approved"] = json!(true);
@@ -464,7 +492,7 @@ pub(super) async fn run(root: &Path, file: &Path, options: &[String]) -> Result<
             );
         }
         // The retained start guard owns checkpoint validity and freshness.
-        let state = home(root, role).join(".safeyolo/coord-supervisor-state.json");
+        let state = coord_supervisor::host::state_path(root, &role.agent);
         if let Err(error) = coord_supervisor::State::load_for_start(&state, fresh) {
             if interactive && !state.try_exists()? {
                 println!(
@@ -494,10 +522,11 @@ pub(super) async fn run(root: &Path, file: &Path, options: &[String]) -> Result<
             println!(
                 "Use role {name}'s own login, or return and configure its supported external provider. Host and peer logins are not copied."
             );
-            print!("Enter login to authenticate this role, or press Enter to return: ");
-            std::io::stdout().flush()?;
             let mut choice = String::new();
-            std::io::stdin().read_line(&mut choice)?;
+            crate::terminal_input::read_line(&mut choice, || {
+                print!("Enter login to authenticate this role, or press Enter to return: ");
+                std::io::stdout().flush()
+            })?;
             if choice.trim() == "login" {
                 checked = match login(&snapshot, name).await {
                     Ok(()) => authentication(root, role).await,
@@ -540,7 +569,7 @@ pub(super) async fn run(root: &Path, file: &Path, options: &[String]) -> Result<
             "approved snapshot changed during setup; repeat setup before starting roles".into(),
         );
     }
-    match start_roles(root, &snapshot, fresh).await {
+    match start_roles(root, &snapshot, fresh, false).await {
         Ok(observed) => {
             refresh(root, &snapshot, &choices, &mut value).await?;
             value["status"] = json!("running");

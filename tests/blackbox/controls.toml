@@ -611,7 +611,7 @@ scope = "Native process; Linux/macOS; host identity"
 adapter = "Owned HTTP origins; real native executable"
 
 [[witnesses]]
-paths = ["tests/proxy_contracts/test_native_network_policy.py", "tests/proxy_contracts/test_agent_api_policy.py", "tests/proxy_contracts/test_agent_api_policy_yaml.py", "tests/proxy_contracts/test_policy_authoring.py", "tests/proxy_contracts/test_native_policy_cli.py", "tests/proxy_contracts/test_service_effect_assessment.py"]
+paths = ["tests/proxy_contracts/test_native_network_policy.py", "tests/proxy_contracts/test_agent_api_policy.py", "tests/proxy_contracts/test_agent_api_policy_yaml.py", "tests/proxy_contracts/test_policy_authoring.py", "tests/proxy_contracts/test_native_policy_cli.py", "tests/proxy_contracts/test_service_effect_assessment.py", "tests/proxy_contracts/test_project_adoption.py"]
 controls = ["BB-06", "BB-29", "BB-30"]
 kind = "pytest"
 scope = "Native process; Linux/macOS; host identity"
@@ -625,7 +625,7 @@ scope = "Native process; Linux/macOS; host identity"
 adapter = "Owned HTTP origins; real native executable"
 
 [[witnesses]]
-paths = ["tests/proxy_contracts/test_gateway_scope.py", "tests/proxy_contracts/test_gateway_risk_approval.py", "tests/proxy_contracts/test_service_route_challenge.py", "tests/proxy_contracts/test_shared_operator_approval.py", "tests/proxy_contracts/test_operator_consumer_approval.py", "tests/proxy_contracts/test_installed_shared_approvals.py", "tests/proxy_contracts/test_guard_approval_audit.py"]
+paths = ["tests/proxy_contracts/test_gateway_scope.py", "tests/proxy_contracts/test_gateway_risk_approval.py", "tests/proxy_contracts/test_service_route_challenge.py", "tests/proxy_contracts/test_shared_operator_approval.py", "tests/proxy_contracts/test_operator_consumer_approval.py", "tests/proxy_contracts/test_installed_shared_approvals.py", "tests/proxy_contracts/test_guard_approval_audit.py", "tests/proxy_contracts/test_github_factory_access.py"]
 controls = ["BB-08", "BB-19"]
 kind = "pytest"
 scope = "Native process; Linux/macOS; host identity"
@@ -702,6 +702,20 @@ scope = "Native process; Linux/macOS; host identity"
 adapter = "Owned HTTP origins; real native executable"
 
 [[witnesses]]
+paths = ["tests/proxy_contracts/test_work_timeline.py"]
+controls = ["BB-24"]
+kind = "pytest"
+scope = "Native process; Linux/macOS; host identity"
+adapter = "Authenticated Agent API, MCP and explicit CLI with owned NATS; optional offline canonical Work snapshot"
+
+[[witnesses]]
+paths = ["tests/proxy_contracts/test_timeline_journey.py", "tests/proxy_contracts/test_factory_monitor.py"]
+controls = ["BB-24"]
+kind = "pytest"
+scope = "Native process; Linux/macOS; host identity"
+adapter = "Real native CLI and PTY with frozen synthetic HTTP replies, plus an owned Coord/NATS journey; frozen replies do not witness supervisor scheduling"
+
+[[witnesses]]
 paths = ["tests/proxy_contracts/test_native_ingress_observer.py"]
 controls = ["BB-27"]
 kind = "pytest"
@@ -716,7 +730,7 @@ scope = "Native process; Linux/macOS; host identity"
 adapter = "Owned HTTP origins; real native executable"
 
 [[out_of_scope]]
-paths = ["tests/proxy_contracts/test_event_log_reader.py", "tests/proxy_contracts/test_heap_release.py", "tests/proxy_contracts/test_native_skill_trace.py", "tests/proxy_contracts/test_observability_contract.py", "tests/proxy_contracts/test_doctor_cli.py"]
+paths = ["tests/proxy_contracts/test_event_log_reader.py", "tests/proxy_contracts/test_heap_release.py", "tests/proxy_contracts/test_native_skill_trace.py", "tests/proxy_contracts/test_observability_contract.py", "tests/proxy_contracts/test_doctor_cli.py", "tests/proxy_contracts/test_native_human_cli.py", "tests/proxy_contracts/test_native_help.py"]
 reason = "Harness, presentation, reporting or diagnostic behavior; no additional BB control assertion is claimed. Existing tests remain selected by the native-contract runner."
 
 [[witnesses]]
@@ -924,6 +938,13 @@ controls = ["BB-18"]
 kind = "procedure"
 scope = "Installed driver; actual backend and identities recorded in its own report"
 adapter = "Real installed process/guest where the driver boots one; owned endpoints; no assertion that manual execution recurs"
+
+[[witnesses]]
+paths = ["tests/proxy_contracts/test_support_audit_recovery.py"]
+controls = ["BB-18"]
+kind = "pytest"
+scope = "Native Linux process; synthetic saved support receipts"
+adapter = "Real recovery worker and audit sink; kernel file-open observations; no guest execution or grant authorization proof"
 
 [[witnesses]]
 paths = ["tests/blackbox/installed_shared_approvals.py::main"]
@@ -1153,11 +1174,18 @@ scope = "Native process; Linux; host tracer selection"
 adapter = "Independent syscall/DNS observation; tracer unavailable remains a required skip unless explicitly excluded"
 
 [[witnesses]]
-paths = ["tests/proxy_contracts/test_single_event_log.py"]
+paths = ["tests/proxy_contracts/test_single_event_log.py", "tests/proxy_contracts/test_request_diagnosis.py"]
 controls = ["BB-05"]
 kind = "pytest"
 scope = "Native scoped evidence API; host identity"
 adapter = "Real policy traffic and scoped evidence readers"
+
+[[witnesses]]
+paths = ["tests/proxy_contracts/test_traffic_follow.py"]
+controls = ["BB-05"]
+kind = "pytest"
+scope = "Native CLI and proxy; host PTY and pipes; controlled local origins"
+adapter = "Ordinary per-agent HTTP with an open SSE response; no guest or TestContext"
 
 [[witnesses]]
 paths = ["tests/proxy_contracts/test_public_arm_install_workflow.py"]
@@ -1438,6 +1466,13 @@ module = ""
 owner = "proxy/tests/native_policy_feeds.rs"
 
 [[witnesses]]
+paths = ["tests/proxy_contracts/test_native_policy_feeds.py"]
+controls = ["BB-30"]
+kind = "pytest"
+scope = "Native CLI/proxy in an installed layout; owned feed server; no guest"
+adapter = "Real acquisition, refresh and request decisions with retained snapshot provenance and independent destination contact observations"
+
+[[witnesses]]
 paths = ["proxy/src/coord_rooms/work/automatic_tests.rs"]
 controls = ["BB-29", "BB-32"]
 kind = "cargo"
@@ -1446,6 +1481,20 @@ adapter = "Real proxy/SQLite with independent helper-launch and service/effect c
 target = "lib"
 module = "coord_rooms::work::tests::automatic_tests"
 owner = "proxy/src/coord_rooms/work/tests.rs"
+
+[[witnesses]]
+paths = ["tests/proxy_contracts/test_check_publication_work.py"]
+controls = ["BB-29", "BB-32"]
+kind = "pytest"
+scope = "Native Work and named-check APIs with the installed proxy; controlled missing service grants"
+adapter = "Execution settlement, generated independent review, held publication acceptance, caller input confinement and refused worker amendments/self-approval; upstream contact counter"
+
+[[witnesses]]
+paths = ["tests/proxy_contracts/test_check_publication_recovery.py"]
+controls = ["BB-29", "BB-32"]
+kind = "pytest"
+scope = "Native Work API and owned HTTPS provider; job execution requires SAFEYOLO_PUBLICATION_JOB_ROOT, preflight refusals require no guest runtime"
+adapter = "Additional adopted consumer, pinned inputs, read-only evidence, host token renewal/credential refusal, qualifying/failing findings, exact receipts, independent acceptance, provider-I/O changes, duplicate delivery, lost acknowledgment/restart and failed local commit; local contract evidence, no live GitHub enforcement"
 
 [[witnesses]]
 paths = ["tests/proxy_contracts/test_local_api_authorization.py::test_invalid_policy_startup_refuses_and_reload_keeps_denial"]
@@ -1478,6 +1527,17 @@ kind = "cargo"
 target = "host_names"
 module = ""
 owner = "proxy/tests/host_names.rs"
+scope = "Decoded host-name handoff to the network guard"
+adapter = "Production codec and guard; no network"
+
+[[witnesses]]
+paths = ["proxy/component-tests/inspection/host_names.rs"]
+controls = ["BB-39"]
+kind = "cargo"
+manifest = "proxy/src/inspection/Cargo.toml"
+target = "lib"
+module = "host_names_tests"
+owner = "proxy/src/inspection/src/lib.rs"
 scope = "Host-name normalization and internationalized-name tables"
 adapter = "Checked-in name tables and witnesses; no network"
 
@@ -1490,6 +1550,17 @@ module = ""
 owner = "proxy/tests/credentials.rs"
 scope = "Host credential store files, keys and passphrase unlock"
 adapter = "Real encrypted store files in temporary directories"
+
+[[witnesses]]
+paths = ["proxy/component-tests/inspection/credential_detection.rs"]
+controls = ["BB-40"]
+kind = "cargo"
+manifest = "proxy/src/inspection/Cargo.toml"
+target = "lib"
+module = "credential_detection_tests"
+owner = "proxy/src/inspection/src/lib.rs"
+scope = "Credential rule compilation, header detection and fingerprints"
+adapter = "Private detector checks and opt-in Python oracle; no policy authority or network"
 
 [[witnesses]]
 paths = ["proxy/tests/credential_guard.rs"]
@@ -1532,11 +1603,12 @@ scope = "Packet capture collectors and sinks"
 adapter = "Controlled file, pipe and socket sinks; agent traffic continues on sink failure"
 
 [[witnesses]]
-paths = ["proxy/src/audit/nsm/tests.rs"]
+paths = ["proxy/component-tests/audit/nsm.rs"]
 controls = ["BB-41"]
 kind = "cargo"
+manifest = "proxy/src/audit/Cargo.toml"
 target = "lib"
-module = "audit::nsm::tests"
+module = "nsm::tests"
 owner = "proxy/src/audit/nsm.rs"
 scope = "Network security monitoring records"
 adapter = "Schema, bounds and measured-evidence checks; no live network"
@@ -1587,3 +1659,82 @@ module = ""
 owner = "proxy/tests/native_operator_cli.rs"
 scope = "Native operator CLI approvals"
 adapter = "Real native executable; pending gateway approval survives restart without replay; network approval leaves the origin untouched until one explicit retry"
+
+[[witnesses]]
+paths = ["tests/proxy_contracts/test_native_project_cli.py"]
+controls = ["BB-28"]
+kind = "pytest"
+scope = "Native Linux/macOS host; no deployment or running proxy"
+adapter = "Matching native CLI; real files, shared definitions, private selections and terminal output"
+
+[[witnesses]]
+paths = ["tests/proxy_contracts/test_project_launch.py"]
+controls = ["BB-06", "BB-19", "BB-28"]
+kind = "pytest"
+scope = "Native Linux/macOS CLI/proxy and PTY; no guest or provider execution"
+adapter = "Exact project review, choices, current authority, source changes and interrupted terminal recovery through existing owners"
+
+[[witnesses]]
+paths = ["proxy/project/src/choices.rs"]
+controls = ["BB-28"]
+kind = "cargo"
+manifest = "proxy/project/Cargo.toml"
+target = "lib"
+module = "choices::tests"
+owner = "proxy/project/src/choices.rs"
+scope = "Production project component; read-only selected-directory discovery and typed choices"
+adapter = "Private component tests; actual directories and fixed/default/local requirement values"
+
+[[witnesses]]
+paths = ["proxy/project/src/tests.rs"]
+controls = ["BB-28"]
+kind = "cargo"
+manifest = "proxy/project/Cargo.toml"
+target = "lib"
+module = "tests"
+owner = "proxy/project/src/lib.rs"
+scope = "Production resolver component; Linux/macOS host filesystem"
+adapter = "Private resolver tests; real selected roots, symlinks, fixed content and local values"
+
+[[witnesses]]
+paths = ["tests/proxy_contracts/test_native_desktop_approvals.py"]
+controls = ["BB-05", "BB-19", "BB-23"]
+kind = "pytest"
+scope = "Native Linux CLI/proxy processes and real owned namespaces; no installed guest or graphical presentation"
+adapter = "Controlled guest commands and opener; real PTY, authority, expiry and interrupted-outcome observations"
+
+[[witnesses]]
+paths = ["tests/proxy_contracts/test_native_expiry.py"]
+controls = ["BB-05", "BB-19", "BB-23", "BB-32"]
+kind = "pytest"
+scope = "Native Linux CLI/proxy; controlled owned guest and Mattermost; no installed guest or macOS UI"
+adapter = "Existing PTY, NATS and HTTP drivers; current expiry, cancelled/stale confirmations, duplicate clicks and audit"
+
+[[witnesses]]
+paths = ["proxy/project/src/adoption_tests.rs"]
+controls = ["BB-28", "BB-06"]
+kind = "cargo"
+manifest = "proxy/project/Cargo.toml"
+target = "lib"
+module = "adoption::tests"
+owner = "proxy/project/src/adoption.rs"
+scope = "Production project component; selected deployment composition"
+adapter = "Private composition tests; retained controls, scope, local choices and unchanged unrelated fields"
+
+[[witnesses]]
+paths = ["tests/proxy_contracts/test_project_lifecycle.py"]
+controls = ["BB-28", "BB-06"]
+kind = "pytest"
+scope = "Matching native CLI/proxy; owned preparation, room, approval and gateway state; source fixtures do not boot a guest"
+adapter = "Existing CLI, PTY and NATS drivers; adopted identities, fixed arguments, local memory, exact Factory contracts, brief revisions and failed startup reporting"
+
+[[witnesses]]
+paths = ["proxy/project/src/lifecycle.rs"]
+controls = ["BB-28"]
+kind = "cargo"
+manifest = "proxy/project/Cargo.toml"
+target = "lib"
+module = "lifecycle::tests"
+owner = "proxy/project/src/lifecycle.rs"
+scope = "Production project component; read-only settings and readiness classification"
+adapter = "Private identity, fixed-model and authentication/readiness controls; no runtime claim"

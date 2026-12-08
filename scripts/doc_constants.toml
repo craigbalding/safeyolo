@@ -295,7 +295,7 @@ must_contain = "HTTP {code}"
 [[assertion]]
 name = "rootfs-tree-install-path"
 source = "proxy/src/host_boot.rs"
-pattern = 'root\.join\("share/(?P<subdir>rootfs-tree)"\)'
+pattern = 'guest_inputs\.join\("(?P<subdir>rootfs-tree)"\)'
 docs = ["docs/ARCHITECTURE.md"]
 must_contain = "share/{subdir}"
 
@@ -306,7 +306,7 @@ must_contain = "share/{subdir}"
 [[assertion]]
 name = "linux-rootfs-artifact-in-security-verification"
 source = "proxy/src/host_boot.rs"
-pattern = 'root\.join\("share/(?P<subdir>rootfs-tree)"\)'
+pattern = 'guest_inputs\.join\("(?P<subdir>rootfs-tree)"\)'
 docs = ["docs/security-verification.md"]
 must_contain = "{subdir}"
 forbidden = ["rootfs-base.erofs"]
@@ -320,7 +320,7 @@ must_contain = 'The default setting is `{disabled}`'
 
 [[assertion]]
 name = "guest-archive-uid-base"
-source = "proxy/src/linux_host.rs"
+source = "proxy/src/guest_acquisition/mapping.rs"
 pattern = 'pub const ARCHIVE_BASE: u32 = 100000;'
 docs = ["docs/guest-oci.md"]
 must_contain = "100000"
@@ -362,7 +362,7 @@ must_contain = "after {seconds} seconds"
 
 [[assertion]]
 name = "required-request-body-inspection-buffer"
-source = "proxy/src/http_content.rs"
+source = "proxy/src/inspection/src/http_content.rs"
 pattern = 'pub const BUFFERED_BODY_THRESHOLD: usize = (?P<mebibytes>\d+) \* 1024 \* 1024;'
 docs = ["docs/TLS_CERTIFICATE.md"]
 must_contain = "{mebibytes} MiB"
@@ -496,3 +496,11 @@ source = "proxy/src/vm_incidents.rs"
 pattern = 'capture_seconds: (?P<value>[0-9_]+)'
 docs = ["docs/settings.md"]
 must_contain = "capture_seconds = {value}"
+
+
+[[assertion]]
+name = "vmcore-reserved-memory-default"
+source = "proxy/src/kernel_vmcore.rs"
+pattern = 'DEFAULT_MEMORY_MB: i64 = (?P<mib>\d+)'
+docs = ["docs/guest-oci.md"]
+must_contain = "Selection reserves {mib} MiB of guest RAM"

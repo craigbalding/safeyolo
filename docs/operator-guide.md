@@ -16,8 +16,8 @@ That example creates `work` and opens its guest shell. A shell is sufficient
 for the access example below; no model login is required.
 
 Open a second terminal on the same host, under the same account. The installed
-command uses `$HOME/.safeyolo` automatically. These examples use that default
-installation. For another instance, use the
+command selects its own installed instance. These examples use the default
+installation at `$HOME/.safeyolo`. For another instance, use the
 [custom-instance reference](installation.md#other-installation-paths) and the
 matching file paths. Do not reinstall over existing state.
 
@@ -32,12 +32,36 @@ Use `safeyolo agent list` to find saved agent names. The examples below use the 
 created during setup. Check that the instance and agent match the guest terminal
 you opened. A running proxy alone does not mean that the agent is running.
 
+Use `safeyolo agent add NAME FOLDER` to set up and start an agent. The folder
+can be `.` for the current project. Use `--no-run` to save the settings for
+later or `--sandbox-only` to start only the sandbox. From any directory,
+`safeyolo agent start NAME` uses that agent's saved project folder and mounts.
+`agent config NAME --show` shows saved settings and `agent diag NAME` runs the
+ordered agent checks. `agent remove NAME` previews removal and asks for
+confirmation in a terminal. Use `--keep-home` to preserve the agent's private
+home, and `--yes` for explicitly confirmed automation.
+
+New launches use a readable workspace basename by default. `--name` keeps an
+explicitly selected name; a conflicting saved binding requires another name.
+An approved Factory snapshot binds role names; its owner must update that
+binding before renaming. Agents with saved Lab intent retain their Lab name;
+this command does not rename Labs. To rename an ordinary saved agent, stop it first, then use
+`agent rename NAME NEW_NAME`. This keeps its durable identity, home and policy
+grants.
+
 Human output is the default, including when redirected. Select `--json` for
 complete structured records. `safeyolo` and bare command groups show navigable
 help before any instance lookup. `doctor` orders prerequisites before dependent
 probes and reports pass, warning, failure, skip and unknown counts. Its exit
 status is 1 for a failed or unknown required check, and 0 otherwise. It does not
 start or repair services. A skipped check is not a pass.
+
+The [operator CLI specification](../proxy/operator-cli.json) drives native
+command discovery, aliases, output, prompts and input choices. Run
+`safeyolo cli reference > safeyolo-cli-reference.html` to browse the command
+syntax and approved interaction scenarios for a candidate build. Those scenarios
+are specification inputs, not captured execution results. `safeyolo cli spec`
+prints the exact specification used to build that binary.
 
 Doctor reads the configured audit path and retained flow database, including
 when the proxy is stopped. It reports log size, available audit disk space,
@@ -51,6 +75,73 @@ Keep the operator credential in the instance's `data/admin_token` on the host.
 For connections between instances and separately scoped support, notices,
 approval reviewers and factory directions, follow [guided federation and
 authority setup](federation-setup.md). It includes editing and named revocation.
+
+## Diagnose resource use
+
+On the host that owns the running instance, use your ordinary operator account.
+For another installation, put `--instance-dir PATH` before `resources`.
+These commands read evidence and do not change retention or restart anything:
+
+```sh
+safeyolo resources
+safeyolo resources --json
+safeyolo resources --deep --json
+```
+
+The human report ranks retained payload owners by agent and destination/path.
+Queries, fragments and URL user information are excluded. The same document
+includes separate proxy and owned NATS process observations, capture and audit
+queues, temporary buffering/decoding/export work, effective settings and recent
+samples. A failed observation is unavailable, rather than zero use. Process
+identities and broker start times identify restart boundaries.
+
+HTTP logical lengths count references. Owned payload capacity counts a shared
+allocation once. WebSocket disk spool lengths are separate from memory capacity.
+WebSocket message-vector capacity and trimmed-message counts are included;
+flow-record storage is an inline/container estimate with heap metadata excluded.
+Resident set size (RSS), private/shared residency, application capacity, allocator
+storage and disk lengths overlap; do not add them. Unexplained residency does
+not prove a leak or fragmentation. The report lists uncovered owners.
+
+`--deep` compares at most 4096 HTTP body references and 64 MiB of their logical
+lengths, after releasing the retention lock. Hash matches receive exact byte
+comparisons. Reported savings are hypothetical; no content is removed or
+deduplicated. No body content or body hashes are returned.
+
+NATS summaries use native monitoring. Deep detail uses the owned local
+JetStream account's paged names and individual stream/consumer reads, with a
+five-second deadline. Each stream page contains at most 16 streams; each stream
+contains at most 32 consumer observations. Use `resources --deep --offset NUMBER`
+for another broker client/stream page. To page one stream's consumers, use
+`resources stream NAME --offset NUMBER --json`. Empty, disabled, partial and
+unavailable results have different meanings. JetStream memory/file storage is
+logical broker storage, not broker RSS. Arbitrary subjects and message content
+are excluded. Client IDs alone do not establish an agent identity.
+
+The existing memory monitor samples during idle periods every five seconds and
+retains at most 120 compact observations. Sampled peaks are not exhaustive
+allocation peaks. Gaps cannot establish recovery. Canonical
+`ops.resource_condition` events record entry, escalation, continuing incidents
+and recovery. Routine samples and diagnostic reads do not emit ordinary sample
+events. The configurable defaults and current platform limits are in
+[resource diagnostic settings](settings.md#resource-diagnostic-settings).
+
+For an agent investigation, use the normal diagnostic discovery, request and
+query tools. An existing sufficient grant permits immediate reads. Select
+`resource_summary` for instance process/queue totals and compact history,
+`resource_detail` for selected durable subjects and optional sandbox runs,
+`resource_events` for historical resource conditions, or
+`resource_instance_detail` for explicit disclosure of all instance subjects and
+destinations. Pending or rejected requests disclose no evidence. The existing
+approval, narrowing, expiry, revocation and continuation checks apply. A narrowed
+run scope excludes a previously collected broader aggregate; use a new collection
+operation for the narrower result. Access to evidence grants no repair authority.
+
+Start with the largest measured owner and its effective settings. A growing
+writer queue needs investigation of drain progress and storage errors; many
+retained completed flows need examination of retention and ownership. When
+application measurements do not explain RSS, keep that uncertainty explicit.
+Use the separate allocator opt-in below when that expensive measurement is useful.
 
 ## Read allocator accounting
 
@@ -189,8 +280,9 @@ public or Funnel exposure. The app retains its own login, cookies and redirects;
 the publication gate does not authenticate you to the app. HTTP streaming and
 WebSocket connections use the same bound guest-port transport.
 
-No desktop or graphical packages are needed. The default lifetime is 900
-seconds; `--ttl SECONDS` selects another positive lifetime. `--tailnet-port PORT`
+No desktop or graphical packages are needed. The default lifetime is 15
+minutes. Use `--ttl 4h` or `--ttl 3d` to choose a different lifetime. Whole
+seconds are also accepted. `--tailnet-port PORT`
 selects a different unused HTTPS port when the agent's reserved port is already
 occupied. Use the same optional tailnet port when stopping that publication.
 Stop, expiry or a changed guest run disconnects its viewers and removes only
@@ -478,6 +570,82 @@ then check and apply it. The resolver saves this agent-specific grant in
 policy so you retain decisions made since setup.
 See [policy configuration](installation.md#check-show-and-apply).
 
+## Follow live HTTP traffic
+
+On the operator host, run the following command and then generate traffic in the
+`work` sandbox. Omit `--agent work` to follow all agents. The command starts
+with new observations. It also shows subsequent observations from exchanges
+already in progress. Ordinary proxied HTTP and HTTPS requests need no
+TestContext or packet capture configuration.
+
+```sh
+safeyolo traffic follow --agent work
+```
+
+Each request line (`>`) shows the method and URL. Each response line (`<`)
+shows the status when the proxy observes the response headers. Both carry the
+agent, UTC timestamp and request ID so you can match overlapping exchanges.
+
+Add `--headers` for header pairs and `--body` for incremental body chunks.
+You can use either option on its own. Headers include repeated fields. Body
+chunks contain the observed HTTP payload bytes with any content encoding still
+applied. The terminal escapes control characters and shows binary chunks in
+base64. A long-lived server-sent events (SSE) response can show its first bytes
+while the connection is still open. Ctrl-C ends the command.
+
+### Select harness headers with jq
+
+Run these pipelines on the operator host with `jq` installed. Substitute the
+agent and provider hostname used by your harness. The `--json` stream emits one
+object per line. Request records carry a `host` without the port and an array
+of `[name, value]` pairs when headers are selected. Match host and header names
+case-insensitively. `--unbuffered` makes jq flush each match immediately.
+
+**Print the Codex beta feature header for requests to ChatGPT.** Codex uses
+`x-codex-beta-features` for feature keys enabled in the session. These values
+describe what the client advertises. Establishing a server-side experiment
+assignment requires separate evidence. [Codex client source](https://github.com/openai/codex/blob/a4f5ee362b77f5d11d0ddd4a82d408f2d8fe08dc/codex-rs/core/src/client.rs#L3012-L3035)
+
+```sh
+safeyolo traffic follow --agent work --headers --json |
+  jq --unbuffered -r --arg host chatgpt.com '
+    select(.event == "request" and ((.host // "") | ascii_downcase) == $host)
+    | .id as $id | .headers[]
+    | select((.[0] | ascii_downcase) == "x-codex-beta-features")
+    | [$id, .[1]] | @tsv'
+```
+
+**Print one Anthropic beta per line.** The `anthropic-beta` request header can
+contain multiple feature names. This handles repeated header fields and
+comma-separated values. For example, a request can advertise
+`interleaved-thinking-2025-05-14`. [Anthropic beta headers](https://platform.claude.com/docs/en/api/beta-headers) · [Extended thinking](https://platform.claude.com/docs/en/build-with-claude/extended-thinking)
+
+```sh
+safeyolo traffic follow --agent work --headers --json |
+  jq --unbuffered -r --arg host api.anthropic.com '
+    select(.event == "request" and ((.host // "") | ascii_downcase) == $host)
+    | .headers[] | select((.[0] | ascii_downcase) == "anthropic-beta")
+    | .[1] | split(",")[] | gsub("^\\s+|\\s+$"; "") | select(length > 0)'
+```
+
+**Identify Codex requests advertising its WebSocket protocol beta.** Codex
+uses `OpenAI-Beta: responses_websockets=2026-02-06` on its Responses WebSocket
+handshake. Set the hostname to the one your client uses. [Codex handshake source](https://github.com/openai/codex/blob/a4f5ee362b77f5d11d0ddd4a82d408f2d8fe08dc/codex-rs/core/src/client.rs#L1725-L1750)
+
+```sh
+safeyolo traffic follow --agent work --headers --json |
+  jq --unbuffered -c --arg host chatgpt.com '
+    select(.event == "request" and ((.host // "") | ascii_downcase) == $host)
+    | select(any(.headers[]; (.[0] | ascii_downcase) == "openai-beta"
+                 and .[1] == "responses_websockets=2026-02-06"))
+    | {agent, id, url}'
+```
+
+Body records carry `side` (`request` or `response`) and `data_base64`. Chunks
+can split a text character or an SSE record. A `gap` record gives the number
+of matching events lost when a subscriber fell behind. A disconnect ends the
+command with a diagnostic. The header filters above select request records only.
+
 ## Read traffic and save evidence
 
 For externally generated traffic, the source prototype can bind a named TCP
@@ -549,14 +717,15 @@ safeyolo observations --json
 ```
 
 For another installed instance, put `--instance-dir /path/to/instance` or
-`--config /path/to/selected.toml` before `observations`. The report identifies
-the selected config, durable `instance_id` and process `runtime_id`. The CLI
+`--config /path/to/selected.toml` before `observations`. The detailed report names
+the durable instance and process runtime. JSON also identifies the selected
+configuration in `source`. The CLI
 checks the returned instance against the selected installation's identity.
 JSON preserves the existing stats owner's values under `observations`;
 `source` identifies their owner and effective queue, payload and capture state.
 
-The ordinary report summarizes capture state, attempted observations and losses,
-and output delivery. `--details` shows all counters and transport histograms.
+The ordinary report shows request and connection counts and recorded loss ranges.
+`--details` shows capture availability, all counters and transport histograms.
 The measurements aggregate all agents, requests and connections in that runtime.
 They are not evidence about an individual retained connection or request.
 Reload preserves counters, namespace and effective observation settings.
@@ -576,8 +745,8 @@ the process remains running afterward or retrieve historical aggregates.
 
 Attempted observations, canonical admission loss, delivered consumer metadata
 and individual sink loss have different counters. A zero sink counter does not
-prove delivery or availability; check `source` for capture and subscription
-state. Empty `payload_layers` means metadata-only observation. Wire acquisition
+prove delivery or availability; check the detailed report or JSON `source` for
+capture and subscription state. Empty `payload_layers` means metadata-only observation. Wire acquisition
 and interface/filter loss have their separate scope. Fixed behaviour series
 show counters and cumulative finite histogram buckets, counts and sums.
 Counters are sampled as traffic continues; canonical processing can lag
@@ -1064,6 +1233,23 @@ In macOS Command Centre, the approval window shows the same approval ID and
 fixed effects. Select an offered option when needed. **Cancel** closes the
 window and leaves the request pending. **Deny** records a refusal without adding
 a policy deny rule. Reconnect reads the recorded outcome before another decision.
+
+### Extend expiring access
+
+Type `expiry` in interactive `safeyolo watch`, or open **Expiring Access**
+for the selected instance in Command Centre. Select the active item, choose
+how much time to add, and confirm the displayed expiry. Watch announces when
+an item enters its one-hour warning window. Command Centre refreshes the
+list while its window is open.
+
+An operator can extend an eligible active delegated grant within its current
+delegation bounds. The extension preserves its scope, worker run and delegation.
+Revoking that delegation still ends its derived access. The original decision
+remains available in approval history. Session-bound items show their end
+condition. Items without a finite deadline offer no extension. Active web publications,
+desktop previews and test-context declarations also offer renewal. For a test
+context, the host extends the declaration used for automatic injection within
+the configured TTL limit. An explicit request header has no expiry.
 
 ## Recover from a failed operation
 
