@@ -608,11 +608,16 @@ function Get-Module {{
             include_str!("vm_operation.ps1")
         );
         let system = system_directory().unwrap();
+        // The generated modules are local unsigned fixture files. Permit them
+        // only in this test process. No persistent policy is written; Group
+        // Policy still wins, and production module loading is unchanged.
         let mut child = Command::new(system.join(r"WindowsPowerShell\v1.0\powershell.exe"))
             .args([
                 "-NoLogo",
                 "-NoProfile",
                 "-NonInteractive",
+                "-ExecutionPolicy",
+                "RemoteSigned",
                 "-Command",
                 &script,
             ])

@@ -373,8 +373,9 @@ mod tests {
             },
             0
         );
+        // Match the protected-DACL setup rights used by state permissions.
         let file = File::options()
-            .access_mode(WRITE_DAC)
+            .access_mode(READ_CONTROL | WRITE_DAC)
             .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
             .open(&path)
             .unwrap();
@@ -393,6 +394,25 @@ mod tests {
             0
         );
         drop(file);
+        // Establish that setup succeeded and distinguish metadata access from
+        // the actual read/write authority required by disk attachment.
+        let metadata = File::options()
+            .access_mode(FILE_READ_ATTRIBUTES)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+            .open(&path)
+            .unwrap();
+        assert!(metadata.metadata().unwrap().is_file());
+        drop(metadata);
+        assert_eq!(
+            File::options()
+                .read(true)
+                .write(true)
+                .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+                .open(&path)
+                .unwrap_err()
+                .raw_os_error(),
+            Some(ERROR_ACCESS_DENIED as i32)
+        );
         let request: VmRequest = serde_json::from_value(json!({
             "vm_id":"00112233-4455-6677-8899-aabbccddeeff", "operation":"attach_disk",
             "disk":path.to_str().unwrap()
