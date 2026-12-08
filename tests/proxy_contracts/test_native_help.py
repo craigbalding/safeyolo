@@ -4,14 +4,17 @@ import gzip
 import hashlib
 import html
 import json
+import os
 import shlex
 from collections import defaultdict
+from types import SimpleNamespace
 
 import pytest
 
 from tests.proxy_contracts.test_native_human_cli import (
     discovery_cli,
     discovery_command,
+    selected_cli,
 )
 from tests.proxy_contracts.test_native_human_cli import (
     matching_cli as matching_cli,
@@ -139,7 +142,6 @@ def test_option_scope_and_dependencies_reach_native_validation(tmp_path):
         (("coord", "watch", "--jsonl", "-", "--once"), "--jsonl, --once"),
         (("coord", "brief", "set", "room", "--expected-revision", "0", "--file", "missing", "--stdin"), "--file, --stdin"),
         (("coord", "signal", "create", "room", "correction", "summary", "--basis", "observed", "--supersedes", "old"), "--supersedes requires --expected-revision"),
-        (("credentials", "import-client", "login", "--client", "codex"), "--client requires --auth-file"),
         (("watch", "--follow"), "Unknown option for watch"),
         (("watch", "--interactive"), "Unknown option for watch"),
     ):
@@ -150,6 +152,48 @@ def test_option_scope_and_dependencies_reach_native_validation(tmp_path):
     assert json.loads(discovery_cli(root, "logs", "list", "--file", str(audit), "--instance", "selected", "--runtime", "runtime", "--sandbox-run", "run", "--json"))
     discovery_cli(root, "coord", "watch", "--jsonl", str(audit))
     assert not root.exists()
+
+
+@pytest.mark.parametrize("selection", ["none", "client", "file"])
+def test_partial_client_import_reaches_terminal_guide_and_cancels(tmp_path, monkeypatch, selection):
+    from tests.proxy_contracts.test_native_coord_operator import terminal, wait_terminal_exit
+
+    home = tmp_path / "empty home"
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("CODEX_HOME", str(home / ".codex"))
+    root = tmp_path / "instance"
+    discovery_cli(root, "init")
+    before = {p.relative_to(root): p.read_bytes() for p in root.rglob("*") if p.is_file()}
+    options = {
+        "none": (),
+        "client": ("--client", "codex"),
+        "file": ("--auth-file", str(tmp_path / "unread login.json")),
+    }[selection]
+    instance = SimpleNamespace(root=root, environment={**os.environ, "SAFEYOLO_DANGEROUSLY_ALLOW_ROOT": "1"})
+    command = [str(selected_cli()), "--instance-dir", str(root), "credentials", "import-client", "login", *options]
+    with terminal(instance, command=command) as (process, master, until):
+        output = until(b"Choice [f/b/q]: " if selection == "client" else b"Client [1/2/q]: ")
+        os.write(master, b"q\n")
+        output += until(b"Import cancelled. Existing credentials are unchanged.")
+        assert wait_terminal_exit(process, master, bytearray(), timeout=5) == 0, output
+    assert before == {p.relative_to(root): p.read_bytes() for p in root.rglob("*") if p.is_file()}
+    assert not home.exists()
+
+
+@pytest.mark.parametrize("json_output", [False, True])
+@pytest.mark.parametrize("selection,reason", [
+    ("client", "--auth-file is required"),
+    ("file", "--client must be codex or claude"),
+])
+def test_partial_client_import_requires_complete_noninteractive_options(tmp_path, json_output, selection, reason):
+    root = tmp_path / "instance"
+    discovery_cli(root, "init")
+    before = {p.relative_to(root): p.read_bytes() for p in root.rglob("*") if p.is_file()}
+    options = ("--client", "codex") if selection == "client" else ("--auth-file", str(tmp_path / "unread login.json"))
+    result = discovery_command(root, "credentials", "import-client", "login", *options, *(("--json",) if json_output else ()))
+    assert result.returncode == 1 and reason in result.stderr, result
+    assert "Client [1/2/q]:" not in result.stdout and "Choice [f/b/q]:" not in result.stdout
+    assert before == {p.relative_to(root): p.read_bytes() for p in root.rglob("*") if p.is_file()}
 
 
 def test_paired_options_reach_handlers_in_either_order(tmp_path):

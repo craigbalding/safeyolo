@@ -1535,16 +1535,6 @@
       "positionals": [
         0,
         1
-      ],
-      "requires": [
-        [
-          "--client",
-          "--auth-file"
-        ],
-        [
-          "--auth-file",
-          "--client"
-        ]
       ]
     },
     {

@@ -654,10 +654,11 @@ No product rebuild, repackaging or OCI metadata rewrite occurs during promotion.
 Before moving `compat-v1`, the guard verifies every staged archive again,
 rechecks the current channel and pause state, rejects replacement of a newer
 accepted selection, and records the decision. It moves the tag by index digest
-and verifies readback. All normal manual and scheduled promotion uses this guard.
-There is no age bypass or automatic security exception. The existing publication
-concurrency group serializes all versions and generations; direct maintainer
-writes must use that same exclusive publication window. OCI tags have no
+and verifies readback. The `promote` activity and the schedule both require the
+full wait. The operator-only `promote-override` activity waives the wait for one
+selected staged digest. The existing publication concurrency group serializes all
+versions and generations. Direct maintainer writes must use that same exclusive
+publication window. OCI tags have no
 compare-and-swap operation. After an uncertain write, inspect the live tag and
 retained decision before retrying.
 
@@ -707,8 +708,37 @@ Actions logs and build artifacts expire. An inventory does not promise a
 bit-for-bit rebuild from future live APT repositories; the retained candidate
 provides the exact bytes.
 
+#### Promote a staged guest before the 48-hour wait ends
+
+Inspect the retained candidate by version tag and copy its index digest. In
+GitHub Actions, open **Prepare and publish guest OCI releases**, select **Run
+workflow** on the default branch, and choose **promote-override**. Set
+`compatibility` to the target channel identifier, `override_index` to the full
+`sha256:` index digest, and `override_reason` to the reason for publishing early.
+The reason is retained in GHCR. Dispatch and reruns require repository write,
+maintain, or admin permission.
+
+From the same authenticated checkout, set `STAGED_INDEX` to the inspected
+digest and `OVERRIDE_REASON` to the reason. To request promotion to `compat-v1`,
+run:
+
+```sh
+gh workflow run guest-oci.yml --repo craigbalding/safeyolo --ref master \
+  -f activity=promote-override -f compatibility=v1 \
+  -f override_index="$STAGED_INDEX" -f override_reason="$OVERRIDE_REASON"
+```
+
+The override still requires trusted staging, native verification of the staged
+content, and successful installed smoke for all platforms on that digest. The
+publisher also checks the workflow pause state and refuses to replace a newer
+accepted selection. The Actions summary and retained promotion receipts show the
+approving account, reason, previous and requested digests, and registry readback
+when available.
+
+#### Recover a promotion or rollback decision
+
 To recover a decision when its candidate identity is missing, set
-`PROMOTION_JOB_ID` to the original Actions promotion job ID. Choose a new output
+`PROMOTION_JOB_ID` to the original Actions promotion or rollback job ID. Choose a new output
 path outside the checkout for `INSPECTION_FILE`. With authenticated `gh` and
 the publisher tools on `PATH`, run from the checkout:
 
@@ -788,7 +818,43 @@ remains separate. To inspect recent runs:
 gh run list --repo craigbalding/safeyolo --workflow guest-oci.yml --limit 10
 ```
 
-During an incident or explicit rollback, disable the workflow first. This pauses
+#### Roll back the published compatibility channel
+
+In GitHub Actions, open **Prepare and publish guest OCI releases** and select
+**Run workflow** on the default branch. Choose **rollback**, set
+`compatibility` to the affected channel identifier, and enter the full
+`sha256:` index digest in `rollback_index` and your reason in
+`rollback_reason`. Use a digest with a retained successful promotion receipt
+for that channel. Dispatch and reruns require repository write, maintain, or
+admin permission.
+
+From the authenticated maintainer checkout, set `ACCEPTED_INDEX` to the
+previously accepted digest and `ROLLBACK_REASON` to your reason. To restore
+`compat-v1`, run:
+
+```sh
+gh workflow run guest-oci.yml --repo craigbalding/safeyolo --ref master \
+  -f activity=rollback -f compatibility=v1 \
+  -f rollback_index="$ACCEPTED_INDEX" -f rollback_reason="$ROLLBACK_REASON"
+```
+
+The rollback job uses the shared publication lock. It records the operator,
+reason, prior acceptance, and old and requested digests before disabling the
+workflow. It verifies the workflow is disabled before moving the tag. The
+Actions summary and retained receipt report the pause state and the registry
+readback when available. Compare the readback with the requested digest.
+If the job was interrupted, inspect the live tag, workflow state, and retained
+decision before retrying.
+
+Leave the workflow disabled until the incident is resolved. This pauses both
+scheduled staging and promotion. Use the enable command below to resume both
+activities deliberately. To restore the previous guest on an installed
+instance, use [local guest rollback](#upgrade-or-roll-back-the-installed-default-guest).
+
+#### Recover the channel using registry credentials
+
+If you need to restore the channel while the workflow is unavailable, disable
+the workflow first. This pauses
 both automatic guest activities. A promoter checks the workflow state before
 its tag write. A write that has already started can still finish. From the same authenticated maintainer terminal:
 
