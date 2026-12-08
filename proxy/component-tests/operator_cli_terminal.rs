@@ -1,4 +1,6 @@
-use safeyolo_operator_cli::terminal_input::read_line;
+#![cfg(unix)]
+
+use safeyolo_operator_cli::terminal_input::{read_line, read_secret_line};
 use std::{
     fs::File,
     io::{self, Write},
@@ -13,7 +15,7 @@ fn line_input_child() {
         return;
     };
     let mut answer = String::new();
-    let result = read_line(&mut answer, || {
+    let prompt = || {
         let mut ready = std::mem::MaybeUninit::<libc::termios>::uninit();
         assert_eq!(unsafe { libc::tcgetattr(0, ready.as_mut_ptr()) }, 0);
         let ready = unsafe { ready.assume_init() };
@@ -21,9 +23,14 @@ fn line_input_child() {
         // let the terminal discard it as a signal before the reader starts.
         assert_eq!(ready.c_lflag & (libc::ISIG | libc::ICANON | libc::ECHO), 0);
         Ok(())
-    });
+    };
+    let result = if input == "secret" {
+        read_secret_line(&mut answer, prompt)
+    } else {
+        read_line(&mut answer, prompt)
+    };
     match input.as_str() {
-        "return" => {
+        "return" | "secret" => {
             assert_eq!(result.unwrap(), 4);
             assert_eq!(answer, "yes\n");
         }
@@ -41,7 +48,10 @@ fn line_input_child() {
     assert_eq!(unsafe { libc::tcgetattr(0, restored.as_mut_ptr()) }, 0);
     let restored = unsafe { restored.assume_init() };
     assert_eq!(restored.c_iflag & libc::ICRNL, 0);
-    assert_eq!(restored.c_lflag & libc::ECHO, 0);
+    assert_eq!(
+        restored.c_lflag & libc::ECHO,
+        if input == "secret" { libc::ECHO } else { 0 }
+    );
     assert_eq!(restored.c_lflag & libc::ISIG, libc::ISIG);
     assert_eq!(restored.c_lflag & libc::ICANON, libc::ICANON);
 }
@@ -50,6 +60,7 @@ fn line_input_child() {
 fn line_input_is_ready_before_prompt_and_restores_secret_input_mode() {
     for (input, bytes) in [
         ("return", &b"yes\r"[..]),
+        ("secret", &b"yes\r"[..]),
         ("interrupt", &b"\x03"[..]),
         ("eof", &b"\x04"[..]),
     ] {
@@ -81,6 +92,9 @@ fn check_line_input(input: &str, bytes: &[u8]) {
     let mut mode = unsafe { mode.assume_init() };
     mode.c_iflag &= !libc::ICRNL;
     mode.c_lflag &= !libc::ECHO;
+    if input == "secret" {
+        mode.c_lflag |= libc::ECHO;
+    }
     assert_eq!(
         unsafe { libc::tcsetattr(master.as_raw_fd(), libc::TCSANOW, &mode) },
         0
@@ -111,6 +125,9 @@ fn check_line_input(input: &str, bytes: &[u8]) {
     }
     master.write_all(bytes).unwrap();
     let output = child.wait_with_output().unwrap();
+    if input == "secret" {
+        assert!(!String::from_utf8_lossy(&output.stderr).contains("yes"));
+    }
     assert!(
         output.status.success(),
         "{}{}",

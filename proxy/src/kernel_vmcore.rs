@@ -4,15 +4,18 @@ use serde_json::{Value, json};
 use std::{
     fs::{self, File, OpenOptions},
     io::{Read, Write},
-    os::{
-        fd::AsRawFd,
-        unix::fs::{DirBuilderExt, OpenOptionsExt},
-    },
     path::Path,
+};
+
+#[cfg(unix)]
+use std::os::{
+    fd::AsRawFd,
+    unix::fs::{DirBuilderExt, OpenOptionsExt},
 };
 
 pub(crate) const DEFAULT_MEMORY_MB: i64 = 128;
 
+#[cfg(unix)]
 fn reserve(file: &File, bytes: u64) -> Result<(), Error> {
     let length = i64::try_from(bytes)?;
     #[cfg(target_os = "macos")]
@@ -58,11 +61,7 @@ pub(crate) fn release_unused(context: &Value) -> Result<(), Error> {
         .as_str()
         .ok_or("capture run is missing")?;
     let slot = directory.join(format!("vmcore-{run}.incomplete"));
-    let mut file = match OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(&slot)
-    {
+    let mut file = match crate::host_files::read_regular(&slot) {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(error) => return Err(error.into()),
@@ -91,6 +90,21 @@ pub(crate) fn release_unused(context: &Value) -> Result<(), Error> {
     Ok(())
 }
 
+#[cfg(windows)]
+pub(crate) fn stage(
+    agent: &Agent,
+    _share: &Path,
+    _guest_inputs: &Path,
+    _run: &str,
+    _previous: &Value,
+) -> Result<Value, Error> {
+    if agent.vmcore {
+        return Err("managed vmcore capture is not implemented on native Windows".into());
+    }
+    Ok(json!({"enabled":false}))
+}
+
+#[cfg(unix)]
 pub(crate) fn stage(
     agent: &Agent,
     share: &Path,

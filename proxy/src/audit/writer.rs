@@ -637,6 +637,11 @@ pub(super) fn close(file: std::fs::File) -> Result<()> {
         Err(Error(ErrorKind::Io))
     }
 }
+
+#[cfg(windows)]
+pub(super) fn close(file: std::fs::File) -> Result<()> {
+    safeyolo_host_executor::windows::close_file(file).map_err(|_| Error(ErrorKind::Io))
+}
 fn flush_batch(
     path: &Path,
     settings: &Settings,

@@ -201,7 +201,10 @@ impl Session {
 
 async fn stop_child(child: &mut Child) {
     if let Some(pid) = child.id() {
-        unsafe { libc::kill(pid as libc::pid_t, libc::SIGTERM) };
+        #[cfg(unix)]
+        unsafe {
+            libc::kill(pid as libc::pid_t, libc::SIGTERM)
+        };
         if tokio::time::timeout(Duration::from_secs(5), child.wait())
             .await
             .is_ok()

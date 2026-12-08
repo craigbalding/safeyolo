@@ -3,7 +3,6 @@ use bytes::Bytes;
 use std::{
     fs::File,
     io::{Read, Seek, SeekFrom},
-    os::unix::fs::{FileExt, MetadataExt},
     path::{Path, PathBuf},
 };
 use zeroize::Zeroize;
@@ -31,8 +30,16 @@ pub(super) struct Follower {
     skipping: bool,
 }
 fn identity(file: &File) -> std::io::Result<(u64, u64)> {
-    let meta = file.metadata()?;
-    Ok((meta.dev(), meta.ino()))
+    crate::host_files::identity(file)
+}
+
+// The follower owns this file and restores its cursor after reading the anchor.
+fn read_anchor(file: &mut File, bytes: &mut [u8], offset: u64) -> std::io::Result<()> {
+    let saved = file.stream_position()?;
+    file.seek(SeekFrom::Start(offset))?;
+    let result = file.read_exact(bytes);
+    file.seek(SeekFrom::Start(saved))?;
+    result
 }
 fn backup(path: &Path, index: usize) -> PathBuf {
     if index == 0 {
@@ -75,7 +82,7 @@ impl Follower {
         }
         self.anchor.resize(self.offset.min(64) as usize, 0);
         let anchor_start = self.offset - self.anchor.len() as u64;
-        file.read_exact_at(&mut self.anchor, anchor_start)?;
+        read_anchor(&mut file, &mut self.anchor, anchor_start)?;
         file.seek(SeekFrom::Start(self.offset))?;
         self.file = Some(file);
         Ok(())
@@ -104,8 +111,7 @@ impl Follower {
         loop {
             let file = self.file.as_mut().expect("opened source");
             let mut anchor = vec![0u8; self.anchor.len()];
-            let replaced = file
-                .read_exact_at(&mut anchor, self.offset - self.anchor.len() as u64)
+            let replaced = read_anchor(file, &mut anchor, self.offset - self.anchor.len() as u64)
                 .is_err()
                 || anchor != self.anchor;
             if file.metadata()?.len() < self.offset || replaced {

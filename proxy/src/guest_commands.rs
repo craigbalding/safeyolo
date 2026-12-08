@@ -5,9 +5,11 @@ use serde_json::{Value, json};
 use std::{
     fs,
     io::{BufWriter, Read, Write},
-    os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
     path::Path,
 };
+
+#[cfg(unix)]
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 
 pub const HELPER: &str = "/safeyolo/safeyolo-guest";
 pub const WRAPPER: &[u8] = b"#!/bin/sh\n# SafeYolo configured-command observation\nif [ ! -x /safeyolo/safeyolo-guest ]; then\n    echo 'Required guest helper is missing: /safeyolo/safeyolo-guest; restage the installed guest assets' >&2\n    exit 127\nfi\nexec /safeyolo/safeyolo-guest observe exec -- \"$0.payload\" \"$@\"\n";
@@ -17,12 +19,26 @@ pub fn payload_identity(path: &Path) -> Result<Value, Error> {
     if !info.is_file() && !info.file_type().is_symlink() {
         return Err(format!("preserving unrecognized command payload {}", path.display()).into());
     }
-    Ok(json!([
-        info.dev(),
-        info.ino(),
-        i128::from(info.mtime()) * 1_000_000_000 + i128::from(info.mtime_nsec()),
-        i128::from(info.ctime()) * 1_000_000_000 + i128::from(info.ctime_nsec())
-    ]))
+    #[cfg(unix)]
+    {
+        Ok(json!([
+            info.dev(),
+            info.ino(),
+            i128::from(info.mtime()) * 1_000_000_000 + i128::from(info.mtime_nsec()),
+            i128::from(info.ctime()) * 1_000_000_000 + i128::from(info.ctime_nsec())
+        ]))
+    }
+    #[cfg(windows)]
+    {
+        let file = safeyolo_host_executor::windows::open_metadata(path)?;
+        let (volume, index) = crate::host_files::identity(&file)?;
+        Ok(json!([
+            volume,
+            index,
+            crate::host_files::modified_ns(&file.metadata()?)?,
+            crate::host_files::change_time(&file)?
+        ]))
+    }
 }
 
 pub fn write_json(path: &Path, value: &Value) -> Result<(), Error> {
@@ -30,17 +46,28 @@ pub fn write_json(path: &Path, value: &Value) -> Result<(), Error> {
 }
 
 pub(crate) fn write_json_with_mode(path: &Path, value: &Value, mode: u32) -> Result<(), Error> {
-    prepare_json(path, value, mode)?.persist(path)?;
+    let published = crate::host_files::persist(prepare_json(path, value, mode)?, path)?;
+    #[cfg(unix)]
     fs::File::open(path.parent().ok_or("state has no parent")?)?.sync_all()?;
+    #[cfg(windows)]
+    published.sync_all()?;
+    #[cfg(unix)]
+    let _ = published;
     Ok(())
 }
 
 fn prepare_json(path: &Path, value: &Value, mode: u32) -> Result<tempfile::NamedTempFile, Error> {
     let parent = path.parent().ok_or("state has no parent")?;
     let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
+    #[cfg(unix)]
     temporary
         .as_file()
         .set_permissions(fs::Permissions::from_mode(mode))?;
+    #[cfg(windows)]
+    {
+        let _ = mode;
+        crate::host_files::restrict_private(temporary.as_file(), temporary.path())?;
+    }
     {
         let mut output = BufWriter::new(&mut temporary);
         serde_json::to_writer(&mut output, value)?;
@@ -64,11 +91,7 @@ pub(crate) fn read_state_bounded(path: &Path, limit: u64) -> Result<Option<Value
 
 /// Use the same no-follow regular-file boundary for descriptor-bound status reads.
 pub(crate) fn open_state(path: &Path) -> Result<Option<(fs::File, fs::Metadata)>, Error> {
-    let file = match fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path)
-    {
+    let file = match crate::host_files::read_regular(path) {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error.into()),
@@ -94,9 +117,15 @@ pub(crate) fn copy_executable(source: &Path, destination: &Path, mode: u32) -> R
     let parent = destination.parent().ok_or("guest asset has no parent")?;
     let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
     std::io::copy(&mut fs::File::open(source)?, &mut temporary)?;
+    #[cfg(unix)]
     temporary
         .as_file()
         .set_permissions(fs::Permissions::from_mode(mode))?;
+    #[cfg(windows)]
+    {
+        let _ = mode;
+        crate::host_files::restrict_private(temporary.as_file(), temporary.path())?;
+    }
     temporary.as_file().sync_all()?;
     temporary.persist(destination)?;
     Ok(())
@@ -137,7 +166,7 @@ pub fn stage(home: &Path, share: &Path, assets: &Path, mut context: Value) -> Re
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
             Err(error) => return Err(error.into()),
         };
-        if !info.is_file() || info.permissions().mode() & 0o111 == 0 {
+        if !crate::host_files::is_executable(&entrypoint) {
             continue;
         }
         let payload = home.join(format!("{name}.payload"));
@@ -201,6 +230,7 @@ pub fn stage(home: &Path, share: &Path, assets: &Path, mut context: Value) -> Re
     for (entrypoint, payload) in pending {
         let mut temporary = tempfile::NamedTempFile::new_in(home)?;
         temporary.write_all(WRAPPER)?;
+        #[cfg(unix)]
         temporary
             .as_file()
             .set_permissions(fs::Permissions::from_mode(0o755))?;

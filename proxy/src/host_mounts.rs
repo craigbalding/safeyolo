@@ -145,7 +145,7 @@ pub(crate) async fn operate(
     let generation = run["run_id"]
         .as_str()
         .ok_or("sandbox generation is missing")?;
-    let change = async {
+    let change: Result<Value, Error> = async {
         // Even when guest control is unavailable, the host can report a
         // dead gofer for this same run without attempting a mount mutation.
         if observed["runtime_state"] != "running" {

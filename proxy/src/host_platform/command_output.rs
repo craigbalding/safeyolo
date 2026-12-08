@@ -1,8 +1,9 @@
 //! Bounded output and transport deadlines for captured guest commands.
 
-use std::{io, os::unix::process::ExitStatusExt};
+use std::io;
+#[cfg(unix)]
+use std::os::unix::process::ExitStatusExt;
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) async fn wait_guest_command_output_bounded(
     mut child: tokio::process::Child,
     timeout: std::time::Duration,
@@ -50,7 +51,10 @@ pub(crate) async fn wait_guest_command_output_bounded(
     let (state, exit_code, transport_exit_code, transport_signal) = match result {
         Ok(Ok(status)) => {
             let code = status.code();
+            #[cfg(unix)]
             let signal = status.signal();
+            #[cfg(windows)]
+            let signal: Option<i32> = None;
             if signal.is_some() {
                 ("transport_cancelled", None, code, signal)
             } else if cfg!(target_os = "macos") && code == Some(255) {

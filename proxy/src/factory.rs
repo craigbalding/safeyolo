@@ -13,7 +13,6 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
     io::{Read, Write},
-    os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -61,10 +60,7 @@ fn named(name: &str) -> Result<(), Error> {
     Ok(())
 }
 fn read(path: &Path) -> Result<Vec<u8>, Error> {
-    let mut file = fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path)?;
+    let mut file = crate::host_files::read_regular(path)?;
     if !file.metadata()?.is_file() {
         return Err(format!("Factory input must be a regular file: {}", path.display()).into());
     }
@@ -343,18 +339,19 @@ fn approve(root: &Path, snapshot: &Snapshot) -> Result<PathBuf, Error> {
     let id = snapshot.id()?;
     let directory = directory(root, &snapshot.name)?;
     let snapshots = directory.join("snapshots");
-    fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(&snapshots)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&snapshots)?;
+    }
+    #[cfg(windows)]
+    crate::host_files::create_private_directory(&snapshots)?;
     let path = snapshots.join(format!("{id}.json"));
     let bytes = snapshot.bytes()?;
-    match fs::OpenOptions::new()
-        .create_new(true)
-        .write(true)
-        .mode(0o600)
-        .open(&path)
-    {
+    match crate::host_files::create_private(&path) {
         Ok(mut file) => {
             file.write_all(&bytes)?;
             file.sync_all()?;
@@ -488,7 +485,7 @@ fn setup_script(root: &Path, harness: &str) -> Result<PathBuf, Error> {
     let path = root
         .join("assets/contrib")
         .join(format!("{harness}-coord-host-setup.sh"));
-    if !path.is_file() || path.metadata()?.permissions().mode() & 0o111 == 0 {
+    if !crate::host_files::is_executable(&path) {
         return Err(format!(
             "required role setup executable is missing: {}; reinstall SafeYolo assets",
             path.display()
@@ -694,10 +691,7 @@ fn staged(root: &Path, snapshot: &Snapshot, role_name: &str, role: &Role) -> Res
         .into());
     }
     let expected_size = root.join("assets/guest/safeyolo-coord").metadata()?.len();
-    let file = fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(&executable)?;
+    let file = crate::host_files::read_regular(&executable)?;
     let metadata = file.metadata()?;
     let mut input = file.take(expected_size + 1);
     let mut digest = ring::digest::Context::new(&ring::digest::SHA256);
@@ -716,7 +710,7 @@ fn staged(root: &Path, snapshot: &Snapshot, role_name: &str, role: &Role) -> Res
         .map(|byte| format!("{byte:02x}"))
         .collect();
     if metadata.len() != expected_size
-        || metadata.permissions().mode() & 0o111 == 0
+        || !crate::host_files::is_executable(&executable)
         || observed
             != String::from_utf8(read(&root.join("assets/guest/safeyolo-coord.sha256"))?)?.trim()
     {
@@ -762,9 +756,7 @@ fn staged_command(root: &Path, home: &Path, harness: &str) -> Result<(), Error> 
     let expected = coord_setup::supervised_launcher_source(&source, harness)?;
     let entry = home.join(".safeyolo-command");
     let executable = |path: &Path| -> Result<Vec<u8>, Error> {
-        if !coord_setup::safe(path, false, None)?
-            || fs::metadata(path)?.permissions().mode() & 0o111 == 0
-        {
+        if !coord_setup::safe(path, false, None)? || !crate::host_files::is_executable(path) {
             return Err(format!("missing or non-executable {}", path.display()).into());
         }
         read(path)
@@ -1123,11 +1115,7 @@ async fn release(
         let backup = path.with_file_name(format!(
             "coord-supervisor-state.before-release-{operation}.json"
         ));
-        let mut file = fs::OpenOptions::new()
-            .create_new(true)
-            .write(true)
-            .mode(0o600)
-            .open(&backup)?;
+        let mut file = crate::host_files::create_private(&backup)?;
         file.write_all(original)?;
         file.sync_all()?;
         backups.push(backup);

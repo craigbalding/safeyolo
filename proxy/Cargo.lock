@@ -2614,6 +2614,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
 
 [[package]]
+name = "safeyolo-admin-shield"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "ring",
+ "safeyolo-inspection",
+ "safeyolo-python-json",
+ "serde_json",
+ "tokio",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "safeyolo-audit-log"
 version = "0.1.0"
 dependencies = [
@@ -2649,6 +2662,7 @@ dependencies = [
  "libc",
  "num-bigint 0.4.8",
  "safeyolo-audit-log",
+ "safeyolo-host-executor",
  "safeyolo-python-json",
  "serde",
  "serde_json",
@@ -2739,6 +2753,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "safeyolo-local-transport"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "ring",
+ "safeyolo-host-executor",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "safeyolo-operator-cli"
 version = "0.1.0"
 dependencies = [
@@ -2750,6 +2775,8 @@ dependencies = [
  "shlex",
  "syn 2.0.119",
  "time",
+ "tokio",
+ "windows-sys 0.61.2",
  "zeroize",
 ]
 
@@ -2766,6 +2793,7 @@ dependencies = [
  "tempfile",
  "toml",
  "toml_edit",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2803,6 +2831,7 @@ dependencies = [
  "rustls",
  "rustls-native-certs",
  "rustyline",
+ "safeyolo-admin-shield",
  "safeyolo-audit-log",
  "safeyolo-boot",
  "safeyolo-circuits",
@@ -2811,6 +2840,7 @@ dependencies = [
  "safeyolo-guest-archive",
  "safeyolo-host-executor",
  "safeyolo-inspection",
+ "safeyolo-local-transport",
  "safeyolo-operator-cli",
  "safeyolo-project",
  "safeyolo-python-json",

@@ -3,8 +3,6 @@ use crate::{Error, guest_commands};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::VecDeque;
-use std::fs::OpenOptions;
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 const FILE: &str = ".safeyolo-client-events.json";
@@ -180,12 +178,8 @@ impl Trace {
         let save = || -> Result<(), Error> {
             // Guest writers only lock their guest-home history. Host writers use
             // the private agent directory. A failed observer cannot stop a turn.
-            let lock = OpenOptions::new()
-                .append(true)
-                .create(true)
-                .mode(0o600)
-                .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-                .open(dir.join(".safeyolo-client-events.lock"))?;
+            let lock =
+                crate::host_files::append_private(&dir.join(".safeyolo-client-events.lock"))?;
             if !lock.metadata()?.is_file() {
                 return Err("invalid observation lock".into());
             }

@@ -110,14 +110,10 @@ pub(super) fn sign(bundle: &Path, key: &Path, output: &Path) -> Result<(), Error
 }
 pub(super) fn keygen(path: &Path) -> Result<(), Error> {
     use ring::signature::KeyPair;
-    use std::{io::Write, os::unix::fs::OpenOptionsExt};
+    use std::io::Write;
     let key = ring::signature::Ed25519KeyPair::generate_pkcs8(&ring::rand::SystemRandom::new())
         .map_err(|_| "cannot generate publisher key")?;
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(path)?;
+    let mut file = crate::host_files::create_private(path)?;
     file.write_all(key.as_ref())?;
     file.sync_all()?;
     let pair = ring::signature::Ed25519KeyPair::from_pkcs8(key.as_ref())

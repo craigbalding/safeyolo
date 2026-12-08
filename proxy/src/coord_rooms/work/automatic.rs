@@ -83,11 +83,7 @@ impl Prepared {
         }
         for record in &self.records {
             if let Some((path, version)) = &record.source_version
-                && std::fs::metadata(path)
-                    .ok()
-                    .map(|m| FileVersion::from_metadata(&m))
-                    .as_ref()
-                    != Some(version)
+                && FileVersion::at(path).ok().as_ref() != Some(version)
             {
                 return Err(conflict(
                     "adopted job definition changed while the requirement was pending",
@@ -659,9 +655,9 @@ pub(crate) fn observations(
 
 fn source_version(policy: &Policy, binding: &Binding) -> Option<(PathBuf, FileVersion)> {
     match &policy.named_checks().checks.get(&binding.job)?.source {
-        checks::EvidenceSource::Job { spec, .. } => std::fs::metadata(spec)
+        checks::EvidenceSource::Job { spec, .. } => FileVersion::at(spec)
             .ok()
-            .map(|m| (spec.clone(), FileVersion::from_metadata(&m))),
+            .map(|version| (spec.clone(), version)),
         _ => None,
     }
 }
@@ -670,13 +666,7 @@ fn source_current(record: &Obligation) -> bool {
     record
         .source_version
         .as_ref()
-        .is_none_or(|(path, version)| {
-            std::fs::metadata(path)
-                .ok()
-                .map(|m| FileVersion::from_metadata(&m))
-                .as_ref()
-                == Some(version)
-        })
+        .is_none_or(|(path, version)| FileVersion::at(path).ok().as_ref() == Some(version))
 }
 
 fn runtime(state: &RuntimeState) -> Result<Arc<Runtime>, WorkError> {

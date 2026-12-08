@@ -1,14 +1,14 @@
 //! Installed Command Centre agent state and fixed lifecycle operations.
 
+#[cfg(unix)]
+use std::os::{
+    fd::{AsRawFd, FromRawFd},
+    unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
+};
 use std::{
     collections::BTreeSet,
     fs::{File, OpenOptions},
     io::Write,
-    os::{
-        fd::{AsRawFd, FromRawFd},
-        unix::ffi::OsStrExt,
-        unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
-    },
     path::{Path, PathBuf},
 };
 
@@ -19,6 +19,40 @@ use crate::{Error, host_agents::Agent};
 mod rename;
 pub(crate) mod scheduled;
 pub(crate) use rename::rename;
+
+pub(crate) const RELOAD_SIGNAL: i32 = 1;
+pub(crate) const FORCE_STOP_SIGNAL: i32 = 9;
+
+/// Preserve birth identity across a saved-record lookup and the native effect.
+pub(crate) fn signal_process(pid: i64, token: &str, number: i32) -> Result<(), Error> {
+    #[cfg(unix)]
+    {
+        if process_token(pid).as_deref() != Some(token) {
+            return Err("host process birth changed; no signal sent".into());
+        }
+        if unsafe { libc::kill(i32::try_from(pid)?, number) } != 0 {
+            return Err(std::io::Error::last_os_error().into());
+        }
+        Ok(())
+    }
+    #[cfg(windows)]
+    {
+        use safeyolo_host_executor::windows::HostProcess;
+        let process = if number == FORCE_STOP_SIGNAL {
+            HostProcess::open_for_termination(u32::try_from(pid)?)?
+        } else {
+            HostProcess::open(u32::try_from(pid)?)?
+        };
+        match number {
+            RELOAD_SIGNAL => Ok(process.console_break(token)?),
+            FORCE_STOP_SIGNAL => Ok(process.terminate(token)?),
+            _ => Err(
+                "graceful process signaling is not implemented on native Windows; no signal sent"
+                    .into(),
+            ),
+        }
+    }
+}
 
 fn tmux_command() -> tokio::process::Command {
     tokio::process::Command::new(crate::host_platform::config_dir().join("bin/tmux"))
@@ -49,13 +83,13 @@ impl SetupLock {
     pub(crate) async fn acquire_in_async(directory: &std::path::Path) -> Result<Self, Error> {
         let file = Self::open_in(directory)?;
         loop {
-            if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
-                rename::check_pending(directory)?;
-                return Ok(Self { _file: file });
-            }
-            let error = std::io::Error::last_os_error();
-            if error.kind() != std::io::ErrorKind::WouldBlock {
-                return Err(error.into());
+            match crate::host_files::lock_state_file(&file, true) {
+                Ok(()) => {
+                    rename::check_pending(directory)?;
+                    return Ok(Self { _file: file });
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
+                Err(error) => return Err(error.into()),
             }
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
@@ -71,6 +105,7 @@ impl SetupLock {
         Ok(Self { _file: file })
     }
 
+    #[cfg(unix)]
     pub(crate) fn inherit_in(directory: &std::path::Path, descriptor: i32) -> Result<Self, Error> {
         let expected = Self::open_in(directory)?;
         // Keep inherited workflow locks out of proxy, terminal and guest
@@ -91,11 +126,17 @@ impl SetupLock {
         if (actual.dev(), actual.ino()) != (expected.dev(), expected.ino()) {
             return Err("inherited setup lock does not belong to the selected agent".into());
         }
-        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
-            return Err(std::io::Error::last_os_error().into());
-        }
+        crate::host_files::lock_state_file(&file, true)?;
         rename::check_pending(directory)?;
         Ok(Self { _file: file })
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn inherit_in(
+        _directory: &std::path::Path,
+        _descriptor: i32,
+    ) -> Result<Self, Error> {
+        Err("inherited Unix setup-lock descriptors are unavailable on Windows; unset SAFEYOLO_HOST_SETUP_LOCK_FD before a native lifecycle command".into())
     }
 
     fn open_in(directory: &std::path::Path) -> Result<File, Error> {
@@ -109,6 +150,7 @@ impl SetupLock {
         Ok(Self { _file: file })
     }
 
+    #[cfg(unix)]
     fn open_directory(directory: &std::path::Path) -> Result<File, Error> {
         // Agent home is writable by the guest UID. Keeping this host lock
         // there lets the guest unlink it and make concurrent host callers
@@ -159,6 +201,17 @@ impl SetupLock {
         file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
         Ok(file)
     }
+
+    #[cfg(windows)]
+    fn open_directory(directory: &std::path::Path) -> Result<File, Error> {
+        crate::host_files::create_private_directory(directory)?;
+        if !safeyolo_host_executor::windows::path_owned_by_current_user(directory)? {
+            return Err("host setup state must belong to the current Windows account".into());
+        }
+        Ok(crate::host_files::open_private(
+            &directory.join("host-setup.lock"),
+        )?)
+    }
 }
 
 struct LaunchLock(File);
@@ -173,6 +226,7 @@ impl LaunchLock {
         deadline: Option<std::time::Instant>,
     ) -> Result<Self, Error> {
         let path = directory.join("current-launch.lock");
+        #[cfg(unix)]
         let file = OpenOptions::new()
             .create(true)
             .read(true)
@@ -180,6 +234,8 @@ impl LaunchLock {
             .mode(0o600)
             .truncate(false)
             .open(path)?;
+        #[cfg(windows)]
+        let file = crate::host_files::open_private(&path)?;
         lock_until(&file, deadline)?;
         Ok(Self(file))
     }
@@ -187,13 +243,10 @@ impl LaunchLock {
 
 fn lock_until(file: &File, deadline: Option<std::time::Instant>) -> Result<(), Error> {
     loop {
-        let flags = libc::LOCK_EX | if deadline.is_some() { libc::LOCK_NB } else { 0 };
-        if unsafe { libc::flock(file.as_raw_fd(), flags) } == 0 {
-            return Ok(());
-        }
-        let error = std::io::Error::last_os_error();
-        if error.kind() != std::io::ErrorKind::WouldBlock {
-            return Err(error.into());
+        match crate::host_files::lock_state_file(file, deadline.is_some()) {
+            Ok(()) => return Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
+            Err(error) => return Err(error.into()),
         }
         if deadline.is_some_and(|deadline| std::time::Instant::now() >= deadline) {
             return Err("host recovery deadline expired while acquiring the agent lock; guest completion is unverified".into());
@@ -355,9 +408,7 @@ pub(crate) fn recover_guest_probe_authorized(
 
 impl Drop for LaunchLock {
     fn drop(&mut self) {
-        unsafe {
-            libc::flock(self.0.as_raw_fd(), libc::LOCK_UN);
-        }
+        let _ = self.0.unlock();
     }
 }
 
@@ -513,9 +564,9 @@ async fn run_entrypoint_inner(name: &str, launch_id: &str) -> Result<i32, Error>
         run_hook(name, &record, "on_exit").await;
         return result;
     }
-    let mut interrupt = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
-    let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
-    let mut hangup = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup())?;
+    let mut interrupt = safeyolo_operator_cli::process_signals::interrupt()?;
+    let mut terminate = safeyolo_operator_cli::process_signals::terminate()?;
+    let mut hangup = safeyolo_operator_cli::process_signals::reload()?;
     let mut child = crate::host_platform::spawn_guest_command(name, &command, true).await?;
     let child_pid = i64::from(child.id().ok_or("guest transport has no PID")?);
     let child_token = process_token(child_pid);
@@ -542,20 +593,23 @@ async fn run_entrypoint_inner(name: &str, launch_id: &str) -> Result<i32, Error>
             result = child.wait() => break result?,
             _ = interrupt.recv() => libc::SIGINT,
             _ = terminate.recv() => libc::SIGTERM,
-            _ = hangup.recv() => libc::SIGHUP,
+            _ = hangup.recv() => RELOAD_SIGNAL,
         };
         if let Some(token) = &child_token
             && process_token(child_pid).as_deref() == Some(token.as_str())
         {
-            unsafe {
-                libc::kill(child_pid as i32, signal);
-            }
+            signal_process(child_pid, token, signal)?;
         }
     };
-    use std::os::unix::process::ExitStatusExt;
-    let code = status
-        .code()
-        .unwrap_or_else(|| 128 + status.signal().unwrap_or(1));
+    #[cfg(unix)]
+    let code = {
+        use std::os::unix::process::ExitStatusExt;
+        status
+            .code()
+            .unwrap_or_else(|| 128 + status.signal().unwrap_or(1))
+    };
+    #[cfg(windows)]
+    let code = status.code().unwrap_or(1);
     update_launch(
         name,
         launch_id,
@@ -1221,6 +1275,15 @@ pub fn process_token(pid: i64) -> Option<String> {
     crate::host_platform::macos_process_token(pid)
 }
 
+#[cfg(windows)]
+pub fn process_token(pid: i64) -> Option<String> {
+    let process = safeyolo_host_executor::windows::HostProcess::open(pid.try_into().ok()?).ok()?;
+    if process.has_exited().ok()? {
+        return None;
+    }
+    process.token().ok()
+}
+
 pub(super) fn process_matches(record: &Value, pid_key: &str, token_key: &str) -> bool {
     let Some(pid) = record.get(pid_key).and_then(Value::as_i64) else {
         return false;
@@ -1413,7 +1476,7 @@ async fn runtime_observation(
                 let reachable = crate::host_commands::proxy_live()
                     && tokio::time::timeout(
                         std::time::Duration::from_secs(1),
-                        tokio::net::UnixStream::connect(&listener.socket_path),
+                        safeyolo_local_transport::Stream::connect(&listener.socket_path),
                     )
                     .await
                     .is_ok_and(|connected| connected.is_ok());
@@ -2062,7 +2125,7 @@ fn configured_guest_command(agent: &Agent, interactive: bool) -> Result<String, 
         .iter()
         .map(|arg| shell_quote(arg))
         .collect::<Vec<_>>();
-    if path.is_file() && path.metadata()?.permissions().mode() & 0o111 != 0 {
+    if crate::host_files::is_executable(&path) {
         return Ok(format!(
             "/home/agent/{entry}{}",
             if args.is_empty() {
@@ -2086,17 +2149,32 @@ fn configured_guest_command(agent: &Agent, interactive: bool) -> Result<String, 
 }
 
 pub(crate) fn current_instance_command() -> Result<String, Error> {
+    #[cfg(unix)]
     use std::os::unix::fs::MetadataExt;
     let executable = std::env::current_exe()?;
+    #[cfg(unix)]
     let identity = std::fs::metadata(&executable)?;
+    #[cfg(windows)]
+    let identity = crate::host_files::identity(&safeyolo_host_executor::windows::open_metadata(
+        &executable,
+    )?)?;
     let on_path = std::env::var_os("PATH").is_some_and(|paths| {
         std::env::split_paths(&paths)
-            .map(|path| path.join("safeyolo"))
+            .map(|path| path.join(format!("safeyolo{}", std::env::consts::EXE_SUFFIX)))
             .find(|path| path.is_file())
             .is_some_and(|path| {
-                std::fs::metadata(path).is_ok_and(|other| {
-                    other.dev() == identity.dev() && other.ino() == identity.ino()
-                })
+                #[cfg(unix)]
+                {
+                    std::fs::metadata(path).is_ok_and(|other| {
+                        other.dev() == identity.dev() && other.ino() == identity.ino()
+                    })
+                }
+                #[cfg(windows)]
+                {
+                    safeyolo_host_executor::windows::open_metadata(&path)
+                        .and_then(|file| crate::host_files::identity(&file))
+                        .is_ok_and(|other| other == identity)
+                }
             })
     });
     let command = if on_path {
@@ -2402,7 +2480,7 @@ pub(crate) async fn sync_agent_listener_config(
     }
     for entry in &current.listeners {
         if crate::host_platform::is_managed_agent_listener(entry) {
-            if entry.socket_path.as_os_str().as_bytes().len()
+            if entry.socket_path.as_os_str().as_encoded_bytes().len()
                 > if cfg!(target_os = "macos") { 104 } else { 108 }
             {
                 return Err("agent socket path exceeds platform limit".into());
@@ -2419,6 +2497,7 @@ pub(crate) async fn sync_agent_listener_config(
     }
     timing.record("attachment_reconciliation");
     if changed {
+        #[cfg(unix)]
         let mode = std::fs::metadata(&path)?.permissions().mode();
         let parent = path.parent().ok_or("configuration has no parent")?;
         let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
@@ -2453,12 +2532,20 @@ pub(crate) async fn sync_agent_listener_config(
         timing.record("projection_write");
         temporary.as_file().sync_all()?;
         timing.record("file_sync");
+        #[cfg(unix)]
         temporary
             .as_file()
             .set_permissions(std::fs::Permissions::from_mode(mode))?;
-        temporary.persist(&path)?;
+        #[cfg(windows)]
+        crate::host_files::restrict_private(temporary.as_file(), temporary.path())?;
+        let published = crate::host_files::persist(temporary, &path)?;
         timing.record("projection_publish");
+        #[cfg(unix)]
         File::open(parent)?.sync_all()?;
+        #[cfg(windows)]
+        published.sync_all()?;
+        #[cfg(unix)]
+        let _ = published;
         timing.record("directory_sync");
     }
     // Stop and independent recovery can update the projection while the
@@ -2494,9 +2581,13 @@ pub(crate) async fn sync_agent_listener_config(
         return Ok(Some(current));
     }
     let pid = i32::try_from(proxy["pid"].as_i64().ok_or("proxy PID is missing")?)?;
-    if unsafe { libc::kill(pid, libc::SIGHUP) } != 0 {
-        return Err(std::io::Error::last_os_error().into());
-    }
+    signal_process(
+        i64::from(pid),
+        proxy["token"]
+            .as_str()
+            .ok_or("proxy birth token is missing")?,
+        RELOAD_SIGNAL,
+    )?;
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
     while tokio::time::Instant::now() < deadline {
         if let Ok(bytes) = std::fs::read(&readiness)
@@ -2530,12 +2621,7 @@ async fn invoke_launcher(agent: &Agent, record: &Value) -> Result<(), Error> {
                 )?;
                 validate_host_path(&agent_dir(&agent.name).canonicalize()?)?;
                 let log_path = agent_dir(&agent.name).join("coord-supervisor.log");
-                let log = OpenOptions::new()
-                    .create(true)
-                    .append(true)
-                    .mode(0o600)
-                    .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-                    .open(log_path)?;
+                let log = crate::host_files::append_private(&log_path)?;
                 if !log.metadata()?.is_file() {
                     return Err("host supervisor log must be a regular file".into());
                 }
@@ -2549,6 +2635,7 @@ async fn invoke_launcher(agent: &Agent, record: &Value) -> Result<(), Error> {
                     .stdin(std::process::Stdio::null())
                     .stdout(log.try_clone()?)
                     .stderr(log);
+                #[cfg(unix)]
                 unsafe {
                     command.pre_exec(|| {
                         if libc::setsid() < 0 {
@@ -2601,7 +2688,7 @@ async fn invoke_launcher(agent: &Agent, record: &Value) -> Result<(), Error> {
 }
 
 pub(crate) fn validate_host_script(path: &std::path::Path) -> Result<(), Error> {
-    if !path.is_file() || path.metadata()?.permissions().mode() & 0o111 == 0 {
+    if !crate::host_files::is_executable(path) {
         return Err("Host launcher is missing or not executable".into());
     }
     validate_host_path(path)
@@ -3304,9 +3391,13 @@ async fn stop_launcher(agent: &Agent) -> Result<(), Error> {
         && let Some(pid) = record.get("pid").and_then(Value::as_i64)
         && let Ok(pid) = i32::try_from(pid)
     {
-        unsafe {
-            libc::kill(pid, libc::SIGTERM);
-        }
+        signal_process(
+            i64::from(pid),
+            record["process_token"]
+                .as_str()
+                .ok_or("launcher birth token is missing")?,
+            libc::SIGTERM,
+        )?;
     }
     Ok(())
 }

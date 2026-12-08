@@ -128,6 +128,11 @@ fn platform(pid: u32) -> Value {
         "limits":["Physical footprint and RSS overlap; do not sum them. Private/shared residency and process swap are unavailable in this sampler. Descriptor collection uses at most 64 KiB; a truncated count is a lower bound."]})
 }
 
+#[cfg(windows)]
+fn platform(_pid: u32) -> Value {
+    json!({"status":"unavailable","source":"Windows native process sampler is not implemented"})
+}
+
 pub(crate) fn context() -> Value {
     #[cfg(target_os = "linux")]
     {
@@ -154,8 +159,13 @@ pub(crate) fn context() -> Value {
     {
         json!({"boundary":"native macOS host process view; VM guest residency is separate","host_available_bytes":null,"container_limit_bytes":null,"memory_pressure":null,"availability":"host pressure is unavailable in this sampler"})
     }
+    #[cfg(windows)]
+    {
+        json!({"boundary":"native Windows host process view; Hyper-V guests are separate", "availability":"host memory pressure is unavailable in this sampler"})
+    }
 }
 
+#[cfg(unix)]
 pub(crate) fn storage(path: &std::path::Path) -> Value {
     use std::os::unix::ffi::OsStrExt;
     let Ok(path) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
@@ -174,4 +184,14 @@ pub(crate) fn storage(path: &std::path::Path) -> Value {
     json!({"status":"observed","available_bytes":available.saturating_mul(stat.f_frsize),
         "total_bytes":blocks.saturating_mul(stat.f_frsize),"available_inodes":stat.f_favail,
         "boundary":"filesystem containing this instance's data directory; may include unrelated data and may be virtualized"})
+}
+
+#[cfg(windows)]
+pub(crate) fn storage(path: &std::path::Path) -> Value {
+    match safeyolo_host_executor::windows::disk_space(path) {
+        Ok((available, total)) => {
+            json!({"status":"observed","available_bytes":available,"total_bytes":total,"available_inodes":null,"boundary":"Windows filesystem containing this instance's data directory; may include unrelated data"})
+        }
+        Err(error) => json!({"status":"unavailable","reason":error.to_string()}),
+    }
 }

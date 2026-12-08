@@ -1,7 +1,7 @@
 //! Human configuration over the existing policy and federation owners.
 use super::*;
 use serde::{Deserialize, Serialize};
-use std::{fs, os::unix::fs::OpenOptionsExt};
+use std::fs;
 
 mod connection;
 
@@ -220,11 +220,7 @@ fn read_json_file(path: &Path) -> Result<Value, Error> {
 }
 
 fn write_new(path: &Path, bytes: &[u8]) -> Result<(), Error> {
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(path)?;
+    let mut file = crate::host_files::create_private(path)?;
     file.write_all(bytes)?;
     file.sync_all()?;
     Ok(())

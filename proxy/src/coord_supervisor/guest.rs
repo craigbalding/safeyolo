@@ -102,6 +102,7 @@ pub async fn harness_stop(generation: &str, invocation: &str) -> Result<(), Erro
     save(&path, &state)
 }
 
+#[cfg(unix)]
 pub(super) async fn execute(mut command: tokio::process::Command) -> Result<i32, Error> {
     process::require_pid_handles()?;
     let generation = std::env::var("SAFEYOLO_HOST_GENERATION")?;
@@ -118,8 +119,8 @@ pub(super) async fn execute(mut command: tokio::process::Command) -> Result<i32,
         descendants: BTreeMap::new(),
     });
     save(&path, &state)?;
-    let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
-    let mut interrupt = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
+    let mut terminate = safeyolo_operator_cli::process_signals::terminate()?;
+    let mut interrupt = safeyolo_operator_cli::process_signals::interrupt()?;
     command
         .stdin(Stdio::inherit())
         .stdout(Stdio::inherit())
@@ -167,4 +168,9 @@ pub(super) async fn execute(mut command: tokio::process::Command) -> Result<i32,
     Ok(status
         .code()
         .unwrap_or_else(|| 128 + status.signal().unwrap_or(1)))
+}
+
+#[cfg(windows)]
+pub(super) async fn execute(_command: tokio::process::Command) -> Result<i32, Error> {
+    Err("host-dispatched harness commands must execute in the Linux guest".into())
 }

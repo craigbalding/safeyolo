@@ -1,8 +1,32 @@
 //! Host-only disposable execution. JobSpec never contains a host mount path.
 
+#[cfg(unix)]
 mod hyperlight;
+#[cfg(unix)]
 pub(crate) use hyperlight::clear_templates as clear_hyperlight_templates;
+#[cfg(unix)]
 pub(crate) mod input;
+#[cfg(windows)]
+pub(crate) mod input {
+    // Native Windows guest jobs remain unavailable in this prototype. The
+    // publisher can compile, but must not substitute unchecked host paths for
+    // the Unix input-copy/digest boundary.
+    pub(crate) fn digest_selected(
+        _: &std::path::Path,
+        _: &mut u64,
+        _: &mut u64,
+    ) -> Result<String, crate::Error> {
+        Err("native Windows guest-job input inspection is unavailable".into())
+    }
+    pub(crate) fn copy_selected(
+        _: &std::path::Path,
+        _: &std::path::Path,
+        _: &mut u64,
+        _: &mut u64,
+    ) -> Result<String, crate::Error> {
+        Err("native Windows guest-job input preparation is unavailable".into())
+    }
+}
 #[cfg(target_os = "macos")]
 mod macos;
 mod mediated;
@@ -15,9 +39,10 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use ring::digest::{Context, SHA256};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+#[cfg(unix)]
+use std::os::unix::fs::symlink;
 use std::{
     fs, io,
-    os::unix::fs::symlink,
     path::Path,
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -144,7 +169,12 @@ impl JobSpec {
                     .into(),
             );
         }
+        #[cfg(unix)]
         hyperlight::validate_spec(self)?;
+        #[cfg(windows)]
+        if !matches!(self.engine, JobEngine::Platform) {
+            return Err("Hyperlight jobs are not implemented on native Windows".into());
+        }
         if let Some(limits) = &self.mediated_services {
             limits.validate()?;
             if matches!(self.engine, JobEngine::Platform) || self.network {
@@ -541,6 +571,32 @@ pub(crate) async fn run_check(
     run_inner(config, spec, Some(input), Some(cancel), checks, None).await
 }
 
+#[cfg(windows)]
+pub(crate) fn clear_hyperlight_templates(config: &Path) -> Result<(), Error> {
+    let directory = config
+        .parent()
+        .ok_or("job config has no parent")?
+        .join("data/hyperlight-templates");
+    if directory.try_exists()? {
+        return Err("Hyperlight cleanup is not implemented on native Windows; retained files were preserved".into());
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+async fn run_inner(
+    _config: &Path,
+    spec: &JobSpec,
+    _input: Option<&Path>,
+    _cancel: Option<tokio::sync::watch::Receiver<bool>>,
+    _checks: &[String],
+    _console: Option<tokio::fs::File>,
+) -> Result<JobResult, Error> {
+    spec.validate()?;
+    Err("guest jobs are not implemented on native Windows; no guest was started".into())
+}
+
+#[cfg(unix)]
 async fn run_inner(
     config: &Path,
     spec: &JobSpec,
@@ -556,8 +612,8 @@ async fn run_inner(
     if console.is_some() {
         return Err("--console-file requires a Hyperlight engine".into());
     }
-    let mut interrupt = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
-    let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+    let mut interrupt = safeyolo_operator_cli::process_signals::interrupt()?;
+    let mut terminate = safeyolo_operator_cli::process_signals::terminate()?;
     let config = config.canonicalize()?;
     let installation = config.parent().ok_or("job instance config has no parent")?;
     let (host, guest) = crate::guest_acquisition::selected_boot_inputs(installation)?;
@@ -785,7 +841,10 @@ pub async fn command(config: &Path, args: &[String]) -> Result<i32, Error> {
         let mut spec: JobSpec = serde_json::from_slice(&fs::read(&path)?)?;
         spec.resolve_artifacts(path.parent().ok_or("job spec has no parent")?);
         spec.validate()?;
+        #[cfg(unix)]
         let discovery = hyperlight::discover(config, &spec).await?;
+        #[cfg(windows)]
+        let discovery: Option<Value> = None;
         if crate::operator_output::json_requested() {
             crate::operator_output::json(
                 &json!({"engine":spec.engine.name(),"valid":true,"runtime":discovery}),
@@ -822,14 +881,18 @@ pub async fn command(config: &Path, args: &[String]) -> Result<i32, Error> {
         if matches!(spec.engine, JobEngine::Platform) {
             return Err("--console-file requires a Hyperlight engine".into());
         }
-        Some(
+        #[cfg(unix)]
+        let file = {
             tokio::fs::OpenOptions::new()
                 .write(true)
                 .create_new(true)
                 .mode(0o600)
                 .open(path)
-                .await?,
-        )
+                .await?
+        };
+        #[cfg(windows)]
+        let file = tokio::fs::File::from_std(crate::host_files::create_private(Path::new(path))?);
+        Some(file)
     } else {
         None
     };

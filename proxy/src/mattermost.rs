@@ -788,8 +788,7 @@ impl Adapter {
         )
     }
     async fn foreground(self: Arc<Self>) -> Result<(), Error> {
-        let mut terminate =
-            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+        let mut terminate = safeyolo_operator_cli::process_signals::terminate()?;
         let (cancel_tx, cancel_rx) = tokio::sync::watch::channel(false);
         let listener_task = if let Some(actions) = &self.config.actions {
             match listener::bind(actions).await {

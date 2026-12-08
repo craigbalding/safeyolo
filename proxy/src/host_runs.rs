@@ -60,6 +60,13 @@ pub(crate) fn authority(root: &std::path::Path, name: &str, agent_id: &str) -> O
     {
         return None;
     }
+    #[cfg(windows)]
+    {
+        // Saved JSON is not a host-observed Hyper-V VM/run binding. Until the
+        // native backend supplies that observation it grants no guest authority.
+        let _ = pid;
+        return None;
+    }
     Some(AgentRun {
         agent: name.into(),
         agent_id: agent_id.into(),
@@ -186,7 +193,19 @@ pub(crate) fn process_is_absent(pid: i32) -> bool {
         && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(windows)]
+pub(crate) fn process_is_absent(pid: i32) -> bool {
+    let Some(pid) = u32::try_from(pid).ok().filter(|pid| *pid > 0) else {
+        return false;
+    };
+    match safeyolo_host_executor::windows::HostProcess::open(pid) {
+        Ok(process) => process.has_exited().unwrap_or(false),
+        // Windows reports ERROR_INVALID_PARAMETER for a PID which does not
+        // exist. Access denied and inspection failures are still unknown.
+        Err(error) => error.raw_os_error() == Some(87),
+    }
+}
+
 pub(crate) fn saved_process_is_dead(run: &Value, key: &str) -> bool {
     let Some(pid) = run[format!("{key}_pid")]
         .as_i64()
@@ -230,6 +249,18 @@ pub(crate) fn saved_process_is_dead(run: &Value, key: &str) -> bool {
     {
         return false;
     }
+    #[cfg(windows)]
+    if platform != "windows"
+        || first != pid.to_string()
+        || !second
+            .parse::<u32>()
+            .is_ok_and(|value| value.to_string() == second)
+        || !third
+            .parse::<u32>()
+            .is_ok_and(|value| value.to_string() == third)
+    {
+        return false;
+    }
     // Failed identity lookup can mean denied inspection. Require observed
     // death; a live unrelated PID or an inspection error stays unknown.
     if process_is_absent(pid) {
@@ -249,7 +280,7 @@ pub(crate) fn saved_process_is_dead(run: &Value, key: &str) -> bool {
             })
         })
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     {
         false
     }
@@ -292,7 +323,7 @@ pub(crate) async fn control(name: &str, mut request: Value) -> Result<Value, Err
         return Err("VM control request exceeds 64 KiB".into());
     }
     tokio::time::timeout(Duration::from_secs(3), async {
-        let socket = tokio::net::UnixStream::connect(
+        let socket = safeyolo_local_transport::Stream::connect(
             config_dir()
                 .join("data/vm-control")
                 .join(format!("{name}.sock")),
@@ -320,7 +351,10 @@ pub(crate) async fn control(name: &str, mut request: Value) -> Result<Value, Err
             }
             pid
         };
+        #[cfg(unix)]
         let (reader, mut writer) = socket.into_split();
+        #[cfg(windows)]
+        let (reader, mut writer) = tokio::io::split(socket);
         writer.write_all(&bytes).await?;
         writer.write_all(b"\n").await?;
         let mut reader = tokio::io::BufReader::new(reader);

@@ -33,8 +33,18 @@ fn refusal(effective_uid: u32, allowed: bool, action: &str) -> Result<(), String
 
 /// `action` completes "Refusing to ... as root", for example "start the proxy".
 pub fn refuse_root(action: &str) -> Result<(), crate::Error> {
-    // SAFETY: geteuid has no arguments and only reads the process identity.
-    refusal(unsafe { libc::geteuid() }, allowed(), action).map_err(Into::into)
+    #[cfg(unix)]
+    {
+        // SAFETY: geteuid has no arguments and only reads the process identity.
+        refusal(unsafe { libc::geteuid() }, allowed(), action).map_err(Into::into)
+    }
+    #[cfg(windows)]
+    {
+        // Windows has no host UID 0. Account/service privilege separation is
+        // enforced by native token/DACL checks, not a fabricated Unix identity.
+        let _ = action;
+        Ok(())
+    }
 }
 
 #[cfg(test)]

@@ -5,6 +5,9 @@ edition = "2024"
 rust-version = "1.94"
 publish = false
 license-file = "../../../LICENSE"
+[[test]]
+name = "windows_state"
+path = "../../component-tests/audit/windows_state.rs"
 [lib]
 path = "lib.rs"
 

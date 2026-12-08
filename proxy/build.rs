@@ -18,6 +18,16 @@ fn sources(path: &Path, paths: &mut Vec<PathBuf>) {
 }
 
 fn main() {
+    // PE defaults to 1 MiB, smaller than the debug CLI's measured 1.28 MiB
+    // async frame. Match the 8 MiB main-thread reserve of the Linux lane.
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        let stack = if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+            "/STACK:8388608"
+        } else {
+            "-Wl,--stack,8388608"
+        };
+        println!("cargo:rustc-link-arg-bins={stack}");
+    }
     // The installed definitions include validators and availability owners,
     // including source edits that have not yet received a Git commit.
     let mut paths = vec![

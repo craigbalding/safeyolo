@@ -1,5 +1,7 @@
 use std::io;
+#[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
+#[cfg(unix)]
 pub fn host_state_lock(path: &std::path::Path, nonblocking: bool) -> io::Result<std::fs::File> {
     use std::os::{
         fd::AsRawFd,
@@ -33,6 +35,22 @@ pub fn host_state_lock(path: &std::path::Path, nonblocking: bool) -> io::Result<
     } != 0
     {
         return Err(io::Error::last_os_error());
+    }
+    Ok(file)
+}
+
+#[cfg(windows)]
+pub fn host_state_lock(path: &std::path::Path, nonblocking: bool) -> io::Result<std::fs::File> {
+    std::fs::create_dir_all(
+        path.parent()
+            .ok_or(io::Error::other("host lock has no parent"))?,
+    )?;
+    let file =
+        safeyolo_host_executor::windows::open_private_state_file(&std::path::absolute(path)?)?;
+    if nonblocking {
+        file.try_lock()?;
+    } else {
+        file.lock()?;
     }
     Ok(file)
 }

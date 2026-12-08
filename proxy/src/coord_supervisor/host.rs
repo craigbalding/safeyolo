@@ -295,9 +295,8 @@ fn signal_host_process(owned: &Owned, number: i32) -> Result<(), Error> {
         // Same birth-identity check as the existing macOS launch owner.
         if crate::host_lifecycle::process_token(i64::from(owned.pid)).as_deref()
             == Some(&owned.token)
-            && unsafe { libc::kill(owned.pid, number) } != 0
         {
-            return Err(std::io::Error::last_os_error().into());
+            crate::host_lifecycle::signal_process(i64::from(owned.pid), &owned.token, number)?;
         }
         Ok(())
     }
@@ -321,7 +320,7 @@ async fn stop_transport(owned: &Owned) -> Result<(), Error> {
                     "guest transport did not stop; its host checkpoint was retained".into(),
                 );
             }
-            signal_host_process(owned, libc::SIGKILL)?;
+            signal_host_process(owned, crate::host_lifecycle::FORCE_STOP_SIGNAL)?;
             killed = true;
             deadline = tokio::time::Instant::now() + Duration::from_secs(1);
         }
@@ -415,9 +414,9 @@ pub(crate) async fn run(root: &Path, name: &str, record: &Value) -> Result<(), E
 pub(crate) async fn guard(root: &Path, name: &str, record: &Value) -> Result<i32, Error> {
     use tokio::io::AsyncWriteExt;
     let launch = text(record, "launch_id")?;
-    let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
-    let mut interrupt = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
-    let mut hangup = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup())?;
+    let mut terminate = safeyolo_operator_cli::process_signals::terminate()?;
+    let mut interrupt = safeyolo_operator_cli::process_signals::interrupt()?;
+    let mut hangup = safeyolo_operator_cli::process_signals::reload()?;
     let mut failures = 0;
     let mut restarts = 0;
     loop {

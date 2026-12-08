@@ -217,19 +217,17 @@ impl Context {
 /// Replace a watched file only after a complete canonical value is durable.
 /// Failed staging or replacement leaves the previous file intact.
 pub fn atomic_write(path: &std::path::Path, context: &Context) -> std::io::Result<()> {
-    use std::{io::Write, os::unix::fs::PermissionsExt};
+    use std::io::Write;
     let parent = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or_else(|| std::path::Path::new("."));
     std::fs::create_dir_all(parent)?;
     let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
-    temporary
-        .as_file()
-        .set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    crate::host_files::restrict_private(temporary.as_file(), temporary.path())?;
     temporary.write_all(context.format().as_bytes())?;
     temporary.as_file().sync_all()?;
-    temporary.persist(path).map_err(|error| error.error)?;
+    crate::host_files::persist(temporary, path)?;
     Ok(())
 }
 

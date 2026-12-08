@@ -1,20 +1,17 @@
 //! Explicit host/guest targets, with one durable link selecting the complete pair.
 
-use std::{
-    collections::BTreeSet,
-    ffi::CString,
-    io::Read,
-    os::unix::{
-        ffi::OsStrExt,
-        fs::{PermissionsExt, symlink},
-    },
-    process::Command,
-};
+use std::{collections::BTreeSet, io::Read, process::Command};
 
 use ring::digest::{Context, SHA256};
 use serde_json::{Value, json};
 
 use super::*;
+use crate::host_files::symlink;
+#[cfg(unix)]
+use std::{
+    ffi::CString,
+    os::unix::{ffi::OsStrExt, fs::PermissionsExt},
+};
 
 #[path = "guided.rs"]
 mod guided;
@@ -255,13 +252,19 @@ fn replace_link(root: &Path, name: &str, target: &Path) -> Result<(), Error> {
     let stage = tempfile::Builder::new()
         .prefix("activate-")
         .tempdir_in(root)?;
-    symlink(target, stage.path().join(name))?;
+    symlink(target, &stage.path().join(name))?;
     sync_directory(stage.path())?;
     fs::rename(stage.path().join(name), root.join(name))?;
     sync_directory(root)
 }
 
 /// Exchange a legacy payload with its alias without an absent-path interval.
+#[cfg(windows)]
+fn exchange(_left: &Path, _right: &Path) -> Result<(), Error> {
+    Err("atomic component exchange is not implemented on native Windows; current selection was preserved".into())
+}
+
+#[cfg(unix)]
 fn exchange(left: &Path, right: &Path) -> Result<(), Error> {
     let left = CString::new(left.as_os_str().as_bytes())?;
     let right = CString::new(right.as_os_str().as_bytes())?;
@@ -330,6 +333,7 @@ fn import_installation(root: &Path) -> Result<PathBuf, Error> {
     }
     for path in [root.join("versions"), initial.clone(), initial.join("host")] {
         fs::create_dir_all(&path)?;
+        #[cfg(unix)]
         fs::set_permissions(path, fs::Permissions::from_mode(0o755))?;
     }
     sync_directory(&initial)?;
@@ -365,6 +369,7 @@ fn sync_payload(path: &Path) -> Result<(), Error> {
 fn stage_host(root: &Path, package: &Path) -> Result<PathBuf, Error> {
     let parent = root.join("host-packages");
     fs::create_dir_all(&parent)?;
+    #[cfg(unix)]
     fs::set_permissions(&parent, fs::Permissions::from_mode(0o755))?;
     let destination = parent.join(hash_file(&package.join("SHA256SUMS"))?);
     if destination.try_exists()? {
@@ -387,6 +392,8 @@ fn stage_host(root: &Path, package: &Path) -> Result<PathBuf, Error> {
         checked_command(command, "host package staging")?;
     }
     verify_package(stage.path(), PackageUse::NewTarget)?;
+    #[cfg(unix)]
+    #[cfg(unix)]
     fs::set_permissions(stage.path(), fs::Permissions::from_mode(0o755))?;
     sync_payload(stage.path())?;
     fs::rename(stage.path(), &destination)?;
@@ -404,6 +411,7 @@ fn stage_share(
     // binaries can still perform their native guest-only upgrades through it.
     fs::create_dir_all(source.join("guest-versions"))?;
     fs::create_dir(destination)?;
+    #[cfg(unix)]
     fs::set_permissions(destination, fs::Permissions::from_mode(0o755))?;
     for entry in fs::read_dir(&source)? {
         let entry = entry?;
@@ -414,7 +422,7 @@ fn stage_share(
         if entry.file_type()?.is_file() {
             fs::hard_link(entry.path(), target)?;
         } else {
-            symlink(entry.path().canonicalize()?, target)?;
+            symlink(&entry.path().canonicalize()?, &target)?;
         }
     }
     if let Some(guest) = guest {
@@ -780,13 +788,15 @@ fn select(root: &Path, prepared: &Prepared) -> Result<(), Error> {
     let stage = tempfile::Builder::new()
         .prefix("stage-")
         .tempdir_in(&parent)?;
-    symlink(host, stage.path().join("host"))?;
+    symlink(&host, &stage.path().join("host"))?;
     // Keep the original pair and host files, but do not expose a rollback
     // target that the unchanged published CLI cannot describe or admit.
     if prepared.retain_previous {
-        symlink(&current, stage.path().join("previous"))?;
+        symlink(&current, &stage.path().join("previous"))?;
     }
     stage_share(root, &stage.path().join("share"), prepared.guest.as_ref())?;
+    #[cfg(unix)]
+    #[cfg(unix)]
     fs::set_permissions(stage.path(), fs::Permissions::from_mode(0o755))?;
     sync_directory(stage.path())?;
     let destination = parent.join(uuid::Uuid::new_v4().simple().to_string());

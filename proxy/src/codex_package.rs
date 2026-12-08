@@ -3,7 +3,6 @@
 use std::{
     fs,
     io::{Read, Write},
-    os::unix::fs::PermissionsExt,
     path::Path,
     process::{Command, Stdio},
 };
@@ -126,7 +125,7 @@ fn extract(archive: &Path, payload: &Path) -> Result<(), Error> {
         };
         if &header[..6] != b"\x7fELF\x02\x01"
             || header[18..20] != [machine, 0]
-            || path.metadata()?.permissions().mode() & 0o111 == 0
+            || !crate::host_files::is_executable(&path)
         {
             return Err(format!("Codex package has an invalid guest executable: {file}").into());
         }
@@ -152,8 +151,8 @@ pub async fn prefetch(output: &Path) -> Result<(), Error> {
     {
         return Ok(());
     }
-    let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
-    let mut interrupt = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
+    let mut terminate = safeyolo_operator_cli::process_signals::terminate()?;
+    let mut interrupt = safeyolo_operator_cli::process_signals::interrupt()?;
     let interrupted = || -> Error { "Codex prefetch interrupted; no package imported".into() };
     let response = tokio::select! {
         result = curl("https://api.github.com/repos/openai/codex/releases?per_page=30")
@@ -289,6 +288,8 @@ fn stage(package: &Path, home: &Path) -> Result<(), Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
+    use std::os::unix::fs::PermissionsExt;
 
     #[test]
     fn extract_preserves_complete_package_and_rejects_damaged_archives() {

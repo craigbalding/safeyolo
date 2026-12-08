@@ -668,7 +668,7 @@ async fn run_options(
     }
     let (cancel, cancellation) = tokio::sync::watch::channel(false);
     let (_render, ready) = tokio::sync::watch::channel(true);
-    let mut interrupt = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
+    let mut interrupt = safeyolo_operator_cli::process_signals::interrupt()?;
     let selected_agent = activity.as_ref().map(|a| a.agent_id().to_owned());
     let display = |message: &Value| {
         if command == "chat" {

@@ -924,7 +924,7 @@ source can instead report a body error, disconnect, or read until EOF. These
 framing differences and native HTTP version/banner headers remain explicit;
 the normal task response fields and bytes have source comparisons.
 
-The [admin shield](../proxy/src/admin_shield.rs) applies before policy or forwarding
+The [admin shield](../proxy/src/admin_shield/lib.rs) applies before policy or forwarding
 and again at the sole outbound connection path. D46 records its concrete source
 repairs. The integrated [operator transport tests](../proxy/tests/admin_transport.rs)
 exercise real agent HTTP and CONNECT requests for management aliases and protected

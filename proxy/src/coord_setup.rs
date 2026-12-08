@@ -5,11 +5,12 @@ use crate::{
     coord_supervisor::{Config, Factory, atomic_write, simple_name},
 };
 use serde_json::{Value, json};
+#[cfg(unix)]
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::{
     ffi::OsString,
     fs,
     io::{Read, Write},
-    os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
     path::Path,
 };
 use toml_edit::{DocumentMut, Item, Table, value};
@@ -22,6 +23,7 @@ pub(crate) fn safe(path: &Path, directory: bool, mode: Option<u32>) -> Result<bo
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
         Err(e) => return Err(e.into()),
     };
+    #[cfg(unix)]
     if metadata.file_type().is_symlink()
         || metadata.is_dir() != directory
         || (!directory && (!metadata.is_file() || metadata.nlink() != 1))
@@ -31,20 +33,31 @@ pub(crate) fn safe(path: &Path, directory: bool, mode: Option<u32>) -> Result<bo
     {
         return Err(format!("unsafe agent-local path: {} (owner UID {}, mode {:04o}); expected your UID {}, {}. Inspect this path's ownership and permissions before retrying; existing state was preserved", path.display(), metadata.uid(), metadata.permissions().mode() & 0o7777, unsafe { libc::getuid() }, mode.map(|mode| format!("mode {mode:04o}")).unwrap_or_else(|| "no group/other write permission".into())).into());
     }
+    #[cfg(windows)]
+    {
+        let _ = metadata;
+        safeyolo_host_executor::windows::validate_owned_path(
+            path,
+            directory,
+            mode.is_some_and(|mode| mode & 0o077 == 0),
+        )?;
+    }
     Ok(true)
 }
 pub(crate) fn directory(path: &Path) -> Result<(), Error> {
     if !safe(path, true, None)? {
-        use std::os::unix::fs::DirBuilderExt;
-        fs::DirBuilder::new().mode(0o700).create(path)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            fs::DirBuilder::new().mode(0o700).create(path)?;
+        }
+        #[cfg(windows)]
+        crate::host_files::create_private_directory(path)?;
     }
     Ok(())
 }
 pub(crate) fn read_text(path: &Path) -> Result<String, Error> {
-    let mut file = fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path)?;
+    let mut file = crate::host_files::read_regular(path)?;
     if !file.metadata()?.is_file() {
         return Err("staged input is not a regular file".into());
     }
@@ -68,10 +81,7 @@ pub fn stage_runtime(home: &Path, source: &Path) -> Result<(), Error> {
     directory(&directory_path)?;
     let destination = directory_path.join("safeyolo-coord");
     safe(&destination, false, None)?;
-    let mut input = fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(source)?;
+    let mut input = crate::host_files::read_regular(source)?;
     if !input.metadata()?.is_file() {
         return Err("Coord artifact must be a regular file".into());
     }
@@ -101,6 +111,7 @@ pub fn stage_runtime(home: &Path, source: &Path) -> Result<(), Error> {
     let mut digest = ring::digest::Context::new(&ring::digest::SHA256);
     digest.update(&header);
     let mut temporary = tempfile::NamedTempFile::new_in(&directory_path)?;
+    #[cfg(unix)]
     temporary
         .as_file()
         .set_permissions(fs::Permissions::from_mode(0o755))?;
@@ -125,6 +136,7 @@ pub fn stage_runtime(home: &Path, source: &Path) -> Result<(), Error> {
     }
     temporary.as_file().sync_all()?;
     temporary.persist(&destination)?;
+    #[cfg(unix)]
     fs::File::open(directory_path)?.sync_all()?;
     Ok(())
 }
@@ -170,17 +182,17 @@ pub(crate) fn copy_codex_login(home: &Path, source: &Path) -> Result<(), Error> 
         );
     }
     let source = source.canonicalize()?;
-    let mut input = fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(source)?;
+    let mut input = crate::host_files::read_regular(&source)?;
     if !input.metadata()?.is_file() {
         return Err("Codex authentication input must be a regular file".into());
     }
     let mut temporary = tempfile::NamedTempFile::new_in(&codex)?;
+    #[cfg(unix)]
     temporary
         .as_file()
         .set_permissions(fs::Permissions::from_mode(0o600))?;
+    #[cfg(windows)]
+    crate::host_files::restrict_private(temporary.as_file(), temporary.path())?;
     std::io::copy(&mut input, &mut temporary)?;
     temporary.as_file().sync_all()?;
     temporary.persist_noclobber(&destination)?;
@@ -302,11 +314,14 @@ pub fn codex_state(
         }
     }
     if config.to_string() != existing {
+        #[cfg(unix)]
         let mode = if exists {
             fs::symlink_metadata(&config_path)?.permissions().mode() & 0o7777
         } else {
             0o600
         };
+        #[cfg(windows)]
+        let mode = 0o600;
         atomic_write(&config_path, config.to_string().as_bytes(), mode)?;
     }
     let rules = codex.join("rules");
@@ -366,9 +381,15 @@ pub fn stage_mcp(home: &Path, harness: &str, require_local: bool) -> Result<(), 
 fn copy_claude_file(source: &Path, destination: &Path, mode: u32) -> Result<(), Error> {
     let mut temporary =
         tempfile::NamedTempFile::new_in(destination.parent().ok_or("Claude copy has no parent")?)?;
+    #[cfg(unix)]
     temporary
         .as_file()
         .set_permissions(fs::Permissions::from_mode(mode))?;
+    #[cfg(windows)]
+    {
+        let _ = mode;
+        crate::host_files::restrict_private(temporary.as_file(), temporary.path())?;
+    }
     std::io::copy(&mut fs::File::open(source)?, &mut temporary)?;
     temporary.as_file().sync_all()?;
     temporary.persist(destination)?;
@@ -388,18 +409,25 @@ fn copy_claude_path(source: &Path, destination: &Path) -> Result<(), Error> {
             copy_claude_path(&entry.path(), &destination.join(entry.file_name()))?;
         }
     } else if metadata.is_file() {
-        copy_claude_file(
-            source,
-            destination,
-            0o600 | (metadata.permissions().mode() & 0o100),
-        )?;
+        #[cfg(unix)]
+        let mode = 0o600 | (metadata.permissions().mode() & 0o100);
+        #[cfg(windows)]
+        let mode = 0o600;
+        copy_claude_file(source, destination, mode)?;
     } else if metadata.file_type().is_symlink() {
         let temporary = tempfile::NamedTempFile::new_in(
             destination.parent().ok_or("Claude copy has no parent")?,
         )?
         .into_temp_path();
         fs::remove_file(&temporary)?;
+        #[cfg(unix)]
         std::os::unix::fs::symlink(fs::read_link(source)?, &temporary)?;
+        #[cfg(windows)]
+        if fs::metadata(source)?.is_dir() {
+            std::os::windows::fs::symlink_dir(fs::read_link(source)?, &temporary)?;
+        } else {
+            std::os::windows::fs::symlink_file(fs::read_link(source)?, &temporary)?;
+        }
         temporary.persist(destination)?;
     }
     Ok(())
@@ -428,8 +456,7 @@ fn stage_claude_state(home: &Path, operator_home: Option<&Path>) -> Result<(), E
         Ok(metadata) if !metadata.is_dir() => return Err("unsafe Claude directory".into()),
         Ok(_) => {}
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            use std::os::unix::fs::DirBuilderExt;
-            fs::DirBuilder::new().mode(0o700).create(&claude)?;
+            directory(&claude)?;
         }
         Err(error) => return Err(error.into()),
     }
@@ -438,7 +465,10 @@ fn stage_claude_state(home: &Path, operator_home: Option<&Path>) -> Result<(), E
     safe(&config_path, false, None)?;
     let settings_mode = match fs::symlink_metadata(&settings_path) {
         Ok(metadata) if !metadata.is_file() => return Err("unsafe Claude settings file".into()),
+        #[cfg(unix)]
         Ok(metadata) => metadata.permissions().mode() & 0o7777,
+        #[cfg(windows)]
+        Ok(_) => 0o600,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => 0o600,
         Err(error) => return Err(error.into()),
     };
@@ -792,10 +822,14 @@ pub fn ordinary_stage(
 
 pub fn supervised_launcher(path: &Path, harness: &str) -> Result<(), Error> {
     let source = read_text(path)?;
+    #[cfg(unix)]
+    let mode = fs::metadata(path)?.permissions().mode() & 0o7777;
+    #[cfg(windows)]
+    let mode = 0o600;
     atomic_write(
         path,
         supervised_launcher_source(&source, harness)?.as_bytes(),
-        fs::metadata(path)?.permissions().mode() & 0o7777,
+        mode,
     )
 }
 

@@ -54,6 +54,7 @@ impl Layer {
 #[serde(rename_all = "snake_case")]
 pub enum Point {
     AgentUds,
+    HostPipe,
     ExternalIngress,
     Upstream,
     ClientTls,
@@ -74,6 +75,7 @@ pub enum Direction {
 #[serde(rename_all = "snake_case")]
 pub enum Transport {
     Unix,
+    NamedPipe,
     Tcp,
     Provider,
 }
@@ -540,10 +542,7 @@ impl ObservationBus {
                 runtime_id,
                 sink_session_id: String::new(),
                 schema_version: 1,
-                timestamp_resolution: Resolution {
-                    wall_ns: resolution(libc::CLOCK_REALTIME),
-                    monotonic_ns: resolution(libc::CLOCK_MONOTONIC),
-                },
+                timestamp_resolution: timestamp_resolution(),
                 first_sequence: 1,
             },
             sequence: AtomicU64::new(1),
@@ -784,6 +783,25 @@ impl Drop for ObservationBus {
         self.wake.notify_one();
     }
 }
+fn timestamp_resolution() -> Resolution {
+    #[cfg(unix)]
+    {
+        Resolution {
+            wall_ns: resolution(libc::CLOCK_REALTIME),
+            monotonic_ns: resolution(libc::CLOCK_MONOTONIC),
+        }
+    }
+    #[cfg(windows)]
+    {
+        // Timestamp values still come from SystemTime/Instant. The native
+        // resolution has not been queried; do not imply nanosecond precision.
+        Resolution {
+            wall_ns: None,
+            monotonic_ns: None,
+        }
+    }
+}
+#[cfg(unix)]
 fn resolution(clock: libc::clockid_t) -> Option<u64> {
     let mut value = libc::timespec {
         tv_sec: 0,

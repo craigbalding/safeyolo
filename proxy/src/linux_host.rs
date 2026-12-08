@@ -103,9 +103,13 @@ pub fn mapping_for_root(root: &Path) -> Result<Mapping, Error> {
     {
         current_mapping()
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "macos")]
     {
         Ok(Mapping::for_bases(ARCHIVE_BASE, ARCHIVE_BASE))
+    }
+    #[cfg(windows)]
+    {
+        Err("Linux guest UID mapping is unavailable on native Windows".into())
     }
 }
 

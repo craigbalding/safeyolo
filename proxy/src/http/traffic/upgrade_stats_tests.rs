@@ -740,7 +740,8 @@ async fn dropping_listener_stops_its_unpolled_task() {
     let runtime = std::sync::Arc::new(
         Runtime::new(config(directory.path()), "owned-listener-drop", None, None).unwrap(),
     );
-    let (socket, path) = crate::SocketPath::bind(&directory.path().join("alice.sock")).unwrap();
+    let (socket, path) =
+        safeyolo_local_transport::bind_owned(&directory.path().join("alice.sock")).unwrap();
     let listener = crate::RunningListener::start(
         socket,
         path,

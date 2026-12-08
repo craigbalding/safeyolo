@@ -1,6 +1,8 @@
 //! Native operator and Helper transports. Caller credentials stay distinct.
 
-use std::{io::Write, os::unix::fs::PermissionsExt, path::Path, time::Duration};
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
+use std::{io::Write, path::Path, time::Duration};
 
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full};
@@ -47,7 +49,7 @@ pub(crate) struct ProbeReply {
 pub(crate) async fn pipeline_probe(socket: &Path) -> Result<ProbeReply, Error> {
     let deadline = tokio::time::Instant::now() + TIMEOUT;
     let (response, _driver) = tokio::time::timeout_at(deadline, async {
-        let socket = tokio::net::UnixStream::connect(socket).await?;
+        let socket = safeyolo_local_transport::Stream::connect(socket).await?;
         let (mut client, connection) =
             hyper::client::conn::http1::handshake(TokioIo::new(socket)).await?;
         let driver = Connection(tokio::spawn(connection));
@@ -334,9 +336,10 @@ pub async fn export(config_path: &Path, path: &str, destination: &Path) -> Resul
         .parent()
         .filter(|path| !path.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
-    let mut temporary = tempfile::Builder::new()
-        .permissions(std::fs::Permissions::from_mode(0o666))
-        .tempfile_in(parent)?;
+    let mut builder = tempfile::Builder::new();
+    #[cfg(unix)]
+    builder.permissions(std::fs::Permissions::from_mode(0o666));
+    let mut temporary = builder.tempfile_in(parent)?;
     let mut body = response.into_body();
     let mut written = 0;
     while let Some(frame) = tokio::time::timeout(TIMEOUT, body.frame()).await? {
@@ -515,7 +518,7 @@ async fn https_json_from(
         let proxy_stream: Option<(crate::tunnels::BoxStream, Option<Zeroizing<String>>)> =
             if let Some(socket) = route.proxy_socket {
                 Some((
-                    Box::new(tokio::net::UnixStream::connect(socket).await?),
+                    Box::new(safeyolo_local_transport::Stream::connect(socket).await?),
                     None,
                 ))
             } else if let Some(proxy) = proxy {
@@ -689,7 +692,8 @@ async fn helper_reply(
     let host = "_safeyolo.proxy.internal";
     if let Some(socket) = socket {
         let stream =
-            tokio::time::timeout(TIMEOUT, tokio::net::UnixStream::connect(socket)).await??;
+            tokio::time::timeout(TIMEOUT, safeyolo_local_transport::Stream::connect(socket))
+                .await??;
         return send_reply(
             stream,
             host,

@@ -69,6 +69,39 @@ impl Drop for Handle {
         }
     }
 }
+pub(super) struct Revert;
+impl Drop for Revert {
+    fn drop(&mut self) {
+        // Continuing under an unexpected token is unsafe. Microsoft requires
+        // terminating the process when RevertToSelf fails.
+        if unsafe { RevertToSelf() } == 0 {
+            std::process::abort();
+        }
+    }
+}
+pub(super) fn impersonate(token: &Handle) -> Result<Revert, Refusal> {
+    let kind = token_data(token, TokenType)?;
+    if unsafe { *kind.as_ptr().cast::<TOKEN_TYPE>() } == TokenImpersonation {
+        let level = token_data(token, TokenImpersonationLevel)?;
+        require(
+            unsafe { *level.as_ptr().cast::<SECURITY_IMPERSONATION_LEVEL>() }
+                >= SecurityImpersonation,
+            RefusalCode::Unavailable,
+            "VM path access requires the connected client's local impersonation permission",
+        )?;
+    }
+    let mut raw = null_mut();
+    check(
+        unsafe { DuplicateToken(token.0, SecurityImpersonation, &mut raw) },
+        "VM path token",
+    )?;
+    let token = Handle::new(raw, "VM path token")?;
+    check(
+        unsafe { SetThreadToken(null_mut(), token.0) },
+        "VM path impersonation",
+    )?;
+    Ok(Revert)
+}
 pub(crate) struct Local(pub *mut c_void);
 impl Drop for Local {
     fn drop(&mut self) {
@@ -111,7 +144,7 @@ fn token_data(token: &Handle, kind: TOKEN_INFORMATION_CLASS) -> Result<Vec<usize
     )?;
     Ok(buffer)
 }
-fn sid(sid: PSID) -> Result<String, Refusal> {
+pub(super) fn sid(sid: PSID) -> Result<String, Refusal> {
     let mut result = null_mut();
     check(
         unsafe { ConvertSidToStringSidW(sid, &mut result) },
@@ -335,14 +368,22 @@ pub(crate) fn absolute_local(path: &Path) -> Result<(), Refusal> {
         RefusalCode::Unavailable, "Windows paths require absolute local drive paths without relative components, alternate streams, trailing-dot/space aliases or UNC/device aliases")
 }
 
-fn open_path(path: &Path, access: u32, share: u32, disposition: u32) -> Result<File, Refusal> {
+fn open_path(
+    path: &Path,
+    access: u32,
+    share: u32,
+    disposition: u32,
+    attributes: Option<&SECURITY_ATTRIBUTES>,
+) -> Result<File, Refusal> {
     absolute_local(path)?;
+    // SAFETY: the UTF-16 path and optional security attributes stay live for
+    // CreateFileW; their descriptor is copied by Windows during creation.
     let handle = unsafe {
         CreateFileW(
             path_wide(path)?.as_ptr(),
             access,
             share,
-            null(),
+            attributes.map_or(null(), std::ptr::from_ref),
             disposition,
             FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS,
             null_mut(),
@@ -369,6 +410,7 @@ pub(crate) fn read_file(path: &Path) -> Result<File, Refusal> {
         GENERIC_READ | READ_CONTROL,
         FILE_SHARE_READ,
         OPEN_EXISTING,
+        None,
     )
 }
 fn descriptor(handle: HANDLE) -> Result<Local, Refusal> {
@@ -393,7 +435,7 @@ fn descriptor(handle: HANDLE) -> Result<Local, Refusal> {
     }
     Ok(Local(descriptor))
 }
-fn trusted_owner(descriptor: &Local) -> Result<(), Refusal> {
+fn trusted_owner(descriptor: &Local) -> Result<String, Refusal> {
     let mut owner = null_mut();
     let mut defaulted = 0;
     check(
@@ -405,7 +447,8 @@ fn trusted_owner(descriptor: &Local) -> Result<(), Refusal> {
         trusted_sid(&owner)?,
         RefusalCode::Unavailable,
         "Windows protected path owner is not the executor, SYSTEM, Administrators or TrustedInstaller",
-    )
+    )?;
+    Ok(owner)
 }
 fn trusted_sid(value: &str) -> Result<bool, Refusal> {
     Ok(value == identity(&token()?)?.principal
@@ -445,9 +488,9 @@ fn replacement_access(path: &Path) -> u32 {
     }
 }
 
-fn private_acl(file: &File, path: &Path, leaf: bool) -> Result<(), Refusal> {
+pub(super) fn private_acl(file: &File, path: &Path, leaf: bool) -> Result<(), Refusal> {
     let descriptor = descriptor(file.as_raw_handle())?;
-    trusted_owner(&descriptor)?;
+    let owner = trusted_owner(&descriptor)?;
     let (mut present, mut defaulted, mut acl) = (0, 0, null_mut());
     check(
         unsafe { GetSecurityDescriptorDacl(descriptor.0, &mut present, &mut acl, &mut defaulted) },
@@ -481,13 +524,21 @@ fn private_acl(file: &File, path: &Path, leaf: bool) -> Result<(), Refusal> {
         unsafe {
             MapGenericMask(&mut mask, &mapping());
         }
+        let access_sid = sid((&ace.SidStart as *const u32).cast_mut().cast())?;
+        // OWNER RIGHTS denotes this object's owner, validated above. It is not
+        // a separately trusted identity and must not bypass owner validation.
+        let access_sid = if access_sid == "S-1-3-4" {
+            &owner
+        } else {
+            &access_sid
+        };
         require(
             mask & if leaf {
                 FILE_ALL_ACCESS
             } else {
                 replacement_access(path)
             } == 0
-                || trusted_sid(&sid((&ace.SidStart as *const u32).cast_mut().cast())?)?,
+                || trusted_sid(access_sid)?,
             RefusalCode::Unavailable,
             &format!(
                 "another account can read/change protected state or replace its path: {}",
@@ -498,6 +549,16 @@ fn private_acl(file: &File, path: &Path, leaf: bool) -> Result<(), Refusal> {
     Ok(())
 }
 pub(crate) fn protected(path: &Path, directory: bool) -> Result<PathBuf, Refusal> {
+    protected_path(path, directory, true)
+}
+pub(super) fn protected_parent(path: &Path) -> Result<PathBuf, Refusal> {
+    protected_path(path, true, false)
+}
+pub(super) fn protected_path(
+    path: &Path,
+    directory: bool,
+    private_leaf: bool,
+) -> Result<PathBuf, Refusal> {
     absolute_local(path)?;
     for (index, parent) in path.ancestors().enumerate() {
         let file = open_path(
@@ -505,8 +566,9 @@ pub(crate) fn protected(path: &Path, directory: bool) -> Result<PathBuf, Refusal
             READ_CONTROL,
             FILE_SHARE_READ | FILE_SHARE_WRITE,
             OPEN_EXISTING,
+            None,
         )?;
-        private_acl(&file, parent, index == 0)?;
+        private_acl(&file, parent, private_leaf && index == 0)?;
         if index == 0 {
             require(
                 file.metadata().map_err(native::unavailable)?.is_dir() == directory,
@@ -518,25 +580,7 @@ pub(crate) fn protected(path: &Path, directory: bool) -> Result<PathBuf, Refusal
     Ok(path.to_owned())
 }
 pub(crate) fn private_file(path: &Path) -> Result<File, Refusal> {
-    let file = open_path(
-        path,
-        GENERIC_READ | GENERIC_WRITE | READ_CONTROL,
-        FILE_SHARE_READ | FILE_SHARE_WRITE,
-        OPEN_ALWAYS,
-    )?;
-    let metadata = file.metadata().map_err(native::unavailable)?;
-    let mut info = unsafe { zeroed::<BY_HANDLE_FILE_INFORMATION>() };
-    check(
-        unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) },
-        "ledger link count",
-    )?;
-    require(
-        metadata.is_file() && info.nNumberOfLinks == 1,
-        RefusalCode::Unavailable,
-        "ledger requires a private regular file with one link",
-    )?;
-    private_acl(&file, path, true)?;
-    Ok(file)
+    super::state::open_private_state_file(path).map_err(native::unavailable)
 }
 fn granted(file: &File, token: &Handle) -> Result<u32, Refusal> {
     let descriptor = descriptor(file.as_raw_handle())?;
@@ -584,6 +628,7 @@ pub(crate) fn deny_workload_write(path: &Path, token: &Handle) -> Result<(), Ref
             READ_CONTROL,
             FILE_SHARE_READ | FILE_SHARE_WRITE,
             OPEN_EXISTING,
+            None,
         )?;
         require(
             granted(&file, token)?
@@ -609,6 +654,7 @@ pub(crate) fn deny_workload_read(path: &Path, token: &Handle) -> Result<(), Refu
         READ_CONTROL,
         FILE_SHARE_READ | FILE_SHARE_WRITE,
         OPEN_EXISTING,
+        None,
     )?;
     require(
         granted(&file, token)? & FILE_READ_DATA == 0,
@@ -634,6 +680,7 @@ pub(crate) fn executable(
             READ_CONTROL,
             FILE_SHARE_READ | FILE_SHARE_WRITE,
             OPEN_EXISTING,
+            None,
         )?);
     }
     let mut file = read_file(path)?;
@@ -742,6 +789,31 @@ pub(crate) fn own_job(handle: HANDLE) -> Result<(), Refusal> {
 #[cfg(test)]
 mod private_creation_tests {
     use super::*;
+
+    #[test]
+    fn owner_rights_does_not_make_an_untrusted_owner_trusted() {
+        // Parse a real Windows descriptor without requiring privilege to assign
+        // an unrelated owner to a filesystem object. The owner gate is the same
+        // one private_acl runs before interpreting any owner-relative entry.
+        let text = wide("O:S-1-5-21-1-2-3-1001D:P(A;;GA;;;S-1-3-4)").unwrap();
+        let mut descriptor = null_mut();
+        check(
+            unsafe {
+                ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                    text.as_ptr(),
+                    1,
+                    &mut descriptor,
+                    null_mut(),
+                )
+            },
+            "test descriptor",
+        )
+        .unwrap();
+        let descriptor = Local(descriptor);
+        let refusal = trusted_owner(&descriptor).unwrap_err();
+        assert!(refusal.message.contains("protected path owner"));
+        assert!(!trusted_sid("S-1-3-4").unwrap());
+    }
 
     #[test]
     fn created_file_does_not_inherit_readers_and_never_overwrites() {

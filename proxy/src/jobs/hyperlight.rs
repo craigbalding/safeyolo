@@ -537,8 +537,8 @@ pub(super) async fn run(
         spec.max_input_bytes,
         spec.max_input_entries,
     )?;
-    let mut interrupt = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
-    let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+    let mut interrupt = safeyolo_operator_cli::process_signals::interrupt()?;
+    let mut terminate = safeyolo_operator_cli::process_signals::terminate()?;
     let started_unix_ms = now()?;
     let deadline_monotonic_ms = monotonic_ms()?
         .checked_add(
@@ -578,7 +578,7 @@ pub(super) async fn run(
             .await?;
             policy_hash = Some(client.policy_hash.clone());
             delegation = Some(client);
-            let listener = tokio::net::UnixListener::bind(sockets.path().join("s.sock"))?;
+            let listener = safeyolo_local_transport::Listener::bind(sockets.path().join("s.sock"))?;
             bridge_task = Some(if spec.network {
                 let ca = tokio::fs::read_to_string(
                     config

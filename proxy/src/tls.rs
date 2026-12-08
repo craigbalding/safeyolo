@@ -46,7 +46,17 @@ impl CertificateAuthority {
     /// Read the existing combined `mitmproxy-ca.pem` file. Missing or invalid
     /// material is an error; creating a different trust root is never a fallback.
     pub fn load(path: &Path) -> Result<Self, Error> {
-        Self::from_pem(&std::fs::read(path)?)
+        #[cfg(unix)]
+        {
+            Self::from_pem(&std::fs::read(path)?)
+        }
+        #[cfg(windows)]
+        {
+            use std::io::Read;
+            let mut bytes = zeroize::Zeroizing::new(Vec::new());
+            crate::host_files::read_private(path)?.read_to_end(&mut bytes)?;
+            Self::from_pem(&bytes)
+        }
     }
 
     pub fn from_pem(pem: &[u8]) -> Result<Self, Error> {

@@ -230,7 +230,20 @@ pub(crate) fn read_token(path: Option<&Path>) -> Result<Zeroizing<String>, Error
     let Some(path) = path.filter(|path| !path.as_os_str().is_empty()) else {
         return Ok(Zeroizing::new(String::new()));
     };
-    let bytes = match std::fs::read(path) {
+    let read = || -> std::io::Result<Vec<u8>> {
+        #[cfg(unix)]
+        {
+            std::fs::read(path)
+        }
+        #[cfg(windows)]
+        {
+            use std::io::Read;
+            let mut bytes = Vec::new();
+            crate::host_files::read_private(path)?.read_to_end(&mut bytes)?;
+            Ok(bytes)
+        }
+    };
+    let bytes = match read() {
         Ok(bytes) => Zeroizing::new(bytes),
         Err(error)
             if matches!(

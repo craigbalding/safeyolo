@@ -3,10 +3,11 @@
 use crate::{Error, guest_commands, host_agents, host_commands, host_lifecycle, host_platform};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+#[cfg(unix)]
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::{
     fs,
     io::{self, Read, Write},
-    os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -105,7 +106,10 @@ fn record(name: &str) -> Result<Option<Lab>, Error> {
 fn save(lab: &Lab) -> Result<(), Error> {
     let path = state_path(&lab.agent)?;
     fs::create_dir_all(path.parent().ok_or("Lab state has no parent")?)?;
+    #[cfg(unix)]
     fs::set_permissions(path.parent().unwrap(), fs::Permissions::from_mode(0o700))?;
+    #[cfg(windows)]
+    crate::host_files::create_private_directory(path.parent().unwrap())?;
     guest_commands::write_json(&path, &serde_json::to_value(lab)?)
 }
 fn compatible(lab: &Lab, agent: &host_agents::Agent) -> bool {
@@ -133,6 +137,16 @@ fn safe(text: &str) -> String {
     crate::network_guard::sanitize(text)
 }
 
+#[cfg(windows)]
+fn private_directory(path: &Path) -> Result<(), Error> {
+    if path.try_exists()? {
+        safeyolo_host_executor::windows::validate_owned_path(path, true, false)?;
+    } else {
+        crate::host_files::create_private_directory(path)?;
+    }
+    Ok(())
+}
+#[cfg(unix)]
 fn private_directory(path: &Path) -> Result<(), Error> {
     match fs::symlink_metadata(path) {
         Ok(m)
@@ -155,13 +169,23 @@ fn private_directory(path: &Path) -> Result<(), Error> {
 fn stage_file(path: &Path, source: &[u8], mode: u32) -> Result<(), Error> {
     match fs::symlink_metadata(path) {
         Ok(metadata)
-            if !metadata.is_file()
-                || metadata.file_type().is_symlink()
-                || metadata.nlink() != 1 =>
+            if !metadata.is_file() || metadata.file_type().is_symlink() || {
+                #[cfg(unix)]
+                {
+                    metadata.nlink() != 1
+                }
+                #[cfg(windows)]
+                {
+                    false
+                }
+            } =>
         {
             return Err("refusing unsafe Lab staging file".into());
         }
-        Ok(_) => {}
+        Ok(_) => {
+            #[cfg(windows)]
+            safeyolo_host_executor::windows::validate_owned_path(path, false, false)?;
+        }
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => return Err(error.into()),
     }
@@ -176,11 +200,11 @@ fn copy_tree(source: &Path, target: &Path) -> Result<(), Error> {
         if kind.is_dir() {
             copy_tree(&entry.path(), &path)?;
         } else if kind.is_file() {
-            stage_file(
-                &path,
-                &fs::read(entry.path())?,
-                entry.metadata()?.mode() & 0o777,
-            )?;
+            #[cfg(unix)]
+            let mode = entry.metadata()?.mode() & 0o777;
+            #[cfg(windows)]
+            let mode = 0o600;
+            stage_file(&path, &fs::read(entry.path())?, mode)?;
         } else {
             return Err("installed Lab assets contain an unsupported file type".into());
         }
@@ -197,10 +221,7 @@ fn stage_nested_inputs(inputs: &Path, share: &Path) -> Result<(), Error> {
         // Select installation inputs, not a mount containing instance tokens.
         // Copy only matching Linux executable files through the checked handle.
         let source = inputs.join("bin").join(name);
-        let mut input = fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-            .open(&source)?;
+        let mut input = crate::host_files::read_regular(&source)?;
         if !input.metadata()?.is_file() {
             return Err("nested input must be a regular executable".into());
         }
@@ -217,6 +238,7 @@ fn stage_nested_inputs(inputs: &Path, share: &Path) -> Result<(), Error> {
             return Err("nested inputs must be matching SafeYolo Linux artifacts".into());
         }
         let mut file = tempfile::NamedTempFile::new_in(&bin)?;
+        #[cfg(unix)]
         file.as_file()
             .set_permissions(fs::Permissions::from_mode(0o755))?;
         file.write_all(&header)?;
@@ -286,7 +308,7 @@ fn stage(agent: &host_agents::Agent, lab: &Lab) -> Result<(), Error> {
         } else if link.try_exists()? {
             return Err("refusing to replace an unrelated Lab skill".into());
         } else {
-            std::os::unix::fs::symlink(target, link)?;
+            crate::host_files::symlink(&target, &link)?;
         }
     }
     Ok(())
@@ -625,10 +647,7 @@ async fn run_inner(options: Options) -> Result<i32, Error> {
                     return Err("Lab teardown evidence capture is unverified".into());
                 }
             }
-            let mut status = fs::OpenOptions::new()
-                .read(true)
-                .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-                .open(capture.join("capture-status.txt"))?;
+            let mut status = crate::host_files::read_regular(&capture.join("capture-status.txt"))?;
             if !status.metadata()?.is_file() || status.metadata()?.len() > 4096 {
                 return Err("Lab teardown evidence capture is unverified".into());
             }

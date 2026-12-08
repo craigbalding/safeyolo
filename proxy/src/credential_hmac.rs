@@ -6,12 +6,8 @@
 use std::{
     ffi::OsStr,
     fmt,
-    fs::{self, File, OpenOptions},
-    io::{self, Write},
-    os::{
-        fd::IntoRawFd,
-        unix::{ffi::OsStrExt, fs::OpenOptionsExt},
-    },
+    fs::{self, File},
+    io::{self, Read, Write},
     path::Path,
 };
 
@@ -67,7 +63,7 @@ impl std::error::Error for Error {}
 fn exists(path: &Path) -> Result<bool, Error> {
     // Python Path.exists catches the ValueError from an embedded NUL. The
     // later exclusive open still fails, after the source parent-creation step.
-    if path.as_os_str().as_bytes().contains(&0) {
+    if path.as_os_str().as_encoded_bytes().contains(&0) {
         return Ok(false);
     }
     match fs::metadata(path) {
@@ -90,7 +86,10 @@ fn byte_whitespace(byte: u8) -> bool {
 }
 
 fn read(path: &Path) -> Result<HmacSecret, Error> {
-    let mut bytes = Zeroizing::new(fs::read(path).map_err(|error| Error::Read(error.kind()))?);
+    let mut bytes = Zeroizing::new(Vec::new());
+    crate::host_files::read_private(path)
+        .and_then(|mut file| file.read_to_end(&mut bytes))
+        .map_err(|error| Error::Read(error.kind()))?;
     let start = bytes
         .iter()
         .position(|byte| !byte_whitespace(*byte))
@@ -117,12 +116,8 @@ fn persist(writer: &mut impl Write, secret: &HmacSecret) -> Result<(), Error> {
 }
 
 fn create(path: &Path, secret: &HmacSecret) -> Result<(), Error> {
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(path)
-        .map_err(|error| Error::Create(error.kind()))?;
+    let mut file =
+        crate::host_files::create_private(path).map_err(|error| Error::Create(error.kind()))?;
     let written = persist(&mut file, secret);
     // Python closes in a finally block. A close error takes precedence over a
     // write error, and the descriptor must not be closed a second time.
@@ -130,13 +125,22 @@ fn create(path: &Path, secret: &HmacSecret) -> Result<(), Error> {
 }
 
 fn close(file: File) -> Result<(), Error> {
-    let descriptor = file.into_raw_fd();
-    // SAFETY: into_raw_fd transferred the only File owner. Close exactly once;
-    // do not retry EINTR because the OS may already have released the descriptor.
-    if unsafe { libc::close(descriptor) } == 0 {
-        Ok(())
-    } else {
-        Err(Error::Close(io::Error::last_os_error().kind()))
+    #[cfg(unix)]
+    {
+        use std::os::fd::IntoRawFd;
+        let descriptor = file.into_raw_fd();
+        // SAFETY: into_raw_fd transferred the only File owner. Close exactly once;
+        // do not retry EINTR because the OS may already have released the descriptor.
+        if unsafe { libc::close(descriptor) } == 0 {
+            Ok(())
+        } else {
+            Err(Error::Close(io::Error::last_os_error().kind()))
+        }
+    }
+    #[cfg(windows)]
+    {
+        safeyolo_host_executor::windows::close_file(file)
+            .map_err(|error| Error::Close(error.kind()))
     }
 }
 
@@ -158,7 +162,7 @@ pub(crate) fn load(path: &Path, environment: Option<&OsStr>) -> Result<HmacSecre
         bytes.push(b"0123456789abcdef"[(byte & 15) as usize]);
     }
     let secret = HmacSecret(bytes);
-    fs::create_dir_all(path.parent().unwrap_or_else(|| Path::new(".")))
+    crate::host_files::create_private_directory(path.parent().unwrap_or_else(|| Path::new(".")))
         .map_err(|error| Error::Parent(error.kind()))?;
     create(path, &secret)?;
     Ok(secret)
@@ -170,9 +174,10 @@ mod tests {
     use ring::{digest, hmac};
     use std::os::unix::{
         ffi::OsStrExt,
-        fs::{PermissionsExt, symlink},
+        fs::{OpenOptionsExt, PermissionsExt, symlink},
     };
     use std::{
+        fs::OpenOptions,
         path::PathBuf,
         process::{Command, Stdio},
     };

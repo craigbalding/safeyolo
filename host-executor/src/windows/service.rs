@@ -137,6 +137,7 @@ pub(super) fn remove(args: &[String]) -> Result<(), Refusal> {
 static STOP: AtomicBool = AtomicBool::new(false);
 static STATUS: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
 static ARGS: OnceLock<Vec<String>> = OnceLock::new();
+static VM_SERVICE: AtomicBool = AtomicBool::new(false);
 
 pub(crate) fn stopping() -> bool {
     STOP.load(Ordering::SeqCst)
@@ -204,6 +205,9 @@ unsafe extern "system" fn main(_: u32, _: *mut *mut u16) {
     STATUS.store(handle, Ordering::SeqCst);
     let result = (|| {
         status(SERVICE_START_PENDING, 0)?;
+        if VM_SERVICE.load(Ordering::SeqCst) {
+            return super::vm_pipe::serve(&args[3], &args[5]);
+        }
         server::command(vec![
             "serve".into(),
             "--config".into(),
@@ -226,11 +230,33 @@ unsafe extern "system" fn main(_: u32, _: *mut *mut u16) {
     STATUS.store(null_mut(), Ordering::SeqCst);
 }
 pub(super) fn dispatch(args: Vec<String>) -> Result<(), Refusal> {
+    dispatch_selected(args, false)
+}
+
+pub(super) fn dispatch_vm(args: Vec<String>) -> Result<(), Refusal> {
+    if args.as_slice() == ["--help"] {
+        println!(
+            "vm-service --name SCM_NAME --config ABSOLUTE_JSON --pipe LOCAL_PIPE_NAME\nRuns only under the explicitly installed Windows Service account.\nThe private config binds VM GUIDs to owner SIDs and is loaded once per start.\nThe local pipe permits status, hard power-off, disk attachment and project listing for the connected owner.\nPath operations also check the caller's Windows filesystem access; vm-request --help describes the inputs and limits.\nInstallation, Hyper-V privileges and service start are separate operator actions."
+        );
+        return Ok(());
+    }
+    dispatch_selected(args, true)
+}
+
+fn dispatch_selected(args: Vec<String>, vm: bool) -> Result<(), Refusal> {
     require(
-        args.len() == 6 && args[0] == "--name" && args[2] == "--config" && args[4] == "--state",
+        args.len() == 6
+            && args[0] == "--name"
+            && args[2] == "--config"
+            && args[4] == if vm { "--pipe" } else { "--state" },
         RefusalCode::Arguments,
-        "service --name SCM_NAME --config ABSOLUTE_JSON --state ABSOLUTE_DIRECTORY",
+        if vm {
+            "vm-service --name SCM_NAME --config ABSOLUTE_JSON --pipe LOCAL_PIPE_NAME (SCM only; config changes require restart)"
+        } else {
+            "service --name SCM_NAME --config ABSOLUTE_JSON --state ABSOLUTE_DIRECTORY"
+        },
     )?;
+    VM_SERVICE.store(vm, Ordering::SeqCst);
     let mut name = wide(&args[1])?;
     ARGS.set(args)
         .map_err(|_| native::unavailable("service dispatcher already selected"))?;

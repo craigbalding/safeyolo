@@ -5,8 +5,9 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full};
 use hyper_util::rt::TokioIo;
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
 use std::{
-    os::unix::fs::PermissionsExt,
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -805,16 +806,19 @@ pub(super) async fn read_bounded(
     path: &Path,
     limit: usize,
 ) -> std::result::Result<(Vec<u8>, FileVersion), Error> {
-    use std::os::unix::fs::OpenOptionsExt;
-    let file = std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NONBLOCK)
-        .open(path)?;
+    let mut options = std::fs::File::options();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    let file = options.open(path)?;
     if !file.metadata()?.is_file() {
         return Err("check specification must be a regular file".into());
     }
     let mut file = tokio::fs::File::from_std(file);
-    let version = FileVersion::from_metadata(&file.metadata().await?);
+    let version = FileVersion::from_async_file(&file).await?;
     let mut bytes = Vec::new();
     (&mut file)
         .take((limit as u64).saturating_add(1))
@@ -823,7 +827,7 @@ pub(super) async fn read_bounded(
     if bytes.len() > limit {
         return Err("check specification/input limit exceeded".into());
     }
-    if FileVersion::from_metadata(&file.metadata().await?) != version {
+    if FileVersion::from_async_file(&file).await? != version {
         return Err("check specification changed during read".into());
     }
     Ok((bytes, version))
@@ -979,11 +983,14 @@ async fn run(
                 .join("data");
             #[cfg(target_os = "macos")]
             let parent = std::env::temp_dir();
-            let directory = tempfile::Builder::new()
-                .prefix("check-")
-                // Protect the delegated path before binding, even with umask 000.
-                .permissions(std::fs::Permissions::from_mode(0o700))
-                .tempdir_in(parent)?;
+            let mut builder = tempfile::Builder::new();
+            builder.prefix("check-");
+            // Protect the delegated path before binding, even with umask 000.
+            #[cfg(unix)]
+            builder.permissions(std::fs::Permissions::from_mode(0o700));
+            let directory = builder.tempdir_in(parent)?;
+            #[cfg(windows)]
+            crate::host_files::create_private_directory(directory.path())?;
             let (listener, authority) = crate::jobs::network::local(
                 state.clone(),
                 &operation.gate_id,
@@ -995,7 +1002,8 @@ async fn run(
             let mut request_started = false;
             let work = async {
                 let socket =
-                    tokio::net::UnixStream::connect(directory.path().join("p.sock")).await?;
+                    safeyolo_local_transport::Stream::connect(directory.path().join("p.sock"))
+                        .await?;
                 let (mut client, connection) =
                     hyper::client::conn::http1::handshake(TokioIo::new(socket)).await?;
                 let _driver = ServiceConnection(tokio::spawn(connection));

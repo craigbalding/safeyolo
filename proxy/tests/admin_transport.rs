@@ -1097,9 +1097,13 @@ async fn parent_host_filter_shields_only_selected_routes_and_rejects_invalid_rel
     let mut config = config(directory.path(), &token);
     let mut proxy = Proxy::start(config.clone()).await.unwrap();
     let port = admin_port(&config);
-    // This hostname control needs the exact address that localhost resolves to.
+    // Keep this owned hostname/route control independent of the host resolver.
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
     let peer = Peer::from_listener(listener, "");
+    config.target_ip_mappings = serde_json::from_value(json!([{
+        "host":"localhost", "ip":"127.0.0.1", "port":peer.address.port()
+    }]))
+    .unwrap();
     let target_host = format!("localhost:{}", peer.address.port());
     let target = format!("http://{target_host}/health");
     config.parent_proxy = Some(format!("http://2130706433:{port}"));

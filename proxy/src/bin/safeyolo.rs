@@ -1,9 +1,10 @@
 //! Installed operator commands use the native policy library and Admin API.
 
+#[cfg(unix)]
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::{
     ffi::OsString,
     io::Write,
-    os::unix::fs::{OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -73,15 +74,22 @@ fn initialize(root: &Path, config: &Path) -> Result<(), Error> {
     if config.exists() || root.join("policy.toml").exists() {
         return Err("instance already has configuration; choose a fresh instance directory".into());
     }
-    std::fs::create_dir_all(root.join("data"))?;
-    std::fs::create_dir_all(root.join("logs"))?;
-    std::fs::create_dir_all(root.join("certs"))?;
+    for name in ["data", "logs", "certs"] {
+        #[cfg(unix)]
+        std::fs::create_dir_all(root.join(name))?;
+        #[cfg(windows)]
+        safeyolo_host_executor::windows::create_private_state_directory(&root.join(name))?;
+    }
     let write_new = |name: &str, source: &str| -> Result<(), Error> {
+        #[cfg(unix)]
         let mut file = std::fs::OpenOptions::new()
             .create_new(true)
             .write(true)
             .mode(0o600)
             .open(root.join(name))?;
+        #[cfg(windows)]
+        let mut file =
+            safeyolo_host_executor::windows::create_private_state_file(&root.join(name))?;
         file.write_all(source.as_bytes())?;
         file.sync_all()?;
         Ok(())
@@ -113,8 +121,9 @@ fn initialize(root: &Path, config: &Path) -> Result<(), Error> {
     let (private, public) = safeyolo_proxy::tls::CertificateAuthority::create()?;
     write_new("certs/mitmproxy-ca.pem", &private)?;
     write_new("certs/mitmproxy-ca-cert.pem", &public)?;
-    // The public certificate is mounted into guest trust and read by users
-    // such as _apt. Set its mode explicitly even under a restrictive umask.
+    // Unix guests read the public certificate as users such as _apt. Set its
+    // Unix mode explicitly even under a restrictive umask.
+    #[cfg(unix)]
     std::fs::set_permissions(
         root.join("certs/mitmproxy-ca-cert.pem"),
         std::fs::Permissions::from_mode(0o644),
@@ -238,7 +247,7 @@ async fn context_command(arguments: &[String]) -> Result<(), Error> {
         };
         let socket = tokio::time::timeout(
             Duration::from_secs(5),
-            tokio::net::UnixStream::connect(socket),
+            safeyolo_local_transport::Stream::connect(socket),
         )
         .await??;
         let response = send_json(
@@ -398,7 +407,10 @@ async fn run() -> Result<(), Error> {
                     .flatten()
             })
             .unwrap_or_else(|| {
-                PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".safeyolo")
+                let home = std::env::var_os("HOME");
+                #[cfg(windows)]
+                let home = home.or_else(|| std::env::var_os("USERPROFILE"));
+                PathBuf::from(home.unwrap_or_default()).join(".safeyolo")
             })
     };
     let config = if let Some(selected) = selected.filter(|_| !explicit_root) {

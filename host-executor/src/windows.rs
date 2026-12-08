@@ -8,10 +8,46 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+mod host_process;
+mod local_pipe;
 mod process;
 pub(crate) mod security;
 pub(crate) mod service;
+mod state;
 pub(crate) mod transport;
+mod vm_pipe;
+mod vm_storage;
+
+pub use host_process::{HostProcess, process_cpu};
+pub use local_pipe::socket_disconnected;
+pub use local_pipe::{
+    create_private_byte_pipe, pipe_disconnected, pipe_peer_is_current_user, pipe_peer_process,
+    pipe_writer_disconnected,
+};
+pub use state::{
+    append_private_state_file, create_private_state_directory, create_private_state_file,
+    disk_space, file_change_time, file_identity, open_metadata, open_regular_file,
+    path_owned_by_current_user, read_private_state_file, replace_state_file,
+    set_private_state_permissions, validate_owned_path,
+};
+
+/// Open host state with a private creation DACL and validate the actual handle.
+/// Existing files retain their ACL and must pass the same ownership, reparse,
+/// single-link and private-access checks as the executor ledger.
+pub fn open_private_state_file(path: &std::path::Path) -> Result<std::fs::File, std::io::Error> {
+    state::open_private_state_file(path)
+}
+
+/// Close the sole file handle and preserve the native close result.
+pub fn close_file(file: std::fs::File) -> std::io::Result<()> {
+    use std::os::windows::io::IntoRawHandle;
+    // SAFETY: File transfers its sole handle owner; close exactly once.
+    if unsafe { windows_sys::Win32::Foundation::CloseHandle(file.into_raw_handle()) } != 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -128,6 +164,8 @@ pub fn command(args: Vec<String>) -> Option<Result<(), Refusal>> {
             Ok(())
         })()),
         Some("service") => Some(service::dispatch(args[1..].to_vec())),
+        Some("vm-service") => Some(service::dispatch_vm(args[1..].to_vec())),
+        Some("vm-request") => Some(vm_pipe::request(&args[1..])),
         Some("service-install") => Some(service::install(&args[1..])),
         Some("service-remove") => Some(service::remove(&args[1..])),
         Some("credential-remove") => Some(security::remove_credential(&args[1..])),

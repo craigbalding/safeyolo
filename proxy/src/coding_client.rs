@@ -1,7 +1,7 @@
 //! Native client configuration and fresh, agent-bound gateway authentication.
 
 use crate::client_observations::{Auth, Stage, Trace};
-use std::{ffi::OsString, os::unix::process::CommandExt, path::Path, time::Duration};
+use std::{ffi::OsString, path::Path, time::Duration};
 
 use serde_json::{Value, json};
 use toml_edit::{DocumentMut, Item, Table, value};
@@ -241,9 +241,21 @@ pub async fn exec(client: &str, command: &[OsString]) -> Result<(), Error> {
     }
     process.args(&command[1..]);
     authenticate(&mut process, client, &mut trace).await?;
-    let error = process.exec();
-    trace.event(Stage::ExecFailed, None);
-    Err(error.into())
+    #[cfg(windows)]
+    {
+        let status = process.status()?;
+        std::process::exit(status.code().unwrap_or(1));
+    }
+    #[cfg(unix)]
+    let error = {
+        use std::os::unix::process::CommandExt;
+        process.exec()
+    };
+    #[cfg(unix)]
+    {
+        trace.event(Stage::ExecFailed, None);
+        Err(error.into())
+    }
 }
 
 fn has_codex_profile_argument(args: &[OsString]) -> bool {

@@ -1430,7 +1430,11 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
         };
         let mut credentials = Value::Null;
         let availability = match owner.load_async().await {
-            Ok(Some(loaded)) => match loaded.vault.metadata() {
+            Ok(Some(loaded)) => match loaded
+                .vault
+                .reload_if_changed()
+                .and_then(|_| loaded.vault.metadata())
+            {
                 Ok(metadata) => {
                     credentials = json!(metadata);
                     "available"

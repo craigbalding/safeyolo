@@ -38,14 +38,8 @@ pub(crate) fn visible(text: &str) -> String {
 }
 
 fn width() -> usize {
-    let mut size: libc::winsize = unsafe { std::mem::zeroed() };
-    if unsafe { libc::ioctl(libc::STDOUT_FILENO, libc::TIOCGWINSZ, &mut size) } == 0
-        && size.ws_col > 2
-    {
-        usize::from(size.ws_col) - 2
-    } else {
-        78
-    }
+    let columns = safeyolo_operator_cli::operator_output::terminal_columns_or(80);
+    if columns > 2 { columns - 2 } else { 78 }
 }
 
 pub(crate) fn chat_message(message: &Value) -> String {

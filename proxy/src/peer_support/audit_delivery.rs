@@ -4,24 +4,32 @@
 use std::{
     collections::HashMap,
     fs, io,
-    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
 };
 
 use serde_json::{Value, json};
+#[cfg(unix)]
+use std::os::unix::fs::MetadataExt;
 
 use crate::{Error, audit};
 
 pub(crate) const PENDING: &str = "pending; the result is saved. Canonical audit delivery will retry without repeating the operation.";
 
 pub(super) fn directory(name: &str) -> Result<PathBuf, Error> {
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
     let root = crate::host_platform::config_dir();
     let path = root.join("data").join(name);
-    fs::create_dir_all(&path)?;
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o700))?;
+    #[cfg(unix)]
+    {
+        fs::create_dir_all(&path)?;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o700))?;
+    }
+    #[cfg(windows)]
+    crate::host_files::create_private_directory(&path)?;
     // The receipt writer syncs its containing directory. Also persist newly
     // created directory entries back to the existing owning instance root.
+    #[cfg(unix)]
     for parent in path
         .ancestors()
         .take_while(|parent| parent.starts_with(&root))
@@ -116,6 +124,30 @@ struct Generation {
 }
 
 impl Generation {
+    #[cfg(windows)]
+    fn at(path: &Path) -> io::Result<Option<Self>> {
+        let file = match crate::host_files::read_regular(path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        let metadata = file.metadata()?;
+        let (device, inode) = crate::host_files::identity(&file)?;
+        let time = |ns: i128| {
+            (
+                ns.div_euclid(1_000_000_000) as i64,
+                ns.rem_euclid(1_000_000_000) as i64,
+            )
+        };
+        Ok(Some(Self {
+            device,
+            inode,
+            size: metadata.len(),
+            modified: time(crate::host_files::modified_ns(&metadata)?),
+            changed: time(crate::host_files::change_time(&file)?),
+        }))
+    }
+    #[cfg(unix)]
     fn at(path: &Path) -> io::Result<Option<Self>> {
         match fs::symlink_metadata(path) {
             Ok(m) if m.is_file() => Ok(Some(Self {

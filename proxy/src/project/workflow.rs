@@ -286,6 +286,7 @@ fn summary(manifest: &Path, candidate: &Candidate, deployment: &Deployment) {
 }
 
 fn service_handoff(project: &Adoption, assessment: &Value) -> Result<String, Error> {
+    #[cfg(unix)]
     use std::os::unix::ffi::OsStringExt;
     let config = host_platform::config_path();
     let directory = assessment["deployment"]["active"]["operator_services"]
@@ -323,9 +324,16 @@ fn service_handoff(project: &Adoption, assessment: &Value) -> Result<String, Err
                 .cloned()
                 .ok_or("selected service source unavailable")?
         };
+        #[cfg(unix)]
         let path = root.canonicalize()?.join(std::ffi::OsString::from_vec(
             percent_encoding::percent_decode_str(path).collect(),
         ));
+        #[cfg(windows)]
+        let path = root
+            .canonicalize()?
+            .join(safeyolo_project::windows_files::reference_path(
+                &percent_encoding::percent_decode_str(path).collect::<Vec<_>>(),
+            )?);
         let service =
             crate::services::ServiceDefinition::from_yaml(std::str::from_utf8(&file.bytes)?)?;
         next.push_str(&format!(

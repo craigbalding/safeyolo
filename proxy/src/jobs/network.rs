@@ -8,10 +8,11 @@ use hyper::{Request, Response, StatusCode, body::Incoming};
 use hyper_util::rt::TokioIo;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
 use std::{
     collections::BTreeMap,
     fs,
-    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
@@ -251,7 +252,8 @@ fn start_listener(
     delegation: &Delegation,
     authority: Authority,
 ) -> Result<crate::RunningListener, Error> {
-    let (listener, socket) = crate::SocketPath::bind(&delegation.socket_path)?;
+    let (listener, socket) = safeyolo_local_transport::bind_owned(&delegation.socket_path)?;
+    #[cfg(unix)]
     fs::set_permissions(&delegation.socket_path, fs::Permissions::from_mode(0o600))?;
     Ok(crate::RunningListener::start_with_job(
         listener,
@@ -312,8 +314,13 @@ impl Client {
         checks: &[String],
     ) -> Result<Self, Error> {
         let path = directory.join("proxy");
-        fs::create_dir(&path)?;
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o700))?;
+        #[cfg(unix)]
+        {
+            fs::create_dir(&path)?;
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o700))?;
+        }
+        #[cfg(windows)]
+        crate::host_files::create_private_directory(&path)?;
         let delegation = Delegation {
             gate_id: spec.gate_id.clone(),
             run_id: run_id.into(),

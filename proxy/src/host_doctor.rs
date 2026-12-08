@@ -24,11 +24,9 @@ fn check(
 /// Diagnose prerequisites before their dependents. These are observations;
 /// doctor never starts a service, unlocks a store or rewrites host state.
 pub(crate) async fn report(path: &Path) -> Value {
-    use std::{
-        fs,
-        os::unix::fs::{MetadataExt, PermissionsExt},
-        time::Duration,
-    };
+    #[cfg(unix)]
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    use std::{fs, time::Duration};
     let root = path.parent().unwrap_or(Path::new("."));
     let command = crate::host_lifecycle::current_instance_command().unwrap_or_else(|_| {
         format!(
@@ -190,6 +188,9 @@ pub(crate) async fn report(path: &Path) -> Value {
                 .try_for_each(|name| -> Result<(), Error> {
                     let path = config.data_dir().join(name);
                     let meta = fs::symlink_metadata(&path)?;
+                    #[cfg(windows)]
+                    crate::host_files::read_private(&path)?;
+                    #[cfg(unix)]
                     if !meta.is_file()
                         || meta.uid() != unsafe { libc::geteuid() }
                         || meta.permissions().mode() & 0o077 != 0
@@ -799,7 +800,9 @@ async fn macos_runtime_checks(root: &Path, command: &str) -> Vec<Value> {
 }
 
 fn storage_checks(config: &crate::Config) -> Vec<Value> {
-    use std::{fs, os::fd::AsRawFd};
+    use std::fs;
+    #[cfg(unix)]
+    use std::os::fd::AsRawFd;
     let mut checks = Vec::new();
     let logs = (|| -> Result<Value, Error> {
         let Some(path) = &config.audit_log_path else {
@@ -817,17 +820,22 @@ fn storage_checks(config: &crate::Config) -> Vec<Value> {
                 .parent()
                 .ok_or("No existing audit parent directory")?;
         }
-        let directory = fs::File::open(parent)?;
-        let mut space = std::mem::MaybeUninit::<libc::statvfs>::uninit();
-        // fstatvfs initializes the complete structure on success. The open
-        // directory keeps this observation bound to the selected filesystem.
-        if unsafe { libc::fstatvfs(directory.as_raw_fd(), space.as_mut_ptr()) } != 0 {
-            return Err(std::io::Error::last_os_error().into());
-        }
-        let space = unsafe { space.assume_init() };
-        // Available blocks are u32 on macOS and u64 on Linux.
-        #[allow(clippy::useless_conversion)]
-        let free_bytes = u64::from(space.f_bavail).saturating_mul(space.f_frsize);
+        #[cfg(unix)]
+        let free_bytes = {
+            let directory = fs::File::open(parent)?;
+            let mut space = std::mem::MaybeUninit::<libc::statvfs>::uninit();
+            // fstatvfs initializes the complete structure on success. The open
+            // directory keeps this observation bound to the selected filesystem.
+            if unsafe { libc::fstatvfs(directory.as_raw_fd(), space.as_mut_ptr()) } != 0 {
+                return Err(std::io::Error::last_os_error().into());
+            }
+            let space = unsafe { space.assume_init() };
+            // Available blocks are u32 on macOS and u64 on Linux.
+            #[allow(clippy::useless_conversion)]
+            u64::from(space.f_bavail).saturating_mul(space.f_frsize)
+        };
+        #[cfg(windows)]
+        let free_bytes = safeyolo_host_executor::windows::disk_space(parent)?.0;
         Ok(json!({"enabled":true,"path":path,"bytes":bytes,"free_bytes":free_bytes}))
     })();
     match logs {

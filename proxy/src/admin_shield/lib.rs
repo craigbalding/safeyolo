@@ -11,7 +11,34 @@ use std::{
     sync::{Arc, RwLock},
 };
 
-use crate::{policy::python_whitespace, python_text::decimal};
+use safeyolo_inspection::text::python_whitespace;
+use safeyolo_python_json::text::decimal;
+
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+use windows::ipv6_only;
+
+#[cfg(unix)]
+fn ipv6_only(listener: &tokio::net::TcpListener) -> std::io::Result<bool> {
+    use std::os::fd::AsRawFd;
+    let mut value: libc::c_int = 0;
+    let mut length = std::mem::size_of_val(&value) as libc::socklen_t;
+    // The listener and option buffer remain live through the native call.
+    if unsafe {
+        libc::getsockopt(
+            listener.as_raw_fd(),
+            libc::IPPROTO_IPV6,
+            libc::IPV6_V6ONLY,
+            (&mut value as *mut libc::c_int).cast(),
+            &mut length,
+        )
+    } != 0
+    {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(value != 0)
+}
 
 /// Source-visible terminal request/CONNECT response and metadata. The HTTP
 /// owner supplies framing (including Content-Length) and records the markers.
@@ -65,36 +92,16 @@ pub struct AdminShield {
 
 /// The bound TCP address and the socket's effective address-family scope.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct BoundTcpEndpoint {
-    pub(crate) address: SocketAddr,
-    pub(crate) ipv6_only: bool,
+pub struct BoundTcpEndpoint {
+    pub address: SocketAddr,
+    pub ipv6_only: bool,
 }
 
 impl BoundTcpEndpoint {
-    pub(crate) fn new(listener: &tokio::net::TcpListener) -> std::io::Result<Self> {
-        use std::os::fd::AsRawFd;
+    pub fn new(listener: &tokio::net::TcpListener) -> std::io::Result<Self> {
         let address = listener.local_addr()?;
-        let mut ipv6_only: libc::c_int = 0;
-        if address.is_ipv6() {
-            let mut length = std::mem::size_of_val(&ipv6_only) as libc::socklen_t;
-            // The live socket and writable option buffer remain valid for this call.
-            if unsafe {
-                libc::getsockopt(
-                    listener.as_raw_fd(),
-                    libc::IPPROTO_IPV6,
-                    libc::IPV6_V6ONLY,
-                    (&mut ipv6_only as *mut libc::c_int).cast(),
-                    &mut length,
-                )
-            } != 0
-            {
-                return Err(std::io::Error::last_os_error());
-            }
-        }
-        Ok(Self {
-            address,
-            ipv6_only: ipv6_only != 0,
-        })
+        let ipv6_only = address.is_ipv6() && ipv6_only(listener)?;
+        Ok(Self { address, ipv6_only })
     }
 }
 
@@ -105,50 +112,65 @@ fn is_local_interface(address: IpAddr) -> bool {
     if address.is_loopback() || address.is_unspecified() {
         return true;
     }
-    struct Interfaces(*mut libc::ifaddrs);
-    impl Drop for Interfaces {
-        fn drop(&mut self) {
-            unsafe {
-                libc::freeifaddrs(self.0);
+    #[cfg(unix)]
+    {
+        struct Interfaces(*mut libc::ifaddrs);
+        impl Drop for Interfaces {
+            fn drop(&mut self) {
+                unsafe {
+                    libc::freeifaddrs(self.0);
+                }
+            }
+        }
+        let mut first = std::ptr::null_mut();
+        if unsafe { libc::getifaddrs(&mut first) } != 0 {
+            eprintln!("Ingress interface lookup failed; egress to its port denied");
+            return true;
+        }
+        let interfaces = Interfaces(first);
+        let mut current = interfaces.0;
+        while !current.is_null() {
+            // getifaddrs owns each address until Interfaces is dropped. The family
+            // chooses the matching sockaddr representation before its fields are read.
+            let entry = unsafe { &*current };
+            if !entry.ifa_addr.is_null() {
+                let family = unsafe { (*entry.ifa_addr).sa_family as libc::c_int };
+                let local = match family {
+                    libc::AF_INET => Some(IpAddr::V4(std::net::Ipv4Addr::from(
+                        unsafe {
+                            (*(entry.ifa_addr as *const libc::sockaddr_in))
+                                .sin_addr
+                                .s_addr
+                        }
+                        .to_ne_bytes(),
+                    ))),
+                    libc::AF_INET6 => Some(IpAddr::V6(std::net::Ipv6Addr::from(unsafe {
+                        (*(entry.ifa_addr as *const libc::sockaddr_in6))
+                            .sin6_addr
+                            .s6_addr
+                    }))),
+                    _ => None,
+                };
+                if local.is_some_and(|local| normalize_mapped(local) == address) {
+                    return true;
+                }
+            }
+            current = entry.ifa_next;
+        }
+        false
+    }
+    #[cfg(windows)]
+    {
+        match windows::local_addresses() {
+            Ok(addresses) => addresses
+                .into_iter()
+                .any(|local| normalize_mapped(local) == address),
+            Err(_) => {
+                eprintln!("Ingress interface lookup failed; egress to its port denied");
+                true
             }
         }
     }
-    let mut first = std::ptr::null_mut();
-    if unsafe { libc::getifaddrs(&mut first) } != 0 {
-        eprintln!("Ingress interface lookup failed; egress to its port denied");
-        return true;
-    }
-    let interfaces = Interfaces(first);
-    let mut current = interfaces.0;
-    while !current.is_null() {
-        // getifaddrs owns each address until Interfaces is dropped. The family
-        // chooses the matching sockaddr representation before its fields are read.
-        let entry = unsafe { &*current };
-        if !entry.ifa_addr.is_null() {
-            let family = unsafe { (*entry.ifa_addr).sa_family as libc::c_int };
-            let local = match family {
-                libc::AF_INET => Some(IpAddr::V4(std::net::Ipv4Addr::from(
-                    unsafe {
-                        (*(entry.ifa_addr as *const libc::sockaddr_in))
-                            .sin_addr
-                            .s_addr
-                    }
-                    .to_ne_bytes(),
-                ))),
-                libc::AF_INET6 => Some(IpAddr::V6(std::net::Ipv6Addr::from(unsafe {
-                    (*(entry.ifa_addr as *const libc::sockaddr_in6))
-                        .sin6_addr
-                        .s6_addr
-                }))),
-                _ => None,
-            };
-            if local.is_some_and(|local| normalize_mapped(local) == address) {
-                return true;
-            }
-        }
-        current = entry.ifa_next;
-    }
-    false
 }
 
 impl AdminShield {
@@ -223,24 +245,24 @@ impl AdminShield {
     /// Add the process-local operator listener after an ephemeral bind.
     /// Startup port zero is a request for an OS-selected port, so the bound
     /// port must be retained in the same shield used by request admission.
-    pub(crate) fn protect_bound_port(&mut self, bound: SocketAddr) {
+    pub fn protect_bound_port(&mut self, bound: SocketAddr) {
         self.ports.insert(bound.port());
     }
 
-    pub(crate) fn retain_ingress_endpoints(&mut self, previous: &Self) {
+    pub fn retain_ingress_endpoints(&mut self, previous: &Self) {
         self.ingress_endpoints = previous.ingress_endpoints.clone();
     }
 
     // Already-admitted requests retain Runtime snapshots. They must observe
     // new local ingress endpoints too, rather than route into another partition.
-    pub(crate) fn protect_ingress_endpoints(&self, endpoints: Vec<BoundTcpEndpoint>) {
+    pub fn protect_ingress_endpoints(&self, endpoints: Vec<BoundTcpEndpoint>) {
         *self
             .ingress_endpoints
             .write()
             .unwrap_or_else(|error| error.into_inner()) = endpoints;
     }
 
-    pub(crate) fn protect_capture_endpoint(&mut self, bound: BoundTcpEndpoint) {
+    pub fn protect_capture_endpoint(&mut self, bound: BoundTcpEndpoint) {
         self.capture_endpoint = Some(bound);
     }
 
@@ -301,7 +323,7 @@ fn is_protected_local_address(address: IpAddr) -> bool {
     }
 }
 
-pub(crate) fn numeric_address(host: &str) -> Option<IpAddr> {
+pub fn numeric_address(host: &str) -> Option<IpAddr> {
     let host = host
         .strip_prefix('[')
         .and_then(|value| value.strip_suffix(']'))
@@ -473,7 +495,7 @@ mod tests {
     #[test]
     fn nondecimal_digits_match_every_pinned_python_scalar() {
         let fixture: serde_json::Value =
-            serde_json::from_str(include_str!("../tests/admin_shield_source.json")).unwrap();
+            serde_json::from_str(include_str!("../../tests/admin_shield_source.json")).unwrap();
         let mut digest = ring::digest::Context::new(&ring::digest::SHA256);
         for point in 0..0x110000 {
             digest.update(&[u8::from(super::nondecimal_digit(point))]);

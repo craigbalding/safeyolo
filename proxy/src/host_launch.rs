@@ -2,7 +2,6 @@
 
 use std::{
     io::IsTerminal,
-    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -759,11 +758,9 @@ async fn run_inner(args: &[String]) -> Result<i32, Error> {
         .join("agents")
         .join(&name)
         .join("home/.safeyolo-command");
-    let repair = existing.as_ref().is_some_and(|_| {
-        !saved_command
-            .metadata()
-            .is_ok_and(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
-    });
+    let repair = existing
+        .as_ref()
+        .is_some_and(|_| !crate::host_files::is_executable(&saved_command));
     let create = existing.is_none();
     let mut authentication = options.authentication.clone().or_else(|| {
         existing
@@ -961,6 +958,8 @@ async fn run_inner(args: &[String]) -> Result<i32, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
+    use std::os::unix::fs::PermissionsExt;
 
     #[cfg(target_os = "linux")]
     #[tokio::test]

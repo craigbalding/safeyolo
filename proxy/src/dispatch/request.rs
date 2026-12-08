@@ -7,7 +7,6 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
     io::Write,
-    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
 };
 use time::{Date, Duration};
@@ -147,11 +146,10 @@ impl Ledger {
         }
         let parent = path.parent().ok_or("Dispatch ledger has no parent")?;
         let mut file = tempfile::NamedTempFile::new_in(parent)?;
-        file.as_file()
-            .set_permissions(fs::Permissions::from_mode(0o600))?;
+        crate::host_files::restrict_private(file.as_file(), file.path())?;
         file.write_all(&payload)?;
         file.as_file().sync_all()?;
-        file.persist(path)?;
+        crate::host_files::persist(file, path)?;
         fs::File::open(parent)?.sync_all()?;
         Ok(())
     }

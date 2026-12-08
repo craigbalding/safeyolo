@@ -9,10 +9,9 @@
 use std::{
     collections::HashMap,
     fmt,
-    fs::{self, File, Permissions},
+    fs::File,
     io::{Read, Write},
     num::NonZeroU32,
-    os::unix::fs::{MetadataExt, PermissionsExt},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::SystemTime,
@@ -247,14 +246,7 @@ impl ExternalReference {
 }
 
 fn lock_file(path: &Path) -> Result<File> {
-    use std::os::unix::fs::OpenOptionsExt;
-    let file = fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .read(true)
-        .write(true)
-        .mode(0o600)
-        .open(path)?;
+    let file = crate::host_files::open_private(path)?;
     file.lock()?;
     Ok(file)
 }
@@ -268,7 +260,7 @@ pub enum Storage {
 /// Existing keys select their existing format. A missing key beside ciphertext
 /// is unavailable storage, never permission to create a replacement.
 pub fn storage(data_dir: &Path) -> Result<Option<Storage>> {
-    match fs::read_to_string(data_dir.join("credentials.key")) {
+    match crate::host_files::read_private_string(&data_dir.join("credentials.key")) {
         Ok(key) => {
             let key = Zeroizing::new(key);
             if key.trim().is_empty() {
@@ -293,18 +285,13 @@ pub fn storage(data_dir: &Path) -> Result<Option<Storage>> {
 /// Select passphrase protection without persisting the passphrase or derived key.
 /// This creates a new store only; existing data must be explicitly unlocked.
 pub fn create_passphrase(data_dir: &Path, passphrase: &Secret) -> Result<Vault> {
-    use std::os::unix::fs::OpenOptionsExt;
-    fs::create_dir_all(data_dir)?;
+    crate::host_files::create_private_directory(data_dir)?;
     let _key_lock = lock_file(&data_dir.join(".credentials.key.lock"))?;
     if storage(data_dir)?.is_some() {
         return Err(error(ErrorKind::State));
     }
     let key_path = data_dir.join("credentials.key");
-    let mut file = fs::OpenOptions::new()
-        .create_new(true)
-        .write(true)
-        .mode(0o600)
-        .open(&key_path)?;
+    let mut file = crate::host_files::create_private(&key_path)?;
     file.write_all(PASSPHRASE_KEY_MARKER.as_bytes())?;
     file.sync_all()?;
     Vault::unlock(data_dir.join("credentials.enc"), passphrase)
@@ -313,11 +300,10 @@ pub fn create_passphrase(data_dir: &Path, passphrase: &Secret) -> Result<Vault> 
 /// Create native storage for an explicit credential-storage operation.
 /// Mark new random keys explicitly; unmarked keys keep their passphrase KDF.
 pub fn open(data_dir: &Path) -> Result<Vault> {
-    use std::os::unix::fs::OpenOptionsExt;
-    fs::create_dir_all(data_dir)?;
+    crate::host_files::create_private_directory(data_dir)?;
     let key_path = data_dir.join("credentials.key");
     let _key_lock = lock_file(&data_dir.join(".credentials.key.lock"))?;
-    let key = match fs::read_to_string(&key_path) {
+    let key = match crate::host_files::read_private_string(&key_path) {
         Ok(key) => {
             let key = Zeroizing::new(key);
             if key.trim() == PASSPHRASE_KEY_MARKER {
@@ -338,11 +324,7 @@ pub fn open(data_dir: &Path) -> Result<Vault> {
                 .map_err(|_| error(ErrorKind::State))?;
             let mut key = Zeroizing::new(NATIVE_KEY_PREFIX.to_owned());
             URL_SAFE.encode_string(raw.as_ref(), &mut key);
-            let mut file = fs::OpenOptions::new()
-                .create_new(true)
-                .write(true)
-                .mode(0o600)
-                .open(&key_path)?;
+            let mut file = crate::host_files::create_private(&key_path)?;
             file.write_all(key.as_bytes())?;
             file.sync_all()?;
             key
@@ -365,7 +347,9 @@ pub fn open_existing(data_dir: &Path) -> Result<Option<Vault>> {
     if !path.try_exists()? {
         return Ok(None);
     }
-    let key = Zeroizing::new(fs::read_to_string(data_dir.join("credentials.key"))?);
+    let key = Zeroizing::new(crate::host_files::read_private_string(
+        &data_dir.join("credentials.key"),
+    )?);
     if key.trim() == PASSPHRASE_KEY_MARKER {
         return Err(error(ErrorKind::Locked));
     }
@@ -376,20 +360,18 @@ pub fn open_existing(data_dir: &Path) -> Result<Option<Vault>> {
 struct Stamp {
     modified: SystemTime,
     length: u64,
-    device: u64,
-    inode: u64,
+    identity: (u64, u64),
 }
 fn stamp(file: &File) -> Result<Stamp> {
     let metadata = file.metadata()?;
     Ok(Stamp {
         modified: metadata.modified()?,
         length: metadata.len(),
-        device: metadata.dev(),
-        inode: metadata.ino(),
+        identity: crate::host_files::identity(file)?,
     })
 }
 fn read_file(path: &Path) -> Result<(Vec<u8>, Stamp)> {
-    let mut file = File::open(path)?;
+    let mut file = crate::host_files::read_private(path)?;
     let mut bytes = Vec::new();
     file.read_to_end(&mut bytes)?;
     Ok((bytes, stamp(&file)?))
@@ -1141,20 +1123,20 @@ fn save_atomic(path: &Path, bytes: &[u8]) -> std::result::Result<Stamp, SaveErro
             .parent()
             .filter(|path| !path.as_os_str().is_empty())
             .unwrap_or_else(|| Path::new("."));
-        fs::create_dir_all(parent)?;
+        crate::host_files::create_private_directory(parent)?;
         let mut temporary = tempfile::Builder::new()
             .prefix(".vault-")
             .tempfile_in(parent)?;
-        temporary
-            .as_file()
-            .set_permissions(Permissions::from_mode(0o600))?;
+        crate::host_files::restrict_private(temporary.as_file(), temporary.path())?;
         temporary.write_all(bytes)?;
         temporary.as_file().sync_all()?;
-        let file = temporary
-            .persist(path)
-            .map_err(|value| VaultError::from(value.error))?;
+        let file = crate::host_files::persist(temporary, path)?;
         committed = true;
+        // Flush the rename after recording its commit, including on Windows.
+        #[cfg(unix)]
         File::open(parent)?.sync_all()?;
+        #[cfg(windows)]
+        file.sync_all()?;
         stamp(&file)
     })();
     operation.map_err(|error| SaveError { error, committed })

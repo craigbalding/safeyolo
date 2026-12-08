@@ -1,7 +1,6 @@
 use std::{io::Write, path::PathBuf};
 
 use safeyolo_proxy::{Config, Error, Proxy};
-use tokio::signal::unix::{SignalKind, signal};
 
 #[tokio::main]
 async fn main() -> Result<(), Error> {
@@ -36,9 +35,9 @@ async fn main() -> Result<(), Error> {
     }
     safeyolo_proxy::host_root::refuse_root("run the proxy")?;
     // Register before readiness so a launcher can signal immediately after observing it.
-    let mut terminate = signal(SignalKind::terminate())?;
-    let mut interrupt = signal(SignalKind::interrupt())?;
-    let mut reload = signal(SignalKind::hangup())?;
+    let mut terminate = safeyolo_operator_cli::process_signals::terminate()?;
+    let mut interrupt = safeyolo_operator_cli::process_signals::interrupt()?;
+    let mut reload = safeyolo_operator_cli::process_signals::reload()?;
     let read_config = || {
         if config_path.extension().and_then(|value| value.to_str()) == Some("toml") {
             safeyolo_proxy::native_config::read(&config_path)

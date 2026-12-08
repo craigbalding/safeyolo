@@ -10,8 +10,10 @@ use std::{
     path::PathBuf,
     sync::{Arc, Mutex},
 };
+#[cfg(unix)]
+use tokio::net::{UnixSocket, UnixStream};
 use tokio::{
-    net::{TcpListener, TcpStream, UnixSocket, UnixStream},
+    net::{TcpListener, TcpStream},
     sync::{oneshot, watch},
     task::{JoinHandle, JoinSet},
 };
@@ -32,6 +34,10 @@ fn target<'a>(config: &'a Config, binding: &Binding) -> Option<&'a AgentListener
 }
 
 pub(crate) fn validate(config: &Config) -> Result<(), Error> {
+    #[cfg(windows)]
+    if !config.ingress_bindings.is_empty() {
+        return Err("TCP ingress provenance is not implemented for Windows local pipes".into());
+    }
     let mut names = HashSet::new();
     let mut addresses = HashSet::new();
     for binding in &config.ingress_bindings {
@@ -75,6 +81,7 @@ pub(crate) struct Pending {
     pub(crate) accepted: oneshot::Sender<Option<crate::connection_events::Connection>>,
 }
 
+#[cfg(unix)]
 fn same_process(socket: &UnixStream) -> bool {
     socket.peer_cred().is_ok_and(|peer| {
         peer.pid() == Some(std::process::id() as libc::pid_t)
@@ -83,6 +90,7 @@ fn same_process(socket: &UnixStream) -> bool {
 }
 
 impl Peers {
+    #[cfg(unix)]
     pub(crate) fn claim(
         &self,
         socket: &UnixStream,
@@ -109,6 +117,16 @@ impl Peers {
         }
         Ok(pending)
     }
+    #[cfg(windows)]
+    pub(crate) fn claim(
+        &self,
+        _socket: &safeyolo_local_transport::Stream,
+        _target: &AgentListener,
+    ) -> Result<Option<Pending>, Error> {
+        // Windows TCP-to-pipe provenance is not implemented. Validation below
+        // refuses configured bindings before a listener can accept bytes.
+        Ok(None)
+    }
 }
 
 struct PeerRegistration {
@@ -131,6 +149,7 @@ impl Drop for PeerRegistration {
     }
 }
 
+#[cfg(unix)]
 async fn bridge(
     mut client: TcpStream,
     binding: String,
@@ -176,6 +195,17 @@ async fn bridge(
         _ = stop.changed() => {},
     }
     Ok(())
+}
+
+#[cfg(windows)]
+async fn bridge(
+    _client: TcpStream,
+    _binding: String,
+    _target: AgentListener,
+    _peers: Arc<Peers>,
+    _stop: watch::Receiver<bool>,
+) -> Result<(), Error> {
+    Err("TCP ingress provenance is not implemented for Windows local pipes".into())
 }
 
 pub(crate) struct Running {

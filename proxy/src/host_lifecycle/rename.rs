@@ -59,15 +59,19 @@ impl Rename {
     }
 
     fn save(&self) -> Result<(), Error> {
+        #[cfg(unix)]
         use std::os::unix::fs::DirBuilderExt;
         let bytes = serde_json::to_vec(self)?;
         for name in [&self.previous_name, &self.name] {
             let path =
                 receipt_path(&agent_dir(name)).ok_or("rename receipt has no instance directory")?;
+            #[cfg(unix)]
             std::fs::DirBuilder::new()
                 .recursive(true)
                 .mode(0o700)
                 .create(path.parent().unwrap())?;
+            #[cfg(windows)]
+            crate::host_files::create_private_directory(path.parent().unwrap())?;
             crate::coord_supervisor::atomic_write(&path, &bytes, 0o600)?;
         }
         Ok(())

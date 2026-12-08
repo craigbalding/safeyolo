@@ -130,29 +130,50 @@ impl ConnectionEvents {
     pub(crate) fn ingress(
         self: &Arc<Self>,
         identity: &ConnectionIdentity,
-        socket: &tokio::net::UnixStream,
+        socket: &safeyolo_local_transport::Stream,
     ) -> Connection {
-        let connection = self.connection(
-            identity,
-            &identity.connection_id,
-            "client_to_proxy",
-            "unix",
-            None,
-            None,
-            None,
-            None,
-        );
-        connection.connected(
-            socket
-                .local_addr()
-                .ok()
-                .map(|address| unix_endpoint(address.as_pathname())),
-            socket
-                .peer_addr()
-                .ok()
-                .map(|address| unix_endpoint(address.as_pathname())),
-            None,
-        );
+        #[cfg(unix)]
+        let connection = {
+            let connection = self.connection(
+                identity,
+                &identity.connection_id,
+                "client_to_proxy",
+                "unix",
+                None,
+                None,
+                None,
+                None,
+            );
+            connection.connected(
+                socket
+                    .local_addr()
+                    .ok()
+                    .map(|address| unix_endpoint(address.as_pathname())),
+                socket
+                    .peer_addr()
+                    .ok()
+                    .map(|address| unix_endpoint(address.as_pathname())),
+                None,
+            );
+            connection
+        };
+        #[cfg(windows)]
+        let connection = {
+            let _ = socket;
+            let connection = self.connection(
+                identity,
+                &identity.connection_id,
+                "client_to_proxy",
+                "named_pipe",
+                None,
+                None,
+                None,
+                None,
+            );
+            connection.connected(None, None, None);
+            connection
+        };
+
         connection
     }
 
@@ -233,6 +254,8 @@ impl ConnectionEvents {
             if leg == "client_to_proxy" {
                 if identity.ingress_binding.is_some() {
                     crate::observations::Point::ExternalIngress
+                } else if transport == "named_pipe" {
+                    crate::observations::Point::HostPipe
                 } else {
                     crate::observations::Point::AgentUds
                 }
@@ -242,6 +265,7 @@ impl ConnectionEvents {
             crate::observations::Layer::TransportStream,
             match transport {
                 "unix" => crate::observations::Transport::Unix,
+                "named_pipe" => crate::observations::Transport::NamedPipe,
                 "tcp" => crate::observations::Transport::Tcp,
                 _ => crate::observations::Transport::Provider,
             },

@@ -301,7 +301,7 @@ impl Command {
         mut json: bool,
         help: bool,
     ) -> Result<(Vec<std::ffi::OsString>, bool), UsageError> {
-        use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+        use std::{collections::BTreeSet, ffi::OsStr};
         let error = |message: String| {
             UsageError(format!("{message}\nOptions: safeyolo {} --help", self.path))
         };
@@ -322,14 +322,18 @@ impl Command {
                 json = true;
                 continue;
             }
-            if word == "-" || !word.as_bytes().starts_with(b"-") {
+            if word == "-" || !word.as_encoded_bytes().starts_with(b"-") {
                 positional += 1;
                 parsed.push(word.clone());
                 continue;
             }
-            let mut parts = word.as_bytes().splitn(2, |byte| *byte == b'=');
-            let name = OsStr::from_bytes(parts.next().unwrap()).to_string_lossy();
-            let inline = parts.next().map(OsStr::from_bytes);
+            let mut parts = word.as_encoded_bytes().splitn(2, |byte| *byte == b'=');
+            let name = String::from_utf8_lossy(parts.next().unwrap());
+            // SAFETY: this is an unchanged suffix of the same OsStr's encoded
+            // bytes, split immediately after the self-synchronizing ASCII '='.
+            let inline = parts
+                .next()
+                .map(|value| unsafe { OsStr::from_encoded_bytes_unchecked(value) });
             let option = self
                 .option(&name)
                 .ok_or_else(|| error(format!("Unknown option for {}: {name}.", self.path)))?;

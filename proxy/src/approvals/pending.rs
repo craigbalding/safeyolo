@@ -1,9 +1,7 @@
 //! Host-owned pending requests. Audit events describe this authority; they do
 //! not create it. Policy and gateway stores still own every permission effect.
 
-use std::{
-    fs::OpenOptions, os::unix::fs::OpenOptionsExt, path::PathBuf, sync::Arc, time::Duration,
-};
+use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
@@ -222,13 +220,9 @@ impl Store {
 
     pub(crate) fn initialize(&self) -> Result<()> {
         if let Some(parent) = self.path.parent() {
-            std::fs::create_dir_all(parent)?;
+            crate::host_files::create_private_directory(parent)?;
         }
-        OpenOptions::new()
-            .create(true)
-            .append(true)
-            .mode(0o600)
-            .open(&self.path)?;
+        crate::host_files::open_private(&self.path)?;
         let connection = self.connect()?;
         connection.execute_batch(
             "PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;

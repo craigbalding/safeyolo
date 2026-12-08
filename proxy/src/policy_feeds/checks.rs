@@ -30,8 +30,8 @@ impl std::fmt::Debug for CheckFeed {
 }
 
 fn file_version(path: &Path) -> std::io::Result<Option<FileVersion>> {
-    match fs::metadata(path) {
-        Ok(metadata) => Ok(Some(FileVersion::from_metadata(&metadata))),
+    match FileVersion::at(path) {
+        Ok(version) => Ok(Some(version)),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error),
     }

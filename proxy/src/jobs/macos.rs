@@ -7,9 +7,10 @@ use russh::{
     ChannelMsg, Sig, client,
     keys::{self, PrivateKeyWithHashAlg, PublicKey, PublicKeyOrCertificate},
 };
+use safeyolo_operator_cli::process_signals::Signal;
 use serde_json::Value;
 use std::{os::unix::fs::PermissionsExt, path::Path, process::Stdio, sync::Arc, time::Duration};
-use tokio::{net::UnixStream, signal::unix::Signal};
+use tokio::net::UnixStream;
 
 struct PinnedServer(PublicKey);
 

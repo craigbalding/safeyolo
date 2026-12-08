@@ -4,11 +4,6 @@ use std::{
     ffi::{OsStr, OsString},
     fs,
     io::{Read, Write},
-    os::unix::{
-        ffi::OsStrExt,
-        fs::{MetadataExt, PermissionsExt},
-        process::CommandExt,
-    },
     path::{Path, PathBuf},
     process::{Command, Stdio},
     time::Duration,
@@ -16,6 +11,11 @@ use std::{
 
 use ring::digest::{Context, SHA256};
 use serde::{Deserialize, Serialize};
+#[cfg(unix)]
+use std::os::unix::{
+    fs::{MetadataExt, PermissionsExt},
+    process::CommandExt,
+};
 
 use crate::{Error, host_platform};
 
@@ -141,13 +141,19 @@ pub fn asset_digest(path: &Path) -> Result<String, Error> {
     fn walk(path: &Path, relative: &Path, hash: &mut Context) -> Result<(), Error> {
         let metadata = fs::symlink_metadata(path)?;
         let kind = metadata.file_type();
-        let name = relative.as_os_str().as_bytes();
+        let name = relative.as_os_str().as_encoded_bytes();
         hash.update(&(name.len() as u64).to_le_bytes());
         hash.update(name);
+        #[cfg(unix)]
         hash.update(&(metadata.permissions().mode() & 0o177777).to_le_bytes());
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            hash.update(&metadata.file_attributes().to_le_bytes());
+        }
         if kind.is_symlink() {
             let target = fs::read_link(path)?;
-            let bytes = target.as_os_str().as_bytes();
+            let bytes = target.as_os_str().as_encoded_bytes();
             hash.update(&(bytes.len() as u64).to_le_bytes());
             hash.update(bytes);
         } else if kind.is_dir() {
@@ -170,7 +176,10 @@ pub fn asset_digest(path: &Path) -> Result<String, Error> {
         } else {
             // Rootfs device nodes and FIFOs have metadata, not file contents.
             // Opening them would have effects or block a fingerprint read.
+            #[cfg(unix)]
             hash.update(&metadata.rdev().to_le_bytes());
+            #[cfg(windows)]
+            return Err("asset contains an unsupported Windows file type".into());
         }
         Ok(())
     }
@@ -231,6 +240,7 @@ pub(crate) fn check_writable_asset(path: &Path) -> Result<(), Error> {
 }
 
 pub(crate) fn check_agent_socket_paths(root: &Path, name: &str) -> Result<(), Error> {
+    #[cfg(unix)]
     for path in [
         root.join("agents").join(name).join("proxy/proxy.sock"),
         root.join("data/shell-sockets").join(format!("{name}.sock")),
@@ -242,8 +252,8 @@ pub(crate) fn check_agent_socket_paths(root: &Path, name: &str) -> Result<(), Er
 }
 
 fn check_socket_path(path: &Path, capacity: usize) -> Result<(), Error> {
-    if path.as_os_str().as_bytes().len() >= capacity {
-        return Err(format!("Unix socket path is too long ({} bytes; maximum {}): {}. Use a shorter --instance-dir path or agent name", path.as_os_str().as_bytes().len(), capacity - 1, path.display()).into());
+    if path.as_os_str().as_encoded_bytes().len() >= capacity {
+        return Err(format!("Unix socket path is too long ({} bytes; maximum {}): {}. Use a shorter --instance-dir path or agent name", path.as_os_str().as_encoded_bytes().len(), capacity - 1, path.display()).into());
     }
     Ok(())
 }
@@ -291,6 +301,12 @@ fn scoped(command: &mut Command, root: &Path) -> Result<(), Error> {
     Ok(())
 }
 
+#[cfg(windows)]
+fn stage(_root: &Path, _runtime: &Path, _reuse: Option<&Path>) -> Result<(), Error> {
+    Err("temporary instance staging is not implemented on native Windows".into())
+}
+
+#[cfg(unix)]
 fn stage(root: &Path, runtime: &Path, reuse: Option<&Path>) -> Result<(), Error> {
     let bin = if runtime.join("bin/safeyolo").is_file() {
         runtime.join("bin")
@@ -453,6 +469,16 @@ fn process_exited(pid: i32) -> bool {
     false
 }
 
+#[cfg(windows)]
+async fn stop_tmux(root: &Path) -> Result<(), Error> {
+    match fs::symlink_metadata(root.join("data/tmux.sock")) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error.into()),
+        Ok(_) => Err("tmux cleanup is not implemented on native Windows; root retained".into()),
+    }
+}
+
+#[cfg(unix)]
 async fn stop_tmux(root: &Path) -> Result<(), Error> {
     use std::os::unix::fs::FileTypeExt;
     let socket = root.join("data/tmux.sock");
@@ -506,11 +532,13 @@ async fn stop_tmux(root: &Path) -> Result<(), Error> {
 
 /// Keep the command leader unreaped until its process group has been stopped.
 /// Even after command exit, its PID cannot be reused to select another group.
+#[cfg(unix)]
 struct CommandGroup {
     child: std::process::Child,
     reaped: bool,
 }
 
+#[cfg(unix)]
 impl Drop for CommandGroup {
     fn drop(&mut self) {
         if !self.reaped {
@@ -522,10 +550,20 @@ impl Drop for CommandGroup {
     }
 }
 
+#[cfg(windows)]
+async fn command(
+    _command: Command,
+    _interrupt: &mut safeyolo_operator_cli::process_signals::Signal,
+    _terminate: &mut safeyolo_operator_cli::process_signals::Signal,
+) -> Result<i32, Error> {
+    Err("temporary instance command groups are not implemented on native Windows; no command was started".into())
+}
+
+#[cfg(unix)]
 async fn command(
     mut command: Command,
-    interrupt: &mut tokio::signal::unix::Signal,
-    terminate: &mut tokio::signal::unix::Signal,
+    interrupt: &mut safeyolo_operator_cli::process_signals::Signal,
+    terminate: &mut safeyolo_operator_cli::process_signals::Signal,
 ) -> Result<i32, Error> {
     use futures_util::FutureExt;
     if interrupt.recv().now_or_never().is_some() {
@@ -647,8 +685,8 @@ pub async fn run(source: &Path, args: &[OsString]) -> Result<i32, Error> {
     let runtime = runtime.canonicalize()?;
     let directory = tempfile::Builder::new().prefix("sy-").tempdir_in(&parent)?;
     let root = directory.path().canonicalize()?;
-    let mut interrupt = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
-    let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+    let mut interrupt = safeyolo_operator_cli::process_signals::interrupt()?;
+    let mut terminate = safeyolo_operator_cli::process_signals::terminate()?;
     check_agent_socket_paths(&root, "test")?;
     stage(&root, &runtime, reuse.as_deref())?;
     // From publication of identity onward, cleanup errors retain evidence.
@@ -702,7 +740,8 @@ mod tests {
         fs::set_permissions(&file, fs::Permissions::from_mode(mode)).unwrap();
         std::os::unix::fs::symlink("file", root.path().join("link")).unwrap();
         assert_ne!(asset_digest(root.path()).unwrap(), first);
-        let fifo = std::ffi::CString::new(root.path().join("fifo").as_os_str().as_bytes()).unwrap();
+        let fifo = std::ffi::CString::new(root.path().join("fifo").as_os_str().as_encoded_bytes())
+            .unwrap();
         assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
         assert!(asset_digest(root.path()).is_ok());
     }

@@ -3,7 +3,7 @@
 
 pub mod admin_api;
 mod admin_listener;
-pub mod admin_shield;
+pub use safeyolo_admin_shield as admin_shield;
 pub mod agent_activity;
 pub mod agent_api;
 mod agent_watch;
@@ -64,6 +64,7 @@ pub mod host_commands;
 mod host_doctor;
 mod host_events;
 pub mod host_execution;
+mod host_files;
 mod host_launch;
 mod host_lifecycle;
 mod host_mounts;
@@ -159,8 +160,6 @@ pub use config::{AgentListener, CollaborationConfig, Config, Inspection};
 use std::{
     collections::HashMap,
     io::Write,
-    os::unix::fs::{FileTypeExt, MetadataExt},
-    os::unix::io::AsRawFd,
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, RwLock,
@@ -174,12 +173,12 @@ use hyper_util::rt::TokioIo;
 use ring::digest::{SHA256, digest};
 use serde_json::{Value, json};
 use tokio::{
-    net::UnixListener,
     sync::watch,
     task::{JoinHandle, JoinSet},
 };
 
 #[cfg(test)]
+#[cfg(unix)]
 use tokio::net::UnixStream;
 
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
@@ -689,14 +688,17 @@ impl Runtime {
                 let key = if previous_guard.is_none()
                     || previous.is_some_and(|runtime| runtime.credential_key_empty)
                 {
-                    let environment = std::env::var_os("CREDGUARD_HMAC_SECRET").map(|value| {
-                        zeroize::Zeroizing::new(std::os::unix::ffi::OsStringExt::into_vec(value))
-                    });
+                    let environment = std::env::var_os("CREDGUARD_HMAC_SECRET")
+                        .map(|value| zeroize::Zeroizing::new(value.into_encoded_bytes()));
                     Some(credential_hmac::load(
                         &config.data_dir().join("hmac_secret"),
                         environment
                             .as_ref()
-                            .map(|value| std::os::unix::ffi::OsStrExt::from_bytes(value)),
+                            // SAFETY: the complete bytes came from this process's
+                            // OsString encoding above, without splitting or edits.
+                            .map(|value| unsafe {
+                                std::ffi::OsStr::from_encoded_bytes_unchecked(value)
+                            }),
                     )?)
                 } else {
                     None
@@ -1757,70 +1759,10 @@ fn clear_readiness(path: &Path, instance_id: &str) {
     }
 }
 
-/// Removes only this process's socket inode, including during partial startup failure.
-struct SocketPath {
-    path: PathBuf,
-    device: u64,
-    inode: u64,
-}
-
-impl SocketPath {
-    fn is_current(&self) -> std::io::Result<bool> {
-        match std::fs::symlink_metadata(&self.path) {
-            Ok(metadata) => Ok(metadata.dev() == self.device && metadata.ino() == self.inode),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
-            Err(error) => Err(error),
-        }
-    }
-
-    fn bind(path: &Path) -> Result<(UnixListener, Self), Error> {
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        match std::fs::symlink_metadata(path) {
-            Ok(metadata) if metadata.file_type().is_socket() => {
-                match std::os::unix::net::UnixStream::connect(path) {
-                    Ok(_) => {
-                        return Err(format!("listener already active: {}", path.display()).into());
-                    }
-                    Err(error) if error.kind() == std::io::ErrorKind::ConnectionRefused => {
-                        let current = std::fs::symlink_metadata(path)?;
-                        if current.dev() != metadata.dev() || current.ino() != metadata.ino() {
-                            return Err("socket changed during stale listener cleanup".into());
-                        }
-                        std::fs::remove_file(path)?;
-                    }
-                    Err(error) => return Err(error.into()),
-                }
-            }
-            Ok(_) => return Err(format!("socket path is not a socket: {}", path.display()).into()),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error.into()),
-        }
-        let listener = UnixListener::bind(path)?;
-        let metadata = std::fs::symlink_metadata(path)?;
-        let owned = Self {
-            path: path.to_owned(),
-            device: metadata.dev(),
-            inode: metadata.ino(),
-        };
-        Ok((listener, owned))
-    }
-}
-
-impl Drop for SocketPath {
-    fn drop(&mut self) {
-        if let Ok(metadata) = std::fs::symlink_metadata(&self.path)
-            && metadata.dev() == self.device
-            && metadata.ino() == self.inode
-        {
-            let _ = std::fs::remove_file(&self.path);
-        }
-    }
-}
+use safeyolo_local_transport::{Listener as LocalListener, SocketPath};
 
 struct RunningListener {
-    listener: Arc<UnixListener>,
+    listener: Arc<LocalListener>,
     agent_id: String,
     source_id: Option<String>,
     stop: Arc<watch::Sender<bool>>,
@@ -1830,7 +1772,7 @@ struct RunningListener {
 
 impl RunningListener {
     fn start(
-        listener: impl Into<Arc<UnixListener>>,
+        listener: impl Into<Arc<LocalListener>>,
         socket: SocketPath,
         target: AgentListener,
         runtime: Arc<RwLock<Arc<Runtime>>>,
@@ -1840,7 +1782,7 @@ impl RunningListener {
     }
 
     fn start_with_job(
-        listener: impl Into<Arc<UnixListener>>,
+        listener: impl Into<Arc<LocalListener>>,
         socket: SocketPath,
         target: AgentListener,
         runtime: Arc<RwLock<Arc<Runtime>>>,
@@ -1871,7 +1813,7 @@ impl RunningListener {
         }
     }
 
-    fn retire(self) -> (Arc<UnixListener>, SocketPath, JoinHandle<()>) {
+    fn retire(self) -> (Arc<LocalListener>, SocketPath, JoinHandle<()>) {
         let _ = self.stop.send(true);
         (self.listener, self.socket, self.task)
     }
@@ -1885,7 +1827,7 @@ impl RunningListener {
 }
 
 async fn accept_agents(
-    listener: Arc<UnixListener>,
+    listener: Arc<LocalListener>,
     target: AgentListener,
     runtime: Arc<RwLock<Arc<Runtime>>>,
     ingress_peers: Arc<external_ingress::Peers>,
@@ -2003,98 +1945,28 @@ async fn accept_agents(
     while connections.join_next().await.is_some() {}
 }
 
-/// Hyper cannot poll an HTTP/1 read side while the current service future is
-/// pending. Keep a duplicated descriptor solely for peer-close notification so
-/// a long coordination wait observes a client that abandoned its connection.
-/// The duplicate never consumes request bytes. Some Unix platforms report a
-/// closed peer as readable rather than with POLLHUP, so a readable event is
-/// confirmed with a non-consuming peek before cancellation.
-fn peer_closed_after_readable_event(descriptor: libc::c_int) -> bool {
-    let mut byte = 0_u8;
-    unsafe {
-        libc::recv(
-            descriptor,
-            std::ptr::addr_of_mut!(byte).cast(),
-            1,
-            libc::MSG_PEEK | libc::MSG_DONTWAIT,
-        ) == 0
-    }
-}
-
-fn poll_agent_disconnect(descriptor: libc::c_int) -> std::io::Result<bool> {
-    let close_events = libc::POLLHUP | libc::POLLERR;
-    let readable_event = libc::POLLIN;
-    let mut descriptor_poll = libc::pollfd {
-        fd: descriptor,
-        events: readable_event,
-        revents: 0,
-    };
-    let result = unsafe { libc::poll(&mut descriptor_poll, 1, 100) };
-    if result < 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    let peer_closed =
-        descriptor_poll.revents & close_events != 0 || peer_closed_after_readable_event(descriptor);
-    if !peer_closed && descriptor_poll.revents & readable_event != 0 {
-        // Hyper may leave a request byte unread while its service future is
-        // pending. Preserve the poll timeout's cadence instead of spinning on
-        // the byte, while continuing to request POLLIN so macOS reports a
-        // later peer close that follows buffered data.
-        std::thread::sleep(Duration::from_millis(100));
-    }
-    Ok(peer_closed)
-}
-
+/// A separate native handle observes peer closure while Hyper owns the read
+/// side. It never consumes application bytes from the active request.
 fn monitor_agent_disconnect(
-    socket: &impl AsRawFd,
+    socket: &impl safeyolo_local_transport::DisconnectSource,
     tasks: &Arc<connection_tasks::ConnectionTasks>,
 ) -> Option<tokio::task::JoinHandle<()>> {
-    let descriptor = unsafe { libc::dup(socket.as_raw_fd()) };
-    if descriptor < 0 {
-        return None;
-    }
-    struct PollDescriptor(libc::c_int);
-    impl Drop for PollDescriptor {
-        fn drop(&mut self) {
-            unsafe {
-                libc::close(self.0);
-            }
-        }
-    }
-    let descriptor = PollDescriptor(descriptor);
+    let probe = safeyolo_local_transport::disconnect_probe(socket).ok()?;
     let cancellation = tasks.cancellation_sender();
-    let stopped = Arc::new(AtomicBool::new(false));
-    let worker_stopped = stopped.clone();
     Some(tokio::spawn(async move {
-        struct StopMonitor(Arc<AtomicBool>);
-        impl Drop for StopMonitor {
-            fn drop(&mut self) {
-                self.0.store(true, Ordering::Release);
+        let mut cadence = tokio::time::interval(Duration::from_millis(100));
+        loop {
+            cadence.tick().await;
+            match probe.closed() {
+                Ok(true) => {
+                    cancellation.send_replace(true);
+                    return;
+                }
+                Ok(false) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(_) => return,
             }
         }
-        let _stop_monitor = StopMonitor(stopped);
-        let _ = tokio::task::spawn_blocking(move || {
-            // Move the guard itself into the blocking closure. Capturing only
-            // its raw field would drop the duplicate before poll starts.
-            let descriptor = descriptor;
-            loop {
-                if worker_stopped.load(Ordering::Acquire) {
-                    break;
-                }
-                match poll_agent_disconnect(descriptor.0) {
-                    Ok(true) => {
-                        cancellation.send_replace(true);
-                        break;
-                    }
-                    Ok(false) => {}
-                    Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {
-                        continue;
-                    }
-                    Err(_) => break,
-                }
-            }
-        })
-        .await;
     }))
 }
 
@@ -2137,7 +2009,7 @@ async fn serve_connection(
     result.map_err(Into::into)
 }
 
-type PreparedListeners = HashMap<PathBuf, (Arc<UnixListener>, SocketPath)>;
+type PreparedListeners = HashMap<PathBuf, (Arc<LocalListener>, SocketPath)>;
 
 /// Owns listening sockets. Identity is fixed at accept, never taken from client bytes.
 pub struct Proxy {
@@ -2345,7 +2217,7 @@ impl Proxy {
                 .transpose()?
                 .unwrap_or(false);
             if !reusable {
-                let (listener, socket) = SocketPath::bind(&entry.socket_path)?;
+                let (listener, socket) = safeyolo_local_transport::bind_owned(&entry.socket_path)?;
                 additions.insert(entry.socket_path.clone(), (Arc::new(listener), socket));
             }
         }

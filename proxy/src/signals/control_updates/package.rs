@@ -205,13 +205,7 @@ impl Bounds {
 }
 
 fn immutable(path: &Path, bytes: &[u8]) -> Result<(), Error> {
-    use std::os::unix::fs::OpenOptionsExt;
-    match fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(path)
-    {
+    match crate::host_files::create_private(path) {
         Ok(mut file) => {
             file.write_all(bytes)?;
             file.sync_all()?;

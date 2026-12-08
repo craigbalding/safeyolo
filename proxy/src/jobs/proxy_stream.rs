@@ -5,13 +5,11 @@ use super::{network, now};
 use crate::Error;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use ring::rand::{SecureRandom, SystemRandom};
+use safeyolo_local_transport::{Listener as LocalListener, Stream as LocalStream};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, path::PathBuf};
-use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
-    net::{UnixListener, UnixStream},
-};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 const MESSAGE_BYTES: usize = 48 * 1024;
 const CHUNK_BYTES: usize = 16 * 1024;
@@ -30,17 +28,17 @@ enum Call {
 }
 
 pub(super) struct Bridge {
-    listener: UnixListener,
+    listener: LocalListener,
     proxy: PathBuf,
     config: Value,
     service_headers: network::ServiceHeaders,
-    streams: BTreeMap<u64, UnixStream>,
+    streams: BTreeMap<u64, LocalStream>,
     next_id: u64,
 }
 
 impl Bridge {
     pub(super) fn new(
-        listener: UnixListener,
+        listener: LocalListener,
         client: &network::Client,
         ca_pem: String,
     ) -> Result<Self, Error> {
@@ -99,7 +97,7 @@ impl Bridge {
                     .next_id
                     .checked_add(1)
                     .ok_or("proxy handle exhausted")?;
-                let stream = UnixStream::connect(&self.proxy).await?;
+                let stream = LocalStream::connect(&self.proxy).await?;
                 self.next_id = id;
                 self.streams.insert(id, stream);
                 Ok(json!({"id":id}))
@@ -171,7 +169,7 @@ mod tests {
     async fn gateway_header_preserves_the_services_selected_authentication() {
         let root = tempfile::tempdir().unwrap();
         let mut bridge = Bridge {
-            listener: UnixListener::bind(root.path().join("bridge.sock")).unwrap(),
+            listener: LocalListener::bind(root.path().join("bridge.sock")).unwrap(),
             proxy: root.path().join("proxy.sock"),
             config: json!({}),
             service_headers: BTreeMap::new(),
@@ -257,7 +255,7 @@ action = 'warn'
         .unwrap();
         let socket = root.path().join("bridge.sock");
         let mut bridge = Bridge::new(
-            UnixListener::bind(socket).unwrap(),
+            LocalListener::bind(socket).unwrap(),
             &client,
             "test CA".into(),
         )

@@ -1,10 +1,8 @@
 //! Harness checks for the existing supervised launch contract.
 use super::*;
-use std::{
-    ffi::OsStr,
-    os::unix::{ffi::OsStrExt, fs::PermissionsExt},
-    process::Stdio,
-};
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
+use std::{ffi::OsStr, process::Stdio};
 use toml_edit::{DocumentMut, Item};
 
 fn argument<'a>(args: &'a [OsString], name: &str) -> Result<Option<&'a str>, Error> {
@@ -13,9 +11,12 @@ fn argument<'a>(args: &'a [OsString], name: &str) -> Result<Option<&'a str>, Err
         if arg == name {
             args.get(index + 1).map(OsString::as_os_str)
         } else {
-            arg.as_bytes()
+            arg.as_encoded_bytes()
                 .strip_prefix(prefix.as_bytes())
-                .map(OsStr::from_bytes)
+                .map(|bytes| {
+                    // The removed prefix is ASCII, an encoded-byte boundary.
+                    unsafe { OsStr::from_encoded_bytes_unchecked(bytes) }
+                })
         }
     });
     selected
@@ -35,9 +36,12 @@ fn config_override(args: &[OsString], key: &str) -> Result<Option<Item>, Error> 
             index += 1;
             args.get(index).map(OsString::as_os_str)
         } else {
-            arg.as_bytes()
+            arg.as_encoded_bytes()
                 .strip_prefix(b"--config=")
-                .map(OsStr::from_bytes)
+                .map(|bytes| {
+                    // The removed prefix is ASCII, an encoded-byte boundary.
+                    unsafe { OsStr::from_encoded_bytes_unchecked(bytes) }
+                })
         };
         let value = value
             .map(|value| {
@@ -77,7 +81,7 @@ pub(super) fn claude_arguments(args: &[OsString]) -> Result<(), Error> {
     // input, output and session protocol for the bounded supervisor.
     for arg in args {
         let name = arg
-            .as_bytes()
+            .as_encoded_bytes()
             .split(|byte| *byte == b'=')
             .next()
             .unwrap_or_default();
@@ -126,8 +130,7 @@ pub(super) async fn check(config: &Config, args: &[OsString]) -> Result<(), Erro
         let launcher = document["mcpServers"]["safeyolo-coord"]["command"]
             .as_str()
             .ok_or("Claude safeyolo-coord MCP registration is missing")?;
-        let metadata = fs::metadata(launcher)?;
-        if !metadata.is_file() || metadata.permissions().mode() & 0o111 == 0 {
+        if !crate::host_files::is_executable(Path::new(launcher)) {
             return Err("Claude Coord MCP launcher is not executable".into());
         }
         let program = std::env::var_os("SAFEYOLO_CLAUDE_BIN").unwrap_or_else(|| "claude".into());
@@ -165,7 +168,7 @@ pub(super) async fn check(config: &Config, args: &[OsString]) -> Result<(), Erro
     if config.harness == "pi" {
         for arg in args {
             let name = arg
-                .as_bytes()
+                .as_encoded_bytes()
                 .split(|byte| *byte == b'=')
                 .next()
                 .unwrap_or_default();
@@ -215,10 +218,18 @@ pub(super) async fn check(config: &Config, args: &[OsString]) -> Result<(), Erro
             }
         } else {
             let metadata = fs::metadata(home.join(".pi/agent/auth.json"))?;
-            if !metadata.is_file()
-                || metadata.len() == 0
-                || metadata.permissions().mode() & 0o077 != 0
-            {
+            #[cfg(windows)]
+            crate::host_files::read_private(&home.join(".pi/agent/auth.json"))?;
+            if !metadata.is_file() || metadata.len() == 0 || {
+                #[cfg(unix)]
+                {
+                    metadata.permissions().mode() & 0o077 != 0
+                }
+                #[cfg(windows)]
+                {
+                    false
+                }
+            } {
                 return Err(
                     "Pi agent-local login file is missing or has unsafe permissions".into(),
                 );
@@ -242,8 +253,7 @@ pub(super) async fn check(config: &Config, args: &[OsString]) -> Result<(), Erro
             .and_then(Item::as_str)
             .ok_or("Codex MCP command is missing")?,
     );
-    let metadata = fs::metadata(launcher)?;
-    if !metadata.is_file() || metadata.permissions().mode() & 0o111 == 0 {
+    if !crate::host_files::is_executable(launcher) {
         return Err("Codex Coord MCP launcher is not executable".into());
     }
     if let Some(timeout) = registration.get("tool_timeout_sec") {

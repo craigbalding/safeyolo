@@ -1,6 +1,7 @@
 //! Readiness correlation and listener publication with owned files/UDS only.
 
 use super::*;
+use std::os::unix::fs::{FileTypeExt, MetadataExt};
 
 fn config(directory: &Path) -> Config {
     let policy = directory.join("policy.json");
@@ -263,7 +264,10 @@ async fn readable_agent_socket_does_not_report_peer_close_until_eof() {
     client.write_all(b"request").await.unwrap();
     server.readable().await.unwrap();
     assert!(
-        !peer_closed_after_readable_event(server.as_raw_fd()),
+        !safeyolo_local_transport::disconnect_probe(&server)
+            .unwrap()
+            .closed()
+            .unwrap(),
         "buffered request bytes must not be treated as a closed peer"
     );
 
@@ -277,34 +281,36 @@ async fn readable_agent_socket_does_not_report_peer_close_until_eof() {
     drop(client);
     server.readable().await.unwrap();
     assert!(
-        peer_closed_after_readable_event(server.as_raw_fd()),
+        safeyolo_local_transport::disconnect_probe(&server)
+            .unwrap()
+            .closed()
+            .unwrap(),
         "EOF after peer close must be distinguishable from readable request bytes"
     );
 }
 
 #[tokio::test]
-async fn unread_agent_byte_keeps_disconnect_probe_on_bounded_cadence() {
+async fn unread_agent_byte_keeps_wait_live_and_later_eof_cancels_it() {
     use tokio::io::AsyncWriteExt;
 
     let (server, mut client) = UnixStream::pair().unwrap();
+    let (_stop, receiver) = watch::channel(false);
+    let tasks = connection_tasks::ConnectionTasks::new(receiver);
+    let monitor = monitor_agent_disconnect(&server, &tasks).unwrap();
+    let mut cancellation = tasks.cancellation_receiver.clone();
     client.write_all(b"x").await.unwrap();
     server.readable().await.unwrap();
 
-    let started = std::time::Instant::now();
-    for _ in 0..3 {
-        assert!(
-            !poll_agent_disconnect(server.as_raw_fd()).unwrap(),
-            "an unread byte must not be treated as peer EOF"
-        );
-    }
-    assert!(
-        started.elapsed() >= Duration::from_millis(250),
-        "an unread byte must not make the disconnect probe busy-spin"
-    );
-
+    // A buffered byte must neither cancel the pending request nor prevent
+    // another runtime task from progressing on this current-thread executor.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(!*cancellation.borrow());
     drop(client);
-    assert!(
-        (0..10).any(|_| poll_agent_disconnect(server.as_raw_fd()).unwrap()),
-        "later peer EOF must still be observed within one second"
-    );
+    tokio::time::timeout(Duration::from_secs(1), cancellation.changed())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(*cancellation.borrow());
+    monitor.abort();
+    let _ = monitor.await;
 }
