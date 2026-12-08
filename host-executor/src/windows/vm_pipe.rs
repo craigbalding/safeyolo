@@ -579,8 +579,18 @@ mod tests {
         let name = format!("wrong-owner-{}", std::process::id());
         let pipe = create_pipe(&name).unwrap();
         let thread = std::thread::spawn(move || {
-            connect(pipe.as_handle()).unwrap();
-            assert!(read_frame(pipe.as_handle(), IO_TIMEOUT).is_err());
+            match connect(pipe.as_handle()) {
+                Ok(()) => assert!(read_frame(pipe.as_handle(), IO_TIMEOUT).is_err()),
+                // Owner validation can close the client before this accept is
+                // observed. A disconnected empty request is the same refusal;
+                // unrelated accept errors must still fail the control.
+                Err(error)
+                    if matches!(
+                        error.raw_os_error().map(|code| code as u32),
+                        Some(ERROR_NO_DATA | ERROR_BROKEN_PIPE | ERROR_PIPE_NOT_CONNECTED)
+                    ) => {}
+                Err(error) => panic!("unexpected accept failure: {error}"),
+            }
         });
         let error = exchange(&name, "S-1-0-0", b"{}\n").unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);

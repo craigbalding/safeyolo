@@ -155,14 +155,17 @@ jobs:
           $failed = 0
           $testBinaries = @()
           $componentsOnly = '${{ inputs.windows_component_tests_only }}' -eq 'true'
-          $operations = if ($componentsOnly) { @('host-state-test', 'local-transport-test', 'admin-shield-test', 'cli-test', 'test', 'project-test', 'circuit-test') } else { @('host-state-test', 'local-transport-test', 'admin-shield-test', 'cli-test', 'check', 'guest-test', 'project-test', 'circuit-test', 'test', 'build') }
+          $operations = if ($componentsOnly) { @('host-state-test', 'host-executor-build', 'local-transport-test', 'admin-shield-test', 'cli-test', 'test', 'project-test', 'circuit-test') } else { @('host-state-test', 'local-transport-test', 'admin-shield-test', 'cli-test', 'check', 'guest-test', 'project-test', 'circuit-test', 'test', 'build') }
           foreach ($operation in $operations) {
             # Keep component proof after a failed proxy diagnostic; link only on success.
-            if ($failed -ne 0 -and $operation -eq 'build') { continue }
+            if ($failed -ne 0 -and $operation -in @('build', 'host-executor-build')) { continue }
             $arguments = @($operation, '--locked', '-p', 'safeyolo-proxy', '--bin', 'safeyolo-proxy', '--bin', 'safeyolo', '--target', 'x86_64-pc-windows-msvc')
             if ($operation -eq 'check') { $arguments += '--keep-going' }
             if ($operation -eq 'host-state-test') {
               $arguments = @('test', '--locked', '-p', 'safeyolo-host-executor', '--lib', 'windows::', '--target', 'x86_64-pc-windows-msvc')
+            }
+            if ($operation -eq 'host-executor-build') {
+              $arguments = @('build', '--locked', '-p', 'safeyolo-host-executor', '--bin', 'safeyolo-host-executor', '--target', 'x86_64-pc-windows-msvc')
             }
             if ($operation -eq 'local-transport-test') {
               $arguments = @('test', '--locked', '-p', 'safeyolo-local-transport', '--lib', '--target', 'x86_64-pc-windows-msvc')
@@ -188,7 +191,13 @@ jobs:
             if ($arguments[0] -eq 'test') { $arguments += '--message-format=json' }
             $profile = if ($arguments[0] -eq 'test') { 'test' } else { 'dev' }
             $timer = [Diagnostics.Stopwatch]::StartNew()
-            & cargo @arguments 1> "$results/$operation.stdout.txt" 2> "$results/$operation.stderr.txt"
+            if ($operation -eq 'host-executor-build') {
+              New-Item -ItemType Directory -Force "$results/bin" | Out-Null
+              $buildCommand = 'cargo build --locked -p safeyolo-host-executor --bin safeyolo-host-executor --target x86_64-pc-windows-msvc; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; Copy-Item -LiteralPath "$env:CARGO_TARGET_DIR/x86_64-pc-windows-msvc/debug/safeyolo-host-executor.exe" -Destination "$env:RUNNER_TEMP/windows-proxy-result/bin/safeyolo-host-executor.exe"'
+              & $env:SAFEYOLO_EVIDENCE_PYTHON "$env:GITHUB_WORKSPACE/tools/review_evidence.py" build --binary "$results/bin/safeyolo-host-executor.exe" --output "$results/host-executor-build-record.json" --compiler ((rustc -Vv) -join "`n") --profile dev --target x86_64-pc-windows-msvc -- pwsh -NoProfile -NonInteractive -Command $buildCommand 1> "$results/$operation.stdout.txt" 2> "$results/$operation.stderr.txt"
+            } else {
+              & cargo @arguments 1> "$results/$operation.stdout.txt" 2> "$results/$operation.stderr.txt"
+            }
             $code = $LASTEXITCODE
             $timer.Stop()
             @{
@@ -198,6 +207,20 @@ jobs:
             } | ConvertTo-Json -Depth 4 | Set-Content "$results/$operation.json"
             Get-Content "$results/$operation.json"
             Get-Content "$results/$operation.stderr.txt" -Tail 160
+            if ($operation -eq 'host-executor-build' -and $code -eq 0) {
+              $executor = "$results/bin/safeyolo-host-executor.exe"
+              $tokens = $null
+              $parseErrors = $null
+              [System.Management.Automation.Language.Parser]::ParseFile("$env:GITHUB_WORKSPACE/host-executor/src/windows/vm_operation.ps1", [ref]$tokens, [ref]$parseErrors) | Out-Null
+              if ($parseErrors.Count -ne 0) { throw ($parseErrors | Out-String) }
+              foreach ($smoke in @('version', 'vm-service', 'vm-service-install', 'vm-request')) {
+                $smokeArguments = if ($smoke -eq 'version') { @('--version') } else { @($smoke, '--help') }
+                & $executor @smokeArguments | Out-File -Append "$results/host-executor-smoke.log"
+                if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+              }
+              & $env:SAFEYOLO_EVIDENCE_PYTHON "$env:GITHUB_WORKSPACE/tools/review_evidence.py" test --build "$results/host-executor-build-record.json" --output "$results/vm-cli-evidence.json" --actions-job 'Experimental native Windows proxy' --actions-test-step 'Check and link the real proxy and CLI' -- '{binary}' vm-request --help
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            }
             if ($arguments[0] -eq 'test') {
               New-Item -ItemType Directory -Force "$results/bin" | Out-Null
               foreach ($line in Get-Content "$results/$operation.stdout.txt") {
