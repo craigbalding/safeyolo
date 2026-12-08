@@ -155,7 +155,7 @@ jobs:
           $failed = 0
           $testBinaries = @()
           $componentsOnly = '${{ inputs.windows_component_tests_only }}' -eq 'true'
-          $operations = if ($componentsOnly) { @('host-state-test', 'host-executor-build', 'local-transport-test', 'admin-shield-test', 'cli-test', 'test', 'project-test', 'circuit-test') } else { @('host-state-test', 'local-transport-test', 'admin-shield-test', 'cli-test', 'check', 'guest-test', 'project-test', 'circuit-test', 'test', 'build') }
+          $operations = if ($componentsOnly) { @('host-state-test', 'host-executor-build', 'local-transport-test', 'admin-shield-test', 'cli-test', 'test', 'project-test', 'circuit-test') } else { @('host-state-test', 'host-executor-build', 'local-transport-test', 'admin-shield-test', 'cli-test', 'check', 'guest-test', 'project-test', 'circuit-test', 'test', 'build') }
           foreach ($operation in $operations) {
             # Keep component proof after a failed proxy diagnostic; link only on success.
             if ($failed -ne 0 -and $operation -in @('build', 'host-executor-build')) { continue }

@@ -1,5 +1,54 @@
 use super::*;
+use serde::Deserialize as _;
 use serde_json::json;
+
+#[test]
+fn raw_value_from_map_rejects_invalid_json_and_preserves_valid_values() {
+    use serde_json::{Map, value::RawValue};
+
+    // RUSTSEC-2026-0649: a map must not inject extra fields or JSON values.
+    for text in [r#"1,"role":"admin""#, "1\n2", "", "null trailing"] {
+        let map = Map::from_iter([(
+            "$serde_json::private::RawValue".into(),
+            Value::String(text.into()),
+        )]);
+        assert!(<&RawValue>::deserialize(&map).is_err(), "{text:?}");
+        assert!(Box::<RawValue>::deserialize(map).is_err(), "{text:?}");
+    }
+    for text in ["null", r#"{"items":[1,true]}"#] {
+        let map = Map::from_iter([(
+            "$serde_json::private::RawValue".into(),
+            Value::String(text.into()),
+        )]);
+        assert_eq!(<&RawValue>::deserialize(&map).unwrap().get(), text);
+        assert_eq!(Box::<RawValue>::deserialize(map).unwrap().get(), text);
+    }
+}
+
+#[test]
+fn nested_raw_value_cannot_bypass_the_json_depth_limit() {
+    // RUSTSEC-2026-0650: reparsing this string used to reset the depth limit.
+    // Two layers reproduce that path without deliberately overflowing a stack.
+    let inner = format!(
+        r#"{{"$serde_json::private::RawValue":"{}1{}"}}"#,
+        "[".repeat(120),
+        "]".repeat(120)
+    );
+    assert!(serde_json::from_str::<Value>(&inner).unwrap().is_array());
+    let text = format!("{}{inner}{}", "[".repeat(120), "]".repeat(120));
+    let escaped = text.replace('\\', "\\u005c").replace('"', "\\u0022");
+    let input = format!(r#"{{"$serde_json::private::RawValue":"{escaped}"}}"#);
+    for error in [
+        serde_json::from_str::<Value>(&input).unwrap_err(),
+        serde_json::from_slice::<Value>(input.as_bytes()).unwrap_err(),
+    ] {
+        assert!(
+            error
+                .to_string()
+                .starts_with("unsupported nesting of RawValue")
+        );
+    }
+}
 
 #[test]
 fn shared_json_preserves_order_escapes_and_python_number_presentation() {

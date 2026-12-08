@@ -523,6 +523,16 @@ pub fn coord(value: &Value) -> Result<(), Error> {
             "Acceptance evidence",
             &selected["acceptance_status"]["reason"],
         );
+        if let Some(obligations) = selected["acceptance_status"]["obligations"].as_array() {
+            for obligation in obligations
+                .iter()
+                .filter(|o| o["kind"] == "automatic_check" && o["status"] != "satisfied")
+            {
+                field("Required check", &obligation["binding"]);
+                field("Unmet requirement", &obligation["detail"]);
+                field("Next action", &obligation["recovery"]);
+            }
+        }
         if let Some(markdown) = selected["markdown"].as_str() {
             println!(
                 "{}",

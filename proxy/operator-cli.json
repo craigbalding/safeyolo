@@ -1655,7 +1655,7 @@
           [
             "--type"
           ],
-          "bearer|api_key|oauth2",
+          "bearer|api_key|oauth2|github_app",
           "Set the credential type used for the referenced value."
         ],
         [
@@ -1727,17 +1727,46 @@
           ],
           "TIME",
           "Set the expiry time for this credential."
+        ],
+        [
+          [
+            "--app-id"
+          ],
+          "ID",
+          "Select the adopted GitHub App numeric identity."
+        ],
+        [
+          [
+            "--installation-id"
+          ],
+          "ID",
+          "Select its repository installation."
+        ],
+        [
+          [
+            "--repository"
+          ],
+          "OWNER/REPOSITORY",
+          "Limit GitHub installation tokens to this repository."
+        ],
+        [
+          [
+            "--permissions-file"
+          ],
+          "FILE",
+          "Read the adopted GitHub repository permissions from JSON."
         ]
       ],
       "aliases": [],
       "alternatives": [
-        "NAME [--type bearer|api_key|oauth2] [--value-file FILE | --value-env NAME | --stdin] [--storage local|passphrase] [--passphrase-file FILE]",
-        "NAME --type oauth2 --value-file FILE --refresh-token-file FILE --token-url URL [--client-id ID] [--client-secret-file FILE] [--expires-at TIME]"
+        "NAME [--type bearer|api_key|oauth2|github_app] [--value-file FILE | --value-env NAME | --stdin] [--storage local|passphrase] [--passphrase-file FILE]",
+        "NAME --type oauth2 --value-file FILE --refresh-token-file FILE --token-url URL [--client-id ID] [--client-secret-file FILE] [--expires-at TIME]",
+        "NAME --type github_app --app-id ID --installation-id ID --repository OWNER/REPOSITORY --permissions-file FILE --client-secret-file FILE"
       ],
       "example": "credentials add",
       "json": true,
       "handler": "CredentialsAdd",
-      "effects": "Installation creates no credential storage. The first valid write asks for local random-key storage or passphrase protection; scripts must select --storage. Use credentials init when another operation creates its own secret, such as a host task signing key. Init prepares storage without adding a placeholder credential. Existing storage keeps its selected type. Passphrase writes explicitly unlock the current proxy; offline writes require credentials unlock after proxy start. Unlock lasts until credentials lock or proxy restart. CLI reads and writes require the passphrase again; use a hidden terminal prompt or --passphrase-file, never a passphrase argument. 1Password references keep secret values in 1Password; reference metadata uses the selected local store.\nWith no value source, add prompts without echo, or reads piped stdin. Values never appear in output or argv. Metadata shows names, types and external references. refresh-host-task updates only the retained task credential expiry to the current adopted grant, authority freshness and maximum age. It preserves the signing key and original enrolment, and starts no target work. Expired/revoked grants require their existing policy owner; this command cannot renew them. The host stores encrypted local values; external values are read only after request authorization and approval. Provider authentication stays in the host environment. If credential policy requires approval, inspect services approvals and approve its fingerprint for the reported destination; this is separate from a service risk grant. Restart the proxy after changing its configured provider executable.",
+      "effects": "Installation creates no credential storage. The first valid write asks for local random-key storage or passphrase protection; scripts must select --storage. Use credentials init when another operation creates its own secret, such as a host task signing key. Init prepares storage without adding a placeholder credential. Existing storage keeps its selected type. Passphrase writes explicitly unlock the current proxy; offline writes require credentials unlock after proxy start. Unlock lasts until credentials lock or proxy restart. CLI reads and writes require the passphrase again; use a hidden terminal prompt or --passphrase-file, never a passphrase argument. 1Password references keep secret values in 1Password; reference metadata uses the selected local store.\nWith no value source, add prompts without echo, or reads piped stdin. Values never appear in output or argv. Metadata shows names, types and external references. refresh-host-task updates only the retained task credential expiry to the current adopted grant, authority freshness and maximum age. It preserves the signing key and original enrolment, and starts no target work. Expired/revoked grants require their existing policy owner; this command cannot renew them. The host stores encrypted local values; external values are read only after request authorization and approval. Provider authentication stays in the host environment. If credential policy requires approval, inspect services approvals and approve its fingerprint for the reported destination; this is separate from a service risk grant. Restart the proxy after changing its configured provider executable.\nGitHub App credentials retain the private key in encrypted host storage. The host mints repository-scoped installation tokens with only the adopted permissions and renews them before expiry. Jobs receive scoped Gateway operations; keys, JWTs and installation tokens stay on the host. A credential failure has no personal-token fallback.",
       "positionals": [
         0,
         1
@@ -5330,8 +5359,8 @@
           [
             "--outcome"
           ],
-          "completed|failed|uncertain",
-          "Record the observed outcome of the external operation.",
+          "completed|failed|uncertain|pending",
+          "Reconcile a follow-up, or request publisher evaluation with pending.",
           {
             "required": true,
             "repeatable": false
@@ -5372,7 +5401,7 @@
         ]
       ],
       "aliases": [],
-      "effects": "Inspect the original effect first. This records the reconciliation without\nrepeating the action.",
+      "effects": "Inspect the original effect first. This records the reconciliation without\nrepeating the action. Publisher obligations accept pending only. Current participants can request adopted verification and external reconciliation; they cannot supply a finding or receipt.",
       "example": "coord work resolve-action backlog WORK_ID --expected-version 4  --expected-generation 1 --obligation-id OBLIGATION_ID --outcome completed  --summary 'Publication verified' --evidence-refs '[\"publication-receipt\"]'  --operation-id reconcile-1",
       "json": true,
       "handler": "CoordWorkResolveAction",
@@ -6309,16 +6338,38 @@
       "args": "[--agent NAME] [--headers] [--body] [--json]",
       "purpose": "Follow HTTP requests and responses as they arrive.",
       "options": [
-        [["--agent", "-a"], "NAME", "Follow the selected agent. The default includes all agents."],
-        [["--headers"], null, "Include ordered request and response header pairs."],
-        [["--body"], null, "Include incremental request and response body bytes."]
+        [
+          [
+            "--agent",
+            "-a"
+          ],
+          "NAME",
+          "Follow the selected agent. The default includes all agents."
+        ],
+        [
+          [
+            "--headers"
+          ],
+          null,
+          "Include ordered request and response header pairs."
+        ],
+        [
+          [
+            "--body"
+          ],
+          null,
+          "Include incremental request and response body bytes."
+        ]
       ],
       "aliases": [],
       "example": "traffic follow --agent work --headers",
       "effects": "Starts at subscription time. Use --json for one event per line. Ctrl-C ends the stream.",
       "json": true,
       "handler": "TrafficFollow",
-      "positionals": [0, 0]
+      "positionals": [
+        0,
+        0
+      ]
     },
     {
       "path": "traffic list",

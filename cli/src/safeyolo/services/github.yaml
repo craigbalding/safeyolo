@@ -9,6 +9,108 @@ auth:
   scheme: Bearer
 
 capabilities:
+  read_checks:
+    description: Read PR heads and Check Run receipts for one approved repository
+    routes:
+      - methods: [GET]
+        path: /repos/*/*/pulls/*
+      - methods: [GET]
+        path: /repos/*/*/check-runs/*
+      - methods: [GET]
+        path: /repos/*/*/commits/*/check-runs
+    contract:
+      template: github.read_checks.v1
+      bindings:
+        owner: {source: operator, type: string}
+        repository: {source: operator, type: string}
+      operations:
+        - name: read_pull
+          request:
+            method: GET
+            path: /repos/{owner}/{repository}/pulls/{pull_number}
+            transport: {require_no_body: true, deny_ambiguous_encoding: true, allow_headers: [Accept, User-Agent, X-GitHub-Api-Version]}
+            path_params:
+              owner: {equals_var: owner}
+              repository: {equals_var: repository}
+            query: {allow: {}, deny_unknown: true}
+        - name: read_check
+          request:
+            method: GET
+            path: /repos/{owner}/{repository}/check-runs/{check_run_id}
+            transport: {require_no_body: true, deny_ambiguous_encoding: true, allow_headers: [Accept, User-Agent, X-GitHub-Api-Version]}
+            path_params:
+              owner: {equals_var: owner}
+              repository: {equals_var: repository}
+            query: {allow: {}, deny_unknown: true}
+        - name: list_checks
+          request:
+            method: GET
+            path: /repos/{owner}/{repository}/commits/{head_sha}/check-runs
+            transport: {require_no_body: true, deny_ambiguous_encoding: true, allow_headers: [Accept, User-Agent, X-GitHub-Api-Version]}
+            path_params:
+              owner: {equals_var: owner}
+              repository: {equals_var: repository}
+            query:
+              allow:
+                check_name: {type: string}
+                app_id: {type: integer}
+                filter: {enum: [all, latest]}
+                per_page: {integer_range: [1, 100]}
+                page: {type: integer}
+              deny_unknown: true
+      enforcement: {request_shape: enforced, transport_hygiene: enforced}
+
+  publish_checks:
+    description: Publish one adopted check name in one approved repository
+    routes:
+      - methods: [POST]
+        path: /repos/*/*/check-runs
+      - methods: [PATCH]
+        path: /repos/*/*/check-runs/*
+    contract:
+      template: github.publish_checks.v1
+      bindings:
+        owner: {source: operator, type: string}
+        repository: {source: operator, type: string}
+        check_name: {source: operator, type: string}
+      operations:
+        - name: create_check
+          request:
+            method: POST
+            path: /repos/{owner}/{repository}/check-runs
+            transport: {require_no_body: false, deny_ambiguous_encoding: true, allow_headers: [Accept, User-Agent, X-GitHub-Api-Version]}
+            path_params:
+              owner: {equals_var: owner}
+              repository: {equals_var: repository}
+            query: {allow: {}, deny_unknown: true}
+            body:
+              allow:
+                name: {equals_var: check_name, required: true}
+                head_sha: {type: string, required: true}
+                external_id: {type: string, required: true}
+                status: {enum: [completed], required: true}
+                conclusion: {enum: [success, failure], required: true}
+                output: {type: object, required: true}
+              deny_unknown: true
+        - name: update_check
+          request:
+            method: PATCH
+            path: /repos/{owner}/{repository}/check-runs/{check_run_id}
+            transport: {require_no_body: false, deny_ambiguous_encoding: true, allow_headers: [Accept, User-Agent, X-GitHub-Api-Version]}
+            path_params:
+              owner: {equals_var: owner}
+              repository: {equals_var: repository}
+            query: {allow: {}, deny_unknown: true}
+            body:
+              allow:
+                name: {equals_var: check_name, required: true}
+                external_id: {type: string, required: true}
+                status: {enum: [completed], required: true}
+                conclusion: {enum: [success, failure], required: true}
+                output: {type: object, required: true}
+              deny_unknown: true
+      enforcement: {request_shape: enforced, transport_hygiene: enforced}
+
   read_work:
     description: "Read individual issues and pull requests; no GitHub writes"
     routes:

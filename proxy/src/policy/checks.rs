@@ -296,6 +296,8 @@ pub struct Check {
     /// Agents permitted to request this adopted definition with a subject.
     #[serde(default)]
     pub invokers: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub publication: Option<execution::publication::Publication>,
     pub source: EvidenceSource,
 }
 impl Check {
@@ -727,6 +729,9 @@ impl Checks {
                 }
             }
             execution::validate_source(&mut check.source)?;
+            if let Some(publication) = &mut check.publication {
+                publication.validate(check.subject, check.result_type, &check.source, base)?;
+            }
             if let EvidenceSource::Recorded { path } | EvidenceSource::Job { spec: path, .. } =
                 &mut check.source
                 && path.is_relative()

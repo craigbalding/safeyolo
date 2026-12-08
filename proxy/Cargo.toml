@@ -7,14 +7,15 @@ publish = false
 license-file = "../LICENSE"
 
 [workspace]
-members = ["src/inspection", "src/operator_cli", "project", "python-json", "coord-timeline", "src/audit", "src/circuits", "src/guest_acquisition", "src/host_boot", "src/admin_shield", "src/local_transport"]
-default-members = ["src/inspection", "src/operator_cli", ".", "project", "python-json", "coord-timeline", "src/audit", "src/circuits", "src/guest_acquisition", "src/host_boot", "src/admin_shield", "src/local_transport"]
+members = ["src/inspection", "src/operator_cli", "project", "python-json", "coord-timeline", "src/audit", "src/circuits", "src/guest_acquisition", "src/host_boot", "src/admin_shield", "src/local_transport", "github-checks"]
+default-members = ["src/inspection", "src/operator_cli", ".", "project", "python-json", "coord-timeline", "src/audit", "src/circuits", "src/guest_acquisition", "src/host_boot", "src/admin_shield", "src/local_transport", "github-checks"]
 
 [profile.release.package.safeyolo-proxy]
 # Keep optimized proxy frames useful without rebuilding dependencies with debug info.
 debug = "line-tables-only"
 
 [dependencies]
+safeyolo-github-checks = { path = "github-checks" }
 safeyolo-inspection = { path = "src/inspection" }
 safeyolo-admin-shield = { path = "src/admin_shield" }
 safeyolo-operator-cli = { path = "src/operator_cli" }

@@ -42,6 +42,7 @@ fn main() {
         PathBuf::from("../host-executor/Cargo.toml"),
         PathBuf::from("project/Cargo.toml"),
         PathBuf::from("python-json/Cargo.toml"),
+        PathBuf::from("github-checks/Cargo.toml"),
     ];
     sources(Path::new("src"), &mut paths);
     sources(Path::new("vendor"), &mut paths);
@@ -53,6 +54,7 @@ fn main() {
     paths.push(PathBuf::from("coord-timeline/Cargo.toml"));
     paths.push(PathBuf::from("coord-timeline/src/schema.sql"));
     sources(Path::new("python-json/src"), &mut paths);
+    sources(Path::new("github-checks/src"), &mut paths);
     for name in ["names.txt", "unicode.json"] {
         paths.push(PathBuf::from("data/inspection").join(name));
     }
@@ -64,6 +66,7 @@ fn main() {
     println!("cargo:rerun-if-changed=../host-executor/src");
     println!("cargo:rerun-if-changed=project/src");
     println!("cargo:rerun-if-changed=python-json/src");
+    println!("cargo:rerun-if-changed=github-checks/src");
     for path in paths {
         println!("cargo:rerun-if-changed={}", path.display());
         hash.update(path.to_string_lossy().as_bytes());

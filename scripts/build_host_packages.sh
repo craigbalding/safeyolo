@@ -156,6 +156,10 @@ done
 cp "$repository/guest/rootfs/safeyolo-sudo" "$directory/assets/guest/guest-sudo"
 cp "$repository/cli/src/safeyolo/launchers/"*.sh "$directory/assets/launchers/"
 mkdir -p "$directory/assets/skills"
+mkdir -p "$directory/assets/github-checks"
+cp "$repository/jobs/checks/"*.py "$directory/assets/github-checks/"
+cp "$repository/tools/review_evidence.py" "$directory/assets/github-checks/review_evidence_verifier.py"
+cp "$repository/tools/assurance/check_map_checksum.py" "$directory/assets/github-checks/"
 # Ship workflow skills without the optional repository-only Python GitHub
 # checker or its installed instructions.
 tar -C "$repository/cli/src/safeyolo/agent_context/skills" \
@@ -189,6 +193,7 @@ if [[ $platform == linux-* ]] && command -v dpkg-query >/dev/null 2>&1; then
   cp -R /usr/share/common-licenses "$directory/assets/licenses/"
 fi
 cp "$repository/docs/AGENTS.md" "$repository/docs/signals.md" "$directory/assets/docs/"
+cp "$repository/docs/github-check-jobs.md" "$directory/assets/docs/"
 cp "$repository/repo-map.toml" "$directory/assets/"
 for asset in claude-host-setup claude-coord-host-setup codex-host-setup codex-command codex-coord-host-setup pi-host-setup pi-coord-host-setup mise-shell-host-setup coord-mcp-bootstrap safeyolo-coord-mcp-launcher; do
   cp "$repository/contrib/$asset.sh" "$directory/assets/contrib/"

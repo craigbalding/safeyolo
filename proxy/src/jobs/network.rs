@@ -29,6 +29,7 @@ pub(crate) struct Authority {
     pub principal: String,
     pub run: crate::host_runs::AgentRun,
     pub checks: Vec<String>,
+    pub publication_transport: Option<Arc<safeyolo_github_checks::transport::Transport>>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -84,6 +85,7 @@ impl Delegation {
         Ok(Authority {
             principal: format!("gate:{}", self.gate_id),
             checks: self.checks.clone(),
+            publication_transport: None,
             run: crate::host_runs::AgentRun {
                 agent: name.clone(),
                 agent_id: name,
@@ -274,6 +276,7 @@ pub(crate) fn local(
     gate_id: &str,
     checks: Vec<String>,
     socket_path: &Path,
+    publication_transport: Option<Arc<safeyolo_github_checks::transport::Transport>>,
 ) -> Result<(crate::RunningListener, Authority), Error> {
     let delegation = Delegation {
         gate_id: gate_id.into(),
@@ -282,7 +285,8 @@ pub(crate) fn local(
         checks,
         bind_policy: false,
     };
-    let authority = delegation.authority()?;
+    let mut authority = delegation.authority()?;
+    authority.publication_transport = publication_transport;
     Ok((
         start_listener(state, &delegation, authority.clone())?,
         authority,

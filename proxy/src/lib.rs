@@ -1883,9 +1883,13 @@ async fn accept_agents(
                     };
                     let connection_runtime = runtime.clone();
                     let connection_stop = stop.clone();
+                    let publication_transport = job.as_ref().and_then(|job| job.publication_transport.clone());
                     connections.spawn(async move {
                         let _memory = memory;
                         let tasks = connection_tasks::ConnectionTasks::new(connection_stop.clone());
+                        if let Some(transport) = publication_transport {
+                            let _ = tasks.publication_transport.set(transport);
+                        }
                         if let Some(connection) = &connection {
                             let _ = tasks.ingress.set(connection.clone());
                         }

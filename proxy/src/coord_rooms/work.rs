@@ -778,6 +778,8 @@ pub(crate) fn mutate_prepared(
     let changed_at = work.updated_at;
     if action == "publish_output" {
         factory_policy::publication(&tx, &mut work, actor, operation, changed_at)?;
+        // Bind obligations after Factory selects the new output's review requirements.
+        automatic::retain(&configured, room, &mut work, &automatic, action, changed_at)?;
     }
     let result = record_change(&tx, &work, actor, operation, action, attestation)?;
     tx.execute("INSERT INTO coord_operations(principal_kind,principal_id,operation_type,operation_id,request_hash,outcome_kind,outcome_json,created_at) VALUES(?1,?2,?3,?4,?5,'success',?6,?7)", params![actor.kind(),actor.id(),operation_type,operation,request_hash,result.to_string(),changed_at])?;
@@ -925,6 +927,8 @@ fn prepare_change(
                     ..
                 } => {
                     automatic::resolve(
+                        configured,
+                        room,
                         &mut work,
                         actor,
                         &obligation_id,
@@ -999,6 +1003,7 @@ fn prepare_change(
                     evidence_refs,
                     changed_at,
                     validation,
+                    configured.policy.as_deref(),
                 )?,
                 Mutation::AnswerCheck {
                     verdict,
@@ -1250,7 +1255,9 @@ fn prepare_change(
         }
     };
     work.updated_at = changed_at;
-    automatic::retain(configured, room, &mut work, automatic, action, changed_at)?;
+    if action != "publish_output" {
+        automatic::retain(configured, room, &mut work, automatic, action, changed_at)?;
+    }
     Ok((work, attestation))
 }
 
@@ -1338,8 +1345,12 @@ pub(crate) fn offline(mut value: Value) -> Value {
         }
     } else if value["factory"].is_object()
         || value["automatic"].as_array().is_some_and(|a| {
-            a.iter()
-                .any(|r| r["binding"]["boundary"] == "verify_output")
+            a.iter().any(|r| {
+                matches!(
+                    r["binding"]["boundary"].as_str(),
+                    Some("verify_output" | "publish_check")
+                )
+            })
         })
     {
         value["acceptance_status"]["recorded_state"] = value["acceptance_status"]["state"].clone();

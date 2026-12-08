@@ -5,7 +5,28 @@ mod hyperlight;
 #[cfg(unix)]
 pub(crate) use hyperlight::clear_templates as clear_hyperlight_templates;
 #[cfg(unix)]
-mod input;
+pub(crate) mod input;
+#[cfg(windows)]
+pub(crate) mod input {
+    // Native Windows guest jobs remain unavailable in this prototype. The
+    // publisher can compile, but must not substitute unchecked host paths for
+    // the Unix input-copy/digest boundary.
+    pub(crate) fn digest_selected(
+        _: &std::path::Path,
+        _: &mut u64,
+        _: &mut u64,
+    ) -> Result<String, crate::Error> {
+        Err("native Windows guest-job input inspection is unavailable".into())
+    }
+    pub(crate) fn copy_selected(
+        _: &std::path::Path,
+        _: &std::path::Path,
+        _: &mut u64,
+        _: &mut u64,
+    ) -> Result<String, crate::Error> {
+        Err("native Windows guest-job input preparation is unavailable".into())
+    }
+}
 #[cfg(target_os = "macos")]
 mod macos;
 mod mediated;

@@ -3,7 +3,9 @@
 use std::{collections::BTreeMap, io::Read};
 
 use ring::digest::{Context, SHA256};
-use serde::de::{self, DeserializeOwned, MapAccess, Visitor};
+use serde::de::{
+    self, DeserializeOwned, DeserializeSeed, IgnoredAny, MapAccess, SeqAccess, Visitor,
+};
 use serde_json::value::RawValue;
 
 use crate::Error;
@@ -25,10 +27,128 @@ pub const BUILD_BASE: &str = "dev.safeyolo.guest.build-base";
 pub const PROFILE: &str = "dev.safeyolo.guest.profile";
 pub const BUILD_INPUTS: &str = "dev.safeyolo.guest.build-inputs";
 
-// Keep fields as raw JSON until their declared OCI type is decoded. Value's
-// private Number/RawValue representations must not reinterpret authored objects.
-type JsonObject = BTreeMap<String, Box<RawValue>>;
+// Decode containers directly from the wire. Capturing a whole object as RawValue
+// rejects otherwise valid private-token-named annotation and extension keys.
+// Only scalar fields need raw tokens (notably int64 sizes, including -0).
+type JsonObject = BTreeMap<String, OciField>;
 type AnnotationMap = BTreeMap<String, String>;
+
+enum OciField {
+    Scalar(Box<RawValue>),
+    Annotations(AnnotationMap),
+    Object(JsonObject),
+    Objects(Vec<JsonObject>),
+    Ignored,
+}
+
+#[derive(Clone, Copy)]
+enum OciFields {
+    Index,
+    Child,
+    Manifest,
+    Descriptor,
+    Platform,
+}
+
+impl<'de> DeserializeSeed<'de> for OciFields {
+    type Value = JsonObject;
+
+    fn deserialize<D: serde::Deserializer<'de>>(self, decoder: D) -> Result<JsonObject, D::Error> {
+        decoder.deserialize_map(self)
+    }
+}
+
+impl<'de> Visitor<'de> for OciFields {
+    type Value = JsonObject;
+
+    fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+        formatter.write_str("an OCI guest object")
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<JsonObject, A::Error> {
+        let mut fields = JsonObject::new();
+        while let Some(key) = map.next_key::<String>()? {
+            let field = match (self, key.as_str()) {
+                (Self::Index | Self::Child, "schemaVersion" | "mediaType" | "artifactType")
+                | (Self::Manifest | Self::Descriptor, "mediaType" | "digest" | "size")
+                | (Self::Platform, "os" | "architecture") => OciField::Scalar(map.next_value()?),
+                (Self::Index | Self::Child | Self::Manifest | Self::Descriptor, "annotations") => {
+                    OciField::Annotations(map.next_value_seed(Annotations)?)
+                }
+                (Self::Index, "manifests") => {
+                    OciField::Objects(map.next_value_seed(OciObjects(Self::Manifest))?)
+                }
+                (Self::Child, "layers") => {
+                    OciField::Objects(map.next_value_seed(OciObjects(Self::Descriptor))?)
+                }
+                (Self::Child, "config") => OciField::Object(map.next_value_seed(Self::Descriptor)?),
+                (Self::Manifest, "platform") => {
+                    OciField::Object(map.next_value_seed(Self::Platform)?)
+                }
+                _ => {
+                    map.next_value::<IgnoredAny>()?;
+                    OciField::Ignored
+                }
+            };
+            fields.insert(key, field);
+        }
+        Ok(fields)
+    }
+}
+
+struct OciObjects(OciFields);
+
+impl<'de> DeserializeSeed<'de> for OciObjects {
+    type Value = Vec<JsonObject>;
+
+    fn deserialize<D: serde::Deserializer<'de>>(self, decoder: D) -> Result<Self::Value, D::Error> {
+        decoder.deserialize_seq(self)
+    }
+}
+
+impl<'de> Visitor<'de> for OciObjects {
+    type Value = Vec<JsonObject>;
+
+    fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+        formatter.write_str("an array of OCI guest descriptors")
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+        let mut objects = Vec::new();
+        while let Some(object) = seq.next_element_seed(self.0)? {
+            objects.push(object);
+        }
+        Ok(objects)
+    }
+}
+
+fn parse_oci_object(bytes: &[u8], fields: OciFields) -> Result<JsonObject, Error> {
+    // IgnoredAny skips string bytes; it does not validate their UTF-8.
+    let mut decoder = serde_json::Deserializer::from_str(std::str::from_utf8(bytes)?);
+    let value = fields.deserialize(&mut decoder)?;
+    decoder.end()?;
+    Ok(value)
+}
+
+fn required_field<'a>(value: &'a JsonObject, key: &str) -> Result<&'a OciField, Error> {
+    value
+        .get(key)
+        .ok_or_else(|| format!("missing guest {key}").into())
+}
+
+fn object_field<'a>(value: &'a JsonObject, key: &str) -> Result<&'a JsonObject, Error> {
+    match required_field(value, key)? {
+        OciField::Object(object) => Ok(object),
+        _ => Err(format!("guest {key} must be an object").into()),
+    }
+}
+
+fn objects_field<'a>(value: &'a JsonObject, key: &str) -> Result<&'a [JsonObject], Error> {
+    match required_field(value, key)? {
+        OciField::Objects(objects) => Ok(objects),
+        _ => Err(format!("guest {key} must be an array").into()),
+    }
+}
 
 /// The archive's consumer host, including the distinction between both arm64 payloads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -86,9 +206,6 @@ impl Descriptor {
         let size = integer_field(value, "size")?;
         if size < 0 {
             return Err("guest descriptor size must be a nonnegative int64".into());
-        }
-        if let Some(annotations) = value.get("annotations") {
-            annotation_map(annotations)?;
         }
         Ok(Self {
             digest,
@@ -161,10 +278,10 @@ fn sha256_string(bytes: &[u8]) -> String {
 }
 
 fn raw_field<'a>(value: &'a JsonObject, key: &str) -> Result<&'a RawValue, Error> {
-    value
-        .get(key)
-        .map(Box::as_ref)
-        .ok_or_else(|| format!("missing guest {key}").into())
+    match required_field(value, key)? {
+        OciField::Scalar(raw) => Ok(raw),
+        _ => Err(format!("guest {key} must be a scalar").into()),
+    }
 }
 
 fn read_field<T: DeserializeOwned>(value: &JsonObject, key: &str) -> Result<T, Error> {
@@ -182,30 +299,36 @@ fn integer_field(value: &JsonObject, key: &str) -> Result<i64, Error> {
         .map_err(|_| format!("guest {key} must be an int64 integer").into())
 }
 
-fn annotation_map(raw: &RawValue) -> Result<AnnotationMap, Error> {
-    struct Annotations;
-    impl<'de> Visitor<'de> for Annotations {
-        type Value = AnnotationMap;
+struct Annotations;
 
-        fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
-            formatter.write_str("guest annotations with unique string keys and string values")
-        }
+impl<'de> DeserializeSeed<'de> for Annotations {
+    type Value = AnnotationMap;
 
-        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<AnnotationMap, A::Error> {
-            let mut annotations = AnnotationMap::new();
-            while let Some(key) = map.next_key::<String>()? {
-                if annotations.contains_key(&key) {
-                    return Err(de::Error::custom("duplicate guest annotation key"));
-                }
-                annotations.insert(key, map.next_value::<String>()?);
-            }
-            Ok(annotations)
-        }
+    fn deserialize<D: serde::Deserializer<'de>>(
+        self,
+        decoder: D,
+    ) -> Result<AnnotationMap, D::Error> {
+        decoder.deserialize_map(self)
     }
-    let mut decoder = serde_json::Deserializer::from_str(raw.get());
-    let annotations = serde::Deserializer::deserialize_map(&mut decoder, Annotations)?;
-    decoder.end()?;
-    Ok(annotations)
+}
+
+impl<'de> Visitor<'de> for Annotations {
+    type Value = AnnotationMap;
+
+    fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+        formatter.write_str("guest annotations with unique string keys and string values")
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<AnnotationMap, A::Error> {
+        let mut annotations = AnnotationMap::new();
+        while let Some(key) = map.next_key::<String>()? {
+            if annotations.contains_key(&key) {
+                return Err(de::Error::custom("duplicate guest annotation key"));
+            }
+            annotations.insert(key, map.next_value::<String>()?);
+        }
+        Ok(annotations)
+    }
 }
 
 fn annotation<'a>(annotations: &'a AnnotationMap, key: &str) -> Result<&'a str, Error> {
@@ -216,7 +339,12 @@ fn annotation<'a>(annotations: &'a AnnotationMap, key: &str) -> Result<&'a str, 
 }
 
 fn document(bytes: &[u8], media_type: &str) -> Result<(JsonObject, AnnotationMap), Error> {
-    let value: JsonObject = serde_json::from_slice(bytes)?;
+    let fields = if media_type == INDEX_MEDIA_TYPE {
+        OciFields::Index
+    } else {
+        OciFields::Child
+    };
+    let mut value = parse_oci_object(bytes, fields)?;
     if integer_field(&value, "schemaVersion")? != 2
         || read_field::<String>(&value, "mediaType")? != media_type
     {
@@ -227,7 +355,10 @@ fn document(bytes: &[u8], media_type: &str) -> Result<(JsonObject, AnnotationMap
     if read_field::<String>(&value, "artifactType")? != ARTIFACT_TYPE {
         return Err("wrong guest artifactType".into());
     }
-    let annotations = annotation_map(raw_field(&value, "annotations")?)?;
+    let annotations = match value.remove("annotations") {
+        Some(OciField::Annotations(annotations)) => annotations,
+        _ => return Err("missing guest annotations".into()),
+    };
     Ok((value, annotations))
 }
 
@@ -325,19 +456,19 @@ impl GuestIndex {
         if annotations.compatibility != host_compatibility {
             return Err("guest compatibility does not match the host".into());
         }
-        let manifests: Vec<JsonObject> = read_field(&value, "manifests")?;
+        let manifests = objects_field(&value, "manifests")?;
         let mut children = [None, None, None];
         for manifest in manifests {
-            let consumer: JsonObject = read_field(&manifest, "platform")?;
+            let consumer = object_field(manifest, "platform")?;
             let platform = ConsumerPlatform::from_oci(
-                &read_field::<String>(&consumer, "os")?,
-                &read_field::<String>(&consumer, "architecture")?,
+                &read_field::<String>(consumer, "os")?,
+                &read_field::<String>(consumer, "architecture")?,
             )?;
             let slot = &mut children[platform.position()];
             if slot.is_some() {
                 return Err("duplicate guest consumer platform".into());
             }
-            *slot = Some(Descriptor::parse(&manifest, MANIFEST_MEDIA_TYPE)?);
+            *slot = Some(Descriptor::parse(manifest, MANIFEST_MEDIA_TYPE)?);
         }
         if annotations.profile.is_none() {
             for (slot, name) in children
@@ -404,8 +535,8 @@ impl GuestIndex {
         {
             return Err("guest build-base must name a fully qualified pinned build input".into());
         }
-        let layers: Vec<JsonObject> = read_field(&value, "layers")?;
-        let kernel = kernel_layer(platform, &layers, &annotations)?;
+        let layers = objects_field(&value, "layers")?;
+        let kernel = kernel_layer(platform, layers, &annotations)?;
         let build_inputs = if self.annotations.profile.is_some() {
             let digest = annotation(&annotations, BUILD_INPUTS)?;
             sha256_hex(digest)?;
@@ -415,7 +546,7 @@ impl GuestIndex {
         };
         Ok(GuestChild {
             platform,
-            config: Descriptor::parse(&read_field(&value, "config")?, CONFIG_MEDIA_TYPE)?,
+            config: Descriptor::parse(object_field(&value, "config")?, CONFIG_MEDIA_TYPE)?,
             archive: Descriptor::parse(&layers[0], ARCHIVE_MEDIA_TYPE)?,
             kernel,
             build_base: build_base.into(),
@@ -499,8 +630,8 @@ impl KernelAssets {
         sha256_hex(image_sha256)?;
         let (value, annotations) = document(bytes, MANIFEST_MEDIA_TYPE)?;
         GuestAnnotations::parse(&annotations)?;
-        let layers: Vec<JsonObject> = read_field(&value, "layers")?;
-        let assets = kernel_layer(ConsumerPlatform::DarwinArm64, &layers, &annotations)?
+        let layers = objects_field(&value, "layers")?;
+        let assets = kernel_layer(ConsumerPlatform::DarwinArm64, layers, &annotations)?
             .ok_or("matching kernel analysis assets are unavailable")?;
         Descriptor::parse(&layers[0], ARCHIVE_MEDIA_TYPE)?;
         if assets.image_sha256 != image_sha256 {
@@ -508,7 +639,7 @@ impl KernelAssets {
         }
         Ok((
             assets,
-            Descriptor::parse(&read_field(&value, "config")?, CONFIG_MEDIA_TYPE)?,
+            Descriptor::parse(object_field(&value, "config")?, CONFIG_MEDIA_TYPE)?,
         ))
     }
 }
@@ -526,7 +657,7 @@ pub fn validate_platform_config(
     bytes: &[u8],
 ) -> Result<(), Error> {
     config.verify(bytes)?;
-    let value: JsonObject = serde_json::from_slice(bytes)?;
+    let value = parse_oci_object(bytes, OciFields::Platform)?;
     if value.len() != 2
         || ConsumerPlatform::from_oci(
             &read_field::<String>(&value, "os")?,
