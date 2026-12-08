@@ -423,6 +423,57 @@ def test_rollback_pauses_promotion_and_retains_readback(rollback_fixture, monkey
     assert sum(write[:2] == ("oras", "tag") for write in state["writes"]) == 1
 
 
+@pytest.mark.parametrize("already_selected", [False, True], ids=["completed", "unchanged"])
+@pytest.mark.parametrize("receipt_fails", [False, True], ids=["retained", "retention-failed"])
+def test_rollback_final_receipt_preserves_result(
+        rollback_fixture, monkeypatch, capsys, tmp_path, already_selected, receipt_fails):
+    args, state, _ = rollback_fixture
+    if already_selected:
+        state["index"] = args.index
+    old = state["index"]
+    attach = release.attach
+
+    def retain(index, kind, result):
+        if receipt_fails and result["decision"] in {"rolled-back", "unchanged"}:
+            raise ValueError("final rollback receipt readback failed")
+        attach(index, kind, result)
+
+    monkeypatch.setattr(release, "attach", retain)
+    summary = tmp_path / "summary.md"
+    summary.write_text("Earlier step\n")
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    monkeypatch.setattr(sys, "argv", ["guest_release.py", "rollback", "--index", args.index, "--reason", args.reason])
+    if receipt_fails:
+        with pytest.raises(SystemExit) as stopped:
+            release.main()
+        assert stopped.value.code == 2
+    else:
+        release.main()
+
+    output = capsys.readouterr().out
+    result = json.loads(output)
+    assert summary.read_text() == "Earlier step\n```json\n" + output + "```\n"
+    assert state["index"] == args.index
+    assert state["workflow"] == "disabled_manually"
+    assert sum(write[:2] == ("oras", "tag") for write in state["writes"]) == (0 if already_selected else 1)
+    assert result["decision"] == ("unchanged" if already_selected else "rolled-back")
+    assert result["old_index"] == old
+    assert result["index_digest"] == result["new_index"] == result["registry_readback"] == args.index
+    assert result["publication_pause"] == "disabled_manually"
+    authorized = state["receipts"][0]
+    assert authorized["decision"] == "rollback-authorized"
+    assert result["approval"]["approved_by"] == "operator"
+    assert result["approval"]["reason"] == args.reason
+    for key in ("approval", "prior_acceptance", "producer"):
+        assert result[key] == authorized[key]
+    if receipt_fails:
+        assert result["retention_error"] == "final rollback receipt readback failed"
+        assert state["receipts"] == [authorized]
+    else:
+        assert "retention_error" not in result
+        assert state["receipts"][-1] == result
+
+
 def test_rollback_waits_for_disable_to_be_visible(rollback_fixture, monkeypatch):
     args, state, _ = rollback_fixture
     states = iter(["active", "disabled_manually"])

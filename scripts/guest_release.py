@@ -41,7 +41,8 @@ class FailedSmoke(ValueError):
 
 class PromotionFailure(ValueError):
     def __init__(self, result: dict) -> None:
-        super().__init__(f"{result['decision']}: {result['reason']}")
+        reason = result.get("reason", result.get("retention_error"))
+        super().__init__(f"{result['decision']}: {reason}")
         self.result = result
 
 
