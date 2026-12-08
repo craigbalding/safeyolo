@@ -1,0 +1,101 @@
+"""Check the fixture's console delivery and refusal paths without Windows APIs."""
+
+import ctypes
+import os
+import sys
+import threading
+import unittest
+from types import SimpleNamespace
+from unittest import mock
+
+from tests.proxy_contracts.test_native_windows_proxy import CONSOLE_EVENT
+
+PROXY_PID = 184700
+
+
+class ConsoleEventFixture(unittest.TestCase):
+    def run_helper(self, *, members=None, event=1, failed_api=None, delivered=True):
+        kernel_api = SimpleNamespace(
+            FreeConsole=lambda: None, AttachConsole=lambda pid: None,
+            SetConsoleCtrlHandler=lambda callback, add: None,
+            GetConsoleProcessList=lambda buffer, capacity: None,
+            GenerateConsoleCtrlEvent=lambda event, group: None,
+        )
+        kernel_api.GetConsoleProcessList.argtypes = []
+        kernel_api.GetConsoleProcessList.restype = None
+        kernel_api.SetConsoleCtrlHandler.argtypes = []
+        kernel = mock.create_autospec(kernel_api, spec_set=True)
+        members = [PROXY_PID, os.getpid()] if members is None else members
+        handler = None
+        received = threading.Event()
+
+        def register(callback, add):
+            nonlocal handler
+            if callback is not None and add:
+                handler = callback
+            return True
+
+        def process_list(buffer, capacity):
+            # Windows leaves the buffer unfilled when it is too small.
+            if len(members) <= capacity:
+                for index, pid in enumerate(members):
+                    buffer[index] = pid
+            return len(members)
+
+        def generate(code, group):
+            self.assertEqual(group, 0)
+            self.assertIsNotNone(handler, "broadcast needs an explicit handler")
+            if delivered:
+                self.assertTrue(handler(code), "helper must handle its own event")
+            return True
+
+        kernel.SetConsoleCtrlHandler.side_effect = register
+        kernel.GetConsoleProcessList.side_effect = process_list
+        kernel.GenerateConsoleCtrlEvent.side_effect = generate
+        if failed_api is not None:
+            getattr(kernel, failed_api).side_effect = None
+            getattr(kernel, failed_api).return_value = 0
+        self.addCleanup(lambda: self.assertEqual(kernel.FreeConsole.call_count,
+                                                1 if failed_api == "AttachConsole" else 2))
+        self.addCleanup(kernel.AttachConsole.assert_called_once_with, PROXY_PID)
+        if failed_api != "GenerateConsoleCtrlEvent" and (failed_api or members != [PROXY_PID, os.getpid()]):
+            self.addCleanup(kernel.GenerateConsoleCtrlEvent.assert_not_called)
+        with (
+            mock.patch.multiple(ctypes, create=True,
+                                WinDLL=mock.create_autospec(ctypes.CDLL, return_value=kernel, spec_set=True),
+                                WINFUNCTYPE=ctypes.CFUNCTYPE,
+                                WinError=lambda code: OSError(code, "Win32 fixture failure"),
+                                get_last_error=lambda: 87),
+            mock.patch.object(sys, "argv", ["console-helper", str(PROXY_PID), str(event)]),
+            mock.patch("threading.Event", return_value=received, autospec=True),
+            mock.patch.object(received, "wait", side_effect=lambda timeout: received.is_set(), autospec=True),
+        ):
+            exec(CONSOLE_EVENT, {})
+        kernel.GenerateConsoleCtrlEvent.assert_called_once_with(event, 0)
+        self.assertTrue(received.is_set())
+        self.assertEqual(kernel.SetConsoleCtrlHandler.call_count, 2)
+        self.assertEqual(kernel.SetConsoleCtrlHandler.call_args, mock.call(None, False))
+
+    def test_ctrl_break_and_ctrl_c_broadcast_in_verified_private_console(self):
+        for event in (1, 0):
+            with self.subTest(event=event):
+                self.run_helper(event=event)
+
+    def test_unexpected_console_membership_never_broadcasts(self):
+        for members in ([PROXY_PID], [PROXY_PID, os.getpid() + 1],
+                        [os.getpid(), os.getpid() + 1], [PROXY_PID, os.getpid(), os.getpid() + 1]):
+            with self.subTest(members=members), self.assertRaisesRegex(RuntimeError, "unexpected proxy console"):
+                self.run_helper(members=members)
+
+    def test_native_api_errors_fail_the_helper(self):
+        for api in ("AttachConsole", "SetConsoleCtrlHandler", "GetConsoleProcessList", "GenerateConsoleCtrlEvent"):
+            with self.subTest(api=api), self.assertRaisesRegex(OSError, "Win32 fixture failure"):
+                self.run_helper(failed_api=api)
+
+    def test_missing_event_delivery_fails_the_helper(self):
+        with self.assertRaisesRegex(RuntimeError, "did not receive its control event"):
+            self.run_helper(delivered=False)
+
+
+if __name__ == "__main__":
+    unittest.main()

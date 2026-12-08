@@ -23,18 +23,49 @@ import uuid
 from pathlib import Path
 
 # Run this helper in its own process. It joins only the test proxy's console.
-# Ctrl-C broadcasts only inside that private console; the helper ignores it.
+# Verify its members before broadcasting either event; handle the helper's copy.
 CONSOLE_EVENT = r"""
-import ctypes, sys
+import ctypes, os, sys, threading
+from ctypes import wintypes
+
+target = int(sys.argv[1])
+event = int(sys.argv[2])
 kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+kernel.GetConsoleProcessList.argtypes = [ctypes.POINTER(wintypes.DWORD), wintypes.DWORD]
+kernel.GetConsoleProcessList.restype = wintypes.DWORD
+handler_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.DWORD)
+kernel.SetConsoleCtrlHandler.argtypes = [ctypes.c_void_p, wintypes.BOOL]
+# A helper launched without a console has nothing to detach here.
 kernel.FreeConsole()
-if not kernel.AttachConsole(int(sys.argv[1])):
+if not kernel.AttachConsole(target):
     raise ctypes.WinError(ctypes.get_last_error())
-if not kernel.SetConsoleCtrlHandler(None, True):
-    raise ctypes.WinError(ctypes.get_last_error())
-if not kernel.GenerateConsoleCtrlEvent(int(sys.argv[2]), int(sys.argv[3])):
-    raise ctypes.WinError(ctypes.get_last_error())
-kernel.FreeConsole()
+try:
+    received = threading.Event()
+
+    @handler_type
+    def handle_event(code):
+        if code == event:
+            received.set()
+            return True
+        return False
+
+    if not kernel.SetConsoleCtrlHandler(handle_event, True):
+        raise ctypes.WinError(ctypes.get_last_error())
+    if not kernel.SetConsoleCtrlHandler(None, False):
+        raise ctypes.WinError(ctypes.get_last_error())
+    members = (wintypes.DWORD * 2)()
+    count = kernel.GetConsoleProcessList(members, len(members))
+    if count == 0:
+        raise ctypes.WinError(ctypes.get_last_error())
+    if count != 2 or set(members) != {target, os.getpid()}:
+        raise RuntimeError(f'unexpected proxy console membership: count={count}, pids={list(members)}')
+    # CREATE_NEW_CONSOLE does not make the proxy PID a CTRL_BREAK process group.
+    if not kernel.GenerateConsoleCtrlEvent(event, 0):
+        raise ctypes.WinError(ctypes.get_last_error())
+    if not received.wait(5):
+        raise RuntimeError('console helper did not receive its control event')
+finally:
+    kernel.FreeConsole()
 """
 
 
@@ -94,9 +125,9 @@ class NativeWindowsProxy(unittest.TestCase):
                         if os.name != "nt":
                             process.send_signal(signal.SIGHUP if reload else signal.SIGINT)
                             return
+                        self.assertIsNone(process.poll(), "proxy exited before console control")
                         event = subprocess.run([sys.executable, "-c", CONSOLE_EVENT, str(process.pid),
-                                                str(signal.CTRL_BREAK_EVENT if reload else signal.CTRL_C_EVENT),
-                                                str(process.pid) if reload else "0"],
+                                                str(signal.CTRL_BREAK_EVENT if reload else signal.CTRL_C_EVENT)],
                                                capture_output=True, text=True, timeout=10)
                         self.assertEqual(event.returncode, 0, event.stderr)
 

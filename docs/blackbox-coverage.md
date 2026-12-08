@@ -4170,6 +4170,10 @@ Experimental native Windows proxy and CLI handlers. The hosted Windows Server ca
 
 - [`tests/proxy_contracts/test_native_windows_proxy.py`](../tests/proxy_contracts/test_native_windows_proxy.py)
 
+Windows lifecycle fixture controls with simulated console APIs. They check signal delivery and fixture refusals, not native Windows behavior or shipped sandbox controls.
+
+- [`tests/proxy_contracts/test_native_windows_console_fixture.py`](../tests/proxy_contracts/test_native_windows_console_fixture.py)
+
 
 ## Maintained guest and host pytest descriptions
 
