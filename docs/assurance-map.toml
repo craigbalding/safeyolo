@@ -654,9 +654,10 @@ symbols = [
   "proxy/src/services.rs::GatewaySnapshot::provider_for_host",
   "proxy/src/services.rs::GatewaySnapshot::configured_agent_id",
   "proxy/src/provider_stream.rs::open",
-  # Three cfg-selected definitions remain unresolved by the current checker.
-  # Keep the stale finding visible; do not choose one platform's body.
-  "proxy/src/host_platform.rs::open_guest_port",
+  # Bind all three platform bodies without selecting the checker's host OS.
+  'proxy/src/host_platform.rs::open_guest_port[cfg(target_os = "linux")]',
+  'proxy/src/host_platform.rs::open_guest_port[cfg(target_os = "macos")]',
+  'proxy/src/host_platform.rs::open_guest_port[cfg(not(any(target_os = "linux", target_os = "macos")))]',
   "proxy/src/host_runs.rs::observe",
   "proxy/src/host_runs.rs::observe_checked",
 ]

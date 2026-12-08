@@ -34,6 +34,19 @@ failure = "Deny locally"
 tests = ["tools/assurance/test_check.py"]
 symbols = ["proxy/src/lib.rs::authorize", "cli/src/safeyolo/launcher.py::launch"]
 """
+PLATFORM_BODIES = (
+    '#[cfg(target_os = "linux")]\n'
+    'fn open_guest_port() { UnixListener::bind("/tmp/provider.sock"); true }\n',
+    '#[cfg(target_os = "macos")]\n'
+    'fn open_guest_port() { Command::new("ssh"); true }\n',
+    '#[cfg(not(any(target_os = "linux", target_os = "macos")))]\n'
+    'fn open_guest_port() { false }\n',
+)
+PLATFORM_SYMBOLS = (
+    'proxy/src/lib.rs::open_guest_port[cfg(target_os = "linux")]',
+    'proxy/src/lib.rs::open_guest_port[cfg(target_os = "macos")]',
+    'proxy/src/lib.rs::open_guest_port[cfg(not(any(target_os = "linux", target_os = "macos")))]',
+)
 
 
 class DriftControls(unittest.TestCase):
@@ -218,6 +231,42 @@ impl View {
         report = self.report()
         self.assertEqual(report["mapped_decisions_changed"], ["proxy/src/lib.rs::View::with_bytes"])
         self.assertEqual(report["operations_added"], [])
+
+    def test_cfg_platform_bodies_and_refusal_remain_individually_mapped(self) -> None:
+        source = "\n".join(PLATFORM_BODIES)
+        mapped = MAP.replace('"proxy/src/lib.rs::authorize"',
+                             ", ".join(json.dumps(symbol) for symbol in PLATFORM_SYMBOLS))
+        for root in (self.trusted, self.candidate):
+            self.write(root, "proxy/src/lib.rs", source)
+            self.write(root, "docs/assurance-map.toml", mapped)
+        accepted = analyze(self.trusted, self.trusted)
+        self.assertEqual(accepted["stale_symbols"], [])
+        self.assertEqual(accepted["function_count"], 4)  # Three Rust bodies and the Python launcher.
+        self.assertEqual(
+            {(operation["rule"], operation["symbol"]) for operation in accepted["operations"]},
+            {("rust-network", "open_guest_port"), ("rust-process-ffi", "open_guest_port")},
+        )
+        self.write(self.trusted, "tools/assurance/accepted.json", json.dumps(accepted))
+        self.write(self.candidate, "tools/assurance/accepted.json", json.dumps(accepted))
+        self.assertEqual(self.report()["status"], "clean")
+        for index, (body, symbol) in enumerate(zip(PLATFORM_BODIES, PLATFORM_SYMBOLS, strict=True)):
+            with self.subTest(platform=index, change="body without changed sink"):
+                replacement = body.replace("true", "false") if index < 2 else body.replace("false", "true")
+                self.write(self.candidate, "proxy/src/lib.rs", source.replace(body, replacement))
+                report = self.report()
+                self.assertEqual(report["mapped_decisions_changed"], [symbol])
+                self.assertEqual(report["stale_symbols"], [])
+                self.assertEqual(report["operations_added"], [])
+                self.assertEqual(report["operations_removed"], [])
+            for change, replacement in (("removed", ""), ("duplicated", body + body)):
+                with self.subTest(platform=index, change=change):
+                    self.write(self.candidate, "proxy/src/lib.rs", source.replace(body, replacement))
+                    self.assertEqual(self.report()["stale_symbols"], [symbol])
+
+        self.write(self.candidate, "proxy/src/lib.rs", source)
+        self.write(self.trusted, "docs/assurance-map.toml", MAP.replace(
+            '"proxy/src/lib.rs::authorize"', '"proxy/src/lib.rs::open_guest_port"'))
+        self.assertEqual(self.report()["stale_symbols"], ["proxy/src/lib.rs::open_guest_port"])
 
     def test_moved_and_deleted_mapped_code(self) -> None:
         self.write(self.candidate, "proxy/src/lib.rs", BASE_RUST.replace("fn authorize(allowed: bool) -> bool {\n    if allowed { true } else { false }\n}\n\n", ""))

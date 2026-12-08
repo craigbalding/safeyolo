@@ -10,7 +10,12 @@ The [source map](assurance-map.toml) names critical decisions, their untrusted
 inputs, authority, checks, effects, failure routes, test owners and source
 symbols. After parsing source, the checker resolves those symbols. It qualifies
 same-named Rust methods by their inherent implementation type and reports stale
-or duplicate symbols instead of silently dropping them.
+or duplicate symbols instead of silently dropping them. A Rust function with
+a `cfg` attribute also has a binding of the form `path::function[cfg(...)]`.
+The qualifier uses the literal attribute text from the parser-bounded function
+span. It does not evaluate a platform condition. Each binding must resolve to
+one complete body, including its attributes; a missing or duplicate variant
+remains stale. The unqualified name remains ambiguous when several bodies exist.
 
 The [checked-in snapshot](../tools/assurance/accepted.json) binds the checker,
 rules, map, workflow and acceptance-tool lock. Its product source revision,
@@ -26,10 +31,11 @@ The map uses native configuration, launcher, secret-access and lazy vault
 entry points. Service authorization remains in the native Admin API. Provider
 runtime observation uses `host_runs::observe` and `host_runs::observe_checked`.
 The provider transport's `host_platform::open_guest_port` has three
-platform-selected definitions. The current checker cannot uniquely resolve
-that symbol and still reports it as stale. All three bodies remain in parser
-scope for selected operations, but they lack a resolved mapped-function body.
-Reviewers must inspect the platform branches; the stale finding is not waived.
+platform-selected definitions. The map binds the Linux, macOS and unsupported
+platform bodies separately through their `cfg` attributes. All three complete
+bodies and their selected operations remain in scope on every analysis host.
+These source bindings do not establish platform runtime behavior or acceptance
+of the historical source and operation drift.
 
 | Control | Binding and independent review |
 | --- | --- |
