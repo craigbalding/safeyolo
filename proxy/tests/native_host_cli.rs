@@ -4050,15 +4050,13 @@ fn help_uses_spec_lifecycle_names_and_keeps_run_as_an_alias() {
     let output = cli(root.path(), &["agent", "--help"]);
     assert!(output.status.success());
     let help = String::from_utf8(output.stdout).unwrap();
-    for required in [
-        "add NAME FOLDER",
-        "start NAME",
-        "attach",
-        "diag NAME",
-        "config [NAME]",
-        "remove NAME",
-    ] {
-        assert!(help.contains(required), "{required}: {help}");
+    let (_, commands) = help.split_once("\nCommands\n").unwrap();
+    let commands = commands.lines().take_while(|line| !line.is_empty()).collect::<Vec<_>>();
+    for required in ["add", "start", "attach", "diag", "config", "remove"] {
+        assert!(
+            commands.iter().any(|line| line.split_whitespace().next() == Some(required)),
+            "{required}: {help}"
+        );
     }
     assert!(help.contains("agent COMMAND --help"));
     let output = cli(root.path(), &["agent", "run", "--help"]);
@@ -4404,7 +4402,7 @@ fn native_demo_is_discoverable_and_early_cancellation_preserves_workspace() {
     let help = String::from_utf8(help.stdout).unwrap();
     assert_eq!(
         help,
-        safeyolo_proxy::cli_spec::help(&["demo".into(), "--help".into()]).unwrap()
+        safeyolo_proxy::cli_spec::help_for_path("demo").unwrap()
     );
     assert!(
         String::from_utf8(cli(root.path(), &["--help"]).stdout)
@@ -4885,8 +4883,8 @@ fn operator_spec_controls_native_agent_journey() {
     assert!(browser_reference.status.success());
     let browser_reference = String::from_utf8(browser_reference.stdout).unwrap();
     assert!(browser_reference.contains("agent add NAME FOLDER"));
-    assert!(browser_reference.contains("Choose a coding agent"));
-    assert!(browser_reference.contains("Stored docs (API key)."));
+    assert!(browser_reference.contains("href=\"#agent-add\""));
+    assert!(browser_reference.contains("<section id=\"agent-add\">"));
 
     let mount = format!("{}:/reference:ro", reference.display());
     let created = value(cli(

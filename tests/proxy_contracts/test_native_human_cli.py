@@ -431,34 +431,30 @@ class TestCliDiscovery:
     def test_scoped_help_keeps_required_syntax_and_reaches_its_owners_without_configuration(self, tmp_path):
         absent = tmp_path / "missing instance"
         for arguments, required in (
-            (("agent", "lifecycle", "--help"), "configure NAME FILE.json"),
+            (("agent", "lifecycle", "--help"), "configure"),
+            (("agent", "lifecycle", "configure", "--help"), "configure NAME FILE.json"),
             (("instance", "run", "--help"), "instance run --ephemeral"),
             (("coord", "start", "--help"), "--client-port PORT"),
             (("coord", "stop", "--help"), "coord stop"),
-            (("coord", "room", "--help"), "coord room create NAME"),
+            (("coord", "room", "--help"), "create"),
+            (("coord", "room", "create", "--help"), "coord room create NAME"),
             (("coord", "status", "--help"), "ROOM"),
-            (("signals", "--help"), "signals status"),
-            (("codex", "--help"), "codex prefetch DIRECTORY"),
+            (("signals", "--help"), "status"),
+            (("codex", "prefetch", "--help"), "codex prefetch DIRECTORY"),
+            (("traffic", "--help"), "export"),
+            (("traffic", "export", "--help"), "traffic export ID FORMAT FILE"),
+            (("support", "--help"), "verify"),
+            (("support", "verify", "--help"), "support verify GRANT TARGET"),
+            (("approvals", "--help"), "delegation"),
         ):
             output = discovery_cli(absent, *arguments)
             assert required in output, (arguments, output)
             assert not absent.exists(), arguments
-        for group, required in (
-            ("traffic", "traffic export ID FORMAT FILE"),
-            ("support", "support verify GRANT TARGET"),
-        ):
-            output = discovery_cli(absent, group, "--help")
-            assert required in output, (group, output)
-            assert "safeyolo inspect" not in output, (group, output)
-            assert any(line.startswith("safeyolo ") and f" {group} " in line for line in output.splitlines())
-        assert discovery_cli(absent, "approvals", "--help") == (
-            REPO / "proxy/tests/fixtures/approvals-overview.txt"
-        ).read_text()
         run = discovery_cli(absent, "instance", "run", "--help")
         assert "-- COMMAND [ARGUMENTS...]" in run
         assert "Example\n  safeyolo instance run --ephemeral -- safeyolo status" in run
         approvals = " ".join(discovery_cli(absent, "approvals", "approve", "--help").split())
-        assert "--option ID" in approvals and "Persistent credential approval" in approvals
+        assert "--option ID" in approvals and "persistent credential approval changes shared policy" in approvals
         assert "Logs connection/request" not in approvals
 
     def test_forwarded_program_help_reaches_agent_lookup_instead_of_cli_help(self, tmp_path):

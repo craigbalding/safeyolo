@@ -353,7 +353,7 @@ async fn run() -> Result<(), Error> {
         .collect();
     let (command, path_len) = safeyolo_proxy::cli_spec::resolve(&words).ok_or_else(|| {
         safeyolo_proxy::cli_spec::UsageError(help::usage_error(
-            &words.iter().map(ToString::to_string).collect::<Vec<_>>(),
+            &words.iter().map(AsRef::as_ref).collect::<Vec<_>>(),
         ))
     })?;
     let owner = handlers::owner(command.handler);
@@ -432,9 +432,16 @@ async fn run() -> Result<(), Error> {
             [operation, archive] if operation == "gunzip" => {
                 safeyolo_proxy::host_package::gunzip(Path::new(archive))
             }
-            [operation, input, save, archive, checksum, expected]
-                if operation == "gunzip" && save == "--save" && checksum == "--sha256" =>
+            [operation, input, first_flag, first, second_flag, second]
+                if operation == "gunzip" =>
             {
+                let (archive, expected) = if first_flag == "--save" && second_flag == "--sha256" {
+                    (first, second)
+                } else if first_flag == "--sha256" && second_flag == "--save" {
+                    (second, first)
+                } else {
+                    return Err(safeyolo_proxy::host_package::HELP.into());
+                };
                 safeyolo_proxy::host_package::save_gunzip(
                     Path::new(input),
                     Path::new(archive),

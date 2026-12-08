@@ -7,6 +7,12 @@ on:
       - "site/**"
       - "website/**"
       - "scripts/assemble_site.sh"
+      - "scripts/site_reference.py"
+      - "proxy/operator-cli.json"
+      - "proxy/operator_cli_codegen.rs"
+      - "proxy/src/operator_cli/**"
+      - "proxy/src/bin/safeyolo.rs"
+      - "proxy/src/bin/safeyolo/**"
       - "scripts/cargo_with_space.sh"
       - "scripts/rust_cache_command.sh"
       - ".github/workflows/dispatch-publication.yml"
@@ -41,7 +47,7 @@ jobs:
           workspaces: proxy -> target
           shared-key: development-dispatch
           cache-bin: false
-      - name: Build the native Dispatch command
+      - name: Build the native SafeYOLO CLI
         env:
           # rust-cache disables incremental compilation during restore.
           CARGO_INCREMENTAL: "1"
@@ -54,6 +60,14 @@ jobs:
         run: >-
           proxy/target/debug/safeyolo dispatch check-site
           --publication-base "${{ github.event.pull_request.base.sha }}"
+      - name: Generate the CLI reference
+        run: proxy/target/debug/safeyolo cli reference > "$RUNNER_TEMP/cli-reference.html"
+      - name: Pass the generated reference to the site build
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: site-cli-reference
+          path: ${{ runner.temp }}/cli-reference.html
+          if-no-files-found: error
 
   build:
     name: Build publication candidate
@@ -63,10 +77,22 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.head.sha }}
-      - name: Assemble website and Dispatch into one site
-        run: scripts/assemble_site.sh ./_assembled_site
+      - name: Read the generated CLI reference
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: site-cli-reference
+          path: ${{ runner.temp }}/site-cli-reference
+      - name: Assemble website, Dispatch and CLI reference
+        run: scripts/assemble_site.sh ./_assembled_site "$RUNNER_TEMP/site-cli-reference/cli-reference.html"
       - uses: actions/jekyll-build-pages@44a6e6beabd48582f863aeeb6cb2151cc1716697 # v1.0.13
         with:
           source: ./_assembled_site
           destination: ./_site
           future: true
+      - name: Generate agent-readable page versions
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pandoc
+          # The Jekyll Docker action can create directories owned by root.
+          sudo chown -R "$(id -u):$(id -g)" ./_site
+          python3 scripts/site_reference.py agent-text ./_site

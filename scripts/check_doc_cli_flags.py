@@ -123,9 +123,7 @@ def _check_readme_quick_start(surface: dict[str, dict]) -> list[str]:
 def _native_cli_surface() -> dict[str, dict]:
     """Read the contract used by the compiled CLI."""
     specification = json.loads((REPO_ROOT / "proxy/operator-cli.json").read_text())
-    surface = {"": {"global_options": specification["global_options"]}}
-    for group in specification["bare_groups"]:
-        surface.setdefault(group, {})
+    surface = {"": {"global_options": specification["global_options"]}, "helpers": {}}
     for command in specification["commands"]:
         for path in [command["path"], *command["aliases"]]:
             words = path.split()
