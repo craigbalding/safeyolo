@@ -35,32 +35,14 @@ fn scm(access: u32) -> Result<ScHandle, Refusal> {
 }
 
 pub(super) fn install(args: &[String]) -> Result<(), Refusal> {
-    install_selected(args, false)
-}
-
-pub(super) fn install_vm(args: &[String]) -> Result<(), Refusal> {
-    if args == ["--help"] {
-        println!(
-            "vm-service-install --name SCM_NAME --config ABSOLUTE_JSON --pipe LOCAL_PIPE_NAME --account SERVICE_ACCOUNT\nReads the service password from stdin; LocalSystem uses empty input.\nRequires service-installation rights and protected executable/config paths.\nCreates a demand-start service without starting it or changing account privileges.\nUse sc.exe start SCM_NAME after checking the selected service account and Hyper-V setup."
-        );
-        return Ok(());
-    }
-    install_selected(args, true)
-}
-
-fn install_selected(args: &[String], vm: bool) -> Result<(), Refusal> {
     require(
         args.len() == 8
             && args[0] == "--name"
             && args[2] == "--config"
-            && args[4] == if vm { "--pipe" } else { "--state" }
+            && args[4] == "--state"
             && args[6] == "--account",
         RefusalCode::Arguments,
-        if vm {
-            "vm-service-install --name NAME --config ABSOLUTE_JSON --pipe LOCAL_PIPE_NAME --account SERVICE_ACCOUNT < service-password-on-stdin"
-        } else {
-            "service-install --name NAME --config ABSOLUTE_JSON --state ABSOLUTE_DIRECTORY --account DOMAIN\\user < service-password-on-stdin"
-        },
+        "service-install --name NAME --config ABSOLUTE_JSON --state ABSOLUTE_DIRECTORY --account DOMAIN\\user < service-password-on-stdin",
     )?;
     let executable = std::env::current_exe().map_err(native::unavailable)?;
     absolute_local(&executable)?;
@@ -68,19 +50,15 @@ fn install_selected(args: &[String], vm: bool) -> Result<(), Refusal> {
     // path or ancestor writable by the workload before persisting it as a service.
     protected(&executable, false)?;
     protected(std::path::Path::new(&args[3]), false)?;
-    if vm {
-        super::vm_pipe::validate_pipe_name(&args[5]).map_err(native::unavailable)?;
-    } else {
-        protected(std::path::Path::new(&args[5]), true)?;
-    }
+    protected(std::path::Path::new(&args[5]), true)?;
     let words = [
         executable.to_string_lossy().into_owned(),
-        if vm { "vm-service" } else { "service" }.into(),
+        "service".into(),
         "--name".into(),
         args[1].clone(),
         "--config".into(),
         args[3].clone(),
-        if vm { "--pipe" } else { "--state" }.into(),
+        "--state".into(),
         args[5].clone(),
     ];
     let command = wide(
@@ -124,7 +102,7 @@ fn install_selected(args: &[String], vm: bool) -> Result<(), Refusal> {
     println!(
         "{}",
         serde_json::json!({"service":args[1],"account":args[7],"installed":true,"started":false,
-        "next_action":if vm {"Verify this account's Hyper-V authority and the protected VM ownership config; then use sc.exe start NAME. Ordinary callers need neither administrator nor Hyper-V administrator membership."} else {"Ensure this service account owns the workload credential and has Log on as a service and the documented native-launch privileges; then use sc.exe start NAME."}})
+        "next_action":"Ensure this service account owns the workload credential and has Log on as a service and the documented native-launch privileges; then use sc.exe start NAME."})
     );
     Ok(())
 }

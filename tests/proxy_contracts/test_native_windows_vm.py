@@ -80,7 +80,7 @@ def main() -> None:
         assert report["binary_sha256"] == args.binary_sha256.lower(), "binary digest mismatch"
         version = capture("version", [str(args.binary), "--version"])
         assert version.returncode == 0 and f"commit={args.source}".encode() in version.stdout
-        for command in ("vm-service", "vm-service-install", "vm-request"):
+        for command in ("vm-service", "vm-request"):
             help_result = capture(command + "-help", [str(args.binary), command, "--help"])
             assert help_result.returncode == 0 and command.encode() in help_result.stdout
         # Obtain the real account SID and enabled group membership in a separate

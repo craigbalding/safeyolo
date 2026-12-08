@@ -42,10 +42,6 @@ fn pipe_path(name: &str) -> io::Result<Vec<u16>> {
     security::wide(&format!(r"\\.\pipe\SafeYolo.Vm.{name}")).map_err(io::Error::other)
 }
 
-pub(super) fn validate_pipe_name(name: &str) -> io::Result<()> {
-    pipe_path(name).map(|_| ())
-}
-
 fn create_pipe(name: &str) -> io::Result<OwnedHandle> {
     let path = pipe_path(name)?;
     let path = std::ffi::OsString::from_wide(&path[..path.len() - 1]);

@@ -97,29 +97,32 @@ power-control fixture; it does not prove a Linux boot or isolation.
 Prepare the private config with that GUID and the first ordinary account's
 SID. Use explicit SYSTEM/Administrators/service-account permissions, preserving
 the existing private-path checks. Do not weaken the ACL to pass them. Place the
-service executable and config in protected paths. The existing native installer
-requires its executable to be private; supply the ordinary accounts a separate
-readable copy of the exact same executable bytes. Verify both digests. The
-caller copy is not the installed privileged executable.
+service executable in a directory ordinary users can read and execute, with
+write/replace access restricted to the service account, SYSTEM and administrators.
+Keep the config private. Verify the executable digest before registration.
+The ordinary client can use the same executable; it contains no stored secret.
 
-In an authorized elevated PowerShell session, bind `$ServiceBinary`, `$Config`,
-`$ServiceName` and `$PipeName` to the prepared absolute executable/config paths
-and fresh test names. The following example explicitly selects LocalSystem,
-whose SID is `S-1-5-18`; empty password input is correct for that account:
+In an authorized elevated Windows PowerShell session, bind `$ServiceBinary`
+and `$Config` to the verified absolute paths. Bind `$ServiceName` and `$PipeName`
+to fresh simple test names containing letters, digits and hyphens. The command
+registers a demand-start Windows service under LocalSystem, SID `S-1-5-18`,
+and then starts that selected service. Registration requires administrator
+rights. It changes no account membership and reads no account password.
 
 ```powershell
-'' | & $ServiceBinary vm-service-install --name $ServiceName --config $Config --pipe $PipeName --account LocalSystem
-if ($LASTEXITCODE -ne 0) { throw 'Service installation failed; retain the result' }
-sc.exe start $ServiceName
-if ($LASTEXITCODE -ne 0) { throw 'Service start failed; inspect this service before retrying' }
+$ErrorActionPreference = 'Stop'
+$ImagePath = '"{0}" vm-service --name "{1}" --config "{2}" --pipe "{3}"' -f $ServiceBinary, $ServiceName, $Config, $PipeName
+New-Service -Name $ServiceName -BinaryPathName $ImagePath -StartupType Manual
+Start-Service -Name $ServiceName
+Get-Service -Name $ServiceName
 ```
 
-Expected installation output identifies the service/account and reports
-`installed: true, started: false`. `sc.exe start` is the separate activation.
-Verify the actual running account and SCM status before handing the ordinary
-sessions to the fixture. Protect the exact binary under the existing host
-admission procedure when required. No account password belongs in an argument,
-config, log or handoff.
+Expected final status is `Running`. Registration and activation are separate
+SCM operations. If either fails, inspect the selected service and retain the
+result before another attempt. Verify its actual account and image path before
+handing the ordinary sessions to the fixture. Protect the exact executable
+under the existing host admission procedure when required. No account password
+belongs in an argument, config, log or handoff.
 
 ## Ordinary-user fixture
 

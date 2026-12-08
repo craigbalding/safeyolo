@@ -215,7 +215,7 @@ jobs:
               if ($parseErrors.Count -ne 0) { throw ($parseErrors | Out-String) }
               & $executor --version | Out-File "$results/host-executor-smoke.log"
               if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-              foreach ($smoke in @('vm-service', 'vm-service-install', 'vm-request')) {
+              foreach ($smoke in @('vm-service', 'vm-request')) {
                 & $executor $smoke --help | Out-File -Append "$results/host-executor-smoke.log"
                 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
               }
