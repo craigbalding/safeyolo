@@ -802,7 +802,7 @@
       "advanced": true,
       "trailing": "",
       "example": "agent launch",
-      "effects": "Reads .safeyolo/project.toml in FOLDER when present. It looks only in FOLDER and uses the selected instance. Review the project before adoption. Use --project or --project-name to select it explicitly.\n\nSaved approvals and live room briefs are reused. A Factory role with no saved checkpoint can require --confirm-fresh-identity. See the Operator Guide for project and Factory launches.\n\nA normal coding-agent exit stops its sandbox unless you pass --keep-running. Detaching or losing the connection leaves the run active. With default tmux bindings, press Ctrl-b then d to detach. In a nested tmux session, press Ctrl-b twice then d.",
+      "effects": "Reads .safeyolo/project.toml in FOLDER when present. It looks only in FOLDER and uses the selected instance. Review the project before adoption. Use --project or --project-name to select it explicitly.\n\nSaved approvals and live room briefs are reused. A Factory role with no saved checkpoint can require --confirm-fresh-identity. See the Operator Guide for project and Factory launches.\n\nA normal coding-agent exit stops its sandbox unless you pass --keep-running. Detaching or losing the connection leaves the run active. With default tmux bindings, press Ctrl-b then d to detach. In a nested tmux session, press Ctrl-b twice then d.\n\nWithout a project manifest, launch offers ordinary agent setup. In a terminal, you can select an existing agent, supply local bindings and approve, decline, defer or cancel a project review.",
       "json": true,
       "handler": "AgentLaunch",
       "passthrough": false,
@@ -1487,7 +1487,7 @@
       "args": "BINDING",
       "options": [],
       "aliases": [],
-      "effects": "Updates the stored task credential’s expiry within its active grant. The signing key stays the same. Renew an expired or revoked grant through its policy owner.",
+      "effects": "Updates the stored task credential’s expiry within its active grant. The signing key stays the same. Renew an expired or revoked grant through its policy owner.\n\nThe expiry also follows the grant’s authority freshness and maximum age. The command preserves the original enrolment and starts no target work.",
       "example": "credentials refresh-host-task BINDING",
       "json": true,
       "handler": "CredentialsRefreshHostTask",
@@ -1746,7 +1746,7 @@
       "example": "credentials add notes-key --type api_key",
       "json": true,
       "handler": "CredentialsAdd",
-      "effects": "With no value option, type the secret at the hidden prompt or pipe it through standard input. For OAuth 2.0, get the access token, refresh token and endpoint from the provider. Use the coding tool’s login flow for a subscription login.\n\nOn the first write, choose local-key or passphrase storage. In scripts, specify --storage. If a store already exists, SafeYOLO keeps its storage type. Enter a passphrase at the hidden prompt or use --passphrase-file.\n\nA passphrase-protected write unlocks a running proxy. After an offline write, start the proxy and run credentials unlock. A lock or restart ends proxy access. See docs/credentials.md for external references and credential approval.\n\nGitHub App credentials retain the private key in encrypted host storage. The host mints repository-scoped installation tokens with only the adopted permissions and renews them before expiry. Jobs receive scoped Gateway operations; keys, JWTs and installation tokens stay on the host. A credential failure has no personal-token fallback.",
+      "effects": "With no value option, type the secret at the hidden prompt or pipe it through standard input. For OAuth 2.0, get the access token, refresh token and endpoint from the provider. Use the coding tool’s login flow for a subscription login.\n\nOn the first write, choose local-key or passphrase storage. In scripts, specify --storage. If a store already exists, SafeYOLO keeps its storage type. Enter a passphrase at the hidden prompt or use --passphrase-file.\n\nA passphrase-protected write unlocks a running proxy. After an offline write, start the proxy and run credentials unlock. A lock or restart ends proxy access. See docs/credentials.md for external references and credential approval.\n\nGitHub App credentials retain the private key in encrypted host storage. The host mints repository-scoped installation tokens with only the adopted permissions and renews them before expiry. Jobs receive scoped Gateway operations; keys, JWTs and installation tokens stay on the host. A credential failure has no personal-token fallback.\n\nInstallation creates no credential store. Use credentials init to prepare storage before another operation creates its own secret. Command-line reads and writes need the passphrase again. Credential values stay out of output and command arguments. To approve credential use, read services approvals and use credentials approve for its fingerprint and destination. This approval is separate from a risky-route grant.",
       "positionals": [
         0,
         1
@@ -2285,7 +2285,7 @@
       "example": "coord catch-up team",
       "json": false,
       "handler": "CoordCatchUp",
-      "effects": "Without options, shows current room state. Use --prompt to export context for a model you choose. It exports the last 100 sequence positions by default. Accepts 1 to 200 for --max-messages. Use --since to select earlier history, then follow history.next_cursor while history.has_more is true.\n\nUse --summary to read derived claims from a UTF-8 file of up to 65,536 bytes. Each claim needs a source in the room state or messages. Use --evidence to show sources you can access. The summary is unverified and is never saved as room state.",
+      "effects": "Without options, shows current room state. Use --prompt to export context for a model you choose. It exports the last 100 sequence positions by default. Accepts 1 to 200 for --max-messages. Use --since to select earlier history, then follow history.next_cursor while history.has_more is true.\n\nUse --summary to read derived claims from a UTF-8 file of up to 65,536 bytes. Each claim needs a source in the room state or messages. Use --evidence to show sources you can access. The summary is unverified and is never saved as room state.\n\nExporting context runs no model. If summary generation fails, coord status remains available.",
       "positionals": [
         1,
         1
@@ -2534,7 +2534,7 @@
           "--once"
         ]
       ],
-      "effects": "Shows room messages and harness events. Use --compact to show a short transcript with failures and useful completion results. Set --max-text to limit displayed text or --redact to hide common credential patterns. Use --json for complete events, one per line. Use --jsonl - to read existing events from standard input.",
+      "effects": "Shows room messages and harness events. Use --compact to show a short transcript with failures and useful completion results. Set --max-text to limit displayed text or --redact to hide common credential patterns. Use --json for complete events, one per line. Use --jsonl - to read existing events from standard input.\n\nText is complete by default. Display limits and redaction leave the recorded events unchanged.",
       "positionals": [
         0,
         1
@@ -2735,7 +2735,7 @@
       "example": "coord federation home primary INSTANCE_ID loopback nats://127.0.0.1:4222 ./peer.token",
       "json": true,
       "handler": "CoordFederationHome",
-      "effects": "Adds a route to the named home instance. Use the home’s credential and the server identity required by the selected transport. Grant room membership and target access separately. See docs/coord-reference.md for federation setup.",
+      "effects": "Adds a route to the named home instance. Use the home’s credential and the server identity required by the selected transport. Grant room membership and target access separately. See docs/coord-reference.md for federation setup.\n\nNATS carries inter-instance traffic. Credentials stay on the host. A tailnet connection grants no instance or agent authority. Connections and reconnects check the selected server identity, host route and WireGuard reachability. Broker advertisements cannot add destinations. Subnet-router onward connections require Transport Layer Security (TLS). SafeYOLO does not fall back to another transport. Guests use their local Agent API.",
       "positionals": [
         5,
         6
@@ -3092,7 +3092,7 @@
             "--agent"
           ],
           "NAME",
-          "Filter by agent name."
+          "Select the Demo agent by name."
         ],
         [
           [
@@ -3802,7 +3802,7 @@
             "--preview"
           ],
           null,
-          "Show the planned changes and the current state of each role."
+          "Show the selected release, planned changes and compatibility checks."
         ],
         [
           [
@@ -4231,7 +4231,7 @@
       "json": false,
       "handler": "InstanceRun",
       "passthrough": true,
-      "effects": "Runs COMMAND with the selected CLI on PATH and with the temporary instance selected. It stops that instance’s agents, proxy and Coord before deleting the instance. The CLI returns COMMAND’s exit status.\n\nBy default, the runtime comes from the current installation. Use --reuse-guest-assets-from ROOT to select another installation. The value default uses ~/.safeyolo. Guest image hashes are checked before use. Configuration, credentials and federation start fresh.\n\nSIGINT and SIGTERM stop the command and clean up its instance. SIGKILL prevents cleanup. If cleanup cannot be verified, the CLI prints the retained path and recovery command.",
+      "effects": "Runs COMMAND with the selected CLI on PATH and with the temporary instance selected. It stops that instance’s agents, proxy and Coord before deleting the instance. The CLI returns COMMAND’s exit status.\n\nBy default, the runtime comes from the current installation. Use --reuse-guest-assets-from ROOT to select another installation. The value default uses ~/.safeyolo. Guest image hashes are checked before use. Configuration, credentials and federation start fresh.\n\nSIGINT and SIGTERM stop the command and clean up its instance. SIGKILL prevents cleanup. If cleanup cannot be verified, the CLI prints the retained path and recovery command.\n\nUse --runtime for a directory with bin/safeyolo and bin/safeyolo-proxy, or with those binaries directly. Guest hashes are pinned before the command and checked before each boot. Base images use read-only mounts and private overlays. Host prerequisites and source assets stay in place. Use --directory for a short path on disk; the default parent is /var/tmp. If a socket path is too long, the error gives a repair.",
       "positionals": [
         0,
         0
@@ -4294,7 +4294,7 @@
             "-a"
           ],
           "NAME",
-          "Filter by agent name."
+          "Select a saved Lab or name a new Lab."
         ],
         [
           [
@@ -4316,7 +4316,7 @@
             "-y"
           ],
           null,
-          "Remove the item without asking for confirmation."
+          "Create the Lab without asking for confirmation."
         ],
         [
           [
@@ -4389,7 +4389,7 @@
           "--relaunch"
         ]
       ],
-      "effects": "Starts or returns to a Lab in the selected instance. The instance needs a prepared guest and Lab assets. Use --agent to choose among existing Labs.\n\nOn Linux, Lab can copy the installed CLI and proxy into the guest’s read-only /safeyolo/lab-native share. Use --nested-assets to select another prepared Linux installation. This copy excludes the installation’s credentials and policy.\n\nThe controller proposes the experiment before changing the nested instance. Authenticate Codex in the Lab guest when needed.",
+      "effects": "Starts or returns to a Lab in the selected instance. The instance needs a prepared guest and Lab assets. Use --agent to choose among existing Labs.\n\nOn Linux, Lab can copy the installed CLI and proxy into the guest’s read-only /safeyolo/lab-native share. Use --nested-assets to select another prepared Linux installation. This copy excludes the installation’s credentials and policy.\n\nThe controller proposes the experiment before changing the nested instance. Authenticate Codex in the Lab guest when needed.\n\nOuter policy stays unchanged. Lab does not adopt other agents or sessions. The operator chooses how to authenticate Codex.",
       "positionals": [
         0,
         0
@@ -4412,7 +4412,7 @@
             "--yes"
           ],
           null,
-          "Remove the item without asking for confirmation."
+          "Apply the proposed host preparation without asking for confirmation."
         ],
         [
           [
@@ -4500,7 +4500,7 @@
       "example": "coord mattermost run",
       "json": false,
       "handler": "CoordMattermostRun",
-      "effects": "Runs the adapter in the foreground. With --once, runs one pass without issuing buttons. After an uncertain append, inspect the room before retrying.",
+      "effects": "Runs the adapter in the foreground. With --once, runs one pass without issuing buttons. After an uncertain append, inspect the room before retrying.\n\nThe adapter projects selected rooms for one authenticated operator. Coord remains the authority. An uncertain append is never sent again automatically.",
       "positionals": [
         0,
         0
@@ -4602,7 +4602,7 @@
       "example": "signals configure selection.json",
       "json": true,
       "handler": "SignalsConfigure",
-      "effects": "Validates and saves the host’s source and response rules. The running proxy applies those rules when it reads new evidence.",
+      "effects": "Validates and saves the host’s source and response rules. The running proxy applies those rules when it reads new evidence.\n\nAutomatic responses need a running proxy. Source credentials and endpoints stay outside guests. See docs/signals.md.",
       "positionals": [
         1,
         1
@@ -4647,7 +4647,7 @@
       "example": "signals publish advisories curl-advisory evidence.json",
       "json": true,
       "handler": "SignalsPublish",
-      "effects": "Validates FILE and writes it to the selected source’s NATS bucket. The broker checks the host credential’s write permission.",
+      "effects": "Validates FILE and writes it to the selected source’s NATS bucket. The broker checks the host credential’s write permission.\n\nThe source credential and endpoint stay outside guests. See docs/signals.md.",
       "positionals": [
         3,
         3
@@ -4677,7 +4677,7 @@
       "example": "signals sign-update checks.json publisher.der signed-checks.json",
       "json": true,
       "handler": "SignalsSignUpdate",
-      "effects": "Reads BUNDLE.json and writes SIGNED.json. Use an Ed25519 private key from signals keygen-update and keep it outside guest mounts. Publishing and adopting the update are separate steps. See docs/signals.md.",
+      "effects": "Reads BUNDLE.json and writes SIGNED.json. Use an Ed25519 private key from signals keygen-update and keep it outside guest mounts. Publishing and adopting the update are separate steps. See docs/signals.md.\n\nSigning does not execute or adopt the bundle.",
       "positionals": [
         3,
         3
@@ -6326,7 +6326,7 @@
       "example": "resources --offset 32",
       "json": true,
       "handler": "Resources",
-      "effects": "Shows which data uses retained storage, the capture backlog and recent proxy and NATS observations. Use --deep to inspect up to 64 MiB or 4,096 retained HTTP body references and request NATS details. Use resources stream NAME for consumers. Use --offset for the next page. The command displays metadata and leaves stored data in place.",
+      "effects": "Shows which data uses retained storage, the capture backlog and recent proxy and NATS observations. Use --deep to inspect up to 64 MiB or 4,096 retained HTTP body references and request NATS details. Use resources stream NAME for consumers. Use --offset for the next page. The command displays metadata and leaves stored data in place.\n\nThis view does not return payload content. Allocator inspection requires a separate stats?allocator=true API read.",
       "positionals": [
         0,
         0
@@ -6342,7 +6342,7 @@
             "--factory"
           ],
           "NAME",
-          "Use a JSON object with the approved Factory name and snapshot_id."
+          "Show agents from this approved Factory."
         ],
         [
           [
@@ -6517,7 +6517,7 @@
       ],
       "aliases": [],
       "example": "traffic websocket FLOW_ID --agent work --json",
-      "effects": "Get the flow ID from traffic list. Use --json to see the transcript and its\nmessage IDs. Read a message body with traffic message FLOW_ID NUMBER.",
+      "effects": "Get the flow ID from traffic list. Use --json to see the transcript and its\nmessage IDs. Read a message body with traffic message FLOW_ID MESSAGE_ID.",
       "json": true,
       "handler": "TrafficWebsocket",
       "positionals": [
@@ -7576,7 +7576,7 @@
       "example": "observations --details",
       "json": true,
       "handler": "Observations",
-      "effects": "Shows counters for the current runtime. Use --details for counters and histograms or --json for all fields. Use --instance and --runtime to check the recorded namespace. A reload keeps the counters. A runtime restart starts a new set.",
+      "effects": "Shows counters for the current runtime. Use --details for counters and histograms or --json for all fields. Use --instance and --runtime to check the recorded namespace. A reload keeps the counters. A runtime restart starts a new set.\n\nThese filters do not retrieve historical or per-agent measurements. Reading observations does not enable payload capture or storage.",
       "positionals": [
         0,
         0
@@ -7606,7 +7606,7 @@
       "example": "diagnose",
       "json": true,
       "handler": "Diagnose",
-      "effects": "Checks saved and active policy and audit availability without sending test traffic. You can still read local logs when model or diagnostic evidence is unavailable.",
+      "effects": "Checks saved and active policy and audit availability without sending test traffic. You can still read local logs when model or diagnostic evidence is unavailable.\n\nDirect policy commands also remain usable when the model or diagnostic evidence is unavailable.",
       "positionals": [
         0,
         0
@@ -8228,7 +8228,7 @@
       "aliases": [],
       "options": [],
       "example": "project show example",
-      "effects": "Shows the control snapshot selected by current policy. Later permission decisions remain in effect.",
+      "effects": "Shows the control snapshot selected by current policy. Later permission decisions remain in effect.\n\nReading this snapshot does not restore permissions, download dependencies or start an agent.",
       "json": true,
       "handler": "ProjectShow",
       "positionals": [
@@ -8266,7 +8266,7 @@
       ],
       "aliases": [],
       "example": "project run example",
-      "effects": "Starts the selected agents or Factory roles. Reuses healthy roles, saved identities and work already in progress. Reports missing authentication or runtime inputs before reporting readiness.",
+      "effects": "Starts the selected agents or Factory roles. Reuses healthy roles, saved identities and work already in progress. Reports missing authentication or runtime inputs before reporting readiness.\n\nFixed model arguments stay in place.",
       "json": true,
       "handler": "ProjectRun",
       "positionals": [
@@ -8292,7 +8292,7 @@
       ],
       "aliases": [],
       "example": "project brief example instructions --expected-revision 2",
-      "effects": "Updates the live room brief only at the expected revision. Reapplying the project leaves later brief edits in place.",
+      "effects": "Updates the live room brief only at the expected revision. Reapplying the project leaves later brief edits in place.\n\nA stale revision cannot replace a newer brief. A project does not need a brief.",
       "json": true,
       "handler": "ProjectBrief",
       "positionals": [
@@ -8464,7 +8464,7 @@
             "--state"
           ],
           "current|resolved|superseded|all",
-          "Show only work in this execution state."
+          "Filter current, resolved or superseded signals, or show all signals."
         ],
         [
           [
@@ -8565,7 +8565,7 @@
             "--expected-revision"
           ],
           "N",
-          "Use the current brief revision, or 0 to create it."
+          "Use the current revision of the signal that this correction replaces."
         ],
         [
           [
@@ -8604,7 +8604,7 @@
             "--expected-revision"
           ],
           "N",
-          "Use the current brief revision, or 0 to create it.",
+          "Use the current revision shown by coord signal show.",
           {
             "required": true,
             "repeatable": false
@@ -9142,7 +9142,7 @@
             "--ttl"
           ],
           "SECONDS",
-          "Set how long the port stays shared."
+          "Set how long the declared test context remains valid."
         ]
       ],
       "aliases": [],

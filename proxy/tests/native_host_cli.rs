@@ -4051,10 +4051,15 @@ fn help_uses_spec_lifecycle_names_and_keeps_run_as_an_alias() {
     assert!(output.status.success());
     let help = String::from_utf8(output.stdout).unwrap();
     let (_, commands) = help.split_once("\nCommands\n").unwrap();
-    let commands = commands.lines().take_while(|line| !line.is_empty()).collect::<Vec<_>>();
+    let commands = commands
+        .lines()
+        .take_while(|line| !line.is_empty())
+        .collect::<Vec<_>>();
     for required in ["add", "start", "attach", "diag", "config", "remove"] {
         assert!(
-            commands.iter().any(|line| line.split_whitespace().next() == Some(required)),
+            commands
+                .iter()
+                .any(|line| line.split_whitespace().next() == Some(required)),
             "{required}: {help}"
         );
     }

@@ -432,9 +432,7 @@ async fn run() -> Result<(), Error> {
             [operation, archive] if operation == "gunzip" => {
                 safeyolo_proxy::host_package::gunzip(Path::new(archive))
             }
-            [operation, input, first_flag, first, second_flag, second]
-                if operation == "gunzip" =>
-            {
+            [operation, input, first_flag, first, second_flag, second] if operation == "gunzip" => {
                 let (archive, expected) = if first_flag == "--save" && second_flag == "--sha256" {
                     (first, second)
                 } else if first_flag == "--sha256" && second_flag == "--save" {
