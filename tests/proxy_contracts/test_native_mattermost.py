@@ -1,4 +1,4 @@
-"""Native #818 G6 exchange/actions through installed CLI, HTTPS and real NATS.
+"""Native #818 G6 exchange/actions through native CLI, HTTPS and real NATS.
 
 Reuse the owned native instance, pinned NATS and CONNECT parent. The controlled
 Mattermost REST server supplies protocol shapes and uncertain outcomes. Python
@@ -41,13 +41,20 @@ from tests.proxy_contracts.test_native_coord_operator import (
     stream_control,
 )
 
-native_coord_instance = coord_fixture.instance
-
 BOT = "b" * 26
 HUMAN = "o" * 26
 CHANNEL = "c" * 26
 TOKEN = "synthetic-native-mattermost-token-never-in-diagnostics"
 SCHEMA = "safeyolo.coord.mattermost.operator/v1"
+
+
+@pytest.fixture
+def native_coord_instance(tmp_path):
+    # Mattermost consumes native commands and a real proxy/NATS, not a guest
+    # runtime or package installer. Reuse the existing source fixture.
+    with coord_fixture.coord_room_instance(tmp_path, source_fixture=True) as instance:
+        instance.root.chmod(0o700)
+        yield instance
 
 
 class Mattermost(ThreadingHTTPServer):
@@ -316,6 +323,8 @@ def daemon(instance):
         if process.poll() is None:
             process.terminate()
         stdout, stderr = process.communicate(timeout=10)
+        with (instance.root / "mattermost-process.log").open("ab") as log:
+            log.write((stdout + stderr).replace(TOKEN.encode(), b"<redacted>"))
         assert TOKEN.encode() not in stdout + stderr
         process.captured = stdout + stderr
 
