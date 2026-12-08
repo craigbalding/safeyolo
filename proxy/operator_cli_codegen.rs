@@ -12,8 +12,10 @@ fn list(value: &Value) -> &[Value] {
 }
 
 pub fn emit() {
-    let source = include_str!("operator-cli.json");
-    let spec: Value = serde_json::from_str(source).expect("parse operator-cli.json");
+    // A reused build script must read the current package's specification.
+    let source =
+        std::fs::read_to_string("../../operator-cli.json").expect("read operator-cli.json");
+    let spec: Value = serde_json::from_str(&source).expect("parse operator-cli.json");
     assert_eq!(spec["version"], 2, "unsupported operator CLI specification");
     let mut rust = String::from("// Generated from operator-cli.json.\n");
     writeln!(rust, "const SOURCE: &str = {source:?};").unwrap();
