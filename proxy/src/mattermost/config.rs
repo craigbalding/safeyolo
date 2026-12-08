@@ -12,6 +12,7 @@ pub(super) struct Room {
     pub name: String,
     pub channel: String,
     pub backfill: bool,
+    pub notification_agent_id: Option<String>,
 }
 #[derive(Clone)]
 pub(super) struct Actions {
@@ -282,10 +283,15 @@ impl Config {
         let mut names = BTreeSet::new();
         let mut channels = BTreeSet::new();
         for table in tables {
-            if table
-                .iter()
-                .any(|(k, _)| !["coord_room", "channel_id", "backfill"].contains(&k))
-            {
+            if table.iter().any(|(k, _)| {
+                ![
+                    "coord_room",
+                    "channel_id",
+                    "backfill",
+                    "notification_agent_id",
+                ]
+                .contains(&k)
+            }) {
                 return Err("unknown room mapping key".into());
             }
             let name = text(table.get("coord_room"), "coord_room")?.to_owned();
@@ -306,10 +312,18 @@ impl Config {
             let backfill = table
                 .get("backfill")
                 .map_or(Ok(false), |v| v.as_bool().ok_or("backfill must be boolean"))?;
+            let notification_agent_id = table
+                .get("notification_agent_id")
+                .map(|value| text(Some(value), "notification_agent_id"))
+                .transpose()?;
+            if notification_agent_id.is_some_and(|id| !coord_id(id, "ag-")) {
+                return Err("notification_agent_id must be a canonical Coord agent ID".into());
+            }
             rooms.push(Room {
                 name,
                 channel,
                 backfill,
+                notification_agent_id: notification_agent_id.map(str::to_owned),
             });
         }
         let action_keys = [

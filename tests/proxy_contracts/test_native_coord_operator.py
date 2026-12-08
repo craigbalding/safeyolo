@@ -51,10 +51,11 @@ effect='allow'
 '''
 
 
-@pytest.fixture
-def instance(tmp_path):
-    with native_instance(tmp_path, source=POLICY, agent_api=True) as instance:
-        instance.environment["SAFEYOLO_NATS_TEST_INSTANCE"] = f"native-chat-{tmp_path.name}"
+@contextmanager
+def coord_room_instance(directory, *, source_fixture=False):
+    with native_instance(directory, source=POLICY, agent_api=True, source_fixture=source_fixture,
+                         link_binaries=source_fixture, guest_assets=not source_fixture) as instance:
+        instance.environment["SAFEYOLO_NATS_TEST_INSTANCE"] = f"native-chat-{directory.name}"
         instance.environment["TERM"] = "xterm-256color"
         arguments = ["coord", "start"]
         if binary := os.environ.get("SAFEYOLO_COORD_NATS_BINARY"):
@@ -71,6 +72,12 @@ def instance(tmp_path):
             stopped = instance.cli("coord", "stop")
             assert stopped.returncode == 0, stopped.stderr
             assert json.loads(instance.cli("coord", "status").stdout)["state"] == "stopped"
+
+
+@pytest.fixture
+def instance(tmp_path):
+    with coord_room_instance(tmp_path) as instance:
+        yield instance
 
 
 def cli(instance, *args, input=None):
