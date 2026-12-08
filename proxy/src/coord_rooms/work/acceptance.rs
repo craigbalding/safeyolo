@@ -523,7 +523,11 @@ pub(crate) fn status_with_policy(
     }
     let (state, reason) = if work.output.is_none() {
         ("pending", "no_output")
-    } else if work.output.as_ref().unwrap().context != context::binding(work) {
+    } else if work
+        .output
+        .as_ref()
+        .is_some_and(|output| output.context != context::binding(work))
+    {
         ("pending", "context_changed")
     } else if approve && reject {
         (
