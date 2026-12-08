@@ -569,6 +569,7 @@ pub(super) fn request(args: &[String]) -> Result<(), Refusal> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::windows::state::tests::Scratch;
 
     fn vm_script_with_module_fixture(root: &Path, operation: &str) -> std::process::Output {
         // Redirect only the asserted system-directory lookup to real scratch
@@ -654,10 +655,10 @@ function Stop-VM {{
 
     #[test]
     fn embedded_script_discovers_versioned_system_modules_and_preserves_vm_selection() {
-        let root = tempfile::tempdir().unwrap();
-        let system_module = root.path().join("system/Hyper-V");
+        let root = Scratch::new();
+        let system_module = root.0.join("system/Hyper-V");
         write_hyperv_module(&system_module, "1.0.0.0");
-        let direct = vm_script_with_module_fixture(root.path(), "status");
+        let direct = vm_script_with_module_fixture(&root.0, "status");
         assert!(
             direct.status.success(),
             "{}",
@@ -671,9 +672,9 @@ function Stop-VM {{
         std::fs::remove_file(system_module.join("Hyper-V.psm1")).unwrap();
         write_hyperv_module(&system_module.join("2.0.0.0"), "2.0.0.0");
         write_hyperv_module(&system_module.join("1.1.0.0"), "1.1.0.0");
-        write_hyperv_module(&root.path().join("user/Hyper-V/99.0.0.0"), "99.0.0.0");
+        write_hyperv_module(&root.0.join("user/Hyper-V/99.0.0.0"), "99.0.0.0");
         for (operation, state) in [("status", "2.0.0.0"), ("power_off", "Off")] {
-            let result = vm_script_with_module_fixture(root.path(), operation);
+            let result = vm_script_with_module_fixture(&root.0, operation);
             assert!(
                 result.status.success(),
                 "{}",
@@ -687,10 +688,10 @@ function Stop-VM {{
 
     #[test]
     fn embedded_script_refuses_unavailable_system_module_without_user_fallback() {
-        let root = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(root.path().join("system/Hyper-V")).unwrap();
-        write_hyperv_module(&root.path().join("user/Hyper-V/99.0.0.0"), "99.0.0.0");
-        let result = vm_script_with_module_fixture(root.path(), "power_off");
+        let root = Scratch::new();
+        std::fs::create_dir_all(root.0.join("system/Hyper-V")).unwrap();
+        write_hyperv_module(&root.0.join("user/Hyper-V/99.0.0.0"), "99.0.0.0");
+        let result = vm_script_with_module_fixture(&root.0, "power_off");
         assert!(!result.status.success());
         assert!(result.stdout.is_empty());
         assert!(

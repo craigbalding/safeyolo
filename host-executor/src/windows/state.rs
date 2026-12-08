@@ -384,7 +384,7 @@ pub fn replace_state_file(source: &File, destination: &Path) -> io::Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use std::{
         io::{Read, Seek, Write},
@@ -392,9 +392,9 @@ mod tests {
         process::Command,
     };
 
-    struct Scratch(PathBuf);
+    pub(in crate::windows) struct Scratch(pub(in crate::windows) PathBuf);
     impl Scratch {
-        fn new() -> Self {
+        pub(in crate::windows) fn new() -> Self {
             let path = std::env::temp_dir().join(format!(
                 "safeyolo-state-{}-{}",
                 std::process::id(),
