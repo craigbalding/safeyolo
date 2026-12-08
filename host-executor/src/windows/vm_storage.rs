@@ -13,34 +13,9 @@ use std::{
 };
 use windows_sys::Win32::{
     Foundation::*,
-    Security::*,
     Storage::FileSystem::*,
-    System::{
-        SystemServices::PRIVILEGE_SET_ALL_NECESSARY,
-        WindowsProgramming::{DRIVE_NO_ROOT_DIR, DRIVE_REMOTE, DRIVE_UNKNOWN},
-    },
+    System::WindowsProgramming::{DRIVE_NO_ROOT_DIR, DRIVE_REMOTE, DRIVE_UNKNOWN},
 };
-
-fn bypasses_traverse(token: &security::Handle) -> io::Result<bool> {
-    let name = security::wide("SeChangeNotifyPrivilege").map_err(io::Error::other)?;
-    let mut luid = LUID::default();
-    if unsafe { LookupPrivilegeValueW(null(), name.as_ptr(), &mut luid) } == 0 {
-        return Err(io::Error::last_os_error());
-    }
-    let mut privileges = PRIVILEGE_SET {
-        PrivilegeCount: 1,
-        Control: PRIVILEGE_SET_ALL_NECESSARY,
-        Privilege: [LUID_AND_ATTRIBUTES {
-            Luid: luid,
-            Attributes: SE_PRIVILEGE_ENABLED,
-        }],
-    };
-    let mut allowed = 0;
-    if unsafe { PrivilegeCheck(token.0, &mut privileges, &mut allowed) } == 0 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(allowed != 0)
-}
 
 /// Lock each component from the drive root onwards before resolving its child.
 /// Checking only a canonical path or a leaf allows an ancestor junction swap.
@@ -49,11 +24,47 @@ struct SelectedPath {
     path: PathBuf,
 }
 
+fn open_component(
+    path: &Path,
+    access: u32,
+    directory: bool,
+) -> io::Result<(File, BY_HANDLE_FILE_INFORMATION)> {
+    let name = security::path_wide(path).map_err(io::Error::other)?;
+    // Data/traverse opens participate in sharing checks. Metadata-only opens
+    // cannot themselves hold a name against replacement.
+    let handle = unsafe {
+        CreateFileW(
+            name.as_ptr(),
+            access,
+            FILE_SHARE_READ,
+            null(),
+            OPEN_EXISTING,
+            FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS,
+            null_mut(),
+        )
+    };
+    if handle == INVALID_HANDLE_VALUE {
+        return Err(io::Error::last_os_error());
+    }
+    let file = unsafe { File::from_raw_handle(handle) };
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0
+        || (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY != 0) != directory
+    {
+        return Err(io::Error::other(
+            "selected VM path has a reparse point or the wrong file type",
+        ));
+    }
+    Ok((file, info))
+}
+
 impl SelectedPath {
     fn open(path: &str, directory: bool, token: &security::Handle) -> io::Result<Self> {
         let path = Path::new(path);
         security::absolute_local(path).map_err(io::Error::other)?;
-        let traverse = bypasses_traverse(token)?;
         let mut handles = Vec::new();
         let ancestors: Vec<_> = path.ancestors().collect();
         let root = security::path_wide(ancestors.last().unwrap()).map_err(io::Error::other)?;
@@ -67,60 +78,47 @@ impl SelectedPath {
         }
         for component in ancestors.iter().rev() {
             let leaf = *component == path;
-            let name = security::path_wide(component).map_err(io::Error::other)?;
-            let access = READ_CONTROL
-                | FILE_READ_ATTRIBUTES
-                | if leaf && directory {
-                    FILE_LIST_DIRECTORY
+            // Hold ancestors in the service's namespace without requiring the
+            // caller to list them. The caller's actual leaf open below applies
+            // Windows traversal, DACL and mandatory-integrity rules itself.
+            let (file, info) = open_component(
+                component,
+                if leaf && !directory {
+                    FILE_READ_ATTRIBUTES
                 } else {
-                    0
-                };
-            // No write/delete sharing: also prevent an in-place reparse-tag or
-            // VHDX parent-header change while the privileged consumer uses it.
-            let handle = unsafe {
-                CreateFileW(
-                    name.as_ptr(),
-                    access,
-                    FILE_SHARE_READ,
-                    null(),
-                    OPEN_EXISTING,
-                    FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS,
-                    null_mut(),
-                )
-            };
-            if handle == INVALID_HANDLE_VALUE {
-                return Err(io::Error::last_os_error());
-            }
-            let file = unsafe { File::from_raw_handle(handle) };
-            let mut info = BY_HANDLE_FILE_INFORMATION::default();
-            if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 {
-                return Err(io::Error::last_os_error());
-            }
-            if info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0
-                || (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY != 0) != (!leaf || directory)
-            {
-                return Err(io::Error::other(
-                    "selected VM path has a reparse point or the wrong file type",
-                ));
-            }
-            // A directory listing exposes names only. A disk will be writable
-            // by the VM and therefore requires both data rights, not just metadata.
-            let rights = if leaf {
-                if directory {
-                    FILE_LIST_DIRECTORY
-                } else {
-                    FILE_READ_DATA | FILE_WRITE_DATA
+                    FILE_TRAVERSE | FILE_READ_ATTRIBUTES
+                },
+                !leaf || directory,
+            )?;
+            if leaf {
+                let revert = security::impersonate(token).map_err(io::Error::other)?;
+                let (caller_file, caller_info) = open_component(
+                    path,
+                    FILE_READ_ATTRIBUTES
+                        | if directory {
+                            FILE_LIST_DIRECTORY
+                        } else {
+                            FILE_READ_DATA | FILE_WRITE_DATA
+                        },
+                    directory,
+                )?;
+                drop(revert);
+                // Per-logon drive aliases must not authorize one file and pass
+                // a different service-namespace file to the privileged consumer.
+                if (
+                    info.dwVolumeSerialNumber,
+                    info.nFileIndexHigh,
+                    info.nFileIndexLow,
+                ) != (
+                    caller_info.dwVolumeSerialNumber,
+                    caller_info.nFileIndexHigh,
+                    caller_info.nFileIndexLow,
+                ) {
+                    return Err(io::Error::other(
+                        "caller and service resolve the selected path to different files",
+                    ));
                 }
-            } else {
-                FILE_TRAVERSE
-            };
-            if (leaf || !traverse)
-                && security::granted(&file, token).map_err(io::Error::other)? & rights != rights
-            {
-                return Err(io::Error::new(
-                    io::ErrorKind::PermissionDenied,
-                    "connected Windows user lacks access to the selected VM path",
-                ));
+                handles.push(caller_file);
             }
             handles.push(file);
         }
@@ -170,6 +168,102 @@ mod tests {
     use super::*;
     use crate::windows::state::tests::Scratch;
     use std::{cell::Cell, os::windows::fs::OpenOptionsExt};
+    use windows_sys::Win32::{Security::*, System::Threading::*};
+
+    #[test]
+    fn disk_selection_reverts_before_calling_hyperv() {
+        let root = Scratch::new();
+        let path = root.0.join("disk.vhdx");
+        std::fs::write(&path, b"disk control; no VM").unwrap();
+        let request: VmRequest = serde_json::from_value(json!({
+            "vm_id":"00112233-4455-6677-8899-aabbccddeeff", "operation":"attach_disk",
+            "disk":path.to_str().unwrap()
+        }))
+        .unwrap();
+        let result = execute(&request, &security::token().unwrap(), |_| {
+            let mut raw = null_mut();
+            assert_eq!(
+                unsafe { OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, 1, &mut raw) },
+                0
+            );
+            assert_eq!(
+                io::Error::last_os_error().raw_os_error(),
+                Some(ERROR_NO_TOKEN as i32)
+            );
+            json!({"called":true})
+        });
+        assert_eq!(result, json!({"called":true}));
+    }
+
+    #[test]
+    fn low_integrity_caller_cannot_attach_a_medium_integrity_disk() {
+        use windows_sys::Win32::Security::Authorization::ConvertStringSidToSidW;
+        let root = Scratch::new();
+        let path = root.0.join("disk.vhdx");
+        std::fs::write(&path, b"medium integrity disk control; no VM").unwrap();
+        let source = security::token().unwrap();
+        let mut raw = null_mut();
+        assert_ne!(
+            unsafe {
+                DuplicateTokenEx(
+                    source.0,
+                    TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_IMPERSONATE | TOKEN_ADJUST_DEFAULT,
+                    null(),
+                    SecurityImpersonation,
+                    TokenImpersonation,
+                    &mut raw,
+                )
+            },
+            0
+        );
+        let low = security::Handle::new(raw, "low integrity test token").unwrap();
+        let sid_text = security::wide("S-1-16-4096").unwrap();
+        let mut raw = null_mut();
+        assert_ne!(
+            unsafe { ConvertStringSidToSidW(sid_text.as_ptr(), &mut raw) },
+            0
+        );
+        let sid = security::Local(raw);
+        let label = TOKEN_MANDATORY_LABEL {
+            Label: SID_AND_ATTRIBUTES {
+                Sid: sid.0,
+                Attributes: SE_GROUP_INTEGRITY,
+            },
+        };
+        assert_ne!(
+            unsafe {
+                SetTokenInformation(
+                    low.0,
+                    TokenIntegrityLevel,
+                    (&label as *const TOKEN_MANDATORY_LABEL).cast(),
+                    (size_of::<TOKEN_MANDATORY_LABEL>() as u32) + GetLengthSid(sid.0),
+                )
+            },
+            0
+        );
+        {
+            let _revert = security::impersonate(&low).unwrap();
+            File::open(&path).unwrap();
+            assert_eq!(
+                File::options()
+                    .write(true)
+                    .open(&path)
+                    .unwrap_err()
+                    .raw_os_error(),
+                Some(5)
+            );
+        }
+        let request: VmRequest = serde_json::from_value(json!({
+            "vm_id":"00112233-4455-6677-8899-aabbccddeeff", "operation":"attach_disk",
+            "disk":path.to_str().unwrap()
+        }))
+        .unwrap();
+        let result = execute(&request, &low, |_| {
+            panic!("integrity denial reached Hyper-V")
+        });
+        assert_eq!(result["win32_error"], 5, "{result}");
+        assert_eq!(result["uncertain"], false);
+    }
 
     #[test]
     fn owner_lists_real_project_pages_without_following_entries() {
@@ -304,7 +398,7 @@ mod tests {
         let result = execute(&request, &token, |_| {
             panic!("access-denied path reached Hyper-V")
         });
-        assert!(result["error"].as_str().unwrap().contains("lacks access"));
+        assert_eq!(result["win32_error"], 5, "{result}");
         assert_eq!(result["uncertain"], false);
     }
 }
@@ -325,5 +419,5 @@ pub(super) fn execute(
         }
         _ => return hyperv(request),
     };
-    result.unwrap_or_else(|error| json!({"error":error.to_string(),"uncertain":false}))
+    result.unwrap_or_else(|error| json!({"error":error.to_string(),"win32_error":error.raw_os_error(),"uncertain":false}))
 }

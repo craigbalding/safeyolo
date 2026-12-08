@@ -8,7 +8,7 @@ from tests.proxy_contracts.test_native_windows_vm import storage_requests
 
 
 class StorageObserverTests(unittest.TestCase):
-    def run_other(self, *, changed=False, path_error="connected Windows user lacks access"):
+    def run_other(self, *, changed=False, win32_error=5):
         args = SimpleNamespace(mode="storage-other", disk=Path("owner/disk.vhdx"),
                                project=Path("owner/project"), own_vm_id="other-vm")
         calls = []
@@ -22,7 +22,7 @@ class StorageObserverTests(unittest.TestCase):
             self.assertFalse(allowed)
             if name.startswith("other-path-"):
                 self.assertEqual(operands["vm_id"], args.own_vm_id)
-                return {"result": {"error": path_error}}
+                return {"result": {"error": "file access refused", "win32_error": win32_error}}
             return {"error": "VM is not enrolled for the connected Windows user"}
 
         storage_requests(args, request, None, None)
@@ -31,7 +31,9 @@ class StorageObserverTests(unittest.TestCase):
     def test_denial_requires_a_usable_own_vm_and_specific_file_access_refusal(self):
         self.run_other()
         with self.assertRaises(AssertionError):
-            self.run_other(path_error="VM is not enrolled for the connected Windows user")
+            self.run_other(win32_error=None)
+        with self.assertRaises(AssertionError):
+            self.run_other(win32_error=32)
 
     def test_changed_own_vm_after_refusal_cannot_pass(self):
         with self.assertRaises(AssertionError):

@@ -30,7 +30,7 @@ def storage_requests(args, request, capture, powershell):
         assert own["result"]["state"] == "Off" and own["result"]["disks"] == [], own
         for operation, operands in (("attach_disk", {"disk": disk}), ("list_project", {"project": project})):
             denied = request("other-path-" + operation, operation, vm_id=args.own_vm_id, allowed=False, **operands)
-            assert "lacks access" in denied["result"]["error"], denied
+            assert denied["result"].get("win32_error") == 5, denied
         final = request("other-own-final", "status", vm_id=args.own_vm_id, allowed=True)
         assert final["result"] == own["result"], final
         return

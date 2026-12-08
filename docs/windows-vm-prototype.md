@@ -45,24 +45,29 @@ operations refuse these fields. Supplied owners, remote hosts, commands and
 unknown JSON fields are refused.
 
 The client checks the connected pipe object's owner against the selected
-service SID before sending its request. It uses identification-level
-security quality of service so the endpoint can identify the caller without
-borrowing the caller's file or network authority. The service runs fixed,
+service SID before sending its request. Status and power control use
+identification-level security quality of service. Path operations explicitly
+permit local impersonation so Windows can enforce the caller's file access.
+An identification-only client cannot perform a path operation. The service runs fixed,
 embedded PowerShell code through the Windows system executable and Hyper-V
 module. It selects `Get-VM -Id` and passes that VM object to `Stop-VM -TurnOff`.
 Client text never becomes a script or command argument. `attach_disk` passes
 the selected VM object and checked path to `Add-VMHardDiskDrive`. Status
 returns the VM state and current attached disk paths.
 
-For path operations, the service retains the identification token after
-reverting. It evaluates Windows access checks against the actual opened
-objects. Listing requires directory-list access; attaching a disk requires
-file data read and write access. Ancestor traversal respects the token's
-enabled bypass-traverse privilege. It does not grant filesystem access just
-because a user owns the VM.
+For path operations, the service opens the selected objects while impersonating
+the connected caller, then reverts before invoking Hyper-V. Listing requires
+directory-list access; attaching a disk requires file data read and write
+access. Windows applies DACLs, mandatory integrity labels and traversal rules
+to those actual opens, using [named-pipe client impersonation](https://learn.microsoft.com/en-us/windows/win32/ipc/impersonating-a-named-pipe-client).
+VM ownership does not grant filesystem access.
 
 The service opens each local path component from the drive root and retains
-the handles until the operation completes. Reparse components, alternate data
+the handles until the operation completes. Ancestor traversal handles are
+opened by the service; the caller's separate data open enforces its own
+traversal rules without requiring ancestor listing. The selected leaf must
+have the same volume and file identity in both contexts, so a per-logon drive
+alias cannot authorize a different file. Reparse components, alternate data
 streams, remote/device paths and relative aliases refuse through the existing
 local-path checks. Handles exclude write/delete sharing to prevent rename,
 reparse-tag replacement and disk-header changes during privileged use.
@@ -111,7 +116,10 @@ cargo build --locked --manifest-path host-executor/Cargo.toml --bin safeyolo-hos
 The first controls exercise ownership and substitution with an observed
 backend callback. The Windows controls use real local pipes and token reads,
 with a simulated Hyper-V operation. Storage controls exercise real files, access
-checks, locking and pagination. Module controls simulate disk attachment and
+checks, locking and pagination. A low-integrity token can read the medium-integrity
+control file but cannot select it as a writable disk. Other controls require
+local impersonation for project listing and observe reversion before Hyper-V.
+Module controls simulate disk attachment and
 parent-image refusal. None is physical Hyper-V attachment proof. The
 existing standalone Windows GNU package lane can also produce a native x64
 executor; keep its actual compiler, target and profile distinct from MSVC.

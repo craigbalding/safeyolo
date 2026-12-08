@@ -23,7 +23,7 @@ use windows_sys::Win32::{
         Authorization::{
             ConvertStringSecurityDescriptorToSecurityDescriptorW, GetSecurityInfo, SE_FILE_OBJECT,
         },
-        OWNER_SECURITY_INFORMATION, RevertToSelf, TOKEN_DUPLICATE, TOKEN_QUERY,
+        OWNER_SECURITY_INFORMATION, TOKEN_DUPLICATE, TOKEN_QUERY,
     },
     Storage::FileSystem::*,
     System::{IO::*, Pipes::*, SystemInformation::GetSystemDirectoryW, Threading::*},
@@ -212,17 +212,7 @@ fn caller_token(pipe: BorrowedHandle<'_>) -> io::Result<security::Handle> {
     if unsafe { ImpersonateNamedPipeClient(pipe.as_raw_handle()) } == 0 {
         return Err(io::Error::last_os_error());
     }
-    struct Revert;
-    impl Drop for Revert {
-        fn drop(&mut self) {
-            // Continuing under an unexpected token is unsafe. Microsoft requires
-            // terminating the process when RevertToSelf fails.
-            if unsafe { RevertToSelf() } == 0 {
-                std::process::abort();
-            }
-        }
-    }
-    let revert = Revert;
+    let revert = security::Revert;
     let mut raw = null_mut();
     let result = if unsafe {
         OpenThreadToken(
@@ -494,13 +484,13 @@ pub(super) fn serve(config_path: &str, name: &str) -> Result<(), Refusal> {
     Ok(())
 }
 
-fn exchange(name: &str, server_sid: &str, frame: &[u8]) -> io::Result<Vec<u8>> {
+fn exchange(name: &str, server_sid: &str, frame: &[u8], qos: u32) -> io::Result<Vec<u8>> {
     let path = pipe_path(name)?;
     if unsafe { WaitNamedPipeW(path.as_ptr(), 5000) } == 0 {
         return Err(io::Error::last_os_error());
     }
-    // Identification lets the service query our SID without borrowing authority
-    // to access user files or to impersonate us against another service.
+    // Path operations explicitly delegate local file access to the authenticated
+    // service. Status and power control need only identification.
     let handle = unsafe {
         CreateFileW(
             path.as_ptr(),
@@ -508,7 +498,7 @@ fn exchange(name: &str, server_sid: &str, frame: &[u8]) -> io::Result<Vec<u8>> {
             0,
             null(),
             OPEN_EXISTING,
-            FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION,
+            FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | qos,
             null_mut(),
         )
     };
@@ -573,7 +563,17 @@ pub(super) fn request(args: &[String]) -> Result<(), Refusal> {
         RefusalCode::Arguments,
         "VM request exceeds 4096 bytes",
     )?;
-    let response = exchange(&args[1], &args[3], &frame).map_err(native::unavailable)?;
+    let qos = if serde_json::from_slice::<VmRequest>(&frame).is_ok_and(|request| {
+        matches!(
+            request.operation,
+            crate::vm::VmOperation::AttachDisk | crate::vm::VmOperation::ListProject
+        )
+    }) {
+        SECURITY_IMPERSONATION
+    } else {
+        SECURITY_IDENTIFICATION
+    };
+    let response = exchange(&args[1], &args[3], &frame, qos).map_err(native::unavailable)?;
     io::stdout()
         .write_all(&response)
         .map_err(native::unavailable)?;
@@ -791,7 +791,7 @@ function Add-VMHardDiskDrive {{
                 Err(error) => panic!("unexpected accept failure: {error}"),
             }
         });
-        let error = exchange(&name, "S-1-0-0", b"{}\n").unwrap_err();
+        let error = exchange(&name, "S-1-0-0", b"{}\n", SECURITY_IDENTIFICATION).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
         thread.join().unwrap();
     }
@@ -835,7 +835,7 @@ function Add-VMHardDiskDrive {{
                 .extend(extra.as_object().unwrap().clone());
             let mut frame = serde_json::to_vec(&request).unwrap();
             frame.push(b'\n');
-            let response = exchange(&name, &caller, &frame).unwrap();
+            let response = exchange(&name, &caller, &frame, SECURITY_IDENTIFICATION).unwrap();
             let response: Value = serde_json::from_slice(&response).unwrap();
             assert_eq!(response["caller_sid"], caller);
             assert_eq!(response["ok"], allowed);
@@ -844,40 +844,52 @@ function Add-VMHardDiskDrive {{
     }
 
     #[test]
-    fn identification_only_pipe_token_can_list_its_actual_project() {
-        let root = Scratch::new();
-        let project = root.0.join("project");
-        std::fs::create_dir(&project).unwrap();
-        std::fs::write(project.join("owner.txt"), b"ordinary project").unwrap();
-        let caller = security::identity(&security::token().unwrap())
-            .unwrap()
-            .principal;
-        let id = "00112233-4455-6677-8899-aabbccddeeff";
-        let name = format!("project-test-{}", std::process::id());
-        let pipe = create_pipe(&name).unwrap();
-        let mut config: VmConfig =
-            serde_json::from_value(json!({"vms":[{"vm_id":id,"owner_sid":caller}]})).unwrap();
-        config.validate().unwrap();
-        let thread = std::thread::spawn(move || {
-            connect(pipe.as_handle()).unwrap();
-            serve_one(pipe.as_handle(), &config, |request, token| {
-                vm_storage::execute(request, token, |_| panic!("project listing called Hyper-V"))
-            })
+    fn project_listing_requires_and_uses_file_impersonation() {
+        for (qos, allowed) in [
+            (SECURITY_IDENTIFICATION, false),
+            (SECURITY_IMPERSONATION, true),
+        ] {
+            let root = Scratch::new();
+            let project = root.0.join("project");
+            std::fs::create_dir(&project).unwrap();
+            std::fs::write(project.join("owner.txt"), b"ordinary project").unwrap();
+            let caller = security::identity(&security::token().unwrap())
+                .unwrap()
+                .principal;
+            let id = "00112233-4455-6677-8899-aabbccddeeff";
+            let name = format!("project-test-{}-{qos}", std::process::id());
+            let pipe = create_pipe(&name).unwrap();
+            let mut config: VmConfig =
+                serde_json::from_value(json!({"vms":[{"vm_id":id,"owner_sid":caller}]})).unwrap();
+            config.validate().unwrap();
+            let thread = std::thread::spawn(move || {
+                connect(pipe.as_handle()).unwrap();
+                serve_one(pipe.as_handle(), &config, |request, token| {
+                    vm_storage::execute(request, token, |_| {
+                        panic!("project listing called Hyper-V")
+                    })
+                })
+                .unwrap();
+            });
+            let mut frame = serde_json::to_vec(
+                &json!({"vm_id":id,"operation":"list_project","project":project.to_str().unwrap()}),
+            )
             .unwrap();
-        });
-        let mut frame = serde_json::to_vec(
-            &json!({"vm_id":id,"operation":"list_project","project":project.to_str().unwrap()}),
-        )
-        .unwrap();
-        frame.push(b'\n');
-        let response: Value =
-            serde_json::from_slice(&exchange(&name, &caller, &frame).unwrap()).unwrap();
-        assert_eq!(response["caller_sid"], caller);
-        assert_eq!(response["ok"], true, "{response}");
-        assert_eq!(
-            response["result"],
-            json!({"names":["owner.txt"],"more":false})
-        );
-        thread.join().unwrap();
+            frame.push(b'\n');
+            let response: Value =
+                serde_json::from_slice(&exchange(&name, &caller, &frame, qos).unwrap()).unwrap();
+            assert_eq!(response["caller_sid"], caller);
+            assert_eq!(response["ok"], allowed, "{response}");
+            if allowed {
+                assert_eq!(
+                    response["result"],
+                    json!({"names":["owner.txt"],"more":false})
+                );
+            } else {
+                assert!(response["result"]["error"].is_string());
+                assert_eq!(response["uncertain"], false);
+            }
+            thread.join().unwrap();
+        }
     }
 }

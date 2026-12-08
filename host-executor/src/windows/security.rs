@@ -69,6 +69,39 @@ impl Drop for Handle {
         }
     }
 }
+pub(super) struct Revert;
+impl Drop for Revert {
+    fn drop(&mut self) {
+        // Continuing under an unexpected token is unsafe. Microsoft requires
+        // terminating the process when RevertToSelf fails.
+        if unsafe { RevertToSelf() } == 0 {
+            std::process::abort();
+        }
+    }
+}
+pub(super) fn impersonate(token: &Handle) -> Result<Revert, Refusal> {
+    let kind = token_data(token, TokenType)?;
+    if unsafe { *kind.as_ptr().cast::<TOKEN_TYPE>() } == TokenImpersonation {
+        let level = token_data(token, TokenImpersonationLevel)?;
+        require(
+            unsafe { *level.as_ptr().cast::<SECURITY_IMPERSONATION_LEVEL>() }
+                >= SecurityImpersonation,
+            RefusalCode::Unavailable,
+            "VM path access requires the connected client's local impersonation permission",
+        )?;
+    }
+    let mut raw = null_mut();
+    check(
+        unsafe { DuplicateToken(token.0, SecurityImpersonation, &mut raw) },
+        "VM path token",
+    )?;
+    let token = Handle::new(raw, "VM path token")?;
+    check(
+        unsafe { SetThreadToken(null_mut(), token.0) },
+        "VM path impersonation",
+    )?;
+    Ok(Revert)
+}
 pub(crate) struct Local(pub *mut c_void);
 impl Drop for Local {
     fn drop(&mut self) {
@@ -549,13 +582,11 @@ pub(super) fn protected_path(
 pub(crate) fn private_file(path: &Path) -> Result<File, Refusal> {
     super::state::open_private_state_file(path).map_err(native::unavailable)
 }
-pub(super) fn granted(file: &File, token: &Handle) -> Result<u32, Refusal> {
+fn granted(file: &File, token: &Handle) -> Result<u32, Refusal> {
     let descriptor = descriptor(file.as_raw_handle())?;
     let mut impersonation = null_mut();
     check(
-        // ACL evaluation needs identification, including tokens supplied by
-        // identification-only pipe clients. It never impersonates file access.
-        unsafe { DuplicateToken(token.0, SecurityIdentification, &mut impersonation) },
+        unsafe { DuplicateToken(token.0, SecurityImpersonation, &mut impersonation) },
         "ACL check token",
     )?;
     let impersonation = Handle::new(impersonation, "ACL check token")?;
