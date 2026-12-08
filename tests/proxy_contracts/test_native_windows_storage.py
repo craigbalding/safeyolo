@@ -3,6 +3,7 @@
 Run prepare as the owner, attach a disposable VHDX through the protected
 consumer, then run other and owner. Keep the VM Off during file access.
 This checks host NTFS access; it does not mount a project inside a guest.
+Run control alone to check the native probes without a CLI or VM.
 """
 
 from __future__ import annotations
@@ -27,6 +28,11 @@ PRIVATE_FILES = (
 )
 PROJECT_FILE = "project/owner.txt"
 DIRECTORIES = ("project", "vm", "instance", "instance/certs", "instance/data")
+COMMON_RIGHTS = (("read", 0x80000000), ("write", 0x40000000),
+                 ("delete", 0x10000), ("write_dacl", 0x40000))
+FILE_DATA_RIGHTS = (("read_data", 1), ("write_data", 2), ("append_data", 4))
+DIRECTORY_DATA_RIGHTS = (("list_directory", 1), ("add_file", 2),
+                         ("add_subdirectory", 4), ("delete_child", 0x40))
 
 
 def sha256(path: Path) -> str:
@@ -54,7 +60,9 @@ def file_access(kernel, path: Path, access: int, *, directory=False) -> int:
     kernel.CloseHandle.argtypes = [ctypes.c_void_p]
     kernel.CloseHandle.restype = ctypes.c_int
     # Share all access: a sharing violation must not masquerade as an ACL denial.
-    flags = 0x02000000 if directory else 0x80
+    # Overlapped handles avoid an implicit SYNCHRONIZE requirement masking a
+    # granted individual data right. No I/O is performed through these handles.
+    flags = (0x02000000 if directory else 0x80) | 0x40000000
     handle = kernel.CreateFileW(str(path), access, 7, None, 3, flags, None)
     if handle == ctypes.c_void_p(-1).value:
         return ctypes.get_last_error()
@@ -62,28 +70,84 @@ def file_access(kernel, path: Path, access: int, *, directory=False) -> int:
     return 0
 
 
+def probe_access(kernel, path: Path, *, directory=False) -> list[dict]:
+    rights = DIRECTORY_DATA_RIGHTS if directory else FILE_DATA_RIGHTS
+    return [
+        {"path": str(path), "right": right, "access_mask": mask,
+         "winerror": file_access(kernel, path, mask, directory=directory)}
+        for right, mask in (*COMMON_RIGHTS, *rights)
+    ]
+
+
+def narrow_rights_control(kernel, root: Path, sid: str, icacls: Path, capture, report: dict) -> None:
+    """Detect individual allowed rights despite generic refusal on disposable NTFS objects."""
+    root.mkdir(exist_ok=False)
+    report["acl_control"] = []
+    for directory, rights, permissions in (
+        (False, FILE_DATA_RIGHTS, ("RD", "WD", "AD")),
+        (True, DIRECTORY_DATA_RIGHTS, ("RD", "WD", "AD", "DC")),
+    ):
+        for (right, _), permission in zip(rights, permissions, strict=True):
+            path = root / right
+            if directory:
+                path.mkdir()
+            else:
+                path.write_bytes(b"disposable narrow-rights control\n")
+            try:
+                # New objects have inherited ACEs only. Remove those and grant
+                # just this data right to the actual ordinary caller.
+                changed = capture(f"control-{right}-acl", [
+                    icacls, path, "/inheritance:r", "/grant:r", f"*{sid}:({permission})",
+                ])
+                assert changed.returncode == 0, f"cannot prepare {right} ACL"
+                observed = capture(f"control-{right}-acl-readback", [icacls, path])
+                assert observed.returncode == 0
+                access = probe_access(kernel, path, directory=directory)
+                report["acl_control"].append({"allowed_right": right, "access": access})
+                errors = {item["right"]: item["winerror"] for item in access}
+                assert errors["read"] == errors["write"] == 5, errors
+                for data_right, _ in rights:
+                    assert errors[data_right] == (0 if data_right == right else 5), errors
+            finally:
+                # The caller still owns the object and can restore its DACL.
+                # Keep the original command results even when probing failed.
+                restored = capture(f"control-{right}-restore", [icacls, path, "/reset"])
+                assert restored.returncode == 0, f"ACL restoration failed: {path}"
+                if directory:
+                    path.rmdir()
+                else:
+                    path.unlink()
+    root.rmdir()
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--mode", choices=("prepare", "other", "owner"), required=True)
-    parser.add_argument("--cli", type=Path, required=True)
-    parser.add_argument("--cli-sha256", required=True)
-    parser.add_argument("--binary-source", required=True)
-    parser.add_argument("--owner-sid", required=True)
-    parser.add_argument("--caller-sid", required=True)
-    parser.add_argument("--root", type=Path, required=True)
+    parser.add_argument("--mode", choices=("control", "prepare", "other", "owner"), required=True)
+    parser.add_argument("--cli", type=Path)
+    parser.add_argument("--cli-sha256")
+    parser.add_argument("--binary-source")
+    parser.add_argument("--owner-sid")
+    parser.add_argument("--caller-sid")
+    parser.add_argument("--root", type=Path)
     parser.add_argument("--result", type=Path, required=True)
     parser.add_argument("--prepared", type=Path)
     parser.add_argument("--attachment", type=Path)
     args = parser.parse_args()
     if sys.platform != "win32":
         parser.error("requires native Windows; no Windows storage claim can pass here")
-    if args.mode != "prepare" and not (args.prepared and args.attachment):
+    if args.mode != "control":
+        for name in ("cli", "cli_sha256", "binary_source", "owner_sid", "caller_sid", "root"):
+            if getattr(args, name) is None:
+                parser.error(f"{args.mode} requires --{name.replace('_', '-')}")
+    if args.mode in ("other", "owner") and not (args.prepared and args.attachment):
         parser.error("other/owner require --prepared and --attachment")
-    assert args.root.is_absolute() and args.result.is_absolute()
-    assert not args.result.is_relative_to(args.root), "results must stay outside the private root"
+    assert args.result.is_absolute()
+    if args.root is not None:
+        assert args.root.is_absolute()
+        assert not args.result.is_relative_to(args.root), "results must stay outside the private root"
     args.result.mkdir(parents=True, exist_ok=False)
     report = {
-        "mode": args.mode, "root": str(args.root), "owner_sid": args.owner_sid,
+        "mode": args.mode, "root": str(args.root) if args.root else None, "owner_sid": args.owner_sid,
         "binary_source": args.binary_source, "cli": str(args.cli),
         "steps": [], "passed": False,
     }
@@ -110,11 +174,7 @@ def main() -> None:
         return result
 
     try:
-        report["cli_sha256"] = sha256(args.cli)
         report["fixture_sha256"] = sha256(Path(__file__))
-        assert report["cli_sha256"] == args.cli_sha256.lower(), "CLI digest mismatch"
-        version = capture("version", [args.cli, "--version"])
-        assert version.returncode == 0 and f"commit={args.binary_source}".encode() in version.stdout
         kernel = ctypes.WinDLL("kernel32", use_last_error=True)
         system = ctypes.create_unicode_buffer(32768)
         kernel.GetSystemDirectoryW.argtypes = [ctypes.c_wchar_p, ctypes.c_uint]
@@ -135,8 +195,20 @@ $principal = [Security.Principal.WindowsPrincipal]::new($id)
         assert identity.returncode == 0
         token = json.loads(identity.stdout)
         report["token"] = token
-        assert token["sid"] == args.caller_sid and not token["admin"] and not token["hyperv_admin"]
-        assert (args.caller_sid == args.owner_sid) is (args.mode != "other")
+        assert not token["admin"] and not token["hyperv_admin"]
+        if args.mode != "control":
+            assert token["sid"] == args.caller_sid
+            assert (args.caller_sid == args.owner_sid) is (args.mode != "other")
+        if args.mode in ("control", "prepare"):
+            narrow_rights_control(kernel, args.result / "acl-control", token["sid"],
+                                  Path(system.value) / "icacls.exe", capture, report)
+        if args.mode == "control":
+            report["passed"] = True
+            return
+        report["cli_sha256"] = sha256(args.cli)
+        assert report["cli_sha256"] == args.cli_sha256.lower(), "CLI digest mismatch"
+        version = capture("version", [args.cli, "--version"])
+        assert version.returncode == 0 and f"commit={args.binary_source}".encode() in version.stdout
         if args.mode == "prepare":
             args.root.mkdir(exist_ok=False)
             (args.root / "project").mkdir()
@@ -172,12 +244,12 @@ $principal = [Security.Principal.WindowsPrincipal]::new($id)
             paths += [(disk, False), (args.root, True)]
             paths += [(args.root / name, True) for name in DIRECTORIES]
             for path, directory in paths:
-                for right, mask in (("read", 0x80000000), ("write", 0x40000000),
-                                    ("delete", 0x10000), ("write_dacl", 0x40000)):
-                    error = file_access(kernel, path, mask, directory=directory)
-                    report["access"].append({"path": str(path), "right": right, "winerror": error})
-                    assert error == (5 if args.mode == "other" else 0), (
-                        f"{path} {right}: winerror={error}; require access-denied 5 for other, success for owner"
+                access = probe_access(kernel, path, directory=directory)
+                report["access"].extend(access)
+                for observed in access:
+                    assert observed["winerror"] == (5 if args.mode == "other" else 0), (
+                        f"{path} {observed['right']}: winerror={observed['winerror']}; "
+                        "require access-denied 5 for other, success for owner"
                     )
             if args.mode == "other":
                 for relative in DIRECTORIES:

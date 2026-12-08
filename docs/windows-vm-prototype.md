@@ -200,6 +200,30 @@ external fixture needs no Rust build. Keep each result outside the private
 test root. Retain the source commit, binary version, SHA-256, commands and
 each phase's original result. Do not copy private files into the result.
 
+Before preparing real storage, check the probes in an ordinary Windows
+PowerShell session. Bind `$Python` and `$StorageFixture` to the verified
+runtime and candidate fixture. Bind `$ControlResult` to a new absolute,
+caller-writable result directory. The control creates seven disposable files
+and directories under that result. For each object, it grants the caller
+one individual data right and removes inherited permissions. The same probes
+must detect that allowed right while generic read and write requests refuse.
+The control restores inherited permissions and removes each disposable object,
+including after a probe failure. It retains command output and access results.
+It uses no SafeYOLO binary, private storage or VM:
+
+```powershell
+& $Python $StorageFixture --mode control --result $ControlResult
+if ($LASTEXITCODE -ne 0) { throw 'ACL control failed; inspect the retained result and restoration before continuing' }
+```
+
+Expected result: `result.json` has `passed: true` and seven `acl_control`
+entries. Each entry records the one allowed data right and access-denied
+error 5 for generic read and write. The `acl-control` scratch directory is
+gone. A failure leaves `passed: false`; inspect the retained commands before
+another attempt. The `prepare` phase also runs this control before creating
+the project or instance. This control proves probe sensitivity only; the
+two-account checks against actual storage remain required.
+
 In the enrolled owner's ordinary PowerShell session, bind `$Python`,
 `$StorageFixture` and `$Cli` to the verified executables and fixture.
 Bind `$CliHash` and `$BinarySource` to that CLI's SHA-256 and full build
@@ -268,14 +292,22 @@ if ($LASTEXITCODE -ne 0) { throw 'Storage probe failed; preserve this result bef
 Both sessions must lack enabled Administrators and Hyper-V Administrators
 membership. The other account must receive Windows access-denied error 5
 when opening the actual disk, project file, private files and their
-directories for read, write, delete or DACL changes. Directory enumeration,
+directories for generic read, generic write, delete or DACL changes. Separate
+file requests check read-data, write-data and append-data access. Separate
+directory requests check listing, adding a file, adding a subdirectory and
+deleting a child. These requests use overlapped handles without requesting
+`SYNCHRONIZE`, so a missing ancillary right cannot hide a granted data right.
+[Generic rights contain multiple permissions](https://learn.microsoft.com/en-us/windows/win32/fileio/file-security-and-access-rights);
+refusing a generic bundle alone does not establish data-access refusal.
+Directory enumeration,
 project-file creation and the native vault-list command must also refuse.
 A missing path or sharing violation fails the fixture.
 
 The owner must retain those access rights, read the vault's stored metadata,
 and edit then restore the project file. The owner compares the prepared
 files and attached-disk hash before and after the probes. The fixture never
-writes the VHDX or private key/token contents and never changes an ACL.
+writes the VHDX or private key/token contents. Only the sensitivity control's
+disposable objects have their ACLs changed; real storage ACLs stay unchanged.
 
 After saving both account results and the final host observations, the
 protected consumer removes only the recorded disposable VM and VHDX, then
