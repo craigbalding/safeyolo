@@ -229,6 +229,12 @@ def run(args):
         host("agent", "stop", args.target)
         restarted = start(args.target)
         run_id = restarted["run_id"]
+        readiness = shell(args.target, "sudo -n test -w /proc/sysrq-trigger", check=False)
+        report["fault_readiness"] = {"exit_code": readiness.returncode,
+            "stderr": readiness.stderr[-1200:]}
+        assert readiness.returncode == 0, (
+            "selected guest lacks the writable /proc/sysrq-trigger used by this controlled fault; "
+            "no fault operation was issued")
         boot = json.loads((root / "data/vm-incidents" / agent_id / "runs" / run_id / "boot.json").read_text())
         original_hash = hashlib.sha256(kernel.read_bytes()).hexdigest()
         assert boot["boot_artifacts_sha256"]["kernel"] == original_hash
@@ -241,7 +247,7 @@ def run(args):
                 "sudo -n sh -c 'echo c > /proc/sysrq-trigger'", "timeout_seconds": 5}}
         report["fault_operation"] = operation
         args.output.write_text(json.dumps(report, indent=2) + "\n")
-        request(args.support, "/support/operations", operation)
+        report["fault_response"] = request(args.support, "/support/operations", operation)
         fault = wait("explicit controlled kernel panic retained", lambda: incident("kernel_fault", run_id))
         assert fault["boot_artifacts_sha256"]["kernel"] == original_hash
         kernel.unlink()
