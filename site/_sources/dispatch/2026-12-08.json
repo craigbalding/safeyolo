@@ -42,6 +42,11 @@
               "kind": "pr",
               "label": "Help and discovery follow-up",
               "url": "https://github.com/craigbalding/safeyolo/pull/1940"
+            },
+            {
+              "kind": "document",
+              "label": "Browse the generated HTML CLI documentation",
+              "url": "https://safeyolo.com/cli/"
             }
           ]
         }
