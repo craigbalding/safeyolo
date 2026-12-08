@@ -31,7 +31,14 @@ fn open_component(
 ) -> io::Result<(File, BY_HANDLE_FILE_INFORMATION)> {
     let name = security::path_wide(path).map_err(io::Error::other)?;
     // Data/traverse opens participate in sharing checks. Metadata-only opens
-    // cannot themselves hold a name against replacement.
+    // cannot themselves hold a name against replacement. Only directory opens
+    // need backup semantics; a disk access check must use ordinary file access.
+    let flags = FILE_FLAG_OPEN_REPARSE_POINT
+        | if directory {
+            FILE_FLAG_BACKUP_SEMANTICS
+        } else {
+            0
+        };
     let handle = unsafe {
         CreateFileW(
             name.as_ptr(),
@@ -39,7 +46,7 @@ fn open_component(
             FILE_SHARE_READ,
             null(),
             OPEN_EXISTING,
-            FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS,
+            flags,
             null_mut(),
         )
     };
@@ -413,6 +420,19 @@ mod tests {
                 .raw_os_error(),
             Some(ERROR_ACCESS_DENIED as i32)
         );
+        {
+            // Match selection's token and exact rights without backup intent.
+            let _revert = security::impersonate(&token).unwrap();
+            assert_eq!(
+                File::options()
+                    .access_mode(FILE_READ_ATTRIBUTES | FILE_READ_DATA | FILE_WRITE_DATA)
+                    .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+                    .open(&path)
+                    .unwrap_err()
+                    .raw_os_error(),
+                Some(ERROR_ACCESS_DENIED as i32)
+            );
+        }
         let request: VmRequest = serde_json::from_value(json!({
             "vm_id":"00112233-4455-6677-8899-aabbccddeeff", "operation":"attach_disk",
             "disk":path.to_str().unwrap()
