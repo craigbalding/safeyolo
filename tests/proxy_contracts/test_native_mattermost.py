@@ -1025,10 +1025,17 @@ def test_native_uncertain_coord_reply_never_replays_after_restart(exchange, thre
             "unknown acceptance", "independent later reply"]
 
 
-def test_native_room_notifies_only_for_live_requests_from_configured_agent(exchange):
+@pytest.mark.parametrize("authority", ["both", "notification-only", "action-only"])
+def test_native_room_notifies_only_for_live_requests_from_configured_agent(exchange, authority):
     instance, remote = exchange
     config = instance.root / "coord-mattermost.toml"
-    config.write_text(config.read_text() + 'notification_agent_id="ag-' + 'a' * 32 + '"\n')
+    settings = config.read_text()
+    if authority == "notification-only":
+        settings = "\n".join(line for line in settings.splitlines() if not line.startswith(
+            ("action_listener_port=", "public_callback_base_url=", "trusted_action_agent_ids="))) + "\n"
+    if authority != "action-only":
+        settings += 'notification_agent_id="ag-' + 'a' * 32 + '"\n'
+    config.write_text(settings)
     agent_send(instance, semantic_body(), declared_content_type="text/plain")
     with daemon(instance):
         until(lambda: len(remote.projected()) == 1)
@@ -1042,16 +1049,62 @@ def test_native_room_notifies_only_for_live_requests_from_configured_agent(excha
         agent_send(instance, json.dumps(body), declared_content_type="text/plain")
     agent_send(instance, semantic_body(), sender="bob", declared_content_type="text/plain")
     agent_send(instance, "Routine factory health check @backlog.operator")
+    malformed = json.loads(semantic_body())
+    malformed["unknown"] = "ignored fields must not notify"
+    invalid_actions = json.loads(semantic_body())
+    invalid_actions["kind"] = "question"
+    for body, content_type in (
+        (json.dumps(malformed), "text/plain"),
+        (json.dumps(invalid_actions), "text/plain"),
+        (semantic_body().replace('"kind": "decision"', '"kind": "decision", "kind": "decision"'), "text/plain"),
+        (semantic_body(), "text/markdown"),
+    ):
+        agent_send(instance, body, declared_content_type=content_type)
+    no_approval = json.loads(semantic_body())
+    no_approval.update(title="No approval requested", allowed_actions=["acknowledge"])
+    agent_send(instance, json.dumps(no_approval), declared_content_type="text/plain")
 
     with daemon(instance):
-        until(lambda: len(remote.projected()) == 7)
+        until(lambda: len(remote.projected()) == 12)
         posts = remote.projected()
-        assert [message.splitlines()[0] for message in remote.notification_posts] == [
+        expected = [] if authority == "action-only" else [
             "@backlog.operator question", "@backlog.operator decision", "@backlog.operator high priority"
         ]
-        assert posts[2]["props"]["attachments"][0]["actions"][0]["id"] == "approve"
+        assert [message.splitlines()[0] for message in remote.notification_posts] == expected
+        buttons = posts[2]["props"]["attachments"][0]["actions"]
+        if authority == "notification-only":
+            assert buttons == []
+            assert ledger(instance, "SELECT COUNT(*) FROM action_capability") == 0
+            with pytest.raises(OSError):
+                socket.create_connection(("127.0.0.1", instance.callback_port), timeout=1)
+        else:
+            assert buttons[0]["id"] == "approve"
+            assert ledger(instance, "SELECT COUNT(*) FROM action_capability") == 3
+            until(lambda: healthy(instance))
+            payload = {"user_id": HUMAN, "channel_id": CHANNEL, "post_id": posts[2]["id"],
+                       "context": buttons[0]["integration"]["context"]}
+            assert callback(instance, dict(payload, user_id="x" * 26))[0] == 403
+            assert callback(instance, payload)[0] == 200
+            assert callback(instance, payload)[0] == 409
+            assert len(operator_requests(instance)) == 1
+            body = json.loads(operator_requests(instance)[0]["body"])
+            assert body["action"] == "approve"
+            assert body["correlation"]["mattermost_post_id"] == posts[2]["id"]
         assert "@all" not in posts[1]["props"]["attachments"][0]["text"]
-        assert "＠backlog.operator" in MarkdownIt("commonmark").render(posts[-1]["message"])
+        assert "＠backlog.operator" in MarkdownIt("commonmark").render(posts[6]["message"])
+        assert all(post["props"]["attachments"] == [] for post in posts[7:11])
+        requests = [query for method, path, query, _ in remote.requests
+                    if method == "POST" and path == "/api/v4/posts"]
+        assert requests.count({}) == len(expected)
+        assert requests.count({"silent": ["true"]}) == 12 - len(expected)
+        if authority != "action-only":
+            with remote.lock:
+                remote.human["username"] = "renamed.operator"
+            renamed = json.loads(semantic_body())
+            renamed.update(kind="question", title="Resolved current recipient", allowed_actions=[])
+            agent_send(instance, json.dumps(renamed), declared_content_type="text/plain")
+            until(lambda: len(remote.projected()) == 13)
+            assert remote.notification_posts[-1].splitlines()[0] == "@renamed.operator Resolved current recipient"
 
 
 def test_native_callback_wire_limits_and_untrusted_schema(exchange):

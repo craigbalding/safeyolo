@@ -7,10 +7,22 @@ on:
   workflow_dispatch:
     inputs:
       activity:
-        description: Build and stage, promote, inspect, attach smoke, or publish a selected layout
+        description: Build and stage, promote, override the wait, roll back, inspect, attach smoke, or publish a selected layout
         type: choice
-        options: [build-stage, promote, inspect, record-smoke, transport-fixture, custom-profile]
+        options: [build-stage, promote, promote-override, rollback, inspect, record-smoke, transport-fixture, custom-profile]
         default: build-stage
+      override_index:
+        description: Exact staged sha256 index digest (promote-override only)
+        type: string
+      override_reason:
+        description: Reason to skip the 48-hour wait (required for promote-override and retained in GHCR)
+        type: string
+      rollback_index:
+        description: Exact previously accepted sha256 index digest (rollback only)
+        type: string
+      rollback_reason:
+        description: Reason to restore the digest and pause this workflow (required for rollback and retained in GHCR)
+        type: string
       compatibility:
         description: Guest compatibility identifier (nightly uses v1)
         type: string
@@ -252,7 +264,7 @@ jobs:
 
   promote:
     # Independent of today's resolve/build/stage jobs, including their failures.
-    if: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && (github.event.schedule == '47 2 * * *' || inputs.activity == 'promote') }}
+    if: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && (github.event.schedule == '47 2 * * *' || (github.event_name == 'workflow_dispatch' && (inputs.activity == 'promote' || inputs.activity == 'promote-override'))) }}
     runs-on: ubuntu-24.04
     permissions:
       actions: read
@@ -270,14 +282,47 @@ jobs:
           CARGO_BUILD_JOBS: '1'
           SAFEYOLO_BUILD_REVISION: ${{ github.sha }}
         run: scripts/cargo_with_space.sh build --release --manifest-path proxy/Cargo.toml --locked --example verify_guest_oci
-      - name: Consider newest eligible retained candidate
+      - name: Verify and promote a staged guest
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           COMPATIBILITY: ${{ inputs.compatibility || 'v1' }}
+          ACTIVITY: ${{ inputs.activity }}
+          OVERRIDE_INDEX: ${{ inputs.override_index }}
+          OVERRIDE_REASON: ${{ inputs.override_reason }}
         run: |
           printf '%s' "$GH_TOKEN" | oras login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          override=()
+          if [[ "$ACTIVITY" == promote-override ]]; then
+            override=(--override-index="$OVERRIDE_INDEX" --override-reason="$OVERRIDE_REASON")
+          fi
           scripts/publish_guest_oci.sh --promote --compatibility "$COMPATIBILITY" --verifier proxy/target/release/examples/verify_guest_oci \
-            --work-directory "$RUNNER_TEMP"
+            --work-directory "$RUNNER_TEMP" "${override[@]}"
+
+  rollback:
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && inputs.activity == 'rollback' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: write
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install the maintained publisher
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          scripts/install_oras.sh "$RUNNER_TEMP/bin"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Pause publication and restore a previously accepted guest
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          COMPATIBILITY: ${{ inputs.compatibility }}
+          ROLLBACK_INDEX: ${{ inputs.rollback_index }}
+          ROLLBACK_REASON: ${{ inputs.rollback_reason }}
+        run: |
+          printf '%s' "$GH_TOKEN" | oras login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          scripts/publish_guest_oci.sh --rollback --compatibility "$COMPATIBILITY" \
+            --index="$ROLLBACK_INDEX" --reason="$ROLLBACK_REASON"
 
   inspect:
     if: ${{ github.event_name == 'workflow_dispatch' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && inputs.activity == 'inspect' }}
