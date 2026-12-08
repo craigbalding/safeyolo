@@ -200,6 +200,10 @@ pub fn command(args: Vec<String>) -> Result<(), Refusal> {
         println!(
             "serve uses the local pipe \\\\.\\pipe\\safeyolo-host-TARGET_ID.\nservice-install --name SCM_NAME --config ABSOLUTE_JSON --state ABSOLUTE_DIRECTORY --account DOMAIN\\user reads the service account password from stdin and creates a demand-start service. service-remove --name SCM_NAME marks only that service for deletion.\nservice --name SCM_NAME --config ABSOLUTE_JSON --state ABSOLUTE_DIRECTORY runs the selected configuration under the installed Windows Service account.\ncredential-store --name NAME --account DOMAIN\\user reads the workload password as UTF-8 from stdin and stores it in this executor account's Windows Credential Manager. credential-remove --name NAME removes it for this executor account.\nidentity --credential NAME prints the selected workload SID and stable groups.\nWindows requires a separate ordinary workload account and explicit broader filesystem, registry, network_ipc and delegated_services authority. Job Objects enforce process/resource lifetime, not those permissions.\nThe executor account needs SeImpersonatePrivilege or the assign-primary-token/quota privileges for native launch. Service installation and privileges remain explicit operator choices."
         );
+        #[cfg(windows)]
+        println!(
+            "vm-service --help describes the privileged Hyper-V prototype service. vm-request --help describes its ordinary-user status and hard power-off interface. No service is installed automatically."
+        );
         return Ok(());
     }
     require(

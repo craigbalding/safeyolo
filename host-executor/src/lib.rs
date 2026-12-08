@@ -20,6 +20,8 @@ mod semantics;
 pub mod server;
 #[cfg(unix)]
 mod unix_services;
+#[cfg(any(windows, test))]
+mod vm;
 #[cfg(windows)]
 pub mod windows;
 mod workflow;

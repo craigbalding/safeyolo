@@ -1732,3 +1732,7 @@ reason = "Experimental native Windows proxy and CLI handlers. The hosted Windows
 [[out_of_scope]]
 paths = ["tests/proxy_contracts/test_native_windows_console_fixture.py"]
 reason = "Windows lifecycle fixture controls with simulated console APIs and process waits. They check signal delivery, fixture refusals and shutdown failure capture, not native Windows behavior or shipped sandbox controls."
+
+[[out_of_scope]]
+paths = ["tests/proxy_contracts/test_native_windows_vm.py"]
+reason = "Experimental native Windows privileged VM interface. Its two ordinary-account phases need an explicitly prepared physical Hyper-V VM and service. It does not qualify shipped sandbox controls, guest isolation or a complete Windows agent backend."

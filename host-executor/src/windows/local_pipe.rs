@@ -24,6 +24,16 @@ use windows_sys::Win32::{
 };
 
 pub fn create_private_byte_pipe(name: &OsStr, first: bool) -> io::Result<OwnedHandle> {
+    let descriptor = security::private_descriptor().map_err(io::Error::other)?;
+    create_byte_pipe(name, first, PIPE_UNLIMITED_INSTANCES, &descriptor)
+}
+
+pub(super) fn create_byte_pipe(
+    name: &OsStr,
+    first: bool,
+    instances: u32,
+    descriptor: &security::Local,
+) -> io::Result<OwnedHandle> {
     let name: Vec<_> = name.encode_wide().chain([0]).collect();
     if name[..name.len() - 1].contains(&0) {
         return Err(io::Error::new(
@@ -31,7 +41,6 @@ pub fn create_private_byte_pipe(name: &OsStr, first: bool) -> io::Result<OwnedHa
             "NUL in pipe name",
         ));
     }
-    let descriptor = security::private_descriptor().map_err(io::Error::other)?;
     let attributes = SECURITY_ATTRIBUTES {
         nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
         lpSecurityDescriptor: descriptor.0,
@@ -50,7 +59,7 @@ pub fn create_private_byte_pipe(name: &OsStr, first: bool) -> io::Result<OwnedHa
                     0
                 },
             PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
-            PIPE_UNLIMITED_INSTANCES,
+            instances,
             65536,
             65536,
             0,

@@ -15,6 +15,7 @@ pub(crate) mod security;
 pub(crate) mod service;
 mod state;
 pub(crate) mod transport;
+mod vm_pipe;
 
 pub use host_process::{HostProcess, process_cpu};
 pub use local_pipe::socket_disconnected;
@@ -162,7 +163,10 @@ pub fn command(args: Vec<String>) -> Option<Result<(), Refusal>> {
             Ok(())
         })()),
         Some("service") => Some(service::dispatch(args[1..].to_vec())),
+        Some("vm-service") => Some(service::dispatch_vm(args[1..].to_vec())),
+        Some("vm-request") => Some(vm_pipe::request(&args[1..])),
         Some("service-install") => Some(service::install(&args[1..])),
+        Some("vm-service-install") => Some(service::install_vm(&args[1..])),
         Some("service-remove") => Some(service::remove(&args[1..])),
         Some("credential-remove") => Some(security::remove_credential(&args[1..])),
         _ => None,

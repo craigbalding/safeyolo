@@ -4174,6 +4174,10 @@ Windows lifecycle fixture controls with simulated console APIs and process waits
 
 - [`tests/proxy_contracts/test_native_windows_console_fixture.py`](../tests/proxy_contracts/test_native_windows_console_fixture.py)
 
+Experimental native Windows privileged VM interface. Its two ordinary-account phases need an explicitly prepared physical Hyper-V VM and service. It does not qualify shipped sandbox controls, guest isolation or a complete Windows agent backend.
+
+- [`tests/proxy_contracts/test_native_windows_vm.py`](../tests/proxy_contracts/test_native_windows_vm.py)
+
 
 ## Maintained guest and host pytest descriptions
 

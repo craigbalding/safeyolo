@@ -35,14 +35,32 @@ fn scm(access: u32) -> Result<ScHandle, Refusal> {
 }
 
 pub(super) fn install(args: &[String]) -> Result<(), Refusal> {
+    install_selected(args, false)
+}
+
+pub(super) fn install_vm(args: &[String]) -> Result<(), Refusal> {
+    if args == ["--help"] {
+        println!(
+            "vm-service-install --name SCM_NAME --config ABSOLUTE_JSON --pipe LOCAL_PIPE_NAME --account SERVICE_ACCOUNT\nReads the service password from stdin; LocalSystem uses empty input.\nRequires service-installation rights and protected executable/config paths.\nCreates a demand-start service without starting it or changing account privileges.\nUse sc.exe start SCM_NAME after checking the selected service account and Hyper-V setup."
+        );
+        return Ok(());
+    }
+    install_selected(args, true)
+}
+
+fn install_selected(args: &[String], vm: bool) -> Result<(), Refusal> {
     require(
         args.len() == 8
             && args[0] == "--name"
             && args[2] == "--config"
-            && args[4] == "--state"
+            && args[4] == if vm { "--pipe" } else { "--state" }
             && args[6] == "--account",
         RefusalCode::Arguments,
-        "service-install --name NAME --config ABSOLUTE_JSON --state ABSOLUTE_DIRECTORY --account DOMAIN\\user < service-password-on-stdin",
+        if vm {
+            "vm-service-install --name NAME --config ABSOLUTE_JSON --pipe LOCAL_PIPE_NAME --account SERVICE_ACCOUNT < service-password-on-stdin"
+        } else {
+            "service-install --name NAME --config ABSOLUTE_JSON --state ABSOLUTE_DIRECTORY --account DOMAIN\\user < service-password-on-stdin"
+        },
     )?;
     let executable = std::env::current_exe().map_err(native::unavailable)?;
     absolute_local(&executable)?;
@@ -50,15 +68,19 @@ pub(super) fn install(args: &[String]) -> Result<(), Refusal> {
     // path or ancestor writable by the workload before persisting it as a service.
     protected(&executable, false)?;
     protected(std::path::Path::new(&args[3]), false)?;
-    protected(std::path::Path::new(&args[5]), true)?;
+    if vm {
+        super::vm_pipe::validate_pipe_name(&args[5]).map_err(native::unavailable)?;
+    } else {
+        protected(std::path::Path::new(&args[5]), true)?;
+    }
     let words = [
         executable.to_string_lossy().into_owned(),
-        "service".into(),
+        if vm { "vm-service" } else { "service" }.into(),
         "--name".into(),
         args[1].clone(),
         "--config".into(),
         args[3].clone(),
-        "--state".into(),
+        if vm { "--pipe" } else { "--state" }.into(),
         args[5].clone(),
     ];
     let command = wide(
@@ -102,7 +124,7 @@ pub(super) fn install(args: &[String]) -> Result<(), Refusal> {
     println!(
         "{}",
         serde_json::json!({"service":args[1],"account":args[7],"installed":true,"started":false,
-        "next_action":"Ensure this service account owns the workload credential and has Log on as a service and the documented native-launch privileges; then use sc.exe start NAME."})
+        "next_action":if vm {"Verify this account's Hyper-V authority and the protected VM ownership config; then use sc.exe start NAME. Ordinary callers need neither administrator nor Hyper-V administrator membership."} else {"Ensure this service account owns the workload credential and has Log on as a service and the documented native-launch privileges; then use sc.exe start NAME."}})
     );
     Ok(())
 }
@@ -137,6 +159,7 @@ pub(super) fn remove(args: &[String]) -> Result<(), Refusal> {
 static STOP: AtomicBool = AtomicBool::new(false);
 static STATUS: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
 static ARGS: OnceLock<Vec<String>> = OnceLock::new();
+static VM_SERVICE: AtomicBool = AtomicBool::new(false);
 
 pub(crate) fn stopping() -> bool {
     STOP.load(Ordering::SeqCst)
@@ -204,6 +227,9 @@ unsafe extern "system" fn main(_: u32, _: *mut *mut u16) {
     STATUS.store(handle, Ordering::SeqCst);
     let result = (|| {
         status(SERVICE_START_PENDING, 0)?;
+        if VM_SERVICE.load(Ordering::SeqCst) {
+            return super::vm_pipe::serve(&args[3], &args[5]);
+        }
         server::command(vec![
             "serve".into(),
             "--config".into(),
@@ -226,11 +252,33 @@ unsafe extern "system" fn main(_: u32, _: *mut *mut u16) {
     STATUS.store(null_mut(), Ordering::SeqCst);
 }
 pub(super) fn dispatch(args: Vec<String>) -> Result<(), Refusal> {
+    dispatch_selected(args, false)
+}
+
+pub(super) fn dispatch_vm(args: Vec<String>) -> Result<(), Refusal> {
+    if args.as_slice() == ["--help"] {
+        println!(
+            "vm-service --name SCM_NAME --config ABSOLUTE_JSON --pipe LOCAL_PIPE_NAME\nRuns only under the explicitly installed Windows Service account.\nThe private config binds VM GUIDs to owner SIDs and is loaded once per start.\nThe local pipe permits status and hard power-off for the connected owner.\nInstallation, Hyper-V privileges and service start are separate operator actions."
+        );
+        return Ok(());
+    }
+    dispatch_selected(args, true)
+}
+
+fn dispatch_selected(args: Vec<String>, vm: bool) -> Result<(), Refusal> {
     require(
-        args.len() == 6 && args[0] == "--name" && args[2] == "--config" && args[4] == "--state",
+        args.len() == 6
+            && args[0] == "--name"
+            && args[2] == "--config"
+            && args[4] == if vm { "--pipe" } else { "--state" },
         RefusalCode::Arguments,
-        "service --name SCM_NAME --config ABSOLUTE_JSON --state ABSOLUTE_DIRECTORY",
+        if vm {
+            "vm-service --name SCM_NAME --config ABSOLUTE_JSON --pipe LOCAL_PIPE_NAME (SCM only; config changes require restart)"
+        } else {
+            "service --name SCM_NAME --config ABSOLUTE_JSON --state ABSOLUTE_DIRECTORY"
+        },
     )?;
+    VM_SERVICE.store(vm, Ordering::SeqCst);
     let mut name = wide(&args[1])?;
     ARGS.set(args)
         .map_err(|_| native::unavailable("service dispatcher already selected"))?;
