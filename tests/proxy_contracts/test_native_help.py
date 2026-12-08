@@ -51,7 +51,7 @@ def test_public_tree_matches_terminal_and_web_reference_without_state(tmp_path):
             assert discovery_cli(root, *words) == explicit, path
         if path in groups:
             rows = explicit.split("\nCommands\n", 1)[1].split("\n\n", 1)[0].splitlines()
-            children = {row.lstrip().split("  ", 1)[0] for row in rows if row.strip()}
+            children = {row.lstrip().split("  ", 1)[0] for row in rows if "  " in row.lstrip()}
             assert children == groups[path], path
         else:
             assert "\nCommands\n" not in explicit, path
