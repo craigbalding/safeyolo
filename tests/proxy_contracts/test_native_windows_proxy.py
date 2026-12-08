@@ -9,6 +9,7 @@ binaries. Such a control does not prove Windows behavior or Hyper-V isolation.
 from __future__ import annotations
 
 import contextlib
+import ctypes
 import http.client
 import json
 import os
@@ -67,6 +68,21 @@ try:
 finally:
     kernel.FreeConsole()
 """
+
+
+def start_proxy(proxy, config, log):
+    options = {}
+    if os.name == "nt":
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.SetConsoleCtrlHandler.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        kernel.SetConsoleCtrlHandler.restype = ctypes.c_int
+        # A new console inherits the launcher's Ctrl-C ignore attribute. Clear
+        # it before Popen so the proxy can receive its graceful-shutdown event.
+        if not kernel.SetConsoleCtrlHandler(None, False):
+            raise ctypes.WinError(ctypes.get_last_error())
+        options["creationflags"] = subprocess.CREATE_NEW_CONSOLE
+    return subprocess.Popen([proxy, "--config", config], stdin=subprocess.DEVNULL,
+                            stdout=log, stderr=log, **options)
 
 
 def wait_for_proxy_shutdown(process, ready, results, phase):
@@ -140,12 +156,7 @@ class NativeWindowsProxy(unittest.TestCase):
             process = None
             with log_path.open("wb") as log:
                 try:
-                    def start():
-                        options = {"creationflags": subprocess.CREATE_NEW_CONSOLE} if os.name == "nt" else {}
-                        return subprocess.Popen([proxy, "--config", config], stdin=subprocess.DEVNULL,
-                                                stdout=log, stderr=log, **options)
-
-                    process = start()
+                    process = start_proxy(proxy, config, log)
 
                     def control(reload=False):
                         if os.name != "nt":
@@ -264,7 +275,7 @@ class NativeWindowsProxy(unittest.TestCase):
                     control()
                     self.assertEqual(wait_for_proxy_shutdown(process, ready, results, "before restart"), 0)
                     self.assertFalse(ready.exists(), "shutdown retained a readiness marker")
-                    process = start()
+                    process = start_proxy(proxy, config, log)
                     state = observation(reload_id)
                     self.assertEqual(administration()[0], 200)
                     self.assertEqual([item["name"] for item in json.loads(command("credentials", "list").stdout)], ["probe"])

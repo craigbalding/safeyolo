@@ -1,4 +1,4 @@
-"""Check console delivery and retained shutdown failures without Windows APIs."""
+"""Check Windows fixture launch, console delivery and shutdown failure capture."""
 
 import contextlib
 import ctypes
@@ -14,9 +14,64 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from tests.proxy_contracts.test_native_windows_proxy import CONSOLE_EVENT, wait_for_proxy_shutdown
+from tests.proxy_contracts.test_native_windows_proxy import CONSOLE_EVENT, start_proxy, wait_for_proxy_shutdown
 
 PROXY_PID = 184700
+
+
+class ProxyLaunchFixture(unittest.TestCase):
+    def kernel_api(self):
+        api = SimpleNamespace(SetConsoleCtrlHandler=lambda callback, add: None)
+        api.SetConsoleCtrlHandler.argtypes = []
+        api.SetConsoleCtrlHandler.restype = None
+        return mock.create_autospec(api, spec_set=True)
+
+    def test_windows_launcher_clears_ctrl_c_ignore_before_each_spawn(self):
+        kernel = self.kernel_api()
+        kernel.SetConsoleCtrlHandler.return_value = True
+
+        def spawn(*args, **kwargs):
+            self.assertEqual(kernel.SetConsoleCtrlHandler.call_count, popen.call_count)
+            self.assertEqual(kernel.SetConsoleCtrlHandler.call_args, mock.call(None, False))
+            return mock.sentinel.proxy_process
+
+        with (
+            mock.patch.object(os, "name", "nt"),
+            mock.patch.multiple(ctypes, create=True,
+                                WinDLL=mock.create_autospec(ctypes.CDLL, return_value=kernel, spec_set=True)),
+            mock.patch.object(subprocess, "CREATE_NEW_CONSOLE", 0x10, create=True),
+            mock.patch.object(subprocess, "Popen", autospec=True, side_effect=spawn) as popen,
+        ):
+            for _ in range(2):
+                self.assertIs(start_proxy("proxy.exe", "config.toml", mock.sentinel.log), mock.sentinel.proxy_process)
+                popen.assert_called_with(["proxy.exe", "--config", "config.toml"], stdin=subprocess.DEVNULL,
+                                         stdout=mock.sentinel.log, stderr=mock.sentinel.log, creationflags=0x10)
+
+    def test_windows_reset_failure_does_not_spawn(self):
+        kernel = self.kernel_api()
+        kernel.SetConsoleCtrlHandler.return_value = 0
+        with (
+            mock.patch.object(os, "name", "nt"),
+            mock.patch.multiple(ctypes, create=True,
+                                WinDLL=mock.create_autospec(ctypes.CDLL, return_value=kernel, spec_set=True),
+                                WinError=lambda code: OSError(code, "Win32 fixture failure"),
+                                get_last_error=lambda: 87),
+            mock.patch.object(subprocess, "Popen", autospec=True) as popen,
+            self.assertRaisesRegex(OSError, "Win32 fixture failure"),
+        ):
+            start_proxy("proxy.exe", "config.toml", mock.sentinel.log)
+        popen.assert_not_called()
+
+    def test_unix_launcher_preserves_existing_process_options(self):
+        with (
+            mock.patch.object(os, "name", "posix"),
+            mock.patch.object(ctypes, "WinDLL", mock.create_autospec(ctypes.CDLL, spec_set=True), create=True) as native,
+            mock.patch.object(subprocess, "Popen", autospec=True) as popen,
+        ):
+            self.assertIs(start_proxy("proxy", "config.toml", mock.sentinel.log), popen.return_value)
+        native.assert_not_called()
+        popen.assert_called_once_with(["proxy", "--config", "config.toml"], stdin=subprocess.DEVNULL,
+                                      stdout=mock.sentinel.log, stderr=mock.sentinel.log)
 
 
 class ConsoleEventFixture(unittest.TestCase):
