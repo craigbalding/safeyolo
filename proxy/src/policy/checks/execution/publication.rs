@@ -300,6 +300,25 @@ async fn request(
         .0
 }
 
+#[cfg(not(unix))]
+async fn request_observed(
+    _runtime: &Runtime,
+    _state: &RuntimeState,
+    _publication: &Publication,
+    _method: &str,
+    _path: String,
+    _body: Value,
+) -> (std::result::Result<Value, Error>, Option<LocalRefusal>) {
+    (
+        Err(
+            "GitHub check publication requires the Unix job network transport; no request was sent"
+                .into(),
+        ),
+        None,
+    )
+}
+
+#[cfg(unix)]
 async fn request_observed(
     runtime: &Runtime,
     state: &RuntimeState,
