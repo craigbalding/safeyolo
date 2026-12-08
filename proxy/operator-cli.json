@@ -5021,7 +5021,7 @@
     },
     {
       "path": "coord work complete",
-      "args": "ROOM WORK_ID --expected-version N --expected-generation N [--short-result TEXT] [--operation-id ID]",
+      "args": "ROOM WORK_ID --expected-version N --expected-generation N [--short-result TEXT] [--operation-id ID] [--expected-context-generation N]",
       "purpose": "Mark a work item’s execution complete.",
       "options": [
         [
@@ -5059,6 +5059,13 @@
           ],
           "ID",
           "If you lose the reply, retry with this ID and the original inputs."
+        ],
+        [
+          [
+            "--expected-context-generation"
+          ],
+          "N",
+          "After context selection, use context_generation from coord work show. Reconcile retained results if it changed."
         ]
       ],
       "aliases": [],
@@ -6174,8 +6181,123 @@
       ]
     },
     {
+      "path": "coord work select-context",
+      "args": "ROOM WORK_ID --expected-version N --expected-generation N --expected-context-generation N (--record-set FILE --owner NAME --record-id ID | --clear true) --reason TEXT --operation-id ID",
+      "purpose": "Select or amend the exact outcome, criteria, profile and inputs for a work item.",
+      "options": [
+        [
+          [
+            "--expected-version"
+          ],
+          "N",
+          "Use the current version shown by coord work show.",
+          {
+            "required": true,
+            "repeatable": false
+          }
+        ],
+        [
+          [
+            "--expected-generation"
+          ],
+          "N",
+          "Use the current claim generation shown by coord work show.",
+          {
+            "required": true,
+            "repeatable": false
+          }
+        ],
+        [
+          [
+            "--reason"
+          ],
+          "TEXT",
+          "Explain the reason for this change.",
+          {
+            "required": true,
+            "repeatable": false
+          }
+        ],
+        [
+          [
+            "--operation-id"
+          ],
+          "ID",
+          "If you lose the reply, retry with this ID and the original inputs.",
+          {
+            "required": true,
+            "repeatable": false
+          }
+        ],
+        [
+          [
+            "--expected-context-generation"
+          ],
+          "N",
+          "Use context_generation from coord work show; 0 means no selection yet.",
+          {
+            "required": true,
+            "repeatable": false
+          }
+        ],
+        [
+          [
+            "--record-set"
+          ],
+          "FILE",
+          "Read exact UTF-8 safeyolo.record-set/v1 bytes. The command computes their digest and encodes them."
+        ],
+        [
+          [
+            "--owner"
+          ],
+          "NAME",
+          "Name the retention/security namespace. A name grants no access."
+        ],
+        [
+          [
+            "--record-id"
+          ],
+          "ID",
+          "Select a safeyolo.work-context/v1 record in the file."
+        ],
+        [
+          [
+            "--clear"
+          ],
+          "true",
+          "Explicitly clear the selection while retaining its amendment history."
+        ]
+      ],
+      "aliases": [],
+      "effects": "Changes the selected context and current satisfaction. Does not start execution, reopen completed work, transfer approval or grant access.",
+      "example": "coord work select-context backlog WORK_ID --expected-version 2 --expected-generation 1 --expected-context-generation 0 --record-set context.json --owner planning --record-id intent --reason 'Select the agreed outcome' --operation-id select-context-1",
+      "json": true,
+      "handler": "CoordWorkSelectContext",
+      "positionals": [
+        2,
+        2
+      ],
+      "one_of": [
+        [
+          "--record-set",
+          "--clear"
+        ]
+      ],
+      "requires": [
+        [
+          "--record-set",
+          "--owner"
+        ],
+        [
+          "--record-set",
+          "--record-id"
+        ]
+      ]
+    },
+    {
       "path": "coord work decide-acceptance",
-      "args": "ROOM WORK_ID --expected-version N --expected-generation N --expected-requirements-version N --expected-target-generation N --verdict approve|reject|abstain --summary TEXT [--evidence-refs JSON_ARRAY] [--operation-id ID]",
+      "args": "ROOM WORK_ID --expected-version N --expected-generation N --expected-requirements-version N --expected-target-generation N --verdict approve|reject|abstain --summary TEXT [--evidence-refs JSON_ARRAY] [--operation-id ID] [--expected-context-generation N]",
       "purpose": "Record a decision on whether to accept the current output.",
       "options": [
         [
@@ -6257,6 +6379,13 @@
           ],
           "ID",
           "If you lose the reply, retry with this ID and the original inputs."
+        ],
+        [
+          [
+            "--expected-context-generation"
+          ],
+          "N",
+          "After context selection, use context_generation from coord work show. Reconcile retained results if it changed."
         ]
       ],
       "aliases": [],
@@ -6335,9 +6464,28 @@
       "args": "[--agent NAME] [--headers] [--body] [--json]",
       "purpose": "Show HTTP requests and responses as they arrive.",
       "options": [
-        [["--agent", "-a"], "NAME", "Follow the selected agent. The default includes all agents."],
-        [["--headers"], null, "Include request and response headers in their original order."],
-        [["--body"], null, "Include chunks of the request and response bodies as they arrive."]
+        [
+          [
+            "--agent",
+            "-a"
+          ],
+          "NAME",
+          "Follow the selected agent. The default includes all agents."
+        ],
+        [
+          [
+            "--headers"
+          ],
+          null,
+          "Include request and response headers in their original order."
+        ],
+        [
+          [
+            "--body"
+          ],
+          null,
+          "Include chunks of the request and response bodies as they arrive."
+        ]
       ],
       "aliases": [],
       "example": "traffic follow --agent work --headers",
@@ -11358,12 +11506,26 @@
     "root_usage": "safeyolo [--instance-dir PATH | --config FILE] [--json] COMMAND",
     "group_usage": "safeyolo {path} COMMAND [OPTIONS]",
     "command_help": "Run safeyolo{path} COMMAND --help for options and examples.",
-    "start_here": ["agent list", "agent add", "status", "watch"],
+    "start_here": [
+      "agent list",
+      "agent add",
+      "status",
+      "watch"
+    ],
     "first_actions": {
-      "coord brief": ["show"],
-      "coord room": ["list"],
-      "factory": ["setup", "check"],
-      "logs": ["list"]
+      "coord brief": [
+        "show"
+      ],
+      "coord room": [
+        "list"
+      ],
+      "factory": [
+        "setup",
+        "check"
+      ],
+      "logs": [
+        "list"
+      ]
     },
     "group_purposes": {
       "agent": "Start, stop, attach to and configure agents.",
@@ -11419,7 +11581,16 @@
       "-h": "Show help for the selected command."
     },
     "global_details": "Explicit instance selection overrides SAFEYOLO_NATIVE_CONFIG_PATH, SAFEYOLO_CONFIG_DIR, SAFEYOLO_HOME, the installed executable’s instance, then ~/.safeyolo. Conflicting explicit selectors are refused. Human output remains the default when redirected. Help starts no services.",
-    "helpers": ["host", "host-package", "codex", "guest-command stage", "ssh-proxy", "test-context", "helper", "dispatch"]
+    "helpers": [
+      "host",
+      "host-package",
+      "codex",
+      "guest-command stage",
+      "ssh-proxy",
+      "test-context",
+      "helper",
+      "dispatch"
+    ]
   },
   "global_options": {
     "--config": "FILE",

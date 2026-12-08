@@ -86,6 +86,7 @@ pub(super) fn publication(
         check.check = Some(checks::Check {
             requester: actor.principal(),
             subject: subjects::Subject {
+                context: context::binding(work),
                 reference: subjects::SubjectRef::Output {
                     work_id: work.work_id.clone(),
                     target_generation: work.target_generation,

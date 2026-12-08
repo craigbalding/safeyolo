@@ -834,6 +834,8 @@ Metadata lives in [`controls.toml`](../tests/blackbox/controls.toml). The [assur
 
 **Current existence:** resolved witnesses listed below; no current run inferred.
 
+- [tests/proxy_contracts/test_native_work_context.py](../tests/proxy_contracts/test_native_work_context.py#L89) — Native process; Linux/macOS; host identity. Evidence: Owned HTTP origins; real native executable.
+  Exact identities: [source inventory](#witness-tests-proxy-contracts-test-native-work-context-py).
 - [tests/proxy_contracts/test_native_coord_operator.py](../tests/proxy_contracts/test_native_coord_operator.py#L106) — Native process; Linux/macOS; host identity. Evidence: Owned HTTP origins; real native executable.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-native-coord-operator-py).
 - [tests/proxy_contracts/test_installed_coord_events.py](../tests/proxy_contracts/test_installed_coord_events.py#L24) — Native process; Linux/macOS; host identity. Evidence: Owned HTTP origins; real native executable.
@@ -1162,6 +1164,8 @@ Metadata lives in [`controls.toml`](../tests/blackbox/controls.toml). The [assur
 
 **Current existence:** resolved witnesses listed below; no current run inferred.
 
+- [tests/proxy_contracts/test_native_work_context.py](../tests/proxy_contracts/test_native_work_context.py#L89) — Native process; Linux/macOS; host identity. Evidence: Owned HTTP origins; real native executable.
+  Exact identities: [source inventory](#witness-tests-proxy-contracts-test-native-work-context-py).
 - [tests/proxy_contracts/test_native_coord_operator.py](../tests/proxy_contracts/test_native_coord_operator.py#L106) — Native process; Linux/macOS; host identity. Evidence: Owned HTTP origins; real native executable.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-native-coord-operator-py).
 - [tests/proxy_contracts/test_installed_coord_events.py](../tests/proxy_contracts/test_installed_coord_events.py#L24) — Native process; Linux/macOS; host identity. Evidence: Owned HTTP origins; real native executable.
@@ -2411,6 +2415,13 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 - [`tests/proxy_contracts/test_desktop_waiting_page.py::test_unknown_inspection_stale_results_and_deliberate_close`](../tests/proxy_contracts/test_desktop_waiting_page.py#L249)
 - [`tests/proxy_contracts/test_desktop_waiting_page.py::test_viewer_failures_reach_a_bounded_stage_and_leave_diagnostics`](../tests/proxy_contracts/test_desktop_waiting_page.py#L285)
 - [`tests/proxy_contracts/test_desktop_waiting_page.py::test_unusable_origin_observation_is_distinct_from_no_response`](../tests/proxy_contracts/test_desktop_waiting_page.py#L300)
+
+<a id="witness-tests-proxy-contracts-test-native-work-context-py"></a>
+### [`tests/proxy_contracts/test_native_work_context.py`](../tests/proxy_contracts/test_native_work_context.py)
+
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+
+- [`tests/proxy_contracts/test_native_work_context.py::test_context_amendment_preserves_history_and_requires_explicit_continuation`](../tests/proxy_contracts/test_native_work_context.py#L89)
 
 <a id="witness-tests-proxy-contracts-test-native-coord-operator-py"></a>
 ### [`tests/proxy_contracts/test_native_coord_operator.py`](../tests/proxy_contracts/test_native_coord_operator.py)

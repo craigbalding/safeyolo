@@ -10,6 +10,7 @@ pub(crate) mod attestations;
 pub(crate) mod automatic;
 pub(crate) mod challenges;
 pub(crate) mod checks;
+pub(crate) mod context;
 pub(crate) mod continuation;
 mod factory_policy;
 pub(crate) mod github;
@@ -107,7 +108,18 @@ pub(crate) enum Mutation {
         work_id: String,
         expected_version: i64,
         expected_generation: i64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expected_context_generation: Option<i64>,
         short_result: Option<String>,
+    },
+    SelectContext {
+        work_id: String,
+        expected_version: i64,
+        expected_generation: i64,
+        expected_context_generation: i64,
+        #[serde(deserialize_with = "context::required_input")]
+        context: Option<context::Input>,
+        reason: String,
     },
     Continue {
         work_id: String,
@@ -127,6 +139,8 @@ pub(crate) enum Mutation {
         expected_version: i64,
         expected_generation: i64,
         expected_target_generation: i64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expected_context_generation: Option<i64>,
         target_ref: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         artifact_base64: Option<String>,
@@ -259,6 +273,8 @@ pub(crate) enum Mutation {
         expected_generation: i64,
         expected_requirements_version: i64,
         expected_target_generation: i64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expected_context_generation: Option<i64>,
         verdict: attestations::Verdict,
         summary: String,
         #[serde(default)]
@@ -272,6 +288,10 @@ pub(crate) struct Work {
     pub room_id: String,
     pub title: String,
     pub external_ref: Option<String>,
+    #[serde(default)]
+    pub context_generation: i64,
+    #[serde(default)]
+    pub selected_context: Option<context::Selection>,
     #[serde(default)]
     pub assignee: Option<subjects::Principal>,
     #[serde(default)]
@@ -385,9 +405,11 @@ pub(crate) fn read_at_version(
     let document: Option<String> = tx.query_row(
         "SELECT document_json FROM coord_work_revisions WHERE room_id=?1 AND work_id=?2 AND version=?3",
         params![room_id,work_id,version], |r|r.get(0)).optional()?;
-    Ok(serde_json::from_str(&document.ok_or_else(|| {
-        WorkError(404, "work revision not found".into())
-    })?)?)
+    let mut value: Value = serde_json::from_str(
+        &document.ok_or_else(|| WorkError(404, "work revision not found".into()))?,
+    )?;
+    context::describe(&serde_json::from_value(value.clone())?, &mut value)?;
+    Ok(value)
 }
 
 pub(crate) fn list(
@@ -479,7 +501,8 @@ pub(crate) fn describe_with_policy(
     } else {
         None
     };
-    let mut value = serde_json::to_value(work)?;
+    let mut value = serde_json::to_value(&work)?;
+    context::describe(&work, &mut value)?;
     value["acceptance_status"] = acceptance_status;
     if let Some(status) = status {
         value["review_status"] = status;
@@ -499,6 +522,8 @@ fn new_work(
         room_id: room_id.into(),
         title,
         external_ref,
+        context_generation: 0,
+        selected_context: None,
         assignee: None,
         factory: None,
         target_ref: None,
@@ -551,9 +576,13 @@ fn validate_request(
     operation: Option<&str>,
 ) -> Result<MutationRequest, WorkError> {
     let room_id = authorize(conn, room, actor, true)?;
-    if matches!(mutation, Mutation::Continue { .. }) && operation.is_none() {
+    if matches!(
+        mutation,
+        Mutation::Continue { .. } | Mutation::SelectContext { .. }
+    ) && operation.is_none()
+    {
         return Err(invalid(
-            "continuation requires a caller-selected operation ID",
+            "continuation and context selection require a caller-selected operation ID",
         ));
     }
     let generated = match mutation {
@@ -919,6 +948,21 @@ fn prepare_change(
                 }
             }
             match mutation {
+                Mutation::SelectContext {
+                    expected_context_generation,
+                    context,
+                    reason,
+                    ..
+                } => {
+                    context::select(
+                        &mut work,
+                        actor,
+                        expected_context_generation,
+                        context,
+                        reason,
+                        changed_at,
+                    )?;
+                }
                 Mutation::ResolveAction {
                     obligation_id,
                     outcome,
@@ -988,23 +1032,27 @@ fn prepare_change(
                 Mutation::DecideAcceptance {
                     expected_requirements_version,
                     expected_target_generation,
+                    expected_context_generation,
                     verdict,
                     summary,
                     evidence_refs,
                     ..
-                } => acceptance::decide(
-                    conn,
-                    &mut work,
-                    actor,
-                    expected_requirements_version,
-                    expected_target_generation,
-                    verdict,
-                    summary,
-                    evidence_refs,
-                    changed_at,
-                    validation,
-                    configured.policy.as_deref(),
-                )?,
+                } => {
+                    context::expect(&work, expected_context_generation)?;
+                    acceptance::decide(
+                        conn,
+                        &mut work,
+                        actor,
+                        expected_requirements_version,
+                        expected_target_generation,
+                        verdict,
+                        summary,
+                        evidence_refs,
+                        changed_at,
+                        validation,
+                        configured.policy.as_deref(),
+                    )?;
+                }
                 Mutation::AnswerCheck {
                     verdict,
                     summary,
@@ -1060,6 +1108,7 @@ fn prepare_change(
                 }
                 Mutation::PublishOutput {
                     expected_target_generation,
+                    expected_context_generation,
                     target_ref,
                     artifact_base64,
                     execution_outcome,
@@ -1067,6 +1116,7 @@ fn prepare_change(
                     evidence_refs,
                     ..
                 } => {
+                    context::expect(&work, expected_context_generation)?;
                     outputs::publish(
                         &mut work,
                         actor,
@@ -1227,7 +1277,13 @@ fn prepare_change(
                         ));
                     }
                     work.state = if action == "release" { "open" } else { "done" }.into();
-                    if let Mutation::Complete { short_result, .. } = mutation {
+                    if let Mutation::Complete {
+                        short_result,
+                        expected_context_generation,
+                        ..
+                    } = mutation
+                    {
+                        context::expect(&work, expected_context_generation)?;
                         if work.check.is_some() || work.challenge.is_some() {
                             return Err(conflict(
                                 "use answer_check or respond_challenge to complete assigned review work",
