@@ -1486,15 +1486,15 @@ owner = "proxy/src/coord_rooms/work/tests.rs"
 paths = ["tests/proxy_contracts/test_check_publication_work.py"]
 controls = ["BB-29", "BB-32"]
 kind = "pytest"
-scope = "Native Work API and installed proxy; controlled missing service grants"
-adapter = "Execution completion, generated independent review and held publication acceptance; upstream contact counter"
+scope = "Native Work and named-check APIs with the installed proxy; controlled missing service grants"
+adapter = "Execution settlement, generated independent review, held publication acceptance, caller input confinement and refused worker amendments/self-approval; upstream contact counter"
 
 [[witnesses]]
 paths = ["tests/proxy_contracts/test_check_publication_recovery.py"]
 controls = ["BB-29", "BB-32"]
 kind = "pytest"
-scope = "Native Work API, prepared Linux process jobs and owned HTTPS provider; requires SAFEYOLO_PUBLICATION_JOB_ROOT"
-adapter = "Qualifying and failing verifier findings, exact receipts, independent acceptance, changes during provider I/O, duplicate delivery, lost acknowledgment/restart and failed local commit; local contract evidence, no live GitHub enforcement"
+scope = "Native Work API and owned HTTPS provider; job execution requires SAFEYOLO_PUBLICATION_JOB_ROOT, preflight refusals require no guest runtime"
+adapter = "Additional adopted consumer, pinned inputs, read-only evidence, host token renewal/credential refusal, qualifying/failing findings, exact receipts, independent acceptance, provider-I/O changes, duplicate delivery, lost acknowledgment/restart and failed local commit; local contract evidence, no live GitHub enforcement"
 
 [[witnesses]]
 paths = ["tests/proxy_contracts/test_local_api_authorization.py::test_invalid_policy_startup_refuses_and_reload_keeps_denial"]

@@ -1063,9 +1063,9 @@ Metadata lives in [`controls.toml`](../tests/blackbox/controls.toml). The [assur
   Exact identities: [source inventory](#witness-proxy-src-policy-checks-execution-tests-rs).
 - [proxy/src/coord_rooms/work/automatic_tests.rs](../proxy/src/coord_rooms/work/automatic_tests.rs#L514) — Native Work and HTTP service boundaries; process fixtures. Evidence: Real proxy/SQLite with independent helper-launch and service/effect counters; crash child and restart; uncertain dispatch is never automatically replayed.
   Exact identities: [source inventory](#witness-proxy-src-coord-rooms-work-automatic-tests-rs).
-- [tests/proxy_contracts/test_check_publication_work.py](../tests/proxy_contracts/test_check_publication_work.py#L83) — Native Work API and installed proxy; controlled missing service grants. Evidence: Execution completion, generated independent review and held publication acceptance; upstream contact counter.
+- [tests/proxy_contracts/test_check_publication_work.py](../tests/proxy_contracts/test_check_publication_work.py#L83) — Native Work and named-check APIs with the installed proxy; controlled missing service grants. Evidence: Execution settlement, generated independent review, held publication acceptance, caller input confinement and refused worker amendments/self-approval; upstream contact counter.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-check-publication-work-py).
-- [tests/proxy_contracts/test_check_publication_recovery.py](../tests/proxy_contracts/test_check_publication_recovery.py#L305) — Native Work API, prepared Linux process jobs and owned HTTPS provider; requires SAFEYOLO_PUBLICATION_JOB_ROOT. Evidence: Qualifying and failing verifier findings, exact receipts, independent acceptance, changes during provider I/O, duplicate delivery, lost acknowledgment/restart and failed local commit; local contract evidence, no live GitHub enforcement.
+- [tests/proxy_contracts/test_check_publication_recovery.py](../tests/proxy_contracts/test_check_publication_recovery.py#L325) — Native Work API and owned HTTPS provider; job execution requires SAFEYOLO_PUBLICATION_JOB_ROOT, preflight refusals require no guest runtime. Evidence: Additional adopted consumer, pinned inputs, read-only evidence, host token renewal/credential refusal, qualifying/failing findings, exact receipts, independent acceptance, provider-I/O changes, duplicate delivery, lost acknowledgment/restart and failed local commit; local contract evidence, no live GitHub enforcement.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-check-publication-recovery-py).
 
 ### BB-30 — Managed feeds
@@ -1186,9 +1186,9 @@ Metadata lives in [`controls.toml`](../tests/blackbox/controls.toml). The [assur
   Exact identities: [source inventory](#witness-proxy-src-policy-checks-execution-tests-rs).
 - [proxy/src/coord_rooms/work/automatic_tests.rs](../proxy/src/coord_rooms/work/automatic_tests.rs#L514) — Native Work and HTTP service boundaries; process fixtures. Evidence: Real proxy/SQLite with independent helper-launch and service/effect counters; crash child and restart; uncertain dispatch is never automatically replayed.
   Exact identities: [source inventory](#witness-proxy-src-coord-rooms-work-automatic-tests-rs).
-- [tests/proxy_contracts/test_check_publication_work.py](../tests/proxy_contracts/test_check_publication_work.py#L83) — Native Work API and installed proxy; controlled missing service grants. Evidence: Execution completion, generated independent review and held publication acceptance; upstream contact counter.
+- [tests/proxy_contracts/test_check_publication_work.py](../tests/proxy_contracts/test_check_publication_work.py#L83) — Native Work and named-check APIs with the installed proxy; controlled missing service grants. Evidence: Execution settlement, generated independent review, held publication acceptance, caller input confinement and refused worker amendments/self-approval; upstream contact counter.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-check-publication-work-py).
-- [tests/proxy_contracts/test_check_publication_recovery.py](../tests/proxy_contracts/test_check_publication_recovery.py#L305) — Native Work API, prepared Linux process jobs and owned HTTPS provider; requires SAFEYOLO_PUBLICATION_JOB_ROOT. Evidence: Qualifying and failing verifier findings, exact receipts, independent acceptance, changes during provider I/O, duplicate delivery, lost acknowledgment/restart and failed local commit; local contract evidence, no live GitHub enforcement.
+- [tests/proxy_contracts/test_check_publication_recovery.py](../tests/proxy_contracts/test_check_publication_recovery.py#L325) — Native Work API and owned HTTPS provider; job execution requires SAFEYOLO_PUBLICATION_JOB_ROOT, preflight refusals require no guest runtime. Evidence: Additional adopted consumer, pinned inputs, read-only evidence, host token renewal/credential refusal, qualifying/failing findings, exact receipts, independent acceptance, provider-I/O changes, duplicate delivery, lost acknowledgment/restart and failed local commit; local contract evidence, no live GitHub enforcement.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-check-publication-recovery-py).
 - [tests/proxy_contracts/test_native_expiry.py](../tests/proxy_contracts/test_native_expiry.py#L47) — Native Linux CLI/proxy; controlled owned guest and Mattermost; no installed guest or macOS UI. Evidence: Existing PTY, NATS and HTTP drivers; current expiry, cancelled/stale confirmations, duplicate clicks and audit.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-native-expiry-py).
@@ -3711,17 +3711,23 @@ Selection: manual native phase `before-after` (named execution receipt; ignored 
 Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
 
 - [`tests/proxy_contracts/test_check_publication_work.py::test_native_publication_requirement_holds_acceptance_without_holding_completion`](../tests/proxy_contracts/test_check_publication_work.py#L83)
-- [`tests/proxy_contracts/test_check_publication_work.py::test_native_app_setup_keeps_key_in_the_encrypted_host_store`](../tests/proxy_contracts/test_check_publication_work.py#L230)
+- [`tests/proxy_contracts/test_check_publication_work.py::test_native_app_setup_keeps_key_in_the_encrypted_host_store`](../tests/proxy_contracts/test_check_publication_work.py#L248)
 
 <a id="witness-tests-proxy-contracts-test-check-publication-recovery-py"></a>
 ### [`tests/proxy_contracts/test_check_publication_recovery.py`](../tests/proxy_contracts/test_check_publication_recovery.py)
 
 Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
 
-- [`tests/proxy_contracts/test_check_publication_recovery.py::test_native_publication_receipt_controls_independent_acceptance`](../tests/proxy_contracts/test_check_publication_recovery.py#L305)
-- [`tests/proxy_contracts/test_check_publication_recovery.py::test_native_publication_revalidates_changes_during_provider_io`](../tests/proxy_contracts/test_check_publication_recovery.py#L349)
-- [`tests/proxy_contracts/test_check_publication_recovery.py::test_native_publication_lost_ack_reconciles_after_restart_without_second_create`](../tests/proxy_contracts/test_check_publication_recovery.py#L375)
-- [`tests/proxy_contracts/test_check_publication_recovery.py::test_native_publication_confirmed_effect_survives_failed_work_commit`](../tests/proxy_contracts/test_check_publication_recovery.py#L398)
+- [`tests/proxy_contracts/test_check_publication_recovery.py::test_native_publication_receipt_controls_independent_acceptance`](../tests/proxy_contracts/test_check_publication_recovery.py#L325)
+- [`tests/proxy_contracts/test_check_publication_recovery.py::test_native_additional_publisher_confines_named_invocation`](../tests/proxy_contracts/test_check_publication_recovery.py#L369)
+- [`tests/proxy_contracts/test_check_publication_recovery.py::test_native_publication_refuses_replaced_pinned_inputs`](../tests/proxy_contracts/test_check_publication_recovery.py#L402)
+- [`tests/proxy_contracts/test_check_publication_recovery.py::test_native_publication_uses_adopted_read_only_evidence`](../tests/proxy_contracts/test_check_publication_recovery.py#L418)
+- [`tests/proxy_contracts/test_check_publication_recovery.py::test_native_publication_rechecks_evidence_after_verification`](../tests/proxy_contracts/test_check_publication_recovery.py#L445)
+- [`tests/proxy_contracts/test_check_publication_recovery.py::test_native_publication_renews_installation_token_on_the_host`](../tests/proxy_contracts/test_check_publication_recovery.py#L469)
+- [`tests/proxy_contracts/test_check_publication_recovery.py::test_native_publication_refuses_unavailable_or_unbound_credentials`](../tests/proxy_contracts/test_check_publication_recovery.py#L489)
+- [`tests/proxy_contracts/test_check_publication_recovery.py::test_native_publication_revalidates_changes_during_provider_io`](../tests/proxy_contracts/test_check_publication_recovery.py#L510)
+- [`tests/proxy_contracts/test_check_publication_recovery.py::test_native_publication_lost_ack_reconciles_after_restart_without_second_create`](../tests/proxy_contracts/test_check_publication_recovery.py#L536)
+- [`tests/proxy_contracts/test_check_publication_recovery.py::test_native_publication_confirmed_effect_survives_failed_work_commit`](../tests/proxy_contracts/test_check_publication_recovery.py#L559)
 
 <a id="witness-tests-proxy-contracts-test-local-api-authorization-py-test-invalid-policy-startup-refuses-and-reload-keeps-denial"></a>
 ### [`tests/proxy_contracts/test_local_api_authorization.py::test_invalid_policy_startup_refuses_and_reload_keeps_denial`](../tests/proxy_contracts/test_local_api_authorization.py::test_invalid_policy_startup_refuses_and_reload_keeps_denial)

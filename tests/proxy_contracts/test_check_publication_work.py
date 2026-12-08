@@ -82,6 +82,7 @@ independent=true
 @pytest.mark.parametrize("dependency", ["missing", "network_denied"])
 def test_native_publication_requirement_holds_acceptance_without_holding_completion(tmp_path, dependency):
     settings, service_source = publication_settings(tmp_path, dependency)
+    settings["checks"]["extra"]["invokers"] = ["alice"]
     policy = tomlkit.dumps(settings)
     factory = publication_factory(tmp_path)
     with origin_server() as parent, native_instance(tmp_path, source=policy, agent_api=True, source_fixture=True, link_binaries=True, guest_assets=False,
@@ -124,6 +125,14 @@ def test_native_publication_requirement_holds_acceptance_without_holding_complet
             "assignee": {"kind": "agent", "id": "ag-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}, "operation_id": "create-bound-output"})["work"]
         assert work["factory"]["reference"]["name"] == "example", "omitted Factory cannot bypass publication scope"
         work = mutate("alice", action(work, "claim"))["work"]
+        invocation = {"check": "extra", "subject": {"kind": "value", "value": json.dumps({
+            "target_ref": "https://github.com/owner/repo/pull/42/commits/" + "1" * 40})}}
+        for field in ("spec", "argv", "repository", "check_name", "app_id", "credential", "evidence", "result"):
+            rejected = instance.agent_api("alice", "/checks/invoke", method="POST",
+                body={**invocation, field: "caller replacement"}, status=400)
+            assert "only an adopted check name and typed subject" in rejected["error"]
+        instance.agent_api("bob", "/checks/invoke", method="POST", body=invocation, status=403)
+        assert parent.accepts == 0
         publication = action(work, "publish_output", expected_target_generation=0,
             target_ref="https://github.com/owner/repo/pull/42/commits/" + "1" * 40, execution_outcome="succeeded",
             summary="fixture output", operation_id="publish-bound-output")
@@ -171,6 +180,15 @@ def test_native_publication_requirement_holds_acceptance_without_holding_complet
         assert observed["detail"] in response["error"]
         mutate("alice", action(work, "resolve_action", obligation_id="required_publication", outcome="completed",
             summary="a caller cannot certify publication", evidence_refs=[]), status=400)
+        requirements = work["acceptance_requirements"]
+        mutate("alice", action(work, "set_requirements",
+            expected_requirements_version=requirements["version"], authorities=requirements["authorities"],
+            deciders=[{"kind": "agent", "id": "ag-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}], independent=False,
+            checks=[], challenges=[], reason="worker attempts to remove independent acceptance"), status=403)
+        mutate("alice", action(work, "decide_acceptance", expected_target_generation=1,
+            expected_requirements_version=requirements["version"], verdict="approve",
+            summary="worker attempts to certify its own output"), status=403)
+        assert read(work["work_id"])["version"] == work["version"]
         assert read(work["work_id"])["state"] == "done"
 
         # A continued producer must publish a new output under its new claim.
