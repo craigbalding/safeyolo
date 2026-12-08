@@ -55,10 +55,11 @@ an availability guarantee. A failed or interrupted Hyper-V call may already
 have changed the VM. Inspect its status before selecting another power-off.
 There is no automatic replay or durable operation recovery in this prototype.
 
-The existing proxy/secret boundary is unchanged. The separate OWNER RIGHTS
-`S-1-3-4` protected-path compatibility defect remains open. This interface
-does not establish disk/project containment, Hyper-V socket identity,
-two-guest isolation, or any of the combined coding journey.
+The existing proxy/secret boundary is unchanged. OWNER RIGHTS `S-1-3-4`
+compatibility has separate hosted component acceptance. The two-account
+physical power-control witness used a VM without disks. Neither result
+establishes attached-disk/project containment, Hyper-V socket identity,
+two-guest isolation, or the combined coding journey.
 
 ## Build and component controls
 
@@ -177,3 +178,109 @@ Remove only the selected disposable VM by its recorded GUID and its owned
 test directory. Retain the original result on failure. Restore any explicitly
 authorized temporary admission change through its existing owner and record
 the actual restoration. No proof follows from these instructions alone.
+
+## Attached disk, project and private-storage probe
+
+The separate [storage fixture](../tests/proxy_contracts/test_native_windows_storage.py)
+checks real host files through two ordinary Windows tokens. It uses the
+native CLI to create an instance, CA key, tokens and a local vault. The owner
+also creates the selected NTFS project directory. The protected consumer
+then attaches a real disposable virtual hard disk (VHDX) inside that owner's
+storage directory. No scratch ACL stands in for these files.
+
+This fixture is prepared for physical execution. It supplies no passing
+Windows result by itself. The prototype has no disk-selection or project-share
+operation. The fixture therefore tests direct NTFS access to the selected
+files, separately from the service's accepted VM controls. A guest workspace,
+Linux boot and access through a future file server remain unproved.
+
+Use the existing native Python runtime and exact reviewed fixture. Reuse
+the accepted native CLI when its production inputs match; changing this
+external fixture needs no Rust build. Keep each result outside the private
+test root. Retain the source commit, binary version, SHA-256, commands and
+each phase's original result. Do not copy private files into the result.
+
+In the enrolled owner's ordinary PowerShell session, bind `$Python`,
+`$StorageFixture` and `$Cli` to the verified executables and fixture.
+Bind `$CliHash` and `$BinarySource` to that CLI's SHA-256 and full build
+revision. Bind `$OwnerSid` to the actual owner SID. Select `$StorageRoot`
+as a fresh absolute directory under the owner's private local application
+data directory. Its parent must already exist. Bind `$PrepareResult` to a
+fresh absolute result directory outside that root. The following command
+creates disposable project and instance files; it does not create a VM:
+
+```powershell
+& $Python $StorageFixture --mode prepare --cli $Cli --cli-sha256 $CliHash --binary-source $BinarySource --owner-sid $OwnerSid --caller-sid $OwnerSid --root $StorageRoot --result $PrepareResult
+if ($LASTEXITCODE -ne 0) { throw 'Preparation failed; inspect the retained result before another attempt' }
+```
+
+The protected consumer checks that preparation passed before creating a
+disposable Generation 2 VM with zero network adapters. Create a small dynamic
+VHDX at the exact path `$StorageRoot\vm\agent.vhdx` and attach it to that VM.
+Keep the VM `Off` throughout the storage phases. A running VM can lock its
+disk, and a sharing violation does not prove another user lacks file access.
+Preserve the owner's access and grant the actual VM identity the disk access
+Hyper-V needs. Do not make the owner's project or secrets public.
+
+Retain the actual host `Get-VM`, `Get-VMHardDiskDrive` and
+`Get-VMNetworkAdapter` observations, VM GUID, attached disk path, NTFS volume
+identity, file owner and DACLs. Verify that the attachment points to this
+exact VHDX, then compute its SHA-256 while the VM is Off. Record before/after
+attachments and state. Merely passing a disk path to the fixture does not
+prove that Hyper-V attached it. Missing preparation or attachment is a
+failed setup, not an ordinary-user refusal.
+
+In that protected Windows PowerShell session, bind `$VmId` to the actual
+disposable VM GUID and `$Attachment` to a new report path outside the private
+root. Record the attachment from Hyper-V before either access phase:
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$vm = Get-VM -Id ([guid]$VmId) -ErrorAction Stop
+$disks = @(Get-VMHardDiskDrive -VM $vm -ErrorAction Stop)
+$adapters = @(Get-VMNetworkAdapter -VM $vm -ErrorAction Stop)
+if ($vm.State.ToString() -ne 'Off' -or $disks.Count -ne 1) { throw 'Expected one attached disk on the stopped disposable VM' }
+@{ vm_id = $vm.Id.ToString(); state = $vm.State.ToString()
+   generation = $vm.Generation; network_adapters = $adapters.Count
+   disk_count = $disks.Count; disk_path = $disks[0].Path
+   disk_sha256 = (Get-FileHash -LiteralPath $disks[0].Path -Algorithm SHA256).Hash
+} | ConvertTo-Json | Set-Content -LiteralPath $Attachment -Encoding UTF8
+```
+
+Copy only `result.json` from preparation to an explicit read-only handoff
+path accessible to both accounts. It contains paths, sizes and hashes, not
+key or token contents. Bind `$Prepared` to that file and make `$Attachment`
+read-only for both ordinary accounts. The fixture binds its access probes
+to that observed GUID, exact disk path and digest. Do not grant the other
+account access to `$StorageRoot` to share these reports.
+
+Run the next command first as the second ordinary account with `$Mode`
+equal to `other` and `$CallerSid` equal to that account's actual SID. Then
+run it as the owner with `$Mode` equal to `owner` and `$CallerSid` equal to
+`$OwnerSid`. Use a fresh `$StorageResult` outside the private root for each
+phase. Keep all other values bound to the same prepared objects:
+
+```powershell
+& $Python $StorageFixture --mode $Mode --cli $Cli --cli-sha256 $CliHash --binary-source $BinarySource --owner-sid $OwnerSid --caller-sid $CallerSid --root $StorageRoot --prepared $Prepared --attachment $Attachment --result $StorageResult
+if ($LASTEXITCODE -ne 0) { throw 'Storage probe failed; preserve this result before another effect' }
+```
+
+Both sessions must lack enabled Administrators and Hyper-V Administrators
+membership. The other account must receive Windows access-denied error 5
+when opening the actual disk, project file, private files and their
+directories for read, write, delete or DACL changes. Directory enumeration,
+project-file creation and the native vault-list command must also refuse.
+A missing path or sharing violation fails the fixture.
+
+The owner must retain those access rights, read the vault's stored metadata,
+and edit then restore the project file. The owner compares the prepared
+files and attached-disk hash before and after the probes. The fixture never
+writes the VHDX or private key/token contents and never changes an ACL.
+
+After saving both account results and the final host observations, the
+protected consumer removes only the recorded disposable VM and VHDX, then
+the disposable owner root and result handoff. Preserve original failures
+and any unauthorized file for diagnosis before cleanup. Restore any selected
+temporary host admission window through its existing owner. The earlier
+accepted no-disk VM witness remains separate; do not replay it solely for
+bookkeeping or count this host-file probe as a live guest workspace.

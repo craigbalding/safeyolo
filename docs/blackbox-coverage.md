@@ -4204,6 +4204,10 @@ Experimental native Windows privileged VM interface. Its two ordinary-account ph
 
 - [`tests/proxy_contracts/test_native_windows_vm.py`](../tests/proxy_contracts/test_native_windows_vm.py)
 
+Experimental native Windows host-storage fixture. It needs two ordinary accounts, native CLI-created private state and a real attached offline VHDX. It checks direct NTFS access, not a guest workspace or shipped sandbox controls.
+
+- [`tests/proxy_contracts/test_native_windows_storage.py`](../tests/proxy_contracts/test_native_windows_storage.py)
+
 
 ## Maintained guest and host pytest descriptions
 

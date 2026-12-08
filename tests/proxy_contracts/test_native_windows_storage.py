@@ -1,0 +1,225 @@
+"""Probe ordinary-account access to real Windows prototype storage.
+
+Run prepare as the owner, attach a disposable VHDX through the protected
+consumer, then run other and owner. Keep the VM Off during file access.
+This checks host NTFS access; it does not mount a project inside a guest.
+"""
+
+from __future__ import annotations
+
+import argparse
+import ctypes
+import hashlib
+import json
+import os
+import subprocess
+import sys
+import time
+import uuid
+from pathlib import Path
+
+PRIVATE_FILES = (
+    "instance/certs/mitmproxy-ca.pem",
+    "instance/data/admin_token",
+    "instance/data/agent_token",
+    "instance/data/credentials.enc",
+    "instance/data/credentials.key",
+)
+PROJECT_FILE = "project/owner.txt"
+DIRECTORIES = ("project", "vm", "instance", "instance/certs", "instance/data")
+
+
+def sha256(path: Path) -> str:
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def snapshot(root: Path) -> dict:
+    result = {}
+    for name in (PROJECT_FILE, *PRIVATE_FILES):
+        path = root / name
+        info = path.lstat()
+        assert not info.st_file_attributes & 0x400, f"fixture contains a reparse point: {name}"
+        result[name] = {"bytes": info.st_size, "sha256": sha256(path)}
+    return result
+
+
+def file_access(kernel, path: Path, access: int, *, directory=False) -> int:
+    """Return the actual CreateFileW error, without changing file contents or ACLs."""
+    kernel.CreateFileW.argtypes = [
+        ctypes.c_wchar_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p,
+        ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p,
+    ]
+    kernel.CreateFileW.restype = ctypes.c_void_p
+    kernel.CloseHandle.argtypes = [ctypes.c_void_p]
+    kernel.CloseHandle.restype = ctypes.c_int
+    # Share all access: a sharing violation must not masquerade as an ACL denial.
+    flags = 0x02000000 if directory else 0x80
+    handle = kernel.CreateFileW(str(path), access, 7, None, 3, flags, None)
+    if handle == ctypes.c_void_p(-1).value:
+        return ctypes.get_last_error()
+    assert kernel.CloseHandle(handle), ctypes.get_last_error()
+    return 0
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--mode", choices=("prepare", "other", "owner"), required=True)
+    parser.add_argument("--cli", type=Path, required=True)
+    parser.add_argument("--cli-sha256", required=True)
+    parser.add_argument("--binary-source", required=True)
+    parser.add_argument("--owner-sid", required=True)
+    parser.add_argument("--caller-sid", required=True)
+    parser.add_argument("--root", type=Path, required=True)
+    parser.add_argument("--result", type=Path, required=True)
+    parser.add_argument("--prepared", type=Path)
+    parser.add_argument("--attachment", type=Path)
+    args = parser.parse_args()
+    if sys.platform != "win32":
+        parser.error("requires native Windows; no Windows storage claim can pass here")
+    if args.mode != "prepare" and not (args.prepared and args.attachment):
+        parser.error("other/owner require --prepared and --attachment")
+    assert args.root.is_absolute() and args.result.is_absolute()
+    assert not args.result.is_relative_to(args.root), "results must stay outside the private root"
+    args.result.mkdir(parents=True, exist_ok=False)
+    report = {
+        "mode": args.mode, "root": str(args.root), "owner_sid": args.owner_sid,
+        "binary_source": args.binary_source, "cli": str(args.cli),
+        "steps": [], "passed": False,
+    }
+    started = time.monotonic()
+
+    def capture(name: str, command: list, payload: bytes | None = None):
+        step = {"name": name, "command": [str(item) for item in command]}
+        report["steps"].append(step)
+        try:
+            result = subprocess.run(command, input=payload, capture_output=True, timeout=40)
+        except subprocess.TimeoutExpired as error:
+            (args.result / f"{name}.stdout").write_bytes(error.stdout or b"")
+            (args.result / f"{name}.stderr").write_bytes(error.stderr or b"")
+            step["outcome"] = "timeout; inspect the retained instance before another attempt"
+            raise
+        (args.result / f"{name}.stdout").write_bytes(result.stdout)
+        (args.result / f"{name}.stderr").write_bytes(result.stderr)
+        step["exit_code"] = result.returncode
+        return result
+
+    def cli(name: str, *arguments: str, payload: bytes | None = None, allowed=True):
+        result = capture(name, [args.cli, "--instance-dir", args.root / "instance", "--json", *arguments], payload)
+        assert (result.returncode == 0) is allowed, f"{name}: exit {result.returncode}; inspect retained output"
+        return result
+
+    try:
+        report["cli_sha256"] = sha256(args.cli)
+        report["fixture_sha256"] = sha256(Path(__file__))
+        assert report["cli_sha256"] == args.cli_sha256.lower(), "CLI digest mismatch"
+        version = capture("version", [args.cli, "--version"])
+        assert version.returncode == 0 and f"commit={args.binary_source}".encode() in version.stdout
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        system = ctypes.create_unicode_buffer(32768)
+        kernel.GetSystemDirectoryW.argtypes = [ctypes.c_wchar_p, ctypes.c_uint]
+        kernel.GetSystemDirectoryW.restype = ctypes.c_uint
+        length = kernel.GetSystemDirectoryW(system, len(system))
+        assert 0 < length < len(system), ctypes.get_last_error()
+        identity = capture("identity", [
+            Path(system.value) / "WindowsPowerShell/v1.0/powershell.exe",
+            "-NoProfile", "-NonInteractive", "-Command", """
+$ErrorActionPreference = 'Stop'
+$id = [Security.Principal.WindowsIdentity]::GetCurrent()
+$principal = [Security.Principal.WindowsPrincipal]::new($id)
+@{ sid = $id.User.Value; name = $id.Name
+   admin = $principal.IsInRole([Security.Principal.SecurityIdentifier]::new('S-1-5-32-544'))
+   hyperv_admin = $principal.IsInRole([Security.Principal.SecurityIdentifier]::new('S-1-5-32-578'))
+} | ConvertTo-Json -Compress
+"""])
+        assert identity.returncode == 0
+        token = json.loads(identity.stdout)
+        report["token"] = token
+        assert token["sid"] == args.caller_sid and not token["admin"] and not token["hyperv_admin"]
+        assert (args.caller_sid == args.owner_sid) is (args.mode != "other")
+        if args.mode == "prepare":
+            args.root.mkdir(exist_ok=False)
+            (args.root / "project").mkdir()
+            (args.root / "vm").mkdir()
+            (args.root / PROJECT_FILE).write_bytes(b"owner-selected NTFS project\n")
+            cli("init", "init")
+            cli("vault-init", "credentials", "init", "--storage", "local")
+            cli("vault-add", "credentials", "add", "storage-probe", "--stdin",
+                payload=b"disposable-native-storage-probe-1847")
+            report["files"] = snapshot(args.root)
+        else:
+            prepared = json.loads(args.prepared.read_bytes())
+            assert prepared["passed"] and prepared["mode"] == "prepare"
+            for key in ("root", "owner_sid", "fixture_sha256", "cli_sha256", "binary_source"):
+                assert prepared[key] == report[key], f"prepared {key} mismatch"
+            assert prepared["token"]["sid"] == args.owner_sid
+            report["prepared_sha256"] = sha256(args.prepared)
+            disk = args.root / "vm/agent.vhdx"
+            attachment = json.loads(args.attachment.read_bytes())
+            assert attachment["state"] == "Off" and attachment["generation"] == 2
+            assert attachment["network_adapters"] == 0 and attachment["disk_count"] == 1
+            assert Path(attachment["disk_path"]) == disk
+            assert str(uuid.UUID(attachment["vm_id"])) == attachment["vm_id"].lower()
+            report.update(attachment=attachment, attachment_sha256=sha256(args.attachment))
+            disk_hash = attachment["disk_sha256"].lower()
+            if args.mode == "owner":
+                report["before"] = snapshot(args.root)
+                assert report["before"] == prepared["files"], "another account changed the prepared files"
+                report["disk_sha256"] = sha256(disk)
+                assert report["disk_sha256"] == disk_hash, "attached disk changed"
+            report["access"] = []
+            paths = [(args.root / name, False) for name in (PROJECT_FILE, *PRIVATE_FILES)]
+            paths += [(disk, False), (args.root, True)]
+            paths += [(args.root / name, True) for name in DIRECTORIES]
+            for path, directory in paths:
+                for right, mask in (("read", 0x80000000), ("write", 0x40000000),
+                                    ("delete", 0x10000), ("write_dacl", 0x40000)):
+                    error = file_access(kernel, path, mask, directory=directory)
+                    report["access"].append({"path": str(path), "right": right, "winerror": error})
+                    assert error == (5 if args.mode == "other" else 0), (
+                        f"{path} {right}: winerror={error}; require access-denied 5 for other, success for owner"
+                    )
+            if args.mode == "other":
+                for relative in DIRECTORIES:
+                    try:
+                        with os.scandir(args.root / relative) as entries:
+                            next(entries, None)
+                    except OSError as error:
+                        report["steps"].append({"name": "enumerate-" + relative, "winerror": error.winerror})
+                        assert error.winerror == 5, "missing paths or sharing failures are not ACL denial"
+                    else:
+                        raise AssertionError(f"other account enumerated {relative}")
+                try:
+                    descriptor = os.open(args.root / "project/other-created.txt", os.O_WRONLY | os.O_CREAT | os.O_EXCL)
+                except OSError as error:
+                    report["steps"].append({"name": "create-project-file", "winerror": error.winerror})
+                    assert error.winerror == 5
+                else:
+                    os.close(descriptor)
+                    raise AssertionError("other account created a project file; retain it for diagnosis")
+                cli("other-vault-list", "credentials", "list", allowed=False)
+            else:
+                assert not (args.root / "project/other-created.txt").exists()
+                project = args.root / PROJECT_FILE
+                original = project.read_bytes()
+                try:
+                    project.write_bytes(original + b"ordinary owner edit\n")
+                    assert project.read_bytes() == original + b"ordinary owner edit\n"
+                finally:
+                    project.write_bytes(original)
+                stored = json.loads(cli("owner-vault-list", "credentials", "list").stdout)
+                assert [item["name"] for item in stored] == ["storage-probe"]
+                report["after"] = snapshot(args.root)
+                assert report["after"] == prepared["files"]
+                assert sha256(disk) == disk_hash
+        if args.mode != "other":
+            acl = capture("storage-acls", [Path(system.value) / "icacls.exe", args.root, "/T"])
+            assert acl.returncode == 0
+        report["passed"] = True
+    finally:
+        report["elapsed_seconds"] = time.monotonic() - started
+        (args.result / "result.json").write_text(json.dumps(report, indent=2) + "\n")
+
+
+if __name__ == "__main__":
+    main()
