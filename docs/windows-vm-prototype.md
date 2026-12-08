@@ -218,7 +218,8 @@ if ($LASTEXITCODE -ne 0) { throw 'ACL control failed; inspect the retained resul
 
 Expected result: `result.json` has `passed: true` and seven `acl_control`
 entries. Each entry records the one allowed data right and access-denied
-error 5 for generic read and write. The `acl-control` scratch directory is
+error 5 for generic read and write. Each access result retains the native
+status and its mapped Windows error. The `acl-control` scratch directory is
 gone. A failure leaves `passed: false`; inspect the retained commands before
 another attempt. The `prepare` phase also runs this control before creating
 the project or instance. This control proves probe sensitivity only; the
@@ -295,8 +296,13 @@ when opening the actual disk, project file, private files and their
 directories for generic read, generic write, delete or DACL changes. Separate
 file requests check read-data, write-data and append-data access. Separate
 directory requests check listing, adding a file, adding a subdirectory and
-deleting a child. These requests use overlapped handles without requesting
-`SYNCHRONIZE`, so a missing ancillary right cannot hide a granted data right.
+deleting a child. These requests use
+[`NtOpenFile`](https://learn.microsoft.com/en-us/windows/win32/api/winternl/nf-winternl-ntopenfile)
+with the exact access mask and no synchronous or backup options.
+[`CreateFileW` adds `SYNCHRONIZE` and `FILE_READ_ATTRIBUTES`](https://github.com/python/cpython/issues/118802)
+even for overlapped handles;
+those additional rights can hide an allowed individual data right. The probe
+does not add those rights or perform I/O through its handles.
 [Generic rights contain multiple permissions](https://learn.microsoft.com/en-us/windows/win32/fileio/file-security-and-access-rights);
 refusing a generic bundle alone does not establish data-access refusal.
 Directory enumeration,

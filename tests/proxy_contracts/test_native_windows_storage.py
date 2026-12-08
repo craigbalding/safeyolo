@@ -35,6 +35,25 @@ DIRECTORY_DATA_RIGHTS = (("list_directory", 1), ("add_file", 2),
                          ("add_subdirectory", 4), ("delete_child", 0x40))
 
 
+class UnicodeString(ctypes.Structure):
+    _fields_ = [("Length", ctypes.c_uint16), ("MaximumLength", ctypes.c_uint16),
+                ("Buffer", ctypes.c_void_p)]
+
+
+class ObjectAttributes(ctypes.Structure):
+    _fields_ = [("Length", ctypes.c_uint32), ("RootDirectory", ctypes.c_void_p),
+                ("ObjectName", ctypes.POINTER(UnicodeString)), ("Attributes", ctypes.c_uint32),
+                ("SecurityDescriptor", ctypes.c_void_p), ("SecurityQualityOfService", ctypes.c_void_p)]
+
+
+class IoStatus(ctypes.Union):
+    _fields_ = [("Status", ctypes.c_int32), ("Pointer", ctypes.c_void_p)]
+
+
+class IoStatusBlock(ctypes.Structure):
+    _fields_ = [("Status", IoStatus), ("Information", ctypes.c_size_t)]
+
+
 def sha256(path: Path) -> str:
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
@@ -50,36 +69,56 @@ def snapshot(root: Path) -> dict:
     return result
 
 
-def file_access(kernel, path: Path, access: int, *, directory=False) -> int:
-    """Return the actual CreateFileW error, without changing file contents or ACLs."""
-    kernel.CreateFileW.argtypes = [
-        ctypes.c_wchar_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p,
-        ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p,
+def file_access(native, path: Path, access: int, *, directory=False) -> dict:
+    """Open with the exact access mask; retain NTSTATUS and its Windows error."""
+    native.RtlDosPathNameToNtPathName_U_WithStatus.argtypes = [
+        ctypes.c_wchar_p, ctypes.POINTER(UnicodeString), ctypes.c_void_p, ctypes.c_void_p,
     ]
-    kernel.CreateFileW.restype = ctypes.c_void_p
-    kernel.CloseHandle.argtypes = [ctypes.c_void_p]
-    kernel.CloseHandle.restype = ctypes.c_int
-    # Share all access: a sharing violation must not masquerade as an ACL denial.
-    # Overlapped handles avoid an implicit SYNCHRONIZE requirement masking a
-    # granted individual data right. No I/O is performed through these handles.
-    flags = (0x02000000 if directory else 0x80) | 0x40000000
-    handle = kernel.CreateFileW(str(path), access, 7, None, 3, flags, None)
-    if handle == ctypes.c_void_p(-1).value:
-        return ctypes.get_last_error()
-    assert kernel.CloseHandle(handle), ctypes.get_last_error()
-    return 0
+    native.RtlDosPathNameToNtPathName_U_WithStatus.restype = ctypes.c_int32
+    native.RtlFreeUnicodeString.argtypes = [ctypes.POINTER(UnicodeString)]
+    native.RtlFreeUnicodeString.restype = None
+    native.NtOpenFile.argtypes = [
+        ctypes.POINTER(ctypes.c_void_p), ctypes.c_uint32, ctypes.POINTER(ObjectAttributes),
+        ctypes.POINTER(IoStatusBlock), ctypes.c_uint32, ctypes.c_uint32,
+    ]
+    native.NtOpenFile.restype = ctypes.c_int32
+    native.NtClose.argtypes = [ctypes.c_void_p]
+    native.NtClose.restype = ctypes.c_int32
+    native.RtlNtStatusToDosError.argtypes = [ctypes.c_int32]
+    native.RtlNtStatusToDosError.restype = ctypes.c_uint32
+    name = UnicodeString()
+    converted = native.RtlDosPathNameToNtPathName_U_WithStatus(str(path), ctypes.byref(name), None, None)
+    assert converted == 0, f"native path conversion failed: {converted:#x}"
+    try:
+        attributes = ObjectAttributes(ctypes.sizeof(ObjectAttributes), None, ctypes.pointer(name),
+                                      0x40, None, None)  # OBJ_CASE_INSENSITIVE
+        handle, io_status = ctypes.c_void_p(), IoStatusBlock()
+        # CreateFileW adds SYNCHRONIZE and FILE_READ_ATTRIBUTES even with
+        # FILE_FLAG_OVERLAPPED. NtOpenFile keeps the requested mask unchanged.
+        # Share read/write/delete and omit synchronous/backup options. No I/O
+        # is performed, and these options cannot create or truncate an object.
+        status = native.NtOpenFile(ctypes.byref(handle), access, ctypes.byref(attributes),
+                                   ctypes.byref(io_status), 7, 1 if directory else 0x40)
+        if status == 0:
+            assert handle.value, "NtOpenFile succeeded without a handle"
+            closed = native.NtClose(handle)
+            assert closed == 0, f"NtClose failed: {closed:#x}"
+        return {"ntstatus": f"0x{status & 0xFFFFFFFF:08x}",
+                "winerror": native.RtlNtStatusToDosError(status) if status else 0}
+    finally:
+        native.RtlFreeUnicodeString(ctypes.byref(name))
 
 
-def probe_access(kernel, path: Path, *, directory=False) -> list[dict]:
+def probe_access(native, path: Path, *, directory=False) -> list[dict]:
     rights = DIRECTORY_DATA_RIGHTS if directory else FILE_DATA_RIGHTS
     return [
         {"path": str(path), "right": right, "access_mask": mask,
-         "winerror": file_access(kernel, path, mask, directory=directory)}
+         **file_access(native, path, mask, directory=directory)}
         for right, mask in (*COMMON_RIGHTS, *rights)
     ]
 
 
-def narrow_rights_control(kernel, root: Path, sid: str, icacls: Path, capture, report: dict) -> None:
+def narrow_rights_control(native, root: Path, sid: str, icacls: Path, capture, report: dict) -> None:
     """Detect individual allowed rights despite generic refusal on disposable NTFS objects."""
     root.mkdir(exist_ok=False)
     report["acl_control"] = []
@@ -102,7 +141,7 @@ def narrow_rights_control(kernel, root: Path, sid: str, icacls: Path, capture, r
                 assert changed.returncode == 0, f"cannot prepare {right} ACL"
                 observed = capture(f"control-{right}-acl-readback", [icacls, path])
                 assert observed.returncode == 0
-                access = probe_access(kernel, path, directory=directory)
+                access = probe_access(native, path, directory=directory)
                 report["acl_control"].append({"allowed_right": right, "access": access})
                 errors = {item["right"]: item["winerror"] for item in access}
                 assert errors["read"] == errors["write"] == 5, errors
@@ -149,7 +188,7 @@ def main() -> None:
     report = {
         "mode": args.mode, "root": str(args.root) if args.root else None, "owner_sid": args.owner_sid,
         "binary_source": args.binary_source, "cli": str(args.cli),
-        "steps": [], "passed": False,
+        "probe_api": "NtOpenFile", "steps": [], "passed": False,
     }
     started = time.monotonic()
 
@@ -176,6 +215,7 @@ def main() -> None:
     try:
         report["fixture_sha256"] = sha256(Path(__file__))
         kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        native = ctypes.WinDLL("ntdll")
         system = ctypes.create_unicode_buffer(32768)
         kernel.GetSystemDirectoryW.argtypes = [ctypes.c_wchar_p, ctypes.c_uint]
         kernel.GetSystemDirectoryW.restype = ctypes.c_uint
@@ -200,7 +240,7 @@ $principal = [Security.Principal.WindowsPrincipal]::new($id)
             assert token["sid"] == args.caller_sid
             assert (args.caller_sid == args.owner_sid) is (args.mode != "other")
         if args.mode in ("control", "prepare"):
-            narrow_rights_control(kernel, args.result / "acl-control", token["sid"],
+            narrow_rights_control(native, args.result / "acl-control", token["sid"],
                                   Path(system.value) / "icacls.exe", capture, report)
         if args.mode == "control":
             report["passed"] = True
@@ -244,7 +284,7 @@ $principal = [Security.Principal.WindowsPrincipal]::new($id)
             paths += [(disk, False), (args.root, True)]
             paths += [(args.root / name, True) for name in DIRECTORIES]
             for path, directory in paths:
-                access = probe_access(kernel, path, directory=directory)
+                access = probe_access(native, path, directory=directory)
                 report["access"].extend(access)
                 for observed in access:
                     assert observed["winerror"] == (5 if args.mode == "other" else 0), (
