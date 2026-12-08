@@ -329,3 +329,41 @@ h3 { font-size: 20px; font-weight: 700; }
 .mx-panels p { margin: 0 0 8px; }
 .mx-panels p:last-child { margin-bottom: 0; }
 .mx-fig .out { display: none; }
+
+/* CLI reference and agent-readable page links */
+.agent-text p {
+  margin: 14px 0;
+  padding: 8px 14px;
+  border-inline-start: 4px solid var(--yellow);
+  background: var(--panel);
+  font-size: 15px;
+}
+.prose:has(.cli-reference) { max-width: 1000px; }
+.cli-reference { overflow-wrap: anywhere; }
+.cli-reference p { max-width: 72ch; }
+.cli-index {
+  margin-block: 24px 32px;
+  padding: 12px 18px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+}
+.cli-index summary { cursor: pointer; font-weight: 600; }
+.cli-index ul {
+  padding-inline-start: 22px;
+  columns: 3 200px;
+  font-size: 15px;
+}
+.cli-index li { break-inside: avoid; margin-block: 3px; }
+.cli-command {
+  border-top: 1px solid var(--line);
+  padding-block: 24px;
+  scroll-margin-top: 16px;
+}
+.cli-command h2 { margin-top: 0; }
+.cli-command h3 { margin: 22px 0 8px; font-size: 17px; }
+.cli-command pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.cli-command pre code { font-size: inherit; }
+@media (max-width: 560px) {
+  html:has(.cli-reference) { scroll-padding-top: 152px; }
+}

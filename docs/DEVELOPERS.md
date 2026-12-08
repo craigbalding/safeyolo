@@ -307,9 +307,22 @@ Credential detection checks also run in the inspection crate. The retained
 shared counters and refusal evidence. Subscription authority stays in the proxy.
 Both crates participate in normal workspace discovery. Transport, policy,
 identity, privileged runtime and lifecycle checks retain their proxy owners.
-The canonical `proxy/operator-cli.json` and generator still produce the compiled
-command specification and reference. Python oracle checks retain their explicit
-environment requirements and ignored status.
+The command paths in `proxy/operator-cli.json` drive terminal help and the
+HTML emitted by `safeyolo cli reference`. Put the purpose, options and example
+on the command record. Use Details for the selected action’s prerequisites,
+effects and recovery steps. Put instructions for other actions on those
+actions’ records. Parent help lists public child paths. A bare group shows
+help when it has no command record of its own.
+
+The Pages build runs `safeyolo cli reference` with the CLI it just built. The
+site assembly step takes that HTML as its second argument and adds the site
+layout at `/cli/`. After Jekyll renders the site, the build runs
+`python3 scripts/site_reference.py agent-text ./_site` to generate Markdown page copies with
+Pandoc. The same step builds short `llms.txt` indexes at the root and in
+`how-it-works/` and `journey/`. Edit the command contract or website page to
+change either version.
+Python oracle checks retain their explicit environment requirements and ignored
+status.
 
 For maintained-feed or approval caller edits, supply matching native CLI/proxy
 executables through `SAFEYOLO_NATIVE_CLI` and `SAFEYOLO_NATIVE_PROXY_BINARY`.
