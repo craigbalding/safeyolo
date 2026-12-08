@@ -24,6 +24,7 @@ import tomllib
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 from datetime import UTC, datetime, timedelta
+from http.client import HTTPSConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -58,16 +59,26 @@ class GitHubResponse(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         raw = self.rfile.read(int(self.headers.get("Content-Length", 0)))
         body = json.loads(raw) if raw else None
-        # Never retain Authorization (including the synthetic JWT).
-        provider.calls.append({"method": self.command, "path": path, "body": body})
+        # Keep credentials in memory only; observations identify the generation.
+        observation = {"method": self.command, "path": path, "body": body}
+        provider.calls.append(observation)
+        installation_request = path != "/app/installations/8/access_tokens"
+        if installation_request:
+            matches = (provider.installation_token is not None and
+                       self.headers.get("Authorization") == "Bearer " + provider.installation_token)
+            observation["token_generation"] = provider.token_requests if matches else None
+            observation["token_unexpired"] = matches and time.monotonic() < provider.token_expires
         status = 200
-        if self.command == "POST" and path == "/app/installations/8/access_tokens":
+        if installation_request and not observation["token_unexpired"]:
+            status, result = 401, {"message": "current unexpired installation token required"}
+        elif self.command == "POST" and path == "/app/installations/8/access_tokens":
             assert body == {"repositories": ["repo"], "permissions": {"checks": "write"}}
             provider.token_requests += 1
             lifetime = provider.token_lifetimes.pop(0) if provider.token_lifetimes else 3600
             provider.token_expires = time.monotonic() + lifetime
+            provider.installation_token = "ghs_" + f"synthetic{provider.token_requests}" * 4
             status = 201
-            result = {"token": "ghs_" + f"synthetic{provider.token_requests}" * 4, "expires_at":
+            result = {"token": provider.installation_token, "expires_at":
                       (datetime.now(UTC) + timedelta(seconds=lifetime)).isoformat(),
                       "repositories": [{"full_name": "owner/repo"}], "permissions": {"checks": "write"}}
         elif self.command == "GET" and path == "/repos/owner/repo/pulls/42":
@@ -133,6 +144,7 @@ def synthetic_github(directory, head, base):
     provider.calls, provider.runs, provider.errors = [], [], []
     provider.check_name = "Extra check"
     provider.token_requests, provider.pr_reads = 0, 0
+    provider.installation_token = None
     provider.token_lifetimes = []
     provider.token_expires, provider.hold_pr_at = 0, 0
     provider.reached, provider.release = threading.Event(), threading.Event()
@@ -478,11 +490,51 @@ def test_native_publication_renews_installation_token_on_the_host(publication_di
         approve(instance, work)
         assert provider.token_requests == 2
         assert len(provider.runs) == 1
+        publication_call, = [call for call in provider.calls if call["path"] == "/repos/owner/repo/check-runs"]
+        assert publication_call["token_generation"] == 2
+        assert publication_call["token_unexpired"] is True
         metadata = instance.cli("credentials", "list")
         assert metadata.returncode == 0, metadata.stderr
         retained = json.dumps(current_work(instance, work)) + metadata.stdout
         assert "PRIVATE KEY" not in retained and "ghs_synthetic" not in retained
         assert b"PRIVATE KEY" not in (instance.root / "data/credentials.enc").read_bytes()
+
+
+def test_synthetic_provider_requires_current_unexpired_token(publication_directory):
+    with synthetic_github(publication_directory, "1" * 40, "0" * 40) as (provider, parent, ca):
+        address = urlsplit(parent)
+
+        def send(method, path, *, token=None, body=None):
+            connection = HTTPSConnection(address.hostname, address.port, context=ssl.create_default_context(cafile=ca))
+            connection.set_tunnel("api.github.com", 443)
+            headers = {"Authorization": "Bearer " + token} if token else {}
+            try:
+                connection.request(method, path, body=json.dumps(body) if body else None, headers=headers)
+                response = connection.getresponse()
+                return response.status, json.loads(response.read())
+            finally:
+                connection.close()
+
+        provider.token_lifetimes = [1]
+        mint = "/app/installations/8/access_tokens"
+        scope = {"repositories": ["repo"], "permissions": {"checks": "write"}}
+        status, first = send("POST", mint, body=scope)
+        assert status == 201
+        time.sleep(max(0, provider.token_expires - time.monotonic()) + 0.01)
+        publication = {"name": provider.check_name, "head_sha": provider.head}
+        path = "/repos/owner/repo/check-runs"
+        assert send("POST", path, token=first["token"], body=publication)[0] == 401
+        status, current = send("POST", mint, body=scope)
+        assert status == 201
+        for token in (None, "incorrect", first["token"]):
+            assert send("POST", path, token=token, body=publication)[0] == 401
+        assert not provider.runs, "rejected tokens must create no Check Run"
+        assert send("POST", path, token=current["token"], body=publication)[0] == 201
+        assert provider.token_requests == 2 and len(provider.runs) == 1
+        assert provider.calls[-1]["token_generation"] == 2
+        assert provider.calls[-1]["token_unexpired"] is True
+    observations = (publication_directory / "provider-observations.json").read_text()
+    assert "Authorization" not in observations and "ghs_synthetic" not in observations
 
 
 @pytest.mark.parametrize("credential", ["missing", "personal", "other_app"])
