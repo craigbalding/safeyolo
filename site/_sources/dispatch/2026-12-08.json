@@ -10,9 +10,10 @@
   },
   "sections": [
     {
-      "kind": "worth_knowing",
+      "kind": "shipped",
       "items": [
         {
+          "theme": "Determinism",
           "title": "When CLI help became a command contract",
           "body": "SafeYOLO’s Python CLI was right there to copy. Craig had tuned it through daily use. The Rust port brought mandatory long identifiers and awkward wording. Craig explicitly asked the agents to restore the Python behavior. He got a confident answer and kept finding missing behavior. He opted for determinism and approved 100 terminal transcripts for Forge to implement and Lens to check. Help was still split between a generated command list and strings hardcoded in Rust. Even the docs checker took syntax from those strings. An audit found 34 executable forms missing from the list. One of them, “safeyolo configure identity --help”, wrote the identity to a file called “--help”. SafeYOLO moved command registration, option parsing and dispatch into the contract that generates terminal help and the web reference. That put help for the identity command in front of the code that writes the file. Craig still couldn’t find the valid “coord brief” actions from the overview. The next pass audited 278 public commands.",
           "attribution": "relay_synthesis",
