@@ -213,9 +213,10 @@ jobs:
               $parseErrors = $null
               [System.Management.Automation.Language.Parser]::ParseFile("$env:GITHUB_WORKSPACE/host-executor/src/windows/vm_operation.ps1", [ref]$tokens, [ref]$parseErrors) | Out-Null
               if ($parseErrors.Count -ne 0) { throw ($parseErrors | Out-String) }
-              foreach ($smoke in @('version', 'vm-service', 'vm-service-install', 'vm-request')) {
-                $smokeArguments = if ($smoke -eq 'version') { @('--version') } else { @($smoke, '--help') }
-                & $executor @smokeArguments | Out-File -Append "$results/host-executor-smoke.log"
+              & $executor --version | Out-File "$results/host-executor-smoke.log"
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+              foreach ($smoke in @('vm-service', 'vm-service-install', 'vm-request')) {
+                & $executor $smoke --help | Out-File -Append "$results/host-executor-smoke.log"
                 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
               }
               & $env:SAFEYOLO_EVIDENCE_PYTHON "$env:GITHUB_WORKSPACE/tools/review_evidence.py" test --build "$results/host-executor-build-record.json" --output "$results/vm-cli-evidence.json" --actions-job 'Experimental native Windows proxy' --actions-test-step 'Check and link the real proxy and CLI' -- '{binary}' vm-request --help
