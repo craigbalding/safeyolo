@@ -3724,11 +3724,11 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 - [`tests/proxy_contracts/test_check_publication_recovery.py::test_native_publication_uses_adopted_read_only_evidence`](../tests/proxy_contracts/test_check_publication_recovery.py#L432)
 - [`tests/proxy_contracts/test_check_publication_recovery.py::test_native_publication_rechecks_evidence_after_verification`](../tests/proxy_contracts/test_check_publication_recovery.py#L464)
 - [`tests/proxy_contracts/test_check_publication_recovery.py::test_native_publication_renews_installation_token_on_the_host`](../tests/proxy_contracts/test_check_publication_recovery.py#L488)
-- [`tests/proxy_contracts/test_check_publication_recovery.py::test_synthetic_provider_requires_current_unexpired_token`](../tests/proxy_contracts/test_check_publication_recovery.py#L510)
-- [`tests/proxy_contracts/test_check_publication_recovery.py::test_native_publication_refuses_unavailable_or_unbound_credentials`](../tests/proxy_contracts/test_check_publication_recovery.py#L548)
-- [`tests/proxy_contracts/test_check_publication_recovery.py::test_native_publication_revalidates_changes_during_provider_io`](../tests/proxy_contracts/test_check_publication_recovery.py#L569)
-- [`tests/proxy_contracts/test_check_publication_recovery.py::test_native_publication_lost_ack_reconciles_after_restart_without_second_create`](../tests/proxy_contracts/test_check_publication_recovery.py#L595)
-- [`tests/proxy_contracts/test_check_publication_recovery.py::test_native_publication_confirmed_effect_survives_failed_work_commit`](../tests/proxy_contracts/test_check_publication_recovery.py#L618)
+- [`tests/proxy_contracts/test_check_publication_recovery.py::test_synthetic_provider_requires_current_unexpired_token`](../tests/proxy_contracts/test_check_publication_recovery.py#L522)
+- [`tests/proxy_contracts/test_check_publication_recovery.py::test_native_publication_refuses_unavailable_or_unbound_credentials`](../tests/proxy_contracts/test_check_publication_recovery.py#L560)
+- [`tests/proxy_contracts/test_check_publication_recovery.py::test_native_publication_revalidates_changes_during_provider_io`](../tests/proxy_contracts/test_check_publication_recovery.py#L581)
+- [`tests/proxy_contracts/test_check_publication_recovery.py::test_native_publication_lost_ack_reconciles_after_restart_without_second_create`](../tests/proxy_contracts/test_check_publication_recovery.py#L607)
+- [`tests/proxy_contracts/test_check_publication_recovery.py::test_native_publication_confirmed_effect_survives_failed_work_commit`](../tests/proxy_contracts/test_check_publication_recovery.py#L630)
 
 <a id="witness-tests-proxy-contracts-test-local-api-authorization-py-test-invalid-policy-startup-refuses-and-reload-keeps-denial"></a>
 ### [`tests/proxy_contracts/test_local_api_authorization.py::test_invalid_policy_startup_refuses_and_reload_keeps_denial`](../tests/proxy_contracts/test_local_api_authorization.py::test_invalid_policy_startup_refuses_and_reload_keeps_denial)

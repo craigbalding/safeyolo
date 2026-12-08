@@ -486,13 +486,25 @@ def test_native_publication_rechecks_evidence_after_verification(publication_dir
 
 
 def test_native_publication_renews_installation_token_on_the_host(publication_directory):
-    with publication_work(publication_directory) as (instance, provider, work, publication, _):
-        provider.token_lifetimes = [1]
-        work_api(instance, body=publication)
-        # Give the deliberately short first token its actual expiry. No product
-        # clock or refresh implementation is replaced by the fixture.
-        if provider.token_requests == 1:
-            time.sleep(max(0, provider.token_expires - time.monotonic()) + 0.05)
+    with publication_work(publication_directory) as (instance, provider, work, publication, _), ThreadPoolExecutor() as pool:
+        assert provider.calls == [], "setup must not obtain the first installation token"
+        # The product subtracts a 60s safety margin from the advertised expiry.
+        # Admit the staging PR read with token 1, then hold its response until
+        # the cached token expires. Publication must refresh on the real clock.
+        provider.token_lifetimes = [65]
+        provider.hold_pr_at = 1
+        pending = pool.submit(work_api, instance, body=publication)
+        try:
+            assert provider.reached.wait(30), "first installation token was not admitted for staging"
+            assert provider.token_requests == 1
+            initial_call, = [call for call in provider.calls if call["path"] == "/repos/owner/repo/pulls/42"]
+            assert initial_call["token_generation"] == 1
+            assert initial_call["token_unexpired"] is True
+            assert not provider.runs, "renewal must precede Check Run creation"
+            time.sleep(max(0, provider.token_expires - 60 - time.monotonic()) + 0.1)
+        finally:
+            provider.release.set()
+        pending.result(timeout=90)
         work = independent_review(instance, current_work(instance, work))
         approve(instance, work)
         assert provider.token_requests == 2
