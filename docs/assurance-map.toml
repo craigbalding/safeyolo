@@ -1,4 +1,4 @@
-# One maintained source map for the first Rust proxy release. The source
+# One maintained source map for the native Rust proxy. The source
 # identifiers below are checked against parsed definitions on every run.
 # Paths are relative to the repository root; symbol names follow "::".
 baseline = "8ba22365616d83b8b8b18b87781f0e9b9ad1e439"
@@ -602,13 +602,13 @@ symbols = [
 [[decisions]]
 id = "interception_tls"
 inputs = "Host-selected combined CA PEM file, admitted CONNECT destination host, client SNI and current time."
-authority = "The host CLI selects the existing mitmproxy CA file. The admitted CONNECT destination fixes the leaf name; the external_effects row maps the caller in http.rs::forward."
+authority = "Native configuration selects the combined CA PEM file. The admitted CONNECT destination fixes the leaf name; the external_effects row maps the caller in http.rs::forward."
 checks = "CA import checks certificate authority status, signing use and key match. Leaf issuance checks the destination and CA validity, bounds leaf validity, and rejects a different client SNI."
 effects = "Read existing CA material, sign a destination leaf, construct a rustls server configuration and accept an intercepted TLS connection."
 failure = "Missing or invalid CA fails startup. Invalid destination, expired CA or mismatched SNI fails the intercepted connection without creating a replacement root."
-tests = ["proxy/tests/tls.rs", "proxy/tests/transport.rs", "cli/tests/test_rust_proxy.py", "tests/proxy_contracts/test_https_contract.py", "tests/proxy_contracts/test_https_trust_continuity.py", "tests/blackbox/installed_lifecycle.py", "tests/blackbox/installed_state_transition.py"]
+tests = ["proxy/tests/tls.rs", "proxy/tests/transport.rs", "proxy/tests/native_host_cli.rs", "tests/proxy_contracts/test_https_contract.py", "tests/proxy_contracts/test_https_trust_continuity.py", "tests/blackbox/installed_lifecycle.py", "tests/blackbox/installed_state_transition.py"]
 symbols = [
-  "cli/src/safeyolo/rust_proxy.py::_default_native_config",
+  "proxy/src/native_config.rs::from_source",
   "proxy/src/lib.rs::Runtime::load",
   "proxy/src/tls.rs::CertificateAuthority::load",
   "proxy/src/tls.rs::CertificateAuthority::from_pem",
@@ -621,13 +621,16 @@ symbols = [
 id = "credentials"
 inputs = "Agent headers and gateway token are untrusted. The operator vault, service catalogue, policy and grant store supply credential authority."
 authority = "Gateway token binding and route/contract/risk checks select a service capability. Authenticated services select a vaulted credential; an agent cannot select an arbitrary vault entry."
-checks = "The guard fingerprints detected incoming credentials. An authenticated service replaces one authorized header and checks the outbound header again. A service without auth still needs gateway selection and does not read the vault. OAuth refresh uses its stored endpoint and a separate guarded outbound path."
+checks = "The guard fingerprints detected incoming credentials. An authenticated service replaces one authorized header and checks the outbound header again. A service without auth still needs gateway selection and does not read the vault. GatewayVault loads credential storage only at a credential boundary and rechecks key identity before reuse. Passphrase storage requires explicit unlock. OAuth refresh uses its stored endpoint and a separate guarded outbound path."
 effects = "Vault file reads/writes for authenticated services, authorized header injection, OAuth refresh POST and admitted request delivery."
 failure = "Missing required binding, denied risk grant or failed injection stops delivery. An unavailable vault stops authenticated delivery. Routine audit uses fingerprints; stored raw HTTP flow bodies and headers remain operator-accessible evidence."
-tests = ["proxy/tests/credential_guard.rs", "proxy/tests/gateway_workflow.rs", "tests/proxy_contracts/test_gateway_scope.py", "tests/proxy_contracts/test_guard_approval_audit.py", "tests/blackbox/installed_access.py", "tests/blackbox/installed_state_transition.py"]
+tests = ["proxy/tests/credential_guard.rs", "proxy/tests/gateway_workflow.rs", "tests/proxy_contracts/test_native_credentials_cli.py", "tests/proxy_contracts/test_gateway_scope.py", "tests/proxy_contracts/test_guard_approval_audit.py", "tests/blackbox/installed_access.py", "tests/blackbox/installed_state_transition.py"]
 symbols = [
   "proxy/src/credentials.rs::unlock",
-  "proxy/src/credentials.rs::expose_secret",
+  "proxy/src/inspection/src/secret.rs::Secret::expose_secret",
+  "proxy/src/lib.rs::gateway_vault_material",
+  "proxy/src/lib.rs::GatewayVault::load",
+  "proxy/src/lib.rs::GatewayVault::unlock",
   "proxy/src/credential_injection.rs::prepare",
   "proxy/src/credential_injection.rs::apply",
   "proxy/src/credential_guard.rs::enforce_ordered",
@@ -641,20 +644,21 @@ symbols = [
 id = "provider_services"
 inputs = "Agent gateway request, operator service definition and policy binding, configured same-name sandbox agent and its stable ID, and provider guest port. Request headers are untrusted."
 authority = "The service registry and policy select the provider route only for a configured same-name agent. Gateway selection and the configured agent ID precede the stream opened by the mapped http.rs::forward and http.rs::open_outbound functions. The native platform code opens a runsc or SSH/socat stream to the selected guest port."
-checks = "A provider host cannot pass through the gateway or use opaque CONNECT. The proxy removes agent-supplied identity headers and inserts the configured ID and name. A service without auth needs no vault credential. Native provider_stream::open validates the name and port. host_platform checks the running sandbox and opens its platform stream."
+checks = "A provider host cannot pass through the gateway or use opaque CONNECT. The proxy removes agent-supplied identity headers and inserts the configured ID and name. A service without auth needs no vault credential. Native provider_stream::open selects the configured instance. host_platform validates the name and port and requires host_runs observation to permit port forwarding before opening its platform stream."
 effects = "An authorized provider request starts the platform transport command and forwards bytes to the sandbox guest port. Traffic evidence records the provider route rather than an ordinary origin connection."
 failure = "A denied gateway request, missing configured ID, unavailable platform transport, stopped sandbox or closed guest port fails locally. A provider route does not fall back to origin DNS or an existing outbound tunnel."
 tests = ["tests/proxy_contracts/test_gateway_provider.py", "proxy/tests/gateway_workflow.rs"]
 symbols = [
-  "cli/src/safeyolo/commands/agent.py::authorize",
-  "cli/src/safeyolo/rust_proxy.py::start",
   "proxy/src/admin_api/services.rs::authorize",
   "proxy/src/admin_api/services.rs::persist",
   "proxy/src/services.rs::GatewaySnapshot::provider_for_host",
   "proxy/src/services.rs::GatewaySnapshot::configured_agent_id",
   "proxy/src/provider_stream.rs::open",
+  # Three cfg-selected definitions remain unresolved by the current checker.
+  # Keep the stale finding visible; do not choose one platform's body.
   "proxy/src/host_platform.rs::open_guest_port",
-  "proxy/src/host_platform.rs::is_sandbox_running",
+  "proxy/src/host_runs.rs::observe",
+  "proxy/src/host_runs.rs::observe_checked",
 ]
 
 [[decisions]]
@@ -715,17 +719,16 @@ symbols = [
 [[decisions]]
 id = "other_sinks_and_launch"
 inputs = "Host CLI proxy configuration, packaged binary path, readiness marker, desktop presentation request and internal coordination credentials."
-authority = "CLI selects the native binary and verifies its process/instance readiness. Native desktop_present::present selects an admitted agent and a host preview. NATS credentials stay in host data."
-checks = "Startup has no silent Python fallback. Listener reload requires acknowledgement. Desktop presentation validates agent identity and the configured platform commands."
+authority = "The native CLI selects this instance's bin/safeyolo-proxy and verifies its process/instance readiness. Native desktop_present::present selects an admitted agent and a host preview. NATS credentials stay in host data."
+checks = "Startup has no silent Python fallback. Native listener preparation precedes readiness. The launcher checks the proxy process identity and readiness file, including after the concurrent NATS start finishes. Listener reload requires acknowledgement. Desktop presentation validates agent identity and the configured platform commands."
 effects = "Proxy process spawn, NATS client connection, guest desktop command, native desktop preview listener and readiness publication."
-failure = "A missing binary or readiness mismatch fails startup; unavailable NATS or presenter fails its own request without becoming arbitrary proxy egress."
-tests = ["cli/tests/test_rust_proxy.py", "proxy/tests/desktop_native.rs", "proxy/tests/native_runtime_dependency.rs", "cli/tests/test_command_centre.py", "proxy/tests/coord_fixture.py", "tests/blackbox/installed_state_transition.py"]
+failure = "A missing binary or readiness mismatch fails proxy startup. Managed NATS unavailability is reported without withholding proxy readiness. NATS and presenter failures do not become arbitrary proxy egress."
+tests = ["proxy/tests/native_host_cli.rs", "proxy/tests/desktop_native.rs", "proxy/tests/native_runtime_dependency.rs", "tests/proxy_contracts/test_first_agent_launch.py", "proxy/tests/coord_fixture.py", "tests/blackbox/installed_state_transition.py"]
 symbols = [
-  "cli/src/safeyolo/rust_proxy.py::_binary",
-  "cli/src/safeyolo/rust_proxy.py::prepare",
-  "cli/src/safeyolo/rust_proxy.py::_wait_ready",
-  "cli/src/safeyolo/proxy.py::selected_backend",
-  "proxy/src/lib.rs::load_gateway_vault",
+  "proxy/src/host_commands.rs::prepare_proxy",
+  "proxy/src/host_commands.rs::proxy_live",
+  "proxy/src/host_commands.rs::start_proxy",
+  "proxy/src/host_commands.rs::start_proxy_process",
   "proxy/src/desktop_present.rs::present",
   "proxy/src/desktop_preview.rs::Preview::start",
 ]

@@ -12,24 +12,32 @@ symbols. After parsing source, the checker resolves those symbols. It qualifies
 same-named Rust methods by their inherent implementation type and reports stale
 or duplicate symbols instead of silently dropping them.
 
-The [checked-in snapshot](../tools/assurance/accepted.json) binds the independently
-accepted map, workflow and acceptance-tool lock listed below. Only those three
-control hashes were corrected. The product source revision, extracted functions,
-operations and dependency/build input baseline remain unchanged. The map still
-contains symbols for removed Python runtime files. The snapshot's
-`source_revision` identifies its extraction input; it does not track current
-master. These limits prevent treating the retained snapshot as current product
-acceptance. The checker continues to report source drift and stale symbols;
-they must not be waived by generating another snapshot.
+The [checked-in snapshot](../tools/assurance/accepted.json) binds the checker,
+rules, map, workflow and acceptance-tool lock. Its product source revision,
+extracted functions, operations and dependency/build input baseline remain
+unchanged. The snapshot's `source_revision` identifies its extraction input;
+it does not track current master. Updating only `map_sha256` binds the current
+map bytes without accepting changes to product source or operations. These
+limits prevent treating the retained snapshot as current product acceptance.
+The checker continues to report source drift and stale symbols; they must not
+be waived by generating another snapshot.
 
-| Corrected control | Exact accepted input and independent acceptance |
+The map uses native configuration, launcher, secret-access and lazy vault
+entry points. Service authorization remains in the native Admin API. Provider
+runtime observation uses `host_runs::observe` and `host_runs::observe_checked`.
+The provider transport's `host_platform::open_guest_port` has three
+platform-selected definitions. The current checker cannot uniquely resolve
+that symbol and still reports it as stale. All three bodies remain in parser
+scope for selected operations, but they lack a resolved mapped-function body.
+Reviewers must inspect the platform branches; the stale finding is not waived.
+
+| Control | Binding and independent review |
 | --- | --- |
-| Map | [PR #1366 at ce6fbf06](https://github.com/craigbalding/safeyolo/pull/1366/commits/ce6fbf06bd47921b87f02637cd4c726937f7c851), [parser repair acceptance](https://github.com/craigbalding/safeyolo/issues/1365#issuecomment-6584281948); the preceding library inventory has [PR #1295 acceptance](https://github.com/craigbalding/safeyolo/issues/856#issuecomment-6497525151) |
+| Map | `map_sha256` binds the [current source map](assurance-map.toml). Lens must explain and approve changes to the exact map and checksum under the [map review procedure](#review-an-assurance-map-change). The unchanged library inventory retains [PR #1295 acceptance](https://github.com/craigbalding/safeyolo/issues/856#issuecomment-6497525151). |
 | Workflow | [PR #1078 at 4b0a6a0a](https://github.com/craigbalding/safeyolo/pull/1078/commits/4b0a6a0a76af168cb7036f5c2abb2acbd7164eb2), [artifact action acceptance](https://github.com/craigbalding/safeyolo/issues/1077#issuecomment-6216983788) |
 | Tool lock | [PR #1853 lockfile at 7607eb1a](https://github.com/craigbalding/safeyolo/blob/7607eb1a0865d8ddf9bf17f6bcc6ade4e15153b5/tools/acceptance/uv.lock), filelock 4.3.0 with [independent frozen-environment and cache/lock proof](https://github.com/craigbalding/safeyolo/pull/1853#issuecomment-7426375037); retains [PR #1703's wcmatch security repair](https://github.com/craigbalding/safeyolo/commit/1bc166a9b8001dffd2b365dc7637bcb3b10b43d0) and the [trusted PyYAML input from PR #1586](https://github.com/craigbalding/safeyolo/pull/1586) |
 
-Each corrected hash identifies the exact file bytes at its linked revision.
-This control-pin correction does not promote the product baseline. Wider
+Each control hash identifies exact file bytes. Wider
 [#837](https://github.com/craigbalding/safeyolo/issues/837)
 and [#838](https://github.com/craigbalding/safeyolo/issues/838) work remains deferred.
 
