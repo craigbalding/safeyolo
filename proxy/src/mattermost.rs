@@ -172,7 +172,7 @@ impl Adapter {
     fn execute(&self, sql: &str, parameters: impl rusqlite::Params) -> Result<usize, Error> {
         self.state(|s| s.execute(sql, parameters))
     }
-    async fn verify_operator(&self) -> Result<(), Error> {
+    async fn operator(&self) -> Result<Value, Error> {
         let user = self
             .api
             .get(&format!("/users/{}", self.config.operator))
@@ -183,7 +183,7 @@ impl Adapter {
         {
             return Err("configured Mattermost operator is not one active human user".into());
         }
-        Ok(())
+        Ok(user)
     }
     async fn verify_identity(&self) -> Result<(), Error> {
         let bot = self.api.get("/users/me").await?;
@@ -193,7 +193,7 @@ impl Adapter {
         {
             return Err("Mattermost token does not identify the configured active bot".into());
         }
-        self.verify_operator().await?;
+        self.operator().await?;
         Ok(())
     }
     async fn verify_mapping(&self, room: &Room) -> Result<(), Error> {
@@ -221,16 +221,23 @@ impl Adapter {
     }
     async fn bootstrap(&self, room: &Room) -> Result<(), Error> {
         let current = self.room(room)?;
-        if current["initialized"] == 1 {
+        let backfill_key = format!("notification_backfill:{}", room.name);
+        let mark_backfill = room.backfill
+            && room.notification_agent_id.is_some()
+            && self
+                .query("SELECT value FROM metadata WHERE key=?1", [&backfill_key])?
+                .is_empty();
+        if current["initialized"] == 1 && !mark_backfill {
             return Ok(());
         }
-        let posts = self.api.posts(&room.channel, 0, 1).await?;
         let mut inbound = 0;
-        for post in &posts {
-            inbound = inbound.max(created(post)?);
+        if current["initialized"] != 1 {
+            for post in self.api.posts(&room.channel, 0, 1).await? {
+                inbound = inbound.max(created(&post)?);
+            }
         }
         let mut cursor = 0;
-        if !room.backfill {
+        if !room.backfill || mark_backfill {
             loop {
                 let page = self.read(&room.name, cursor, 200).await?;
                 cursor = page["next_cursor"]
@@ -240,6 +247,16 @@ impl Adapter {
                     break;
                 }
             }
+        }
+        if mark_backfill {
+            self.execute(
+                "INSERT INTO metadata VALUES (?1,?2)",
+                params![backfill_key, cursor.to_string()],
+            )?;
+            cursor = 0;
+        }
+        if current["initialized"] == 1 {
+            return Ok(());
         }
         self.state(|s| s.initialize_room(&room.name, cursor, inbound.saturating_add(1)))?;
         Ok(())
@@ -304,6 +321,15 @@ impl Adapter {
     }
     async fn project(&self, room: &Room) -> Result<(), Error> {
         let mut cursor = self.state(|s| s.coord_cursor(&room.name))?;
+        let silent_through = self
+            .query(
+                "SELECT value FROM metadata WHERE key=?1",
+                [format!("notification_backfill:{}", room.name)],
+            )?
+            .first()
+            .map_or(Ok(0), |row| {
+                required(row, "value")?.parse::<u64>().map_err(Error::from)
+            })?;
         loop {
             let page = self.read(&room.name, cursor, 50).await?;
             for envelope in page["messages"]
@@ -339,12 +365,35 @@ impl Adapter {
                 let key = crate::coord_setup::sha256(
                     format!("{}\0{}\0{msg}", self.config.id, room.name).as_bytes(),
                 );
-                self.execute("INSERT INTO outbound_projection(coord_msg_id,coord_room,channel_id,projection_key,status,created_at) VALUES (?1,?2,?3,?4,'pending',?5)",params![msg,room.name,room.channel,key,now()])?;
+
                 let semantic = self
                     .config
                     .actions
                     .as_ref()
                     .and_then(|a| render::semantic(envelope, &a.trusted));
+                let notification = room.notification_agent_id.as_ref().and_then(|agent| {
+                    render::semantic(envelope, std::slice::from_ref(agent))
+                        .filter(render::SemanticRequest::needs_notification)
+                });
+                let mention = if notification.is_some() && sequence > silent_through {
+                    let operator = self.operator().await?;
+                    let username = required(&operator, "username")?;
+                    if username.is_empty()
+                        || username.len() > 64
+                        || !username.bytes().all(|c| {
+                            c.is_ascii_lowercase() || c.is_ascii_digit() || b"._-".contains(&c)
+                        })
+                        || ["all", "channel", "here"].contains(&username)
+                    {
+                        return Err(
+                            "configured Mattermost operator has an invalid mention username".into(),
+                        );
+                    }
+                    Some(format!("@{username}"))
+                } else {
+                    None
+                };
+                self.execute("INSERT INTO outbound_projection(coord_msg_id,coord_room,channel_id,projection_key,status,created_at) VALUES (?1,?2,?3,?4,'pending',?5)",params![msg,room.name,room.channel,key,now()])?;
                 let mut capability = None;
                 if let (Some(request), Some(actions)) = (&semantic, &self.config.actions)
                     && !request.allowed_actions.is_empty()
@@ -361,22 +410,28 @@ impl Adapter {
                     capability = Some(token);
                 }
                 let mut props = json!({"safeyolo_coord":{"schema":PROJECTION_SCHEMA,"adapter_id":self.config.id,"projection_key":key,"coord_room":room.name,"coord_msg_id":msg},"attachments":[]});
-                let message =
-                    if let (Some(request), Some(actions)) = (&semantic, &self.config.actions) {
-                        let (message, attachment) = render::attachment(
-                            request,
-                            envelope,
-                            &room.name,
-                            actions,
-                            capability.as_ref().map(|v| v.as_str()),
-                            &self.config.id,
-                            &key,
-                        );
-                        props["attachments"] = json!([attachment]);
-                        message
-                    } else {
-                        render::routine(envelope, &room.name)?
-                    };
+                let mut message = if let Some(request) = semantic.as_ref().or(notification.as_ref())
+                {
+                    let (message, attachment) = render::attachment(
+                        request,
+                        envelope,
+                        &room.name,
+                        self.config.actions.as_ref(),
+                        capability.as_ref().map(|v| v.as_str()),
+                        &self.config.id,
+                        &key,
+                    );
+                    props["attachments"] = json!([attachment]);
+                    message
+                } else {
+                    render::routine(envelope, &room.name)?
+                };
+                let path = if let Some(mention) = mention {
+                    message = format!("{mention} {message}");
+                    "/posts"
+                } else {
+                    "/posts?silent=true"
+                };
                 if message.chars().count() > 14000 {
                     return Err("Mattermost projection exceeded post limit".into());
                 }
@@ -384,7 +439,7 @@ impl Adapter {
                     .api
                     .request(
                         hyper::Method::POST,
-                        "/posts?silent=true",
+                        path,
                         json!({"channel_id":room.channel,"message":message,"props":props}),
                     )
                     .await?;
@@ -493,7 +548,7 @@ impl Adapter {
         let body = self.operator_body(kind, selected, note, correlation);
         // A catch-up batch can outlive the preceding poll verification. Each
         // new append needs a current active-human check before becoming pending.
-        self.verify_operator().await?;
+        self.operator().await?;
         self.execute("INSERT INTO inbound_post(mattermost_post_id,coord_room,status,created_at) VALUES (?1,?2,'pending',?3)",params![id,room.name,now()])?;
         let result = self
             .coord
@@ -513,7 +568,7 @@ impl Adapter {
             .await?;
         // Verification must succeed after the remote read, before accepting
         // any replies. Downtime never grants authority from a cached identity.
-        self.verify_operator().await?;
+        self.operator().await?;
         let mut observed = since;
         let mut blocked_append = None;
         for post in &posts {

@@ -7,6 +7,12 @@ on:
       - "site/**"
       - "website/**"
       - "scripts/assemble_site.sh"
+      - "scripts/site_reference.py"
+      - "proxy/operator-cli.json"
+      - "proxy/operator_cli_codegen.rs"
+      - "proxy/src/operator_cli/**"
+      - "proxy/src/bin/safeyolo.rs"
+      - "proxy/src/bin/safeyolo/**"
       - "scripts/cargo_with_space.sh"
       - "scripts/rust_cache_command.sh"
       - ".github/workflows/pages.yml"
@@ -40,7 +46,7 @@ jobs:
           workspaces: proxy -> target
           shared-key: development-dispatch
           cache-bin: false
-      - name: Build the native Dispatch command
+      - name: Build the native SafeYOLO CLI
         env:
           # rust-cache disables incremental compilation during restore.
           CARGO_INCREMENTAL: "1"
@@ -49,13 +55,22 @@ jobs:
       - name: Validate publication tree
         run: proxy/target/debug/safeyolo dispatch check-site
       - uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5
-      - name: Assemble website and Dispatch into one site
-        run: scripts/assemble_site.sh ./_assembled_site
+      - name: Assemble website, Dispatch and CLI reference
+        run: |
+          proxy/target/debug/safeyolo cli reference > "$RUNNER_TEMP/cli-reference.html"
+          scripts/assemble_site.sh ./_assembled_site "$RUNNER_TEMP/cli-reference.html"
       - uses: actions/jekyll-build-pages@44a6e6beabd48582f863aeeb6cb2151cc1716697 # v1.0.13
         with:
           source: ./_assembled_site
           destination: ./_site
           future: true
+      - name: Generate agent-readable page versions
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pandoc
+          # The Jekyll Docker action can create directories owned by root.
+          sudo chown -R "$(id -u):$(id -g)" ./_site
+          python3 scripts/site_reference.py agent-text ./_site
       - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3
         with:
           path: ./_site

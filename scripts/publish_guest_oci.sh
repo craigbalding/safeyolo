@@ -2,7 +2,7 @@
 # Prepare or reuse an OCI guest release; publish only to an explicit destination.
 set -euo pipefail
 script_dir=$(cd -- "$(dirname -- "$0")" && pwd)
-if [[ ${1:-} == --promote || ${1:-} == --record-stage || ${1:-} == --record-smoke || ${1:-} == --inspect ]]; then
+if [[ ${1:-} == --promote || ${1:-} == --rollback || ${1:-} == --record-stage || ${1:-} == --record-smoke || ${1:-} == --inspect ]]; then
     operation=${1#--}; shift
     exec "${SAFEYOLO_BUILD_PYTHON:-python3}" "$script_dir/guest_release.py" "$operation" "$@"
 fi

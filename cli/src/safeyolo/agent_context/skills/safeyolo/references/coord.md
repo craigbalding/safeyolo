@@ -286,7 +286,8 @@ presentation only: it does not make Mattermost a coord principal or grant the
 agent authority. A click produces a canonical operator envelope through the
 existing local operator path.
 
-Use this only when the work genuinely needs an operator choice. Send the body
+Use this for an operator choice, a question that needs an answer, or a
+high-priority escalation. Send the body
 as exact `text/plain` JSON with no surrounding prose or Markdown and with
 exactly these keys:
 
@@ -304,10 +305,16 @@ exactly these keys:
 
 The fixed kinds and allowed actions are:
 
-- `status`: no actions;
+- `status`, `question`, `high-priority` have no actions;
 - `decision`: `acknowledge`, `approve`, `reject`, `defer`, `revise`;
 - `factory-proposal`: `open-issue`, `revise`, `defer`, `reject`; and
 - `dispatch-publication`: `publish`, `revise`, `defer`.
+
+If the operator enabled notifications for your agent in this room, use
+`question` for a question that needs an answer, `decision` with `approve` for
+an approval request, or `high-priority` for an escalation. Keep routine factory
+health checks as ordinary messages or `status`. Reply to operator follow-ups
+through Coord.
 
 Use `factory-proposal` only for a proposal already eligible under the
 [factory-proposal workflow](factory-proposals.md), and

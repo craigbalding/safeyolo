@@ -20,6 +20,8 @@ pub(crate) struct VmConfig {
 pub(crate) enum VmOperation {
     Status,
     PowerOff,
+    AttachDisk,
+    ListProject,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -27,6 +29,35 @@ pub(crate) enum VmOperation {
 pub(crate) struct VmRequest {
     pub vm_id: String,
     pub operation: VmOperation,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disk: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<String>,
+}
+
+impl VmRequest {
+    fn validate(&self) -> Result<(), &'static str> {
+        let valid = match self.operation {
+            VmOperation::Status | VmOperation::PowerOff => {
+                self.disk.is_none() && self.project.is_none() && self.after.is_none()
+            }
+            VmOperation::AttachDisk => {
+                self.disk.as_ref().is_some_and(|path| !path.is_empty())
+                    && self.project.is_none()
+                    && self.after.is_none()
+            }
+            VmOperation::ListProject => {
+                self.project.as_ref().is_some_and(|path| !path.is_empty()) && self.disk.is_none()
+            }
+        };
+        if valid {
+            Ok(())
+        } else {
+            Err("VM operation has missing or unrelated path operands")
+        }
+    }
 }
 
 pub(crate) fn vm_id(value: &str) -> Result<String, &'static str> {
@@ -56,8 +87,8 @@ impl VmConfig {
         Ok(())
     }
 
-    /// The caller SID comes from the pipe token. Requests contain no owner,
-    /// disk, project, display name, host, or command that could expand authority.
+    /// The caller SID comes from the pipe token. Path operations also require
+    /// that token's access to the actual selected filesystem objects.
     pub fn execute<T>(
         &self,
         caller_sid: &str,
@@ -72,9 +103,13 @@ impl VmConfig {
         {
             return Err("VM is not enrolled for the connected Windows user");
         }
+        request.validate()?;
         Ok(operation(&VmRequest {
             vm_id: id,
             operation: request.operation,
+            disk: request.disk.clone(),
+            project: request.project.clone(),
+            after: request.after.clone(),
         }))
     }
 }
@@ -106,6 +141,9 @@ mod tests {
             let request = VmRequest {
                 vm_id: ID.to_uppercase(),
                 operation,
+                disk: None,
+                project: None,
+                after: None,
             };
             config()
                 .execute(OWNER, &request, |actual| {
@@ -124,6 +162,9 @@ mod tests {
                 let request = VmRequest {
                     vm_id: id.into(),
                     operation,
+                    disk: None,
+                    project: None,
+                    after: None,
                 };
                 assert!(
                     config()
@@ -136,12 +177,10 @@ mod tests {
     }
 
     #[test]
-    fn supplied_owner_paths_commands_names_and_remote_hosts_are_not_requests() {
+    fn supplied_owners_commands_names_and_remote_hosts_are_not_requests() {
         let base = serde_json::json!({"vm_id": ID, "operation": "power_off"});
         for (field, value) in [
             ("owner_sid", OWNER),
-            ("disk", "C:\\other.vhdx"),
-            ("project", "C:\\other"),
             ("name", "same-display-name"),
             ("command", "Remove-VM"),
             ("computer_name", "other-host"),
@@ -153,12 +192,48 @@ mod tests {
                 "{field}"
             );
         }
-        assert!(
-            serde_json::from_value::<VmRequest>(serde_json::json!({
-                "vm_id": ID, "operation": "attach_disk"
-            }))
-            .is_err()
-        );
+    }
+
+    #[test]
+    fn path_operations_require_vm_ownership_and_their_exact_operands() {
+        for (operation, paths) in [
+            (
+                "attach_disk",
+                serde_json::json!({"disk":"C:\\owner\\disk.vhdx"}),
+            ),
+            (
+                "list_project",
+                serde_json::json!({"project":"C:\\owner\\project"}),
+            ),
+        ] {
+            let mut value = serde_json::json!({"vm_id":ID,"operation":operation});
+            value
+                .as_object_mut()
+                .unwrap()
+                .extend(paths.as_object().unwrap().clone());
+            let request: VmRequest = serde_json::from_value(value.clone()).unwrap();
+            assert!(config().execute(OWNER, &request, |_| ()).is_ok());
+            assert!(
+                config()
+                    .execute(OTHER, &request, |_| panic!("unauthorized path operation"))
+                    .is_err()
+            );
+            value["operation"] = "status".into();
+            let request: VmRequest = serde_json::from_value(value).unwrap();
+            assert!(
+                config()
+                    .execute(OWNER, &request, |_| panic!("unrelated paths"))
+                    .is_err()
+            );
+            let missing: VmRequest =
+                serde_json::from_value(serde_json::json!({"vm_id":ID,"operation":operation}))
+                    .unwrap();
+            assert!(
+                config()
+                    .execute(OWNER, &missing, |_| panic!("missing path"))
+                    .is_err()
+            );
+        }
     }
 
     #[test]

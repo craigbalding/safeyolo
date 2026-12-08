@@ -19,6 +19,34 @@ Run the adapter as the host account that owns that instance. The bundle's
 `bin/safeyolo` supplies the adapter; no Python package, guest helper or additional
 Mattermost executable is required.
 
+## Android notifications for operator requests
+
+Add `notification_agent_id` to an existing `[[rooms]]` mapping to enable
+notifications from one Coord agent in that room. For Backlog, use Sylab's
+canonical `sender_agent_id` from `safeyolo coord history backlog --json`.
+Use the ID in the envelope of a known Sylab message.
+
+```toml
+notification_agent_id = "ag-32_LOWERCASE_HEX_CHARACTERS"
+```
+
+Restart the adapter with the existing state file. Have Sylab send the exact
+[operator-request schema](#fixed-operator-request-schema) as `text/plain`.
+Use `question` for questions that need an answer, `decision` with `approve` in
+`allowed_actions` for approval requests, and `high-priority` for escalations.
+Use ordinary Coord messages or `status` for routine health checks.
+
+The adapter resolves the configured Mattermost operator's current username and
+adds its own mention to qualifying posts. Notification permission is independent
+of button permission. To enable approval buttons, configure the existing action
+listener and include Sylab in `trusted_action_agent_ids`. On the first sync of
+a backfill mapping with notifications enabled, the adapter records the current
+Coord cursor and projects messages through that cursor silently.
+
+In the Mattermost Android app, leave Backlog unmuted and set its mobile
+notifications to mentions only. Enable Mattermost notifications in Android.
+Mobile push delivery follows the server and app notification settings.
+
 ## Projection and trust
 
 Routine or unrecognized messages put the useful body first and one quiet
@@ -50,11 +78,12 @@ without registering an action. Arbitrary Markdown therefore cannot create a
 button or callback: only the exact semantic schema below can produce a
 non-empty attachment with an action integration.
 
-A semantic attachment is rendered only when all of the following match:
+A semantic attachment is rendered when all of the following match:
 
 - the transport-derived envelope says `sender_kind=agent`;
 - `sender_agent_id` exactly matches an ID in
-  `trusted_action_agent_ids`;
+  `trusted_action_agent_ids`, or the room's `notification_agent_id` for a
+  question, approval request, or high-priority message;
 - `content_type` is exactly `text/plain`; and
 - the whole body is the exact fixed
   `safeyolo.coord.operator-request/v1` JSON schema described below.
@@ -116,7 +145,7 @@ schema, not a generic card or forms framework:
 
 | Kind | Allowed button vocabulary |
 |---|---|
-| `status` | none |
+| `status`, `question`, `high-priority` | none |
 | `decision` | `acknowledge`, `approve`, `reject`, `defer`, `revise` |
 | `factory-proposal` | `open-issue`, `revise`, `defer`, `reject` |
 | `dispatch-publication` | `publish`, `revise`, `defer` |

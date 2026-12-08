@@ -854,17 +854,25 @@ pub async fn command(config: &Path, args: &[String]) -> Result<i32, Error> {
         }
         return Ok(0);
     }
-    let (args, console_path) = match args {
-        [rest @ .., flag, path] if flag == "--console-file" => (rest, Some(path)),
-        _ => (args, None),
+    let [run, spec, rest @ ..] = args else {
+        return Err(HELP.into());
     };
-    let (spec, input) = match args {
-        [run, spec] if run == "run" => (spec, None),
-        [run, spec, flag, input] if run == "run" && flag == "--input" => {
-            (spec, Some(Path::new(input)))
+    let mut options = rest.chunks_exact(2);
+    if run != "run" || !options.remainder().is_empty() {
+        return Err(HELP.into());
+    }
+    let mut input = None;
+    let mut console_path = None;
+    for option in &mut options {
+        let target = match option[0].as_str() {
+            "--input" => &mut input,
+            "--console-file" => &mut console_path,
+            _ => return Err(HELP.into()),
+        };
+        if target.replace(Path::new(&option[1])).is_some() {
+            return Err(HELP.into());
         }
-        _ => return Err(HELP.into()),
-    };
+    }
     let path = Path::new(spec).canonicalize()?;
     let mut spec: JobSpec = serde_json::from_slice(&fs::read(&path)?)?;
     spec.resolve_artifacts(path.parent().ok_or("job spec has no parent")?);

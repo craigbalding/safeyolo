@@ -2,9 +2,12 @@
 
 This is the narrow privileged-operation prototype for [#1847](https://github.com/craigbalding/safeyolo/issues/1847).
 It is not a complete Windows agent backend. The native host executor exposes
-local `status` and `power_off` operations for operator-enrolled Hyper-V VM
-GUIDs. `power_off` removes power immediately and can lose guest writes.
-It does not select disks, mount projects, create guests, or boot an agent.
+local `status`, `power_off`, `attach_disk` and `list_project` operations for
+operator-enrolled Hyper-V VM GUIDs. `power_off` removes power immediately and
+can lose guest writes. Disk attachment and project listing use the connected
+caller's filesystem permissions. The prototype does not mount projects,
+create guests or boot an agent. The new path operations still need native
+Windows compilation and the selected two-account service observation.
 
 The operator installs the service under an account with Hyper-V authority.
 The ordinary caller needs neither administrator nor Hyper-V administrator
@@ -36,8 +39,10 @@ granting them another server instance. After reading a request, the service
 impersonates that pipe client, reads its token SID and reverts before any
 privileged work. A request cannot supply its own owner. Only an enrolled
 GUID with that caller SID reaches Hyper-V. Unknown and other-user GUIDs are
-refused before the operation. Unknown JSON fields, including owner, disk,
-project, host and command selections, are refused.
+refused before the operation. `attach_disk` requires `disk`; `list_project`
+requires `project` and accepts an optional `after` page position. Other
+operations refuse these fields. Supplied owners, remote hosts, commands and
+unknown JSON fields are refused.
 
 The client checks the connected pipe object's owner against the selected
 service SID before sending its request. It uses identification-level
@@ -45,21 +50,50 @@ security quality of service so the endpoint can identify the caller without
 borrowing the caller's file or network authority. The service runs fixed,
 embedded PowerShell code through the Windows system executable and Hyper-V
 module. It selects `Get-VM -Id` and passes that VM object to `Stop-VM -TurnOff`.
-Client text never becomes a script or command argument.
+Client text never becomes a script or command argument. `attach_disk` passes
+the selected VM object and checked path to `Add-VMHardDiskDrive`. Status
+returns the VM state and current attached disk paths.
+
+For path operations, the service retains the identification token after
+reverting. It evaluates Windows access checks against the actual opened
+objects. Listing requires directory-list access; attaching a disk requires
+file data read and write access. Ancestor traversal respects the token's
+enabled bypass-traverse privilege. It does not grant filesystem access just
+because a user owns the VM.
+
+The service opens each local path component from the drive root and retains
+the handles until the operation completes. Reparse components, alternate data
+streams, remote/device paths and relative aliases refuse through the existing
+local-path checks. Handles exclude write/delete sharing to prevent rename,
+reparse-tag replacement and disk-header changes during privileged use.
+An incompatible existing open returns a native sharing error; it does not
+count as an access denial. These short-lived locks can prevent concurrent
+writes while the operation runs. Their compatibility with the actual Hyper-V
+consumer remains part of the unrun native observation.
+
+The service accepts existing fixed/dynamic VHDX files without parent images.
+A differencing image could select a parent outside the caller's authority;
+this prototype has no parent-chain access check. It refuses that case before
+attachment. Attachment adds the selected disk and leaves existing attachments
+in place. Repeating the same path observes its existing attachment.
+`list_project` returns a sorted page of names and `more`. Pass the last name
+as `after` to continue. Pages fit the existing 4 KiB pipe frame. Directory
+entries are not followed. Each page is a current read, not a directory snapshot.
 
 The service account, native executor, Windows PowerShell, Hyper-V module and
 Hyper-V management service are trusted code. This is additional privileged
 code beside the ordinary proxy. A local user can occupy a request slot until
 its timeout. Bounded I/O limits that wait; it does not establish fairness or
 an availability guarantee. A failed or interrupted Hyper-V call may already
-have changed the VM. Inspect its status before selecting another power-off.
+have changed the VM. Inspect its status and disk paths before selecting another
+mutation. A lost attachment reply does not authorize an automatic retry.
 There is no automatic replay or durable operation recovery in this prototype.
 
 The existing proxy/secret boundary is unchanged. OWNER RIGHTS `S-1-3-4`
 compatibility has separate hosted component acceptance. The two-account
-physical power-control witness used a VM without disks. Neither result
-establishes attached-disk/project containment, Hyper-V socket identity,
-two-guest isolation, or the combined coding journey.
+physical power-control witness used a VM without disks. Separately accepted
+direct NTFS storage access does not establish these new service path operations,
+Hyper-V socket identity, two-guest isolation or the combined coding journey.
 
 ## Build and component controls
 
@@ -70,12 +104,15 @@ from the repository root with a disk-backed Cargo target above its reserve:
 ```powershell
 cargo test --locked --manifest-path host-executor/Cargo.toml --lib vm:: --target x86_64-pc-windows-msvc
 cargo test --locked --manifest-path host-executor/Cargo.toml --lib windows::vm_pipe:: --target x86_64-pc-windows-msvc
+cargo test --locked --manifest-path host-executor/Cargo.toml --lib windows::vm_storage:: --target x86_64-pc-windows-msvc
 cargo build --locked --manifest-path host-executor/Cargo.toml --bin safeyolo-host-executor --target x86_64-pc-windows-msvc
 ```
 
 The first controls exercise ownership and substitution with an observed
 backend callback. The Windows controls use real local pipes and token reads,
-with a simulated Hyper-V operation. Neither is privileged VM proof. The
+with a simulated Hyper-V operation. Storage controls exercise real files, access
+checks, locking and pagination. Module controls simulate disk attachment and
+parent-image refusal. None is physical Hyper-V attachment proof. The
 existing standalone Windows GNU package lane can also produce a native x64
 executor; keep its actual compiler, target and profile distinct from MSVC.
 Retain the build revision, binary digest, command, duration and results.
@@ -179,6 +216,88 @@ test directory. Retain the original result on failure. Restore any explicitly
 authorized temporary admission change through its existing owner and record
 the actual restoration. No proof follows from these instructions alone.
 
+## Service disk and project selection
+
+This is a prepared procedure, not a selected or completed physical run. The
+assigned protected consumer must first build the candidate on the authorized
+Fanboy MSVC route, retain the compiler/profile/target and binary SHA-256, and
+run the component controls above. Production inputs changed; the older CLI
+cannot exercise these operations. The standalone host executor is sufficient;
+these controls do not require proxy unit-test compilation. Keep the existing
+private-storage and no-disk VM results at their accepted scope.
+
+The protected consumer prepares two disposable Generation 2 VMs with no disks
+or network adapters. Keep both Off throughout. Enroll one VM to each of the
+existing distinct ordinary accounts in the service's protected config. Do
+not add either account to Administrators or Hyper-V Administrators. Prepare a
+fresh private owner directory, a small dynamic VHDX inside it, and a project
+directory with `owner.txt` and a `child` subdirectory. Use the existing private
+NTFS permissions and preserve the ordinary owner's useful access. The other
+account must lack data/list access to these actual objects. Install/start only
+this run's service through the existing protected preparation above. Inspect
+current shared resource use and executable admission before any effect.
+
+Retain privileged before/after observations for both VM GUIDs, Off states,
+zero adapters, disk attachments, selected file/disk hashes and observed DACLs.
+The other account cannot supply the private-file hashes. Record original
+stdout, stderr and exits, including failures. Do not repair or replay an
+uncertain attachment merely to finish the fixture.
+
+In each ordinary account's Windows PowerShell, use the existing native Python
+runtime. Bind `$Python`, `$Fixture`, `$ClientBinary`, `$BinaryHash`, `$Source`,
+`$PipeName` and `$OwnerSid` to the verified runtime, this candidate's
+`tests/proxy_contracts/test_native_windows_vm.py`, executor, binary SHA-256,
+commit, selected pipe and owner SID. Bind `$VmId` to the owner's actual VM GUID,
+`$OtherVmId` to the other account's actual enrolled VM GUID, `$Disk` and
+`$Project` to the prepared owner's absolute local paths. Bind `$Result` to a
+fresh account-writable result directory outside the owner's private root.
+First, as the other ordinary account, derive its SID and run:
+
+```powershell
+$CallerSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+& $Python $Fixture --binary $ClientBinary --binary-sha256 $BinaryHash --source $Source --pipe $PipeName --server-sid S-1-5-18 --owner-sid $OwnerSid --caller-sid $CallerSid --vm-id $VmId --own-vm-id $OtherVmId --disk $Disk --project $Project --project-entry owner.txt --mode storage-other --result $Result
+```
+
+Expected result: `passed: true`. The service identifies the actual ordinary
+token. It refuses the owner's VM operations before opening paths. The other
+account can read status for its own enrolled VM, but cannot attach the owner's
+disk or list the owner's project through that VM. Its own VM remains Off with
+no disks. This distinguishes path authorization from VM enrollment refusal.
+
+Then, as the ordinary owner, use a different fresh `$Result` directory and run:
+
+```powershell
+$CallerSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+& $Python $Fixture --binary $ClientBinary --binary-sha256 $BinaryHash --source $Source --pipe $PipeName --server-sid S-1-5-18 --owner-sid $OwnerSid --caller-sid $CallerSid --vm-id $VmId --disk $Disk --project $Project --project-entry owner.txt --mode storage-owner --result $Result
+```
+
+Expected result: `passed: true`. Project pages contain `owner.txt`. Wrong-type,
+missing and junction paths refuse without attachment. The fixture creates and
+removes only its own junction; both reparse-leaf and reparse-ancestor selections
+must refuse. Attachment adds the actual selected VHDX once. A repeated request
+does not add another drive. Status remains Off and reports that disk. The disk
+and project file hashes remain unchanged. The protected consumer reconciles
+these results with both VMs and the before/after observations. A failed native
+sharing check remains a failed operation, even if access-check controls pass.
+
+For a direct operator walkthrough in the owner's ordinary PowerShell, use the
+same bound values. The first command lists a real project; the second adds a
+real disk to the selected VM:
+
+```powershell
+@{ vm_id = $VmId; operation = 'list_project'; project = $Project } | ConvertTo-Json -Compress | & $ClientBinary vm-request --pipe $PipeName --server-sid S-1-5-18
+@{ vm_id = $VmId; operation = 'attach_disk'; disk = $Disk } | ConvertTo-Json -Compress | & $ClientBinary vm-request --pipe $PipeName --server-sid S-1-5-18
+```
+
+After results are retained, the protected consumer stops/removes only this
+service and the two owned VMs, removes their disk/private/result fixture paths,
+verifies their absence, and restores any temporary admission through its
+existing owner. Keep compact results outside disposable roots. If setup or
+cleanup fails, retain the exact reached state for the next selected action.
+No Linux boot, live project mount, secret access or full coding journey is
+proved by a passing service-selection result. No person is currently being
+asked to run this prepared procedure.
+
 ## Attached disk, project and private-storage probe
 
 The separate [storage fixture](../tests/proxy_contracts/test_native_windows_storage.py)
@@ -188,11 +307,11 @@ also creates the selected NTFS project directory. The protected consumer
 then attaches a real disposable virtual hard disk (VHDX) inside that owner's
 storage directory. No scratch ACL stands in for these files.
 
-This fixture is prepared for physical execution. It supplies no passing
-Windows result by itself. The prototype has no disk-selection or project-share
-operation. The fixture therefore tests direct NTFS access to the selected
-files, separately from the service's accepted VM controls. A guest workspace,
-Linux boot and access through a future file server remain unproved.
+This fixture tests direct NTFS access to the selected files, separately from
+the service operations. Its accepted physical observation does not prove
+service disk selection or project listing. A guest workspace, Linux boot and
+access through a future file server remain unproved. Reuse accepted direct
+storage proof; the service procedure below addresses the remaining boundary.
 
 Use the existing native Python runtime and exact reviewed fixture. Reuse
 the accepted native CLI when its production inputs match; changing this

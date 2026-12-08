@@ -236,7 +236,7 @@ pub(super) fn dispatch(args: Vec<String>) -> Result<(), Refusal> {
 pub(super) fn dispatch_vm(args: Vec<String>) -> Result<(), Refusal> {
     if args.as_slice() == ["--help"] {
         println!(
-            "vm-service --name SCM_NAME --config ABSOLUTE_JSON --pipe LOCAL_PIPE_NAME\nRuns only under the explicitly installed Windows Service account.\nThe private config binds VM GUIDs to owner SIDs and is loaded once per start.\nThe local pipe permits status and hard power-off for the connected owner.\nInstallation, Hyper-V privileges and service start are separate operator actions."
+            "vm-service --name SCM_NAME --config ABSOLUTE_JSON --pipe LOCAL_PIPE_NAME\nRuns only under the explicitly installed Windows Service account.\nThe private config binds VM GUIDs to owner SIDs and is loaded once per start.\nThe local pipe permits status, hard power-off, disk attachment and project listing for the connected owner.\nPath operations also check the caller's Windows filesystem access; vm-request --help describes the inputs and limits.\nInstallation, Hyper-V privileges and service start are separate operator actions."
         );
         return Ok(());
     }

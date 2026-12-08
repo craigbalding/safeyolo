@@ -16,6 +16,7 @@ pub(crate) mod service;
 mod state;
 pub(crate) mod transport;
 mod vm_pipe;
+mod vm_storage;
 
 pub use host_process::{HostProcess, process_cpu};
 pub use local_pipe::socket_disconnected;

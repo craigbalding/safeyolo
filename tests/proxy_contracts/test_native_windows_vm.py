@@ -1,7 +1,7 @@
 """Run the privileged VM prototype through its real ordinary-user CLI.
 
-Run other first, then owner, on one prepared disposable Running VM. The owner
-phase verifies the denials left that VM running before exercising power-off.
+Run other first, then owner, on one prepared disposable Running VM for power
+controls. Storage modes use two enrolled, stopped VMs and one unattached VHDX.
 Setup and cleanup belong to the protected consumer; this script installs nothing.
 """
 
@@ -18,6 +18,74 @@ import uuid
 from pathlib import Path
 
 
+def storage_requests(args, request, capture, powershell):
+    """Use the real service; keep installation and privileged observation outside."""
+    disk = str(args.disk)
+    project = str(args.project)
+    if args.mode == "storage-other":
+        request("other-owner-status", "status", allowed=False)
+        request("other-owner-disk", "attach_disk", disk=disk, allowed=False)
+        request("other-owner-project", "list_project", project=project, allowed=False)
+        own = request("other-own-status", "status", vm_id=args.own_vm_id, allowed=True)
+        assert own["result"]["state"] == "Off" and own["result"]["disks"] == [], own
+        for operation, operands in (("attach_disk", {"disk": disk}), ("list_project", {"project": project})):
+            denied = request("other-path-" + operation, operation, vm_id=args.own_vm_id, allowed=False, **operands)
+            assert "lacks access" in denied["result"]["error"], denied
+        final = request("other-own-final", "status", vm_id=args.own_vm_id, allowed=True)
+        assert final["result"] == own["result"], final
+        return
+
+    first = request("owner-storage-status", "status", allowed=True)
+    assert first["result"]["state"] == "Off" and first["result"]["disks"] == [], first
+    disk_hash = hashlib.sha256(args.disk.read_bytes()).hexdigest()
+    entry = args.project / args.project_entry
+    project_hash = hashlib.sha256(entry.read_bytes()).hexdigest()
+    names = []
+    after = None
+    for page in range(100):
+        operands = {"project": project}
+        if after is not None:
+            operands["after"] = after
+        listed = request(f"owner-project-{page}", "list_project", allowed=True, **operands)
+        selected = listed["result"]["names"]
+        assert selected == sorted(set(selected)) and (after is None or all(name > after for name in selected)), listed
+        names.extend(selected)
+        if not listed["result"]["more"]:
+            break
+        assert selected, listed
+        after = selected[-1]
+    else:
+        raise AssertionError("disposable project enumeration did not finish in 100 pages")
+    assert args.project_entry in names, names
+    request("owner-disk-directory", "attach_disk", disk=project, allowed=False)
+    request("owner-project-file", "list_project", project=str(entry), allowed=False)
+    request("owner-missing-disk", "attach_disk", disk=str(args.result / "missing.vhdx"), allowed=False)
+    # Create an ordinary-user junction to this disposable project. The service
+    # must refuse both a reparse leaf and an ancestor before using its target.
+    alias = args.result / "project-junction"
+    target = project.replace("'", "''")
+    junction = str(alias).replace("'", "''")
+    created = capture("create-junction", [powershell, "-NoProfile", "-NonInteractive", "-Command",
+        f"$ErrorActionPreference='Stop'; New-Item -ItemType Junction -Path '{junction}' -Target '{target}' | Out-Null"])
+    assert created.returncode == 0
+    try:
+        for name, path in (("leaf", alias), ("ancestor", alias / "child")):
+            refused = request("owner-junction-" + name, "list_project", project=str(path), allowed=False)
+            assert "reparse" in refused["result"]["error"], refused
+    finally:
+        # Remove only the junction itself, never the target project.
+        alias.rmdir()
+    for name in ("owner-attach-disk", "owner-same-disk"):
+        attached = request(name, "attach_disk", disk=disk, allowed=True)
+        assert attached["result"]["state"] == "Off", attached
+        paths = attached["result"]["disks"]
+        assert len(paths) == 1 and Path(paths[0]) == args.disk, attached
+    final = request("owner-storage-final", "status", allowed=True)
+    assert final["result"] == attached["result"], final
+    assert hashlib.sha256(args.disk.read_bytes()).hexdigest() == disk_hash
+    assert hashlib.sha256(entry.read_bytes()).hexdigest() == project_hash
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path, required=True)
@@ -28,11 +96,20 @@ def main() -> None:
     parser.add_argument("--owner-sid", required=True)
     parser.add_argument("--caller-sid", required=True)
     parser.add_argument("--vm-id", required=True)
-    parser.add_argument("--mode", choices=("other", "owner"), required=True)
+    parser.add_argument("--mode", choices=("other", "owner", "storage-other", "storage-owner"), required=True)
+    parser.add_argument("--disk", type=Path)
+    parser.add_argument("--project", type=Path)
+    parser.add_argument("--project-entry")
+    parser.add_argument("--own-vm-id")
     parser.add_argument("--result", type=Path, required=True)
     args = parser.parse_args()
     if sys.platform != "win32":
         parser.error("this fixture requires native Windows; it performs no Linux VM proof")
+    if args.mode.startswith("storage-"):
+        if not (args.disk and args.project and args.project_entry):
+            parser.error("storage modes require --disk, --project and --project-entry")
+        if args.mode == "storage-other" and (not args.own_vm_id or args.own_vm_id == args.vm_id):
+            parser.error("storage-other requires a distinct enrolled --own-vm-id")
     args.result.mkdir(parents=True, exist_ok=False)
     report = {
         "source": args.source,
@@ -41,6 +118,9 @@ def main() -> None:
         "fixture_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
         "mode": args.mode,
         "vm_id": args.vm_id,
+        "disk": str(args.disk) if args.disk else None,
+        "project": str(args.project) if args.project else None,
+        "own_vm_id": args.own_vm_id,
         "steps": [],
         "passed": False,
     }
@@ -114,7 +194,11 @@ $principal = [Security.Principal.WindowsPrincipal]::new($id)
         token = json.loads(identity.stdout)
         report["token"] = token
         assert token["sid"] == args.caller_sid and not token["admin"] and not token["hyperv_admin"]
-        assert (args.caller_sid == args.owner_sid) is (args.mode == "owner")
+        assert (args.caller_sid == args.owner_sid) is (args.mode in ("owner", "storage-owner"))
+        if args.mode.startswith("storage-"):
+            storage_requests(args, request, capture, powershell)
+            report["passed"] = True
+            return
         owner = args.mode == "owner"
         first = request("initial-status", "status", allowed=owner)
         if owner:

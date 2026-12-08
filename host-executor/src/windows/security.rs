@@ -549,11 +549,13 @@ pub(super) fn protected_path(
 pub(crate) fn private_file(path: &Path) -> Result<File, Refusal> {
     super::state::open_private_state_file(path).map_err(native::unavailable)
 }
-fn granted(file: &File, token: &Handle) -> Result<u32, Refusal> {
+pub(super) fn granted(file: &File, token: &Handle) -> Result<u32, Refusal> {
     let descriptor = descriptor(file.as_raw_handle())?;
     let mut impersonation = null_mut();
     check(
-        unsafe { DuplicateToken(token.0, SecurityImpersonation, &mut impersonation) },
+        // ACL evaluation needs identification, including tokens supplied by
+        // identification-only pipe clients. It never impersonates file access.
+        unsafe { DuplicateToken(token.0, SecurityIdentification, &mut impersonation) },
         "ACL check token",
     )?;
     let impersonation = Handle::new(impersonation, "ACL check token")?;

@@ -1,6 +1,6 @@
 //! Narrow prototype for an explicitly installed privileged Windows VM service.
 //! Pipe tokens identify callers; an operator-owned config selects VM GUIDs.
-use super::{local_pipe, security, service};
+use super::{local_pipe, security, service, vm_storage};
 use crate::{
     Refusal, RefusalCode, native, require,
     vm::{VmConfig, VmRequest},
@@ -23,7 +23,7 @@ use windows_sys::Win32::{
         Authorization::{
             ConvertStringSecurityDescriptorToSecurityDescriptorW, GetSecurityInfo, SE_FILE_OBJECT,
         },
-        OWNER_SECURITY_INFORMATION, RevertToSelf, TOKEN_QUERY,
+        OWNER_SECURITY_INFORMATION, RevertToSelf, TOKEN_DUPLICATE, TOKEN_QUERY,
     },
     Storage::FileSystem::*,
     System::{IO::*, Pipes::*, SystemInformation::GetSystemDirectoryW, Threading::*},
@@ -206,7 +206,7 @@ fn write_frame(pipe: BorrowedHandle<'_>, bytes: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
-fn caller_sid(pipe: BorrowedHandle<'_>) -> io::Result<String> {
+fn caller_token(pipe: BorrowedHandle<'_>) -> io::Result<security::Handle> {
     // Read the complete request before impersonating: Windows binds this token
     // to the last message actually read, including client thread impersonation.
     if unsafe { ImpersonateNamedPipeClient(pipe.as_raw_handle()) } == 0 {
@@ -224,13 +224,18 @@ fn caller_sid(pipe: BorrowedHandle<'_>) -> io::Result<String> {
     }
     let revert = Revert;
     let mut raw = null_mut();
-    let result = if unsafe { OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, 1, &mut raw) } == 0 {
+    let result = if unsafe {
+        OpenThreadToken(
+            GetCurrentThread(),
+            TOKEN_QUERY | TOKEN_DUPLICATE,
+            1,
+            &mut raw,
+        )
+    } == 0
+    {
         Err(io::Error::last_os_error())
     } else {
-        let token = security::Handle::new(raw, "VM pipe client token").map_err(io::Error::other)?;
-        security::identity(&token)
-            .map(|id| id.principal)
-            .map_err(io::Error::other)
+        security::Handle::new(raw, "VM pipe client token").map_err(io::Error::other)
     };
     drop(revert);
     result
@@ -250,7 +255,7 @@ fn reply(
     };
     match config.execute(caller, &request, run) {
         Ok(result) => {
-            json!({"ok":result["error"].is_null(),"caller_sid":caller,"vm_id":request.vm_id,"operation":request.operation,"result":result})
+            json!({"ok":result["error"].is_null(),"caller_sid":caller,"vm_id":request.vm_id,"operation":request.operation,"uncertain":result["uncertain"].as_bool().unwrap_or(false),"result":result})
         }
         Err(error) => json!({"ok":false,"caller_sid":caller,"uncertain":false,"error":error}),
     }
@@ -259,13 +264,25 @@ fn reply(
 fn serve_one(
     pipe: BorrowedHandle<'_>,
     config: &VmConfig,
-    run: impl FnOnce(&VmRequest) -> Value,
+    run: impl FnOnce(&VmRequest, &security::Handle) -> Value,
 ) -> io::Result<()> {
     let frame = read_frame(pipe, IO_TIMEOUT)?;
-    let caller = caller_sid(pipe)?;
-    let response = reply(config, &caller, &frame, run);
+    let token = caller_token(pipe)?;
+    let caller = security::identity(&token)
+        .map_err(io::Error::other)?
+        .principal;
+    let response = reply(config, &caller, &frame, |request| run(request, &token));
     let mut bytes = serde_json::to_vec(&response)?;
     bytes.push(b'\n');
+    if bytes.len() > MAX_FRAME {
+        // The operation has already run. Do not misreport an oversized status
+        // response as a known refusal of a mutation.
+        bytes = serde_json::to_vec(&json!({"ok":false,"caller_sid":caller,
+            "vm_id":response["vm_id"],"operation":response["operation"],
+            "uncertain":response["operation"] == "power_off" || response["operation"] == "attach_disk",
+            "error":"VM result exceeds the pipe frame; inspect the selected VM and disk attachments before retrying"}))?;
+        bytes.push(b'\n');
+    }
     write_frame(pipe, &bytes)?;
     // DisconnectNamedPipe discards unread output. A bounded acknowledgement
     // confirms the client consumed this response without an unbounded flush.
@@ -406,7 +423,7 @@ fn hyperv(request: &VmRequest) -> Value {
     match result {
         Ok(result) => result,
         Err(error) => {
-            json!({"error":error.to_string(),"uncertain":request.operation == crate::vm::VmOperation::PowerOff})
+            json!({"error":error.to_string(),"uncertain":matches!(request.operation, crate::vm::VmOperation::PowerOff | crate::vm::VmOperation::AttachDisk)})
         }
     }
 }
@@ -453,7 +470,9 @@ pub(super) fn serve(config_path: &str, name: &str) -> Result<(), Refusal> {
     while !service::stopping() {
         match connect(pipe.as_handle()) {
             Ok(()) => {
-                if let Err(error) = serve_one(pipe.as_handle(), &config, hyperv) {
+                if let Err(error) = serve_one(pipe.as_handle(), &config, |request, token| {
+                    vm_storage::execute(request, token, hyperv)
+                }) {
                     eprintln!("VM pipe request failed: {error}");
                 }
             }
@@ -532,14 +551,14 @@ fn exchange(name: &str, server_sid: &str, frame: &[u8]) -> io::Result<Vec<u8>> {
 pub(super) fn request(args: &[String]) -> Result<(), Refusal> {
     if args == ["--help"] {
         println!(
-            "vm-request --pipe LOCAL_PIPE_NAME --server-sid SERVICE_SID < request.json\nJSON: {{\"vm_id\":\"HYPER_V_GUID\",\"operation\":\"status\"}}\noperation power_off removes power immediately; guest writes can be lost.\nThe service derives the owner from your Windows token. No owner or path is accepted.\nInspect status before retrying an uncertain operation. Output is JSON; refusal exits nonzero."
+            "vm-request --pipe LOCAL_PIPE_NAME --server-sid SERVICE_SID < request.json\nJSON: {{\"vm_id\":\"HYPER_V_GUID\",\"operation\":\"status\"}}\noperation power_off removes power immediately; guest writes can be lost.\noperation attach_disk requires disk: an existing local fixed/dynamic VHDX you can read/write; it adds that disk to your enrolled VM.\noperation list_project requires project: a local directory you can list. It returns names and more; pass the last name as after for the next page. Entries are not followed.\nPaths and ancestors must have no reparse points; substitution during the request is refused.\nThe service derives the VM owner and path access from your Windows token.\nInspect status and attached disks before retrying an uncertain operation. Output is JSON; refusal exits nonzero."
         );
         return Ok(());
     }
     require(
         args.len() == 4 && args[0] == "--pipe" && args[2] == "--server-sid",
         RefusalCode::Arguments,
-        "vm-request --pipe LOCAL_PIPE_NAME --server-sid SERVICE_SID < request.json; JSON operations: status, power_off (hard power-off). Do not retry an uncertain result before checking status.",
+        "vm-request --pipe LOCAL_PIPE_NAME --server-sid SERVICE_SID < request.json; JSON operations: status, power_off, attach_disk (disk), list_project (project, optional after). Inspect status and disks before retrying an uncertain result.",
     )?;
     let mut frame = Vec::new();
     io::stdin()
@@ -611,10 +630,13 @@ function Get-Module {{
             .stderr(Stdio::piped())
             .spawn()
             .unwrap();
-        let request = json!({
+        let mut request = json!({
             "vm_id":"00112233-4455-6677-8899-aabbccddeeff",
             "operation":operation,
         });
+        if operation == "attach_disk" {
+            request["disk"] = root.join("disk.vhdx").to_str().unwrap().into();
+        }
         let mut input = child.stdin.take().unwrap();
         writeln!(input, "{request}").unwrap();
         drop(input);
@@ -647,6 +669,30 @@ function Stop-VM {{
         throw 'Wrong power-off request'
     }}
     $script:state = 'Off'
+}}
+function Get-VMHardDiskDrive {{
+    [CmdletBinding()]
+    param($VM)
+    if ($VM.Id -ne [guid]'00112233-4455-6677-8899-aabbccddeeff') {{ throw 'Wrong disk VM' }}
+    $record = "$env:SAFEYOLO_TEST_VM_MODULES\attachments"
+    if ([IO.File]::Exists($record)) {{
+        foreach ($path in [IO.File]::ReadAllLines($record)) {{ [pscustomobject]@{{ Path = $path }} }}
+    }}
+}}
+function Get-VHD {{
+    [CmdletBinding()]
+    param([string]$Path)
+    if ($Path -ne "$env:SAFEYOLO_TEST_VM_MODULES\disk.vhdx") {{ throw 'Wrong selected disk' }}
+    $type = [IO.File]::ReadAllText($Path)
+    [pscustomobject]@{{ Path = $Path; VhdFormat = 'VHDX'; VhdType = $type
+        ParentPath = $(if ($type -eq 'Differencing') {{ 'C:\private\parent.vhdx' }} else {{ '' }}) }}
+}}
+function Add-VMHardDiskDrive {{
+    [CmdletBinding()]
+    param($VM, [string]$Path)
+    if ($VM.Id -ne [guid]'00112233-4455-6677-8899-aabbccddeeff' -or
+        $Path -ne "$env:SAFEYOLO_TEST_VM_MODULES\disk.vhdx") {{ throw 'Wrong disk attachment' }}
+    [IO.File]::AppendAllText("$env:SAFEYOLO_TEST_VM_MODULES\attachments", $Path + [Environment]::NewLine)
 }}
 "#
             ),
@@ -700,6 +746,34 @@ function Stop-VM {{
     }
 
     #[test]
+    fn embedded_script_attaches_the_selected_disk_once_and_refuses_parent_images() {
+        let root = Scratch::new();
+        write_hyperv_module(&root.0.join("system/Hyper-V"), "1.0.0.0");
+        let disk = root.0.join("disk.vhdx");
+        std::fs::write(&disk, "Dynamic").unwrap();
+        for _ in 0..2 {
+            let result = vm_script_with_module_fixture(&root.0, "attach_disk");
+            assert!(
+                result.status.success(),
+                "{}",
+                String::from_utf8_lossy(&result.stderr)
+            );
+            let result: Value = serde_json::from_slice(&result.stdout).unwrap();
+            assert_eq!(result["disks"], json!([disk.to_str().unwrap()]));
+        }
+        let record = std::fs::read(root.0.join("attachments")).unwrap();
+        assert_eq!(
+            String::from_utf8(record.clone()).unwrap().lines().count(),
+            1
+        );
+        std::fs::write(&disk, "Differencing").unwrap();
+        let result = vm_script_with_module_fixture(&root.0, "attach_disk");
+        assert!(!result.status.success());
+        assert!(result.stdout.is_empty());
+        assert_eq!(std::fs::read(root.0.join("attachments")).unwrap(), record);
+    }
+
+    #[test]
     fn wrong_service_identity_is_refused_before_sending_bytes() {
         let name = format!("wrong-owner-{}", std::process::id());
         let pipe = create_pipe(&name).unwrap();
@@ -746,7 +820,7 @@ function Stop-VM {{
             let thread = std::thread::spawn(move || {
                 connect(pipe.as_handle()).unwrap();
                 let mut called = false;
-                serve_one(pipe.as_handle(), &config, |request| {
+                serve_one(pipe.as_handle(), &config, |request, _token| {
                     called = true;
                     assert_eq!(request.vm_id, id);
                     json!({"vm_id":id,"state":"Off"})
@@ -767,5 +841,43 @@ function Stop-VM {{
             assert_eq!(response["ok"], allowed);
             thread.join().unwrap();
         }
+    }
+
+    #[test]
+    fn identification_only_pipe_token_can_list_its_actual_project() {
+        let root = Scratch::new();
+        let project = root.0.join("project");
+        std::fs::create_dir(&project).unwrap();
+        std::fs::write(project.join("owner.txt"), b"ordinary project").unwrap();
+        let caller = security::identity(&security::token().unwrap())
+            .unwrap()
+            .principal;
+        let id = "00112233-4455-6677-8899-aabbccddeeff";
+        let name = format!("project-test-{}", std::process::id());
+        let pipe = create_pipe(&name).unwrap();
+        let mut config: VmConfig =
+            serde_json::from_value(json!({"vms":[{"vm_id":id,"owner_sid":caller}]})).unwrap();
+        config.validate().unwrap();
+        let thread = std::thread::spawn(move || {
+            connect(pipe.as_handle()).unwrap();
+            serve_one(pipe.as_handle(), &config, |request, token| {
+                vm_storage::execute(request, token, |_| panic!("project listing called Hyper-V"))
+            })
+            .unwrap();
+        });
+        let mut frame = serde_json::to_vec(
+            &json!({"vm_id":id,"operation":"list_project","project":project.to_str().unwrap()}),
+        )
+        .unwrap();
+        frame.push(b'\n');
+        let response: Value =
+            serde_json::from_slice(&exchange(&name, &caller, &frame).unwrap()).unwrap();
+        assert_eq!(response["caller_sid"], caller);
+        assert_eq!(response["ok"], true, "{response}");
+        assert_eq!(
+            response["result"],
+            json!({"names":["owner.txt"],"more":false})
+        );
+        thread.join().unwrap();
     }
 }

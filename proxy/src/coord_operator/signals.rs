@@ -190,7 +190,6 @@ pub(super) async fn watch(config: &Path, args: &[String]) -> Result<(), Error> {
         match arg.as_str() {
             "--once" if !once => once = true,
             "--no-follow" if !no_follow => no_follow = true,
-            "--follow" | "-f" | "--interactive" | "-i" => {}
             "--json" if !json_flag => {
                 json_flag = true;
                 json = true;
