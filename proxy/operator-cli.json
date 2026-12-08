@@ -9263,6 +9263,58 @@
       ]
     },
     {
+      "path": "agent diagnostics incidents",
+      "args": "NAME",
+      "purpose": "List retained incidents for the selected agent.",
+      "options": [],
+      "aliases": [],
+      "effects": "Reads retained host evidence without executing a command in the guest. Missing or expired evidence does not prove that no failure occurred.",
+      "example": "agent diagnostics incidents work",
+      "json": true,
+      "handler": "AgentDiagnosticsIncidents",
+      "positionals": [
+        1,
+        1
+      ]
+    },
+    {
+      "path": "agent diagnostics incident",
+      "args": "NAME latest|previous|ID [ARTIFACT] [--offset BYTES] [--length BYTES] [--output FILE]",
+      "purpose": "Inspect a retained incident or read a verified artifact range.",
+      "options": [
+        [
+          [
+            "--offset"
+          ],
+          "BYTES",
+          "Start at this byte offset."
+        ],
+        [
+          [
+            "--length"
+          ],
+          "BYTES",
+          "Read at most this many bytes."
+        ],
+        [
+          [
+            "--output"
+          ],
+          "FILE",
+          "Save the selected artifact range to this file."
+        ]
+      ],
+      "aliases": [],
+      "effects": "Uses the selected agent’s durable identity and retained boot evidence. Artifact reads verify integrity and return a bounded range. Use latest or previous interactively; select the retained incident ID for a stable scripted read.",
+      "example": "agent diagnostics incident work latest",
+      "json": true,
+      "handler": "AgentDiagnosticsIncident",
+      "positionals": [
+        2,
+        3
+      ]
+    },
+    {
       "path": "agent diagnostics relays",
       "args": "NAME",
       "purpose": "List the agent’s active relay flows.",

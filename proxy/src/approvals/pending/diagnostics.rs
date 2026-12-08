@@ -119,14 +119,26 @@ pub(crate) fn submit(
             "select a future access expiry or null for until revoked",
         ));
     }
+    let warnings = grant.warnings().join(" ");
     let action = json!({"kind":"diagnostic_disclosure","agent":run.agent,"agent_id":run.agent_id,"run":run,"grant":grant});
     let authority = Authority {
-        revision:revision(policy,&action).ok_or_else(||invalid("diagnostic identities unavailable"))?,
-        action, method:"POST".into(),scheme:"agent-api".into(),port:None,
-        resource_digest:digest(&json!([run.agent_id,input.operation_id])),
-        options:vec![OptionScope {id:"diagnostics".into(),session_id:None,parameters:Value::Null,
-            effect:"Read only the selected local diagnostic subjects, sources and historical range. A snapshot freezes one bounded collection; retained results expire after seven days. Temporary and until-revoked access may include future records only when selected. Every read checks current host-held authority. No room send, policy change, lifecycle or guest administration permission is added. Already disclosed bytes cannot be recalled. Narrow or revoke through this owner's existing support grant controls.".into()}],
-        expires_at:None,credential_bindings:Default::default(),
+        revision: revision(policy, &action)
+            .ok_or_else(|| invalid("diagnostic identities unavailable"))?,
+        action,
+        method: "POST".into(),
+        scheme: "agent-api".into(),
+        port: None,
+        resource_digest: digest(&json!([run.agent_id, input.operation_id])),
+        options: vec![OptionScope {
+            id: "diagnostics".into(),
+            session_id: None,
+            parameters: Value::Null,
+            effect: format!(
+                "Read only the selected local diagnostic subjects, sources and historical range. A snapshot freezes one bounded collection; retained results expire after seven days. Temporary and until-revoked access may include future records only when selected. Every read checks current host-held authority. No room send, policy change, lifecycle or guest administration permission is added. {warnings} Narrow or revoke through this owner's existing support grant controls."
+            ),
+        }],
+        expires_at: None,
+        credential_bindings: Default::default(),
     };
     let id = format!(
         "req-{}",
@@ -282,6 +294,7 @@ pub(crate) fn is_subset(selected: &Scope, original: &Scope) -> bool {
     selected.snapshot == original.snapshot
         && (!selected.audit || original.audit)
         && (!selected.runtime || original.runtime)
+        && (!selected.incidents || original.incidents)
         && (!selected.history.future || original.history.future)
         && expiry_subset(
             selected.history.until.as_deref(),

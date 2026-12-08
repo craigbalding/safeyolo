@@ -99,6 +99,8 @@ pub(crate) async fn deliver_grant(writer: &audit::Writer, id: &str) -> Result<()
 pub(crate) struct Recovery {
     grants: Option<fs::ReadDir>,
     operations: Option<fs::ReadDir>,
+    incident_position: usize,
+    incident_checked: Option<std::time::Instant>,
     delivered: DeliveredReceipts,
 }
 
@@ -195,6 +197,15 @@ impl Recovery {
     /// from being considered on the next pass.
     pub(crate) async fn reconcile(&mut self, writer: &audit::Writer) -> Result<(), Error> {
         let mut failed = false;
+        if self
+            .incident_checked
+            .is_none_or(|at| at.elapsed() >= std::time::Duration::from_secs(1))
+        {
+            self.incident_checked = Some(std::time::Instant::now());
+            failed |= crate::vm_incidents::deliver_pending(writer, &mut self.incident_position)
+                .await
+                .is_err();
+        }
         for (files, name) in [
             (&mut self.grants, "support-grant-audit"),
             (&mut self.operations, "support-operations"),

@@ -11,11 +11,13 @@ struct RunConfig {
     var overlayPath: String = ""     // optional per-agent writable upper disk (ext4 img). When set, attached as /dev/vdb and the guest's initramfs layers overlayfs(upper=/dev/vdb) over the read-only rootfs.
     var cpus: Int = 2
     var memoryMB: Int = 2048
-    var cmdline: String = "console=hvc0 root=/dev/vda rw quiet"
+    var cmdline: String = "console=hvc0 root=/dev/vda rw loglevel=5 printk.time=1"
     var shares: [(hostPath: String, tag: String, readOnly: Bool)] = []
     var console: Bool = true
     var noTerminal: Bool = false     // detach mode: skip vsock terminal, keep VM alive
     var serialLogPath: String = ""   // optional per-agent serial console log path
+    var incidentContextPath: String = ""
+    var incidentOptions: String = ""
     var proxySocketPath: String = "" // host UDS the vsock proxy relay connects to (per-agent bridge socket)
     var shellSocketPath: String = "" // host UDS the shell bridge listens on; connects to guest vsock:2220
     var controlSocketPath: String = "" // private host-only diagnostic/control UDS
@@ -49,9 +51,11 @@ func printUsage() {
                           Omit for tmpfs upper (ephemeral writes).
       --cpus N            Number of CPUs (default: 2)
       --memory N          Memory in MB (default: 2048)
-      --cmdline STRING    Kernel command line (default: console=hvc0 root=/dev/vda rw quiet)
+      --cmdline STRING    Kernel command line (default: console=hvc0 root=/dev/vda rw loglevel=5 printk.time=1)
       --share HOST:TAG:MODE  VirtioFS share (MODE = ro or rw, repeatable)
       --serial-log PATH   Path for the VZ serial console log.
+      --incident-context PATH  Host-staged owning instance, durable agent and run.
+      --incident-options JSON  Capture and retention limits from config.toml.
       --proxy-socket PATH Host UDS the in-VM proxy forwarder reaches via vsock.
                           Enables vsock→UDS relay; bridges each flow to
                           mitmproxy with agent-attributed upstream source.
@@ -131,6 +135,12 @@ func parseArguments() -> RunConfig? {
         case "--serial-log":
             i += 1; guard i < args.count else { fputs("Error: --serial-log requires a path\n", stderr); return nil }
             config.serialLogPath = args[i]
+        case "--incident-context":
+            i += 1; guard i < args.count else { return nil }
+            config.incidentContextPath = args[i]
+        case "--incident-options":
+            i += 1; guard i < args.count else { return nil }
+            config.incidentOptions = args[i]
         case "--proxy-socket":
             i += 1; guard i < args.count else { fputs("Error: --proxy-socket requires a path\n", stderr); return nil }
             config.proxySocketPath = args[i]
@@ -277,15 +287,44 @@ do {
         machineIdentifier = VZGenericMachineIdentifier()
     }
 
+    var incidentCapture: VMIncidentCapture?
+    if !config.incidentContextPath.isEmpty {
+        let context = URL(fileURLWithPath: config.incidentContextPath)
+        var boot = try JSONSerialization.jsonObject(with: VMIncidentCapture.read(context, limit: 256 * 1024)) as! [String: Any]
+        // Hash boot inputs before VZ opens them. These captured identities are
+        // retained even when an on-disk kernel is replaced after this boot.
+        var hashes = [String: String]()
+        for (name,path) in [("kernel",config.kernelPath),("initrd",config.initrdPath),("guest",config.rootfsPath),("helper",Bundle.main.executableURL!.path)] {
+            hashes[name] = try VMSnapshot.sha256(ofFileAt:path)
+        }
+        if let share = config.shares.first(where: { $0.tag == "config" }) {
+            hashes["guest_helper"] = try VMSnapshot.sha256(ofFileAt: URL(fileURLWithPath:share.hostPath).appendingPathComponent("safeyolo-guest").path)
+        }
+        boot["boot_artifacts_sha256"] = hashes
+        boot["helper_build"] = BuildIdentity.current
+        boot["outer_vm_id"] = machineIdentifier.dataRepresentation.base64EncodedString()
+        boot["effective_kernel_command_line"] = config.cmdline
+        boot["boot_kind"] = config.restoreFrom.isEmpty ? "cold_boot" : "snapshot_restore; console coverage starts at restore, not original boot"
+        try JSONSerialization.data(withJSONObject:boot,options:[.sortedKeys]).write(to:context,options:.atomic)
+        guard let status = config.shares.first(where: { $0.tag == "status" }),
+              let share = config.shares.first(where: { $0.tag == "config" }) else {
+            throw NSError(domain:"VMIncidentCapture",code:1,userInfo:[NSLocalizedDescriptionKey:"managed capture requires the existing config and status observation shares"])
+        }
+        incidentCapture = try VMIncidentCapture(context:context,console:URL(fileURLWithPath:config.serialLogPath),
+            status:URL(fileURLWithPath:status.hostPath),probe:URL(fileURLWithPath:share.hostPath).appendingPathComponent("incident-probe.json"),options:config.incidentOptions)
+        incidentCapture?.start()
+    }
     let vmConfig = try VMConfiguration.build(
         from: config,
-        machineIdentifier: machineIdentifier
+        machineIdentifier: machineIdentifier,
+        consoleCapture: incidentCapture
     )
     try vmConfig.validate()
 
     let vmQueue = DispatchQueue(label: "com.safeyolo.vm", qos: .userInteractive)
     let vm = VZVirtualMachine(configuration: vmConfig, queue: vmQueue)
     let runner = VMRunner(vm: vm, queue: vmQueue)
+    runner.beforeExit = { incidentCapture?.finish() }
 
     // Compute the hardware fingerprint we'll need for save (sidecar) and
     // restore (sidecar validation). Done once here so a SIGUSR1 mid-run
@@ -377,8 +416,21 @@ do {
         control = try VMControl(path: config.controlSocketPath, ledger: relayLedger,
             runtime: runner.runtimeStatus, refreshVM: { runner.refreshRuntimeStatus() },
             wakeRelays: { relayLoops.forEach { $0.wake() } },
-            changeShare: { request, completion in extraDirectories.request(request, completion: completion) })
+            changeShare: { request, completion in extraDirectories.request(request, completion: completion) },
+            captureStatus: { incidentCapture?.snapshot() ?? ["available":false] })
         control?.start()
+    }
+
+    incidentCapture?.started {
+        let encoder = JSONEncoder(); encoder.keyEncodingStrategy = .convertToSnakeCase
+        let loops = (try? JSONSerialization.jsonObject(with:encoder.encode(relayLedger.loopStatuses()))) ?? []
+        let snapshot = relayLedger.snapshot()
+        let active = Array(snapshot.active.sorted { $0.acceptedAt < $1.acceptedAt }.prefix(256))
+        let relays = (try? JSONSerialization.jsonObject(with:encoder.encode(active))) ?? []
+        return ["helper":BuildIdentity.current,"pid":getpid(),"runtime":runner.runtimeStatus.snapshot(),
+                "loops":loops,"oldest_relays":relays,"active_relays":snapshot.active.count,
+                "shell_listener_path_present":config.shellSocketPath.isEmpty ? NSNull() : FileManager.default.fileExists(atPath:config.shellSocketPath) as Any,
+                "captured_at":VMIncidentCapture.timestamp()]
     }
 
     // In detach mode (--no-terminal), the VM stays alive until SIGTERM and

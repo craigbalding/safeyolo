@@ -69,6 +69,69 @@ pub(crate) fn print(value: &Value) -> Result<(), Error> {
     if json_requested() {
         return json(value);
     }
+    if let Some(incidents) = value.get("incidents").and_then(Value::as_array) {
+        field("Instance", &value["instance_id"]);
+        field("Agent", &value["agent"]);
+        field("Incident search", &value["status"]);
+        if incidents.is_empty() {
+            println!(
+                "No retained incidents were found. Missing or expired evidence does not prove that no failure occurred."
+            );
+        }
+        for (index, incident) in incidents.iter().enumerate() {
+            println!(
+                "{}. {} — {} ({})",
+                index + 1,
+                text(&incident["detected_at"]),
+                text(&incident["classification"]),
+                text(&incident["phase"])
+            );
+            field("  Finding", &incident["finding"]);
+            field("  Run", &incident["run_id"]);
+        }
+        field("Next action", &value["next_action"]);
+        return Ok(());
+    }
+    if value["classification"].is_string() && value["artifacts"].is_object() {
+        field("Instance", &value["instance_id"]);
+        field("Agent", &value["agent"]);
+        field("Run", &value["run_id"]);
+        field("Detected", &value["detected_at"]);
+        field("Finding", &value["finding"]);
+        field("Classification", &value["classification"]);
+        field("Capture", &value["phase"]);
+        field("Coverage", &value["capture_coverage"]);
+        field("Missing evidence", &value["missing_evidence"]);
+        if let Some(artifacts) = value["artifacts"].as_object() {
+            for (name, artifact) in artifacts {
+                println!(
+                    "Artifact {name}: {} bytes; SHA256 {}",
+                    text(&artifact["size"]),
+                    text(&artifact["sha256"])
+                );
+            }
+        }
+        println!(
+            "Read a bounded artifact range with incident ID ARTIFACT --offset BYTES --length BYTES --output FILE. Use --json for the complete retained observations."
+        );
+        return Ok(());
+    }
+    if value["artifact"].is_string() && value["sha256"].is_string() {
+        field("Instance", &value["instance_id"]);
+        field("Artifact", &value["artifact"]);
+        field("Run", &value["run_id"]);
+        field("Verified SHA256", &value["sha256"]);
+        field("Offset", &value["offset"]);
+        field("Output", &value["output"]);
+        field("Written bytes", &value["written_bytes"]);
+        field("Next offset", &value["next_offset"]);
+        if value["data_base64"].is_string() {
+            println!(
+                "Use --output FILE to save this bounded range, or --json for its base64 bytes."
+            );
+        }
+        return Ok(());
+    }
     if value["renamed"] == true {
         println!(
             "{}",
@@ -313,6 +376,21 @@ pub(crate) fn print(value: &Value) -> Result<(), Error> {
                 crate::cli_spec::template("agent", "diagnostics", &[("name", &name)])
             );
             crate::client_observations::print(&value["client_observations"]);
+            if let Some(retained) = value.get("retained_incidents") {
+                field("Retained incident search", &retained["status"]);
+                if let Some(latest) = retained["incidents"]
+                    .as_array()
+                    .and_then(|rows| rows.first())
+                {
+                    field("Latest incident", &latest["finding"]);
+                    println!(
+                        "Inspect: {} agent diagnostics incident {} latest",
+                        host_lifecycle::current_instance_command()?,
+                        host_lifecycle::shell_quote(value["name"].as_str().unwrap_or_default())
+                    );
+                }
+            }
+
             let observed = [
                 (
                     "Sandbox",
@@ -949,6 +1027,8 @@ mod guest_relay;
 
 pub(crate) async fn diagnostics(agent: &host_agents::Agent) -> Result<Value, Error> {
     let mut observed = Box::pin(host_lifecycle::operate("status", Some(&agent.id))).await?;
+    observed["retained_incidents"] = crate::vm_incidents::owner_list(agent)
+        .unwrap_or_else(|error| json!({"status":"unavailable","error":error.to_string()}));
     observed["diagnostic_commands"] = diagnostic_commands(Some(&agent.name));
     observed["client_observations"] = crate::client_observations::diagnose(
         &host_platform::config_dir().join("agents").join(&agent.name),
@@ -1365,6 +1445,18 @@ async fn run_inner(args: &[String]) -> Result<i32, Error> {
             let failed = result["ok"] == false;
             print(&result)?;
             return Ok(i32::from(failed));
+        }
+        [kind, group, op, name, rest @ ..]
+            if kind == "agent"
+                && group == "diagnostics"
+                && matches!(op.as_str(), "incidents" | "incident") =>
+        {
+            let selected = agent(name)?;
+            if op == "incidents" {
+                print(&crate::vm_incidents::owner_list(&selected)?)?;
+            } else {
+                print(&crate::vm_incidents::owner_read(&selected, rest)?)?;
+            }
         }
         [kind, group, op, name]
             if kind == "agent"

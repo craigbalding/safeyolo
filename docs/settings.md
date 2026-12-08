@@ -222,6 +222,7 @@ passed to the existing storage/queue owners without a new positive-only rule.
 | `admin_api_token_file` | Path; `data/admin_token` | Generated operator token path; Admin authentication and CLI. |
 | `readiness_file` | Path; `data/ready.json` | Generated readiness path; accepted process/listener marker. |
 | `audit_log_path` | Path; `logs/audit.jsonl` | One event log for operational, security and diagnostic events, through the canonical audit writer. |
+| `vm_incidents` | Table; defaults below | Managed macOS VZ agent console, progress observations and retained evidence. Settings apply at the next explicit agent start. Existing running helpers retain their captured settings. |
 | `circuit_state_file` | Path; `data/circuits.json` | Generated circuit snapshot path; existing circuit state owner. Empty disables snapshots. |
 | `gateway_builtin_services_dir`, `gateway_services_dir` | Paths; `builtin-services`, `services` | Standalone init creates these directories; the installer selects `assets/services` and `data/services`. Operator definitions override builtins by name. CLI and delivery read the same accepted catalogue. Set both together. |
 | `onepassword_executable` | Absolute host executable path; absent | Optional 1Password resolver, after service/policy/approval checks. Authentication stays in the host environment. Restart after changing it; local credentials do not need it. |
@@ -273,6 +274,42 @@ Use `safeyolo agent status NAME` or `safeyolo agent diagnostics NAME` to inspect
 the named provider. The client still receives HTTP 502 with the generic
 `Proxy request failed` error. Provider diagnostics do not include guest or tool
 standard error output.
+
+For managed VZ agents, the `[vm_incidents]` table selects these bounded defaults:
+
+```toml
+[vm_incidents]
+context_bytes = 1048576
+incident_bytes = 4194304
+retain_count = 8
+retain_seconds = 604800
+retain_bytes = 67108864
+probe_seconds = 10
+progress_timeout_seconds = 30
+capture_seconds = 5
+```
+
+`context_bytes` bounds each run's rolling console. `incident_bytes` bounds each
+incident's separately retained first-fault console, including preceding context.
+`retain_count`, `retain_seconds` and `retain_bytes` apply separately to retained
+incidents and ordinary run context. The current run and collecting incident stay
+protected while the helper uses them. The helper checks retention on start,
+after incident capture and once per minute. Its bounded last-expiry receipt
+identifies the most recent removal. Source gaps and truncated bytes remain visible
+in retained observations.
+
+The host submits a pathname-lookup probe every `probe_seconds` after a completed
+response. An unresolved probe stops further submissions. After
+`progress_timeout_seconds`, the helper reports inferred loss of progress without
+claiming that the guest command terminated. `capture_seconds` bounds supplemental
+collection after detection. Missing sources produce a partial incident.
+
+Limits must be positive. `incident_bytes` must cover `context_bytes`.
+`retain_bytes` must cover one incident plus 2 MiB for bounded structured evidence.
+Idle operation writes console and kernel-ring files only when their content
+changes. Progress observations and a small host status remain periodic. These
+settings do not select recovery, symbols, all-CPU backtraces or vmcore capture.
+See [retained VZ incidents](agent-debugging.md#read-retained-vz-incidents).
 
 ## Named policy controls
 
