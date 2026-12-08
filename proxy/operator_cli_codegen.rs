@@ -111,38 +111,109 @@ pub fn emit() {
     }
     rust.push_str("];\n");
     let mut usage = std::collections::BTreeMap::new();
-    for (key, page) in spec["outputs"]["help"].as_object().unwrap() {
-        if let Some(path) = key.strip_suffix(" --help") {
-            usage.insert(path.to_owned(), text(page).to_owned());
-        }
-    }
     for command in list(&spec["commands"]) {
         let path = text(&command["path"]);
-        usage.entry(path.to_owned()).or_insert_with(|| {
-            format!("Usage: safeyolo {path} {}", text(&command["args"]))
+        for (index, _) in path.match_indices(' ') {
+            let group = &path[..index];
+            usage
+                .entry(group)
+                .or_insert_with(|| format!("Run safeyolo {group} --help for available commands."));
+        }
+        let syntax = [command["args"].as_str(), command["trailing"].as_str()]
+            .into_iter()
+            .flatten()
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ");
+        usage.insert(
+            path,
+            format!("Usage: safeyolo {path} {syntax}")
                 .trim_end()
-                .to_owned()
-        });
+                .to_owned(),
+        );
     }
     // Constants are also available to native owners returning usage through an error.
     rust.push_str("pub mod usage {\n");
-    usage.insert(
-        "root".into(),
-        text(&spec["outputs"]["help"]["--help"]).to_owned(),
-    );
+    usage.insert("root", "Run safeyolo --help for available commands.".into());
     for (path, value) in usage {
         let name = path.replace([' ', '-'], "_").to_uppercase();
         writeln!(rust, "pub const {name}: &str = {value:?};").unwrap();
     }
     rust.push_str("}\n");
-    let bare: Vec<_> = list(&spec["bare_groups"]).iter().map(text).collect();
-    writeln!(rust, "pub const BARE_GROUPS: &[&str] = &{bare:?};").unwrap();
+    let help = &spec["help"];
+    let mut public_commands = BTreeSet::new();
+    let mut public_paths = BTreeSet::new();
+    for command in list(&spec["commands"])
+        .iter()
+        .filter(|cmd| cmd["hidden"] != true)
+    {
+        let path = text(&command["path"]);
+        public_commands.insert(path);
+        public_paths.insert(path);
+        public_paths.extend(path.match_indices(' ').map(|(index, _)| &path[..index]));
+    }
+    assert!(!public_paths.contains("helpers"), "helpers is a help topic");
+    for (key, valid) in [("start_here", &public_commands), ("helpers", &public_paths)] {
+        let paths: Vec<_> = list(&help[key]).iter().map(text).collect();
+        let unique: BTreeSet<_> = paths.iter().copied().collect();
+        assert_eq!(unique.len(), paths.len(), "duplicate entry in help.{key}");
+        assert!(unique.is_subset(valid), "unknown public path in help.{key}");
+        let name = key.to_uppercase();
+        writeln!(rust, "const {name}: &[&str] = &{paths:?};").unwrap();
+    }
+    rust.push_str("const FIRST_ACTIONS: &[(&str, &[&str])] = &[\n");
+    for (path, actions) in help["first_actions"].as_object().unwrap() {
+        let actions: Vec<_> = list(actions).iter().map(text).collect();
+        let unique: BTreeSet<_> = actions.iter().copied().collect();
+        assert_eq!(
+            unique.len(),
+            actions.len(),
+            "duplicate first action for {path}"
+        );
+        for action in &actions {
+            assert!(
+                !action.contains(' ') && public_paths.contains(format!("{path} {action}").as_str()),
+                "unknown child in help.first_actions: {path} {action}"
+            );
+        }
+        writeln!(rust, "({path:?}, &{actions:?}),").unwrap();
+    }
+    rust.push_str("];\n");
+    rust.push_str("const GROUP_PURPOSES: &[(&str, &str)] = &[\n");
+    for (path, description) in help["group_purposes"].as_object().unwrap() {
+        assert!(
+            path == "helpers"
+                || public_paths.contains(path.as_str()) && !public_commands.contains(path.as_str()),
+            "unknown help group: {path}"
+        );
+        writeln!(rust, "({path:?}, {:?}),", text(description)).unwrap();
+    }
+    rust.push_str("];\n");
+    for (key, name) in [
+        ("purpose", "ROOT_PURPOSE"),
+        ("root_usage", "ROOT_USAGE"),
+        ("group_usage", "GROUP_USAGE"),
+        ("command_help", "COMMAND_HELP"),
+        ("global_details", "GLOBAL_DETAILS"),
+    ] {
+        writeln!(rust, "const {name}: &str = {:?};", text(&help[key])).unwrap();
+    }
+    rust.push_str("const GLOBAL_OPTIONS: &[(&str, &str)] = &[\n");
+    for (flag, operand) in spec["global_options"].as_object().unwrap() {
+        let label = match operand.as_str() {
+            Some(operand) => format!("{flag} {operand}"),
+            None => flag.clone(),
+        };
+        writeln!(
+            rust,
+            "({label:?}, {:?}),",
+            text(&help["global_descriptions"][flag])
+        )
+        .unwrap();
+    }
+    rust.push_str("];\n");
     let outputs = serde_json::to_string(&spec["outputs"]).unwrap();
     for (family, states) in spec["outputs"].as_object().expect("output families") {
-        // Help is emitted verbatim. Braces in its JSON examples are data.
-        if family == "help" {
-            continue;
-        }
         for (state, value) in states.as_object().expect("output states") {
             if let Some(mut value) = value.as_str() {
                 while let Some((_, rest)) = value.split_once('{') {

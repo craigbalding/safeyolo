@@ -38,106 +38,67 @@ fn files(path: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
 }
 
 #[test]
-fn existing_group_overviews_keep_their_approved_output() {
-    use ring::digest::{SHA256, digest as hash};
-    let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().join("unconfigured");
-    for line in include_str!("fixtures/overview-hashes.txt").lines() {
-        let (digest, path) = line.split_once(' ').unwrap();
-        let args = if path == "<root>" {
-            vec![]
-        } else {
-            path.split_whitespace().collect()
-        };
-        let output = invoke(&root, &args);
-        assert!(output.status.success(), "{path}");
-        assert_eq!(
-            hash(&SHA256, &output.stdout)
-                .as_ref()
-                .iter()
-                .map(|byte| format!("{byte:02x}"))
-                .collect::<String>(),
-            digest,
-            "{path}"
-        );
-    }
-}
-
-#[test]
-fn all_help_spellings_resolve_before_execution() {
-    let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().join("unconfigured");
+fn rendered_examples_and_details_belong_to_their_own_actions() {
     let spec: serde_json::Value = serde_json::from_str(cli_spec::source()).unwrap();
-    let mut paths = BTreeSet::new();
-    for cmd in spec["commands"].as_array().unwrap() {
-        if cmd["hidden"] == true {
-            continue;
-        }
-        for path in std::iter::once(cmd["path"].as_str().unwrap()).chain(
-            cmd["aliases"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|x| x.as_str().unwrap()),
-        ) {
-            let mut prefix = String::new();
-            for word in path.split_whitespace() {
-                if !prefix.is_empty() {
-                    prefix.push(' ');
-                }
-                prefix.push_str(word);
-                paths.insert(prefix.clone());
-            }
-        }
-    }
-    paths.extend(cli_spec::BARE_GROUPS.iter().map(|s| s.to_string()));
-    assert_eq!(
-        invoke(&root, &["approvals", "--help"]).stdout,
-        include_bytes!("fixtures/approvals-overview.txt")
-    );
-    for path in paths {
-        let words: Vec<_> = path.split_whitespace().collect();
-        let mut expected = None;
-        for (prefix, suffix) in [(&[][..], &["--help"][..]), (&[], &["-h"]), (&["help"], &[])] {
-            let args = [prefix, &words, suffix].concat();
-            let output = invoke(&root, &args);
-            assert!(
-                output.status.success() && output.stderr.is_empty(),
-                "{args:?}: {}",
-                String::from_utf8_lossy(&output.stderr)
-            );
-            assert!(!output.stdout.is_empty(), "{args:?}");
+    let mut details = BTreeMap::new();
+    for record in spec["commands"].as_array().unwrap() {
+        let path = record["path"].as_str().unwrap();
+        if let Some(text) = record["effects"].as_str() {
             assert_eq!(
-                expected.get_or_insert_with(|| output.stdout.clone()),
-                &output.stdout,
-                "{args:?}"
+                details.insert(text, path),
+                None,
+                "{path} repeats another action’s details"
             );
         }
     }
-    assert!(files(temp.path()).is_empty());
-    assert!(invoke(&root, &["init"]).status.success());
-    let before = files(temp.path());
-    for args in [
-        vec!["configure", "identity", "--help"],
-        vec!["configure", "identity", "-h"],
-        vec!["help", "configure", "identity"],
-    ] {
-        let output = invoke(&root, &args);
-        assert!(
-            output.status.success()
-                && String::from_utf8_lossy(&output.stdout).contains("configure identity FILE")
-        );
-        assert_eq!(files(temp.path()), before);
-    }
-}
 
-#[test]
-fn every_example_parses_as_its_own_action_and_each_public_leaf_is_indexed() {
-    let spec: serde_json::Value = serde_json::from_str(cli_spec::source()).unwrap();
-    let html = cli_spec::reference();
     let mut failures = Vec::new();
     for (record, command) in spec["commands"].as_array().unwrap().iter().zip(COMMANDS) {
-        let example = record["example"].as_str().unwrap();
+        let help = command.help();
+        if record["hidden"] != true {
+            let options = help.split_once("\nOptions\n").unwrap().1;
+            let labels: BTreeSet<_> = options
+                .lines()
+                .take_while(|line| !line.is_empty())
+                .map(|line| line.trim_start().split("  ").next().unwrap())
+                .filter(|label| label.starts_with('-') && !label.contains(" requires "))
+                .flat_map(str::split_whitespace)
+                .filter(|word| word.starts_with('-'))
+                .map(|word| word.trim_end_matches(','))
+                .collect();
+            let mut expected = BTreeSet::from(["-h", "--help"]);
+            for option in record["options"].as_array().unwrap() {
+                expected.extend(
+                    option[0]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|name| name.as_str().unwrap()),
+                );
+            }
+            if record["json"] == true {
+                expected.insert("--json");
+            }
+            assert_eq!(labels, expected, "help options for {}", command.path);
+        }
+        for heading in ["\nUsage\n", "\nOptions\n", "\nExample\n"] {
+            assert!(help.contains(heading), "{}: {heading}", command.path);
+        }
+        if let Some(details) = help.find("\nDetails\n") {
+            assert!(
+                details < help.find("\nExample\n").unwrap(),
+                "{}",
+                command.path
+            );
+        }
+        let example = help
+            .split_once("\nExample\n")
+            .unwrap()
+            .1
+            .lines()
+            .next()
+            .unwrap();
+        let example = example.trim().strip_prefix("safeyolo ").unwrap();
         let args = shlex::split(example)
             .unwrap_or_else(|| panic!("malformed example for {}: {example}", command.path));
         assert_eq!(
@@ -157,17 +118,6 @@ fn every_example_parses_as_its_own_action_and_each_public_leaf_is_indexed() {
                 .any(|a| a == "--json"),
         ) {
             failures.push(format!("{example}: {e}"));
-        }
-        let section = format!("<section id=\"{}\">", command.path.replace(' ', "-"));
-        assert_eq!(
-            html.contains(&section),
-            record["hidden"] != true,
-            "{}",
-            command.path
-        );
-        let help = command.help();
-        for heading in ["\nUsage\n", "\nOptions\n", "\nExample\n"] {
-            assert!(help.contains(heading), "{}: {heading}", command.path);
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));

@@ -1384,16 +1384,15 @@ def test_native_check_rejects_replaced_policy_fields(tmp_path, old_field):
 
 def test_installed_config_help_and_named_diagnostics(tmp_path):
     with native_instance(tmp_path, agent_api=True) as instance:
-        contract = json.loads((REPO / "proxy/operator-cli.json").read_text())
         overview = instance.cli("--help")
         assert overview.returncode == 0, overview.stderr
-        assert overview.stdout == contract["outputs"]["help"]["--help"]
+        assert "Start here" in overview.stdout and "test-context" in overview.stdout
         for arguments, discovery in (
-            (("helpers", "--help"), "test-context --help"),
-            (("test-context", "--help"), "trusted listener"),
+            (("helpers", "--help"), "test-context"),
+            (("test-context", "--help"), "receiving listener establishes the request identity"),
         ):
             result = instance.cli(*arguments)
-            assert result.returncode == 0 and discovery in result.stdout
+            assert result.returncode == 0 and discovery in " ".join(result.stdout.split())
             assert "addon" not in result.stdout.lower()
         checked = instance.cli("config", "check", str(instance.root / "config.toml"))
         assert checked.returncode == 0, checked.stderr

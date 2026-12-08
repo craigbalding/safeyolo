@@ -377,6 +377,50 @@ fn older_delivery_store_is_preserved_without_conversion() {
 }
 
 #[test]
+fn notification_agent_can_be_added_without_changing_projection_identity() {
+    let root = tempfile::tempdir().unwrap();
+    let original = configuration(root.path(), false);
+    let path = root.path().join("adapter.toml");
+    let source = fs::read_to_string(&path).unwrap();
+    let agent = "ag-11111111111111111111111111111111";
+    fs::write(&path, format!("{source}notification_agent_id='{agent}'\n")).unwrap();
+    let configured = Config::load(&path).unwrap();
+    assert_eq!(
+        configured.rooms[0].notification_agent_id.as_deref(),
+        Some(agent)
+    );
+    assert_eq!(configured.id, original.id);
+    fs::write(&path, format!("{source}notification_agent_id='Sylab'\n")).unwrap();
+    assert!(Config::load(&path).is_err());
+}
+
+#[test]
+fn notification_requests_require_an_explicit_kind_and_trusted_sender() {
+    let trusted = ["ag-11111111111111111111111111111111".to_owned()];
+    for (kind, actions, expected) in [
+        ("question", json!([]), true),
+        ("decision", json!(["approve"]), true),
+        ("high-priority", json!([]), true),
+        ("status", json!([]), false),
+        ("decision", json!(["acknowledge"]), false),
+        ("question", json!(["approve"]), false),
+    ] {
+        let mut body = request();
+        body["kind"] = json!(kind);
+        body["allowed_actions"] = actions;
+        let mut envelope = envelope(&body.to_string());
+        assert_eq!(
+            render::semantic(&envelope, &trusted)
+                .is_some_and(|request| request.needs_notification()),
+            expected,
+            "{kind}"
+        );
+        envelope["sender_agent_id"] = json!("ag-22222222222222222222222222222222");
+        assert!(render::semantic(&envelope, &trusted).is_none());
+    }
+}
+
+#[test]
 fn semantic_actions_require_exact_schema_and_canonical_provenance() {
     let valid = envelope(&request().to_string());
     let trusted = vec!["ag-11111111111111111111111111111111".to_owned()];

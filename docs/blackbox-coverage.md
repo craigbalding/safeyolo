@@ -834,7 +834,7 @@ Metadata lives in [`controls.toml`](../tests/blackbox/controls.toml). The [assur
 
 **Current existence:** resolved witnesses listed below; no current run inferred.
 
-- [tests/proxy_contracts/test_native_coord_operator.py](../tests/proxy_contracts/test_native_coord_operator.py#L99) — Native process; Linux/macOS; host identity. Evidence: Owned HTTP origins; real native executable.
+- [tests/proxy_contracts/test_native_coord_operator.py](../tests/proxy_contracts/test_native_coord_operator.py#L106) — Native process; Linux/macOS; host identity. Evidence: Owned HTTP origins; real native executable.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-native-coord-operator-py).
 - [tests/proxy_contracts/test_installed_coord_events.py](../tests/proxy_contracts/test_installed_coord_events.py#L24) — Native process; Linux/macOS; host identity. Evidence: Owned HTTP origins; real native executable.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-installed-coord-events-py).
@@ -864,7 +864,7 @@ Metadata lives in [`controls.toml`](../tests/blackbox/controls.toml). The [assur
   Exact identities: [source inventory](#witness-proxy-tests-native-coord-attestations-rs).
 - [tests/proxy_contracts/test_native_dispatch.py](../tests/proxy_contracts/test_native_dispatch.py#L47) — Native Coord/adapter; host identity. Evidence: Real NATS/HTTP with controlled external adapter and run fixtures; not a complete integrated before/after witness.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-native-dispatch-py).
-- [tests/proxy_contracts/test_native_mattermost.py](../tests/proxy_contracts/test_native_mattermost.py#L392) — Native Coord/adapter; host identity. Evidence: Real NATS/HTTP with controlled external adapter and run fixtures; not a complete integrated before/after witness.
+- [tests/proxy_contracts/test_native_mattermost.py](../tests/proxy_contracts/test_native_mattermost.py#L405) — Native Coord/adapter; host identity. Evidence: Real NATS/HTTP with controlled external adapter and run fixtures; not a complete integrated before/after witness.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-native-mattermost-py).
 - [tests/proxy_contracts/test_operational_events.py](../tests/proxy_contracts/test_operational_events.py#L122) — Native Coord/adapter; host identity. Evidence: Real NATS/HTTP with controlled external adapter and run fixtures; not a complete integrated before/after witness.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-operational-events-py).
@@ -1162,7 +1162,7 @@ Metadata lives in [`controls.toml`](../tests/blackbox/controls.toml). The [assur
 
 **Current existence:** resolved witnesses listed below; no current run inferred.
 
-- [tests/proxy_contracts/test_native_coord_operator.py](../tests/proxy_contracts/test_native_coord_operator.py#L99) — Native process; Linux/macOS; host identity. Evidence: Owned HTTP origins; real native executable.
+- [tests/proxy_contracts/test_native_coord_operator.py](../tests/proxy_contracts/test_native_coord_operator.py#L106) — Native process; Linux/macOS; host identity. Evidence: Owned HTTP origins; real native executable.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-native-coord-operator-py).
 - [tests/proxy_contracts/test_installed_coord_events.py](../tests/proxy_contracts/test_installed_coord_events.py#L24) — Native process; Linux/macOS; host identity. Evidence: Owned HTTP origins; real native executable.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-installed-coord-events-py).
@@ -1178,7 +1178,7 @@ Metadata lives in [`controls.toml`](../tests/blackbox/controls.toml). The [assur
   Exact identities: [source inventory](#witness-proxy-src-http-policy-checks-execution-tests-rs).
 - [tests/proxy_contracts/test_native_dispatch.py](../tests/proxy_contracts/test_native_dispatch.py#L47) — Native Coord/adapter; host identity. Evidence: Real NATS/HTTP with controlled external adapter and run fixtures; not a complete integrated before/after witness.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-native-dispatch-py).
-- [tests/proxy_contracts/test_native_mattermost.py](../tests/proxy_contracts/test_native_mattermost.py#L392) — Native Coord/adapter; host identity. Evidence: Real NATS/HTTP with controlled external adapter and run fixtures; not a complete integrated before/after witness.
+- [tests/proxy_contracts/test_native_mattermost.py](../tests/proxy_contracts/test_native_mattermost.py#L405) — Native Coord/adapter; host identity. Evidence: Real NATS/HTTP with controlled external adapter and run fixtures; not a complete integrated before/after witness.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-native-mattermost-py).
 - [tests/proxy_contracts/test_operational_events.py](../tests/proxy_contracts/test_operational_events.py#L122) — Native Coord/adapter; host identity. Evidence: Real NATS/HTTP with controlled external adapter and run fixtures; not a complete integrated before/after witness.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-operational-events-py).
@@ -1738,21 +1738,21 @@ Selection: phase `proxy` (host); [focused-pr](../.github/workflows/proxy-rust.ym
 - [`tests/proxy_contracts/test_native_policy_cli.py::test_show_distinguishes_saved_list_inputs_from_active_compiled_scope`](../tests/proxy_contracts/test_native_policy_cli.py#L1325)
 - [`tests/proxy_contracts/test_native_policy_cli.py::test_native_check_rejects_replaced_policy_fields`](../tests/proxy_contracts/test_native_policy_cli.py#L1370)
 - [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_config_help_and_named_diagnostics`](../tests/proxy_contracts/test_native_policy_cli.py#L1385)
-- [`tests/proxy_contracts/test_native_policy_cli.py::test_native_listener_update_preserves_other_toml_settings`](../tests/proxy_contracts/test_native_policy_cli.py#L1420)
-- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_unlisted_destination_effects`](../tests/proxy_contracts/test_native_policy_cli.py#L1498)
-- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_agent_override_precedence`](../tests/proxy_contracts/test_native_policy_cli.py#L1512)
-- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_policy_overrides_coexist_with_degraded_host_identity_and_attachment`](../tests/proxy_contracts/test_native_policy_cli.py#L1538)
-- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_exact_host_precedes_wildcard`](../tests/proxy_contracts/test_native_policy_cli.py#L1607)
-- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_port_precedence_and_other_port_fallthrough`](../tests/proxy_contracts/test_native_policy_cli.py#L1617)
-- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_named_list_and_advanced_method_path`](../tests/proxy_contracts/test_native_policy_cli.py#L1626)
-- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_small_request_budget_scope`](../tests/proxy_contracts/test_native_policy_cli.py#L1651)
-- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_connect_budget_leaves_inner_request_budget_unspent`](../tests/proxy_contracts/test_native_policy_cli.py#L1666)
-- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_scanner_block_warn_and_host_exception`](../tests/proxy_contracts/test_native_policy_cli.py#L1702)
-- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_expiring_host_entry_observes_reload_boundary`](../tests/proxy_contracts/test_native_policy_cli.py#L1729)
-- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_configured_circuit_threshold_reset_recovery`](../tests/proxy_contracts/test_native_policy_cli.py#L1746)
-- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_context_formatter_atomic_watched_file`](../tests/proxy_contracts/test_native_policy_cli.py#L1770)
-- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_context_invalid_input_keeps_previous_file`](../tests/proxy_contracts/test_native_policy_cli.py#L1812)
-- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_context_declare_injection_expiry_clear_and_evidence`](../tests/proxy_contracts/test_native_policy_cli.py#L1828)
+- [`tests/proxy_contracts/test_native_policy_cli.py::test_native_listener_update_preserves_other_toml_settings`](../tests/proxy_contracts/test_native_policy_cli.py#L1419)
+- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_unlisted_destination_effects`](../tests/proxy_contracts/test_native_policy_cli.py#L1497)
+- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_agent_override_precedence`](../tests/proxy_contracts/test_native_policy_cli.py#L1511)
+- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_policy_overrides_coexist_with_degraded_host_identity_and_attachment`](../tests/proxy_contracts/test_native_policy_cli.py#L1537)
+- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_exact_host_precedes_wildcard`](../tests/proxy_contracts/test_native_policy_cli.py#L1606)
+- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_port_precedence_and_other_port_fallthrough`](../tests/proxy_contracts/test_native_policy_cli.py#L1616)
+- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_named_list_and_advanced_method_path`](../tests/proxy_contracts/test_native_policy_cli.py#L1625)
+- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_small_request_budget_scope`](../tests/proxy_contracts/test_native_policy_cli.py#L1650)
+- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_connect_budget_leaves_inner_request_budget_unspent`](../tests/proxy_contracts/test_native_policy_cli.py#L1665)
+- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_scanner_block_warn_and_host_exception`](../tests/proxy_contracts/test_native_policy_cli.py#L1701)
+- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_expiring_host_entry_observes_reload_boundary`](../tests/proxy_contracts/test_native_policy_cli.py#L1728)
+- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_configured_circuit_threshold_reset_recovery`](../tests/proxy_contracts/test_native_policy_cli.py#L1745)
+- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_context_formatter_atomic_watched_file`](../tests/proxy_contracts/test_native_policy_cli.py#L1769)
+- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_context_invalid_input_keeps_previous_file`](../tests/proxy_contracts/test_native_policy_cli.py#L1811)
+- [`tests/proxy_contracts/test_native_policy_cli.py::test_installed_context_declare_injection_expiry_clear_and_evidence`](../tests/proxy_contracts/test_native_policy_cli.py#L1827)
 
 <a id="witness-tests-proxy-contracts-test-service-effect-assessment-py"></a>
 ### [`tests/proxy_contracts/test_service_effect_assessment.py`](../tests/proxy_contracts/test_service_effect_assessment.py)
@@ -2417,29 +2417,29 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 
 Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
 
-- [`tests/proxy_contracts/test_native_coord_operator.py::test_installed_continuity_setup_uses_native_room_grants_and_readers`](../tests/proxy_contracts/test_native_coord_operator.py#L99)
-- [`tests/proxy_contracts/test_native_coord_operator.py::test_human_membership_and_signal_receipts_retain_the_canonical_effect`](../tests/proxy_contracts/test_native_coord_operator.py#L118)
-- [`tests/proxy_contracts/test_native_coord_operator.py::test_scripted_inputs_payloads_authority_and_rejections`](../tests/proxy_contracts/test_native_coord_operator.py#L218)
-- [`tests/proxy_contracts/test_native_coord_operator.py::test_pty_draft_receive_unknown_count_and_later_send`](../tests/proxy_contracts/test_native_coord_operator.py#L248)
-- [`tests/proxy_contracts/test_native_coord_operator.py::test_pty_queued_arrivals_exit_without_another_message`](../tests/proxy_contracts/test_native_coord_operator.py#L280)
-- [`tests/proxy_contracts/test_native_coord_operator.py::test_clipboard_editor_confirmation_and_cancellation`](../tests/proxy_contracts/test_native_coord_operator.py#L304)
-- [`tests/proxy_contracts/test_native_coord_operator.py::test_watch_timeline_payload_modes_and_cursor_reconnect`](../tests/proxy_contracts/test_native_coord_operator.py#L348)
-- [`tests/proxy_contracts/test_native_coord_operator.py::test_history_byte_limit_returns_partial_pages_and_watch_tail`](../tests/proxy_contracts/test_native_coord_operator.py#L390)
-- [`tests/proxy_contracts/test_native_coord_operator.py::test_empty_retained_ranges_finish_and_watch_follows`](../tests/proxy_contracts/test_native_coord_operator.py#L422)
-- [`tests/proxy_contracts/test_native_coord_operator.py::test_history_provider_failure_remains_an_error`](../tests/proxy_contracts/test_native_coord_operator.py#L457)
-- [`tests/proxy_contracts/test_native_coord_operator.py::test_supervisor_events_reach_coord_and_live_watch`](../tests/proxy_contracts/test_native_coord_operator.py#L470)
-- [`tests/proxy_contracts/test_native_coord_operator.py::test_agent_watch_tool_summaries_omit_private_payloads`](../tests/proxy_contracts/test_native_coord_operator.py#L558)
-- [`tests/proxy_contracts/test_native_coord_operator.py::test_agent_watch_checkpoint_and_tool_targets_omit_url_credentials`](../tests/proxy_contracts/test_native_coord_operator.py#L620)
-- [`tests/proxy_contracts/test_native_coord_operator.py::test_agent_watch_public_references_and_secrets_in_terminal_and_pipe`](../tests/proxy_contracts/test_native_coord_operator.py#L664)
-- [`tests/proxy_contracts/test_native_coord_operator.py::test_agent_watch_failures_redaction_and_read_only`](../tests/proxy_contracts/test_native_coord_operator.py#L695)
-- [`tests/proxy_contracts/test_native_coord_operator.py::test_agent_watch_real_supervisor_restart_and_thread_replacement`](../tests/proxy_contracts/test_native_coord_operator.py#L764)
-- [`tests/proxy_contracts/test_native_coord_operator.py::test_supervisor_capacity_with_retained_task_and_native_ready`](../tests/proxy_contracts/test_native_coord_operator.py#L884)
-- [`tests/proxy_contracts/test_native_coord_operator.py::test_local_jsonl_and_maintained_factory_wrapper`](../tests/proxy_contracts/test_native_coord_operator.py#L979)
-- [`tests/proxy_contracts/test_native_coord_operator.py::test_retained_pi_event_formats`](../tests/proxy_contracts/test_native_coord_operator.py#L1069)
-- [`tests/proxy_contracts/test_native_coord_operator.py::test_compact_watcher_matches_retained_python_sequences`](../tests/proxy_contracts/test_native_coord_operator.py#L1078)
-- [`tests/proxy_contracts/test_native_coord_operator.py::test_compact_rejects_conflicting_output_modes`](../tests/proxy_contracts/test_native_coord_operator.py#L1094)
-- [`tests/proxy_contracts/test_native_coord_operator.py::test_attention_recovers_unannounced_message_after_reconnect`](../tests/proxy_contracts/test_native_coord_operator.py#L1103)
-- [`tests/proxy_contracts/test_native_coord_operator.py::test_retained_membership_lookups_stay_bounded_after_bootstrap`](../tests/proxy_contracts/test_native_coord_operator.py#L1177)
+- [`tests/proxy_contracts/test_native_coord_operator.py::test_installed_continuity_setup_uses_native_room_grants_and_readers`](../tests/proxy_contracts/test_native_coord_operator.py#L106)
+- [`tests/proxy_contracts/test_native_coord_operator.py::test_human_membership_and_signal_receipts_retain_the_canonical_effect`](../tests/proxy_contracts/test_native_coord_operator.py#L125)
+- [`tests/proxy_contracts/test_native_coord_operator.py::test_scripted_inputs_payloads_authority_and_rejections`](../tests/proxy_contracts/test_native_coord_operator.py#L225)
+- [`tests/proxy_contracts/test_native_coord_operator.py::test_pty_draft_receive_unknown_count_and_later_send`](../tests/proxy_contracts/test_native_coord_operator.py#L255)
+- [`tests/proxy_contracts/test_native_coord_operator.py::test_pty_queued_arrivals_exit_without_another_message`](../tests/proxy_contracts/test_native_coord_operator.py#L287)
+- [`tests/proxy_contracts/test_native_coord_operator.py::test_clipboard_editor_confirmation_and_cancellation`](../tests/proxy_contracts/test_native_coord_operator.py#L311)
+- [`tests/proxy_contracts/test_native_coord_operator.py::test_watch_timeline_payload_modes_and_cursor_reconnect`](../tests/proxy_contracts/test_native_coord_operator.py#L355)
+- [`tests/proxy_contracts/test_native_coord_operator.py::test_history_byte_limit_returns_partial_pages_and_watch_tail`](../tests/proxy_contracts/test_native_coord_operator.py#L397)
+- [`tests/proxy_contracts/test_native_coord_operator.py::test_empty_retained_ranges_finish_and_watch_follows`](../tests/proxy_contracts/test_native_coord_operator.py#L429)
+- [`tests/proxy_contracts/test_native_coord_operator.py::test_history_provider_failure_remains_an_error`](../tests/proxy_contracts/test_native_coord_operator.py#L464)
+- [`tests/proxy_contracts/test_native_coord_operator.py::test_supervisor_events_reach_coord_and_live_watch`](../tests/proxy_contracts/test_native_coord_operator.py#L477)
+- [`tests/proxy_contracts/test_native_coord_operator.py::test_agent_watch_tool_summaries_omit_private_payloads`](../tests/proxy_contracts/test_native_coord_operator.py#L565)
+- [`tests/proxy_contracts/test_native_coord_operator.py::test_agent_watch_checkpoint_and_tool_targets_omit_url_credentials`](../tests/proxy_contracts/test_native_coord_operator.py#L627)
+- [`tests/proxy_contracts/test_native_coord_operator.py::test_agent_watch_public_references_and_secrets_in_terminal_and_pipe`](../tests/proxy_contracts/test_native_coord_operator.py#L671)
+- [`tests/proxy_contracts/test_native_coord_operator.py::test_agent_watch_failures_redaction_and_read_only`](../tests/proxy_contracts/test_native_coord_operator.py#L702)
+- [`tests/proxy_contracts/test_native_coord_operator.py::test_agent_watch_real_supervisor_restart_and_thread_replacement`](../tests/proxy_contracts/test_native_coord_operator.py#L771)
+- [`tests/proxy_contracts/test_native_coord_operator.py::test_supervisor_capacity_with_retained_task_and_native_ready`](../tests/proxy_contracts/test_native_coord_operator.py#L891)
+- [`tests/proxy_contracts/test_native_coord_operator.py::test_local_jsonl_and_maintained_factory_wrapper`](../tests/proxy_contracts/test_native_coord_operator.py#L986)
+- [`tests/proxy_contracts/test_native_coord_operator.py::test_retained_pi_event_formats`](../tests/proxy_contracts/test_native_coord_operator.py#L1076)
+- [`tests/proxy_contracts/test_native_coord_operator.py::test_compact_watcher_matches_retained_python_sequences`](../tests/proxy_contracts/test_native_coord_operator.py#L1085)
+- [`tests/proxy_contracts/test_native_coord_operator.py::test_compact_rejects_conflicting_output_modes`](../tests/proxy_contracts/test_native_coord_operator.py#L1101)
+- [`tests/proxy_contracts/test_native_coord_operator.py::test_attention_recovers_unannounced_message_after_reconnect`](../tests/proxy_contracts/test_native_coord_operator.py#L1110)
+- [`tests/proxy_contracts/test_native_coord_operator.py::test_retained_membership_lookups_stay_bounded_after_bootstrap`](../tests/proxy_contracts/test_native_coord_operator.py#L1184)
 
 <a id="witness-tests-proxy-contracts-test-installed-coord-events-py"></a>
 ### [`tests/proxy_contracts/test_installed_coord_events.py`](../tests/proxy_contracts/test_installed_coord_events.py)
@@ -3298,27 +3298,28 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 
 Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
 
-- [`tests/proxy_contracts/test_native_mattermost.py::test_native_foreground_recovers_verification_and_poll_failures`](../tests/proxy_contracts/test_native_mattermost.py#L392)
-- [`tests/proxy_contracts/test_native_mattermost.py::test_native_outage_diagnostics_are_strict_and_stale_authority_cannot_accept`](../tests/proxy_contracts/test_native_mattermost.py#L449)
-- [`tests/proxy_contracts/test_native_mattermost.py::test_native_signal_interrupts_backoff_and_releases_listener_and_lease`](../tests/proxy_contracts/test_native_mattermost.py#L477)
-- [`tests/proxy_contracts/test_native_mattermost.py::test_native_invalid_identity_or_transport_configuration_is_terminal`](../tests/proxy_contracts/test_native_mattermost.py#L499)
-- [`tests/proxy_contracts/test_native_mattermost.py::test_native_authorization_outage_between_backlog_appends_retains_unsent_replies`](../tests/proxy_contracts/test_native_mattermost.py#L520)
-- [`tests/proxy_contracts/test_native_mattermost.py::test_native_mapping_failure_or_reconciliation_keeps_safe_mapping_and_callback`](../tests/proxy_contracts/test_native_mattermost.py#L553)
-- [`tests/proxy_contracts/test_native_mattermost.py::test_native_paging_deletion_retains_cursor_and_recovers_after_restart`](../tests/proxy_contracts/test_native_mattermost.py#L595)
-- [`tests/proxy_contracts/test_native_mattermost.py::test_native_long_outage_pages_equal_timestamps_partial_failure_and_restart`](../tests/proxy_contracts/test_native_mattermost.py#L640)
-- [`tests/proxy_contracts/test_native_mattermost.py::test_native_flat_conversation_without_projection_and_same_channel_reply`](../tests/proxy_contracts/test_native_mattermost.py#L678)
-- [`tests/proxy_contracts/test_native_mattermost.py::test_native_flat_invalid_shapes_identity_and_timestamps_are_refused`](../tests/proxy_contracts/test_native_mattermost.py#L713)
-- [`tests/proxy_contracts/test_native_mattermost.py::test_native_exchange_authority_restart_and_backend_isolation`](../tests/proxy_contracts/test_native_mattermost.py#L742)
-- [`tests/proxy_contracts/test_native_mattermost.py::test_native_listener_bind_failure_keeps_projection_and_replies_available`](../tests/proxy_contracts/test_native_mattermost.py#L791)
-- [`tests/proxy_contracts/test_native_mattermost.py::test_native_uncertain_callback_stays_pending_while_routine_exchange_continues`](../tests/proxy_contracts/test_native_mattermost.py#L807)
-- [`tests/proxy_contracts/test_native_mattermost.py::test_native_callback_operator_verification_timeout_does_not_publish`](../tests/proxy_contracts/test_native_mattermost.py#L840)
-- [`tests/proxy_contracts/test_native_mattermost.py::test_native_semantic_callback_authority_replay_and_restart`](../tests/proxy_contracts/test_native_mattermost.py#L866)
-- [`tests/proxy_contracts/test_native_mattermost.py::test_native_uncertain_projection_reconciles_or_refuses_retry`](../tests/proxy_contracts/test_native_mattermost.py#L927)
-- [`tests/proxy_contracts/test_native_mattermost.py::test_native_interrupted_projection_page_reconciles_without_reposting`](../tests/proxy_contracts/test_native_mattermost.py#L942)
-- [`tests/proxy_contracts/test_native_mattermost.py::test_native_committed_wal_survives_killed_adapter_without_reposting`](../tests/proxy_contracts/test_native_mattermost.py#L965)
-- [`tests/proxy_contracts/test_native_mattermost.py::test_native_uncertain_coord_reply_never_replays_after_restart`](../tests/proxy_contracts/test_native_mattermost.py#L989)
-- [`tests/proxy_contracts/test_native_mattermost.py::test_native_callback_wire_limits_and_untrusted_schema`](../tests/proxy_contracts/test_native_mattermost.py#L1024)
-- [`tests/proxy_contracts/test_native_mattermost.py::test_expiry_warning_extends_the_reviewed_declaration_once`](../tests/proxy_contracts/test_native_mattermost.py#L1055)
+- [`tests/proxy_contracts/test_native_mattermost.py::test_native_foreground_recovers_verification_and_poll_failures`](../tests/proxy_contracts/test_native_mattermost.py#L405)
+- [`tests/proxy_contracts/test_native_mattermost.py::test_native_outage_diagnostics_are_strict_and_stale_authority_cannot_accept`](../tests/proxy_contracts/test_native_mattermost.py#L462)
+- [`tests/proxy_contracts/test_native_mattermost.py::test_native_signal_interrupts_backoff_and_releases_listener_and_lease`](../tests/proxy_contracts/test_native_mattermost.py#L490)
+- [`tests/proxy_contracts/test_native_mattermost.py::test_native_invalid_identity_or_transport_configuration_is_terminal`](../tests/proxy_contracts/test_native_mattermost.py#L512)
+- [`tests/proxy_contracts/test_native_mattermost.py::test_native_authorization_outage_between_backlog_appends_retains_unsent_replies`](../tests/proxy_contracts/test_native_mattermost.py#L533)
+- [`tests/proxy_contracts/test_native_mattermost.py::test_native_mapping_failure_or_reconciliation_keeps_safe_mapping_and_callback`](../tests/proxy_contracts/test_native_mattermost.py#L566)
+- [`tests/proxy_contracts/test_native_mattermost.py::test_native_paging_deletion_retains_cursor_and_recovers_after_restart`](../tests/proxy_contracts/test_native_mattermost.py#L608)
+- [`tests/proxy_contracts/test_native_mattermost.py::test_native_long_outage_pages_equal_timestamps_partial_failure_and_restart`](../tests/proxy_contracts/test_native_mattermost.py#L653)
+- [`tests/proxy_contracts/test_native_mattermost.py::test_native_flat_conversation_without_projection_and_same_channel_reply`](../tests/proxy_contracts/test_native_mattermost.py#L691)
+- [`tests/proxy_contracts/test_native_mattermost.py::test_native_flat_invalid_shapes_identity_and_timestamps_are_refused`](../tests/proxy_contracts/test_native_mattermost.py#L726)
+- [`tests/proxy_contracts/test_native_mattermost.py::test_native_exchange_authority_restart_and_backend_isolation`](../tests/proxy_contracts/test_native_mattermost.py#L755)
+- [`tests/proxy_contracts/test_native_mattermost.py::test_native_listener_bind_failure_keeps_projection_and_replies_available`](../tests/proxy_contracts/test_native_mattermost.py#L804)
+- [`tests/proxy_contracts/test_native_mattermost.py::test_native_uncertain_callback_stays_pending_while_routine_exchange_continues`](../tests/proxy_contracts/test_native_mattermost.py#L820)
+- [`tests/proxy_contracts/test_native_mattermost.py::test_native_callback_operator_verification_timeout_does_not_publish`](../tests/proxy_contracts/test_native_mattermost.py#L853)
+- [`tests/proxy_contracts/test_native_mattermost.py::test_native_semantic_callback_authority_replay_and_restart`](../tests/proxy_contracts/test_native_mattermost.py#L879)
+- [`tests/proxy_contracts/test_native_mattermost.py::test_native_uncertain_projection_reconciles_or_refuses_retry`](../tests/proxy_contracts/test_native_mattermost.py#L940)
+- [`tests/proxy_contracts/test_native_mattermost.py::test_native_interrupted_projection_page_reconciles_without_reposting`](../tests/proxy_contracts/test_native_mattermost.py#L955)
+- [`tests/proxy_contracts/test_native_mattermost.py::test_native_committed_wal_survives_killed_adapter_without_reposting`](../tests/proxy_contracts/test_native_mattermost.py#L978)
+- [`tests/proxy_contracts/test_native_mattermost.py::test_native_uncertain_coord_reply_never_replays_after_restart`](../tests/proxy_contracts/test_native_mattermost.py#L1002)
+- [`tests/proxy_contracts/test_native_mattermost.py::test_native_room_notifies_only_for_live_requests_from_configured_agent`](../tests/proxy_contracts/test_native_mattermost.py#L1038)
+- [`tests/proxy_contracts/test_native_mattermost.py::test_native_callback_wire_limits_and_untrusted_schema`](../tests/proxy_contracts/test_native_mattermost.py#L1119)
+- [`tests/proxy_contracts/test_native_mattermost.py::test_expiry_warning_extends_the_reviewed_declaration_once`](../tests/proxy_contracts/test_native_mattermost.py#L1150)
 
 <a id="witness-tests-proxy-contracts-test-operational-events-py"></a>
 ### [`tests/proxy_contracts/test_operational_events.py`](../tests/proxy_contracts/test_operational_events.py)
@@ -4183,6 +4184,7 @@ Harness, presentation, reporting or diagnostic behavior; no additional BB contro
 - [`tests/proxy_contracts/test_observability_contract.py`](../tests/proxy_contracts/test_observability_contract.py)
 - [`tests/proxy_contracts/test_doctor_cli.py`](../tests/proxy_contracts/test_doctor_cli.py)
 - [`tests/proxy_contracts/test_native_human_cli.py`](../tests/proxy_contracts/test_native_human_cli.py)
+- [`tests/proxy_contracts/test_native_help.py`](../tests/proxy_contracts/test_native_help.py)
 
 Guest artifact publication, preparation, scheduling and supporting contracts; no additional running sandbox-control witness is claimed. These source and workflow tests remain selected by their maintained CI lanes.
 

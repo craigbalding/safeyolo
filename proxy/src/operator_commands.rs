@@ -22,10 +22,8 @@ mod watch;
 pub(crate) use watch::run as watch_approvals;
 
 /// Each command family owns its syntax and relevant evidence limits.
-pub fn help(group: &str) -> &'static str {
-    crate::cli_spec::output("help")[format!("{group} --help")]
-        .as_str()
-        .unwrap_or(crate::cli_spec::usage::ROOT)
+pub fn help(group: &str) -> String {
+    crate::cli_spec::help_for_path(group).unwrap_or_else(|| crate::cli_spec::usage::ROOT.into())
 }
 
 fn encoded(value: &str) -> String {
