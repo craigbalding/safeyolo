@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shlex
 import shutil
 import socket
 import sqlite3
@@ -247,19 +248,20 @@ def publication_work(directory, *, positive=True, verifier=None, configure=None,
     check["source"]["spec_sha256"] = hashlib.sha256(spec.read_bytes()).hexdigest()
     check["source"]["limits"]["timeout_ms"] = 90000
     check["max_age_seconds"] = 600
-    script = directory / "harmless.py"
-    script.write_text('import json, os\nfrom pathlib import Path\n'
-                      'assert not any(k in os.environ for k in ("GITHUB_TOKEN", "GH_TOKEN"))\n'
-                      'assert not Path("/input/synthetic-app.pem").exists()\n'
-                      f'assert not Path({str(directory / "synthetic-app.pem")!r}).exists()\n'
-                      + (verifier or f'print(json.dumps({{"finding":{{"kind":"finding","positive":{positive!r}}}}}))\n'))
-    check["publication"]["files"]["harmless.py"]["sha256"] = hashlib.sha256(script.read_bytes()).hexdigest()
+    script = directory / "harmless.sh"
+    finding = json.dumps({"finding": {"kind": "finding", "positive": positive}})
+    script.write_text('set -eu\n'
+                      '[[ ! -v GITHUB_TOKEN && ! -v GH_TOKEN ]]\n'
+                      '[[ ! -e /input/synthetic-app.pem ]]\n'
+                      f'[[ ! -e {shlex.quote(str(directory / "synthetic-app.pem"))} ]]\n'
+                      + (verifier or f"printf '%s\\n' {shlex.quote(finding)}\n"))
+    check["publication"]["files"]["harmless.sh"]["sha256"] = hashlib.sha256(script.read_bytes()).hexdigest()
     git = directory / "objects.git"
     subprocess.run(["git", "init", "--bare", "-q", str(git)], check=True)
     candidate = subprocess.check_output(["git", "--git-dir", str(git), "hash-object", "-w", "--stdin"],
-        input=b'raise AssertionError("candidate verifier must remain data")\n').strip().decode()
+        input=b'printf "%s\\n" "candidate verifier must remain data" >&2\nexit 1\n').strip().decode()
     tree = subprocess.check_output(["git", "--git-dir", str(git), "mktree"],
-        input=f"100644 blob {candidate}\tharmless.py\n".encode()).strip().decode()
+        input=f"100644 blob {candidate}\tharmless.sh\n".encode()).strip().decode()
     identity = dict(os.environ, GIT_AUTHOR_NAME="Fixture", GIT_AUTHOR_EMAIL="fixture@example.test",
                     GIT_COMMITTER_NAME="Fixture", GIT_COMMITTER_EMAIL="fixture@example.test")
     base = subprocess.check_output(["git", "--git-dir", str(git), "commit-tree", tree, "-m", "base"], env=identity).strip().decode()
@@ -415,7 +417,7 @@ def test_native_publication_refuses_replaced_pinned_inputs(publication_directory
     with publication_work(publication_directory, process_job=False) as (instance, provider, work, publication, settings):
         check = settings["checks"]["extra"]
         path = (Path(check["source"]["spec"]) if replacement == "job" else
-                Path(check["publication"]["files"]["harmless.py"]["path"]))
+                Path(check["publication"]["files"]["harmless.sh"]["path"]))
         path.write_text(path.read_text() + "\n# replaced after adoption\n")
         work_api(instance, body=publication)
         work = independent_review(instance, current_work(instance, work))
@@ -436,12 +438,17 @@ def test_native_publication_uses_adopted_read_only_evidence(publication_director
     def adopt(settings):
         settings["checks"]["extra"]["publication"]["evidence"] = {"selected": {"path": str(selected)}}
 
-    verifier = ('path = Path("/input/evidence/selected/result.txt")\n'
-                'positive = path.is_file() and path.read_text() == "expected bytes\\n"\n'
-                'try:\n    Path("/input/evidence/selected/new.txt").write_text("forbidden")\n'
-                'except OSError:\n    pass\n'
-                'else:\n    raise AssertionError("selected evidence must be read only")\n'
-                'print(json.dumps({"finding":{"kind":"finding","positive":positive}}))\n')
+    verifier = ('positive=false\n'
+                'path=/input/evidence/selected/result.txt\n'
+                'if [[ -f "$path" ]] && ! IFS= read -r -d \'\' evidence_bytes < "$path" && '
+                '[[ "$evidence_bytes" == $\'expected bytes\\n\' ]]; then\n'
+                '    positive=true\n'
+                'fi\n'
+                'if { printf \'%s\' forbidden > /input/evidence/selected/new.txt; } 2>/dev/null; then\n'
+                '    printf \'%s\\n\' \'selected evidence must be read only\' >&2\n'
+                '    exit 1\n'
+                'fi\n'
+                'printf \'{"finding":{"kind":"finding","positive":%s}}\\n\' "$positive"\n')
     with publication_work(publication_directory, verifier=verifier, configure=adopt) as (instance, provider, work, publication, _):
         work_api(instance, body=publication)
         work = independent_review(instance, current_work(instance, work))

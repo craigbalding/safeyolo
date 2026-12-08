@@ -18,10 +18,10 @@ from tests.proxy_contracts.test_native_policy_cli import native_instance
 
 
 def publication_settings(tmp_path, dependency):
-    script = tmp_path / "harmless.py"
-    script.write_text('print(\'{"finding":{"kind":"finding","positive":true}}\')\n')
+    script = tmp_path / "harmless.sh"
+    script.write_text('printf \'%s\\n\' \'{"finding":{"kind":"finding","positive":true}}\'\n')
     job = tmp_path / "job.json"
-    job.write_text(json.dumps({"engine": {"kind": "platform"}, "gate_id": "verifier", "argv": ["/usr/bin/python3", "/input/checks/harmless.py"],
+    job.write_text(json.dumps({"engine": {"kind": "platform"}, "gate_id": "verifier", "argv": ["/bin/bash", "/input/checks/harmless.sh"],
         "timeout_seconds": 10, "max_input_bytes": 1048576, "max_input_entries": 1000, "retain_bytes": 4096}))
     check = {"source_id": "extra", "meaning": "fixture verifier", "subject": "value", "result_type": "finding", "influences": ["hard_exclusion"],
         "implementation_version": "fixture", "configuration_version": "fixture", "max_age_seconds": 60,
@@ -29,7 +29,7 @@ def publication_settings(tmp_path, dependency):
             "limits": {"timeout_ms": 15000, "max_input_bytes": 1048576, "max_output_bytes": 4096, "max_concurrent": 1, "max_pending": 1, "max_cached": 0}},
         "publication": {"binding": {"repository": "owner/repo", "check_name": "Extra check", "app_id": 7, "installation_id": 8,
             "gate_id": "publisher", "read_gate_id": "metadata", "service": "github", "read_capability": "read_checks", "write_capability": "publish_checks"},
-            "git": str(tmp_path), "files": {"harmless.py": {"path": str(script), "sha256": hashlib.sha256(script.read_bytes()).hexdigest()}}}}
+            "git": str(tmp_path), "files": {"harmless.sh": {"path": str(script), "sha256": hashlib.sha256(script.read_bytes()).hexdigest()}}}}
     binding = {"name": "required_publication", "room": "owned", "factory": "example", "boundary": "publish_check", "job": "extra",
         "repository": "owner/repo", "input": "published_work", "on_failure": "hold", "retry": "never", "require": {"op": "finding", "check": "extra"}}
     settings = {"agents": {"alice": {"agent_id": "ag-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}, "bob": {"agent_id": "ag-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}},
