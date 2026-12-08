@@ -632,6 +632,7 @@ function Get-Module {{
             directory.join("Hyper-V.psm1"),
             format!(
                 r#"
+[IO.File]::AppendAllText("$env:SAFEYOLO_TEST_VM_MODULES\module-imports", '{version}' + [Environment]::NewLine)
 $script:state = '{version}'
 function Get-VM {{
     [CmdletBinding()]
@@ -694,10 +695,8 @@ function Stop-VM {{
         let result = vm_script_with_module_fixture(&root.0, "power_off");
         assert!(!result.status.success());
         assert!(result.stdout.is_empty());
-        assert!(
-            String::from_utf8_lossy(&result.stderr)
-                .contains("Hyper-V module is unavailable in the Windows system module directory")
-        );
+        assert!(!result.stderr.is_empty());
+        assert!(!root.0.join("module-imports").try_exists().unwrap());
     }
 
     #[test]
