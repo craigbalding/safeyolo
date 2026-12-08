@@ -1,7 +1,7 @@
 //! Public command names and presentation compiled from the operator specification.
 
 use serde_json::Value;
-use std::{fmt::Write, sync::LazyLock};
+use std::{collections::BTreeSet, fmt::Write, sync::LazyLock};
 
 #[derive(Debug)]
 pub struct UsageError(pub String);
@@ -107,6 +107,101 @@ fn help_paragraph(output: &mut String, text: &str, first_column: usize) {
     output.push('\n');
 }
 
+fn help_usage(output: &mut String, syntax: &str) {
+    output.push_str("\nUsage\n  ");
+    help_paragraph(output, syntax, 2);
+}
+
+fn help_rows(output: &mut String, rows: &[(impl AsRef<str>, impl AsRef<str>)]) {
+    let width = rows
+        .iter()
+        .map(|(label, _)| label.as_ref().len())
+        .max()
+        .unwrap_or_default()
+        .min(30);
+    for (label, description) in rows {
+        let label = label.as_ref();
+        if label.len() > width {
+            writeln!(output, "  {label}").unwrap();
+            output.push_str(&" ".repeat(width + 4));
+        } else {
+            write!(output, "  {label:width$}  ").unwrap();
+        }
+        help_paragraph(output, description.as_ref(), width + 4);
+    }
+}
+
+fn exact_command(path: &str) -> Option<&'static Command> {
+    COMMANDS.iter().find(|command| command.matches_path(path))
+}
+
+fn public_paths() -> &'static BTreeSet<&'static str> {
+    static PATHS: LazyLock<BTreeSet<&str>> = LazyLock::new(|| {
+        let mut paths = BTreeSet::from(["", "helpers"]);
+        for command in COMMANDS.iter().filter(|command| !command.hidden) {
+            for path in std::iter::once(command.path).chain(command.aliases.iter().copied()) {
+                paths.insert(path);
+                paths.extend(path.match_indices(' ').map(|(index, _)| &path[..index]));
+            }
+        }
+        paths
+    });
+    &PATHS
+}
+
+pub fn is_help_path(path: &str) -> bool {
+    public_paths().contains(path) || exact_command(path).is_some()
+}
+
+pub fn is_help_group(path: &str) -> bool {
+    public_paths().contains(path) && exact_command(path).is_none()
+}
+
+fn summary(path: &str) -> &str {
+    exact_command(path).map_or_else(
+        || {
+            GROUP_PURPOSES
+                .iter()
+                .find_map(|&(group, purpose)| (group == path).then_some(purpose))
+                .unwrap_or("See available subcommands.")
+        },
+        |command| command.purpose,
+    )
+}
+
+fn command_rows(output: &mut String, path: &str) {
+    let mut rows: Vec<_> = if path == "helpers" {
+        HELPERS.iter().map(|&name| (name, summary(name))).collect()
+    } else {
+        public_paths()
+            .iter()
+            .filter_map(|&candidate| {
+                let (parent, name) = candidate.rsplit_once(' ').unwrap_or(("", candidate));
+                (parent == path && !name.is_empty()).then(|| (name, summary(candidate)))
+            })
+            .collect()
+    };
+    if let Some((_, actions)) = FIRST_ACTIONS.iter().find(|(group, _)| *group == path) {
+        rows.sort_by_key(|(name, _)| {
+            actions
+                .iter()
+                .position(|action| action == name)
+                .unwrap_or(actions.len())
+        });
+    }
+    if rows.is_empty() {
+        return;
+    }
+    output.push_str("\nCommands\n");
+    help_rows(output, &rows);
+    let prefix = if path.is_empty() || path == "helpers" {
+        String::new()
+    } else {
+        format!(" {path}")
+    };
+    writeln!(output, "\n{}", COMMAND_HELP.replace("{path}", &prefix)).unwrap();
+}
+
 impl Command {
     pub fn matches_path(&self, path: &str) -> bool {
         self.path == path || self.aliases.contains(&path)
@@ -129,13 +224,18 @@ impl Command {
     }
 
     pub fn help(&self) -> String {
-        let mut output = format!("{}\n\nUsage\n  {}\n", self.purpose, self.usage());
+        let mut output = String::new();
+        help_paragraph(&mut output, self.purpose, 0);
+        help_usage(&mut output, &self.usage());
         for form in self.alternatives {
-            writeln!(output, "  safeyolo {} {form}", self.path).unwrap();
+            let syntax = format!("safeyolo {} {form}", self.path);
+            output.push_str("  ");
+            help_paragraph(&mut output, syntax.trim_end(), 2);
         }
         if !self.aliases.is_empty() {
             writeln!(output, "\nAlso accepts {}.", self.aliases.join(", ")).unwrap();
         }
+        command_rows(&mut output, self.path);
         output.push_str("\nOptions\n");
         let mut rows = Vec::new();
         if self.json {
@@ -158,21 +258,7 @@ impl Command {
             rows.push((label, description));
         }
         rows.push(("-h, --help".to_owned(), FLAG_HELP.to_owned()));
-        let width = rows
-            .iter()
-            .map(|(label, _)| label.len())
-            .max()
-            .unwrap()
-            .min(30);
-        for (label, description) in rows {
-            if label.len() > width {
-                writeln!(output, "  {label}").unwrap();
-                output.push_str(&" ".repeat(width + 4));
-            } else {
-                write!(output, "  {label:width$}  ").unwrap();
-            }
-            help_paragraph(&mut output, &description, width + 4);
-        }
+        help_rows(&mut output, &rows);
         for group in self.one_of {
             writeln!(output, "  Choose exactly one of {}.", group.join(", ")).unwrap();
         }
@@ -182,13 +268,16 @@ impl Command {
         for pair in self.requires {
             writeln!(output, "  {} requires {}.", pair[0], pair[1]).unwrap();
         }
-        writeln!(output, "\nExample\n  safeyolo {}", self.example).unwrap();
         if let Some(effects) = self.effects {
             output.push_str("\nDetails\n");
-            for paragraph in effects.split("\n\n") {
+            for (index, paragraph) in effects.split("\n\n").enumerate() {
+                if index > 0 {
+                    output.push('\n');
+                }
                 help_paragraph(&mut output, paragraph, 0);
             }
         }
+        writeln!(output, "\nExample\n  safeyolo {}", self.example).unwrap();
         output
     }
 
@@ -196,9 +285,23 @@ impl Command {
     pub fn parse(
         &self,
         args: &[std::ffi::OsString],
-        mut json: bool,
+        json: bool,
     ) -> Result<(Vec<std::ffi::OsString>, bool), UsageError> {
-        use std::{collections::BTreeSet, ffi::OsStr, os::unix::ffi::OsStrExt};
+        self.parse_options(args, json, false)
+    }
+
+    /// Help validates supplied operands without requiring a complete invocation.
+    pub fn validate_help_operands(&self, args: &[std::ffi::OsString]) -> Result<(), UsageError> {
+        self.parse_options(args, false, true).map(|_| ())
+    }
+
+    fn parse_options(
+        &self,
+        args: &[std::ffi::OsString],
+        mut json: bool,
+        help: bool,
+    ) -> Result<(Vec<std::ffi::OsString>, bool), UsageError> {
+        use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
         let error = |message: String| {
             UsageError(format!("{message}\nOptions: safeyolo {} --help", self.path))
         };
@@ -242,6 +345,13 @@ impl Command {
             } else if inline.is_some() {
                 return Err(error(format!("{name} does not take a value.")));
             }
+        }
+        if help {
+            return if positional <= self.positionals.1 {
+                Ok((parsed, json))
+            } else {
+                Err(error(format!("Too many operands for {}.", self.path)))
+            };
         }
         if json {
             if !self.json {
@@ -288,14 +398,40 @@ impl Command {
 }
 
 pub fn help(args: &[String]) -> Option<String> {
-    let path = args.join(" ");
-    if let Some(page) = output("help")[&path].as_str() {
-        return Some(page.to_owned());
-    }
-    if let Some(command) = find(args) {
+    help_for_path(&args.join(" "))
+}
+
+pub fn help_for_path(path: &str) -> Option<String> {
+    if let Some(command) = exact_command(path) {
         return Some(command.help());
     }
-    None
+    if !is_help_group(path) {
+        return None;
+    }
+    let mut output = String::new();
+    if path.is_empty() {
+        help_paragraph(&mut output, ROOT_PURPOSE, 0);
+        help_usage(&mut output, ROOT_USAGE);
+        output.push_str("\nStart here\n");
+        let rows: Vec<_> = START_HERE
+            .iter()
+            .map(|&name| (name, summary(name)))
+            .collect();
+        help_rows(&mut output, &rows);
+    } else if path == "helpers" {
+        writeln!(output, "{}", summary(path)).unwrap();
+    } else {
+        help_paragraph(&mut output, summary(path), 0);
+        help_usage(&mut output, &GROUP_USAGE.replace("{path}", path));
+    }
+    command_rows(&mut output, path);
+    if path.is_empty() {
+        output.push_str("\nGlobal options\n");
+        help_rows(&mut output, GLOBAL_OPTIONS);
+        output.push_str("\nDetails\n");
+        help_paragraph(&mut output, GLOBAL_DETAILS, 0);
+    }
+    Some(output)
 }
 
 pub fn reference() -> String {
@@ -305,54 +441,43 @@ pub fn reference() -> String {
             .replace('<', "&lt;")
             .replace('>', "&gt;")
     }
+    fn anchor(path: &str) -> String {
+        if path.is_empty() {
+            "overview".into()
+        } else {
+            path.replace(' ', "-")
+        }
+    }
+    let paths = public_paths();
     let mut html = String::from(
         "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\">\
-         <meta name=\"viewport\" content=\"width=device-width\">\
+         <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\
          <style>pre{white-space:pre-wrap;overflow-wrap:anywhere}</style>\
-         <title>SafeYOLO CLI specification</title><h1>SafeYOLO CLI specification</h1><nav>",
+         <title>SafeYOLO CLI reference</title><h1>SafeYOLO CLI reference</h1><nav aria-label=\"Commands\"><ul>",
     );
-    for command in COMMANDS.iter().filter(|command| !command.hidden) {
-        let anchor = command.path.replace(' ', "-");
-        write!(html, "<a href=\"#{anchor}\">{}</a> ", escape(command.path)).unwrap();
-    }
-    html.push_str("</nav>");
-    for command in COMMANDS.iter().filter(|command| !command.hidden) {
-        let anchor = command.path.replace(' ', "-");
+    for &path in paths {
+        let label = if path.is_empty() { "Overview" } else { path };
         write!(
             html,
-            "<section id=\"{anchor}\"><h2>{}</h2><pre>{}</pre></section>",
-            escape(command.path),
-            escape(&command.help())
+            "<li><a href=\"#{}\">{}</a></li>",
+            anchor(path),
+            escape(label)
         )
         .unwrap();
     }
-    let spec: Value = serde_json::from_str(SOURCE).expect("validated CLI specification");
-    html.push_str("<h2>Approved terminal sequences</h2>");
-    for example in spec["examples"].as_array().unwrap() {
+    html.push_str("</ul></nav>");
+    for &path in paths {
+        let label = if path.is_empty() { "Overview" } else { path };
         write!(
             html,
-            "<section id=\"{}\"><pre>{}</pre></section>",
-            escape(example["id"].as_str().unwrap()),
-            escape(example["transcript"].as_str().unwrap())
+            "<section id=\"{}\"><h2>{}</h2><pre>{}</pre></section>",
+            anchor(path),
+            escape(label),
+            escape(&help_for_path(path).expect("public help path"))
         )
         .unwrap();
     }
-    html.push_str("<h2>Output templates and review notes</h2><pre>");
-    for key in [
-        "baseline",
-        "outputs",
-        "decisions",
-        "bindings",
-        "scenario_bindings",
-    ] {
-        writeln!(
-            html,
-            "{}",
-            escape(&serde_json::to_string_pretty(&spec[key]).unwrap())
-        )
-        .unwrap();
-    }
-    html.push_str("</pre></html>\n");
+    html.push_str("</html>\n");
     html
 }
 

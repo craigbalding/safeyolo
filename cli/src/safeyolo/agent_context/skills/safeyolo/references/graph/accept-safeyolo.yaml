@@ -270,7 +270,7 @@ nodes:
         - path: guest/build-rootfs.sh
           sha256: ebb58e7846c94e308e5d1c8ba64380c5a5e52e6e5218d4609000698a8afb1612
         - path: proxy/src/jobs.rs
-          sha256: 1e453e33bb6ba9a7ce491777b6ded5906c3c36e787542a640b2b739b4f71a49a
+          sha256: a8d60dd3091559c98bc5b9c4c8b6363c6d567be65faa0271124b9d5ff2604dfd
         - path: proxy/src/jobs/input.rs
           sha256: e0d33aac406807dc10727516fde8584dac12d1304b6f7dc3bb2be539e405afae
         - path: tests/blackbox/host/job_sandbox.py
@@ -284,7 +284,7 @@ nodes:
         - path: proxy/src/lib.rs
           sha256: 3e8d3984b33d7bdf83e8c50b5b7ccf54cba21866f2161ff7e0bfba0a0de94e58
         - path: proxy/src/bin/safeyolo.rs
-          sha256: 8be15981cf83175120c14dcb328796062df386dc6055677010d3f2f89e3bc5fc
+          sha256: 51b7a8d1d2a468100eba1b998fb4ce98a8b390d35f22370867e595bdc1868c7e
         - path: scripts/run_claude_blackbox.py
           sha256: b876d251146193e999b4a8d163ccfedab2e5cb295220e92f169c64674fc530d6
         - path: tests/blackbox/claude_smoke.py
@@ -377,7 +377,7 @@ nodes:
         - path: proxy/src/audit/file_lock.rs
           sha256: 591fd581ef764b0483a0b40ab4b4a55b9b9044642465d763cde795a3fa331d25
         - path: proxy/src/jobs.rs
-          sha256: 1e453e33bb6ba9a7ce491777b6ded5906c3c36e787542a640b2b739b4f71a49a
+          sha256: a8d60dd3091559c98bc5b9c4c8b6363c6d567be65faa0271124b9d5ff2604dfd
         - path: proxy/src/jobs/input.rs
           sha256: e0d33aac406807dc10727516fde8584dac12d1304b6f7dc3bb2be539e405afae
         - path: proxy/src/jobs/macos.rs
@@ -393,7 +393,7 @@ nodes:
         - path: proxy/src/lib.rs
           sha256: 3e8d3984b33d7bdf83e8c50b5b7ccf54cba21866f2161ff7e0bfba0a0de94e58
         - path: proxy/src/bin/safeyolo.rs
-          sha256: 8be15981cf83175120c14dcb328796062df386dc6055677010d3f2f89e3bc5fc
+          sha256: 51b7a8d1d2a468100eba1b998fb4ce98a8b390d35f22370867e595bdc1868c7e
         - path: proxy/src/jobs/vz-guest-init.sh
           sha256: 7fc4a7442ccf50eea20dad24b7bb5659f69875f7853f11da2bb96665fc25dc4b
         - path: proxy/src/jobs/vz-exec.sh
@@ -856,7 +856,7 @@ nodes:
         - path: proxy/src/admin_api/coord_signals.rs
           sha256: f5fd2de3eb21bf856623e94a4bbf921802319b7e2039304ada745abf2216f00b
         - path: proxy/src/coord_operator/signals.rs
-          sha256: 198db88baeb85648bbb88c976c947aee2f75a3d9b6502686719f29dc1ce5a1dc
+          sha256: d762608bedf67a4247a36a7a21f54fdc6e178a55a69a78e686143bb017f695e5
         - path: proxy/src/coord_tools.rs
           sha256: 4ee841d091137a1ffc44a8036169f09b1b4e5c984189be64cd941533eff6ac35
         - path: proxy/src/coord_rooms/room_status.rs
@@ -1010,7 +1010,7 @@ nodes:
         - path: tests/blackbox/host/uds_transport.py
           sha256: 3f4c2d9f5cea0a7e63e6bf8a80cb5df1cba86eda021e223a5bd62c1316355eab
         - path: proxy/tests/native_host_cli.rs
-          sha256: 547bb2f9b3f83425fcfe7653dde051e5d2ea7e3171cc0222688180126b464ae3
+          sha256: f9f8c18149a4b6f097a2964c6027a4c4765d8a69454e614e815ac098ec45c730
       setup: "Use the prepared native proxy/platform lane for system evidence. For an ownership probe, select the affected native_host_cli test with the trusted Cargo toolchain and warm target."
       verify: "sha256sum tests/blackbox/run-tests.sh tests/blackbox/host/uds_transport.py proxy/tests/native_host_cli.rs"
       run:
