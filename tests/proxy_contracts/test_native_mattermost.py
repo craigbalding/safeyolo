@@ -70,7 +70,8 @@ class Mattermost(ThreadingHTTPServer):
         self.operator_verification_started = threading.Event()
         self.operator_verification_release = threading.Event()
         self.operator_verification_release.set()
-        self.human = {"id": HUMAN, "delete_at": 0}
+        self.human = {"id": HUMAN, "delete_at": 0, "username": "backlog.operator"}
+        self.notification_posts = []
         self.lock = threading.RLock()
         super().__init__(("127.0.0.1", 0), MattermostRequest)
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -182,6 +183,9 @@ class MattermostRequest(BaseHTTPRequestHandler):
             elif self.command == "POST" and path.path == "/api/v4/posts":
                 if "safeyolo_expiry" in payload["props"]:
                     assert not path.query
+                elif not path.query:
+                    assert payload["message"].startswith(f'@{remote.human["username"]} ')
+                    remote.notification_posts.append(payload["message"])
                 else:
                     assert parse_qs(path.query) == {"silent": ["true"]}
                 assert set(payload) == {"channel_id", "message", "props"}
@@ -1019,6 +1023,35 @@ def test_native_uncertain_coord_reply_never_replays_after_restart(exchange, thre
         messages = operator_requests(instance)
         assert [json.loads(message["body"])["text"] for message in messages] == [
             "unknown acceptance", "independent later reply"]
+
+
+def test_native_room_notifies_only_for_live_requests_from_configured_agent(exchange):
+    instance, remote = exchange
+    config = instance.root / "coord-mattermost.toml"
+    config.write_text(config.read_text() + 'notification_agent_id="ag-' + 'a' * 32 + '"\n')
+    agent_send(instance, semantic_body(), declared_content_type="text/plain")
+    with daemon(instance):
+        until(lambda: len(remote.projected()) == 1)
+        assert not remote.notification_posts
+
+    for kind in ("question", "decision", "high-priority", "status"):
+        body = json.loads(semantic_body())
+        body.update(kind=kind, title=kind.replace("-", " "), details=["@all"])
+        if kind != "decision":
+            body["allowed_actions"] = []
+        agent_send(instance, json.dumps(body), declared_content_type="text/plain")
+    agent_send(instance, semantic_body(), sender="bob", declared_content_type="text/plain")
+    agent_send(instance, "Routine factory health check @backlog.operator")
+
+    with daemon(instance):
+        until(lambda: len(remote.projected()) == 7)
+        posts = remote.projected()
+        assert [message.splitlines()[0] for message in remote.notification_posts] == [
+            "@backlog.operator question", "@backlog.operator decision", "@backlog.operator high priority"
+        ]
+        assert posts[2]["props"]["attachments"][0]["actions"][0]["id"] == "approve"
+        assert "@all" not in posts[1]["props"]["attachments"][0]["text"]
+        assert "＠backlog.operator" in MarkdownIt("commonmark").render(posts[-1]["message"])
 
 
 def test_native_callback_wire_limits_and_untrusted_schema(exchange):
