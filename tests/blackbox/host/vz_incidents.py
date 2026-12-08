@@ -99,7 +99,6 @@ def run(args):
     assert all(row["runtime_state"] == "stopped" for row in identities.values())
     report["identities"] = identities
     assert host("status")["proxy_state"] != "running", "stop the isolated proxy before this single-session driver; do not signal a foreign SSH sandbox"
-    instance = host("support", "grants")["instance_id"]
 
     def grant(name, requester, subject, *, admin=False):
         value = {"instance_id": instance,
@@ -135,6 +134,7 @@ def run(args):
 
     try:
         host("start")
+        instance = host("support", "grants")["instance_id"]
         grant("incident-delegated", args.support, args.target)
         grant("incident-own", args.target, args.target)
         grant("incident-inner", args.support, args.support)
