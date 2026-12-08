@@ -168,7 +168,10 @@ mod tests {
     use super::*;
     use crate::windows::state::tests::Scratch;
     use std::{cell::Cell, os::windows::fs::OpenOptionsExt};
-    use windows_sys::Win32::{Security::*, System::Threading::*};
+    use windows_sys::Win32::{
+        Security::*,
+        System::{SystemServices::SE_GROUP_INTEGRITY, Threading::*},
+    };
 
     #[test]
     fn disk_selection_reverts_before_calling_hyperv() {
@@ -227,7 +230,7 @@ mod tests {
         let label = TOKEN_MANDATORY_LABEL {
             Label: SID_AND_ATTRIBUTES {
                 Sid: sid.0,
-                Attributes: SE_GROUP_INTEGRITY,
+                Attributes: SE_GROUP_INTEGRITY as u32,
             },
         };
         assert_ne!(
