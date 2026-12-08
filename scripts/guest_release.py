@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Record verified guest staging and promote the same bytes after quarantine."""
+"""Record verified guest staging and promote the same bytes."""
 from __future__ import annotations
 
 import argparse
@@ -11,6 +11,7 @@ import sys
 import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
+from time import sleep
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tests.blackbox.selections import SECTIONS
@@ -25,6 +26,7 @@ SMOKE = "application/vnd.safeyolo.guest.smoke.v1+json"
 DECISION = "application/vnd.safeyolo.guest.promotion.v1+json"
 JSON = "application/json"
 QUARANTINE_SECONDS = 172800
+WORKFLOW_ENDPOINT = "actions/workflows/guest-oci.yml"
 SMOKE_REPORTS = ("selection.json", "retained-run.json", "installed-inputs.json", "guest/installed-sections.json")
 CONTINUATION_REPORTS = ("selection.json", "installed-continuation.json")
 SMOKE_LANES = {"linux-amd64": {"systrap", "kvm"}, "linux-arm64": {"systrap", "kvm"}, "darwin-arm64": {"vz"}}
@@ -39,7 +41,8 @@ class FailedSmoke(ValueError):
 
 class PromotionFailure(ValueError):
     def __init__(self, result: dict) -> None:
-        super().__init__(f"{result['decision']}: {result['reason']}")
+        reason = result.get("reason", result.get("retention_error"))
+        super().__init__(f"{result['decision']}: {reason}")
         self.result = result
 
 
@@ -138,8 +141,8 @@ def inspect_index(index: dict, value: dict, *, promotion: list[dict] | None = No
 def inspect_promotion(job_id: int) -> dict:
     """Find the retained subject for one Actions promotion job and its attempt."""
     job = selection.gh(f"actions/jobs/{job_id}")
-    if job["name"] != "promote":
-        raise ValueError("inspection needs a promotion job ID")
+    if job["name"] not in {"promote", "rollback"}:
+        raise ValueError("inspection needs a promotion or rollback job ID")
     origin = {"repository": selection.REPOSITORY, "workflow": selection.GUEST_WORKFLOW,
               "run_id": job["run_id"], "run_attempt": job["run_attempt"], "job_id": job["id"]}
     tags = json.loads(command("oras", "repo", "tags", "--format", "json", selection.GUEST_REPOSITORY))["tags"]
@@ -394,21 +397,27 @@ def smoke_result(reports: Path, gate_url: str) -> dict:
             "gate_url": gate_url}
 
 
-def smoke_upload_context(default_branch: str) -> dict:
-    """Identify a trusted manual upload separately from platform execution."""
+def verify_guest_dispatch(default_branch: str, identity: dict) -> str:
+    """Return the authenticated actor for a default-branch guest workflow dispatch."""
     expected_ref = f"refs/heads/{default_branch}"
-    if (os.environ["GITHUB_REPOSITORY"] != selection.REPOSITORY
-            or os.environ["GITHUB_WORKFLOW_REF"] != f"{selection.REPOSITORY}/{selection.GUEST_WORKFLOW}@{expected_ref}"
-            or os.environ["GITHUB_REF"] != expected_ref or os.environ["GITHUB_EVENT_NAME"] != "workflow_dispatch"):
-        raise ValueError("retained smoke upload requires the default-branch guest workflow dispatch")
-    identity = producer("record-smoke")
+    if (os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("GITHUB_REPOSITORY") != selection.REPOSITORY
+            or os.environ.get("GITHUB_WORKFLOW_REF") != f"{selection.REPOSITORY}/{selection.GUEST_WORKFLOW}@{expected_ref}"
+            or os.environ.get("GITHUB_REF") != expected_ref or os.environ.get("GITHUB_EVENT_NAME") != "workflow_dispatch"):
+        raise ValueError("operator action requires the default-branch guest workflow dispatch")
     run = selection.gh(f"actions/runs/{identity['run_id']}/attempts/{identity['run_attempt']}")
     actor = os.environ["GITHUB_ACTOR"]
     if (run["head_sha"] != os.environ["GITHUB_SHA"] or run["head_branch"] != default_branch
             or run["path"] != selection.GUEST_WORKFLOW or run["event"] != "workflow_dispatch"
             or run["run_attempt"] != identity["run_attempt"] or run["actor"]["login"] != actor):
-        raise ValueError("retained smoke upload origin differs from the authenticated dispatch")
+        raise ValueError("workflow run origin differs from the authenticated dispatch")
     verify_operator(actor)
+    return actor
+
+
+def smoke_upload_context(default_branch: str) -> dict:
+    """Identify a trusted manual upload separately from platform execution."""
+    identity = producer("record-smoke")
+    verify_guest_dispatch(default_branch, identity)
     return {"producer": identity, "source_revision": os.environ["GITHUB_SHA"],
             "job_url": f"https://github.com/{selection.REPOSITORY}/actions/runs/{identity['run_id']}/job/{identity['job_id']}"}
 
@@ -487,7 +496,7 @@ def record_smoke(args: argparse.Namespace) -> dict:
 def verify_operator(actor: str) -> None:
     permission = selection.gh(f"collaborators/{actor}/permission")["permission"]
     if permission not in {"admin", "maintain", "write"}:
-        raise ValueError("physical smoke needs an attestation from an authorized repository operator")
+        raise ValueError("action requires repository write, maintain or admin permission")
 
 
 def verify_smoke_origin(result: dict, default_branch: str) -> None:
@@ -575,15 +584,15 @@ def compare_receipts(previous: dict | None, following: dict) -> dict:
 
 
 def paused() -> bool:
-    return selection.gh("actions/workflows/guest-oci.yml")["state"] != "active"
+    return selection.gh(WORKFLOW_ENDPOINT)["state"] != "active"
 
 
-def promotion_context() -> dict:
+def promotion_context(job: str = "promote") -> dict:
     context = {"source_revision": os.environ.get("GITHUB_SHA") or command("git", "rev-parse", "HEAD"),
                "controller_dirty": bool(command("git", "status", "--porcelain")),
                "publisher_version": command("oras", "version")}
     if os.environ.get("GITHUB_ACTIONS") == "true":
-        context["producer"] = producer("promote")
+        context["producer"] = producer(job)
         origin = context["producer"]
         context["job_url"] = f"https://github.com/{selection.REPOSITORY}/actions/runs/{origin['run_id']}/job/{origin['job_id']}"
     return context
@@ -597,24 +606,65 @@ def attach_promotion_decision(index: dict, result: dict) -> None:
         raise PromotionFailure(result) from exc
 
 
+def operator_decision(job: str, index: str, reason: str, default_branch: str, context: dict) -> dict:
+    index = selection.digest(index)
+    reason = (reason or "").strip()
+    if not reason:
+        raise ValueError("operator action requires a reason")
+    if os.environ.get("GITHUB_JOB") != job or "producer" not in context:
+        raise ValueError(f"operator action requires the guest workflow {job} job")
+    actor = verify_guest_dispatch(default_branch, context["producer"])
+    triggering_actor = os.environ["GITHUB_TRIGGERING_ACTOR"]
+    if triggering_actor != actor:
+        verify_operator(triggering_actor)
+    return {"index_digest": index, "reason": reason, "approved_by": actor, "triggering_actor": triggering_actor}
+
+
+def write_channel(result: dict) -> None:
+    compatibility = result["compatibility"]
+    target = result["new_index"]
+    command("oras", "tag", f"{selection.GUEST_REPOSITORY}@{target}", f"compat-{compatibility}")
+    result["registry_readback"] = channel(compatibility)
+    if result["registry_readback"] != target:
+        raise ValueError("compatibility tag readback differs")
+
+
 def promote(args: argparse.Namespace) -> dict:
     now = datetime.now(UTC)
     default_branch = branch()
     if paused():
         return {"decision": "held", "reason": "guest-oci workflow is disabled", "at": now.isoformat()}
+    override_requested = args.override_index is not None or args.override_reason is not None
+    override = {}
+    context = {}
+    if override_requested:
+        context = promotion_context()
+        override = operator_decision("promote", args.override_index, args.override_reason, default_branch, context)
     candidates, legacy = selection.staged_guest_candidates(args.compatibility, None)
-    candidate = newest_eligible(candidates, default_branch, now)
-    if candidate is None:
-        return {"decision": "held", "reason": "no trusted complete candidate has reached 172800 seconds", "legacy_indexes": legacy}
+    if override_requested:
+        candidate = next((row for row, _ in candidates if row["index"]["digest"] == override["index_digest"]), None)
+        if candidate is None:
+            raise ValueError(f"{override['index_digest']} has no completed staging receipt for compat-{args.compatibility}")
+        validate_stage(candidate, default_branch, now)
+    else:
+        candidate = newest_eligible(candidates, default_branch, now)
+        if candidate is None:
+            return {"decision": "held", "reason": "no trusted complete candidate has reached 172800 seconds", "legacy_indexes": legacy}
+        context = promotion_context()
     old = channel(args.compatibility)
     result = {"schema": "safeyolo.guest-promotion/v1", "at": now.isoformat(), "index_digest": candidate["index"]["digest"],
               "old_index": old, "new_index": candidate["index"]["digest"], "compatibility": args.compatibility,
-              "decision": "held", **promotion_context()}
+              "decision": "held", **context}
+    if override_requested:
+        result["override"] = override
+    if old == candidate["index"]["digest"]:
+        result.update(decision="unchanged", reason="candidate is already selected")
+        if override_requested:
+            result["registry_readback"] = old
+            attach_promotion_decision(candidate["index"], result)
+        return result
     tag_attempted = False
     try:
-        if old == candidate["index"]["digest"]:
-            result.update(decision="unchanged", reason="candidate is already selected")
-            return result
         current = next((row for row, _ in candidates if row["index"]["digest"] == old), None)
         if current and (validate_stage(current, default_branch, now), current["index"]["digest"]) >= (
                 selection.utc(candidate["staged_at"]), candidate["index"]["digest"]):
@@ -628,14 +678,13 @@ def promote(args: argparse.Namespace) -> dict:
         if channel(args.compatibility) != old:
             raise ValueError("compatibility selection changed during verification")
         if paused():
-            raise ValueError("automatic promotion was paused during verification")
+            raise ValueError("guest promotion was paused during verification")
         # Persist the full gate decision before its one mutable tag write.
-        result.update(decision="qualified", reason="172800 seconds and all installed platform gates passed")
+        result.update(decision="qualified", reason="installed platform gates passed with an operator age override"
+                      if override_requested else "172800 seconds and all installed platform gates passed")
         attach(candidate["index"], DECISION, result)
         tag_attempted = True
-        command("oras", "tag", f"{selection.GUEST_REPOSITORY}@{candidate['index']['digest']}", f"compat-{args.compatibility}")
-        if channel(args.compatibility) != candidate["index"]["digest"]:
-            raise ValueError("compatibility tag readback differs")
+        write_channel(result)
         result.update(decision="promoted", promoted_at=stamp())
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
         result.update(decision="publication-uncertain" if tag_attempted else "held",
@@ -645,6 +694,66 @@ def promote(args: argparse.Namespace) -> dict:
         attach_promotion_decision(candidate["index"], result)
         raise PromotionFailure(result) from exc
     attach_promotion_decision(candidate["index"], result)
+    return result
+
+
+def previous_acceptance(index: dict, compatibility: str, default_branch: str) -> dict:
+    target = index["digest"]
+    for row in records(index, DECISION, include_attachment=True):
+        receipt = row["receipt"]
+        if (receipt.get("schema") != "safeyolo.guest-promotion/v1" or receipt.get("decision") != "promoted"
+                or receipt.get("compatibility") != compatibility or receipt.get("index_digest") != target
+                or receipt.get("new_index") != target or receipt.get("registry_readback", target) != target):
+            continue
+        job = selection.verify_producer(receipt["producer"], receipt["source_revision"], selection.GUEST_WORKFLOW, default_branch)
+        if job["name"] != "promote":
+            raise ValueError("prior acceptance must come from the guest workflow promotion job")
+        return row["attachment"]
+    raise ValueError(f"{target} has no retained successful promotion for compat-{compatibility}")
+
+
+def rollback(args: argparse.Namespace) -> dict:
+    default_branch = branch()
+    context = promotion_context("rollback")
+    approval = operator_decision("rollback", args.index, args.reason, default_branch, context)
+    target = approval["index_digest"]
+    index, _ = selection.manifest(f"{selection.GUEST_REPOSITORY}@{target}")
+    if index["digest"] != target:
+        raise ValueError("registry index differs from the requested rollback digest")
+    acceptance = previous_acceptance(index, args.compatibility, default_branch)
+    old = channel(args.compatibility)
+    result = {"schema": "safeyolo.guest-promotion/v1", "operation": "rollback", "at": stamp(),
+              "index_digest": target, "old_index": old, "new_index": target, "compatibility": args.compatibility,
+              "decision": "rollback-authorized", "approval": approval, "prior_acceptance": acceptance, **context}
+    tag_attempted = False
+    try:
+        attach(index, DECISION, result)
+        result["publication_pause"] = "requested"
+        command("gh", "api", "--method", "PUT", f"repos/{selection.REPOSITORY}/{WORKFLOW_ENDPOINT}/disable")
+        # GitHub can acknowledge the disable before its read endpoint reflects it.
+        for attempt in range(16):
+            if attempt:
+                sleep(2)
+            result["publication_pause"] = selection.gh(WORKFLOW_ENDPOINT)["state"]
+            if result["publication_pause"] == "disabled_manually":
+                break
+        if result["publication_pause"] != "disabled_manually":
+            raise ValueError("guest publication workflow disable could not be verified")
+        readback = channel(args.compatibility)
+        if readback != old:
+            raise ValueError("compatibility selection changed before rollback")
+        if readback == target:
+            result.update(decision="unchanged", registry_readback=readback)
+        else:
+            tag_attempted = True
+            write_channel(result)
+            result.update(decision="rolled-back", rolled_back_at=stamp())
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
+        result.update(decision="publication-uncertain" if tag_attempted else "held",
+                      reason=str(exc) if isinstance(exc, ValueError) else type(exc).__name__)
+        attach_promotion_decision(index, result)
+        raise PromotionFailure(result) from exc
+    attach_promotion_decision(index, result)
     return result
 
 
@@ -658,8 +767,14 @@ def main() -> None:
     staging.add_argument("--provenance", type=Path, required=True)
     promotion = commands.add_parser("promote")
     promotion.add_argument("--compatibility", default="v1")
+    promotion.add_argument("--override-index", help="exact staged index digest for the operator workflow dispatch")
+    promotion.add_argument("--override-reason", help="operator reason for skipping the 48-hour wait")
     promotion.add_argument("--verifier", type=Path, required=True)
     promotion.add_argument("--work-directory", type=Path, required=True)
+    recovery = commands.add_parser("rollback", help="pause publication and restore a previously accepted guest")
+    recovery.add_argument("--compatibility", default="v1")
+    recovery.add_argument("--index", required=True, help="exact previously accepted guest index digest")
+    recovery.add_argument("--reason", required=True, help="operator reason retained in GHCR")
     smoke = commands.add_parser("record-smoke")
     smoke.add_argument("--reports", type=Path, required=True)
     smoke.add_argument("--gate-url", required=True)
@@ -676,6 +791,8 @@ def main() -> None:
             result = record_smoke(args)
         elif args.operation == "promote":
             result = promote(args)
+        elif args.operation == "rollback":
+            result = rollback(args)
         elif args.promotion_job is not None:
             result = inspect_promotion(args.promotion_job)
             failed = not result["matches"]
