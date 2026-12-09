@@ -431,7 +431,7 @@ fn project_consumers(
 ) -> Result<(std::collections::BTreeSet<Vec<String>>, Vec<Value>)> {
     let mut shared = std::collections::BTreeSet::new();
     let mut consumers = Vec::new();
-    let current = crate::policy::parse_toml_document(source).map_err(invalid)?;
+    let current = crate::policy::parse_toml_document(source).map_err(unavailable)?;
     for (other, _) in policy
         .project_bindings()
         .and_then(Value::as_object)
