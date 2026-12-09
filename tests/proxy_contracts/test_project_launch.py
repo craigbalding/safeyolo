@@ -751,10 +751,13 @@ def test_installed_factory_launch(tmp_path):
         running = role_runtimes(observed)
         assert set(running) == agents
         assert all(runtime["agent_state"] == "running" for runtime in running.values())
+        assert all(runtime["runtime_state"] == "running" for runtime in running.values())
         selected = command("project", "show", workspace.name)
         assert selected.returncode == 0, (selected.stdout, selected.stderr)
         selected = json.loads(selected.stdout)
-        assert selected["adopted"] is True and selected["effective"] == "active"
+        assert selected["status"] == "approved" and selected["control_status"] == "retained"
+        assert selected["observed_policy_state"]["saved_matches_active"] is True
+        assert selected["observed_policy_state"]["recorded_result_is_current"] is True
         assert {entry["name"]: entry["agent_id"] for entry in selected["agent_bindings"].values()} == identities
     finally:
         stopped = command("factory", "stop", name)
