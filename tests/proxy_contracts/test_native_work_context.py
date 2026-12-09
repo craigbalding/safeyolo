@@ -5,9 +5,12 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import os
+import pty
 import subprocess
+import time
 
-from tests.proxy_contracts.test_native_coord_operator import ROOM, cli, coord_room_instance
+from tests.proxy_contracts.test_native_coord_operator import ROOM, cli, coord_room_instance, wait_terminal_exit
 
 ALICE = {"kind": "agent", "id": "ag-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}
 BOB = {"kind": "agent", "id": "ag-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}
@@ -84,6 +87,328 @@ def acceptance(work, operation):
     return {**expectations(work), "expected_requirements_version": work["acceptance_requirements"]["version"],
             "expected_target_generation": work["target_generation"], "expected_context_generation": work["context_generation"],
             "verdict": "approve", "summary": "Selected criteria and required review are satisfied", "operation_id": operation}
+
+
+def record_input(data, owner="planning", record_id="assessment"):
+    raw = json.dumps(data).encode()
+    return {"reference": {"owner": owner, "set": "sha256:" + hashlib.sha256(raw).hexdigest(), "id": record_id},
+            "record_set_base64": base64.b64encode(raw).decode()}
+
+
+def criterion_context(path, *, rule=None, premises=(), inputs=(), **profile):
+    rule = rule or {"rule": "Assess honestly", "accepted": ["met", "not_met", "unverified", "not_applicable"],
+                    "require_support": True}
+    data = {"schema": "safeyolo.record-set/v1", "records": [
+        {"id": "intent", "type": "safeyolo.work-context/v1", "data": {
+            "outcome": "Assess the selected room and date", "criteria": [
+                {"id": "available", "requirement": "Assess availability for the selected room and date"}],
+            "profile": {"local": "review"}, "inputs": list(inputs)}},
+        {"id": "review", "type": "safeyolo.criterion-profile/v1", "data": {
+            "rules": {"available": rule}, "premises": list(premises), **profile}}]}
+    path.write_text(json.dumps(data))
+    return path
+
+
+def assessed_publication(work, operation, *, rows=None, contributions=(), review=None, extra=()):
+    context = work["selected_context"]["record"]["reference"]
+    selected = json.loads(base64.b64decode(work["selected_context"]["record"]["record_set_base64"]))
+    profile_link = next(record["data"]["profile"] for record in selected["records"] if record["id"] == context["id"])
+    profile = {**context, "id": profile_link["local"]} if "local" in profile_link else profile_link
+    rows = rows if rows is not None else [{"id": "available", "rule": "Assess honestly",
+        "disposition": "unverified", "rationale": "Two attributable sources disagree",
+        "support": [{"local": "positive"}], "challenges": [{"local": "contrary"}],
+        "reported_author": "An AI-generated assessment, retained as reported"}]
+    assessment = {"context": context, "profile": profile, "criteria": rows,
+                  "contributions": list(contributions), "review": review or {"disposition": "complete"}}
+    data = {"schema": "safeyolo.record-set/v1", "records": [
+        {"id": "assessment", "type": "safeyolo.work-assessment/v1", "data": assessment},
+        {"id": "positive", "type": "safeyolo.observation/v1", "data": {
+            "text": "The first source reported availability", "basis_kind": "reported"}},
+        {"id": "contrary", "type": "safeyolo.observation/v1", "data": {
+            "text": "The second source reported no availability", "basis_kind": "reported"}}, *extra]}
+    return {**publication(work, operation), "assessment": record_input(data)}
+
+
+def new_work(instance, operation):
+    work = mcp(instance, "alice", "create_work", {"title": "Assess selected criteria", "assignee": ALICE,
+                                                 "operation_id": operation})["work"]
+    return mcp(instance, "alice", "claim_work", {**expectations(work), "operation_id": operation + "-claim"})["work"]
+
+
+def publish_assessment(instance, work, operation, **kwargs):
+    return mcp(instance, "alice", "publish_work_output", assessed_publication(work, operation, **kwargs))["work"]
+
+
+def applicability(instance, work, actor="bob"):
+    return mcp(instance, actor, "read_work_applicability", {"work_id": work["work_id"]})
+
+
+def finding_codes(report):
+    return {row["code"] for row in report["evaluation"]["findings"]}
+
+
+def test_criterion_coverage_negative_delivery_and_required_review_renewal(tmp_path):
+    with coord_room_instance(tmp_path, source_fixture=True) as instance:
+        work = new_work(instance, "coverage")
+        work = select(instance, work, criterion_context(tmp_path / "criteria.json"), "criteria")
+        work = owner_command(instance, "set-requirements", work, "--expected-requirements-version", "0",
+                             "--authorities", json.dumps([OPERATOR]), "--deciders", json.dumps([BOB]),
+                             "--independent", "true", "--reason", "Independent domain assessment", "--operation-id", "policy")
+        work = mcp(instance, "alice", "publish_work_output", publication(work, "no-assessment"))["work"]
+        assert "missing_assessment" in finding_codes(applicability(instance, work))
+        mcp(instance, "bob", "decide_work_acceptance", acceptance(work, "missing-approval"), error="criterion evaluation")
+        work = publish_assessment(instance, work, "omission", rows=[])
+        report = applicability(instance, work)
+        assert report["evaluation"]["missing_criteria"] == ["available"]
+        assert not report["evaluation"]["accounted"]
+        payload = assessed_publication(work, "weaker")
+        data = json.loads(base64.b64decode(payload["assessment"]["record_set_base64"]))
+        data["records"][0]["data"]["profile"]["id"] = "weaker-profile"
+        payload["assessment"] = record_input(data)
+        work = mcp(instance, "alice", "publish_work_output", payload)["work"]
+        assert "selected_contract_mismatch" in finding_codes(applicability(instance, work))
+        work = publish_assessment(instance, work, "unsupported-na", rows=[{
+            "id": "available", "rule": "Assess honestly", "rationale": "No evidence is available",
+            "disposition": "not_applicable", "support": [{"local": "positive"}]}])
+        assert "unsupported_not_applicable" in finding_codes(applicability(instance, work))
+        work = publish_assessment(instance, work, "inconclusive")
+        report = applicability(instance, work)
+        assert report["evaluation"]["accounted"] and report["evaluation"]["eligible"]
+        assert report["evaluation"]["criteria"][0]["disposition"] == "unverified"
+        assert len(report["evaluation"]["premises"]) == 2
+        assert report["evaluation"]["source_update_coverage"] == "unknown"
+        assert report["evaluation"]["submitter"] == ALICE
+        # Both explicit JSON and human terminal presentation use the same read.
+        shown = cli(instance, "work", "show", ROOM, work["work_id"], "--applicability", "true", "--json")
+        assert shown.returncode == 0, shown.stderr
+        assert json.loads(shown.stdout)["evaluation"]["criteria"] == report["evaluation"]["criteria"]
+        human = cli(instance, "work", "show", ROOM, work["work_id"], "--applicability", "true")
+        assert human.returncode == 0 and "Domain outcome: unverified" in human.stdout, human
+        master, slave = pty.openpty()
+        process = None
+        try:
+            process = subprocess.Popen([str(instance.root / "bin/safeyolo"), "--instance-dir", str(instance.root),
+                "coord", "work", "show", ROOM, work["work_id"], "--applicability", "true"],
+                stdin=slave, stdout=slave, stderr=slave, env=instance.environment)
+            os.close(slave)
+            output = bytearray()
+            assert wait_terminal_exit(process, master, output, timeout=15) == 0, output
+            assert b"Domain outcome: unverified" in output and b"Source update coverage: unknown" in output
+        finally:
+            if process is not None and process.poll() is None:
+                process.terminate()
+                process.wait(timeout=5)
+            os.close(master)
+        check = review(instance, work, "domain-review")
+        work = owner_command(instance, "select-review", work,
+                             "--expected-requirements-version", str(work["acceptance_requirements"]["version"]),
+                             "--review-kind", "check", "--review", json.dumps({"work_id": check["work_id"], "version": check["version"]}),
+                             "--reason", "Use exact domain review", "--operation-id", "select-domain-review")
+        work = mcp(instance, "bob", "decide_work_acceptance", acceptance(work, "negative-delivery"))["work"]
+        assert applicability(instance, work)["acceptance_status"]["state"] == "accepted"
+        mcp(instance, "alice", "continue_work", {**expectations(check), "reason": "Recheck changed evidence",
+            "evidence_refs": ["case:changed-evidence"], "operation_id": "unauthorized-renewal"}, error="root acceptance-amendment authority")
+        check = owner_command(instance, "continue", check, "--reason", "Recheck changed evidence",
+                              "--evidence-refs", json.dumps(["case:changed-evidence"]), "--operation-id", "renewal")
+        report = applicability(instance, work)
+        assert report["acceptance_status"]["state"] == "pending"
+        assert report["native_rechecks"][0]["action"] == "answer_check"
+        mcp(instance, "bob", "decide_work_acceptance", acceptance(work, "old-answer"), error="obligations are unmet")
+        mcp(instance, "bob", "answer_check", {**expectations(check), "verdict": "approve",
+            "summary": "The inconclusive result remains justified", "operation_id": "renewed-answer"})
+        work = mcp(instance, "bob", "decide_work_acceptance", acceptance(work, "renewed-approval"))["work"]
+        assert applicability(instance, work)["acceptance_status"]["state"] == "accepted"
+        # Reported budget exhaustion and required repairs remain unresolved;
+        # optional suggestions do not become a new acceptance gate.
+        work = publish_assessment(instance, work, "exhausted", review={"disposition": "blocked", "budget_exhausted": True,
+            "required_repairs": ["Resolve the contradictory input"], "suggestions": ["Rephrase the title"]})
+        assert "review_unresolved" in finding_codes(applicability(instance, work))
+
+
+def test_exact_contributions_bind_authorized_dimensions_and_expose_cycles(tmp_path):
+    with coord_room_instance(tmp_path, source_fixture=True) as instance:
+        dimensions = {"room": "A", "date": "2026-12-10", "scope": "booking"}
+        children = []
+        for index in range(2):
+            child = new_work(instance, f"child-{index}")
+            path = context_file(tmp_path / f"child-{index}.json", "Assess a contribution")
+            data = json.loads(path.read_text())
+            data["records"][0]["data"]["dimensions"] = dimensions
+            path.write_text(json.dumps(data))
+            child = select(instance, child, path, f"child-context-{index}")
+            child = mcp(instance, "alice", "publish_work_output", publication(child, f"child-output-{index}"))["work"]
+            children.append(child)
+        work = new_work(instance, "aggregate")
+        rule = {"rule": "Assess honestly", "accepted": ["unverified"], "require_support": True,
+                "dimensions": dimensions, "contributions": ["cost", "capacity"], "disjoint": True}
+        work = select(instance, work, criterion_context(tmp_path / "aggregate.json", rule=rule), "aggregate-context")
+        contributions = [{"id": name, "criterion": "available", "rationale": f"{name} for the selected booking",
+            "dimensions": dimensions, "portions": [name], "output": {key: child[key] for key in (
+                "room_id", "work_id", "target_generation", "target_ref")}} for name, child in zip(("cost", "capacity"), children, strict=True)]
+        work = publish_assessment(instance, work, "aggregate-output", contributions=contributions)
+        assert applicability(instance, work)["evaluation"]["eligible"]
+        # A later publication does not erase the exact historical child output.
+        children[0] = mcp(instance, "alice", "publish_work_output", publication(children[0], "later-child"))["work"]
+        assert applicability(instance, work)["evaluation"]["eligible"]
+        rule["current_contributions"] = True
+        work = select(instance, work, criterion_context(tmp_path / "aggregate.json", rule=rule), "require-current-child")
+        work = publish_assessment(instance, work, "current-child-output", contributions=contributions)
+        assert "child_output_unavailable" in finding_codes(applicability(instance, work))
+        rule["current_contributions"] = False
+        work = select(instance, work, criterion_context(tmp_path / "aggregate.json", rule=rule), "historical-child")
+        contributions[1]["dimensions"] = {**dimensions, "date": "2026-12-11"}
+        work = publish_assessment(instance, work, "wrong-date", contributions=contributions)
+        assert "incompatible_contribution" in finding_codes(applicability(instance, work))
+        contributions[1]["dimensions"] = dimensions
+        # A producer's correct-looking labels cannot rewrite a child's context.
+        path = context_file(tmp_path / "changed-child.json", "Assess a different room")
+        data = json.loads(path.read_text())
+        data["records"][0]["data"]["dimensions"] = {**dimensions, "room": "B"}
+        path.write_text(json.dumps(data))
+        children[1] = select(instance, children[1], path, "changed-child-context")
+        children[1] = mcp(instance, "alice", "publish_work_output", publication(children[1], "changed-child"))["work"]
+        contributions[1]["output"] = {key: children[1][key] for key in ("room_id", "work_id", "target_generation", "target_ref")}
+        work = publish_assessment(instance, work, "false-label", contributions=contributions)
+        assert "child_output_unavailable" in finding_codes(applicability(instance, work))
+        contributions[1]["dimensions"] = {}
+        contributions[1]["portions"] = ["cost"]
+        contributions[0]["depends_on"] = ["capacity"]
+        contributions[1]["depends_on"] = ["cost"]
+        work = publish_assessment(instance, work, "overlap-cycle", contributions=contributions)
+        codes = finding_codes(applicability(instance, work))
+        assert {"overlapping_contribution", "circular_contribution"} <= codes
+        contributions[1]["output"]["target_generation"] += 1
+        work = publish_assessment(instance, work, "wrong-generation", contributions=contributions[:1])
+        assert "missing_contribution" in finding_codes(applicability(instance, work))
+        work = publish_assessment(instance, work, "unavailable-generation", contributions=contributions)
+        assert "child_output_unavailable" in finding_codes(applicability(instance, work))
+        contributions[0]["output"] = {key: work[key] for key in ("room_id", "work_id", "target_generation", "target_ref")}
+        contributions[0]["output"].update(target_generation=work["target_generation"] + 1, target_ref="artifact:self-justification")
+        work = publish_assessment(instance, work, "self-justification", contributions=contributions)
+        assert any("circular parent" in f["detail"] for f in applicability(instance, work)["evaluation"]["findings"])
+
+
+def test_material_basis_selective_updates_expiry_and_current_revision(tmp_path):
+    from tests.proxy_contracts.test_native_records import record_bytes, ref, retain
+
+    with coord_room_instance(tmp_path, source_fixture=True) as instance:
+        source = retain(instance, record_bytes({"id": "source", "type": "safeyolo.source/v1", "data": {
+            "text": "Venue report", "reported_author": "Venue contact"}}), "source")["receipt"]
+        source_ref = ref(source, "source")
+        claims = [
+            {"id": "price", "type": "safeyolo.assumption/v1", "data": {"text": "Price may cover the booking",
+                "basis_kind": "assumed", "material": True, "dependencies": [{"reference": source_ref,
+                    "part": "/text", "mode": "current", "selection": source_ref}]}},
+            {"id": "capacity", "type": "safeyolo.claim/v1", "data": {"text": "Capacity remains a separate use",
+                "dependencies": [{"reference": source_ref, "part": "/reported_author"}]}},
+            {"id": "decision", "type": "safeyolo.decision/v1", "data": {"text": "Proceed within the selected tolerance"}},
+        ]
+        first = retain(instance, record_bytes(*claims), "claims")["receipt"]
+        affected = mcp(instance, "bob", "query_records", {"query": {"kind": "affected", "reference": source_ref,
+            "changed_parts": ["/text"], "limit": 1}})
+        found = list(affected["items"])
+        while affected["next_after"]:
+            affected = mcp(instance, "bob", "query_records", {"query": {"kind": "affected", "reference": source_ref,
+                "changed_parts": ["/text"], "limit": 1, "after": affected["next_after"]}})
+            found.extend(affected["items"])
+        assert [row["source"]["id"] for row in found] == ["price"]
+        work = new_work(instance, "material")
+        path = criterion_context(tmp_path / "material.json", premises=[ref(first, "price")], inputs=[source_ref],
+                                 require_consequences=True, require_resolution=True, require_proceed_decision=True)
+        work = select(instance, work, path, "material-context")
+        work = publish_assessment(instance, work, "material-output")
+        assert {"missing_consequences", "missing_resolution_condition", "missing_proceed_decision"} <= finding_codes(applicability(instance, work))
+        claims[0]["data"].update(consequences="A larger budget may be required", resolution_condition="Obtain an exact quote",
+                                  proceed_decision={"local": "decision"})
+        resolved = retain(instance, record_bytes(*claims), "relied-upon")["receipt"]
+        path = criterion_context(path, premises=[ref(resolved, "price")], inputs=[source_ref],
+                                 require_consequences=True, require_resolution=True, require_proceed_decision=True)
+        work = select(instance, work, path, "relied-upon-context")
+        work = publish_assessment(instance, work, "relied-upon-output")
+        report = applicability(instance, work)
+        assert report["evaluation"]["eligible"]
+        assert any(p["basis_kind"] == "assumed" and p["material"] for p in report["evaluation"]["premises"])
+        update = retain(instance, record_bytes({"id": "source", "type": "safeyolo.source/v1", "data": {
+            "text": "Updated venue report"}, "supersedes": [source_ref]}), "update")["receipt"]
+        report = applicability(instance, work)
+        assert report["evaluation"]["applicability"] == "potentially_affected"
+        assert report["evaluation"]["source_update_coverage"] == "unknown"
+        assert report["effects"] == "none" and work["state"] == "claimed"
+        dependency = claims[0]["data"]["dependencies"][0]
+        dependency.update(mode="freshness_bound", expires_at_ms=int(time.time() * 1000) - 1)
+        expired = retain(instance, record_bytes(*claims), "expired")["receipt"]
+        path = criterion_context(path, premises=[ref(expired, "price")], inputs=[source_ref])
+        work = select(instance, work, path, "expired-context")
+        work = publish_assessment(instance, work, "expired-output")
+        assert "expired_basis" in finding_codes(applicability(instance, work))
+        dependency.update(mode="current", selection=ref(update, "source"))
+        revised = retain(instance, record_bytes(*claims), "current-revision")["receipt"]
+        path = criterion_context(path, premises=[ref(revised, "price")], inputs=[ref(update, "source")])
+        work = select(instance, work, path, "current-revision-context")
+        work = publish_assessment(instance, work, "current-revision-output")
+        assert "selected_revision_changed" in finding_codes(applicability(instance, work))
+
+
+def test_criterion_acceptance_revalidates_current_source_access(tmp_path):
+    from tests.proxy_contracts.test_native_records import record_bytes, ref
+
+    with coord_room_instance(tmp_path, source_fixture=True) as instance:
+        result = cli(instance, "room", "create", "evidence-private", "--json")
+        assert result.returncode == 0, result.stderr
+        granted = cli(instance, "grant", "evidence-private", "alice", "--operation-id", "private-alice")
+        assert granted.returncode == 0, granted.stderr
+        path = tmp_path / "private-source.json"
+        path.write_bytes(record_bytes({"id": "observation", "type": "safeyolo.observation/v1", "data": {
+            "text": "A private source reported availability", "basis_kind": "observed"}}))
+        retained = cli(instance, "records", "retain", "evidence-private", str(path), "--json")
+        assert retained.returncode == 0, retained.stderr
+        receipt = json.loads(retained.stdout)["receipt"]
+        work = new_work(instance, "access")
+        context = criterion_context(tmp_path / "access-context.json", premises=[ref(receipt, "observation")])
+        work = select(instance, work, context, "access-context")
+        work = owner_command(instance, "set-requirements", work, "--expected-requirements-version", "0",
+                             "--authorities", json.dumps([OPERATOR]), "--deciders", json.dumps([BOB]),
+                             "--independent", "true", "--reason", "Independent source assessment", "--operation-id", "access-policy")
+        work = publish_assessment(instance, work, "access-output")
+        assert applicability(instance, work, "alice")["evaluation"]["eligible"]
+        assert "unavailable_basis" in finding_codes(applicability(instance, work))
+        mcp(instance, "bob", "decide_work_acceptance", acceptance(work, "inaccessible-approval"), error="criterion evaluation")
+        granted = cli(instance, "grant", "evidence-private", "bob", "receive", "--operation-id", "private-bob")
+        assert granted.returncode == 0, granted.stderr
+        assert applicability(instance, work)["evaluation"]["eligible"]
+        work = mcp(instance, "bob", "decide_work_acceptance", acceptance(work, "accessible-approval"))["work"]
+        assert applicability(instance, work)["acceptance_status"]["state"] == "accepted"
+        revoked = cli(instance, "revoke", "evidence-private", "bob", "--operation-id", "private-bob-revoke")
+        assert revoked.returncode == 0, revoked.stderr
+        report = applicability(instance, work)
+        assert report["acceptance_status"]["state"] == "accepted"  # historical decision
+        assert "unavailable_basis" in finding_codes(report)  # present applicability
+
+
+def test_missing_selected_profile_stays_unknown_until_exact_custody_is_available(tmp_path):
+    from tests.proxy_contracts.test_native_records import retain
+
+    with coord_room_instance(tmp_path, source_fixture=True) as instance:
+        work = new_work(instance, "missing-profile")
+        profile_set = {"schema": "safeyolo.record-set/v1", "records": [{"id": "review",
+            "type": "safeyolo.criterion-profile/v1", "data": {"rules": {"available": {
+                "rule": "Assess honestly", "accepted": ["unverified"], "require_support": True}}}}]}
+        raw = json.dumps(profile_set).encode()
+        profile_ref = {"owner": work["room_id"], "set": "sha256:" + hashlib.sha256(raw).hexdigest(), "id": "review"}
+        path = criterion_context(tmp_path / "missing-profile.json")
+        data = json.loads(path.read_text())
+        data["records"][0]["data"]["profile"] = profile_ref
+        data["records"] = data["records"][:1]
+        path.write_text(json.dumps(data))
+        work = select(instance, work, path, "missing-profile-context")
+        work = publish_assessment(instance, work, "missing-profile-output")
+        report = applicability(instance, work)
+        assert "unavailable_profile" in finding_codes(report)
+        assert not report["evaluation"]["eligible"]
+        retain(instance, raw, "make-profile-available")
+        report = applicability(instance, work)
+        assert report["evaluation"]["eligible"]
+        assert report["evaluation"]["profile"] == profile_ref
 
 
 def test_context_amendment_preserves_history_and_requires_explicit_continuation(tmp_path):

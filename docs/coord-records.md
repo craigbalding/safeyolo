@@ -85,6 +85,22 @@ Optional shared types are `safeyolo.intent/v1`, `safeyolo.criterion/v1`,
 `safeyolo.assumption/v1`, `safeyolo.question/v1`, `safeyolo.decision/v1`
 and `safeyolo.assessment/v1`. Their data has nonempty `text`, optional
 `reported_author` and a `basis` array of RecordLinks, which defaults to empty.
+Optional `basis_kind` is `observed`, `reported`, `inferred` or `assumed`.
+Omission stays unspecified. `material`, `consequences`, `resolution_condition`,
+`resolution`, `proceed_decision` and `used_by` describe material reliance and
+unanswered questions. `resolution` and `proceed_decision` are RecordLinks;
+`used_by` is a RecordLink array. A proceed decision does not change the basis
+or resolve a question. Custody receipts identify authenticated submitters;
+reported authors remain reported.
+
+Optional `dependencies` contain `reference`, a JSON Pointer `part` (empty for
+the whole record), and `mode`: `historical` (default), `current` or
+`freshness_bound`. Current uses name a `selection` RecordLink that must appear
+in the authorized Work context inputs. Freshness-bound uses also require
+`expires_at_ms`. Expiry invalidates that declared use, not historical
+observations. A retained supersession identifies a potentially affected
+current use without inventing a domain verdict. An absent current-selection
+input is unknown.
 These types carry statements. They do not establish criterion closure or a
 domain verdict. Selected Work context uses its
 [own fields and authority](coord-context.md).
@@ -102,8 +118,11 @@ For domain-specific data, declare exact reference positions, for example:
 Pointers follow JSON Pointer escaping. A final `/*` selects array members.
 A missing or null position selects no references. A present non-array at a
 wildcard position is invalid. An empty declaration explicitly declares no
-references in that type's data. Built-in positions are `/basis/*` for shared
-statements and `/profile`, `/inputs/*` for Work context. Built-in declarations
+references in that type's data. Built-in positions include shared statement
+basis, resolution, proceed decision, used-by and dependency links, and `/profile`,
+`/inputs/*` for Work context. A dependency's `part` is indexed as the relation
+`uses:POINTER`. Criterion profiles index their premises; Work assessments index
+their exact context/profile and supporting/challenging records. Built-in declarations
 cannot be replaced. Envelope references and supersessions are always indexed.
 Unknown opaque types remain retainable; without a declaration their data's
 reference indexing is explicitly incomplete. The library never guesses
@@ -125,6 +144,17 @@ Kinds `sets`, `records` and `receipts` enumerate the selected room. Use
 `supersedes` and `revisions` require `--reference FILE`, containing one exact
 reference. Use `--relation TYPE` with references or dependents to filter typed
 edges. Reverse queries cover the caller's authorized owners.
+
+Use graph kind `affected` with `--changed-parts '["/price"]'` to find uses of a
+changed source part. Supply its exact reference through `--reference FILE`.
+The same API query uses `changed_parts: ["/price"]`. Omission selects the whole
+source. Ancestor and descendant pointers overlap; sibling parts do not.
+Generic links without a part conservatively identify potentially affected
+uses. Results are hints for domain review. An empty filtered page can have a
+`next_after` cursor; continue until enumeration is complete. Unknown reference
+schemas and missing dependencies retain their coverage flags. Update-feed
+coverage remains unknown. Use [Work applicability](coord-context.md#assess-criteria-and-present-applicability)
+to inspect a selected assessment and route its existing native rechecks.
 
 Pages default to 50 items, with an explicit range of 1–200. Continue with
 `--after` set to `next_after`. A snapshot excludes subsequent acquisitions
@@ -210,7 +240,7 @@ MCP tools add `room_name` and use the same fields:
 | `import` | `import_records` | `export`, `operation_id` |
 
 Query fields are `kind`, `reference`, `record_type`, `relation`, `unpublished`,
-`after` and `limit`. API bodies are bounded to 8388608 bytes. The local operator
+`changed_parts`, `after` and `limit`. API bodies are bounded to 8388608 bytes. The local operator
 also has action `rebuild` with `operation_id`. The library adapter requires
 an authenticated View supplied by its caller and a transaction containing both
 retention and the caller's operation receipt. It is not a standalone
@@ -219,5 +249,6 @@ authentication system.
 Snapshots are local query projections. They contain no Work or authority;
 restoring only canonical sets without snapshots invalidates old cursors.
 There is no source watcher, universal latest result, semantic judgment or
-automatic retry of external effects. Criterion dispositions, applicability,
-recheck routing, release qualification and installed adoption remain separate.
+automatic retry of external effects. Selected criterion evaluation and native
+recheck routing use [the Work owner](coord-context.md). Release qualification
+and installed adoption remain separate.

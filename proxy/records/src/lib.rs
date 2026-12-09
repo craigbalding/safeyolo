@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
+pub mod assessment;
 mod query;
 mod store;
 pub use query::{ExportOptions, Query};
@@ -132,6 +133,15 @@ pub const SHARED_TYPES: &[&str] = &[
     "safeyolo.decision/v1",
     "safeyolo.assessment/v1",
 ];
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Basis {
+    Observed,
+    Reported,
+    Inferred,
+    Assumed,
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Statement {
@@ -139,6 +149,17 @@ pub struct Statement {
     #[serde(default)]
     pub basis: Vec<RecordLink>,
     pub reported_author: Option<Value>,
+    pub basis_kind: Option<Basis>,
+    #[serde(default)]
+    pub material: bool,
+    pub consequences: Option<String>,
+    pub resolution_condition: Option<String>,
+    pub resolution: Option<RecordLink>,
+    pub proceed_decision: Option<RecordLink>,
+    #[serde(default)]
+    pub dependencies: Vec<assessment::Dependency>,
+    #[serde(default)]
+    pub used_by: Vec<RecordLink>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -234,10 +255,26 @@ impl RecordSet {
             }));
             let context = record.record_type == "safeyolo.work-context/v1";
             let statement = SHARED_TYPES.contains(&record.record_type.as_str());
+            let assessment_links = assessment::links(record)?;
+            let assessment = assessment_links.is_some();
+            links.extend(assessment_links.unwrap_or_default());
             if statement {
                 let data: Statement = serde_json::from_str(record.data.get())?;
                 if data.text.trim().is_empty() {
                     return Err(invalid("shared statement text must be nonempty"));
+                }
+                for dependency in data.dependencies {
+                    if !valid_pointer(&dependency.part) {
+                        return Err(invalid("dependency parts must be valid JSON pointers"));
+                    }
+                    links.push(TypedLink {
+                        relation: assessment::use_relation(&dependency.part),
+                        target: dependency.reference,
+                    });
+                    links.extend(dependency.selection.map(|target| TypedLink {
+                        relation: "selected_revision".into(),
+                        target,
+                    }));
                 }
             }
             let positions = if context {
@@ -252,10 +289,24 @@ impl RecordSet {
                     },
                 ]
             } else if statement {
-                vec![ReferencePosition {
-                    pointer: "/basis/*".into(),
-                    relation: "basis".into(),
-                }]
+                vec![
+                    ReferencePosition {
+                        pointer: "/basis/*".into(),
+                        relation: "basis".into(),
+                    },
+                    ReferencePosition {
+                        pointer: "/used_by/*".into(),
+                        relation: "used_by".into(),
+                    },
+                    ReferencePosition {
+                        pointer: "/resolution".into(),
+                        relation: "resolution".into(),
+                    },
+                    ReferencePosition {
+                        pointer: "/proceed_decision".into(),
+                        relation: "proceed_decision".into(),
+                    },
+                ]
             } else {
                 self.reference_schemas
                     .get(&record.record_type)
@@ -311,6 +362,7 @@ impl RecordSet {
                 record_type: record.record_type.clone(),
                 complete: context
                     || statement
+                    || assessment
                     || self.reference_schemas.contains_key(&record.record_type),
                 edges: edges.into_iter().collect(),
             });
@@ -381,5 +433,7 @@ pub fn set_summary(owner: &str, set: &str, complete: bool) -> Value {
     json!({"owner":owner,"set":set,"reference_index_complete":complete})
 }
 
+#[cfg(test)]
+mod assessment_tests;
 #[cfg(test)]
 mod tests;

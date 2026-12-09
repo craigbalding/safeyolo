@@ -4918,6 +4918,11 @@
       "purpose": "Show a work item, who can act on it and whether its output was accepted.",
       "options": [
         [
+          ["--applicability"],
+          "true",
+          "Evaluate the selected criteria and exact published assessment against current authorized inputs. Performs no effects; excludes --version."
+        ],
+        [
           [
             "--version"
           ],
@@ -4927,7 +4932,7 @@
       ],
       "aliases": [],
       "alternatives": [
-        "ROOM WORK_ID [--version N]"
+        "ROOM WORK_ID [--version N] [--applicability true]"
       ],
       "example": "coord work show team WORK_ID",
       "json": true,
@@ -9758,7 +9763,7 @@
     },
     {
       "path": "coord records list",
-      "args": "ROOM [--kind KIND] [--reference FILE] [--type TYPE] [--relation TYPE] [--unpublished true|false] [--after CURSOR] [--limit N]",
+      "args": "ROOM [--kind KIND] [--reference FILE] [--changed-parts JSON] [--type TYPE] [--relation TYPE] [--unpublished true|false] [--after CURSOR] [--limit N]",
       "purpose": "Query records and typed references at an authorized stable snapshot.",
       "options": [
         [
@@ -9766,7 +9771,12 @@
             "--kind"
           ],
           "KIND",
-          "Select sets, records, receipts, references, dependents, supersedes or revisions."
+          "Select sets, records, receipts, references, dependents, supersedes, revisions or affected."
+        ],
+        [
+          ["--changed-parts"],
+          "JSON",
+          "For affected queries, select changed source parts as a JSON array of RFC 6901 pointers. Omission selects the whole source."
         ],
         [
           [

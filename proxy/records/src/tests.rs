@@ -1,12 +1,12 @@
 use super::*;
 use rusqlite::Connection;
 
-fn db() -> Connection {
+pub(super) fn db() -> Connection {
     let conn = Connection::open_in_memory().unwrap();
     conn.execute_batch(SCHEMA).unwrap();
     conn
 }
-fn view(owners: &[&str]) -> View {
+pub(super) fn view(owners: &[&str]) -> View {
     View {
         principal: Principal {
             kind: "agent".into(),
@@ -16,13 +16,13 @@ fn view(owners: &[&str]) -> View {
         basis: "grant-1".into(),
     }
 }
-fn bytes(records: Value) -> Vec<u8> {
+pub(super) fn bytes(records: Value) -> Vec<u8> {
     json!({"schema":"safeyolo.record-set/v1","reference_schemas":{"example.observation/v1":[]},"records":records}).to_string().into_bytes()
 }
-fn observation(id: &str) -> Value {
+pub(super) fn observation(id: &str) -> Value {
     json!({"id":id,"type":"example.observation/v1","data":{"reported_author":"a reported source","value":42}})
 }
-fn retain(conn: &Connection, owner: &str, bytes: &[u8], op: &str) -> Acquisition {
+pub(super) fn retain(conn: &Connection, owner: &str, bytes: &[u8], op: &str) -> Acquisition {
     let view = view(&[owner]);
     let receipt = Acquisition::new(
         owner.into(),
@@ -39,7 +39,7 @@ fn retain(conn: &Connection, owner: &str, bytes: &[u8], op: &str) -> Acquisition
     Store::new(conn).retain(&view, bytes, &receipt).unwrap();
     receipt
 }
-fn reference(owner: &str, bytes: &[u8], id: &str) -> RecordRef {
+pub(super) fn reference(owner: &str, bytes: &[u8], id: &str) -> RecordRef {
     RecordRef {
         owner: owner.into(),
         set: digest(bytes),

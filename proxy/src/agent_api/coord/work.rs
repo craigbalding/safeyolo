@@ -75,6 +75,7 @@ pub(super) async fn respond(
         "include_received",
         "invocation_id",
         "timeline",
+        "applicability",
     ]
     .map(|key| query_parameter(request.path_and_query, key));
     let [
@@ -90,11 +91,39 @@ pub(super) async fn respond(
         Ok(include_received),
         Ok(invocation_id),
         Ok(timeline),
+        Ok(applicability),
     ] = fields
     else {
         return response(400, json!({"error":"invalid work query"}));
     };
     let after = after.unwrap_or_default();
+    let applicability = match applicability.as_deref() {
+        None | Some("false") => false,
+        Some("true")
+            if work_id.is_some()
+                && request.method == "GET"
+                && [
+                    &attestations,
+                    &outputs,
+                    &reviews,
+                    &version,
+                    &actions,
+                    &include_received,
+                    &invocation_id,
+                    &timeline,
+                ]
+                .iter()
+                .all(|v| v.is_none()) =>
+        {
+            true
+        }
+        _ => {
+            return response(
+                400,
+                json!({"error":"applicability=true requires a single current Work GET and excludes other views"}),
+            );
+        }
+    };
     let timeline = match timeline.as_deref() {
         None | Some("false") => false,
         Some("true") if work_id.is_some() && request.method == "GET" => true,
@@ -264,6 +293,7 @@ pub(super) async fn respond(
                 invocation_id.as_deref().unwrap(),
             ),
             None => match work_id {
+                Some(id) if applicability => work::assessment::read(&mut conn, &room, actor, &id),
                 Some(id) if timeline => work::timeline::read(
                     &mut conn,
                     &room,

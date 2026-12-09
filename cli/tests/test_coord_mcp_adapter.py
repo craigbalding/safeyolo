@@ -85,7 +85,7 @@ def test_discovery_and_rpc_errors(adapter):
         "list_approvals", "read_approval", "resolve_approval",
         "create_work", "list_work", "read_work", "claim_work", "release_work", "complete_work", "continue_work",
         "create_signal", "read_signal", "list_signals",
-        "publish_work_output", "list_work_outputs", "cancel_work", "attest_work", "list_work_attestations", "read_work_timeline",
+        "publish_work_output", "read_work_applicability", "list_work_outputs", "cancel_work", "attest_work", "list_work_attestations", "read_work_timeline",
         "request_check", "answer_check", "raise_challenge", "respond_challenge", "resolve_challenge", "list_work_reviews",
         "retain_record_set", "import_records", "read_record_set", "read_record",
         "read_record_receipt", "read_record_operation", "query_records", "export_records",

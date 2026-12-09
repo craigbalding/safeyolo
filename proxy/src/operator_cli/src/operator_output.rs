@@ -495,6 +495,41 @@ pub fn coord(value: &Value) -> Result<(), Error> {
             field(label, &selected[key]);
         }
         field("Output acceptance", &selected["acceptance_status"]["state"]);
+        if let Some(evaluation) = selected.get("evaluation").filter(|v| v.is_object()) {
+            field("Criteria accounted for", &evaluation["accounted"]);
+            field("Delivery rules satisfied", &evaluation["eligible"]);
+            field("Present applicability", &evaluation["applicability"]);
+            field(
+                "Source update coverage",
+                &evaluation["source_update_coverage"],
+            );
+            if let Some(rows) = evaluation["criteria"].as_array() {
+                for row in rows {
+                    field("Criterion", &row["id"]);
+                    field("Domain outcome", &row["disposition"]);
+                    field("Rationale", &row["rationale"]);
+                }
+            }
+            if let Some(findings) = evaluation["findings"].as_array() {
+                for finding in findings {
+                    field("Unresolved finding", &finding["code"]);
+                    field("Detail", &finding["detail"]);
+                }
+            }
+            if let Some(premises) = evaluation["premises"].as_array() {
+                for premise in premises.iter().filter(|p| p["material"] == true) {
+                    field("Material premise", &premise["text_excerpt"]);
+                    field("Premise basis", &premise["basis_kind"]);
+                    field("Consequences", &premise["consequences_excerpt"]);
+                    field(
+                        "Resolution condition",
+                        &premise["resolution_condition_excerpt"],
+                    );
+                }
+            }
+        } else if selected.get("evaluation").is_some() {
+            println!("Criterion evaluation: no supported criterion profile selected");
+        }
         field("Report author", &selected["author"]["id"]);
         field("Observation basis", &selected["basis"]);
         field(

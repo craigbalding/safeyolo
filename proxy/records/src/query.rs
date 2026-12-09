@@ -10,6 +10,8 @@ pub struct Query {
     pub reference: Option<RecordRef>,
     pub record_type: Option<String>,
     pub relation: Option<String>,
+    /// Only for affected: changed RFC 6901 source parts; empty means whole source.
+    pub changed_parts: Vec<String>,
     pub unpublished: bool,
     pub after: String,
     pub limit: usize,
@@ -21,6 +23,7 @@ impl Default for Query {
             reference: None,
             record_type: None,
             relation: None,
+            changed_parts: Vec::new(),
             unpublished: false,
             after: String::new(),
             limit: 50,
@@ -125,13 +128,20 @@ impl Store<'_> {
         }
         let graph = matches!(
             query.kind.as_str(),
-            "references" | "dependents" | "supersedes" | "revisions"
+            "references" | "dependents" | "supersedes" | "revisions" | "affected"
         );
         if !graph && !matches!(query.kind.as_str(), "sets" | "records" | "receipts") {
             return Err(invalid("unknown record query kind"));
         }
         if query.record_type.is_some() && query.kind != "records" {
             return Err(invalid("record_type only applies to record enumeration"));
+        }
+        if query.changed_parts.iter().any(|part| !valid_pointer(part))
+            || (!query.changed_parts.is_empty() && query.kind != "affected")
+        {
+            return Err(invalid(
+                "changed_parts requires an affected query and valid JSON pointers",
+            ));
         }
         if query.relation.is_some() && matches!(query.kind.as_str(), "supersedes" | "revisions") {
             return Err(invalid(
@@ -203,12 +213,36 @@ impl Store<'_> {
                WHERE n.owner=e.target_owner AND n.digest=e.target_digest AND n.id=e.target_id))",
             [&cursor.snapshot],|r|r.get(0))?;
         // Coverage is against this caller's view, never a count of hidden owners.
-        Ok(
-            json!({"items":items.into_iter().map(|(_,value)|value).collect::<Vec<_>>(),
+        let values = items
+            .into_iter()
+            .map(|(_, value)| value)
+            .filter_map(|mut value| {
+                if query.kind == "affected" {
+                    let relation = value["relation"].as_str().unwrap_or("");
+                    // This is the declared revision to compare, not another
+                    // consumption of every part of that record.
+                    if relation == "selected_revision" {
+                        return None;
+                    }
+                    if let Some(part) = relation.strip_prefix("uses:") {
+                        if !query.changed_parts.is_empty()
+                            && !query
+                                .changed_parts
+                                .iter()
+                                .any(|changed| assessment::parts_overlap(changed, part))
+                        {
+                            return None;
+                        }
+                    }
+                    value["applicability"] = json!("potentially_affected");
+                }
+                Some(value)
+            })
+            .collect::<Vec<_>>();
+        Ok(json!({"items":values,
             "next_after":next,"snapshot":cursor.snapshot,"enumeration_complete":!has_more,
             "reference_index_complete":!unknown,"resolution_complete":!unresolved,
-            "coverage":"authorized_snapshot"}),
-        )
+            "coverage":"authorized_snapshot", "source_update_coverage":"unknown"}))
     }
 
     fn graph_page(
@@ -218,7 +252,7 @@ impl Store<'_> {
         cursor: &Cursor,
     ) -> Result<Vec<(String, Value)>, Error> {
         let reference = query.reference.as_ref().expect("validated graph reference");
-        let reverse = matches!(query.kind.as_str(), "dependents" | "revisions");
+        let reverse = matches!(query.kind.as_str(), "dependents" | "revisions" | "affected");
         let relation = if matches!(query.kind.as_str(), "supersedes" | "revisions") {
             Some("supersedes")
         } else {

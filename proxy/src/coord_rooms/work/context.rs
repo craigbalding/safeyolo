@@ -28,6 +28,8 @@ pub(crate) struct Context {
     pub profile: Option<RecordLink>,
     #[serde(default)]
     pub inputs: Vec<RecordLink>,
+    #[serde(default)]
+    pub dimensions: std::collections::BTreeMap<String, Value>,
 }
 
 impl Input {
@@ -102,6 +104,8 @@ pub(crate) struct Binding {
 #[derive(Serialize, Deserialize)]
 pub(crate) struct Selection {
     pub record: Option<Input>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<Input>,
     pub author: subjects::Principal,
     pub reason: String,
     pub selected_at: i64,
@@ -167,8 +171,10 @@ pub(super) fn select(
         super::super::records::resolve_context(conn, actor, input)?;
         input.context()?;
     }
+    let profile = super::assessment::select_profile(conn, actor, input.as_ref())?;
     let selection = Selection {
         record: input,
+        profile,
         author: actor.principal(),
         reason,
         selected_at: at,

@@ -14,6 +14,10 @@ pub(crate) struct Publication {
     #[serde(default)]
     pub context: context::Binding,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assessment: Option<context::Input>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evaluation: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub artifact_base64: Option<String>,
     pub producer: Value,
     pub claim_generation: i64,
@@ -137,6 +141,8 @@ pub(super) fn publish(
     work.target_ref = Some(target_ref);
     let publication = Publication {
         context: context::binding(work),
+        assessment: None,
+        evaluation: None,
         artifact_base64,
         producer: json!({"kind":actor.kind(),"id":actor.id()}),
         claim_generation: work.claim_generation,
