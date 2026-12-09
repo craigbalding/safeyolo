@@ -122,7 +122,8 @@ def run_proof(root: Path, base: Path, native_test: Path | None = None, candidate
     base.mkdir(mode=0o755)
     receipt = receipt or ProcedureReceipt("mounts", base / "observed.json")
     report = {"root": str(root), "base": str(base), "commands": [], "operations": []}
-    cli = [str(root / "bin/safeyolo"), "--instance-dir", str(root), "--json"]
+    instance_cli = [str(root / "bin/safeyolo"), "--instance-dir", str(root)]
+    cli = [*instance_cli, "--json"]
     agent, second, failed = "proof1042", "proof1042second", "proof1042failed"
     created, initial, handles = [], {}, {}
     marker = None
@@ -150,7 +151,7 @@ def run_proof(root: Path, base: Path, native_test: Path | None = None, candidate
         return result
 
     def guest(script, *, selected=agent, check=True):
-        return command([*cli, "agent", "shell", selected, "-c", script], check=check)
+        return command([*instance_cli, "agent", "shell", selected, "-c", script], check=check)
 
     def runtime(selected):
         return json.loads((root / "agents" / selected / "runtime.json").read_text())

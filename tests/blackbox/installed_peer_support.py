@@ -42,16 +42,22 @@ from tests.blackbox.installed_lifecycle import running_guest
 
 def run(args):
     """Check real guest-origin calls and independently observe host state."""
-    cli = [str(args.cli.resolve()), "--instance-dir", str(args.root.resolve()), "--json"]
+    cli = [str(args.cli.resolve()), "--instance-dir", str(args.root.resolve())]
     args.scratch.mkdir(mode=0o700)
     grant_name = "installed-support-control"
     proposal_file = args.scratch / "proposal.json"
     revision = None
 
     def host(*words):
-        result = subprocess.run([*cli, *words], capture_output=True, text=True, timeout=180)
+        result = subprocess.run([*cli, "--json", *words], capture_output=True, text=True, timeout=180)
         assert result.returncode == 0, (words, result.stderr[-2000:], result.stdout[-2000:])
         return json.loads(result.stdout)
+
+    def shell(name, command):
+        result = subprocess.run([*cli, "agent", "shell", name, "-c", command],
+                                capture_output=True, text=True, timeout=180)
+        assert result.returncode == 0, result.stderr[-2000:]
+        return result.stdout
 
     def status(name):
         observed = host("agent", "status", name)
@@ -108,12 +114,7 @@ def run(args):
             "--write-out '\\n%{http_code}' --request " + shlex.quote(method) + payload + " "
             + shlex.quote("http://_safeyolo.proxy.internal" + path)
         )
-        completed = subprocess.run(
-            [*cli, "agent", "shell", args.support, "-c", command],
-            capture_output=True, text=True, timeout=180,
-        )
-        assert completed.returncode == 0, completed.stderr[-2000:]
-        content, code = completed.stdout.rsplit("\n", 1)
+        content, code = shell(args.support, command).rsplit("\n", 1)
         return int(code), json.loads(content)
 
     def operation(action, *, expected=None, target_id=None):
@@ -198,8 +199,7 @@ def run(args):
             assert recovered["launch_id"] != launch_id, recovered
             # Independent host observer verifies guest process births and the
             # exact saved managed command, rather than a manually launched worker.
-            checked = host("agent", "shell", args.target, "-c",
-                           "/safeyolo/safeyolo-guest supervise check")
+            checked = json.loads(shell(args.target, "/safeyolo/safeyolo-guest supervise check"))
             launch = json.loads((args.root / "agents" / args.target / "current-launch.json").read_text())
             print(json.dumps({"independent_supervisor": checked,
                               "managed_launch": {key: launch[key] for key in
