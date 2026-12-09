@@ -4918,7 +4918,9 @@
       "purpose": "Show a work item, who can act on it and whether its output was accepted.",
       "options": [
         [
-          ["--applicability"],
+          [
+            "--applicability"
+          ],
           "true",
           "Evaluate selected criteria and the exact published assessment against current authorized inputs. Performs no effects. Excludes saved revisions."
         ],
@@ -8367,6 +8369,82 @@
       ]
     },
     {
+      "path": "project status",
+      "purpose": "Compare declared, adopted and observed project state.",
+      "args": "NAME [--manifest FILE] [--bindings FILE]",
+      "aliases": [],
+      "options": [
+        [
+          [
+            "--manifest"
+          ],
+          "FILE",
+          "Inspect this checkout instead of the recorded source."
+        ],
+        [
+          [
+            "--bindings"
+          ],
+          "FILE",
+          "Inspect these local selections without applying them."
+        ]
+      ],
+      "example": "project status example",
+      "effects": "Read-only. Reports definition and binding drift, unavailable observations and current runtime state. Does not readopt, prepare or start anything.",
+      "json": true,
+      "handler": "ProjectStatus",
+      "positionals": [
+        1,
+        1
+      ]
+    },
+    {
+      "path": "project retire",
+      "purpose": "Review retirement of one selected local deployment.",
+      "args": "NAME [--operation-id req-ID]",
+      "aliases": [],
+      "options": [
+        [
+          [
+            "--operation-id"
+          ],
+          "req-ID",
+          "Read the original retirement review after an interrupted reply."
+        ]
+      ],
+      "example": "project retire example",
+      "effects": "Proposes withdrawing only still-owned policy contributions. Shared values, referenced agents and services, credentials, rooms, work history and workspace data are retained. The existing approval owner applies the reviewed change.",
+      "json": true,
+      "handler": "ProjectRetire",
+      "positionals": [
+        1,
+        1
+      ]
+    },
+    {
+      "path": "project rollback",
+      "purpose": "Review a prior project definition under current authority.",
+      "args": "NAME PRIOR_APPROVAL_ID [--operation-id req-ID]",
+      "aliases": [],
+      "options": [
+        [
+          [
+            "--operation-id"
+          ],
+          "req-ID",
+          "Read the original rollback review after an interrupted reply."
+        ]
+      ],
+      "example": "project rollback example APPROVAL_ID",
+      "effects": "Prepares a current policy review of prior retained controls. Does not replay an old approval, overwrite intervening owner edits or undo external effects.",
+      "json": true,
+      "handler": "ProjectRollback",
+      "positionals": [
+        2,
+        2
+      ]
+    },
+    {
       "path": "project prepare",
       "purpose": "Prepare the adopted project’s agents, Factory roles and room briefs.",
       "args": "NAME",
@@ -9774,7 +9852,9 @@
           "Select sets, records, receipts, references, dependents, supersedes, revisions or affected."
         ],
         [
-          ["--changed-parts"],
+          [
+            "--changed-parts"
+          ],
           "JSON",
           "For affected queries, select changed source parts as a JSON array of RFC 6901 pointers. Omission selects the whole source."
         ],
