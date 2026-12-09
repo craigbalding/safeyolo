@@ -186,8 +186,10 @@ def job(cli: Path, root: Path, scratch: Path, port: int, index: int):
         known = ("job policy changed or delegation revoked", "job runtime was not observed",
                  "job result", "job receipt", "timeout", "permission denied")
         error = completed.stderr.decode(errors="replace").strip().lower()
+        import re
+        error = re.sub(r"(?i)(?:bearer\s+|sgw_)[a-z0-9._+/=-]+", "[redacted]", error)
         print(f"Job returned no JSON, exit={completed.returncode}, "
-              f"stderr classifications={[label for label in known if label in error]}", flush=True)
+              f"stderr={error[:450]!r}", flush=True)
     result = json.loads(output_path.read_bytes())
     assert completed.returncode == 0, result
     assert result["outcome"] == {"kind": "exit", "code": 0}, result

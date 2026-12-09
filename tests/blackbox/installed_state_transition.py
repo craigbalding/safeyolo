@@ -1028,8 +1028,13 @@ print(json.dumps({'test_context':'removed_after_flow'}))
               replacement_circuit.get("domains", {}).get(args.origin_host, {}).get("state") == "open",
               f"replacement native process did not load native open circuit: {replacement_circuit_status} {replacement_circuit}")
         before = len(origin.seen)
+        replacement_headers = {}
         replacement_blocked_status, _ = request(
-            alice, "GET", f"http://{args.origin_host}:{origin.server_port}/old-circuit-blocked")
+            alice, "GET", f"http://{args.origin_host}:{origin.server_port}/old-circuit-blocked",
+            response_headers=replacement_headers)
+        print(f"Replacement blocker={replacement_headers.get('x-blocked-by')}, "
+              f"scoped egress={tomllib.loads((root / 'policy.toml').read_text())['agents']['alice']['hosts'].get(f'{args.origin_host}:{origin.server_port}', {}).get('egress')}",
+              flush=True)
         print(f"Replacement circuit status={replacement_blocked_status}, "
               f"origin delivery count={len(origin.seen) - before}", flush=True)
         check(replacement_blocked_status == 503 and len(origin.seen) == before,
