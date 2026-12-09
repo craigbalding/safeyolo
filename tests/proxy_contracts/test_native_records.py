@@ -131,6 +131,10 @@ def test_record_query_snapshot_isolation_gaps_and_index_restore(tmp_path):
         retained = cli(instance, "records", "retain", "private", str(private_file), "--operation-id", "private", "--json")
         assert retained.returncode == 0, retained.stderr
         private = json.loads(retained.stdout)["receipt"]
+        private_export = mcp(instance, "alice", "export_records", {
+            "room_name": "private", "roots": [ref(private, "private-record")]})
+        mcp(instance, "bob", "import_records", {
+            "export": private_export, "operation_id": "cross-owner-import"}, error="accessible")
         source_data = record_bytes(observation("source", references=[
             {"relation": "depends_on", "target": ref(private, "private-record")},
             {"relation": "depends_on", "target": ref(first, "absent")},
@@ -153,6 +157,13 @@ def test_record_query_snapshot_isolation_gaps_and_index_restore(tmp_path):
         assert grant.returncode == 0, grant.stderr
         mcp(instance, "bob", "query_records", {"query": {
             "kind": "records", "limit": 1, "after": page["next_after"]}}, error="access changed")
+        imported = mcp(instance, "bob", "import_records", {
+            "export": private_export, "operation_id": "cross-owner-import"})
+        narrowed = cli(instance, "grant", "private", "bob", "receive", "--operation-id", "private-read-only")
+        assert narrowed.returncode == 0, narrowed.stderr
+        assert mcp(instance, "bob", "read_record_operation", {"operation_id": "cross-owner-import"}) == imported
+        mcp(instance, "bob", "import_records", {
+            "export": private_export, "operation_id": "cross-owner-import"}, error="send")
 
 
 def test_context_uses_retained_reference_and_import_preserves_reported_origins(tmp_path):
@@ -176,6 +187,14 @@ def test_context_uses_retained_reference_and_import_preserves_reported_origins(t
         assert imported["receipts"][0]["reported_acquisitions"] == [retained]
         assert imported["receipts"][0]["collector"]["principal"] == retained["submitter"]
         assert mcp(instance, "alice", "import_records", {"export": exported, "operation_id": "import"}) == imported
+        before = mcp(instance, "alice", "query_records", {"query": {"kind": "receipts"}})
+        broken = {**exported, "sets": [*exported["sets"], {
+            "owner": retained["owner"], "set": "sha256:" + "0" * 64,
+            "record_set_base64": base64.b64encode(data).decode(), "receipts": []}]}
+        mcp(instance, "alice", "import_records", {"export": broken, "operation_id": "invalid-import"}, error="digest")
+        after = mcp(instance, "alice", "query_records", {"query": {"kind": "receipts"}})
+        assert after["items"] == before["items"]
+        mcp(instance, "alice", "read_record_operation", {"operation_id": "invalid-import"}, error="not found")
         with sqlite3.connect(instance.root / "data/coord/v0.db") as conn:
             assert conn.execute("SELECT COUNT(*) FROM coord_work").fetchone()[0] == 1
             assert conn.execute("SELECT COUNT(*) FROM record_sets").fetchone()[0] == 1

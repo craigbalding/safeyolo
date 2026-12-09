@@ -2427,8 +2427,8 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 
 - [`tests/proxy_contracts/test_native_records.py::test_record_receipt_recovery_claim_loss_and_replacement_publication`](../tests/proxy_contracts/test_native_records.py#L62)
 - [`tests/proxy_contracts/test_native_records.py::test_record_query_snapshot_isolation_gaps_and_index_restore`](../tests/proxy_contracts/test_native_records.py#L115)
-- [`tests/proxy_contracts/test_native_records.py::test_context_uses_retained_reference_and_import_preserves_reported_origins`](../tests/proxy_contracts/test_native_records.py#L158)
-- [`tests/proxy_contracts/test_native_records.py::test_native_record_terminal_and_direct_api_refusals`](../tests/proxy_contracts/test_native_records.py#L190)
+- [`tests/proxy_contracts/test_native_records.py::test_context_uses_retained_reference_and_import_preserves_reported_origins`](../tests/proxy_contracts/test_native_records.py#L169)
+- [`tests/proxy_contracts/test_native_records.py::test_native_record_terminal_and_direct_api_refusals`](../tests/proxy_contracts/test_native_records.py#L209)
 
 <a id="witness-tests-proxy-contracts-test-native-work-context-py"></a>
 ### [`tests/proxy_contracts/test_native_work_context.py`](../tests/proxy_contracts/test_native_work_context.py)
