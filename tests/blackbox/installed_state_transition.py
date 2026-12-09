@@ -1305,6 +1305,14 @@ print(json.dumps({'native_grant_read':True,
               "native replacement reused a prior process identity")
         receipt.checkpoint('return')
     finally:
+        original = sys.exception()
+        if original is not None:
+            trace = original.__traceback__
+            while trace is not None:
+                frame = trace.tb_frame
+                print(f"Continuity primary failure: {type(original).__name__} "
+                      f"at {frame.f_code.co_name}:{trace.tb_lineno}", flush=True)
+                trace = trace.tb_next
         cleanup_errors = []
         if active is not None:
             try:
@@ -1328,9 +1336,9 @@ print(json.dumps({'native_grant_read':True,
             if (_pid_alive(stage["pid"]) and _process_start_token(stage["pid"]) ==
                     stage["runtime"]["receipt"]["start_token"]):
                 cleanup_errors.append(f"owned native process {stage['pid']} is still live")
-        if any((root / "data" / marker).exists() for marker in (
-                "ready.json", "coord/nats/process.json")):
-            cleanup_errors.append("owned runtime marker remains")
+        for marker in ("ready.json", "coord/nats/process.json"):
+            if (root / "data" / marker).exists():
+                cleanup_errors.append(f"owned runtime marker remains: {marker}")
         if cleanup_errors:
             raise PreparationError("owned cleanup failed: " + "; ".join(cleanup_errors))
     receipt.checkpoint("cleanup")
