@@ -808,7 +808,7 @@ nodes:
         - path: proxy/src/coord_work_upgrade_6.sql
           sha256: 26bcf01e06a093922408ec83ef8d80c6509d78eb99f66d2cdd53e02e8b010e49
         - path: proxy/src/coord_rooms/work/acceptance.rs
-          sha256: 12a5981acf9a032efeea1d62970582e0858349df0d1d1ef3127c274aff8510ff
+          sha256: 01111002f82da999bcf524edc3424a0f70b500ab10fac36f27af17ded451bacb
         - path: proxy/src/coord_rooms/work/continuation.rs
           sha256: 5c7a557f947c2dda4d11250c54c50779443eb789df5c1a1259258c2990004b22
         - path: proxy/src/coord_rooms/work/continuation_tests.rs
