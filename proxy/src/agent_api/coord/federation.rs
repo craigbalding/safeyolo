@@ -1148,6 +1148,7 @@ async fn receive(
         match route_parts(request).map(|(_, op)| op) {
             Some("send") => MAX_COORD_REQUEST_BYTES,
             Some("work") => crate::coord_rooms::work::MAX_REQUEST_BYTES,
+            Some("records") => crate::coord_rooms::records::MAX_REQUEST_BYTES,
             Some("signals") => crate::coord_rooms::signals::MAX_REQUEST_BYTES,
             _ => MAX_DECLARATION_REQUEST_BYTES,
         }

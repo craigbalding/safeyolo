@@ -38,6 +38,8 @@ pub(crate) struct Requirements {
 
 #[derive(Serialize, Deserialize)]
 pub(crate) struct AcceptanceDecision {
+    #[serde(default)]
+    pub context: context::Binding,
     pub author: Principal,
     pub target_generation: i64,
     pub requirements_version: i64,
@@ -119,7 +121,7 @@ fn producer(work: &Work, actor: &Principal) -> bool {
         .is_some_and(|o| o.producer == json!(actor))
 }
 
-fn requirements_authority(
+pub(super) fn requirements_authority(
     work: &Work,
     actor: Actor<'_>,
     expected_requirements_version: i64,
@@ -326,8 +328,16 @@ fn obligations(
         let matches = definition(&review, challenge)? == required.definition;
         let mut observation = json!({"kind":if challenge {"challenge"} else {"check"},
             "work_id":required.work_id,"selected_version":required.selected_version});
+        let subject = review
+            .check
+            .as_ref()
+            .map(|c| &c.subject)
+            .or_else(|| review.challenge.as_ref().map(|c| &c.subject))
+            .unwrap();
         let status = if !matches {
             "assignment_changed"
+        } else if subject.context != context::binding(work) {
+            "stale_context"
         } else if let Some(check) = review.check.as_ref() {
             observation["answer_version"] = json!(check.answer.as_ref().map(|a| a.work_version));
             if output_subject(conn, &work.room_id, &check.subject)?
@@ -418,7 +428,15 @@ pub(super) fn decide(
     if work.output.is_none() {
         return Err(conflict("acceptance decision requires a published output"));
     }
+    if work.output.as_ref().unwrap().context != context::binding(work) {
+        return Err(conflict(
+            "published output uses an earlier context; retain its historical decision and reconcile the current selected request before acceptance",
+        ));
+    }
     let observations = obligations(conn, work, requirements, policy)?;
+    if matches!(verdict, attestations::Verdict::Approve) {
+        assessment::require_eligible(conn, work, actor, at)?;
+    }
     // Preflight must allow acquisition of automatic evidence. Participant
     // reviews still apply, and commit requires every observation to be satisfied.
     if matches!(verdict, attestations::Verdict::Approve)
@@ -433,6 +451,7 @@ pub(super) fn decide(
     }
     subjects::evidence(&summary, &evidence_refs)?;
     let decision = AcceptanceDecision {
+        context: context::binding(work),
         author: author.clone(),
         target_generation: work.target_generation,
         requirements_version: requirements.version,
@@ -468,7 +487,7 @@ pub(crate) fn status_with_policy(
 ) -> Result<Value, WorkError> {
     let Some(requirements) = work.acceptance_requirements.as_ref() else {
         return Ok(
-            json!({"state":"not_selected","target_generation":work.target_generation,
+            json!({"state":"not_selected","target_generation":work.target_generation,"context":context::binding(work),
             "reason":"no acceptance requirements selected; execution and attestations do not imply acceptance"}),
         );
     };
@@ -480,7 +499,9 @@ pub(crate) fn status_with_policy(
     for decision in &work.acceptance_decisions {
         let eligible = requirements.deciders.contains(&decision.author)
             && !(requirements.independent && producer(work, &decision.author));
-        let reason = if !eligible {
+        let reason = if decision.context != context::binding(work) {
+            Some("context_changed")
+        } else if !eligible {
             Some("decider_not_eligible")
         } else if decision.requirements_version != requirements.version {
             Some("requirements_changed")
@@ -501,10 +522,16 @@ pub(crate) fn status_with_policy(
             }
         }
         decisions.push(json!({"author":decision.author,"verdict":decision.verdict,"work_version":decision.work_version,
-            "current":reason.is_none(),"stale_reason":reason}));
+            "context":decision.context,"current":reason.is_none(),"stale_reason":reason}));
     }
     let (state, reason) = if work.output.is_none() {
         ("pending", "no_output")
+    } else if work
+        .output
+        .as_ref()
+        .is_some_and(|output| output.context != context::binding(work))
+    {
+        ("pending", "context_changed")
     } else if approve && reject {
         (
             "conflicting",
@@ -526,6 +553,6 @@ pub(crate) fn status_with_policy(
     };
     Ok(
         json!({"state":state,"reason":reason,"target_generation":work.target_generation,
-        "requirements_version":requirements.version,"obligations":observations,"decisions":decisions}),
+        "context":context::binding(work),"requirements_version":requirements.version,"obligations":observations,"decisions":decisions}),
     )
 }

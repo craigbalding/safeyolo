@@ -417,6 +417,37 @@ impl Client {
         let room = segment(text(args, "room_name")?);
         let base = format!("/api/coord/rooms/{room}");
         let (method, path, body, timeout) = match name {
+            "retain_record_set"
+            | "import_records"
+            | "read_record_set"
+            | "read_record"
+            | "read_record_receipt"
+            | "read_record_operation"
+            | "query_records"
+            | "export_records" => {
+                let mut body = args
+                    .as_object()
+                    .ok_or("record arguments must be an object")?
+                    .clone();
+                body.remove("room_name");
+                let action = match name {
+                    "retain_record_set" => "retain",
+                    "import_records" => "import",
+                    "read_record_set" => "read_set",
+                    "read_record" => "read_record",
+                    "read_record_receipt" => "read_receipt",
+                    "read_record_operation" => "read_operation",
+                    "query_records" => "query",
+                    _ => "export",
+                };
+                body.insert("action".into(), json!(action));
+                (
+                    Method::POST,
+                    format!("{base}/records"),
+                    Value::Object(body),
+                    60.0,
+                )
+            }
             "create_signal" => {
                 let mut body = args
                     .as_object()
@@ -460,6 +491,7 @@ impl Client {
             | "resolve_challenge"
             | "set_work_requirements"
             | "select_work_review"
+            | "select_work_context"
             | "decide_work_acceptance"
             | "attest_work" => {
                 let mut body = args
@@ -471,6 +503,7 @@ impl Client {
                     "publish_work_output" => "publish_output",
                     "set_work_requirements" => "set_requirements",
                     "select_work_review" => "select_review",
+                    "select_work_context" => "select_context",
                     "decide_work_acceptance" => "decide_acceptance",
                     "resolve_work_prerequisite" => "resolve_prerequisite",
                     "retry_work_prerequisite" => "retry_prerequisite",
@@ -500,6 +533,15 @@ impl Client {
                     segment(text(args, "work_id")?),
                     segment(args.get("after").and_then(Value::as_str).unwrap_or("")),
                     integer(args, "limit", 50)?
+                ),
+                Value::Null,
+                60.0,
+            ),
+            "read_work_applicability" => (
+                Method::GET,
+                format!(
+                    "{base}/work?work_id={}&applicability=true",
+                    segment(text(args, "work_id")?)
                 ),
                 Value::Null,
                 60.0,
@@ -807,6 +849,7 @@ pub fn tools() -> Vec<Value> {
     let number = json!({"type":"number","minimum":0});
     let array = json!({"type":"array","items":{"type":"string"}});
     let principal = json!({"type":"object","properties":{"kind":{"type":"string","enum":["agent","operator"]},"id":string},"required":["kind","id"],"additionalProperties":false});
+    let record_ref = json!({"type":"object","properties":{"owner":string,"set":string,"id":string},"required":["owner","set","id"],"additionalProperties":false});
     let mut execution_assignee = principal.clone();
     execution_assignee["properties"]["kind"]["enum"] = json!(["agent"]);
     let subject = json!({"oneOf":[
@@ -818,6 +861,61 @@ pub fn tools() -> Vec<Value> {
     let mut add = |name: &str, description: &str, properties: Value, required: &[&str]| {
         result.push(json!({"name":name,"description":description,"inputSchema":{"type":"object","properties":properties,"required":required,"additionalProperties":false}}));
     };
+    add(
+        "retain_record_set",
+        "Retain exact base64 UTF-8 safeyolo.record-set/v1 bytes in this room's custody namespace. Requires current send and receive, independently of any Work claim. The authenticated submitter and collector are retained; reported authors in bytes are unverified. Choose operation_id before writing. Equal bytes may deduplicate; distinct operation IDs retain distinct acquisitions. Retention neither publishes nor completes Work. Resolve an uncertain response with read_record_operation or identical original operands; never repeat external effects.",
+        json!({"room_name":string,"record_set_base64":string,"operation_id":string}),
+        &["room_name", "record_set_base64", "operation_id"],
+    );
+    add(
+        "read_record_operation",
+        "Recover your original durable record operation receipt by operation_id. Requires current receive access to every retained owner. Does not retry a write, publish a result or grant access.",
+        json!({"room_name":string,"operation_id":string}),
+        &["room_name", "operation_id"],
+    );
+    add(
+        "read_record_receipt",
+        "Read one exact retained acquisition receipt. Room receive permission is checked at the owning boundary; knowing the receipt ID grants no access.",
+        json!({"room_name":string,"receipt_id":string}),
+        &["room_name", "receipt_id"],
+    );
+    add(
+        "read_record_set",
+        "Read the exact base64 bytes for an authorized custody owner and set digest. A reference grants no access. Record bytes and reference-index completeness are distinct.",
+        json!({"room_name":string,"owner":string,"set":string}),
+        &["room_name", "owner", "set"],
+    );
+    add(
+        "read_record",
+        "Resolve one exact authorized record. The enclosing set digest binds its exact retained bytes; the parsed record is not a new byte identity or a truth judgment.",
+        json!({"room_name":string,"reference":record_ref}),
+        &["room_name", "reference"],
+    );
+    add(
+        "query_records",
+        "Enumerate sets, records or acquisition receipts in the selected room; or traverse references, dependents, supersedes, revisions and affected source parts across the caller's authorized view. Query.kind selects the operation. Graph queries require query.reference. Pages use an opaque stable snapshot, bounded limit 1..200 and next_after as query.after. Current access is rechecked on every page; changed access invalidates the cursor. Unpublished means no recorded supported Work reference publication. Empty, unindexed and unavailable dependencies are distinct; hidden nodes/edges/counts are not disclosed.",
+        json!({"room_name":string,"query":{"type":"object","properties":{
+            "kind":{"type":"string","enum":["sets","records","receipts","references","dependents","supersedes","revisions","affected"]},
+            "changed_parts":{"type":"array","items":{"type":"string"}},
+            "reference":record_ref,"record_type":string,"relation":string,"unpublished":{"type":"boolean"},
+            "after":string,"limit":{"type":"integer","minimum":1,"maximum":200}},"additionalProperties":false}}),
+        &["room_name"],
+    );
+    add(
+        "export_records",
+        "Export a bounded dependency closure with exact set bytes and acquisition receipts. Roots require current owner access. The manifest identifies missing, unavailable, unindexed and excluded dependencies without exposing hidden reverse edges. Limits bound sets, bytes and receipts; completeness is against the authorized snapshot, never semantic sufficiency.",
+        json!({"room_name":string,"roots":{"type":"array","items":record_ref,"minItems":1,"maxItems":200},
+            "limits":{"type":"object","properties":{"max_sets":{"type":"integer","minimum":1,"maximum":200},
+                "max_bytes":{"type":"integer","minimum":1024,"maximum":4194304},
+                "max_receipts":{"type":"integer","minimum":1,"maximum":200}},"additionalProperties":false}}),
+        &["room_name", "roots"],
+    );
+    add(
+        "import_records",
+        "Import a bounded safeyolo.record-export/v1 manifest into its existing exact custody namespaces. Requires current send and receive for every owner. Preserves exact bytes and original receipts as reported source attribution; only the new local import collector is authenticated. Does not invent Work, claims, independent review or acceptance. Choose operation_id before writing and recover its original receipt after ambiguity.",
+        json!({"room_name":string,"export":{"type":"object"},"operation_id":string}),
+        &["room_name", "export", "operation_id"],
+    );
     add(
         "read_lifecycle",
         "Read this worker's configured lifecycle and retained host observations. Saved settings, current activation, accepted stop request and verified resource release are separate facts. No other target or host administration is available.",
@@ -940,6 +1038,21 @@ pub fn tools() -> Vec<Value> {
         &["room_name", "title"],
     );
     add(
+        "select_work_context",
+        "Select or amend the root Work's optional exact context. Requires its current acceptance-amendment authority, or creator before requirements are selected, or operator. context contains an exact RecordRef and optional base64 UTF-8 safeyolo.record-set/v1 bytes with a selected safeyolo.work-context/v1 record; omitting bytes resolves retained custody under current source access and shares those bytes with this Work room. null explicitly clears selection. An external profile is also resolved under current source access and its exact bytes are shared with the Work room. A supported safeyolo.criterion-profile/v1 selects structural assessment rules. The authenticated author and reason are retained. Current Work/claim/context expectations and operation_id are required. Advances only context generation: no execution, claim, permission or earlier approval transfers. Read current Work after a stale response and reconcile retained results; select explicit continuation for further completed-work execution.",
+        json!({"room_name":string,"work_id":string,"expected_version":integer,"expected_generation":integer,"expected_context_generation":integer,"context":{"type":["object","null"],"properties":{"reference":record_ref,"record_set_base64":string},"required":["reference"],"additionalProperties":false},"reason":string,"operation_id":string}),
+        &[
+            "room_name",
+            "work_id",
+            "expected_version",
+            "expected_generation",
+            "expected_context_generation",
+            "context",
+            "reason",
+            "operation_id",
+        ],
+    );
+    add(
         "continue_work",
         "Select a further attempt on completed ordinary work or an answered exact-subject check with its retained participant. Supply current work version/generation, a bounded reason, findings or changed-input evidence refs and a caller-selected operation ID. Ordinary work requires its creator or operator. A currently required check requires the root acceptance-amendment authority or operator; an advisory check requires its requester or operator. The participant cannot change. This advances claim_generation and delivers an actionable attempt; only complete_work or answer_check settles it. Prior output and historical answers remain; renewed required review is pending and invalidates prior approval. No access or external-effect retry permission is granted. Recover an uncertain effect before repeating it. Retry the original operation ID and inputs.",
         json!({"room_name":string,"work_id":string,"expected_version":integer,"expected_generation":integer,"reason":string,"evidence_refs":array,"operation_id":string}),
@@ -1033,8 +1146,8 @@ pub fn tools() -> Vec<Value> {
     );
     add(
         "decide_work_acceptance",
-        "Record one effective attributed acceptance decision per eligible decider for the exact current output and selected requirements. Approval atomically checks all required review outcomes and configured producer independence; reject/abstain remain possible with outstanding obligations. Direct calls cannot skip those checks. Supply current work version, claim generation, output generation and requirements version. Changes to the output, requirements or an approval's required review basis make that approval stale. Conflicting eligible decisions need explicit correction or an authorized requirements amendment; no vote count decides acceptance. Read current acceptance_status for reasons. Retry original operation_id and inputs.",
-        json!({"room_name":string,"work_id":string,"expected_version":integer,"expected_generation":integer,"expected_requirements_version":integer,"expected_target_generation":integer,"verdict":{"type":"string","enum":["approve","reject","abstain"]},"summary":string,"evidence_refs":array,"operation_id":string}),
+        "Record one effective attributed acceptance decision per eligible decider for the exact current output and selected requirements. Approval atomically checks all required review outcomes and configured producer independence; reject/abstain remain possible with outstanding obligations. Direct calls cannot skip those checks. Supply current work version, claim generation, output generation and requirements version, plus expected_context_generation after any context selection. Changes to the output, requirements or an approval's required review basis make that approval stale. Conflicting eligible decisions need explicit correction or an authorized requirements amendment; no vote count decides acceptance. Read current acceptance_status for reasons. Retry original operation_id and inputs.",
+        json!({"room_name":string,"work_id":string,"expected_version":integer,"expected_generation":integer,"expected_requirements_version":integer,"expected_target_generation":integer,"expected_context_generation":integer,"verdict":{"type":"string","enum":["approve","reject","abstain"]},"summary":string,"evidence_refs":array,"operation_id":string}),
         &[
             "room_name",
             "work_id",
@@ -1105,9 +1218,15 @@ pub fn tools() -> Vec<Value> {
         &["room_name", "work_id"],
     );
     add(
+        "read_work_applicability",
+        "Evaluate the current selected criterion profile against the exact published assessment, current authorized record custody and exact child outputs. Coverage, domain outcomes, present applicability and native acceptance remain separate. Unavailable inputs and source-update coverage remain unknown. Lists selected native rechecks; performs no check continuation or external effect. Consequential acceptance revalidates at its owning authority.",
+        json!({"room_name":string,"work_id":string}),
+        &["room_name", "work_id"],
+    );
+    add(
         "publish_work_output",
-        "Publish a retained immutable output reference and execution outcome atomically under your current claim. Supply current version, claim generation and target generation. Producer comes from authenticated identity; integrations cannot supply it. Publication also permits correction by the retained holder of done work. It advances target_generation and invalidates prior target attestations; it does not complete work or establish acceptance. Retain the artifact first. Pick operation_id before writing; retry exact original inputs after a lost response. Stale or cancelled assignments cannot publish. With artifact_base64, target_ref must be bare sha256:<digest> with 64 lowercase hex digits matching the SHA-256 of the decoded bytes. For an external reference such as file:///path#sha256=<digest>, omit artifact_base64; that target_ref is opaque and never fetched. Summary: 1..1024 UTF-8 bytes; evidence_refs: at most 16 strings of 1024 bytes each.",
-        json!({"room_name":string,"work_id":string,"expected_version":integer,"expected_generation":integer,"expected_target_generation":integer,"target_ref":{"type":"string","description":"With artifact_base64, use bare sha256:<digest> of the decoded bytes (64 lowercase hex digits). Without artifact_base64, use the retained external reference, which is never fetched."},"artifact_base64":{"type":"string","description":"Optional base64-encoded artifact bytes; requires a matching bare sha256:<digest> target_ref. Omit for an external reference such as a file URI."},"execution_outcome":{"type":"string","enum":["succeeded","failed","uncertain"]},"summary":string,"evidence_refs":array,"operation_id":string}),
+        "Publish a retained immutable output reference and execution outcome atomically under your current claim. Supply current version, claim generation and target generation, plus expected_context_generation after any context selection. Producer comes from authenticated identity; integrations cannot supply it. Publication also permits correction by the retained holder of done work. It advances target_generation and invalidates prior target attestations; it does not complete work or establish acceptance. Retain the artifact first. Pick operation_id before writing; retry exact original inputs after a lost response. Stale or cancelled assignments cannot publish. With artifact_base64, target_ref must be bare sha256:<digest> with 64 lowercase hex digits matching the SHA-256 of the decoded bytes. For an external reference such as file:///path#sha256=<digest>, omit artifact_base64; that target_ref is opaque and never fetched. Optional assessment selects an exact safeyolo.work-assessment/v1 record with inline bytes or current retained custody. Selected criterion rules govern coverage and delivery eligibility; publication still retains unsuccessful or unresolved results. Summary: 1..1024 UTF-8 bytes; evidence_refs: at most 16 strings of 1024 bytes each.",
+        json!({"room_name":string,"work_id":string,"expected_version":integer,"expected_generation":integer,"expected_target_generation":integer,"expected_context_generation":integer,"target_ref":{"type":"string","description":"With artifact_base64, use bare sha256:<digest> of the decoded bytes (64 lowercase hex digits). Without artifact_base64, use the retained external reference, which is never fetched."},"artifact_base64":{"type":"string","description":"Optional base64-encoded artifact bytes; requires a matching bare sha256:<digest> target_ref. Omit for an external reference such as a file URI."},"assessment":{"type":"object","properties":{"reference":record_ref,"record_set_base64":string},"required":["reference"],"additionalProperties":false},"execution_outcome":{"type":"string","enum":["succeeded","failed","uncertain"]},"summary":string,"evidence_refs":array,"operation_id":string}),
         &[
             "room_name",
             "work_id",
@@ -1167,12 +1286,13 @@ pub fn tools() -> Vec<Value> {
         ),
         (
             "complete_work",
-            "Complete your current claim with its exact version and generation and an optional short_result. Completion never creates a result signal. Work/result content stays in canonical storage; audit and attention contain metadata.",
+            "Complete your current claim with its exact version and generation and an optional short_result. After context selection, supply expected_context_generation; a stale selection requires reading current Work and reconciling the retained result. Completion never creates a result signal. Work/result content stays in canonical storage; audit and attention contain metadata.",
         ),
     ] {
         let mut properties = json!({"room_name":string,"work_id":string,"expected_version":integer,"expected_generation":integer,"operation_id":string});
         if name == "complete_work" {
             properties["short_result"] = string.clone();
+            properties["expected_context_generation"] = integer.clone();
         }
         add(
             name,

@@ -7,6 +7,14 @@ interface (CLI) commands as the host account that owns the installed instance. E
 `$HOME/.safeyolo`; select your actual root if it differs. Agents use their
 authenticated Model Context Protocol (MCP) tools inside the guest.
 
+For exact custody, receipt recovery, record queries and bounded closure export,
+see [shared immutable records](coord-records.md). Records remain optional and
+independent of Work publication and completion.
+
+For runnable venue, research, operations and monitoring assessments, see
+[domain adoption](coord-adoption.md). That guide distinguishes source interfaces,
+packaged installation, independent review and release qualification.
+
 ## Retry a membership change
 
 Run grant and revoke as the host account that owns the instance. Room `chat`
@@ -98,6 +106,10 @@ operator and brief-set operation type across rooms. If you omit
 choose the ID before the first attempt when you need ambiguous-result recovery.
 
 ## Claim durable work
+
+For optional exact outcome, criterion, profile and input selection, see
+[selected Work context](coord-context.md). Context amendments change current
+satisfaction without starting execution or transferring earlier acceptance.
 
 The [work walkthrough](coord-operations.md#claim-durable-work) covers creation,
 claims, candidates, review and completion. Local work treats `external_ref` as

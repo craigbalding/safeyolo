@@ -230,7 +230,17 @@ pub(super) fn owner(handler: Handler) -> Owner {
         | CoordWorkReviews
         | CoordWorkSetRequirements
         | CoordWorkSelectReview
+        | CoordWorkSelectContext
         | CoordWorkDecideAcceptance
+        | CoordRecordsRetain
+        | CoordRecordsImport
+        | CoordRecordsShow
+        | CoordRecordsRecord
+        | CoordRecordsReceipt
+        | CoordRecordsOperation
+        | CoordRecordsList
+        | CoordRecordsExport
+        | CoordRecordsRebuild
         | CoordSignalList
         | CoordSignalShow
         | CoordSignalCreate

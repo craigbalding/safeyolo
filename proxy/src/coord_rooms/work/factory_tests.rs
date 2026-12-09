@@ -82,6 +82,111 @@ fn publication(work: &Value) -> Value {
     v["summary"] = json!("Retained artifact before publishing");
     v
 }
+
+#[tokio::test]
+async fn selected_context_preserves_factory_check_regeneration_and_authority() {
+    let (root, mut conn, reference) = approved().await;
+    let work = submit(
+        root.path(),
+        &mut conn,
+        Actor::Agent("alice"),
+        json!({"action":"create","title":"Assess a room","factory":reference}),
+        "context-factory",
+    )
+    .unwrap()["work"]
+        .clone();
+    let bytes = br#"{"schema":"safeyolo.record-set/v1","records":[{"id":"intent","type":"safeyolo.work-context/v1","data":{"outcome":"Assess a room","criteria":[{"id":"available","requirement":"Assess availability"}],"profile":null}}]}"#;
+    let mut selection = input(&work, "select_context");
+    selection["context"] = json!(context::Input::from_bytes(
+        "planning".into(),
+        "intent".into(),
+        bytes
+    ));
+    selection["expected_context_generation"] = json!(0);
+    selection["reason"] = json!("Select the agreed request");
+    assert_eq!(
+        submit(
+            root.path(),
+            &mut conn,
+            Actor::Agent("alice"),
+            selection.clone(),
+            "producer-select"
+        )
+        .unwrap_err()
+        .0,
+        403
+    );
+    let work = submit(
+        root.path(),
+        &mut conn,
+        Actor::Agent("bob"),
+        selection,
+        "select-context",
+    )
+    .unwrap()["work"]
+        .clone();
+    let work = submit(
+        root.path(),
+        &mut conn,
+        Actor::Agent("alice"),
+        input(&work, "claim"),
+        "claim-context",
+    )
+    .unwrap()["work"]
+        .clone();
+    let mut output = publication(&work);
+    output["expected_context_generation"] = json!(1);
+    let saved = submit(
+        root.path(),
+        &mut conn,
+        Actor::Agent("alice"),
+        output.clone(),
+        "publish-context",
+    )
+    .unwrap();
+    assert_eq!(
+        submit(
+            root.path(),
+            &mut conn,
+            Actor::Agent("alice"),
+            output,
+            "publish-context"
+        )
+        .unwrap(),
+        saved
+    );
+    let check = required_check(&mut conn, &saved["work"]);
+    assert_eq!(
+        check["check"]["subject"]["context"],
+        saved["work"]["output"]["context"]
+    );
+    assert_eq!(
+        saved["work"]["factory"]["current_checks"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    let mut output = publication(&saved["work"]);
+    output["expected_context_generation"] = json!(1);
+    let corrected = submit(
+        root.path(),
+        &mut conn,
+        Actor::Agent("alice"),
+        output,
+        "correct-context",
+    )
+    .unwrap()["work"]
+        .clone();
+    assert_ne!(
+        corrected["factory"]["current_checks"],
+        saved["work"]["factory"]["current_checks"]
+    );
+    assert_eq!(
+        required_check(&mut conn, &corrected)["check"]["subject"]["context"]["generation"],
+        1
+    );
+}
 fn required_check(conn: &mut Connection, work: &Value) -> Value {
     read(
         conn,

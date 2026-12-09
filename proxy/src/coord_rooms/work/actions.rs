@@ -159,6 +159,7 @@ pub(crate) fn for_work_with_status(
                     .as_ref()
                     .is_some_and(|o| o.producer == json!(participant)));
         if work.output.is_some()
+            && work.output.as_ref().unwrap().context == context::binding(work)
             && eligible
             && satisfied
             && !decided
@@ -169,7 +170,7 @@ pub(crate) fn for_work_with_status(
                 work,
                 actor,
                 "decide_acceptance",
-                json!({"output":work.target_generation,"requirements":requirements.version,"obligations":status["obligations"]}),
+                json!({"output":work.target_generation,"context":context::binding(work),"requirements":requirements.version,"obligations":status["obligations"]}),
                 true,
             );
         }
