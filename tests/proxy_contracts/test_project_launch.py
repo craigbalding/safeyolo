@@ -580,8 +580,8 @@ def test_factory_launch_retains_room_brief_review_and_explicit_start_boundary(tm
         assert not list(instance.root.glob("agents/*/current-launch.json"))
 
 
-def test_installed_terminal_launch_runs_and_reuses_the_selected_agents(tmp_path):
-    """Use the explicitly selected installed Linux/gVisor or macOS/VZ venue."""
+def test_installed_launch(tmp_path):
+    """Choose, approve and repeat two agents on installed Linux/gVisor or macOS/VZ."""
     assets = os.environ.get("SAFEYOLO_PROJECT_LAUNCH_PLATFORM_ASSETS")
     if not assets:
         pytest.skip("requires a disposable installed host and prepared guest inputs")
@@ -666,4 +666,4 @@ printf '#!/bin/sh\\nexec /bin/bash\\n' > "$SAFEYOLO_AGENT_HOME/.safeyolo-command
                 report["cleanup"].append({"agent": name, "exit": stopped.returncode,
                                            "stdout": stopped.stdout, "stderr": stopped.stderr})
                 save(observation, report)
-            assert all(item["exit"] == 0 for item in report["cleanup"])
+            assert all(item["exit"] == 0 for item in report["cleanup"]), report["cleanup"]

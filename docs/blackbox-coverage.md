@@ -4132,7 +4132,7 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 - [`tests/proxy_contracts/test_project_launch.py::test_coord_failure_retains_completed_effects_and_recovers_in_same_instance`](../tests/proxy_contracts/test_project_launch.py#L387)
 - [`tests/proxy_contracts/test_project_launch.py::test_multiple_roles_resume_preparation_through_launch_without_repeating_setup`](../tests/proxy_contracts/test_project_launch.py#L481)
 - [`tests/proxy_contracts/test_project_launch.py::test_factory_launch_retains_room_brief_review_and_explicit_start_boundary`](../tests/proxy_contracts/test_project_launch.py#L522)
-- [`tests/proxy_contracts/test_project_launch.py::test_installed_terminal_launch_runs_and_reuses_the_selected_agents`](../tests/proxy_contracts/test_project_launch.py#L583)
+- [`tests/proxy_contracts/test_project_launch.py::test_installed_launch`](../tests/proxy_contracts/test_project_launch.py#L583)
 
 <a id="witness-proxy-project-src-choices-rs-choices-tests"></a>
 ### [`proxy/project/src/choices.rs`](../proxy/project/src/choices.rs)
