@@ -8,15 +8,22 @@ from __future__ import annotations
 import json
 import os
 import re
+import subprocess
 import tomllib
 import uuid
 
+import tomlkit
+
+from tests.proxy_contracts import test_native_policy_feeds as feeds
 from tests.proxy_contracts import test_project_adoption as adoption
 from tests.proxy_contracts.test_native_coord_operator import terminal
 from tests.proxy_contracts.test_project_adoption import project
 from tests.proxy_contracts.test_project_lifecycle import setup_existing
 
 instance = adoption.instance
+feed_origin = feeds.feed_origin
+feed_instance = feeds.feed_instance
+feed_binaries = feeds.feed_binaries
 
 
 def command(instance, *words, code=0):
@@ -36,6 +43,14 @@ def adopt(instance, view):
 
 def test_status_distinguishes_two_worktrees_code_control_and_unavailable_source(instance, tmp_path):
     setup_existing(instance, tmp_path)
+    repository = tmp_path / "repository"
+    for words in [
+        ["init", "--initial-branch=main", str(repository)],
+        ["-C", str(repository), "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "--allow-empty", "-m", "Fixture"],
+        ["-C", str(repository), "worktree", "add", "-b", "first", str(tmp_path / "first")],
+        ["-C", str(repository), "worktree", "add", "-b", "second", str(tmp_path / "second")],
+    ]:
+        subprocess.run(["git", *words], capture_output=True, check=True)
     first = project(tmp_path / "first", '[agents.worker]\nmemory_mb=1024\n')
     second = project(tmp_path / "second", '[agents.worker]\nmemory_mb=2048\n')
     adopt(instance, review(instance, first, "first"))
@@ -45,6 +60,7 @@ def test_status_distinguishes_two_worktrees_code_control_and_unavailable_source(
     assert observed["declared"]["definition_drift"] is False
     assert observed["agents"][0]["agent_id"] == "ag-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
     assert observed["agents"][0]["binding_state"] == "current"
+    assert observed["agents"][0]["pending_restart"] is None
     (first.parent.parent / "application.py").write_text("print('an ordinary code edit')\n")
     assert command(instance, "status", "first")["adopted"]["definition_id"] == identity
     assert command(instance, "status", "first")["declared"]["definition_drift"] is False
@@ -102,7 +118,9 @@ def test_deliberate_update_removes_only_its_contributions_and_preserves_manual_c
 def test_concurrent_owner_change_is_visible_and_cannot_be_silently_overwritten(instance, tmp_path):
     path = project(tmp_path / "project", '[agents.worker]\nmemory_mb=1024\n')
     adopt(instance, review(instance, path, "selected"))
-    instance.apply(instance.policy.read_text().replace("memory_mb=1024", "memory_mb=2048").replace("memory_mb = 1024", "memory_mb = 2048"))
+    source = tomlkit.parse(instance.policy.read_text())
+    source["agents"]["alice"]["memory_mb"] = 2048
+    instance.apply(tomlkit.dumps(source))
     status = command(instance, "status", "selected")
     assert status["binding_drift"]["paths"] == [["agents", "alice", "memory_mb"]]
     assert status["agents"][0]["binding_state"] == "drift"
@@ -191,3 +209,69 @@ def test_live_list_refresh_stays_distinct_from_a_definition_or_authority_change(
     assert observed["live_policy"]["effective_lists"]["selected"] == ["new-list.test"]
     assert observed["declared"]["definition_drift"] is False
     assert observed["adopted"]["definition_id"] == definition
+
+
+def test_retiring_one_project_preserves_the_peer_and_shared_service_operations(tmp_path):
+    from tests.blackbox.installed_provider import POLICY, SERVICE
+    from tests.proxy_contracts.harness import request
+    from tests.proxy_contracts.test_gateway_redirect import _origin
+    from tests.proxy_contracts.test_native_policy_cli import native_instance
+
+    source = adoption.BASE + POLICY.replace('[hosts."*"]\negress = "deny"\n', '')
+    with _origin("127.0.0.1") as origin, native_instance(
+        tmp_path, source=source, source_fixture=True, link_binaries=True, services=True, agent_api=True,
+        parent_proxy=f"http://127.0.0.1:{origin.server_address[1]}",
+        service_sources={"proofspot.yaml": SERVICE},
+    ) as instance:
+        first = project(tmp_path / "first", '[agents.worker.services.proofspot]\ncapability="reader"\n')
+        second = project(tmp_path / "second", '[agents.worker.services.proofspot]\ncapability="reader"\n')
+        adopt(instance, review(instance, first, "first"))
+        adopt(instance, review(instance, second, "second", "bob"))
+        current = tomlkit.parse(instance.policy.read_text())
+        current["agents"]["bob"]["hosts"] = {"manual.test": {"egress": "allow"}}
+        instance.apply(tomlkit.dumps(current))
+
+        def permitted(agent):
+            service = instance.agent_api(agent, "/gateway/services")["authorized"]["proofspot"]
+            status, _, _ = request(instance.paths[agent], "http://proofspot.safeyolo.internal:8088/api/v1/value",
+                                   headers={"Authorization": f"Bearer {service['token']}"})
+            assert status == 200
+            denied, _, _ = request(instance.paths[agent], "http://proofspot.safeyolo.internal:8088/outside",
+                                   headers={"Authorization": f"Bearer {service['token']}"})
+            assert denied == 403
+
+        permitted("alice")
+        permitted("bob")
+        assert request(instance.paths["alice"], "http://inherited.test/")[0] == 200
+        observed = command(instance, "status", "first")
+        assert observed["services"]["services"][0]["state"] == "observed"
+        assert observed["grants"]["state"] == "observed"
+        adopt(instance, command(instance, "retire", "first"))
+        permitted("bob")
+        assert request(instance.paths["bob"], "http://manual.test/")[0] == 200
+        actual = tomllib.loads(instance.policy.read_text())
+        assert actual["agents"]["alice"]["agent_id"] == "ag-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        assert set(actual["project_bindings"]) == {"second"}
+        assert command(instance, "status", "second")["declared"]["definition_drift"] is False
+
+
+def test_accepted_maintained_feed_changes_decisions_without_readopting_project(feed_origin, feed_instance, tmp_path):
+    feed_origin.feed(feeds.FIRST, '"one"')
+    with feed_instance() as instance:
+        feeds.successful(instance.configure({"cadence_seconds": 86400}))
+        instance.json("start")
+        instance.apply(adoption.BASE + '\n[lists]\nbad={feed="test"}\n')
+        path = project(tmp_path / "project", '[hosts]\n"*"={egress="allow",unknown_creds="allow"}\n"$bad"={egress="deny"}\n')
+        adopt(instance, review(instance, path, "selected"))
+        before = command(instance, "status", "selected")
+        approvals = adoption.approval_count(instance)
+        assert instance.request("a.test") == 403
+        assert instance.request("e.test") == 200
+        feed_origin.feed(feeds.SECOND, '"two"')
+        instance.json("policy", "feeds", "refresh", "test")
+        instance.wait_for("accepted feed changes current decisions", lambda: instance.request("a.test") == 200 and instance.request("e.test") == 403)
+        after = command(instance, "status", "selected")
+        assert after["declared"]["definition_drift"] is False
+        assert after["adopted"]["candidate_id"] == before["adopted"]["candidate_id"]
+        assert after["live_policy"]["list_files"]["bad"]["active_snapshot"] != before["live_policy"]["list_files"]["bad"]["active_snapshot"]
+        assert adoption.approval_count(instance) == approvals

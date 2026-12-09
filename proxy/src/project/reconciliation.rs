@@ -164,7 +164,16 @@ async fn status(config: &Path, name: &str, options: &[String]) -> Result<Value, 
         }
         Err(error) => json!({"state":"unavailable","error":error.to_string()}),
     };
-    let live_policy = match admin(config, "/admin/policy", Method::GET, Value::Null).await {
+    let grants = match admin(config, "/admin/gateway/grants", Method::GET, Value::Null).await {
+        Ok(view) => {
+            json!({"state":"observed","grants":view["grants"].as_array().into_iter().flatten()
+            .filter(|grant| project.deployment.agents.values().any(|name| grant["agent"] == *name))
+            .collect::<Vec<_>>()})
+        }
+        Err(error) => json!({"state":"unavailable","error":error.to_string()}),
+    };
+    let live_policy = match admin(config, "/admin/policy/baseline", Method::GET, Value::Null).await
+    {
         Ok(policy) => {
             json!({"state":"observed","list_files":policy["list_files"],"effective_lists":policy["effective"]["lists"]})
         }
@@ -215,7 +224,7 @@ async fn status(config: &Path, name: &str, options: &[String]) -> Result<Value, 
         "observed_at":time::OffsetDateTime::now_utc().format(&time::format_description::well_known::Rfc3339)?,
         "declared":declared,"adopted":view["provenance"],"policy":view["observed_policy_state"],
         "binding_drift":view["binding_drift"],"shared_consumers":view["shared_consumers"],
-        "agents":agents,"services":services,"briefs":briefs,"factories":factories,"live_policy":live_policy,
+        "agents":agents,"services":services,"grants":grants,"briefs":briefs,"factories":factories,"live_policy":live_policy,
         "live_inputs":"Current feed data, budget consumption, credentials, revocation and expiry remain with their current owners. Source definitions and local authority bindings remain reviewed inputs."}),
     )
 }
@@ -260,9 +269,12 @@ async fn change(config: &Path, verb: &str, name: &str, options: &[String]) -> Re
             serde_json::from_value(current["assessment"]["project"].clone())?;
         let expected_revision = Some(project.revision());
         if let Some(id) = restore {
+            if !crate::approvals::pending::valid_id(id) {
+                return Err("select a canonical prior approval or request ID".into());
+            }
             let prior = admin(
                 config,
-                &format!("/admin/approvals/{}", crate::coord_tools::segment(id)),
+                &format!("/admin/approvals/{id}"),
                 Method::GET,
                 Value::Null,
             )
@@ -391,7 +403,7 @@ pub(super) async fn run(config: &Path, words: &[String]) -> Result<i32, Error> {
                     );
                 }
                 println!("Services, rooms and factories:");
-                for field in ["services", "briefs", "factories"] {
+                for field in ["services", "grants", "briefs", "factories"] {
                     crate::operator_commands::show_evidence_fields(&view[field], 2);
                 }
                 crate::operator_commands::show_evidence_fields(&view["shared_consumers"], 2);
