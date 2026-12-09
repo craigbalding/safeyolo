@@ -991,7 +991,15 @@ pub(crate) async fn launch(args: &[String]) -> Result<Option<i32>, Error> {
     outcome["adopted"] =
         json!(view["status"] == "approved" && view["result"]["status"] == "active");
     outcome["effective"] = view["result"]["status"].clone();
+    // A fresh unchanged review has matched the project against current saved
+    // policy. Host startup can add network slots after the original adoption.
+    let unchanged_project_is_active = view["project_status"] == "unchanged"
+        && view["observed_policy_state"]["saved_matches_active"] == true;
+    if unchanged_project_is_active {
+        super::lifecycle::check_agent_bindings(&host_platform::config_path(), &name).await?;
+    }
     if outcome["adopted"] == true
+        && !unchanged_project_is_active
         && view["observed_policy_state"]["recorded_result_is_current"] != true
     {
         outcome["effective"] = json!("changed_since_adoption");

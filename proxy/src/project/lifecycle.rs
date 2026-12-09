@@ -64,6 +64,12 @@ fn selected_agents(
     Ok(result)
 }
 
+pub(super) async fn check_agent_bindings(config: &Path, name: &str) -> Result<(), Error> {
+    let (project, identities) = adopted(config, name).await?;
+    selected_agents(&project, &identities)?;
+    Ok(())
+}
+
 fn brief_room<'a>(project: &'a Adoption, definition: &str) -> Result<&'a str, Error> {
     project.deployment.rooms.get(definition).map(String::as_str)
         .ok_or_else(||format!("brief {definition} needs a selected room; use project review --room {definition}=ROOM and adopt that binding").into())

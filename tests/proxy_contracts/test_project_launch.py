@@ -1,8 +1,8 @@
 """Project launch through the real native CLI, approval owner and terminal.
 
-Uses isolated proxy fixtures without guest/provider execution. Rust binaries are
-supplied once; changing these journeys invokes no Cargo. Lifecycle package and
-platform witnesses remain with their existing owners.
+Uses isolated proxy fixtures and an explicitly selected installed-host journey.
+Rust binaries are supplied once; changing these journeys invokes no Cargo.
+Live coding-provider witnesses remain with their existing owners.
 """
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ import re
 import sqlite3
 import subprocess
 import tomllib
+from pathlib import Path
 
 import pytest
 import tomlkit
@@ -153,6 +154,38 @@ def test_unchanged_review_reuses_adopted_choices_and_code_edits(instance, tmp_pa
     assert "project.test" in changes[0]["before"]["text"]
     assert "changed.test" in changes[0]["after"]["text"]
     assert "changed.test" not in instance.policy.read_text()
+
+
+@pytest.mark.parametrize("replace_identity", [False, True])
+def test_unchanged_launch_revalidates_current_policy_after_network_slot_allocation(instance, tmp_path, replace_identity):
+    path = project(tmp_path / "project")
+    reviewed = launch(instance, path, "--agent", "worker=alice", "--review-only")
+    adopted = instance.cli("project", "adopt", reviewed["approval_id"])
+    assert adopted.returncode == 0, (adopted.stdout, adopted.stderr)
+    count = approval_count(instance)
+    # First native startup assigns this host-owned field after project adoption.
+    current = tomlkit.parse(instance.policy.read_text())
+    current["agents"]["alice"]["network_slot"] = 0
+    if replace_identity:
+        current["agents"]["alice"]["agent_id"] = "ag-cccccccccccccccccccccccccccccccc"
+    instance.apply(tomlkit.dumps(current))
+    saved = instance.policy.read_bytes()
+    recovered = launch(instance, path, "--operation-id", reviewed["operation_id"],
+                       "--review-only", code=2)
+    assert recovered["workflow_status"] == "current_review_required"
+    if replace_identity:
+        refused = instance.cli("agent", "launch", "--project", str(path), "--review-only")
+        assert refused.returncode == 1
+        assert "no longer binds to adopted identity" in refused.stdout + refused.stderr
+        assert instance.policy.read_bytes() == saved and approval_count(instance) == count
+        return
+    repeated = launch(instance, path, "--review-only")
+    assert repeated["workflow_status"] == "unchanged"
+    assert repeated["effective"] == "active" and repeated["runtime"] == "unchecked"
+    assert repeated["approval_id"] == reviewed["approval_id"]
+    assert repeated["review"]["observed_policy_state"]["saved_matches_active"] is True
+    assert repeated["review"]["observed_policy_state"]["recorded_result_is_current"] is False
+    assert instance.policy.read_bytes() == saved and approval_count(instance) == count
 
 
 @pytest.mark.parametrize("saved_directory_changed", [False, True])
@@ -545,3 +578,92 @@ def test_factory_launch_retains_room_brief_review_and_explicit_start_boundary(tm
         assert json.loads(live.stdout)["markdown"] == "Later live operator direction."
         assert roles(instance) == before and approval_count(instance) == count
         assert not list(instance.root.glob("agents/*/current-launch.json"))
+
+
+def test_installed_launch(tmp_path):
+    """Choose, approve and repeat two agents on installed Linux/gVisor or macOS/VZ."""
+    assets = os.environ.get("SAFEYOLO_PROJECT_LAUNCH_PLATFORM_ASSETS")
+    if not assets:
+        pytest.skip("requires a disposable installed host and prepared guest inputs")
+    from tests.blackbox.execution_receipt import save
+    from tests.proxy_contracts.test_native_policy_cli import native_instance
+
+    report = {"steps": []}
+    observation = tmp_path / "installed-launch.json"
+    with native_instance(tmp_path, source=BASE, agent_api=True,
+                         platform_assets=Path(assets)) as installed:
+        workspace = tmp_path / "project"
+        workspace.mkdir()
+        script = tmp_path / "shell-host-setup.sh"
+        script.write_text('''#!/bin/sh
+set -eu
+/bin/mkdir -p "$SAFEYOLO_AGENT_HOME"
+printf '#!/bin/sh\\nexec /bin/bash\\n' > "$SAFEYOLO_AGENT_HOME/.safeyolo-command"
+/bin/chmod 700 "$SAFEYOLO_AGENT_HOME/.safeyolo-command"
+''')
+        script.chmod(0o700)
+        for name in ("alice", "bob"):
+            configured = installed.cli("agent", "configure", name, "--workspace", str(workspace),
+                                       "--launcher", "tmux-window", "--host-script", str(script))
+            assert configured.returncode == 0, (configured.stdout, configured.stderr)
+        installed.apply(installed.policy.read_text())
+        path = project(workspace, '[agents.worker]\n[agents.writer]\nmemory_mb=512\n',
+                       requirements=REQUIREMENTS)
+        # A local value overrides the permitted memory default. Fixed source
+        # requirements, existing authority and both selected identities remain.
+        options = ["--agent", "writer=bob", "--set", "memory=768"]
+        report["instance_dir"] = str(installed.root)
+        report["manifest"] = str(path)
+        report["cli_version"] = subprocess.check_output(
+            [str(installed.root / "bin/safeyolo"), "--version"], text=True).strip()
+        save(observation, report)
+        try:
+            with terminal(installed, ["agent", "launch", *options], cwd=workspace) as (process, fd, until):
+                until(b"local value")
+                os.write(fd, b"\n")
+                until(b"Agent number")
+                os.write(fd, b"1\n")
+                review = until(b"Project decision")
+                report["review"] = review.decode(errors="replace")
+                save(observation, report)
+                assert b"inherited.test" in review and b"selected/repository" in review
+                assert b"768" in review and b"local" in review
+                os.write(fd, b"a\n")
+                output = until(b"Project project: ready", timeout=120)
+                report["terminal_result"] = output.decode(errors="replace")
+                save(observation, report)
+                assert process.wait(timeout=10) == 0
+            count = approval_count(installed)
+            ready = installed.cli("agent", "launch", "--project", str(path), timeout=120)
+            report["steps"].append({"command": "repeat launch after first startup", "exit": ready.returncode,
+                                    "stdout": ready.stdout, "stderr": ready.stderr})
+            save(observation, report)
+            assert ready.returncode == 0, (ready.stdout, ready.stderr)
+            first = json.loads(ready.stdout)
+            assert first["workflow_status"] == "ready" and first["adopted"] is True
+            agents = first["runtime"]["agents"]
+            assert {agent["name"] for agent in agents} == {"alice", "bob"}
+            assert all(agent["readiness"]["ready"] for agent in agents)
+            identities = {agent["name"]: (agent["agent_id"], agent["runtime"]["run_id"],
+                                           agent["runtime"]["launch_id"]) for agent in agents}
+            assert approval_count(installed) == count
+            (workspace / "application.py").write_text("print('ordinary source edit')\n")
+            repeated = launch(installed, path)
+            report["repeat"] = repeated
+            save(observation, report)
+            assert repeated["workflow_status"] == "ready"
+            assert repeated["candidate"]["candidate_id"] == first["candidate"]["candidate_id"]
+            assert identities == {agent["name"]: (agent["agent_id"], agent["runtime"]["run_id"],
+                                                  agent["runtime"]["launch_id"])
+                                  for agent in repeated["runtime"]["agents"]}
+            assert all(agent["readiness"]["ready"] for agent in repeated["runtime"]["agents"])
+            assert approval_count(installed) == count
+            report["passed"] = True
+        finally:
+            report["cleanup"] = []
+            for name in ("alice", "bob"):
+                stopped = installed.cli("agent", "stop", name, timeout=60)
+                report["cleanup"].append({"agent": name, "exit": stopped.returncode,
+                                           "stdout": stopped.stdout, "stderr": stopped.stderr})
+                save(observation, report)
+            assert all(item["exit"] == 0 for item in report["cleanup"]), report["cleanup"]
