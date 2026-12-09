@@ -11,6 +11,8 @@ pub(crate) enum ExecutionOutcome {
 
 #[derive(Serialize, Deserialize)]
 pub(crate) struct Publication {
+    #[serde(default)]
+    pub context: context::Binding,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub artifact_base64: Option<String>,
     pub producer: Value,
@@ -134,6 +136,7 @@ pub(super) fn publish(
         .ok_or_else(|| conflict("target generation cannot advance"))?;
     work.target_ref = Some(target_ref);
     let publication = Publication {
+        context: context::binding(work),
         artifact_base64,
         producer: json!({"kind":actor.kind(),"id":actor.id()}),
         claim_generation: work.claim_generation,

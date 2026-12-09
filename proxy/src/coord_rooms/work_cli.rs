@@ -101,6 +101,17 @@ pub(super) async fn run(root: &Path, arguments: &[String]) -> Result<Value, Erro
                     "--reason",
                     "--operation-id",
                 ],
+                "select-context" => &[
+                    "--expected-version",
+                    "--expected-generation",
+                    "--expected-context-generation",
+                    "--record-set",
+                    "--record-id",
+                    "--owner",
+                    "--clear",
+                    "--reason",
+                    "--operation-id",
+                ],
                 "resolve-action" => &[
                     "--expected-version",
                     "--expected-generation",
@@ -128,6 +139,7 @@ pub(super) async fn run(root: &Path, arguments: &[String]) -> Result<Value, Erro
                     "--expected-generation",
                     "--expected-requirements-version",
                     "--expected-target-generation",
+                    "--expected-context-generation",
                     "--verdict",
                     "--summary",
                     "--evidence-refs",
@@ -157,6 +169,7 @@ pub(super) async fn run(root: &Path, arguments: &[String]) -> Result<Value, Erro
                 "complete" => &[
                     "--expected-version",
                     "--expected-generation",
+                    "--expected-context-generation",
                     "--short-result",
                     "--operation-id",
                 ],
@@ -187,6 +200,7 @@ pub(super) async fn run(root: &Path, arguments: &[String]) -> Result<Value, Erro
                 "expected_response_version",
                 "expected_requirements_version",
                 "expected_target_generation",
+                "expected_context_generation",
                 "version",
                 "target_generation",
                 "after_version",
@@ -216,11 +230,11 @@ pub(super) async fn run(root: &Path, arguments: &[String]) -> Result<Value, Erro
             .contains(&field.as_str())
             {
                 serde_json::from_str(value)?
-            } else if field == "independent" {
+            } else if field == "independent" || field == "clear" {
                 json!(
                     value
                         .parse::<bool>()
-                        .map_err(|_| "independent must be true or false")?
+                        .map_err(|_| format!("{field} must be true or false"))?
                 )
             } else {
                 json!(value)
@@ -407,11 +421,29 @@ pub(super) async fn run(root: &Path, arguments: &[String]) -> Result<Value, Erro
             | "recover-challenge-deciders"
             | "set-requirements"
             | "select-review"
+            | "select-context"
             | "decide-acceptance"
             | "resolve-action",
             [id],
         ) => {
             let operation = options.remove("operation_id");
+            if command == "select-context" {
+                let file = options.remove("record_set");
+                let owner = options.remove("owner");
+                let record_id = options.remove("record_id");
+                let clear = options.remove("clear");
+                let context = match (file, owner, record_id, clear) {
+                    (Some(file), Some(owner), Some(id), None) => {
+                        let bytes = std::fs::read(file.as_str().ok_or("record-set requires a file path")?)?;
+                        serde_json::to_value(work::context::Input::from_bytes(
+                            owner.as_str().unwrap().into(), id.as_str().unwrap().into(), &bytes,
+                        ))?
+                    }
+                    (None, None, None, Some(Value::Bool(true))) => Value::Null,
+                    _ => return Err("select-context requires --record-set FILE --owner NAME --record-id ID, or --clear true".into()),
+                };
+                options.insert("context".into(), context);
+            }
             options.insert("action".into(), json!(command.replace('-', "_")));
             options.insert("work_id".into(), json!(id));
             let mutation: Mutation = serde_json::from_value(Value::Object(options))?;

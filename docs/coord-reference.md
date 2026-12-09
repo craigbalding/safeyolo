@@ -99,6 +99,10 @@ choose the ID before the first attempt when you need ambiguous-result recovery.
 
 ## Claim durable work
 
+For optional exact outcome, criterion, profile and input selection, see
+[selected Work context](coord-context.md). Context amendments change current
+satisfaction without starting execution or transferring earlier acceptance.
+
 The [work walkthrough](coord-operations.md#claim-durable-work) covers creation,
 claims, candidates, review and completion. Local work treats `external_ref` as
 opaque. An external assignee or description never decides ownership.
