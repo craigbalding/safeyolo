@@ -387,7 +387,7 @@ def fixture_python(env: dict, code: str, *args: str):
 
 def ensure_nats(cli: Path, env: dict, client_port: int | None = None,
                 monitor_port: int | None = None) -> dict:
-    command = [str(cli), "coord", "start"]
+    command = [str(cli), "--json", "coord", "start"]
     for option, port in (("--client-port", client_port), ("--monitor-port", monitor_port)):
         if port is not None:
             command += [option, str(port)]
@@ -1167,7 +1167,7 @@ print(json.dumps({'native_grant_read':True,
         del revoked_policy["agents"]["alice"]["hosts"][f"{args.origin_host}:{origin.server_port}"]
         candidate = root / "revoked-host.toml"
         candidate.write_text(tomlkit.dumps(revoked_policy))
-        removed = json.loads(run([str(args.cli), "policy", "apply", str(candidate)], env))
+        removed = json.loads(run([str(args.cli), "--json", "policy", "apply", str(candidate)], env))
         check(removed.get("status") == "active", "native scoped host removal was not activated")
         candidate.unlink()
         host_policy = tomllib.loads((root / "policy.toml").read_text())
@@ -1320,7 +1320,7 @@ print(json.dumps({'native_grant_read':True,
             except Exception as exc:
                 print(f"cleanup failed: {type(exc).__name__}: {exc}", flush=True)
                 cleanup_errors.append(str(exc))
-        if nats_started:
+        if nats_started or (root / "data/coord/nats/process.json").is_file():
             try:
                 run([str(args.cli), "coord", "stop"], env)
             except Exception as exc:
