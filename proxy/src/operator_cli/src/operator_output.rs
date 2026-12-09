@@ -330,6 +330,9 @@ pub fn coord(value: &Value) -> Result<(), Error> {
     if json_requested() {
         return json(value);
     }
+    if value["record_action"].is_string() || value["schema"] == "safeyolo.record-export/v1" {
+        return record_output(value);
+    }
     if value["schema_version"] == 1 && value["events"].is_array() && value["work_id"].is_string() {
         return work_timeline(value);
     }
@@ -521,6 +524,86 @@ pub fn coord(value: &Value) -> Result<(), Error> {
             println!("Managed NATS is running; role readiness is separate.");
         }
         println!("Use --json for full receipts, permissions and evidence.");
+    }
+    Ok(())
+}
+
+fn record_output(value: &Value) -> Result<(), Error> {
+    field("Room", &value["room_name"]);
+    field("Custody namespace", &value["room_id"]);
+    field("Operation", &value["operation_id"]);
+    if let Some(items) = value["items"].as_array() {
+        if items.is_empty() {
+            println!("No records in this authorized snapshot.");
+        }
+        for item in items {
+            if item.get("source").is_some() {
+                field("Source", &item["source"]);
+                field("Relation", &item["relation"]);
+                field("Target", &item["target"]);
+            } else {
+                field("Reference", item.get("reference").unwrap_or(item));
+            }
+        }
+        field("Next page (--after)", &value["next_after"]);
+        field("Enumeration complete", &value["enumeration_complete"]);
+        field(
+            "Reference index complete",
+            &value["reference_index_complete"],
+        );
+        field(
+            "Dependencies resolved in this view",
+            &value["resolution_complete"],
+        );
+    } else if let Some(receipt) = value.get("receipt") {
+        println!("Retained record acquisition.");
+        for (label, key) in [
+            ("Receipt", "receipt_id"),
+            ("Owner", "owner"),
+            ("Set", "set"),
+            ("Submitting principal", "submitter"),
+            ("Collector", "collector"),
+            ("Original operation", "operation_id"),
+        ] {
+            field(label, &receipt[key]);
+        }
+        if value["publication"] == "unpublished" {
+            println!("Retained independently of Work publication and completion.");
+        }
+    } else if let Some(receipts) = value["receipts"].as_array() {
+        println!(
+            "Imported {} record sets. Source receipts retain reported attribution.",
+            receipts.len()
+        );
+        field("Source closure complete", &value["source_complete"]);
+        println!("No Work claim, review or acceptance was created.");
+    } else if value.get("record_set_base64").is_some() {
+        field("Owner", &value["owner"]);
+        field("Set", &value["set"]);
+        field(
+            "Reference index complete",
+            &value["reference_index_complete"],
+        );
+        println!("Use --json for the exact base64 record-set bytes.");
+    } else if value.get("record").is_some() {
+        field("Reference", &value["reference"]);
+        field(
+            "Reference index complete",
+            &value["reference_index_complete"],
+        );
+        field("Record", &value["record"]);
+    } else if value["schema"] == "safeyolo.record-export/v1" {
+        println!(
+            "Exported {} exact record sets.",
+            value["sets"].as_array().map_or(0, Vec::len)
+        );
+        field("Dependency closure complete", &value["complete"]);
+        for gap in value["gaps"].as_array().into_iter().flatten() {
+            field("Gap", gap);
+        }
+        println!("Use --json to save the complete export manifest.");
+    } else {
+        field("Rebuilt sets", &value["rebuilt_sets"]);
     }
     Ok(())
 }

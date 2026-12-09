@@ -417,6 +417,37 @@ impl Client {
         let room = segment(text(args, "room_name")?);
         let base = format!("/api/coord/rooms/{room}");
         let (method, path, body, timeout) = match name {
+            "retain_record_set"
+            | "import_records"
+            | "read_record_set"
+            | "read_record"
+            | "read_record_receipt"
+            | "read_record_operation"
+            | "query_records"
+            | "export_records" => {
+                let mut body = args
+                    .as_object()
+                    .ok_or("record arguments must be an object")?
+                    .clone();
+                body.remove("room_name");
+                let action = match name {
+                    "retain_record_set" => "retain",
+                    "import_records" => "import",
+                    "read_record_set" => "read_set",
+                    "read_record" => "read_record",
+                    "read_record_receipt" => "read_receipt",
+                    "read_record_operation" => "read_operation",
+                    "query_records" => "query",
+                    _ => "export",
+                };
+                body.insert("action".into(), json!(action));
+                (
+                    Method::POST,
+                    format!("{base}/records"),
+                    Value::Object(body),
+                    60.0,
+                )
+            }
             "create_signal" => {
                 let mut body = args
                     .as_object()
@@ -822,6 +853,60 @@ pub fn tools() -> Vec<Value> {
         result.push(json!({"name":name,"description":description,"inputSchema":{"type":"object","properties":properties,"required":required,"additionalProperties":false}}));
     };
     add(
+        "retain_record_set",
+        "Retain exact base64 UTF-8 safeyolo.record-set/v1 bytes in this room's custody namespace. Requires current send and receive, independently of any Work claim. The authenticated submitter and collector are retained; reported authors in bytes are unverified. Choose operation_id before writing. Equal bytes may deduplicate; distinct operation IDs retain distinct acquisitions. Retention neither publishes nor completes Work. Resolve an uncertain response with read_record_operation or identical original operands; never repeat external effects.",
+        json!({"room_name":string,"record_set_base64":string,"operation_id":string}),
+        &["room_name", "record_set_base64", "operation_id"],
+    );
+    add(
+        "read_record_operation",
+        "Recover your original durable record operation receipt by operation_id. Requires current receive access to every retained owner. Does not retry a write, publish a result or grant access.",
+        json!({"room_name":string,"operation_id":string}),
+        &["room_name", "operation_id"],
+    );
+    add(
+        "read_record_receipt",
+        "Read one exact retained acquisition receipt. Room receive permission is checked at the owning boundary; knowing the receipt ID grants no access.",
+        json!({"room_name":string,"receipt_id":string}),
+        &["room_name", "receipt_id"],
+    );
+    add(
+        "read_record_set",
+        "Read the exact base64 bytes for an authorized custody owner and set digest. A reference grants no access. Record bytes and reference-index completeness are distinct.",
+        json!({"room_name":string,"owner":string,"set":string}),
+        &["room_name", "owner", "set"],
+    );
+    add(
+        "read_record",
+        "Resolve one exact authorized record. The enclosing set digest binds its exact retained bytes; the parsed record is not a new byte identity or a truth judgment.",
+        json!({"room_name":string,"reference":record_ref}),
+        &["room_name", "reference"],
+    );
+    add(
+        "query_records",
+        "Enumerate sets, records or acquisition receipts in the selected room; or traverse references, dependents, supersedes and revisions across the caller's authorized view. Query.kind selects the operation. Graph queries require query.reference. Pages use an opaque stable snapshot, bounded limit 1..200 and next_after as query.after. Current access is rechecked on every page; changed access invalidates the cursor. Unpublished means no recorded supported Work reference publication. Empty, unindexed and unavailable dependencies are distinct; hidden nodes/edges/counts are not disclosed.",
+        json!({"room_name":string,"query":{"type":"object","properties":{
+            "kind":{"type":"string","enum":["sets","records","receipts","references","dependents","supersedes","revisions"]},
+            "reference":record_ref,"record_type":string,"relation":string,"unpublished":{"type":"boolean"},
+            "after":string,"limit":{"type":"integer","minimum":1,"maximum":200}},"additionalProperties":false}}),
+        &["room_name"],
+    );
+    add(
+        "export_records",
+        "Export a bounded dependency closure with exact set bytes and acquisition receipts. Roots require current owner access. The manifest identifies missing, unavailable, unindexed and excluded dependencies without exposing hidden reverse edges. Limits bound sets, bytes and receipts; completeness is against the authorized snapshot, never semantic sufficiency.",
+        json!({"room_name":string,"roots":{"type":"array","items":record_ref,"minItems":1,"maxItems":200},
+            "limits":{"type":"object","properties":{"max_sets":{"type":"integer","minimum":1,"maximum":200},
+                "max_bytes":{"type":"integer","minimum":1024,"maximum":4194304},
+                "max_receipts":{"type":"integer","minimum":1,"maximum":200}},"additionalProperties":false}}),
+        &["room_name", "roots"],
+    );
+    add(
+        "import_records",
+        "Import a bounded safeyolo.record-export/v1 manifest into its existing exact custody namespaces. Requires current send and receive for every owner. Preserves exact bytes and original receipts as reported source attribution; only the new local import collector is authenticated. Does not invent Work, claims, independent review or acceptance. Choose operation_id before writing and recover its original receipt after ambiguity.",
+        json!({"room_name":string,"export":{"type":"object"},"operation_id":string}),
+        &["room_name", "export", "operation_id"],
+    );
+    add(
         "read_lifecycle",
         "Read this worker's configured lifecycle and retained host observations. Saved settings, current activation, accepted stop request and verified resource release are separate facts. No other target or host administration is available.",
         json!({}),
@@ -944,8 +1029,8 @@ pub fn tools() -> Vec<Value> {
     );
     add(
         "select_work_context",
-        "Select or amend the root Work's optional exact context. Requires its current acceptance-amendment authority, or creator before requirements are selected, or operator. context contains an exact RecordRef and base64 UTF-8 safeyolo.record-set/v1 bytes with a selected safeyolo.work-context/v1 record; null explicitly clears selection. The authenticated author and reason are retained. Current Work/claim/context expectations and operation_id are required. Advances only context generation: no execution, claim, permission or earlier approval transfers. Read current Work after a stale response and reconcile retained results; select explicit continuation for further completed-work execution.",
-        json!({"room_name":string,"work_id":string,"expected_version":integer,"expected_generation":integer,"expected_context_generation":integer,"context":{"type":["object","null"],"properties":{"reference":record_ref,"record_set_base64":string},"required":["reference","record_set_base64"],"additionalProperties":false},"reason":string,"operation_id":string}),
+        "Select or amend the root Work's optional exact context. Requires its current acceptance-amendment authority, or creator before requirements are selected, or operator. context contains an exact RecordRef and optional base64 UTF-8 safeyolo.record-set/v1 bytes with a selected safeyolo.work-context/v1 record; omitting bytes resolves retained custody under current source access and shares those bytes with this Work room. null explicitly clears selection. The authenticated author and reason are retained. Current Work/claim/context expectations and operation_id are required. Advances only context generation: no execution, claim, permission or earlier approval transfers. Read current Work after a stale response and reconcile retained results; select explicit continuation for further completed-work execution.",
+        json!({"room_name":string,"work_id":string,"expected_version":integer,"expected_generation":integer,"expected_context_generation":integer,"context":{"type":["object","null"],"properties":{"reference":record_ref,"record_set_base64":string},"required":["reference"],"additionalProperties":false},"reason":string,"operation_id":string}),
         &[
             "room_name",
             "work_id",

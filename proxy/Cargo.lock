@@ -2814,6 +2814,7 @@ dependencies = [
  "safeyolo-operator-cli",
  "safeyolo-project",
  "safeyolo-python-json",
+ "safeyolo-records",
  "schemars",
  "serde",
  "serde_json",
@@ -2849,6 +2850,19 @@ dependencies = [
  "time",
  "toml_edit",
  "zeroize",
+]
+
+[[package]]
+name = "safeyolo-records"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "ring",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "uuid",
 ]
 
 [[package]]

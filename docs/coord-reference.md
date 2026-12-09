@@ -7,6 +7,10 @@ interface (CLI) commands as the host account that owns the installed instance. E
 `$HOME/.safeyolo`; select your actual root if it differs. Agents use their
 authenticated Model Context Protocol (MCP) tools inside the guest.
 
+For exact custody, receipt recovery, record queries and bounded closure export,
+see [shared immutable records](coord-records.md). Records remain optional and
+independent of Work publication and completion.
+
 ## Retry a membership change
 
 Run grant and revoke as the host account that owns the instance. Room `chat`

@@ -106,6 +106,7 @@ pub(super) async fn run(root: &Path, arguments: &[String]) -> Result<Value, Erro
                     "--expected-generation",
                     "--expected-context-generation",
                     "--record-set",
+                    "--set-digest",
                     "--record-id",
                     "--owner",
                     "--clear",
@@ -429,18 +430,20 @@ pub(super) async fn run(root: &Path, arguments: &[String]) -> Result<Value, Erro
             let operation = options.remove("operation_id");
             if command == "select-context" {
                 let file = options.remove("record_set");
+                let digest = options.remove("set_digest");
                 let owner = options.remove("owner");
                 let record_id = options.remove("record_id");
                 let clear = options.remove("clear");
-                let context = match (file, owner, record_id, clear) {
-                    (Some(file), Some(owner), Some(id), None) => {
+                let context = match (file, digest, owner, record_id, clear) {
+                    (Some(file), None, Some(owner), Some(id), None) => {
                         let bytes = std::fs::read(file.as_str().ok_or("record-set requires a file path")?)?;
                         serde_json::to_value(work::context::Input::from_bytes(
                             owner.as_str().unwrap().into(), id.as_str().unwrap().into(), &bytes,
                         ))?
                     }
-                    (None, None, None, Some(Value::Bool(true))) => Value::Null,
-                    _ => return Err("select-context requires --record-set FILE --owner NAME --record-id ID, or --clear true".into()),
+                    (None, Some(set), Some(owner), Some(id), None) => json!({"reference":{"owner":owner,"set":set,"id":id}}),
+                    (None, None, None, None, Some(Value::Bool(true))) => Value::Null,
+                    _ => return Err("select-context requires --record-set FILE or --set-digest DIGEST, with --owner and --record-id, or --clear true".into()),
                 };
                 options.insert("context".into(), context);
             }

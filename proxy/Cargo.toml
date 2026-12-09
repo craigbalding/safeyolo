@@ -7,8 +7,8 @@ publish = false
 license-file = "../LICENSE"
 
 [workspace]
-members = ["src/inspection", "src/operator_cli", "project", "python-json", "coord-timeline", "src/audit", "src/circuits", "src/guest_acquisition", "src/host_boot", "github-checks"]
-default-members = ["src/inspection", "src/operator_cli", ".", "project", "python-json", "coord-timeline", "src/audit", "src/circuits", "src/guest_acquisition", "src/host_boot", "github-checks"]
+members = ["src/inspection", "src/operator_cli", "project", "python-json", "coord-timeline", "records", "src/audit", "src/circuits", "src/guest_acquisition", "src/host_boot", "github-checks"]
+default-members = ["src/inspection", "src/operator_cli", ".", "project", "python-json", "coord-timeline", "records", "src/audit", "src/circuits", "src/guest_acquisition", "src/host_boot", "github-checks"]
 
 [profile.release.package.safeyolo-proxy]
 # Keep optimized proxy frames useful without rebuilding dependencies with debug info.
@@ -25,6 +25,7 @@ safeyolo-audit-log = { path = "src/audit" }
 safeyolo-project = { path = "project" }
 safeyolo-python-json = { path = "python-json" }
 safeyolo-coord-timeline = { path = "coord-timeline" }
+safeyolo-records = { path = "records" }
 safeyolo-host-executor = { path = "../host-executor" }
 async-nats = { version = "0.47", default-features = false, features = ["jetstream", "kv", "ring", "nuid", "server_2_10", "server_2_11", "server_2_12"] }
 base64 = "0.23"

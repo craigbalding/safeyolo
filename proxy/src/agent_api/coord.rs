@@ -43,6 +43,7 @@ pub(crate) mod federation;
 pub(crate) mod inventory;
 mod operational;
 pub(crate) mod outbox;
+mod records;
 pub(crate) mod signals;
 mod work;
 
@@ -2445,6 +2446,7 @@ fn route_parts(request: Request<'_>) -> Option<(String, &'static str)> {
         "state" => "state",
         "declarations" => "declarations",
         "work" => "work",
+        "records" => "records",
         "signals" => "signals",
         _ => return None,
     };
@@ -2557,9 +2559,11 @@ where
         super::route(request),
         "/api/coord/request-access" | "/api/coord/request-collaboration"
     ) || route_parts(request)
-        .is_some_and(|(_, op)| matches!(op, "declarations" | "work" | "signals"))
+        .is_some_and(|(_, op)| matches!(op, "declarations" | "work" | "signals" | "records"))
     {
-        let max_bytes = if route_parts(request).is_some_and(|(_, op)| op == "signals") {
+        let max_bytes = if route_parts(request).is_some_and(|(_, op)| op == "records") {
+            crate::coord_rooms::records::MAX_REQUEST_BYTES
+        } else if route_parts(request).is_some_and(|(_, op)| op == "signals") {
             crate::coord_rooms::signals::MAX_REQUEST_BYTES
         } else if route_parts(request).is_some_and(|(_, op)| op == "work") {
             crate::coord_rooms::work::MAX_REQUEST_BYTES
@@ -2878,6 +2882,9 @@ async fn respond_as(
         }
         "signals" => {
             signals::respond(request, context.client, &room_name, principal, payload).await
+        }
+        "records" => {
+            records::respond(request, context.client, &room_name, principal, payload).await
         }
         "join" => {
             if request.method != "POST" {

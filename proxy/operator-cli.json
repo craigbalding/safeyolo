@@ -6182,7 +6182,7 @@
     },
     {
       "path": "coord work select-context",
-      "args": "ROOM WORK_ID --expected-version N --expected-generation N --expected-context-generation N (--record-set FILE --owner NAME --record-id ID | --clear true) --reason TEXT --operation-id ID",
+      "args": "ROOM WORK_ID --expected-version N --expected-generation N --expected-context-generation N ((--record-set FILE | --set-digest DIGEST) --owner NAME --record-id ID | --clear true) --reason TEXT --operation-id ID",
       "purpose": "Select or amend the exact outcome, criteria, profile and inputs for a work item.",
       "options": [
         [
@@ -6259,7 +6259,7 @@
             "--record-id"
           ],
           "ID",
-          "Select a safeyolo.work-context/v1 record in the file."
+          "Select a safeyolo.work-context/v1 record in the exact set."
         ],
         [
           [
@@ -6267,6 +6267,13 @@
           ],
           "true",
           "Explicitly clear the selection while retaining its amendment history."
+        ],
+        [
+          [
+            "--set-digest"
+          ],
+          "DIGEST",
+          "Resolve a previously retained set under --owner; current receive access is required."
         ]
       ],
       "aliases": [],
@@ -6281,6 +6288,7 @@
       "one_of": [
         [
           "--record-set",
+          "--set-digest",
           "--clear"
         ]
       ],
@@ -6291,6 +6299,14 @@
         ],
         [
           "--record-set",
+          "--record-id"
+        ],
+        [
+          "--set-digest",
+          "--owner"
+        ],
+        [
+          "--set-digest",
           "--record-id"
         ]
       ]
@@ -9639,6 +9655,228 @@
         5,
         5
       ]
+    },
+    {
+      "path": "coord records retain",
+      "args": "ROOM FILE [--operation-id ID]",
+      "purpose": "Retain exact record-set bytes independently of Work publication.",
+      "options": [
+        [
+          [
+            "--operation-id"
+          ],
+          "ID",
+          "Use this ID and identical operands to recover an uncertain write. The command generates an ID when omitted; receipts retain it."
+        ]
+      ],
+      "aliases": [],
+      "example": "coord records retain planning observations.json",
+      "json": true,
+      "handler": "CoordRecordsRetain",
+      "positionals": [
+        2,
+        2
+      ]
+    },
+    {
+      "path": "coord records import",
+      "args": "ROOM FILE [--operation-id ID]",
+      "purpose": "Import exact exported sets and preserve source attribution as reported.",
+      "options": [
+        [
+          [
+            "--operation-id"
+          ],
+          "ID",
+          "Use this ID and identical operands to recover an uncertain write. The command generates an ID when omitted; receipts retain it."
+        ]
+      ],
+      "aliases": [],
+      "example": "coord records import planning closure.json",
+      "json": true,
+      "handler": "CoordRecordsImport",
+      "positionals": [
+        2,
+        2
+      ]
+    },
+    {
+      "path": "coord records show",
+      "args": "ROOM OWNER SET",
+      "purpose": "Read exact authorized record-set bytes.",
+      "options": [],
+      "aliases": [],
+      "example": "coord records show planning OWNER sha256:DIGEST",
+      "json": true,
+      "handler": "CoordRecordsShow",
+      "positionals": [
+        3,
+        3
+      ]
+    },
+    {
+      "path": "coord records record",
+      "args": "ROOM OWNER SET RECORD_ID",
+      "purpose": "Resolve one exact authorized record.",
+      "options": [],
+      "aliases": [],
+      "example": "coord records record planning OWNER sha256:DIGEST observation",
+      "json": true,
+      "handler": "CoordRecordsRecord",
+      "positionals": [
+        4,
+        4
+      ]
+    },
+    {
+      "path": "coord records receipt",
+      "args": "ROOM RECEIPT_ID",
+      "purpose": "Read one exact acquisition receipt.",
+      "options": [],
+      "aliases": [],
+      "example": "coord records receipt planning sha256:DIGEST",
+      "json": true,
+      "handler": "CoordRecordsReceipt",
+      "positionals": [
+        2,
+        2
+      ]
+    },
+    {
+      "path": "coord records operation",
+      "args": "ROOM OPERATION_ID",
+      "purpose": "Recover the original record operation receipt without retrying.",
+      "options": [],
+      "aliases": [],
+      "example": "coord records operation planning ORIGINAL_ID",
+      "json": true,
+      "handler": "CoordRecordsOperation",
+      "positionals": [
+        2,
+        2
+      ]
+    },
+    {
+      "path": "coord records list",
+      "args": "ROOM [--kind KIND] [--reference FILE] [--type TYPE] [--relation TYPE] [--unpublished true|false] [--after CURSOR] [--limit N]",
+      "purpose": "Query records and typed references at an authorized stable snapshot.",
+      "options": [
+        [
+          [
+            "--kind"
+          ],
+          "KIND",
+          "Select sets, records, receipts, references, dependents, supersedes or revisions."
+        ],
+        [
+          [
+            "--reference"
+          ],
+          "FILE",
+          "Read an exact RecordRef JSON object for a graph query."
+        ],
+        [
+          [
+            "--type"
+          ],
+          "TYPE",
+          "Filter record enumeration by exact record type."
+        ],
+        [
+          [
+            "--relation"
+          ],
+          "TYPE",
+          "Filter graph edges by exact relation."
+        ],
+        [
+          [
+            "--unpublished"
+          ],
+          "true|false",
+          "Select sets without a recorded supported Work reference publication."
+        ],
+        [
+          [
+            "--after"
+          ],
+          "CURSOR",
+          "Continue with next_after from the same authorized snapshot."
+        ],
+        [
+          [
+            "--limit"
+          ],
+          "N",
+          "Return 1..200 items; default 50."
+        ]
+      ],
+      "aliases": [],
+      "example": "coord records list planning --kind receipts --unpublished true",
+      "json": true,
+      "handler": "CoordRecordsList",
+      "positionals": [
+        1,
+        1
+      ]
+    },
+    {
+      "path": "coord records export",
+      "args": "ROOM ROOTS_FILE [--max-sets N] [--max-bytes N] [--max-receipts N]",
+      "purpose": "Export an exact bounded dependency closure with explicit gaps.",
+      "options": [
+        [
+          [
+            "--max-sets"
+          ],
+          "N",
+          "Bound included sets to 1..200; default 50."
+        ],
+        [
+          [
+            "--max-bytes"
+          ],
+          "N",
+          "Bound manifest bytes to 1024..4194304; default 1048576."
+        ],
+        [
+          [
+            "--max-receipts"
+          ],
+          "N",
+          "Bound included acquisitions to 1..200; default 200."
+        ]
+      ],
+      "aliases": [],
+      "example": "coord records export planning roots.json",
+      "json": true,
+      "handler": "CoordRecordsExport",
+      "positionals": [
+        2,
+        2
+      ]
+    },
+    {
+      "path": "coord records rebuild",
+      "args": "ROOM [--operation-id ID]",
+      "purpose": "Rebuild record indexes from canonical exact bytes; retained facts and Work are unchanged.",
+      "options": [
+        [
+          [
+            "--operation-id"
+          ],
+          "ID",
+          "Use this ID and identical operands to recover an uncertain write. The command generates an ID when omitted; receipts retain it."
+        ]
+      ],
+      "aliases": [],
+      "example": "coord records rebuild planning",
+      "json": true,
+      "handler": "CoordRecordsRebuild",
+      "positionals": [
+        1,
+        1
+      ]
     }
   ],
   "outputs": {
@@ -11569,7 +11807,8 @@
       "support": "Inspect scoped support access and operations.",
       "tls": "Inspect certificates and TLS settings.",
       "tls passthrough": "Manage TLS passthrough rules.",
-      "traffic": "Inspect retained connection evidence."
+      "traffic": "Inspect retained connection evidence.",
+      "coord records": "Retain, resolve, query and export immutable records."
     },
     "global_descriptions": {
       "--instance-dir": "Select an instance directory.",

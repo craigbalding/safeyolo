@@ -12,7 +12,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from check import AnalysisError, analyze
+from check import AnalysisError, analyze, source_paths
 
 ROOT = Path(__file__).resolve().parents[2]
 SEMGREP = ROOT / "tools/acceptance/.venv/bin/semgrep"
@@ -34,6 +34,20 @@ failure = "Deny locally"
 tests = ["tools/assurance/test_check.py"]
 symbols = ["proxy/src/lib.rs::authorize", "cli/src/safeyolo/launcher.py::launch"]
 """
+
+
+class SourceScope(unittest.TestCase):
+    def test_record_component_keeps_production_and_private_test_boundaries(self) -> None:
+        with tempfile.TemporaryDirectory(dir=Path.home() / ".cache") as directory:
+            root = Path(directory)
+            for name in ("proxy/src/lib.rs", "cli/src/safeyolo/launcher.py",
+                         "proxy/records/src/lib.rs", "proxy/records/src/tests.rs"):
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("")
+            paths = source_paths(root)
+            self.assertIn("proxy/records/src/lib.rs", paths)
+            self.assertNotIn("proxy/records/src/tests.rs", paths)
 
 
 class DriftControls(unittest.TestCase):
