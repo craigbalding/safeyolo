@@ -12,6 +12,7 @@ import re
 import sqlite3
 import subprocess
 import tomllib
+from pathlib import Path
 
 import pytest
 import tomlkit
@@ -545,3 +546,93 @@ def test_factory_launch_retains_room_brief_review_and_explicit_start_boundary(tm
         assert json.loads(live.stdout)["markdown"] == "Later live operator direction."
         assert roles(instance) == before and approval_count(instance) == count
         assert not list(instance.root.glob("agents/*/current-launch.json"))
+
+
+def test_installed_terminal_launch_runs_and_reuses_the_selected_agents(tmp_path):
+    """Use the explicitly selected installed Linux/gVisor or macOS/VZ venue."""
+    assets = os.environ.get("SAFEYOLO_PROJECT_LAUNCH_PLATFORM_ASSETS")
+    if not assets:
+        pytest.skip("requires a disposable installed host and prepared guest inputs")
+    from tests.blackbox.execution_receipt import save
+    from tests.proxy_contracts.test_native_policy_cli import native_instance
+
+    report = {"steps": []}
+    observation = tmp_path / "installed-launch.json"
+    with native_instance(tmp_path, source=BASE, agent_api=True,
+                         platform_assets=Path(assets)) as installed:
+        installed.environment["PATH"] += os.pathsep + os.defpath
+        workspace = tmp_path / "project"
+        workspace.mkdir()
+        script = tmp_path / "shell-host-setup.sh"
+        script.write_text('''#!/bin/sh
+set -eu
+/bin/mkdir -p "$SAFEYOLO_AGENT_HOME"
+printf '#!/bin/sh\\nexec /bin/bash\\n' > "$SAFEYOLO_AGENT_HOME/.safeyolo-command"
+/bin/chmod 700 "$SAFEYOLO_AGENT_HOME/.safeyolo-command"
+''')
+        script.chmod(0o700)
+        for name in ("alice", "bob"):
+            configured = installed.cli("agent", "configure", name, "--workspace", str(workspace),
+                                       "--launcher", "tmux-window", "--host-script", str(script))
+            assert configured.returncode == 0, (configured.stdout, configured.stderr)
+        installed.apply(installed.policy.read_text())
+        path = project(workspace, '[agents.worker]\n[agents.writer]\nmemory_mb=512\n',
+                       requirements=REQUIREMENTS)
+        # A local value overrides the permitted memory default. Fixed source
+        # requirements, existing authority and both selected identities remain.
+        options = ["--agent", "writer=bob", "--set", "memory=768"]
+        report["instance_dir"] = str(installed.root)
+        report["manifest"] = str(path)
+        report["cli_version"] = subprocess.check_output(
+            [str(installed.root / "bin/safeyolo"), "--version"], text=True).strip()
+        save(observation, report)
+        try:
+            with terminal(installed, ["agent", "launch", *options], cwd=workspace) as (process, fd, until):
+                until(b"local value")
+                os.write(fd, b"\n")
+                until(b"Agent number")
+                os.write(fd, b"1\n")
+                review = until(b"Project decision")
+                report["review"] = review.decode(errors="replace")
+                save(observation, report)
+                assert b"inherited.test" in review and b"selected/repository" in review
+                assert b"768" in review and b"local" in review
+                operation = re.search(rb"Project review operation: (req-[a-f0-9]{32})", review).group(1).decode()
+                os.write(fd, b"a\n")
+                output = until(b"Project project: ready", timeout=120)
+                report["terminal_result"] = output.decode(errors="replace")
+                save(observation, report)
+                assert process.wait(timeout=10) == 0
+            ready = installed.cli("agent", "launch", "--operation-id", operation, timeout=120)
+            report["steps"].append({"command": "resume original operation", "exit": ready.returncode,
+                                    "stdout": ready.stdout, "stderr": ready.stderr})
+            save(observation, report)
+            assert ready.returncode == 0, (ready.stdout, ready.stderr)
+            first = json.loads(ready.stdout)
+            assert first["workflow_status"] == "ready" and first["adopted"] is True
+            agents = first["runtime"]["agents"]
+            assert {agent["name"] for agent in agents} == {"alice", "bob"}
+            assert all(agent["readiness"]["ready"] for agent in agents)
+            identities = {agent["name"]: (agent["agent_id"], agent["runtime"]["run_id"],
+                                           agent["runtime"]["launch_id"]) for agent in agents}
+            count = approval_count(installed)
+            (workspace / "application.py").write_text("print('ordinary source edit')\n")
+            repeated = launch(installed, path)
+            report["repeat"] = repeated
+            save(observation, report)
+            assert repeated["workflow_status"] == "ready"
+            assert repeated["candidate"]["candidate_id"] == first["candidate"]["candidate_id"]
+            assert identities == {agent["name"]: (agent["agent_id"], agent["runtime"]["run_id"],
+                                                  agent["runtime"]["launch_id"])
+                                  for agent in repeated["runtime"]["agents"]}
+            assert all(agent["readiness"]["ready"] for agent in repeated["runtime"]["agents"])
+            assert approval_count(installed) == count
+            report["passed"] = True
+        finally:
+            report["cleanup"] = []
+            for name in ("alice", "bob"):
+                stopped = installed.cli("agent", "stop", name, timeout=60)
+                report["cleanup"].append({"agent": name, "exit": stopped.returncode,
+                                           "stdout": stopped.stdout, "stderr": stopped.stderr})
+                save(observation, report)
+            assert all(item["exit"] == 0 for item in report["cleanup"])
