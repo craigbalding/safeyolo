@@ -99,7 +99,13 @@ jobs:
           scripts/install_oras.sh "$RUNNER_TEMP/test-tools"
           printf '%s\n' "$RUNNER_TEMP/test-tools" >> "$GITHUB_PATH"
       - name: Prepare the supported systrap host
-        run: tests/blackbox/prepare-systrap-host.sh
+        run: |
+          tests/blackbox/prepare-systrap-host.sh
+          # The installed containment harness serves its owned DNS canary on
+          # UDP 53. Let the ordinary test user bind it on this disposable VM.
+          if (( $(sysctl -n net.ipv4.ip_unprivileged_port_start) > 53 )); then
+            sudo -n sysctl -w net.ipv4.ip_unprivileged_port_start=53
+          fi
       - name: Freeze and download retained inputs
         shell: bash
         env:
