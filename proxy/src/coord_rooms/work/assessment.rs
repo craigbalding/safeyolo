@@ -381,18 +381,39 @@ pub(crate) fn read(
     let room_id = authorize(&tx, room, actor, false)?;
     let work = current(&tx, &room_id, work_id)?;
     let evaluation = evaluate(&tx, &work, actor, now())?;
+    let acceptance_status = acceptance::status(&tx, &work)?;
     let mut rechecks = Vec::new();
     if let Some(requirements) = &work.acceptance_requirements {
         for required in &requirements.checks {
             let review = current(&tx, &room_id, &required.work_id)?;
             let reviewer = review.check.as_ref().map(|check| &check.reviewer);
-            let action = match review.state.as_str() {
-                "done" => Some("continue_work"),
-                "open" if reviewer.is_some_and(|p| p.kind == "agent") => Some("claim_work"),
-                "open" | "claimed" => Some("answer_check"),
+            let replacement_required = review.state == "cancelled"
+                || acceptance_status["obligations"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .any(|obligation| {
+                        obligation["work_id"] == review.work_id
+                            && matches!(
+                                obligation["status"].as_str(),
+                                Some(
+                                    "stale_context"
+                                        | "stale_subject"
+                                        | "assignment_changed"
+                                        | "ineligible_reviewer"
+                                )
+                            )
+                    });
+            let action = match (replacement_required, review.state.as_str()) {
+                (true, _) => None,
+                (false, "done") => Some("continue_work"),
+                (false, "open") if reviewer.is_some_and(|p| p.kind == "agent") => {
+                    Some("claim_work")
+                }
+                (false, "open" | "claimed") => Some("answer_check"),
                 _ => None,
             };
-            let authority = if review.state == "done" {
+            let authority = if replacement_required || review.state == "done" {
                 json!(requirements.authorities)
             } else {
                 json!(reviewer.into_iter().collect::<Vec<_>>())
@@ -401,14 +422,14 @@ pub(crate) fn read(
                 json!({"work_id":review.work_id,"expected_version":review.version,
                 "expected_generation":review.claim_generation,"action":action,
                 "authority":authority,"state":review.state,
-                "replacement_required":review.state == "cancelled"}),
+                "replacement_required":replacement_required}),
             );
         }
     }
     Ok(
         json!({"work_id":work.work_id,"room_id":room_id,"target_generation":work.target_generation,
         "context":context::binding(&work),"evaluation":evaluation,"native_rechecks":rechecks,
-        "acceptance_status":acceptance::status(&tx,&work)?,"effects":"none"}),
+        "acceptance_status":acceptance_status,"effects":"none"}),
     )
 }
 

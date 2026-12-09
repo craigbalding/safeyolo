@@ -222,7 +222,11 @@ def test_criterion_coverage_negative_delivery_and_required_review_renewal(tmp_pa
         # optional suggestions do not become a new acceptance gate.
         work = publish_assessment(instance, work, "exhausted", review={"disposition": "blocked", "budget_exhausted": True,
             "required_repairs": ["Resolve the contradictory input"], "suggestions": ["Rephrase the title"]})
-        assert "review_unresolved" in finding_codes(applicability(instance, work))
+        report = applicability(instance, work)
+        assert "review_unresolved" in finding_codes(report)
+        assert report["native_rechecks"][0]["replacement_required"]
+        assert report["native_rechecks"][0]["action"] is None
+        assert report["native_rechecks"][0]["authority"] == [OPERATOR]
 
 
 def test_exact_contributions_bind_authorized_dimensions_and_expose_cycles(tmp_path):

@@ -269,7 +269,10 @@ next native operation. A completed required check uses `continue_work` under
 the root's current amendment authority. Its requester alone cannot renew it.
 Renewal makes review pending; the old answer cannot satisfy it. The retained
 reviewer settles the new attempt with `answer_check`. New outputs use exact
-generation review. These reads and hints never select a retry or repeat effects.
+generation review. Cancelled or stale required reviews report
+`replacement_required` under the root's amendment authority. They do not suggest
+continuing or answering a review of the wrong output or context.
+These reads and hints never select a retry or repeat effects.
 
 ## Current limits
 
