@@ -594,14 +594,7 @@ def test_installed_launch(tmp_path):
                          platform_assets=Path(assets)) as installed:
         workspace = tmp_path / "project"
         workspace.mkdir()
-        script = tmp_path / "shell-host-setup.sh"
-        script.write_text('''#!/bin/sh
-set -eu
-/bin/mkdir -p "$SAFEYOLO_AGENT_HOME"
-printf '#!/bin/sh\\nexec /bin/bash\\n' > "$SAFEYOLO_AGENT_HOME/.safeyolo-command"
-/bin/chmod 700 "$SAFEYOLO_AGENT_HOME/.safeyolo-command"
-''')
-        script.chmod(0o700)
+        script = installed.root / "assets/contrib/mise-shell-host-setup.sh"
         for name in ("alice", "bob"):
             configured = installed.cli("agent", "configure", name, "--workspace", str(workspace),
                                        "--launcher", "tmux-window", "--host-script", str(script))
@@ -667,3 +660,112 @@ printf '#!/bin/sh\\nexec /bin/bash\\n' > "$SAFEYOLO_AGENT_HOME/.safeyolo-command
                                            "stdout": stopped.stdout, "stderr": stopped.stderr})
                 save(observation, report)
             assert all(item["exit"] == 0 for item in report["cleanup"]), report["cleanup"]
+
+
+def test_installed_factory_launch(tmp_path):
+    """Activate a stopped, prepared disposable Factory through project launch."""
+    supplied = os.environ.get("SAFEYOLO_FACTORY_ACCEPTANCE_ROOT")
+    source = os.environ.get("SAFEYOLO_FACTORY_ACCEPTANCE_SOURCE")
+    if not supplied or not source:
+        pytest.skip("requires the existing prepared installed Factory root and source")
+    import hashlib
+    import time
+    from types import SimpleNamespace
+
+    from tests.blackbox.execution_receipt import save
+    from tests.proxy_contracts.test_native_project_cli import manifest
+
+    root = Path(supplied).resolve()
+    source = Path(source).resolve()
+    factory = tomllib.loads(source.read_text())
+    name = factory["name"]
+    agents = {role["agent"] for role in factory["roles"].values()}
+    environment = os.environ | {"SAFEYOLO_HOME": str(root), "SAFEYOLO_CONFIG_DIR": str(root),
+                                "SAFEYOLO_NATIVE_CONFIG_PATH": str(root / "config.toml"),
+                                "PATH": os.pathsep.join((str(root / "bin"), os.defpath))}
+    installed = SimpleNamespace(root=root, environment=environment)
+    report = {"instance_dir": str(root), "factory_source": str(source), "steps": []}
+    observation = tmp_path / "installed-factory-launch.json"
+    save(observation, report)
+
+    def command(*words):
+        started = time.monotonic()
+        result = subprocess.run([str(root / "bin/safeyolo"), "--instance-dir", str(root),
+                                 "--json", *words], env=environment, capture_output=True,
+                                text=True, timeout=180)
+        report["steps"].append({"command": list(words), "exit": result.returncode,
+                                "seconds": time.monotonic() - started,
+                                "stdout": result.stdout, "stderr": result.stderr})
+        save(observation, report)
+        return result
+
+    def role_runtimes(diagnosis):
+        return {entry["agent"]: entry.get("observation", {}).get("runtime", entry.get("runtime"))
+                for entry in diagnosis["checks"] if entry["component"] == "role"}
+
+    # This explicit fixture is owned by the caller. Refuse an active or unknown
+    # role before exercising startup or the test's normal stop control.
+    before = json.loads(command("factory", "doctor", name).stdout)
+    runtimes = role_runtimes(before)
+    assert set(runtimes) == agents
+    assert all(runtime["runtime_state"] in ("stopped", "missing") for runtime in runtimes.values()), before
+    policy = tomllib.loads((root / "policy.toml").read_text())
+    identities = {agent: policy["agents"][agent]["agent_id"] for agent in agents}
+    workspace = tmp_path / "integrated-factory"
+    workspace.mkdir()
+    assert workspace.name not in policy.get("project_bindings", {}), "inspect the original deployment before retrying"
+    bindings = tmp_path / "private.toml"
+    bindings.write_text('schema="safeyolo.project-bindings/v1"\n[sources]\n'
+                        + f'fixture={json.dumps(str(source.parent))}\n')
+    pins = "[pins]\n" + "".join(
+        json.dumps("fixture:" + contract) + "="
+        + json.dumps(hashlib.sha256((source.parent / contract).read_bytes()).hexdigest()) + "\n"
+        for contract in sorted({role["contract"] for role in factory["roles"].values()}))
+    path = manifest(workspace, definition("workers", "factory", source.name, source="fixture",
+                                        pin=hashlib.sha256(source.read_bytes()).hexdigest()) + pins)
+    options = ["--project", str(path), "--bindings", str(bindings)]
+    for agent in sorted(agents):
+        options += ["--agent", f"{agent}={agent}"]
+    source_check = command("project", "check", str(path), "--bindings", str(bindings))
+    assert source_check.returncode == 0, (source_check.stdout, source_check.stderr)
+    assert json.loads(source_check.stdout)["status"] == "resolved"
+    try:
+        started = time.monotonic()
+        with terminal(installed, ["agent", "launch", *options, "--confirm-fresh-identity"],
+                      cwd=workspace) as (process, fd, until):
+            review = until(b"Project decision")
+            report["terminal_review"] = review.decode(errors="replace")
+            save(observation, report)
+            assert str(root).encode() in review
+            assert all(agent.encode() in review for agent in agents)
+            os.write(fd, b"a\n")
+            output = until(b"Project integrated-factory: ready", timeout=180)
+            report["terminal_result"] = output.decode(errors="replace")
+            report["terminal_seconds"] = time.monotonic() - started
+            save(observation, report)
+            assert process.wait(timeout=10) == 0
+        doctor = command("factory", "doctor", name)
+        assert doctor.returncode == 0, (doctor.stdout, doctor.stderr)
+        observed = json.loads(doctor.stdout)
+        assert observed["status"] == "ready"
+        running = role_runtimes(observed)
+        assert set(running) == agents
+        assert all(runtime["agent_state"] == "running" for runtime in running.values())
+        assert all(runtime["runtime_state"] == "running" for runtime in running.values())
+        selected = command("project", "show", workspace.name)
+        assert selected.returncode == 0, (selected.stdout, selected.stderr)
+        selected = json.loads(selected.stdout)
+        assert selected["status"] == "approved" and selected["control_status"] == "retained"
+        assert selected["observed_policy_state"]["saved_matches_active"] is True
+        assert selected["observed_policy_state"]["recorded_result_is_current"] is True
+        assert {entry["name"]: entry["agent_id"] for entry in selected["agent_bindings"].values()} == identities
+    finally:
+        stopped = command("factory", "stop", name)
+        after = json.loads(command("factory", "doctor", name).stdout)
+        report["cleanup"] = role_runtimes(after)
+        save(observation, report)
+        assert stopped.returncode == 0, (stopped.stdout, stopped.stderr)
+        assert set(report["cleanup"]) == agents
+        assert all(runtime["runtime_state"] == "stopped" for runtime in report["cleanup"].values()), after
+    report["passed"] = True
+    save(observation, report)
