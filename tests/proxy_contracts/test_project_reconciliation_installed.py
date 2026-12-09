@@ -27,10 +27,21 @@ from tests.proxy_contracts import test_project_reconciliation as reconciliation
 from tests.proxy_contracts.harness import request
 from tests.proxy_contracts.test_native_policy_cli import native_instance
 from tests.proxy_contracts.test_native_project_cli import definition
-from tests.proxy_contracts.test_project_adoption import BASE, approval_count, project
+from tests.proxy_contracts.test_project_adoption import BASE, project
 
 feed_origin = feeds.feed_origin
 git_metadata = reconciliation.git_metadata
+
+
+def project_approval_ids(instance):
+    # Denied service routes retain gateway challenges in this same database.
+    # Compare project approval identities to detect readoption or replacement.
+    with sqlite3.connect(instance.root / "data/approvals.sqlite3") as connection:
+        return [row[0] for row in connection.execute(
+            "SELECT approval_id FROM approvals "
+            "WHERE json_extract(record, '$.authority.action.kind')='policy_change' "
+            "AND json_extract(record, '$.authority.action.project_action') IN ('adopt', 'retire') "
+            "ORDER BY approval_id")]
 
 
 @pytest.mark.parametrize("with_guests", [False, True], ids=["owners", "installed"])
@@ -172,7 +183,8 @@ def test_two_projects_and_worktrees(tmp_path, git_metadata, feed_origin, _binary
             assert len(failed["briefs"]) == 1 and len(failed["rooms"]) == 2
             prepared_command = instance.root / "agents/alice/home/.safeyolo-command"
             staged_time = prepared_command.stat().st_mtime_ns
-            count = approval_count(instance)
+            approvals = retain("initial project approvals", project_approval_ids(instance))
+            assert approvals == sorted(item["approval_id"] for item in (selected, peer, independent))
             # Inspect the original adopted review before repairing its owner and
             # resuming the same deployment. Completed setup and rooms are reused.
             assert cli("approvals", "show", selected_operation)["status"] == "approved"
@@ -182,7 +194,8 @@ def test_two_projects_and_worktrees(tmp_path, git_metadata, feed_origin, _binary
             assert resumed["candidate_id"] == failed["candidate_id"]
             assert resumed["agents"][0]["preparation"]["reused"] is True
             assert prepared_command.stat().st_mtime_ns == staged_time
-            assert len(resumed["briefs"]) == 2 and approval_count(instance) == count
+            assert len(resumed["briefs"]) == 2
+            assert retain("project approvals after recovery", project_approval_ids(instance)) == approvals
             project_command("prepare", "second")
             project_command("prepare", "other")
 
@@ -207,7 +220,8 @@ def test_two_projects_and_worktrees(tmp_path, git_metadata, feed_origin, _binary
             project_command("prepare", "first")
             unchanged = status("first")
             assert unchanged["declared"]["definition_drift"] is False
-            assert unchanged["adopted"]["candidate_id"] == candidate and approval_count(instance) == count
+            assert unchanged["adopted"]["candidate_id"] == candidate
+            assert retain("project approvals after source edit", project_approval_ids(instance)) == approvals
             assert http("alice", "http://inherited.test/") == 200
 
             original_bindings = bindings.read_text()
@@ -239,7 +253,7 @@ def test_two_projects_and_worktrees(tmp_path, git_metadata, feed_origin, _binary
             assert http("alice", "http://updated.test/") == 200
             assert http("bob", "http://manual.test/") == 200
 
-            count = approval_count(instance)
+            approvals = project_approval_ids(instance)
             assert http("alice", "http://a.test/") == 403 and http("alice", "http://e.test/") == 200
             snapshot = updated["live_policy"]["list_files"]["bad"]["active_snapshot"]
             feed_origin.feed(feeds.SECOND, '"two"')
@@ -252,7 +266,7 @@ def test_two_projects_and_worktrees(tmp_path, git_metadata, feed_origin, _binary
             assert refreshed["adopted"]["candidate_id"] == updated["adopted"]["candidate_id"]
             assert refreshed["declared"]["definition_drift"] is False
             assert refreshed["live_policy"]["list_files"]["bad"]["active_snapshot"] != snapshot
-            assert approval_count(instance) == count
+            assert retain("project approvals after feed refresh", project_approval_ids(instance)) == approvals
             retain("maintained feed decisions", {"a.test": 200, "e.test": 403})
 
             retirement = project_command("retire", "first")

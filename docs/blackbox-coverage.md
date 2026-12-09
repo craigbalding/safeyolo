@@ -308,7 +308,7 @@ Metadata lives in [`controls.toml`](../tests/blackbox/controls.toml). The [assur
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-project-lifecycle-py).
 - [tests/proxy_contracts/test_project_reconciliation.py](../tests/proxy_contracts/test_project_reconciliation.py#L56) — Matching native CLI/proxy; owned preparation, room, approval and gateway state; source fixtures do not boot a guest. Evidence: Existing CLI, PTY and NATS drivers; adopted identities, reviewed updates and retirement, shared contributions, original-operation recovery, runtime observations, local memory, exact Factory contracts and brief revisions.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-project-reconciliation-py).
-- [tests/proxy_contracts/test_project_reconciliation_installed.py](../tests/proxy_contracts/test_project_reconciliation_installed.py#L37) — Matching native owners; the explicitly selected installed case adds two live Linux/gVisor guests with prepared platform inputs. Evidence: Three bound deployments across two projects and two worktrees; shared service operations, broader existing authority, local binding and definition drift, deliberate update, original-operation recovery, maintained-feed decisions and scoped retirement; retained guest identities and cleanup.
+- [tests/proxy_contracts/test_project_reconciliation_installed.py](../tests/proxy_contracts/test_project_reconciliation_installed.py#L48) — Matching native owners; the explicitly selected installed case adds two live Linux/gVisor guests with prepared platform inputs. Evidence: Three bound deployments across two projects and two worktrees; shared service operations, broader existing authority, local binding and definition drift, deliberate update, original-operation recovery, maintained-feed decisions and scoped retirement; retained guest identities and cleanup.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-project-reconciliation-installed-py).
 
 ### BB-07 — Credential authorization / redirects
@@ -1022,7 +1022,7 @@ Metadata lives in [`controls.toml`](../tests/blackbox/controls.toml). The [assur
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-project-lifecycle-py).
 - [tests/proxy_contracts/test_project_reconciliation.py](../tests/proxy_contracts/test_project_reconciliation.py#L56) — Matching native CLI/proxy; owned preparation, room, approval and gateway state; source fixtures do not boot a guest. Evidence: Existing CLI, PTY and NATS drivers; adopted identities, reviewed updates and retirement, shared contributions, original-operation recovery, runtime observations, local memory, exact Factory contracts and brief revisions.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-project-reconciliation-py).
-- [tests/proxy_contracts/test_project_reconciliation_installed.py](../tests/proxy_contracts/test_project_reconciliation_installed.py#L37) — Matching native owners; the explicitly selected installed case adds two live Linux/gVisor guests with prepared platform inputs. Evidence: Three bound deployments across two projects and two worktrees; shared service operations, broader existing authority, local binding and definition drift, deliberate update, original-operation recovery, maintained-feed decisions and scoped retirement; retained guest identities and cleanup.
+- [tests/proxy_contracts/test_project_reconciliation_installed.py](../tests/proxy_contracts/test_project_reconciliation_installed.py#L48) — Matching native owners; the explicitly selected installed case adds two live Linux/gVisor guests with prepared platform inputs. Evidence: Three bound deployments across two projects and two worktrees; shared service operations, broader existing authority, local binding and definition drift, deliberate update, original-operation recovery, maintained-feed decisions and scoped retirement; retained guest identities and cleanup.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-project-reconciliation-installed-py).
 - [proxy/project/src/lifecycle.rs](../proxy/project/src/lifecycle.rs#L147) — Production project component; read-only settings and readiness classification. Evidence: Private identity, fixed-model and authentication/readiness controls; no runtime claim.
   Exact identities: [source inventory](#witness-proxy-project-src-lifecycle-rs-lifecycle-tests).
@@ -4246,7 +4246,7 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 
 Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
 
-- [`tests/proxy_contracts/test_project_reconciliation_installed.py::test_two_projects_and_worktrees`](../tests/proxy_contracts/test_project_reconciliation_installed.py#L37)
+- [`tests/proxy_contracts/test_project_reconciliation_installed.py::test_two_projects_and_worktrees`](../tests/proxy_contracts/test_project_reconciliation_installed.py#L48)
 
 <a id="witness-proxy-project-src-lifecycle-rs-lifecycle-tests"></a>
 ### [`proxy/project/src/lifecycle.rs`](../proxy/project/src/lifecycle.rs)
