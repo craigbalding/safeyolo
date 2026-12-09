@@ -3,7 +3,7 @@
 
 Use the current installed CLI and its exact --install-commit.
 No agent is booted: this is installed host composition, not guest isolation.
-Each return process must read durable state, reset process-local task policy,
+Each return process must read durable state, enforce any active task policy,
 and enforce revocations before deliberately restoring access.
 
 The procedure uses four native process lifetimes. Historical cross-backend
@@ -66,7 +66,7 @@ else:
     from native_credentials import native_cli, store_credential
 
 BODY = b"owned-r638-response-needle\n"
-TASK_ID = "r638-process-local"
+TASK_ID = "r638-continuity"
 
 
 class PreparationError(RuntimeError):
@@ -1023,25 +1023,28 @@ print(json.dumps({'test_context':'removed_after_flow'}))
               "Python rollback changed CA/HMAC identity")
         private_file(root / "data/credentials.enc")
         private_file(hmac)
+        task_status, retained_task = admin(root, "GET", f"/admin/policy/task/{TASK_ID}")
+        check(task_status == 200 and retained_task.get("policy") == task_policy,
+              "replacement did not restore the registered task policy")
+        before = len(origin.seen)
+        replacement_task_status, _ = request(alice, "GET", task_target)
+        check(replacement_task_status == 403 and len(origin.seen) == before,
+              "replacement did not enforce the restored active task policy")
+        task_status, cleared = admin(root, "DELETE", f"/admin/policy/task/{TASK_ID}")
+        check(task_status == 200 and cleared.get("status") == "cleared",
+              "replacement did not clear the restored task policy")
         replacement_circuit_status, replacement_circuit = json_request(alice, "GET", "/circuits", agent_token)
         check(replacement_circuit_status == 200 and
               replacement_circuit.get("domains", {}).get(args.origin_host, {}).get("state") == "open",
               f"replacement native process did not load native open circuit: {replacement_circuit_status} {replacement_circuit}")
         before = len(origin.seen)
         replacement_headers = {}
-        replacement_blocked_status, replacement_body = request(
+        replacement_blocked_status, _ = request(
             alice, "GET", f"http://{args.origin_host}:{origin.server_port}/old-circuit-blocked",
             response_headers=replacement_headers)
-        print(f"Replacement network reason={json.loads(replacement_body).get('reason')!r}, "
-              f"task registration HTTP={admin(root, 'GET', f'/admin/policy/task/{TASK_ID}')[0]}",
-              flush=True)
-        print(f"Replacement blocker={replacement_headers.get('x-blocked-by')}, "
-              f"scoped egress={tomllib.loads((root / 'policy.toml').read_text())['agents']['alice']['hosts'].get(f'{args.origin_host}:{origin.server_port}', {}).get('egress')}",
-              flush=True)
-        print(f"Replacement circuit status={replacement_blocked_status}, "
-              f"origin delivery count={len(origin.seen) - before}", flush=True)
         check(replacement_blocked_status == 503 and len(origin.seen) == before,
-              "replacement native process open circuit reached origin")
+              f"replacement open circuit check got HTTP {replacement_blocked_status}, "
+              f"blocked_by={replacement_headers.get('x-blocked-by')}, origin_delta={len(origin.seen) - before}")
         reset_status, reset = admin(root, "POST", "/admin/circuit-breaker/reset",
                                     {"host": args.origin_host})
         check(reset_status == 200, f"replacement native process circuit reset failed: {reset_status} {reset}")
@@ -1050,11 +1053,10 @@ print(json.dumps({'test_context':'removed_after_flow'}))
         check(replacement_recovered_status == 200 and old_recovered == BODY,
               "replacement native process circuit reset did not restore origin use")
         task_status, _ = admin(root, "GET", f"/admin/policy/task/{TASK_ID}")
-        check(task_status == 404, "replacement native process inherited the native task registration")
+        check(task_status == 404, "replacement retained the cleared task registration")
         old_task_status, old_task_body = request(alice, "GET", task_target)
         check(old_task_status == 200 and old_task_body == BODY,
-              "replacement native process inherited the native active task overlay")
-        replacement_initial_task_status = old_task_status
+              "replacement did not restore access after clearing the task and resetting the circuit")
         policy_before_old_task = sha(root / "policy.toml")
         task_status, old_registered = admin(root, "PUT", f"/admin/policy/task/{TASK_ID}",
                                             {"policy": task_policy})
@@ -1184,7 +1186,7 @@ print(json.dumps({'native_grant_read':True,
         check(f"{args.origin_host}:{origin.server_port}" not in host_policy["agents"]["alice"].get("hosts", {}),
               "replacement native process writer did not revoke scoped host approval")
         print(json.dumps({"native_replacement": stages[-1], "gateway_status": replacement_gateway_status,
-                          "task_reset_status": replacement_initial_task_status,
+                          "retained_task_status": replacement_task_status,
                           "gateway_response": summary_value(old_gateway_bytes),
                           "replacement_consumer": replacement_read, "oauth_provider_calls": len(oauth.seen),
                           "coord": replacement_coord_read,
@@ -1208,10 +1210,12 @@ print(json.dumps({'native_grant_read':True,
         receipt.checkpoint('replacement')
         stages.append(start(active, root, env, args.rust_revision))
         check(stages[-1]["pid"] != stages[1]["pid"], "return reused the first Rust process")
-        task_status, _ = admin(root, "GET", f"/admin/policy/task/{TASK_ID}")
-        check(task_status == 404, "fresh Rust inherited the prior process task registration")
-        task_status, _ = admin(root, "POST", f"/admin/policy/task/{TASK_ID}/activate")
-        check(task_status == 404, "fresh Rust activated a task from a prior process")
+        task_status, retained_task = admin(root, "GET", f"/admin/policy/task/{TASK_ID}")
+        check(task_status == 200 and retained_task.get("policy") == task_policy,
+              "return process did not restore the registered task policy")
+        task_status, cleared = admin(root, "DELETE", f"/admin/policy/task/{TASK_ID}")
+        check(task_status == 200 and cleared.get("status") == "cleared",
+              "return process did not clear the restored task policy")
         check(ca_files(root) == ca_snapshot and sha(hmac) == initial_state["hmac_sha256"]
               and key_fingerprint(hmac) == initial_state["hmac_fingerprint"],
               "return Rust changed CA/HMAC identity")
@@ -1300,7 +1304,7 @@ print(json.dumps({'native_grant_read':True,
                           "regranted_status": final_status, "response": summary_value(final_bytes),
                           "replacement_flow_tag_read": True, "coord_messages": len(returned_coord["messages"]),
                           "circuit_reset_status": return_circuit_status,
-                          "task_reset_status": return_task_status,
+                          "task_cleared_status": return_task_status,
                           "oauth_provider_calls": len(oauth.seen),
                           "ca_hmac_unchanged": True,
                           "provider_owned_lease": lease["state"],
@@ -1315,14 +1319,6 @@ print(json.dumps({'native_grant_read':True,
               "native replacement reused a prior process identity")
         receipt.checkpoint('return')
     finally:
-        original = sys.exception()
-        if original is not None:
-            trace = original.__traceback__
-            while trace is not None:
-                frame = trace.tb_frame
-                print(f"Continuity primary failure: {type(original).__name__} "
-                      f"at {frame.f_code.co_name}:{trace.tb_lineno}", flush=True)
-                trace = trace.tb_next
         cleanup_errors = []
         if active is not None:
             try:
@@ -1346,9 +1342,9 @@ print(json.dumps({'native_grant_read':True,
             if (_pid_alive(stage["pid"]) and _process_start_token(stage["pid"]) ==
                     stage["runtime"]["receipt"]["start_token"]):
                 cleanup_errors.append(f"owned native process {stage['pid']} is still live")
-        for marker in ("ready.json", "coord/nats/process.json"):
-            if (root / "data" / marker).exists():
-                cleanup_errors.append(f"owned runtime marker remains: {marker}")
+        if any((root / "data" / marker).exists() for marker in (
+                "ready.json", "coord/nats/process.json")):
+            cleanup_errors.append("owned runtime marker remains")
         if cleanup_errors:
             raise PreparationError("owned cleanup failed: " + "; ".join(cleanup_errors))
     receipt.checkpoint("cleanup")
