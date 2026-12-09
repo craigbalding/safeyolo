@@ -5,8 +5,10 @@ Works or have no Work. The maintained Rust library is `safeyolo-records`.
 Its SQLite adapter shares the instance's Coord transaction and operation
 ledger. The CLI, Agent API and Model Context Protocol (MCP) use that adapter.
 The source interfaces are `safeyolo.record-set/v1` and
-`safeyolo.record-export/v1`. The first supported installable release remains
-pending; source support does not establish an installed capability.
+`safeyolo.record-export/v1`. The first installable release and its platform
+qualification are listed in the
+[domain adoption guide](coord-adoption.md#release-and-package-qualification).
+Source support does not establish support in an older installed instance.
 The [domain adoption guide](coord-adoption.md) combines custody, exact Work
 contributions and independent assessment through runnable native-client examples.
 
