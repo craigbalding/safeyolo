@@ -10,6 +10,8 @@ import pty
 import subprocess
 import time
 
+import pytest
+
 from tests.proxy_contracts.test_native_coord_operator import ROOM, cli, coord_room_instance, wait_terminal_exit
 
 ALICE = {"kind": "agent", "id": "ag-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}
@@ -351,6 +353,61 @@ def test_material_basis_selective_updates_expiry_and_current_revision(tmp_path):
         work = select(instance, work, path, "current-revision-context")
         work = publish_assessment(instance, work, "current-revision-output")
         assert "selected_revision_changed" in finding_codes(applicability(instance, work))
+
+
+@pytest.mark.parametrize("support_kind", ["inline_domain", "retained_domain", "shared"])
+def test_required_basis_closure_controls_native_acceptance(tmp_path, support_kind):
+    from tests.proxy_contracts.test_native_records import ref, retain
+
+    with coord_room_instance(tmp_path, source_fixture=True) as instance:
+        work = new_work(instance, "basis-closure")
+        path = criterion_context(tmp_path / "basis-context.json")
+        work = select(instance, work, path, "basis-context")
+        work = owner_command(instance, "set-requirements", work, "--expected-requirements-version", "0",
+                             "--authorities", json.dumps([OPERATOR]), "--deciders", json.dumps([BOB]),
+                             "--independent", "true", "--reason", "Independent basis review", "--operation-id", "basis-policy")
+        source = record_input({"schema": "safeyolo.record-set/v1", "records": [{
+            "id": "source", "type": "safeyolo.observation/v1", "data": {"text": "The source is retained"}}]},
+                              owner=work["room_id"], record_id="source")
+        missing = source["reference"]
+        bridge = {"id": "bridge", "type": "venue.analysis/v1", "data": {"a": missing}}
+        schemas = {"venue.analysis/v1": [{"pointer": "/a", "relation": "basis"}]}
+        if support_kind == "shared":
+            bridge = {"id": "bridge", "type": "safeyolo.observation/v1",
+                      "data": {"text": "The analysis relies on a source", "basis": [missing]}}
+        support = {"local": "bridge"}
+        extra = [bridge]
+        if support_kind == "retained_domain":
+            retained = retain(instance, json.dumps({"schema": "safeyolo.record-set/v1",
+                "reference_schemas": schemas, "records": [bridge]}).encode(), "retain-bridge")["receipt"]
+            support = ref(retained, "bridge")
+            extra = []
+        payload = assessed_publication(work, "basis-output", rows=[{
+            "id": "available", "rule": "Assess honestly", "disposition": "unverified",
+            "rationale": "The analysis relies on the exact source", "support": [support]}], extra=extra)
+        data = json.loads(base64.b64decode(payload["assessment"]["record_set_base64"]))
+        data["reference_schemas"] = schemas
+        payload["assessment"] = record_input(data)
+        work = mcp(instance, "alice", "publish_work_output", payload)["work"]
+        report = applicability(instance, work)
+        assert report["evaluation"]["accounted"]
+        assert not report["evaluation"]["eligible"]
+        assert report["evaluation"]["applicability"] == "unknown"
+        assert any(row["code"] == "unavailable_basis" and row["reference"] == missing
+                   for row in report["evaluation"]["findings"])
+        shown = cli(instance, "work", "show", ROOM, work["work_id"], "--applicability", "true")
+        assert shown.returncode == 0, shown.stderr
+        assert "unavailable_basis" in shown.stdout
+        mcp(instance, "bob", "decide_work_acceptance", acceptance(work, "missing-basis-approval"),
+            error="criterion evaluation")
+        assert mcp(instance, "bob", "read_work", {"work_id": work["work_id"]})["acceptance_status"]["state"] != "accepted"
+
+        retain(instance, base64.b64decode(source["record_set_base64"]), "retain-source")
+        report = applicability(instance, work)
+        assert report["evaluation"]["eligible"]
+        assert report["evaluation"]["applicability"] == "current"
+        work = mcp(instance, "bob", "decide_work_acceptance", acceptance(work, "resolved-basis-approval"))["work"]
+        assert mcp(instance, "bob", "read_work", {"work_id": work["work_id"]})["acceptance_status"]["state"] == "accepted"
 
 
 def test_criterion_acceptance_revalidates_current_source_access(tmp_path):

@@ -190,6 +190,7 @@ pub struct Resolved {
     pub record_type: String,
     pub data: Value,
     pub reference_index_complete: bool,
+    pub edges: Vec<Edge>,
     pub submitters: Vec<Principal>,
     pub superseded: bool,
 }
@@ -346,6 +347,15 @@ impl<F: FnMut(&RecordRef) -> Result<Option<Resolved>, Error>> Walk<'_, F> {
             );
         }
         if !SHARED_TYPES.contains(&record.record_type.as_str()) {
+            self.active.insert(reference.clone());
+            for edge in record.edges {
+                // Reverse uses and supersession preserve history; neither is
+                // a required justification for this exact domain record.
+                if !matches!(edge.relation.as_str(), "used_by" | "supersedes") {
+                    self.record(edge.target, result)?;
+                }
+            }
+            self.active.remove(&reference);
             return Ok(());
         }
         let statement: Statement = serde_json::from_value(record.data)?;

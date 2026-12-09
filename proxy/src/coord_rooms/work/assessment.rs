@@ -127,15 +127,16 @@ impl Resolver<'_> {
             let (_, set) =
                 safeyolo_records::decode_set(&input.record_set_base64, Some(&reference.set))?;
             if let Some(record) = set.records.iter().find(|r| r.id == reference.id) {
-                let complete = set
+                let indexed = set
                     .index(&reference.owner, &reference.set)?
-                    .iter()
+                    .into_iter()
                     .find(|r| r.id == reference.id)
-                    .is_some_and(|r| r.complete);
+                    .expect("a record is present in its exact set index");
                 value = Some(Resolved {
                     record_type: record.record_type.clone(),
                     data: serde_json::from_str(record.data.get())?,
-                    reference_index_complete: complete,
+                    reference_index_complete: indexed.complete,
+                    edges: indexed.edges,
                     submitters: vec![submitter.clone()],
                     superseded: false,
                 });

@@ -226,6 +226,12 @@ impl<'a> Store<'a> {
         reference: &RecordRef,
     ) -> Result<assessment::Resolved, Error> {
         let value = self.record(view, reference)?;
+        let edges = self.conn.prepare(
+            "SELECT relation,target_owner,target_digest,target_id FROM record_edges WHERE owner=?1 AND digest=?2 AND id=?3")?
+            .query_map(params![reference.owner,reference.set,reference.id], |r| Ok(Edge {
+                source: reference.clone(), relation: r.get(0)?,
+                target: RecordRef {owner:r.get(1)?,set:r.get(2)?,id:r.get(3)?},
+            }))?.collect::<Result<Vec<_>,_>>()?;
         let submitters = self.conn.prepare(
             "SELECT DISTINCT json_extract(document,'$.submitter.kind'),json_extract(document,'$.submitter.id') FROM record_acquisitions WHERE owner=?1 AND digest=?2 LIMIT 200")?
             .query_map(params![reference.owner,reference.set], |r| Ok(Principal {kind:r.get(0)?,id:r.get(1)?}))?
@@ -240,6 +246,7 @@ impl<'a> Store<'a> {
             record_type: value["record"]["type"].as_str().unwrap().into(),
             data: value["record"]["data"].clone(),
             reference_index_complete: value["reference_index_complete"].as_bool().unwrap(),
+            edges,
             submitters,
             superseded,
         })

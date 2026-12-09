@@ -120,6 +120,7 @@ fn reliance_keeps_assumption_and_freshness_is_local_to_the_use() {
                 json!({"text":"Retained observation"})
             },
             reference_index_complete: true,
+            edges: vec![],
             submitters: vec![Principal {
                 kind: "agent".into(),
                 id: "collector".into(),
@@ -149,6 +150,7 @@ fn reliance_keeps_assumption_and_freshness_is_local_to_the_use() {
                 json!({"text":"Historical observation"})
             },
             reference_index_complete: true,
+            edges: vec![],
             submitters: vec![Principal {
                 kind: "agent".into(),
                 id: "collector".into(),
@@ -178,6 +180,7 @@ fn material_requirements_do_not_depend_on_the_asserted_basis_label() {
                 record_type: "safeyolo.claim/v1".into(),
                 data: json!({"text":"A material premise","basis_kind":basis,"material":true}),
                 reference_index_complete: true,
+                edges: vec![],
                 submitters: vec![],
                 superseded: false,
             }))
@@ -209,6 +212,7 @@ fn bounded_review_and_unknown_reference_coverage_cannot_approve() {
             record_type: "example.opaque/v1".into(),
             data: json!({}),
             reference_index_complete: false,
+            edges: vec![],
             submitters: vec![],
             superseded: false,
         }))
@@ -224,6 +228,65 @@ fn bounded_review_and_unknown_reference_coverage_cannot_approve() {
     profile.premises.clear();
     assessment.review.budget_exhausted = false;
     assert!(evaluate_with(&profile, &assessment, |_| Ok(None)).eligible);
+}
+
+#[test]
+fn declared_domain_closure_preserves_optional_links_cycles_and_budgets() {
+    for (relation, target, budget, expected) in [
+        ("basis", Value::Null, 50, None),
+        (
+            "basis",
+            json!(reference("missing")),
+            50,
+            Some("unavailable_basis"),
+        ),
+        (
+            "depends_on",
+            json!({"local":"root"}),
+            50,
+            Some("circular_basis"),
+        ),
+        (
+            "source",
+            json!({"local":"leaf"}),
+            1,
+            Some("record_budget_exhausted"),
+        ),
+        ("basis", json!({"local":"leaf"}), 50, None),
+        ("used_by", json!(reference("missing")), 50, None),
+        ("supersedes", json!(reference("missing")), 50, None),
+    ] {
+        let conn = super::tests::db();
+        let bytes = json!({"schema":"safeyolo.record-set/v1",
+            "reference_schemas":{"venue.analysis/v1":[{"pointer":"/a","relation":relation}],
+                "venue.source/v1":[]},
+            "records":[{"id":"root","type":"venue.analysis/v1","data":{"a":target}},
+                {"id":"leaf","type":"venue.source/v1","data":{}}]})
+        .to_string()
+        .into_bytes();
+        super::tests::retain(&conn, "planning", &bytes, "domain-closure");
+        let root = super::tests::reference("planning", &bytes, "root");
+        let mut profile = profile();
+        profile.premises = vec![RecordLink::Exact(root)];
+        profile.max_records = budget;
+        let view = super::tests::view(&["planning"]);
+        let result = evaluate_with(&profile, &assessment(), |reference| {
+            match Store::new(&conn).assessment_record(&view, reference) {
+                Ok(record) => Ok(Some(record)),
+                Err(Error(404, _)) => Ok(None),
+                Err(error) => Err(error),
+            }
+        });
+        assert_eq!(
+            result.eligible,
+            expected.is_none(),
+            "{relation}: {:?}",
+            codes(&result)
+        );
+        if let Some(code) = expected {
+            assert!(codes(&result).contains(&code), "{relation}");
+        }
+    }
 }
 
 #[test]
