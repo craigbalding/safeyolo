@@ -20,6 +20,8 @@ pub(crate) const SCHEMA_VERSION: u32 = 14;
 pub(crate) const COLLABORATION_MAX_ENVELOPE_BYTES: usize = 8 * 1024 * 1024;
 pub(crate) mod brief;
 mod inventory;
+pub(crate) mod records;
+mod records_cli;
 pub(crate) mod room_status;
 pub(crate) mod signals;
 mod signals_cli;
@@ -149,6 +151,7 @@ pub fn bootstrap(root: &Path) -> Result<(), Error> {
         transaction.execute_batch(include_str!("coord_work_upgrade_6.sql"))?;
     }
     transaction.execute_batch(include_str!("coord_work_schema.sql"))?;
+    transaction.execute_batch(safeyolo_records::SCHEMA)?;
     transaction.execute_batch(safeyolo_coord_timeline::SCHEMA)?;
     transaction.execute_batch(include_str!("coord_signal_schema.sql"))?;
     transaction.execute_batch(include_str!("coord_operational_schema.sql"))?;
@@ -1107,6 +1110,13 @@ pub async fn run(config: &Path, arguments: &[String]) -> Result<(), Error> {
             return timeline_cli::run(root, arguments).await;
         }
         [kind, arguments @ ..] if kind == "work" => work_cli::run(root, arguments).await?,
+        [kind, options @ ..]
+            if kind == "records" && (options.is_empty() || options == ["--help"]) =>
+        {
+            println!("{}", crate::cli_spec::usage::COORD_RECORDS);
+            return Ok(());
+        }
+        [kind, arguments @ ..] if kind == "records" => records_cli::run(root, arguments)?,
         [kind, options @ ..]
             if kind == "signal" && (options.is_empty() || options == ["--help"]) =>
         {

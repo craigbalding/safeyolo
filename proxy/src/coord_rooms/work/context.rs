@@ -1,55 +1,14 @@
 //! Exact selected intent. References identify bytes; they grant no access or effects.
 use super::*;
-use base64::{Engine, engine::general_purpose::STANDARD};
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct RecordRef {
-    pub owner: String,
-    pub set: String,
-    pub id: String,
-}
+pub(crate) use safeyolo_records::{RecordLink, RecordRef};
 
-impl RecordRef {
-    fn validate(&self) -> Result<(), WorkError> {
-        if self.owner.trim().is_empty()
-            || self.id.trim().is_empty()
-            || !self.set.strip_prefix("sha256:").is_some_and(|s| {
-                s.len() == 64
-                    && s.bytes()
-                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-            })
-        {
-            return Err(invalid(
-                "record references require owner, id and set sha256:<64 lowercase hex digits>",
-            ));
-        }
-        Ok(())
-    }
-}
-
-/// Hash the decoded UTF-8 bytes exactly, without JSON normalization.
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Input {
     pub reference: RecordRef,
+    #[serde(default)]
     pub record_set_base64: String,
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RecordSet {
-    schema: String,
-    records: Vec<Record>,
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Record {
-    id: String,
-    #[serde(rename = "type")]
-    record_type: String,
-    data: Box<serde_json::value::RawValue>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -57,13 +16,6 @@ struct Record {
 pub(crate) struct Criterion {
     pub id: String,
     pub requirement: String,
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(untagged, deny_unknown_fields)]
-pub(crate) enum RecordLink {
-    Exact(RecordRef),
-    Local { local: String },
 }
 
 #[derive(Serialize, Deserialize)]
@@ -80,42 +32,18 @@ pub(crate) struct Context {
 
 impl Input {
     pub(crate) fn from_bytes(owner: String, id: String, bytes: &[u8]) -> Self {
+        let input = safeyolo_records::Input::from_bytes(owner, id, bytes);
         Self {
-            reference: RecordRef {
-                owner,
-                id,
-                set: format!("sha256:{}", crate::policy::checks::content_digest(bytes)),
-            },
-            record_set_base64: STANDARD.encode(bytes),
+            reference: input.reference,
+            record_set_base64: input.record_set_base64,
         }
     }
     pub(super) fn context(&self) -> Result<Context, WorkError> {
         self.reference.validate()?;
-        let bytes = STANDARD
-            .decode(&self.record_set_base64)
-            .map_err(|_| invalid("record_set_base64 must encode a UTF-8 record set"))?;
-        if self.reference.set != format!("sha256:{}", crate::policy::checks::content_digest(&bytes))
-        {
-            return Err(invalid(
-                "record set digest does not match the decoded exact bytes",
-            ));
-        }
-        let set: RecordSet = serde_json::from_slice(&bytes)
-            .map_err(|e| invalid(&format!("invalid record set: {e}")))?;
-        if set.schema != "safeyolo.record-set/v1" {
-            return Err(invalid("record set schema must be safeyolo.record-set/v1"));
-        }
-        let mut ids = std::collections::BTreeSet::new();
-        for record in &set.records {
-            if record.id.trim().is_empty()
-                || !ids.insert(&record.id)
-                || record.record_type.trim().is_empty()
-            {
-                return Err(invalid(
-                    "record IDs must be nonempty and distinct; record types must be nonempty",
-                ));
-            }
-        }
+        let (_, set) =
+            safeyolo_records::decode_set(&self.record_set_base64, Some(&self.reference.set))?;
+        let ids: std::collections::BTreeSet<_> =
+            set.records.iter().map(|record| &record.id).collect();
         let record = set
             .records
             .iter()
@@ -210,11 +138,14 @@ pub(super) fn expect(work: &Work, expected: Option<i64>) -> Result<(), WorkError
     Ok(())
 }
 
+// Keep the exact selection operands together at the authority boundary.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn select(
+    conn: &Connection,
     work: &mut Work,
     actor: Actor<'_>,
     expected_context_generation: i64,
-    input: Option<Input>,
+    mut input: Option<Input>,
     reason: String,
     at: i64,
 ) -> Result<(), WorkError> {
@@ -232,7 +163,8 @@ pub(super) fn select(
     }
     expect(work, Some(expected_context_generation))?;
     subjects::evidence(&reason, &[])?;
-    if let Some(input) = &input {
+    if let Some(input) = &mut input {
+        super::super::records::resolve_context(conn, actor, input)?;
         input.context()?;
     }
     let selection = Selection {

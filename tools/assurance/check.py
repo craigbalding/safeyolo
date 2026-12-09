@@ -41,6 +41,7 @@ INPUT_FILES = (
     "proxy/Cargo.lock",
     "proxy/build.rs",
     "proxy/python-json/Cargo.toml",
+    "proxy/records/Cargo.toml",
     "proxy/rust-toolchain.toml",
     "pyproject.toml",
     "uv.lock",
@@ -51,7 +52,7 @@ INPUT_FILES = (
     "cli/src/safeyolo/guest-proxy-forwarder.sh",
 )
 INPUT_DIRS = ("proxy/vendor", "proxy/data", "proxy/.cargo", "vm/Sources")
-RUST_SOURCE_DIRS = ("proxy/src", "proxy/python-json/src")
+RUST_SOURCE_DIRS = ("proxy/src", "proxy/python-json/src", "proxy/records/src")
 SOURCE_DIRS = (*RUST_SOURCE_DIRS, "cli/src/safeyolo", "pdp")
 
 

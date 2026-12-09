@@ -955,6 +955,7 @@ fn prepare_change(
                     ..
                 } => {
                     context::select(
+                        conn,
                         &mut work,
                         actor,
                         expected_context_generation,
@@ -1328,6 +1329,40 @@ fn record_change(
     let room_id = &work.room_id;
     let changed_at = work.updated_at;
     let operation_type = format!("coord.work.{action}");
+    let publication = format!(
+        "coord-work://{}/{}@{}",
+        work.room_id, work.work_id, work.version
+    );
+    if action == "select_context"
+        && let Some(record) = work
+            .selected_context
+            .as_ref()
+            .and_then(|s| s.record.as_ref())
+    {
+        super::records::record_publication(
+            conn,
+            actor,
+            &record.reference.owner,
+            &record.reference.set,
+            &publication,
+        )?;
+    }
+    if action == "publish_output"
+        && let Some(target) = work
+            .target_ref
+            .as_deref()
+            .and_then(|s| s.strip_prefix("coord-record-set://"))
+    {
+        let (owner, set) = target.split_once('/').ok_or_else(|| {
+            invalid("record-set output requires coord-record-set://OWNER/sha256:DIGEST")
+        })?;
+        safeyolo_records::Store::new(conn).bytes(
+            &super::records::view(conn, actor)?,
+            owner,
+            set,
+        )?;
+        super::records::record_publication(conn, actor, owner, set, &publication)?;
+    }
     let mut result = json!({"work":work,"operation_id":operation});
     let document = result["work"].to_string();
     let mut revision = result["work"].clone();

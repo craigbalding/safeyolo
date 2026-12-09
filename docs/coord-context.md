@@ -7,8 +7,8 @@ execution and acceptance remain available without a context selection.
 
 This document defines `safeyolo.record-set/v1` and
 `safeyolo.work-context/v1`, with the `select_context` Work mutation and
-`select_work_context` Model Context Protocol (MCP) tool. This is the U1 source
-interface for [#1830](https://github.com/craigbalding/safeyolo/issues/1830).
+`select_work_context` Model Context Protocol (MCP) tool. This is the selected-context
+source interface for [#1830](https://github.com/craigbalding/safeyolo/issues/1830).
 The first supported installable release remains pending. Source review does
 not establish installed support.
 
@@ -46,7 +46,9 @@ in a UTF-8 JSON file, for example `context.json`:
 Read `coord work show --json` for the Work version, claim generation and
 `context_generation`. Use 0 for context generation before any selection.
 The following command selects the file's `intent` record in the `planning`
-namespace. Replace the example Work ID and expectations with that read's values.
+namespace. For a retained input, replace `--record-set context.json` with
+`--set-digest DIGEST` and use the returned custody owner. Replace the example Work ID
+and expectations with that read's values.
 
 ```sh
 safeyolo coord work select-context backlog WORK_ID \
@@ -103,9 +105,10 @@ readers compare revisions; they do not prevent an authorized amendment.
 A local link is `{"local":"review"}`. It resolves to that ID in the containing
 exact set and inherits the containing reference's owner and set digest. A missing
 local target is invalid. An exact link uses all three reference fields. Its set
-digest must contain 64 lowercase hexadecimal digits. U1 validates its shape but
-does not fetch an external set or claim that the target is available. Reference
-positions are `profile` and `inputs`; other record data remains opaque.
+digest must contain 64 lowercase hexadecimal digits. Context validation checks its shape and does not fetch external dependencies.
+Use the shared record APIs to resolve them under current authority. Work-context reference
+positions are `profile` and `inputs`. The [shared record component](coord-records.md)
+also supports declared reference positions and opaque domain types.
 Neither kind of reference confers access or execution authority.
 
 The selected envelope is subject to the existing 32768-byte serialized review
@@ -121,7 +124,9 @@ The Agent API accepts the existing room Work endpoint with
 `action: "select_context"`, current Work/claim expectations,
 `expected_context_generation`, `context`, `reason` and `operation_id`.
 `context` is either null or
-`{"reference":RecordRef,"record_set_base64":"…"}`. The field is required;
+`{"reference":RecordRef,"record_set_base64":"…"}`. Omit `record_set_base64` to resolve
+a retained exact set under current source-owner receive access. Selection shares
+those resolved bytes with the Work room. The `context` field is required;
 omission does not clear a selection. The MCP tool takes the same operands plus
 `room_name`. Supplying an author or execution permission is invalid.
 
@@ -170,11 +175,11 @@ it; a native receipt does not provide exactly-once external execution.
 
 ## Current limits
 
-U1 retains selected bytes in Work revisions. It does not provide standalone
-custody, external record resolution, indexes, enumeration, dependency export,
-criterion disposition/closure evaluation or source-change watchers. U2 and U3
-own those capabilities. The profile's domain meaning and evidence sufficiency
-belong to the selected reviewer and domain consumer; U1 does not execute profile
-data as policy. U4 release, installed qualification and consumer adoption remain
+Selected bytes remain in Work revisions. [Shared immutable records](coord-records.md)
+provide independent custody, exact resolution, indexes, enumeration and closure
+export. Criterion disposition/closure evaluation and source-change watchers
+remain separate work. The profile's domain meaning and evidence sufficiency
+belong to the selected reviewer and domain consumer; selection does not execute profile
+data as policy. Release, installed qualification and consumer adoption remain
 separate work. Native acceptance, execution completion and present applicability
 remain distinct.
