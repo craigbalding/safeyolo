@@ -269,7 +269,8 @@ def test_human_terminal_help_schema_and_source_hooks_do_not_create_authority(pro
     assert "Project check: resolved" in human
     assert "Definition:" in human
     assert "readiness" in human
-    help_text = project_cli.run("--help", json_output=False)
+    assert "check" in project_cli.run("--help", json_output=False)
+    help_text = project_cli.run("check", "--help", json_output=False)
     assert "--bindings" in help_text
     schema = project_cli.run("schema")
     assert schema["additionalProperties"] is False

@@ -501,6 +501,9 @@ def native_instance(directory, source=DENY, *, services=False, parent_proxy=None
                                SAFEYOLO_NATIVE_CONFIG_PATH=str(root / "config.toml"),
                                SAFEYOLO_NATIVE_WORKING_DIRECTORY=str(root),
                                SAFEYOLO_DATA_DIR=str(root / "unused-legacy-data"))
+            if platform_assets is not None:
+                # Installed guest journeys also use host account/namespace tools.
+                environment["PATH"] += os.pathsep + os.defpath
             # Retain proxy and CA variables. This fixture needs no installed host
             # identity, extra events listener, Python launcher or external parent.
             for key in ("PYTHONPATH", "SAFEYOLO_CLI_PYTHON", "SAFEYOLO_OPERATOR_INSTANCE_ID_FILE",
@@ -537,9 +540,10 @@ def native_instance(directory, source=DENY, *, services=False, parent_proxy=None
         # The process fixture stops the proxy before these owned copies are
         # removed. Cover installation/startup failures too; retain diagnostics
         # and artifact identity sidecars, not repeated executable copies.
-        for binary in (*HOST_BINARIES, "tmux", "watch-backlog-factory"):
-            (root / "bin" / binary).unlink(missing_ok=True)
-        (root / "libexec/tmux").unlink(missing_ok=True)
+        if platform_assets is None:
+            for binary in (*HOST_BINARIES, "tmux", "watch-backlog-factory"):
+                (root / "bin" / binary).unlink(missing_ok=True)
+            (root / "libexec/tmux").unlink(missing_ok=True)
         # Proxy-only fixtures have no guest that could still use these bytes.
         # Retain runtime payloads for guest-bearing fixtures and their cleanup.
         if not (root / "agents").exists():
@@ -547,8 +551,9 @@ def native_instance(directory, source=DENY, *, services=False, parent_proxy=None
                 (root / "libexec" / binary).unlink(missing_ok=True)
             shutil.rmtree(root / "libexec/gvisor-bin", ignore_errors=True)
             shutil.rmtree(root / "lib", ignore_errors=True)
-        for binary in GUEST_BINARIES:
-            (root / "assets/guest" / binary).unlink(missing_ok=True)
+        if platform_assets is None:
+            for binary in GUEST_BINARIES:
+                (root / "assets/guest" / binary).unlink(missing_ok=True)
         # Pytest retains these phase observations in the existing JUnit output.
         # A failed startup has no measured normal teardown boundary.
         print("native-instance-timing " + json.dumps({
