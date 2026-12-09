@@ -472,11 +472,11 @@ definition or an authorised local binding still need a deliberate review.
 
 To update controls, edit the source and use the existing review/adopt or
 interactive launch workflow. Select the local deployment explicitly when
-changing its bound checkout. For an existing `project` deployment and its
-`worker` role bound to `alice`, review with:
+reviewing controls from another checkout. For an existing `project` deployment
+and its `worker` role bound to `alice`, select the manifest to review:
 
 ```sh
-safeyolo --instance-dir /operator/instance project review --name project --agent worker=alice
+safeyolo --instance-dir /operator/instance project review /path/to/checkout/.safeyolo/project.toml --name project --agent worker=alice
 ```
 
 Review reads the selected deployment's current revision and retains that base
