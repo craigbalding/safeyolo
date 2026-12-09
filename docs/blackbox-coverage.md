@@ -306,7 +306,7 @@ Metadata lives in [`controls.toml`](../tests/blackbox/controls.toml). The [assur
   Exact identities: [source inventory](#witness-proxy-project-src-adoption-tests-rs).
 - [tests/proxy_contracts/test_project_lifecycle.py](../tests/proxy_contracts/test_project_lifecycle.py#L53) — Matching native CLI/proxy; owned preparation, room, approval and gateway state; source fixtures do not boot a guest. Evidence: Existing CLI, PTY and NATS drivers; adopted identities, reviewed updates and retirement, shared contributions, original-operation recovery, runtime observations, local memory, exact Factory contracts and brief revisions.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-project-lifecycle-py).
-- [tests/proxy_contracts/test_project_reconciliation.py](../tests/proxy_contracts/test_project_reconciliation.py#L44) — Matching native CLI/proxy; owned preparation, room, approval and gateway state; source fixtures do not boot a guest. Evidence: Existing CLI, PTY and NATS drivers; adopted identities, reviewed updates and retirement, shared contributions, original-operation recovery, runtime observations, local memory, exact Factory contracts and brief revisions.
+- [tests/proxy_contracts/test_project_reconciliation.py](../tests/proxy_contracts/test_project_reconciliation.py#L55) — Matching native CLI/proxy; owned preparation, room, approval and gateway state; source fixtures do not boot a guest. Evidence: Existing CLI, PTY and NATS drivers; adopted identities, reviewed updates and retirement, shared contributions, original-operation recovery, runtime observations, local memory, exact Factory contracts and brief revisions.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-project-reconciliation-py).
 
 ### BB-07 — Credential authorization / redirects
@@ -1018,7 +1018,7 @@ Metadata lives in [`controls.toml`](../tests/blackbox/controls.toml). The [assur
   Exact identities: [source inventory](#witness-proxy-project-src-adoption-tests-rs).
 - [tests/proxy_contracts/test_project_lifecycle.py](../tests/proxy_contracts/test_project_lifecycle.py#L53) — Matching native CLI/proxy; owned preparation, room, approval and gateway state; source fixtures do not boot a guest. Evidence: Existing CLI, PTY and NATS drivers; adopted identities, reviewed updates and retirement, shared contributions, original-operation recovery, runtime observations, local memory, exact Factory contracts and brief revisions.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-project-lifecycle-py).
-- [tests/proxy_contracts/test_project_reconciliation.py](../tests/proxy_contracts/test_project_reconciliation.py#L44) — Matching native CLI/proxy; owned preparation, room, approval and gateway state; source fixtures do not boot a guest. Evidence: Existing CLI, PTY and NATS drivers; adopted identities, reviewed updates and retirement, shared contributions, original-operation recovery, runtime observations, local memory, exact Factory contracts and brief revisions.
+- [tests/proxy_contracts/test_project_reconciliation.py](../tests/proxy_contracts/test_project_reconciliation.py#L55) — Matching native CLI/proxy; owned preparation, room, approval and gateway state; source fixtures do not boot a guest. Evidence: Existing CLI, PTY and NATS drivers; adopted identities, reviewed updates and retirement, shared contributions, original-operation recovery, runtime observations, local memory, exact Factory contracts and brief revisions.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-project-reconciliation-py).
 - [proxy/project/src/lifecycle.rs](../proxy/project/src/lifecycle.rs#L147) — Production project component; read-only settings and readiness classification. Evidence: Private identity, fixed-model and authentication/readiness controls; no runtime claim.
   Exact identities: [source inventory](#witness-proxy-project-src-lifecycle-rs-lifecycle-tests).
@@ -4223,16 +4223,16 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 
 Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
 
-- [`tests/proxy_contracts/test_project_reconciliation.py::test_status_distinguishes_two_worktrees_code_control_and_unavailable_source`](../tests/proxy_contracts/test_project_reconciliation.py#L44)
-- [`tests/proxy_contracts/test_project_reconciliation.py::test_review_does_not_infer_an_existing_binding_from_a_copied_directory_name`](../tests/proxy_contracts/test_project_reconciliation.py#L77)
-- [`tests/proxy_contracts/test_project_reconciliation.py::test_deliberate_update_removes_only_its_contributions_and_preserves_manual_changes`](../tests/proxy_contracts/test_project_reconciliation.py#L89)
-- [`tests/proxy_contracts/test_project_reconciliation.py::test_concurrent_owner_change_is_visible_and_cannot_be_silently_overwritten`](../tests/proxy_contracts/test_project_reconciliation.py#L118)
-- [`tests/proxy_contracts/test_project_reconciliation.py::test_retirement_keeps_shared_and_referenced_state_and_recovers_original_operation`](../tests/proxy_contracts/test_project_reconciliation.py#L134)
-- [`tests/proxy_contracts/test_project_reconciliation.py::test_retirement_decision_rejects_a_stale_base`](../tests/proxy_contracts/test_project_reconciliation.py#L162)
-- [`tests/proxy_contracts/test_project_reconciliation.py::test_terminal_retirement_carries_context_and_can_defer_then_decline`](../tests/proxy_contracts/test_project_reconciliation.py#L174)
-- [`tests/proxy_contracts/test_project_reconciliation.py::test_live_list_refresh_stays_distinct_from_a_definition_or_authority_change`](../tests/proxy_contracts/test_project_reconciliation.py#L195)
-- [`tests/proxy_contracts/test_project_reconciliation.py::test_retiring_one_project_preserves_the_peer_and_shared_service_operations`](../tests/proxy_contracts/test_project_reconciliation.py#L214)
-- [`tests/proxy_contracts/test_project_reconciliation.py::test_accepted_maintained_feed_changes_decisions_without_readopting_project`](../tests/proxy_contracts/test_project_reconciliation.py#L258)
+- [`tests/proxy_contracts/test_project_reconciliation.py::test_status_distinguishes_two_worktrees_code_control_and_unavailable_source`](../tests/proxy_contracts/test_project_reconciliation.py#L55)
+- [`tests/proxy_contracts/test_project_reconciliation.py::test_review_does_not_infer_an_existing_binding_from_a_copied_directory_name`](../tests/proxy_contracts/test_project_reconciliation.py#L88)
+- [`tests/proxy_contracts/test_project_reconciliation.py::test_deliberate_update_removes_only_its_contributions_and_preserves_manual_changes`](../tests/proxy_contracts/test_project_reconciliation.py#L100)
+- [`tests/proxy_contracts/test_project_reconciliation.py::test_concurrent_owner_change_is_visible_and_cannot_be_silently_overwritten`](../tests/proxy_contracts/test_project_reconciliation.py#L129)
+- [`tests/proxy_contracts/test_project_reconciliation.py::test_retirement_keeps_shared_and_referenced_state_and_recovers_original_operation`](../tests/proxy_contracts/test_project_reconciliation.py#L145)
+- [`tests/proxy_contracts/test_project_reconciliation.py::test_retirement_decision_rejects_a_stale_base`](../tests/proxy_contracts/test_project_reconciliation.py#L173)
+- [`tests/proxy_contracts/test_project_reconciliation.py::test_terminal_retirement_carries_context_and_can_defer_then_decline`](../tests/proxy_contracts/test_project_reconciliation.py#L185)
+- [`tests/proxy_contracts/test_project_reconciliation.py::test_live_list_refresh_stays_distinct_from_a_definition_or_authority_change`](../tests/proxy_contracts/test_project_reconciliation.py#L206)
+- [`tests/proxy_contracts/test_project_reconciliation.py::test_retiring_one_project_preserves_the_peer_and_shared_service_operations`](../tests/proxy_contracts/test_project_reconciliation.py#L225)
+- [`tests/proxy_contracts/test_project_reconciliation.py::test_accepted_maintained_feed_changes_decisions_without_readopting_project`](../tests/proxy_contracts/test_project_reconciliation.py#L269)
 
 <a id="witness-proxy-project-src-lifecycle-rs-lifecycle-tests"></a>
 ### [`proxy/project/src/lifecycle.rs`](../proxy/project/src/lifecycle.rs)

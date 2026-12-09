@@ -9,9 +9,12 @@ import json
 import os
 import re
 import subprocess
+import tempfile
 import tomllib
 import uuid
+from pathlib import Path
 
+import pytest
 import tomlkit
 
 from tests.proxy_contracts import test_native_policy_feeds as feeds
@@ -24,6 +27,14 @@ instance = adoption.instance
 feed_origin = feeds.feed_origin
 feed_instance = feeds.feed_instance
 feed_binaries = feeds.feed_binaries
+
+
+@pytest.fixture
+def git_metadata():
+    # Keep both worktrees on disk. Only this empty fixture's small Git object
+    # directory needs native filesystem semantics on shared-filesystem hosts.
+    with tempfile.TemporaryDirectory(prefix="sy-project-git-") as directory:
+        yield Path(directory) / "repository.git"
 
 
 def command(instance, *words, code=0):
@@ -41,11 +52,11 @@ def adopt(instance, view):
     return command(instance, "adopt", view["approval_id"])
 
 
-def test_status_distinguishes_two_worktrees_code_control_and_unavailable_source(instance, tmp_path):
+def test_status_distinguishes_two_worktrees_code_control_and_unavailable_source(instance, tmp_path, git_metadata):
     setup_existing(instance, tmp_path)
     repository = tmp_path / "repository"
     for words in [
-        ["init", "--initial-branch=main", str(repository)],
+        ["init", "--initial-branch=main", "--separate-git-dir", str(git_metadata), str(repository)],
         ["-C", str(repository), "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "--allow-empty", "-m", "Fixture"],
         ["-C", str(repository), "worktree", "add", "-b", "first", str(tmp_path / "first")],
         ["-C", str(repository), "worktree", "add", "-b", "second", str(tmp_path / "second")],
