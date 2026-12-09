@@ -118,7 +118,7 @@ impl Store<'_> {
 
     pub fn query(&self, view: &View, owner: &str, query: &Query) -> Result<Value, Error> {
         view.require(owner)?;
-        if !(1..=MAX_PAGE).contains(&query.limit) || query.after.len() > 4096 {
+        if !(1..=MAX_PAGE).contains(&query.limit) || query.after.len() > MAX_EXPORT_BYTES {
             return Err(invalid(
                 "record pages require limit 1..200 and a bounded cursor",
             ));

@@ -148,6 +148,34 @@ fn declared_positions_and_envelope_links_resolve_locally() {
 }
 
 #[test]
+fn schema_pointers_preserve_literal_keys_and_reject_invalid_escapes() {
+    let value = json!({
+        "schema":"safeyolo.record-set/v1",
+        "reference_schemas":{"research.finding/v1":[
+            {"pointer":"/a~1b","relation":"slash"},
+            {"pointer":"/x~0y","relation":"tilde"},
+            {"pointer":"/a*b","relation":"literal"}]},
+        "records":[{"id":"finding","type":"research.finding/v1",
+            "data":{"a/b":{"local":"finding"},"x~y":{"local":"finding"},"a*b":{"local":"finding"}}}]
+    });
+    let bytes = value.to_string().into_bytes();
+    assert_eq!(
+        RecordSet::parse(&bytes)
+            .unwrap()
+            .index("owner", &digest(&bytes))
+            .unwrap()[0]
+            .edges
+            .len(),
+        3
+    );
+    for invalid in ["/dangling~", "/bad~2"] {
+        let mut bad = value.clone();
+        bad["reference_schemas"]["research.finding/v1"][0]["pointer"] = json!(invalid);
+        assert!(RecordSet::parse(bad.to_string().as_bytes()).is_err());
+    }
+}
+
+#[test]
 fn snapshot_pages_keep_arrivals_out_and_access_changes_invalidate_cursor() {
     let conn = db();
     let original = bytes(json!([
@@ -379,7 +407,8 @@ fn record_ids_with_delimiters_have_distinct_cursor_positions() {
     let records = bytes(json!([
         observation("x"),
         observation("x\u{0}y"),
-        observation("x:y")
+        observation("x:y"),
+        observation(&"a".repeat(5000))
     ]));
     retain(&conn, "public", &records, "delimiter");
     let store = Store::new(&conn);
@@ -403,5 +432,5 @@ fn record_ids_with_delimiters_have_distinct_cursor_positions() {
             break;
         }
     }
-    assert_eq!(found.len(), 3);
+    assert_eq!(found.len(), 4);
 }

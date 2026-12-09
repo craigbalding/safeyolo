@@ -38,6 +38,18 @@ fn invalid(message: &str) -> Error {
 fn conflict(message: &str) -> Error {
     Error(409, message.into())
 }
+fn valid_pointer(pointer: &str) -> bool {
+    if !pointer.is_empty() && !pointer.starts_with('/') {
+        return false;
+    }
+    let mut bytes = pointer.bytes();
+    while let Some(byte) = bytes.next() {
+        if byte == b'~' && !matches!(bytes.next(), Some(b'0' | b'1')) {
+            return false;
+        }
+    }
+    true
+}
 pub fn digest(bytes: &[u8]) -> String {
     let hash = ring::digest::digest(&ring::digest::SHA256, bytes);
     format!(
@@ -189,16 +201,15 @@ impl RecordSet {
         // Validate every declared position, even for an unused type.
         for positions in set.reference_schemas.values() {
             for position in positions {
-                if (!position.pointer.is_empty() && !position.pointer.starts_with('/'))
-                    || position.relation.trim().is_empty()
-                    || position
+                if !valid_pointer(
+                    position
                         .pointer
                         .strip_suffix("/*")
-                        .unwrap_or(&position.pointer)
-                        .contains('*')
+                        .unwrap_or(&position.pointer),
+                ) || position.relation.trim().is_empty()
                 {
                     return Err(invalid(
-                        "reference positions require a JSON pointer and nonempty relation; only a final /* is supported",
+                        "reference positions require a valid JSON pointer and nonempty relation; a final /* selects array members",
                     ));
                 }
             }

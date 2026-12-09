@@ -6,12 +6,12 @@ import hashlib
 import json
 import os
 import pty
-import socket
 import sqlite3
 import subprocess
 import time
+from contextlib import closing
 
-from tests.proxy_contracts.harness import request
+from tests.proxy_contracts.harness import connection, request
 from tests.proxy_contracts.test_native_coord_operator import ROOM, cli, coord_room_instance, wait_terminal_exit
 from tests.proxy_contracts.test_native_policy_cli import restarted_proxy
 from tests.proxy_contracts.test_native_work_context import BOB, expectations, mcp, owner_command
@@ -39,23 +39,20 @@ def lose_retention_reply(instance, data, operation):
     body = json.dumps({"action": "retain", "record_set_base64": base64.b64encode(data).decode(),
                        "operation_id": operation}).encode()
     path = f"/api/coord/rooms/{ROOM}/records"
-    headers = (f"POST {path} HTTP/1.1\r\nHost: _safeyolo.proxy.internal\r\n"
-               f"Authorization: Bearer {token}\r\nContent-Length: {len(body)}\r\n"
-               "Connection: close\r\n\r\n").encode()
-    with socket.socket(socket.AF_UNIX) as client:
-        client.connect(str(instance.paths["alice"]))
-        client.sendall(headers + body)
-        client.shutdown(socket.SHUT_WR)
-    deadline = time.monotonic() + 5
-    while True:
-        status, _, raw = request(instance.paths["alice"], "http://_safeyolo.proxy.internal" + path,
-                                method="POST", body=json.dumps({"action": "read_operation",
-                                                                "operation_id": operation}).encode(),
-                                headers={"Authorization": f"Bearer {token}"})
-        if status == 200:
-            return json.loads(raw)
-        assert status == 404 and time.monotonic() < deadline, (status, raw)
-        time.sleep(0.02)
+    with closing(connection(instance.paths["alice"])) as client:
+        client.request("POST", "http://_safeyolo.proxy.internal" + path, body=body,
+                       headers={"Authorization": f"Bearer {token}"})
+        # Observe custody on a second connection, then discard the unread reply.
+        deadline = time.monotonic() + 5
+        while True:
+            status, _, raw = request(instance.paths["alice"], "http://_safeyolo.proxy.internal" + path,
+                                    method="POST", body=json.dumps({"action": "read_operation",
+                                                                    "operation_id": operation}).encode(),
+                                    headers={"Authorization": f"Bearer {token}"})
+            if status == 200:
+                return json.loads(raw)
+            assert status == 404 and time.monotonic() < deadline, (status, raw)
+            time.sleep(0.02)
 
 
 def ref(receipt, record_id):
@@ -108,7 +105,11 @@ def test_record_receipt_recovery_claim_loss_and_replacement_publication(tmp_path
             "record_set_base64": base64.b64encode(data).decode(), "operation_id": "capture-1"}, error="send")
         revoked = cli(instance, "revoke", ROOM, "alice", "--operation-id", "revoke")
         assert revoked.returncode == 0, revoked.stderr
-        mcp(instance, "alice", "read_record_receipt", {"receipt_id": original["receipt_id"]}, error="accessible")
+        status, _, _ = request(instance.paths["alice"],
+                               f"http://_safeyolo.proxy.internal/api/coord/rooms/{ROOM}/records",
+                               method="POST", body=json.dumps({"action": "read_receipt", "receipt_id": original["receipt_id"]}).encode(),
+                               headers={"Authorization": f"Bearer {(instance.root / 'data/agent_token').read_text().strip()}"})
+        assert status in (403, 404)
 
 
 def test_record_query_snapshot_isolation_gaps_and_index_restore(tmp_path):
