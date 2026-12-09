@@ -1029,9 +1029,12 @@ print(json.dumps({'test_context':'removed_after_flow'}))
               f"replacement native process did not load native open circuit: {replacement_circuit_status} {replacement_circuit}")
         before = len(origin.seen)
         replacement_headers = {}
-        replacement_blocked_status, _ = request(
+        replacement_blocked_status, replacement_body = request(
             alice, "GET", f"http://{args.origin_host}:{origin.server_port}/old-circuit-blocked",
             response_headers=replacement_headers)
+        print(f"Replacement network reason={json.loads(replacement_body).get('reason')!r}, "
+              f"task registration HTTP={admin(root, 'GET', f'/admin/policy/task/{TASK_ID}')[0]}",
+              flush=True)
         print(f"Replacement blocker={replacement_headers.get('x-blocked-by')}, "
               f"scoped egress={tomllib.loads((root / 'policy.toml').read_text())['agents']['alice']['hosts'].get(f'{args.origin_host}:{origin.server_port}', {}).get('egress')}",
               flush=True)
