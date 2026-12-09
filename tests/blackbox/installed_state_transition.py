@@ -1030,6 +1030,8 @@ print(json.dumps({'test_context':'removed_after_flow'}))
         before = len(origin.seen)
         replacement_blocked_status, _ = request(
             alice, "GET", f"http://{args.origin_host}:{origin.server_port}/old-circuit-blocked")
+        print(f"Replacement circuit status={replacement_blocked_status}, "
+              f"origin delivery count={len(origin.seen) - before}", flush=True)
         check(replacement_blocked_status == 503 and len(origin.seen) == before,
               "replacement native process open circuit reached origin")
         reset_status, reset = admin(root, "POST", "/admin/circuit-breaker/reset",

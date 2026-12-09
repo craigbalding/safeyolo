@@ -182,6 +182,12 @@ def job(cli: Path, root: Path, scratch: Path, port: int, index: int):
     (scratch / f"job-{index}.exit").write_text(str(completed.returncode))
     (scratch / f"job-{index}.backend.json").write_text(json.dumps(observed))
     assert observed and all("error" not in item for item in observed), "job did not retain a verified live backend"
+    if not completed.stdout:
+        known = ("job policy changed or delegation revoked", "job runtime was not observed",
+                 "job result", "job receipt", "timeout", "permission denied")
+        error = completed.stderr.decode(errors="replace").strip().lower()
+        print(f"Job returned no JSON, exit={completed.returncode}, "
+              f"stderr classifications={[label for label in known if label in error]}", flush=True)
     result = json.loads(output_path.read_bytes())
     assert completed.returncode == 0, result
     assert result["outcome"] == {"kind": "exit", "code": 0}, result
