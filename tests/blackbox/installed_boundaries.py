@@ -152,6 +152,12 @@ def main():
         return 1
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
         print(f"Boundary preparation or cleanup failed: {error}", file=sys.stderr)
+        trace = error.__traceback__
+        while trace is not None:
+            frame = trace.tb_frame
+            print(f"Boundary failure: {type(error).__name__} "
+                  f"at {frame.f_code.co_name}:{trace.tb_lineno}", file=sys.stderr)
+            trace = trace.tb_next
         return 2
 
 
