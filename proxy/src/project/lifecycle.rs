@@ -14,7 +14,7 @@ fn command(config: &Path, words: &[&str]) -> Result<String, Error> {
     )
 }
 
-async fn adopted(config: &Path, name: &str) -> Result<(Adoption, Value), Error> {
+async fn adopted(config: &Path, name: &str) -> Result<(Adoption, Value, Option<String>), Error> {
     let view = crate::native_client::admin(
         config,
         &format!("/admin/project/{}", crate::coord_tools::segment(name)),
@@ -34,7 +34,13 @@ async fn adopted(config: &Path, name: &str) -> Result<(Adoption, Value), Error> 
     }
     let project: Adoption = serde_json::from_value(view["assessment"]["project"].clone())?;
     project.candidate.verify()?;
-    Ok((project, view["agent_bindings"].clone()))
+    Ok((
+        project,
+        view["agent_bindings"].clone(),
+        view["provenance"]["deployment_id"]
+            .as_str()
+            .map(str::to_owned),
+    ))
 }
 
 fn selected_agents(
@@ -65,7 +71,7 @@ fn selected_agents(
 }
 
 pub(super) async fn check_agent_bindings(config: &Path, name: &str) -> Result<(), Error> {
-    let (project, identities) = adopted(config, name).await?;
+    let (project, identities, _) = adopted(config, name).await?;
     selected_agents(&project, &identities)?;
     Ok(())
 }
@@ -243,7 +249,7 @@ pub(super) async fn execute(
     let config = std::fs::canonicalize(config)?;
     host_platform::in_config(config.clone(), async {
         let root = host_platform::config_dir();
-        let (project,identities) = adopted(&config,name).await?;
+        let (project,identities,deployment_id) = adopted(&config,name).await?;
         if verb == "brief" {
             let [definition,flag,revision] = options else {return Err(crate::cli_spec::usage::PROJECT_BRIEF.into());};
             if flag != "--expected-revision" {return Err("brief replacement requires --expected-revision".into());}
@@ -325,7 +331,7 @@ pub(super) async fn execute(
         }
         for (definition,room) in &project.deployment.rooms {
             if project.candidate.definitions.get(definition).is_some_and(|key|project.candidate.files[key].kind == Kind::Brief) {
-                match coord_rooms::create_room(&root,room).await {
+                match coord_rooms::create_named_room(&root,room,None,deployment_id.as_deref()).await {
                     Ok(created) => value["rooms"].as_array_mut().unwrap().push(created),
                     Err(error) => return incomplete(&mut value,"brief",error,format!("Inspect {} for room {} and repair the reported error, then resume {}.",
                         command(&config,&["coord","room","list"])?,host_lifecycle::shell_quote(room),command(&config,&["project","prepare",name])?)),

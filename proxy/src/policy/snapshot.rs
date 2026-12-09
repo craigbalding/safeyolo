@@ -466,6 +466,7 @@ impl RetainedPolicySnapshot {
         now_ms: f64,
     ) -> super::Result<(Option<Policy>, Vec<Value>)> {
         let (mut document, context) = super::parse_toml_for_edit(source)?;
+        let (values, _) = super::parse_toml_with_timestamps(source)?;
         let mut dependencies = Vec::new();
         let mut resolved_lists: std::collections::BTreeMap<String, (Value, Option<Vec<String>>)> =
             Default::default();
@@ -503,16 +504,12 @@ impl RetainedPolicySnapshot {
         }
         let mut missing = false;
         for (agent, host, name, config) in references {
-            let reference = document
+            // Read the parsed value so table and inline-table feed references
+            // have the same meaning. A reference remains data, not a filename.
+            let value = values
                 .get("lists")
                 .and_then(|lists| lists.get(&name))
-                .map(|item| item.to_string());
-            // Parse the selected value through the ordinary TOML owner. Its
-            // string is data, never a filename supplied to std::fs.
-            let value = reference
-                .as_ref()
-                .and_then(|entry| super::parse_toml_with_timestamps(&format!("value={entry}")).ok())
-                .and_then(|(value, _)| value.get("value").cloned());
+                .cloned();
             let accepted = self
                 .assessment_inputs
                 .as_array()

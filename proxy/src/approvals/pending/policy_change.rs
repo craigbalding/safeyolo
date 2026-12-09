@@ -24,6 +24,10 @@ struct Retained {
     assessment: Value,
     #[serde(default)]
     project: Option<crate::project::Adoption>,
+    #[serde(default)]
+    project_changes: Vec<safeyolo_project::reconciliation::Change>,
+    #[serde(default)]
+    retiring: bool,
 }
 
 impl Drop for Retained {
@@ -118,11 +122,16 @@ fn review(
         None,
     )?;
     if let Some(project) = &retained.project {
-        crate::project::validate_adoption(project, policy)
-            .map_err(|error| invalid(error.to_string()))?;
-        crate::project::require_adopted_services(project, policy)
-            .map_err(|error| invalid(error.to_string()))?;
+        if !retained.retiring {
+            crate::project::validate_adoption(project, policy)
+                .map_err(|error| invalid(error.to_string()))?;
+            crate::project::require_adopted_services(project, policy)
+                .map_err(|error| invalid(error.to_string()))?;
+        }
         assessment["project"] = serde_json::to_value(project).map_err(unavailable)?;
+        assessment["project_action"] = json!(if retained.retiring { "retire" } else { "adopt" });
+        assessment["project_contributions"] = json!(retained.project_changes.iter().map(|change|
+            json!({"path":change.path,"ownership":if change.before.is_none(){"created"}else{"modified"}})).collect::<Vec<_>>());
         assessment["deployment"] = crate::project::deployment_view(config).map_err(unavailable)?;
         assessment["input_identity"]["deployment"] = json!(digest(&assessment["deployment"]));
         assessment["input_identity"]["project"] = json!(digest(&assessment["project"]));
@@ -188,6 +197,7 @@ fn retain(
         "restore_of":restore_of});
     if let Some(project) = &data.project {
         action["project_revision"] = json!(project.revision());
+        action["project_action"] = json!(if data.retiring { "retire" } else { "adopt" });
     }
     if let Some(revision) = host_setup_revision {
         action["host_setup_revision"] = json!(revision);
@@ -250,6 +260,8 @@ pub(crate) fn submit(
         materialized: materialized.to_string(),
         assessment,
         project: None,
+        project_changes: Vec::new(),
+        retiring: false,
     };
     if !dependencies_ready(&data, &data.assessment) {
         return Err(invalid(
@@ -335,6 +347,8 @@ pub(crate) fn submit_host_setup(
         materialized: materialized.to_string(),
         assessment,
         project: None,
+        project_changes: Vec::new(),
+        retiring: false,
     };
     if !dependencies_ready(&data, &data.assessment) {
         return Err(invalid(
@@ -354,12 +368,7 @@ pub(crate) fn submit_host_setup(
 
 /// Read the deployment's selected immutable controls and private local bindings.
 /// Later policy changes remain current authority; this read performs no restore.
-pub(crate) fn show_project(
-    state: &crate::RuntimeState,
-    writer: &Writer,
-    name: &str,
-) -> Result<Value> {
-    let policy = active_policy(state)?;
+fn selected_project(policy: &Policy, writer: &Writer, name: &str) -> Result<(Record, Retained)> {
     let binding = policy
         .project_bindings()
         .and_then(|bindings| bindings.get(name))
@@ -373,15 +382,99 @@ pub(crate) fn show_project(
         .approvals()
         .get(operation)?
         .ok_or_else(|| invalid("adopted project review unavailable"))?;
-    if !crate::project::retains_review(&policy, &record)
+    if !crate::project::retains_review(policy, &record)
         || record.authority.action["project_revision"] != binding["project_revision"]
     {
         return Err(invalid(
             "project reference differs from its adopted review; inspect current policy",
         ));
     }
-    let mut view = operator_view(state, writer, &record.approval_id)?;
     let data = retained(writer, &record)?;
+    if data
+        .project
+        .as_ref()
+        .is_none_or(|project| project.deployment.name != name)
+        || data.retiring
+    {
+        return Err(invalid(
+            "project reference does not select this local deployment",
+        ));
+    }
+    Ok((record, data))
+}
+
+fn project_changes(data: &Retained) -> Result<Vec<safeyolo_project::reconciliation::Change>> {
+    if !data.project_changes.is_empty() {
+        return Ok(data.project_changes.clone());
+    }
+    Ok(safeyolo_project::reconciliation::changes(
+        &data.snapshot.disclosed_source,
+        &data.candidate.source,
+    )
+    .map_err(invalid)?
+    .into_iter()
+    .filter(|change| {
+        change
+            .path
+            .first()
+            .is_none_or(|key| key != "project_bindings")
+    })
+    .collect())
+}
+
+fn project_consumers(
+    policy: &Policy,
+    writer: &Writer,
+    name: &str,
+    source: &str,
+    changes: &[safeyolo_project::reconciliation::Change],
+) -> Result<(std::collections::BTreeSet<Vec<String>>, Vec<Value>)> {
+    let mut shared = std::collections::BTreeSet::new();
+    let mut consumers = Vec::new();
+    let current = crate::policy::parse_toml_document(source).map_err(unavailable)?;
+    for (other, _) in policy
+        .project_bindings()
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+        .filter(|(other, _)| other.as_str() != name)
+    {
+        let (_, data) = selected_project(policy, writer, other)?;
+        let project = data
+            .project
+            .as_ref()
+            .ok_or_else(|| invalid("shared project input unavailable"))?;
+        let paths = safeyolo_project::reconciliation::shared_paths(
+            changes,
+            &project.candidate,
+            &project.deployment,
+        )
+        .map_err(invalid)?;
+        let adopted =
+            crate::policy::parse_toml_document(&data.materialized).map_err(unavailable)?;
+        let stale_agents: Vec<_> = project.deployment.agents.values().filter_map(|actual| {
+            let expected = &adopted["agents"][actual]["agent_id"];
+            let observed = &current["agents"][actual]["agent_id"];
+            (current["agents"].get(actual).is_none() || expected != observed)
+                .then(||json!({"name":actual,"adopted_agent_id":expected,"current_agent_id":observed}))
+        }).collect();
+        if !paths.is_empty() || !stale_agents.is_empty() {
+            consumers.push(json!({"deployment":other,"paths":paths,
+                "binding_state":if stale_agents.is_empty(){"current"}else{"stale"},"stale_agents":stale_agents}));
+            shared.extend(paths);
+        }
+    }
+    Ok((shared, consumers))
+}
+
+pub(crate) fn show_project(
+    state: &crate::RuntimeState,
+    writer: &Writer,
+    name: &str,
+) -> Result<Value> {
+    let policy = active_policy(state)?;
+    let (record, data) = selected_project(&policy, writer, name)?;
+    let mut view = operator_view(state, writer, &record.approval_id)?;
     let adopted = crate::policy::parse_toml_document(&data.materialized).map_err(unavailable)?;
     let project = data
         .project
@@ -401,6 +494,36 @@ pub(crate) fn show_project(
             .collect::<std::collections::BTreeMap<_, _>>()
     );
     view["project_name"] = json!(name);
+    let changes = project_changes(&data)?;
+    view["provenance"] = json!({"review_operation":record.authority.action["snapshot_request_id"],
+        "deployment_id":policy.project_bindings().and_then(|bindings|bindings.get(name)).and_then(Value::as_str)
+            .and_then(|source|serde_json::from_str::<Value>(source).ok()).map(|binding|binding["deployment_id"].clone()),
+        "project_revision":record.authority.action["project_revision"],
+        "definition_id":project.candidate.definition_id,"candidate_id":project.candidate.candidate_id,
+        "source_manifest":project.source_manifest,
+        "definitions":project.candidate.definitions,"fixed_dependencies":project.candidate.dependencies,
+        "files":project.candidate.files.iter().map(|(reference,file)|json!({"reference":reference,"sha256":file.sha256,"kind":file.kind,"local":file.local})).collect::<Vec<_>>(),
+        "local_selections":project.candidate.selections,"deployment":project.deployment,
+        "policy_fields":changes.iter().map(|change|json!({"path":change.path,"ownership":if change.before.is_none(){"created"}else{"modified"}})).collect::<Vec<_>>(),
+        "agents":{"ownership":"referenced","bindings":view["agent_bindings"]},
+        "services":{"ownership":"referenced","bindings":project.deployment.services},
+        "grants":{"ownership":"referenced","owner":"current policy and gateway grants"},
+        "rooms":{"owner":"Coord","bindings":project.deployment.rooms},
+        "retention":"Retirement preserves referenced agents, services, rooms, credentials, work history and workspace data. Project policy contributions are reviewed separately."});
+    let current_source = state
+        .read()
+        .map_err(unavailable)?
+        .config
+        .policy_file
+        .as_ref()
+        .map(std::fs::read_to_string)
+        .transpose()
+        .map_err(unavailable)?
+        .ok_or_else(|| invalid("current policy source unavailable"))?;
+    view["binding_drift"] = json!({"state":"observed","paths":safeyolo_project::reconciliation::drift(&current_source,&changes).map_err(invalid)?
+        .iter().map(|change|&change.path).collect::<Vec<_>>()});
+    view["shared_consumers"] =
+        json!(project_consumers(&policy, writer, name, &current_source, &changes)?.1);
     view["control_status"] = json!(if view["assessment"]["project"].is_object() {
         "retained"
     } else {
@@ -425,6 +548,7 @@ pub(crate) fn prepare_project(
     if let Some(record) = writer.approvals().get(&input.operation_id)? {
         let data = retained(writer, &record)?;
         if data.project.as_ref().map(|project| project.revision()) != Some(input.project.revision())
+            || data.retiring != input.retire
         {
             return Err(invalid(
                 "changed project selection needs a new operation_id; read the original request",
@@ -437,8 +561,39 @@ pub(crate) fn prepare_project(
         .policy
         .as_deref()
         .ok_or_else(|| invalid("policy unavailable"))?;
-    crate::project::validate_adoption(&input.project, policy)
-        .map_err(|error| invalid(error.to_string()))?;
+    if !input.retire {
+        crate::project::validate_adoption(&input.project, policy)
+            .map_err(|error| invalid(error.to_string()))?;
+    }
+    let previous = if policy
+        .project_bindings()
+        .and_then(|bindings| bindings.get(&input.project.deployment.name))
+        .is_some()
+    {
+        Some(selected_project(policy, writer, &input.project.deployment.name)?.1)
+    } else {
+        None
+    };
+    if let Some(previous) = &previous {
+        let revision = previous
+            .project
+            .as_ref()
+            .ok_or_else(|| invalid("adopted project unavailable"))?
+            .revision();
+        if input.expected_revision.as_deref() != Some(&revision)
+            && (input.expected_revision.is_some()
+                || revision != input.project.revision()
+                || input.retire)
+        {
+            return Err(invalid(
+                "project binding changed or was not explicitly selected; inspect project show and prepare a review with the current expected_revision",
+            ));
+        }
+    } else if input.expected_revision.is_some() || input.retire {
+        return Err(invalid(
+            "selected project binding is no longer present; inspect the original operation before another review",
+        ));
+    }
     let path = runtime
         .config
         .policy_file
@@ -452,13 +607,27 @@ pub(crate) fn prepare_project(
         .values()
         .next()
         .ok_or_else(|| invalid("select an existing agent"))?;
-    let run = AgentRun {
-        agent: agent.clone(),
-        agent_id: policy
-            .evidence_agent_id(agent)
-            .ok_or_else(|| invalid("selected durable agent identity is unavailable"))?
-            .into(),
-        run_id: String::new(),
+    let run = if input.retire {
+        // Retirement is an operator policy review, including when a referenced
+        // agent was already removed. Its historical requester issues no grant.
+        serde_json::from_value(
+            previous
+                .as_ref()
+                .ok_or_else(|| invalid("selected adoption unavailable"))?
+                .snapshot
+                .metadata["requester"]
+                .clone(),
+        )
+        .map_err(unavailable)?
+    } else {
+        AgentRun {
+            agent: agent.clone(),
+            agent_id: policy
+                .evidence_agent_id(agent)
+                .ok_or_else(|| invalid("selected durable agent identity is unavailable"))?
+                .into(),
+            run_id: String::new(),
+        }
     };
     let snapshot = policy
         .full_snapshot(
@@ -473,19 +642,55 @@ pub(crate) fn prepare_project(
             "saved and active policy differ; reconcile policy show before project review",
         ));
     }
-    let source = safeyolo_project::adoption::compose(
-        &input.project.candidate,
+    let owned = previous
+        .as_ref()
+        .map(project_changes)
+        .transpose()?
+        .unwrap_or_default();
+    let (shared, _) = project_consumers(
+        policy,
+        writer,
+        &input.project.deployment.name,
         &snapshot.disclosed_source,
-        &input.project.deployment,
-    )
-    .map_err(invalid)?;
+        &owned,
+    )?;
+    let (source, contributions) = if input.retire {
+        (
+            safeyolo_project::reconciliation::withdraw(&snapshot.disclosed_source, &owned, &shared)
+                .map_err(invalid)?,
+            Vec::new(),
+        )
+    } else {
+        safeyolo_project::reconciliation::update(
+            &snapshot.disclosed_source,
+            &owned,
+            &shared,
+            &input.project.candidate,
+            &input.project.deployment,
+        )
+        .map_err(invalid)?
+    };
+    let mut affected = owned.clone();
+    affected.extend(
+        safeyolo_project::reconciliation::changes(&snapshot.disclosed_source, &source)
+            .map_err(invalid)?,
+    );
+    let (_, consumers) = project_consumers(
+        policy,
+        writer,
+        &input.project.deployment.name,
+        &snapshot.disclosed_source,
+        &affected,
+    )?;
     crate::host_agents::check_project(&source).map_err(|error| invalid(error.to_string()))?;
     for selection in input
         .project
         .candidate
         .selections
         .values()
-        .filter(|selection| selection.requirement.kind == safeyolo_project::RequirementKind::Mount)
+        .filter(|selection| {
+            !input.retire && selection.requirement.kind == safeyolo_project::RequirementKind::Mount
+        })
     {
         let requirement = &selection.requirement;
         let host = selection
@@ -509,7 +714,19 @@ pub(crate) fn prepare_project(
             ));
         }
     }
-    let source = crate::project::retain_binding(&source, input).map_err(unavailable)?;
+    let source = if input.retire {
+        let mut document = source
+            .parse::<toml_edit::DocumentMut>()
+            .map_err(unavailable)?;
+        document
+            .get_mut("project_bindings")
+            .and_then(toml_edit::Item::as_table_like_mut)
+            .ok_or_else(|| invalid("project bindings unavailable"))?
+            .remove(&input.project.deployment.name);
+        document.to_string()
+    } else {
+        crate::project::retain_binding(&source, input).map_err(unavailable)?
+    };
     let candidate = Candidate {
         snapshot_request_id: input.operation_id.clone(),
         source,
@@ -528,8 +745,11 @@ pub(crate) fn prepare_project(
         .into_iter()
         .map(|entry| entry.grant)
         .collect::<Vec<_>>();
-    let service_changes =
-        crate::project::service_changes(&input.project, policy).map_err(unavailable)?;
+    let service_changes = if input.retire {
+        Vec::new()
+    } else {
+        crate::project::service_changes(&input.project, policy).map_err(unavailable)?
+    };
     let grants = current_grants(policy, &grants);
     if !service_changes.is_empty() {
         let proposed =
@@ -559,8 +779,8 @@ pub(crate) fn prepare_project(
     // A repeated review registers its new request ID against the same valid
     // pending candidate. Incidental bookkeeping IDs must not create prompts.
     let pending: Option<String> = writer.approvals().connect()?.query_row(
-        "SELECT approval_id FROM approvals WHERE status='pending' AND json_extract(record,'$.authority.action.project_revision')=?1 ORDER BY rowid DESC LIMIT 1",
-        [input.project.revision()], |row|row.get(0)).optional().map_err(unavailable)?;
+        "SELECT approval_id FROM approvals WHERE status='pending' AND json_extract(record,'$.authority.action.project_revision')=?1 AND json_extract(record,'$.authority.action.project_action')=?2 ORDER BY rowid DESC LIMIT 1",
+        rusqlite::params![input.project.revision(),if input.retire {"retire"}else{"adopt"}], |row|row.get(0)).optional().map_err(unavailable)?;
     if let Some(id) = pending
         && let Some(record) = writer.approvals().get(&id)?
         && let Ok(previous) = retained(writer, &record)
@@ -590,8 +810,23 @@ pub(crate) fn prepare_project(
         materialized,
         assessment: Value::Null,
         project: Some(input.project.clone()),
+        project_changes: contributions,
+        retiring: input.retire,
     };
     data.assessment = review(&data, policy, &saved, &grants, false, &runtime.config)?;
+    data.assessment["shared_consumers"] = json!(consumers);
+    data.assessment["project_source_changes"] = json!(safeyolo_project::choices::source_changes(
+        &input.project.candidate,
+        previous
+            .as_ref()
+            .and_then(|retained| retained.project.as_ref())
+            .map(|project| &project.candidate)
+    ));
+    if input.retire {
+        data.assessment["retention"] = json!({"agents":"referenced; retained with running state",
+            "services":"referenced; retained","rooms":"Coord-owned; briefs and work history retained",
+            "credentials":"retained","workspace_data":"retained","external_effects":"not undone"});
+    }
     if !dependencies_ready(&data, &data.assessment) {
         return Err(invalid(
             "project needs its existing trusted list/check/service adoption owner before policy review; no project authority was activated",
@@ -599,7 +834,7 @@ pub(crate) fn prepare_project(
     }
     // Reuse a still-current canonical adoption when the same resolved setup is
     // already active. A changed control definition still needs its own review.
-    if data.materialized == saved.as_str() {
+    if !input.retire && data.materialized == saved.as_str() {
         let connection = writer.approvals().connect()?;
         let previous: Option<String> = connection.query_row(
             "SELECT approval_id FROM approvals WHERE status='approved' AND json_extract(record,'$.authority.action.project_revision')=?1 ORDER BY rowid DESC LIMIT 1",
@@ -1037,6 +1272,8 @@ pub(crate) fn restore(
         materialized: source.to_string(),
         assessment: Value::Null,
         project: None,
+        project_changes: Vec::new(),
+        retiring: false,
     };
     data.assessment = review(&data, policy, &saved, &grants, true, &runtime.config)?;
     let record = retain(

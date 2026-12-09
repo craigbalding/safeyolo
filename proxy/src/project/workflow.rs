@@ -847,6 +847,8 @@ pub(crate) async fn launch(args: &[String]) -> Result<Option<i32>, Error> {
     let input = super::AdoptionRequest {
         operation_id: operation.clone(),
         project,
+        expected_revision: previous.as_ref().map(Adoption::revision),
+        retire: false,
     };
     let mut outcome = result(
         "unknown",

@@ -19,6 +19,7 @@ pub(crate) use workflow::launch;
 struct Native;
 
 mod lifecycle;
+mod reconciliation;
 
 fn text(bytes: &[u8]) -> Result<&str, Error> {
     Ok(std::str::from_utf8(bytes)?)
@@ -402,6 +403,10 @@ impl Adoption {
 pub(crate) struct AdoptionRequest {
     pub operation_id: String,
     pub project: Adoption,
+    #[serde(default)]
+    pub expected_revision: Option<String>,
+    #[serde(default)]
+    pub retire: bool,
 }
 
 fn selected_services(candidate: &Candidate) -> Result<BTreeMap<String, String>, Error> {
@@ -671,9 +676,13 @@ pub(crate) fn retain_binding(source: &str, input: &AdoptionRequest) -> Result<St
         .filter(|binding| binding["project_revision"] == revision)
         .and_then(|binding| binding["review_operation"].as_str())
         .unwrap_or(&input.operation_id);
+    let deployment_id = previous
+        .as_ref()
+        .and_then(|binding| binding["deployment_id"].as_str())
+        .unwrap_or(&input.operation_id);
     document["project_bindings"][&input.project.deployment.name] =
         toml_edit::value(serde_json::to_string(&json!({
-            "project_revision":revision,"review_operation":operation
+            "project_revision":revision,"review_operation":operation,"deployment_id":deployment_id
         }))?);
     Ok(document.to_string())
 }
@@ -694,6 +703,12 @@ fn load_bindings(file: Option<&Path>) -> Result<Bindings, Error> {
 
 pub async fn run(config: &Path, args: &[String]) -> Result<i32, Error> {
     let words = crate::operator_output::without_json(args);
+    if words
+        .first()
+        .is_some_and(|word| matches!(word.as_str(), "status" | "retire" | "rollback"))
+    {
+        return reconciliation::run(config, &words).await;
+    }
     if words
         .first()
         .is_some_and(|word| matches!(word.as_str(), "prepare" | "run" | "brief"))
@@ -757,6 +772,7 @@ pub async fn run(config: &Path, args: &[String]) -> Result<i32, Error> {
         let mut bindings = None;
         let mut deployment = safeyolo_project::adoption::Deployment::default();
         let mut operation = None;
+        let mut explicit_name = false;
         let mut rest = &words[1..];
         while let Some(word) = rest.first() {
             match word.as_str() {
@@ -770,7 +786,10 @@ pub async fn run(config: &Path, args: &[String]) -> Result<i32, Error> {
                                 return Err("duplicate --bindings".into());
                             }
                         }
-                        "--name" => deployment.name = selected.clone(),
+                        "--name" => {
+                            deployment.name = selected.clone();
+                            explicit_name = true;
+                        }
                         "--agent" => {
                             let (logical, actual) = selected
                                 .split_once('=')
@@ -836,6 +855,9 @@ pub async fn run(config: &Path, args: &[String]) -> Result<i32, Error> {
         let candidate = safeyolo_project::check(&path, bindings.clone(), &Native);
         candidate.verify()?;
         deployment.services = selected_services(&candidate)?;
+        let expected_revision =
+            reconciliation::selected_revision(config, &deployment.name, &path, explicit_name)
+                .await?;
         let operation =
             operation.unwrap_or_else(|| format!("req-{}", uuid::Uuid::new_v4().simple()));
         if !crate::agent_api::valid_request_id(&operation) {
@@ -851,7 +873,17 @@ pub async fn run(config: &Path, args: &[String]) -> Result<i32, Error> {
             config,
             "/admin/project/review",
             hyper::Method::POST,
-            json!({"operation_id":operation,"project":Adoption {candidate, deployment, bindings, source_manifest:Some(path)}}),
+            json!(AdoptionRequest {
+                operation_id: operation,
+                project: Adoption {
+                    candidate,
+                    deployment,
+                    bindings,
+                    source_manifest: Some(path)
+                },
+                expected_revision,
+                retire: false
+            }),
             std::time::Duration::from_secs(30),
         )
         .await?

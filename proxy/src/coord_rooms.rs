@@ -894,13 +894,79 @@ pub(crate) async fn jetstream(root: &Path) -> Result<async_nats::jetstream::Cont
 }
 
 pub async fn create_room(root: &Path, name: &str) -> Result<Value, Error> {
-    create_named_room(root, name, None).await
+    create_named_room(root, name, None, None).await
+}
+
+// The local deployment reference comes from adopted policy, never a portable
+// manifest. Retain the origin with room registration so a lost reply or later
+// preparation cannot turn a created room into a referenced room (or vice versa).
+fn room_origin(
+    connection: &Connection,
+    deployment: &str,
+    room: &str,
+) -> Result<Option<Value>, Error> {
+    let operation = hash(serde_json::to_string(&json!([deployment, room]))?.as_bytes());
+    let source: Option<String> = connection.query_row(
+        "SELECT outcome_json FROM coord_operations WHERE principal_kind='operator' AND principal_id='operator' AND operation_type='coord.project.room' AND operation_id=?1",
+        [operation], |row|row.get(0),
+    ).optional()?;
+    source
+        .map(|source| serde_json::from_str(&source).map_err(Into::into))
+        .transpose()
+}
+
+fn retain_room_origin(
+    connection: &Connection,
+    deployment: Option<&str>,
+    room: &str,
+    id: &str,
+    created: bool,
+) -> Result<(), Error> {
+    let Some(deployment) = deployment else {
+        return Ok(());
+    };
+    if let Some(prior) = room_origin(connection, deployment, room)? {
+        if prior["room_id"] != id {
+            return Err(
+                "project room identity changed; inspect its Coord owner before preparation".into(),
+            );
+        }
+        return Ok(());
+    }
+    let request = serde_json::to_string(&json!([deployment, room]))?;
+    let operation = hash(request.as_bytes());
+    let result = json!({"deployment_id":deployment,"room":room,"room_id":id,"ownership":if created {"created"} else {"referenced"}});
+    connection.execute(
+        "INSERT INTO coord_operations(principal_kind,principal_id,operation_type,operation_id,request_hash,outcome_kind,outcome_json,created_at) VALUES('operator','operator','coord.project.room',?1,?1,'success',?2,?3)",
+        params![operation,result.to_string(),now()],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn project_room_origin(
+    root: &Path,
+    deployment: Option<&str>,
+    room: &str,
+) -> Result<Value, Error> {
+    let deployment =
+        deployment.ok_or("deployment origin is unavailable; inspect the retained adoption")?;
+    let connection = open(root)?;
+    let origin = room_origin(&connection, deployment, room)?
+        .ok_or("room origin has not been recorded by project preparation")?;
+    let id: String =
+        connection.query_row("SELECT room_id FROM rooms WHERE name=?1", [room], |row| {
+            row.get(0)
+        })?;
+    Ok(
+        json!({"state":if origin["room_id"] == id {"current"} else {"stale"},"origin":origin,"current_room_id":id}),
+    )
 }
 
 pub(crate) async fn create_named_room(
     root: &Path,
     name: &str,
     prepared_id: Option<&str>,
+    deployment: Option<&str>,
 ) -> Result<Value, Error> {
     if name.trim().is_empty() {
         return Err("room name must be nonempty".into());
@@ -917,6 +983,7 @@ pub(crate) async fn create_named_room(
         .optional()?
     {
         if prepared_id.is_none() || prepared_id == Some(existing.as_str()) {
+            retain_room_origin(&connection, deployment, name, &existing, false)?;
             return Ok(json!({"room_id":existing,"room_name":name,"created":false}));
         }
         return Err("room already exists".into());
@@ -963,6 +1030,7 @@ pub(crate) async fn create_named_room(
             &uuid::Uuid::new_v4().simple().to_string(),
             None,
         )?;
+        retain_room_origin(&transaction, deployment, name, &id, true)?;
         transaction.commit()?;
         Ok(())
     })();
