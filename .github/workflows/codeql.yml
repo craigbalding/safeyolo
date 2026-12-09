@@ -3,6 +3,12 @@ name: CodeQL
 on:
   push:
     branches: [master, main]
+    # Dispatch content has its own PR validation and Pages deployment.
+    paths-ignore:
+      - "site/_sources/dispatch/*.json"
+      - "site/dispatch/*.md"
+      - "site/snapshots/*.md"
+      - "site/topics/*.md"
   pull_request:
     branches: [master, main]
   schedule:

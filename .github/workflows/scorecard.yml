@@ -3,6 +3,12 @@ name: OpenSSF Scorecard
 on:
   push:
     branches: [master, main]
+    # Dispatch content has its own PR validation and Pages deployment.
+    paths-ignore:
+      - "site/_sources/dispatch/*.json"
+      - "site/dispatch/*.md"
+      - "site/snapshots/*.md"
+      - "site/topics/*.md"
   schedule:
     - cron: "0 0 * * 0"
 

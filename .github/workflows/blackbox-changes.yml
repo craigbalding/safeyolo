@@ -5,6 +5,12 @@ on:
     types: [opened, reopened, synchronize, edited, ready_for_review, converted_to_draft]
   push:
     branches: [master]
+    # Dispatch content has its own PR validation and Pages deployment.
+    paths-ignore:
+      - "site/_sources/dispatch/*.json"
+      - "site/dispatch/*.md"
+      - "site/snapshots/*.md"
+      - "site/topics/*.md"
 
 permissions:
   contents: read
