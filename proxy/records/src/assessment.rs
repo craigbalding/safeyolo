@@ -346,15 +346,19 @@ impl<F: FnMut(&RecordRef) -> Result<Option<Resolved>, Error>> Walk<'_, F> {
                 "Reference coverage for this record type is unknown",
             );
         }
-        if !SHARED_TYPES.contains(&record.record_type.as_str()) {
-            self.active.insert(reference.clone());
-            for edge in record.edges {
-                // Reverse uses and supersession preserve history; neither is
-                // a required justification for this exact domain record.
-                if !matches!(edge.relation.as_str(), "used_by" | "supersedes") {
-                    self.record(edge.target, result)?;
-                }
+        self.active.insert(reference.clone());
+        for edge in record.edges {
+            // Reverse uses, lineage and selection metadata are not required
+            // justifications for this exact record. Current-use rules below
+            // validate selected revisions separately.
+            if !matches!(
+                edge.relation.as_str(),
+                "used_by" | "supersedes" | "selected_revision"
+            ) {
+                self.record(edge.target, result)?;
             }
+        }
+        if !SHARED_TYPES.contains(&record.record_type.as_str()) {
             self.active.remove(&reference);
             return Ok(());
         }
@@ -365,7 +369,6 @@ impl<F: FnMut(&RecordRef) -> Result<Option<Resolved>, Error>> Walk<'_, F> {
             "consequences_excerpt":excerpt(statement.consequences.as_deref()),"resolution_condition_excerpt":excerpt(statement.resolution_condition.as_deref()),
             "proceed_decision":statement.proceed_decision,"resolution":statement.resolution,
             "submitters":record.submitters}));
-        self.active.insert(reference.clone());
         if statement.material {
             if self.profile.require_consequences
                 && statement
@@ -420,10 +423,6 @@ impl<F: FnMut(&RecordRef) -> Result<Option<Resolved>, Error>> Walk<'_, F> {
                     "Proceed decisions need a decision record with attributable submission",
                 ),
             }
-            self.record(decision, result)?;
-        }
-        for link in statement.basis.iter().chain(statement.resolution.iter()) {
-            self.record(link.resolve(&reference.owner, &reference.set), result)?;
         }
         for dependency in statement.dependencies {
             let target = dependency
@@ -491,7 +490,6 @@ impl<F: FnMut(&RecordRef) -> Result<Option<Resolved>, Error>> Walk<'_, F> {
                     _ => {}
                 }
             }
-            self.record(target, result)?;
         }
         self.active.remove(&reference);
         Ok(())

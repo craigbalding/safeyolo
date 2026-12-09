@@ -355,7 +355,7 @@ def test_material_basis_selective_updates_expiry_and_current_revision(tmp_path):
         assert "selected_revision_changed" in finding_codes(applicability(instance, work))
 
 
-@pytest.mark.parametrize("support_kind", ["inline_domain", "retained_domain", "shared"])
+@pytest.mark.parametrize("support_kind", ["inline_domain", "retained_domain", "shared", "shared_envelope"])
 def test_required_basis_closure_controls_native_acceptance(tmp_path, support_kind):
     from tests.proxy_contracts.test_native_records import ref, retain
 
@@ -375,6 +375,10 @@ def test_required_basis_closure_controls_native_acceptance(tmp_path, support_kin
         if support_kind == "shared":
             bridge = {"id": "bridge", "type": "safeyolo.observation/v1",
                       "data": {"text": "The analysis relies on a source", "basis": [missing]}}
+        elif support_kind == "shared_envelope":
+            bridge = {"id": "bridge", "type": "safeyolo.observation/v1",
+                      "data": {"text": "The analysis relies on a source"},
+                      "references": [{"relation": "basis", "target": missing}]}
         support = {"local": "bridge"}
         extra = [bridge]
         if support_kind == "retained_domain":

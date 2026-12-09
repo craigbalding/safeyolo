@@ -824,7 +824,7 @@ nodes:
         - path: proxy/records/src/lib.rs
           sha256: ec3d4331fbbcffe80a54ef8e5700e9d9a616f8175d442daa2de1b893e4bc650a
         - path: proxy/records/src/assessment.rs
-          sha256: c01cea2703e285800cec60f8f0a12b807e0c94225f36d5da5c781b06e88d431b
+          sha256: b408e453f40a9ac59aa50b24272082054847e522cc7b226389a4fe54c51713c9
         - path: proxy/records/src/assessment_tests.rs
           sha256: 9b2bd0b13433569297ad5ebcf638aeeebe15c4241118626a027086d413dc57a6
         - path: proxy/records/src/query.rs
@@ -838,7 +838,7 @@ nodes:
         - path: proxy/src/coord_rooms/work/context_tests.rs
           sha256: df025913bf250bd0bf5222cf9f5c652fa35cb006baee6300077477ba2ab7463d
         - path: tests/proxy_contracts/test_native_work_context.py
-          sha256: 46d37d368dd97c449a45fc50e146ad063ca4df439a02e5b43431d566639015fd
+          sha256: b9df84e85260de2bf913652b00a1043dec156e77ab0f2a0fd0ac2f111db6c399
         - path: proxy/src/coord_rooms/work/acceptance_tests.rs
           sha256: db425d623e0ded0e4b472b7d761a559810dfe6c3f285f4c98ea48ddfce9f18eb
         - path: proxy/src/coord_rooms/work/selection_tests.rs
