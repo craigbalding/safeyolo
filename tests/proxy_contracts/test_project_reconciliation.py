@@ -271,7 +271,7 @@ def test_accepted_maintained_feed_changes_decisions_without_readopting_project(f
     with feed_instance() as instance:
         feeds.successful(instance.configure({"cadence_seconds": 86400}))
         instance.json("start")
-        instance.apply(adoption.BASE + '\n[lists]\nbad={feed="test"}\n')
+        instance.apply(adoption.BASE + '\n[lists]\nbad={feed="test"}\n[agents.alice.hosts."$bad"]\negress="deny"\n')
         path = project(tmp_path / "project", '[hosts]\n"*"={egress="allow",unknown_creds="allow"}\n"$bad"={egress="deny"}\n')
         adopt(instance, review(instance, path, "selected"))
         before = command(instance, "status", "selected")
