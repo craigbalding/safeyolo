@@ -4920,7 +4920,7 @@
         [
           ["--applicability"],
           "true",
-          "Evaluate the selected criteria and exact published assessment against current authorized inputs. Performs no effects; excludes --version."
+          "Evaluate selected criteria and the exact published assessment against current authorized inputs. Performs no effects. Excludes saved revisions."
         ],
         [
           [
