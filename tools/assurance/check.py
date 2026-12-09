@@ -24,6 +24,7 @@ ROOT = Path(__file__).resolve().parents[2]
 FUNCTION_RULES = {"rust-function", "python-function"}
 NAME_RE = re.compile(r"\b(?:async\s+)?(?:fn|def)\s+([A-Za-z_][A-Za-z_0-9]*)\b")
 IMPL_NAME_RE = re.compile(r"^impl\s+(?:<[^{}]*>\s+)?([A-Za-z_][A-Za-z_0-9]*)(?:<[^{}]*>)?\s*\{")
+CFG_ATTRIBUTE_RE = re.compile(r'#\s*\[\s*(cfg\s*\((?:[^"\]]|"(?:\\.|[^"\\])*")*\))\s*]')
 MAP = "docs/assurance-map.toml"
 ACCEPTED = "tools/assurance/accepted.json"
 RULES = "tools/assurance/rules.yml"
@@ -200,6 +201,16 @@ def mapped_function_bodies(
         for start, end, symbol in spans:
             body_digest = digest(sources[name][start:end])
             mapped.setdefault(f"{name}::{symbol}", []).append(body_digest)
+            if name.endswith(".rs"):
+                body = sources[name][start:end].decode("utf-8")
+                # Semgrep includes attributes in the function's AST span.
+                # Qualify the literal cfg text without selecting a host platform.
+                definition = NAME_RE.search(body)
+                if definition is None:
+                    raise AnalysisError(f"function name missing from AST span: {name}:{start}")
+                for attribute in CFG_ATTRIBUTE_RE.finditer(body[:definition.start()]):
+                    variant = f"{name}::{symbol}[{attribute.group(1)}]"
+                    mapped.setdefault(variant, []).append(body_digest)
             owners = [span for span in implementations[name] if span[0] <= start and end <= span[1]]
             if owners:
                 owner = min(owners, key=lambda span: span[1] - span[0])[2]
