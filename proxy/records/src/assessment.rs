@@ -356,10 +356,7 @@ impl<F: FnMut(&RecordRef) -> Result<Option<Resolved>, Error>> Walk<'_, F> {
             "proceed_decision":statement.proceed_decision,"resolution":statement.resolution,
             "submitters":record.submitters}));
         self.active.insert(reference.clone());
-        let assumed = statement.basis_kind == Some(Basis::Assumed);
-        let question =
-            record.record_type == "safeyolo.question/v1" && statement.resolution.is_none();
-        if statement.material && (assumed || question) {
+        if statement.material {
             if self.profile.require_consequences
                 && statement
                     .consequences

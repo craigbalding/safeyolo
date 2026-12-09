@@ -226,8 +226,9 @@ no satisfaction by itself. Dimensions are explicit domain metadata; the core
 does not infer a room or date from prose.
 
 The profile can select `premises` and require `require_consequences`,
-`require_resolution` or `require_proceed_decision` for material assumptions and
-unresolved questions. Shared statement fields and dependency modes are defined
+`require_resolution` or `require_proceed_decision` for material premises and
+questions. These requirements apply independently of the reported basis label.
+Shared statement fields and dependency modes are defined
 in [shared records](coord-records.md). A reliance decision leaves an assumption
 assumed. Missing basis stays unspecified.
 

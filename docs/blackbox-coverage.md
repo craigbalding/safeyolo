@@ -2440,7 +2440,8 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 - [`tests/proxy_contracts/test_native_work_context.py::test_material_basis_selective_updates_expiry_and_current_revision`](../tests/proxy_contracts/test_native_work_context.py#L291)
 - [`tests/proxy_contracts/test_native_work_context.py::test_criterion_acceptance_revalidates_current_source_access`](../tests/proxy_contracts/test_native_work_context.py#L352)
 - [`tests/proxy_contracts/test_native_work_context.py::test_missing_selected_profile_stays_unknown_until_exact_custody_is_available`](../tests/proxy_contracts/test_native_work_context.py#L388)
-- [`tests/proxy_contracts/test_native_work_context.py::test_context_amendment_preserves_history_and_requires_explicit_continuation`](../tests/proxy_contracts/test_native_work_context.py#L414)
+- [`tests/proxy_contracts/test_native_work_context.py::test_selected_factory_regenerates_exact_reviews_and_keeps_context_free_work`](../tests/proxy_contracts/test_native_work_context.py#L414)
+- [`tests/proxy_contracts/test_native_work_context.py::test_context_amendment_preserves_history_and_requires_explicit_continuation`](../tests/proxy_contracts/test_native_work_context.py#L480)
 
 <a id="witness-tests-proxy-contracts-test-native-coord-operator-py"></a>
 ### [`tests/proxy_contracts/test_native_coord_operator.py`](../tests/proxy_contracts/test_native_coord_operator.py)

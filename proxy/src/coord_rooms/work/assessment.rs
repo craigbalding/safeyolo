@@ -385,9 +385,24 @@ pub(crate) fn read(
     if let Some(requirements) = &work.acceptance_requirements {
         for required in &requirements.checks {
             let review = current(&tx, &room_id, &required.work_id)?;
-            rechecks.push(json!({"work_id":review.work_id,"expected_version":review.version,
-                "expected_generation":review.claim_generation,"action":if review.state == "done" {"continue_work"} else {"answer_check"},
-                "authority":requirements.authorities,"state":review.state}));
+            let reviewer = review.check.as_ref().map(|check| &check.reviewer);
+            let action = match review.state.as_str() {
+                "done" => Some("continue_work"),
+                "open" if reviewer.is_some_and(|p| p.kind == "agent") => Some("claim_work"),
+                "open" | "claimed" => Some("answer_check"),
+                _ => None,
+            };
+            let authority = if review.state == "done" {
+                json!(requirements.authorities)
+            } else {
+                json!(reviewer.into_iter().collect::<Vec<_>>())
+            };
+            rechecks.push(
+                json!({"work_id":review.work_id,"expected_version":review.version,
+                "expected_generation":review.claim_generation,"action":action,
+                "authority":authority,"state":review.state,
+                "replacement_required":review.state == "cancelled"}),
+            );
         }
     }
     Ok(

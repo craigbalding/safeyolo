@@ -161,6 +161,39 @@ fn reliance_keeps_assumption_and_freshness_is_local_to_the_use() {
 }
 
 #[test]
+fn material_requirements_do_not_depend_on_the_asserted_basis_label() {
+    let mut profile = profile();
+    profile.premises = vec![RecordLink::Exact(reference("premise"))];
+    profile.require_consequences = true;
+    profile.require_resolution = true;
+    profile.require_proceed_decision = true;
+    for basis in [
+        json!("observed"),
+        json!("reported"),
+        json!("inferred"),
+        Value::Null,
+    ] {
+        let result = evaluate_with(&profile, &assessment(), |_| {
+            Ok(Some(Resolved {
+                record_type: "safeyolo.claim/v1".into(),
+                data: json!({"text":"A material premise","basis_kind":basis,"material":true}),
+                reference_index_complete: true,
+                submitters: vec![],
+                superseded: false,
+            }))
+        });
+        for code in [
+            "missing_consequences",
+            "missing_resolution_condition",
+            "missing_proceed_decision",
+        ] {
+            assert!(codes(&result).contains(&code));
+        }
+        assert_eq!(result.premises[0]["basis_kind"], basis);
+    }
+}
+
+#[test]
 fn bounded_review_and_unknown_reference_coverage_cannot_approve() {
     let mut profile = profile();
     profile.max_records = 1;

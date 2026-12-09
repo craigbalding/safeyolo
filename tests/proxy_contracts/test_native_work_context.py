@@ -411,6 +411,72 @@ def test_missing_selected_profile_stays_unknown_until_exact_custody_is_available
         assert report["evaluation"]["profile"] == profile_ref
 
 
+def test_selected_factory_regenerates_exact_reviews_and_keeps_context_free_work(tmp_path):
+    with coord_room_instance(tmp_path, source_fixture=True) as instance:
+        directory = tmp_path / "factory"
+        directory.mkdir()
+        (directory / "role.md").write_text("Assess the exact selected criteria and retained output.\n")
+        source = directory / "factory.toml"
+        source.write_text(f'''schema="safeyolo.factory/v1"
+name="criterion-fixture"
+room="{ROOM}"
+[roles.producer]
+agent="alice"
+contract="role.md"
+[roles.reviewer]
+agent="bob"
+contract="role.md"
+[operator_input]
+to="reviewer"
+types=["DIRECTION"]
+[work]
+creators=["producer"]
+authorities=["reviewer"]
+deciders=["reviewer"]
+independent=true
+[[work.checks]]
+reviewer="reviewer"
+criterion="Independently assess the exact criteria and output"
+independent=true
+''')
+        approved = instance.cli("factory", "approve", str(source), "--yes", "--json")
+        assert approved.returncode == 0, approved.stderr
+        snapshot = (instance.root / "factories/criterion-fixture/approved").read_text().strip()
+        factory = {"name": "criterion-fixture", "snapshot_id": snapshot}
+        work = mcp(instance, "alice", "create_work", {"title": "Factory criterion assessment", "assignee": ALICE,
+            "factory": factory, "operation_id": "factory-create"})["work"]
+        path = criterion_context(tmp_path / "factory-context.json", independent_acceptance=True)
+        context = record_input(json.loads(path.read_text()), record_id="intent")
+        mcp(instance, "alice", "select_work_context", {**expectations(work), "expected_context_generation": 0,
+            "context": context, "reason": "Producer attempts to change the selected criteria",
+            "operation_id": "factory-producer-amendment"}, error="recorded authority")
+        work = select(instance, work, path, "factory-select")
+        work = mcp(instance, "alice", "claim_work", {**expectations(work), "operation_id": "factory-claim"})["work"]
+        previous = None
+        for generation in range(2):
+            work = publish_assessment(instance, work, f"factory-output-{generation}")
+            checks = work["factory"]["current_checks"]
+            assert len(checks) == 1 and checks[0] != previous
+            previous = checks[0]
+            assert len(work["acceptance_requirements"]["checks"]) == 1
+            report = applicability(instance, work)
+            assert report["evaluation"]["eligible"]
+            assert report["acceptance_status"]["state"] == "pending"
+            check = mcp(instance, "bob", "read_work", {"work_id": checks[0]})
+            assert check["check"]["subject"]["context"] == work["output"]["context"]
+            check = mcp(instance, "bob", "claim_work", {**expectations(check), "operation_id": f"factory-review-claim-{generation}"})["work"]
+            mcp(instance, "bob", "answer_check", {**expectations(check), "verdict": "approve",
+                "summary": "The exact inconclusive assessment is supported", "operation_id": f"factory-review-answer-{generation}"})
+            work = mcp(instance, "bob", "decide_work_acceptance", acceptance(work, f"factory-accept-{generation}"))["work"]
+            assert applicability(instance, work)["acceptance_status"]["state"] == "accepted"
+        minimal = mcp(instance, "alice", "create_work", {"title": "Minimal factory work", "assignee": ALICE,
+            "factory": factory, "operation_id": "factory-minimal"})["work"]
+        minimal = mcp(instance, "alice", "claim_work", {**expectations(minimal), "operation_id": "factory-minimal-claim"})["work"]
+        minimal = mcp(instance, "alice", "publish_work_output", publication(minimal, "factory-minimal-output"))["work"]
+        assert len(minimal["factory"]["current_checks"]) == 1
+        assert applicability(instance, minimal)["evaluation"] is None
+
+
 def test_context_amendment_preserves_history_and_requires_explicit_continuation(tmp_path):
     with coord_room_instance(tmp_path, source_fixture=True) as instance:
         work = mcp(instance, "alice", "create_work", {"title": "Assess a booking", "assignee": ALICE,
