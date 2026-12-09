@@ -224,15 +224,14 @@ impl Store<'_> {
                     if relation == "selected_revision" {
                         return None;
                     }
-                    if let Some(part) = relation.strip_prefix("uses:") {
-                        if !query.changed_parts.is_empty()
-                            && !query
-                                .changed_parts
-                                .iter()
-                                .any(|changed| assessment::parts_overlap(changed, part))
-                        {
-                            return None;
-                        }
+                    if let Some(part) = relation.strip_prefix("uses:")
+                        && !query.changed_parts.is_empty()
+                        && !query
+                            .changed_parts
+                            .iter()
+                            .any(|changed| assessment::parts_overlap(changed, part))
+                    {
+                        return None;
                     }
                     value["applicability"] = json!("potentially_affected");
                 }

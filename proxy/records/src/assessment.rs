@@ -734,9 +734,9 @@ where
         }
         for (criterion, rule) in &profile.rules {
             for required in &rule.contributions {
-                if !contributions
+                if contributions
                     .get(required.as_str())
-                    .is_some_and(|c| &c.criterion == criterion)
+                    .is_none_or(|c| &c.criterion != criterion)
                 {
                     result.finding(
                         "missing_contribution",

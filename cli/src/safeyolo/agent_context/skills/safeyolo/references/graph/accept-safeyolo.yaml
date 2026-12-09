@@ -824,11 +824,11 @@ nodes:
         - path: proxy/records/src/lib.rs
           sha256: ec3d4331fbbcffe80a54ef8e5700e9d9a616f8175d442daa2de1b893e4bc650a
         - path: proxy/records/src/assessment.rs
-          sha256: 51eac6a7fc07d903ce71c1ba2f644330a6ae3fcfa1285560a294ebb0e4f5b24d
+          sha256: cbeca14df6e612e67aa9e677e23e4659f1a3e3a97b886fb70cd910270a150b4b
         - path: proxy/records/src/assessment_tests.rs
           sha256: c9fbaa24c8d48187f63ee24f5dd3bc25ca0386b4524bac6b8d35659611d337de
         - path: proxy/records/src/query.rs
-          sha256: 0ed14954510d24990411c951cab5e9a5141e03607e20c3b1041b6bd8c5ca8869
+          sha256: 2cfba35dbc33c0023960763bb0a435661f447d2d80fc5d277481024a7571df3b
         - path: proxy/records/src/store.rs
           sha256: 424f1ae27bbf1e271d14116d97fda6fe4dcf668c0cf275c8cabcf9c91c3c5385
         - path: proxy/records/src/tests.rs
