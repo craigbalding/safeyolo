@@ -1067,7 +1067,7 @@ circuit before operator reset and avoid resurrecting it afterward; retain
 catalogue, policy, grants and scoped host/service revocations; preserve Coord
 messages/attention and the provider-owned lease snapshot; the fresh process must report unknown lease state without inventing held ownership.
 The same sequence checks stored OAuth refresh/use, trusted upstream TLS, stable CA/HMAC identity,
-0600 private state and process-local task reset. Each process, listener, NATS
+0600 private state, and task policy restoration and explicit clearance. Each process, listener, NATS
 server and owned origin must stop. The historical cross-backend executor was
 retired after [Lens verified the Linux replacement](https://github.com/craigbalding/safeyolo/issues/320#issuecomment-5951336164).
 Current macOS package and guest replacements still need their own observations
