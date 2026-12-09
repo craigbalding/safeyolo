@@ -278,7 +278,14 @@ def pull_public_image(root, output, native, docker, report, base_image):
             "notes run changed before the pull retry")
         # This second command follows a verified authorization change. Any
         # subsequent refusal or failure propagates without another decision.
-        docker(f"{DOCKER} pull {base_image}", "image-pull-authorized", timeout=180)
+        try:
+            docker(f"{DOCKER} pull {base_image}", "image-pull-authorized", timeout=180)
+        except GuestStepFailed:
+            log = (output / "image-pull-authorized.log").read_text().lower()
+            terms = ("429", "toomanyrequests", "rate limit", "403", "401", "428", "timeout",
+                     "connection reset", "certificate", "unexpected eof", "no space", "manifest unknown")
+            print(f"Authorized registry pull diagnostics: {[term for term in terms if term in log]}", flush=True)
+            raise
         observation["authorized_exit"] = 0
     finally:
         (output / "result.json").write_text(json.dumps(report, indent=2) + "\n")

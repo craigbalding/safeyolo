@@ -132,7 +132,7 @@ jobs:
           SAFEYOLO_RUNSC_DEBUG: "1"
         run: |
           .venv/bin/python tests/blackbox/retained_inputs.py run --lane systrap --yes \
-            --selection "$RUNNER_TEMP/selection/selection.json" --section continuity \
+            --selection "$RUNNER_TEMP/selection/selection.json" --section docker \
             --artifacts tests/blackbox/artifacts/systrap
       - name: Retain digest-bound installed guest result
         if: ${{ always() && !cancelled() && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
