@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 
 pub(crate) mod acceptance;
 pub(crate) mod actions;
+pub(crate) mod assessment;
 pub(crate) mod attestations;
 pub(crate) mod automatic;
 pub(crate) mod challenges;
@@ -144,6 +145,8 @@ pub(crate) enum Mutation {
         target_ref: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         artifact_base64: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        assessment: Option<context::Input>,
         execution_outcome: outputs::ExecutionOutcome,
         summary: String,
         #[serde(default)]
@@ -1112,12 +1115,17 @@ fn prepare_change(
                     expected_context_generation,
                     target_ref,
                     artifact_base64,
+                    mut assessment,
                     execution_outcome,
                     summary,
                     evidence_refs,
                     ..
                 } => {
                     context::expect(&work, expected_context_generation)?;
+                    if let Some(input) = &mut assessment {
+                        super::records::resolve_context(conn, actor, input)?;
+                        assessment::validate_input(input)?;
+                    }
                     outputs::publish(
                         &mut work,
                         actor,
@@ -1129,6 +1137,16 @@ fn prepare_change(
                         evidence_refs,
                         changed_at,
                     )?;
+                    work.output.as_mut().unwrap().assessment = assessment;
+                    let evaluation = assessment::evaluate(conn, &work, actor, changed_at)?;
+                    // Retain a small publication-time observation. Exact inputs
+                    // are already retained; the current read supplies detail.
+                    work.output.as_mut().unwrap().evaluation = evaluation.map(|v|json!({
+                        "schema":v["schema"],"accounted":v["accounted"],"eligible":v["eligible"],
+                        "applicability":v["applicability"],"source_update_coverage":v["source_update_coverage"],
+                        "evaluated_at":v["evaluated_at"],"finding_codes":v["findings"].as_array().into_iter().flatten().map(|f|f["code"].clone()).collect::<Vec<_>>(),
+                        "findings_truncated":v["findings_truncated"]}));
+                    subjects::record_bound(work.output.as_ref().unwrap())?;
                 }
                 Mutation::Cancel { reason, .. } => {
                     if !["open", "claimed"].contains(&work.state.as_str()) {
@@ -1333,6 +1351,26 @@ fn record_change(
         "coord-work://{}/{}@{}",
         work.room_id, work.work_id, work.version
     );
+    let selected_profile = work
+        .selected_context
+        .as_ref()
+        .and_then(|s| s.profile.as_ref());
+    let assessment = work.output.as_ref().and_then(|o| o.assessment.as_ref());
+    if let Some(record) = if action == "select_context" {
+        selected_profile
+    } else if action == "publish_output" {
+        assessment
+    } else {
+        None
+    } {
+        super::records::record_publication(
+            conn,
+            actor,
+            &record.reference.owner,
+            &record.reference.set,
+            &publication,
+        )?;
+    }
     if action == "select_context"
         && let Some(record) = work
             .selected_context

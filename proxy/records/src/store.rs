@@ -217,6 +217,40 @@ impl<'a> Store<'a> {
             .is_some_and(|n| n.complete);
         Ok(json!({"reference":reference, "record":record, "reference_index_complete":complete}))
     }
+
+    /// Current authorized custody, for consequential structural evaluation.
+    /// Supersession is a possible change, never a universal truth decision.
+    pub fn assessment_record(
+        &self,
+        view: &View,
+        reference: &RecordRef,
+    ) -> Result<assessment::Resolved, Error> {
+        let value = self.record(view, reference)?;
+        let edges = self.conn.prepare(
+            "SELECT relation,target_owner,target_digest,target_id FROM record_edges WHERE owner=?1 AND digest=?2 AND id=?3")?
+            .query_map(params![reference.owner,reference.set,reference.id], |r| Ok(Edge {
+                source: reference.clone(), relation: r.get(0)?,
+                target: RecordRef {owner:r.get(1)?,set:r.get(2)?,id:r.get(3)?},
+            }))?.collect::<Result<Vec<_>,_>>()?;
+        let submitters = self.conn.prepare(
+            "SELECT DISTINCT json_extract(document,'$.submitter.kind'),json_extract(document,'$.submitter.id') FROM record_acquisitions WHERE owner=?1 AND digest=?2 LIMIT 200")?
+            .query_map(params![reference.owner,reference.set], |r| Ok(Principal {kind:r.get(0)?,id:r.get(1)?}))?
+            .collect::<Result<Vec<_>,_>>()?;
+        let mut superseded = false;
+        for owner in &view.owners {
+            superseded |= self.conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM record_edges WHERE owner=?1 AND relation='supersedes' AND target_owner=?2 AND target_digest=?3 AND target_id=?4)",
+                params![owner,reference.owner,reference.set,reference.id], |r|r.get::<_,bool>(0))?;
+        }
+        Ok(assessment::Resolved {
+            record_type: value["record"]["type"].as_str().unwrap().into(),
+            data: value["record"]["data"].clone(),
+            reference_index_complete: value["reference_index_complete"].as_bool().unwrap(),
+            edges,
+            submitters,
+            superseded,
+        })
+    }
     pub fn receipt(&self, view: &View, receipt: &str) -> Result<Acquisition, Error> {
         let (owner, document): (String, String) = self
             .conn

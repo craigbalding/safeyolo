@@ -6,9 +6,11 @@ use super::{
 };
 use serde_json::{Value, json};
 
+const HELP: &str = crate::cli_spec::usage::COORD_RECORDS;
+
 pub(super) fn run(root: &Path, args: &[String]) -> Result<Value, Error> {
     let [command, room, rest @ ..] = args else {
-        return Err("use coord records --help".into());
+        return Err(HELP.into());
     };
     let mut positional = Vec::new();
     let mut options = serde_json::Map::new();
@@ -76,6 +78,9 @@ pub(super) fn run(root: &Path, args: &[String]) -> Result<Value, Error> {
             if let Some(value) = options.get("relation").and_then(Value::as_str) {
                 query.relation = Some(value.into());
             }
+            if let Some(value) = options.get("changed_parts").and_then(Value::as_str) {
+                query.changed_parts = serde_json::from_str(value)?;
+            }
             if let Some(value) = options.get("reference").and_then(Value::as_str) {
                 query.reference = Some(serde_json::from_value(read(value)?)?);
             }
@@ -109,13 +114,14 @@ pub(super) fn run(root: &Path, args: &[String]) -> Result<Value, Error> {
         ("rebuild", []) => Request::Rebuild {
             operation_id: operation(),
         },
-        _ => return Err("invalid record command; use coord records --help".into()),
+        _ => return Err(HELP.into()),
     };
     // The CLI spec rejects unknown operands before dispatch. Retain the same
     // check here for direct callers of the owning module.
     let allowed: &[&str] = match command.as_str() {
         "retain" | "import" | "rebuild" => &["operation_id"],
         "list" => &[
+            "changed_parts",
             "kind",
             "type",
             "relation",

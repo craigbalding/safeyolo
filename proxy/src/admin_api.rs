@@ -1114,6 +1114,7 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
                 .filter_map(|field| field.split_once('='))
                 .collect();
             let timeline = query.get("timeline") == Some(&"true");
+            let applicability = query.get("applicability") == Some(&"true");
             let summaries = query.get("timeline_summaries") == Some(&"true");
             let report = query.get("factory_report") == Some(&"true");
             let batch = if let Some(ids) = query.get("timeline_ids") {
@@ -1150,6 +1151,12 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
                 .get("work_id")
                 .map(|encoded| services::decode_name(encoded))
                 .transpose()?;
+            if applicability && (id.is_none() || timeline || batch.is_some()) {
+                return Ok(response(
+                    StatusCode::BAD_REQUEST,
+                    json!({"error":"applicability requires a single current work_id and excludes timeline views"}),
+                ));
+            }
             if timeline && id.is_none() {
                 return Ok(response(
                     StatusCode::BAD_REQUEST,
@@ -1230,6 +1237,13 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
                         }
                     }
                     Ok(page)
+                } else if applicability {
+                    crate::coord_rooms::work::assessment::read(
+                        &mut conn,
+                        &room,
+                        crate::coord_rooms::work::Actor::Operator,
+                        id.as_deref().unwrap(),
+                    )
                 } else if timeline {
                     crate::coord_rooms::work::timeline::read(
                         &mut conn,

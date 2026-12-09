@@ -434,6 +434,9 @@ pub(super) fn decide(
         ));
     }
     let observations = obligations(conn, work, requirements, policy)?;
+    if matches!(verdict, attestations::Verdict::Approve) {
+        assessment::require_eligible(conn, work, actor, at)?;
+    }
     // Preflight must allow acquisition of automatic evidence. Participant
     // reviews still apply, and commit requires every observation to be satisfied.
     if matches!(verdict, attestations::Verdict::Approve)

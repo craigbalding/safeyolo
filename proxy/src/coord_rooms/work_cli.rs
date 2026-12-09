@@ -26,7 +26,7 @@ pub(super) async fn run(root: &Path, arguments: &[String]) -> Result<Value, Erro
                 ],
                 "import-github" => &["--operation-id"],
                 "list" => &["--state", "--after", "--limit"],
-                "show" => &["--version"],
+                "show" => &["--version", "--applicability"],
                 "reviews" | "timeline" => &["--after", "--limit"],
                 "request-check" => &[
                     "--subject",
@@ -274,6 +274,21 @@ pub(super) async fn run(root: &Path, arguments: &[String]) -> Result<Value, Erro
                 .ok_or("limit must be positive")? as usize,
             options.get("state").and_then(Value::as_str),
         )?)),
+        ("show", [id]) if options.get("applicability").is_some() => {
+            if options.get("applicability").and_then(Value::as_str) != Some("true")
+                || options.contains_key("version")
+            {
+                return Err(
+                    "--applicability true reads current Work and excludes --version".into(),
+                );
+            }
+            Ok(work::assessment::read(
+                &mut conn,
+                room,
+                Actor::Operator,
+                id,
+            )?)
+        }
         ("show", [id]) => match options.get("version").and_then(Value::as_i64) {
             Some(version) => Ok(work::read_at_version(
                 &mut conn,
