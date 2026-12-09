@@ -282,6 +282,7 @@ export. Opaque domain profiles remain retainable without built-in criterion
 evaluation. Domain meaning and evidence sufficiency belong to the selected
 reviewer and domain consumer. The shared validator evaluates the supported
 selected rules; it does not execute arbitrary profile code or judge truth.
-Source-change watchers, release, installed qualification and consumer adoption remain
-separate work. Native acceptance, execution completion and present applicability
-remain distinct.
+The [domain adoption guide](coord-adoption.md) supplies runnable source examples.
+Source-change watchers, public release and installed qualification remain separate
+work. Native acceptance, execution completion and present applicability remain
+distinct.

@@ -11,6 +11,10 @@ For exact custody, receipt recovery, record queries and bounded closure export,
 see [shared immutable records](coord-records.md). Records remain optional and
 independent of Work publication and completion.
 
+For runnable venue, research, operations and monitoring assessments, see
+[domain adoption](coord-adoption.md). That guide distinguishes source interfaces,
+packaged installation, independent review and release qualification.
+
 ## Retry a membership change
 
 Run grant and revoke as the host account that owns the instance. Room `chat`

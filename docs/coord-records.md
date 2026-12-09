@@ -7,6 +7,8 @@ ledger. The CLI, Agent API and Model Context Protocol (MCP) use that adapter.
 The source interfaces are `safeyolo.record-set/v1` and
 `safeyolo.record-export/v1`. The first supported installable release remains
 pending; source support does not establish an installed capability.
+The [domain adoption guide](coord-adoption.md) combines custody, exact Work
+contributions and independent assessment through runnable native-client examples.
 
 ## Retain and recover
 

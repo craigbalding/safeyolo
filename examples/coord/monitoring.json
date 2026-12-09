@@ -1,0 +1,37 @@
+{
+  "title": "Assess one window of a standing monitoring intent",
+  "execution_outcome": "succeeded",
+  "summary": "The bounded observation window is reported; later windows need explicit selection and continuation.",
+  "record_set": {
+    "schema": "safeyolo.record-set/v1",
+    "records": [
+      {"id": "intent", "type": "safeyolo.work-context/v1", "data": {
+        "outcome": "Report availability for the selected monitoring window",
+        "criteria": [{"id": "window", "requirement": "Report only observations within the selected bounded window"}],
+        "dimensions": {"window_start": "2026-12-09T08:00:00Z", "window_end": "2026-12-09T09:00:00Z"},
+        "profile": {"local": "review"}, "inputs": [{"local": "standing-intent"}, {"local": "observation"}]
+      }},
+      {"id": "review", "type": "safeyolo.criterion-profile/v1", "data": {
+        "rules": {"window": {"rule": "Bounded window", "accepted": ["met"], "require_support": true}},
+        "independent_acceptance": true
+      }},
+      {"id": "standing-intent", "type": "safeyolo.intent/v1", "data": {
+        "text": "Observe service availability in explicitly selected windows. This intent creates no schedule."
+      }},
+      {"id": "observation", "type": "safeyolo.observation/v1", "data": {
+        "text": "Synthetic observations cover only 2026-12-09T08:00:00Z through 2026-12-09T09:00:00Z.",
+        "basis_kind": "reported", "reported_author": "Example monitoring source",
+        "basis": [{"local": "standing-intent"}]
+      }},
+      {"id": "next-window", "type": "safeyolo.work-context/v1", "data": {
+        "outcome": "Report availability for the next explicitly selected monitoring window",
+        "criteria": [{"id": "window", "requirement": "Report only observations within the selected bounded window"}],
+        "dimensions": {"window_start": "2026-12-09T09:00:00Z", "window_end": "2026-12-09T10:00:00Z"},
+        "profile": {"local": "review"}, "inputs": [{"local": "standing-intent"}]
+      }}
+    ]
+  },
+  "criteria": [{"id": "window", "rule": "Bounded window", "disposition": "met",
+    "rationale": "The retained report is bounded by the selected window; it establishes no later observations.",
+    "support": ["observation"]}]
+}

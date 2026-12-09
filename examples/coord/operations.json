@@ -1,0 +1,44 @@
+{
+  "title": "Reconcile an interrupted operations change",
+  "execution_outcome": "succeeded",
+  "summary": "Reconciliation reports the observed effect and residual obligation; it does not repeat the change.",
+  "record_set": {
+    "schema": "safeyolo.record-set/v1",
+    "records": [
+      {"id": "intent", "type": "safeyolo.work-context/v1", "data": {
+        "outcome": "Reconcile the attempted setting change without repeating an uncertain effect",
+        "criteria": [{"id": "reconciled", "requirement": "Distinguish intent, attempt, ambiguous reply, observed effect and residual verification"}],
+        "profile": {"local": "review"}, "inputs": [{"local": "attempt"}, {"local": "effect"}]
+      }},
+      {"id": "review", "type": "safeyolo.criterion-profile/v1", "data": {
+        "rules": {"reconciled": {"rule": "Reconcile before retry", "accepted": ["met"], "require_support": true}},
+        "premises": [{"local": "residual"}], "require_consequences": true,
+        "require_resolution": true, "require_proceed_decision": true, "independent_acceptance": true
+      }},
+      {"id": "intended", "type": "safeyolo.intent/v1", "data": {
+        "text": "Set the owned fixture's selected setting to enabled."
+      }},
+      {"id": "attempt", "type": "safeyolo.observation/v1", "data": {
+        "text": "The change was attempted once; its response was not read and its effect was initially unknown.",
+        "basis_kind": "reported", "basis": [{"local": "intended"}]
+      }},
+      {"id": "effect", "type": "safeyolo.observation/v1", "data": {
+        "text": "A separate read found the selected setting enabled with one recorded application.",
+        "basis_kind": "reported", "basis": [{"local": "attempt"}]
+      }},
+      {"id": "residual", "type": "safeyolo.question/v1", "data": {
+        "text": "Has the dependent application adopted the setting?", "material": true,
+        "consequences": "The setting read does not prove dependent application behavior.",
+        "resolution_condition": "Observe the dependent application through its authorized read path.",
+        "proceed_decision": {"local": "proceed"}
+      }},
+      {"id": "proceed", "type": "safeyolo.decision/v1", "data": {
+        "text": "Complete reconciliation with adoption verification unresolved; select any further operation separately.",
+        "basis_kind": "reported", "reported_author": "Example requester"
+      }}
+    ]
+  },
+  "criteria": [{"id": "reconciled", "rule": "Reconcile before retry", "disposition": "met",
+    "rationale": "The independent state read establishes one application; dependent behavior remains an explicit residual obligation.",
+    "support": ["intended", "attempt", "effect", "residual"]}]
+}

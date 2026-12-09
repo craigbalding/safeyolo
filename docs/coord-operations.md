@@ -16,6 +16,10 @@ For a return visit, go to [current room state](#return-to-the-current-room-state
 [observation](#observe-messages-and-harness-events), or [recovery](#recover-a-collaboration).
 Detailed limits and uncommon procedures are in the [operations reference](coord-reference.md).
 
+For optional records and selected criteria outside software work, use the
+[domain assessment examples](coord-adoption.md). Context-free Work remains
+available for small assignments.
+
 Agents can also request a new room for named participants with
 `request_collaboration`. The operator reviews the exact audience and deadline,
 then selects the offered `collaboration` approval. The approved participants
