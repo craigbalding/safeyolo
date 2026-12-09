@@ -676,9 +676,13 @@ pub(crate) fn retain_binding(source: &str, input: &AdoptionRequest) -> Result<St
         .filter(|binding| binding["project_revision"] == revision)
         .and_then(|binding| binding["review_operation"].as_str())
         .unwrap_or(&input.operation_id);
+    let deployment_id = previous
+        .as_ref()
+        .and_then(|binding| binding["deployment_id"].as_str())
+        .unwrap_or(&input.operation_id);
     document["project_bindings"][&input.project.deployment.name] =
         toml_edit::value(serde_json::to_string(&json!({
-            "project_revision":revision,"review_operation":operation
+            "project_revision":revision,"review_operation":operation,"deployment_id":deployment_id
         }))?);
     Ok(document.to_string())
 }

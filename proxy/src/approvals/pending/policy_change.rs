@@ -487,6 +487,8 @@ pub(crate) fn show_project(
     view["project_name"] = json!(name);
     let changes = project_changes(&data)?;
     view["provenance"] = json!({"review_operation":record.authority.action["snapshot_request_id"],
+        "deployment_id":policy.project_bindings().and_then(|bindings|bindings.get(name)).and_then(Value::as_str)
+            .and_then(|source|serde_json::from_str::<Value>(source).ok()).map(|binding|binding["deployment_id"].clone()),
         "project_revision":record.authority.action["project_revision"],
         "definition_id":project.candidate.definition_id,"candidate_id":project.candidate.candidate_id,
         "source_manifest":project.source_manifest,
@@ -496,6 +498,7 @@ pub(crate) fn show_project(
         "policy_fields":changes.iter().map(|change|json!({"path":change.path,"ownership":if change.before.is_none(){"created"}else{"modified"}})).collect::<Vec<_>>(),
         "agents":{"ownership":"referenced","bindings":view["agent_bindings"]},
         "services":{"ownership":"referenced","bindings":project.deployment.services},
+        "grants":{"ownership":"referenced","owner":"current policy and gateway grants"},
         "rooms":{"owner":"Coord","bindings":project.deployment.rooms},
         "retention":"Retirement preserves referenced agents, services, rooms, credentials, work history and workspace data. Project policy contributions are reviewed separately."});
     let current_source = state

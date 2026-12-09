@@ -181,13 +181,21 @@ async fn status(config: &Path, name: &str, options: &[String]) -> Result<Value, 
     };
     let mut briefs = Vec::new();
     for room in project.deployment.rooms.values() {
+        let origin = match crate::coord_rooms::project_room_origin(
+            &host_platform::config_dir(),
+            view["provenance"]["deployment_id"].as_str(),
+            room,
+        ) {
+            Ok(origin) => origin,
+            Err(error) => json!({"state":"unavailable","error":error.to_string()}),
+        };
         briefs.push(
             match crate::coord_rooms::brief::read(&host_platform::config_dir(), room) {
                 Ok(mut brief) => {
                     brief.as_object_mut().map(|value| value.remove("markdown"));
-                    json!({"room":room,"state":"observed","brief":brief})
+                    json!({"room":room,"state":"observed","brief":brief,"provenance":origin})
                 }
-                Err(error) => json!({"room":room,"state":"unavailable","error":error.to_string()}),
+                Err(error) => json!({"room":room,"state":"unavailable","error":error.to_string(),"provenance":origin}),
             },
         );
     }

@@ -448,6 +448,13 @@ live brief.
 
 ## Compare, update and retire a deployment
 
+The private local binding retains a deployment ID across deliberate definition
+updates. Coord records whether project preparation created or referenced each
+brief room, atomically with room registration. Status reports that origin and
+the current room identity. Repeated preparation preserves the original fact;
+retiring and readopting the same name creates a new deployment binding. Missing
+origin observations are reported as unavailable.
+
 On the owning host, select the same instance and local deployment name used
 for adoption. For the `project` deployment in `/operator/instance`, run:
 

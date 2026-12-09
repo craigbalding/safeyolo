@@ -43,6 +43,7 @@ pub(crate) fn prepare(policy: &Policy, record: &Record) -> Result<(), Error> {
         &root,
         name,
         Some(room),
+        None,
     ))?;
     let mut conn = super::open(&root)?;
     let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;

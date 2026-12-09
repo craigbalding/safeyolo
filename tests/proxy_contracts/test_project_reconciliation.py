@@ -52,6 +52,55 @@ def adopt(instance, view):
     return command(instance, "adopt", view["approval_id"])
 
 
+@pytest.mark.parametrize("preexisting", [False, True])
+def test_room_origin_survives_updates_and_retirement_keeps_live_context(tmp_path, _binary_cache, preexisting):
+    from tests.proxy_contracts.test_native_factory_cli import prepared
+    from tests.proxy_contracts.test_native_project_cli import definition, manifest
+
+    with prepared(tmp_path, _binary_cache, source_fixture=True, link_binaries=True) as (instance, _):
+        instance.apply(instance.policy.read_text())
+        directory = tmp_path / "project"
+        directory.mkdir()
+        (directory / "brief.md").write_text("Committed standing context.\n")
+        path = manifest(directory, definition("context", "brief", "brief.md"))
+        room = "fixture-work" if preexisting else "project-created"
+
+        def adopt_current():
+            proposed = instance.cli("project", "review", str(path), "--name", "selected",
+                                    "--agent", "worker=fixture-forge", "--room", f"context={room}",
+                                    "--operation-id", f"req-{uuid.uuid4().hex}")
+            assert proposed.returncode == 0, proposed.stderr
+            adopt(instance, json.loads(proposed.stdout))
+
+        adopt_current()
+        assert command(instance, "prepare", "selected")["status"] == "prepared"
+        first = command(instance, "status", "selected")
+        deployment = first["adopted"]["deployment_id"]
+        origin = first["briefs"][0]["provenance"]["origin"]
+        assert origin["ownership"] == ("referenced" if preexisting else "created")
+        changed = instance.cli("coord", "brief", "set", room, "Current live direction.", "--expected-revision", "1")
+        assert changed.returncode == 0, changed.stderr
+        live = command(instance, "status", "selected")
+        assert live["declared"]["definition_drift"] is False
+        assert live["briefs"][0]["brief"]["revision"] == 2
+        (directory / "brief.md").write_text("A deliberate new definition.\n")
+        adopt_current()
+        command(instance, "prepare", "selected")
+        updated = command(instance, "status", "selected")
+        assert updated["adopted"]["deployment_id"] == deployment
+        assert updated["briefs"][0]["provenance"]["origin"] == origin
+        assert updated["briefs"][0]["brief"]["revision"] == 2
+        adopt(instance, command(instance, "retire", "selected"))
+        retained = instance.cli("coord", "brief", "show", room)
+        assert retained.returncode == 0, retained.stderr
+        assert json.loads(retained.stdout)["markdown"] == "Current live direction."
+        adopt_current()
+        command(instance, "prepare", "selected")
+        replacement = command(instance, "status", "selected")
+        assert replacement["adopted"]["deployment_id"] != deployment
+        assert replacement["briefs"][0]["provenance"]["origin"]["ownership"] == "referenced"
+
+
 def test_status_distinguishes_two_worktrees_code_control_and_unavailable_source(instance, tmp_path, git_metadata):
     setup_existing(instance, tmp_path)
     repository = tmp_path / "repository"
