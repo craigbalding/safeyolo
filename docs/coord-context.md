@@ -9,8 +9,9 @@ This document defines `safeyolo.record-set/v1` and
 `safeyolo.work-context/v1`, with the `select_context` Work mutation and
 `select_work_context` Model Context Protocol (MCP) tool. This is the selected-context
 source interface for [#1830](https://github.com/craigbalding/safeyolo/issues/1830).
-The first supported installable release remains pending. Source review does
-not establish installed support.
+The first installable release and its platform qualification are listed in the
+[domain adoption guide](coord-adoption.md#release-and-package-qualification).
+Source review does not establish support in an older installed instance.
 
 ## Select or amend a request
 
@@ -282,7 +283,7 @@ export. Opaque domain profiles remain retainable without built-in criterion
 evaluation. Domain meaning and evidence sufficiency belong to the selected
 reviewer and domain consumer. The shared validator evaluates the supported
 selected rules; it does not execute arbitrary profile code or judge truth.
-The [domain adoption guide](coord-adoption.md) supplies runnable source examples.
-Source-change watchers, public release and installed qualification remain separate
-work. Native acceptance, execution completion and present applicability remain
+The [domain adoption guide](coord-adoption.md) supplies runnable examples and
+current release qualification. There is no general external source-change
+watcher. Native acceptance, execution completion and present applicability remain
 distinct.

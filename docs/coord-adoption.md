@@ -16,9 +16,13 @@ executor; the examples assess retained descriptions of them.
 
 ## Availability and adoption prerequisites
 
-These are source capabilities. The first supported installable release and its
-installed qualification are pending. A source commit, development executable
-or passing fixture does not establish support in an older installed instance.
+These interfaces first ship in
+[host-b356adec828bceeed9b12f3aec3abab12837d939](https://github.com/craigbalding/safeyolo/releases/tag/host-b356adec828bceeed9b12f3aec3abab12837d939).
+Its source is `b356adec828bceeed9b12f3aec3abab12837d939`. The
+[qualification below](#release-and-package-qualification) states the tested
+platforms and remaining limits. Publication does not update an existing instance.
+A source commit, development executable or passing fixture does not establish
+support in an older installed instance.
 Check the CLI, proxy and agent-side `safeyolo-coord` identities that the selected
 instance actually runs. All three must implement the interfaces used below.
 Do not upgrade a running instance merely to run an example.
@@ -176,13 +180,26 @@ check atomically at publication. Do not create a duplicate manual check there.
 
 ## Release and package qualification
 
-These examples reuse the existing native release and installation procedures.
-The source acceptance for U1–U3 does not supply a public installable identity.
-The release owner publishes supported host bundles from one independently
-reviewed source after the normal required checks. Record that release tag,
-source commit, package digest, target/profile and installed executable identities
-with the ordinary qualification result. Update the availability paragraph only
-after the first supported release and installed result are established.
+The first release above supplies production Linux AMD64, Linux ARM64 and Apple
+Silicon macOS packages from one independently reviewed source. The Linux
+packages require glibc 2.39 or later; the macOS package requires macOS 26.0 or
+later. Use the [installation guidance](installation.md) and the release's
+checksums. Source acceptance, public acquisition, installed behavior and an
+instance upgrade are separate results.
+
+All four installed domain examples passed independent review on
+[Linux ARM64](https://github.com/craigbalding/safeyolo/issues/1830#issuecomment-7546313448),
+[Linux AMD64 with glibc 2.39](https://github.com/craigbalding/safeyolo/issues/1830#issuecomment-7548471568)
+and [macOS 26.6.2](https://github.com/craigbalding/safeyolo/issues/1830#issuecomment-7547148054).
+The exact minimum macOS 26.0 remains untested. These results cover the installed
+CLI, proxy and native Coord client; they do not qualify Windows/WSL, agent guest
+launch or a live factory upgrade. Current public acquisition and runtime
+qualification are recorded separately on [#1830](https://github.com/craigbalding/safeyolo/issues/1830).
+
+For a qualification result, record the release tag, source commit, package
+digest, target/profile and identities of the executables actually installed.
+Reuse matching package and domain proof; publication alone does not require
+repeating the four scenarios on every platform.
 
 For automated qualification in a Linux checkout, install the normal repository
 test dependencies. Select a verified unpacked host bundle and the pinned NATS
