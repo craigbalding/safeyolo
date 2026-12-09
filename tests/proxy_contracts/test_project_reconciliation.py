@@ -191,6 +191,43 @@ def test_concurrent_owner_change_is_visible_and_cannot_be_silently_overwritten(i
     assert instance.policy.read_bytes() == before
 
 
+@pytest.mark.parametrize("peer_change", ["missing", "replaced"])
+def test_stale_peer_does_not_block_status_update_or_scoped_retirement(instance, tmp_path, peer_change):
+    first = project(tmp_path / "first", '[hosts]\n"shared.test"={egress="allow"}\n"first.test"={egress="allow"}\n')
+    second = project(tmp_path / "second", '[hosts]\n"shared.test"={egress="allow"}\n')
+
+    def instance_review(path, name, agent):
+        return command(instance, "review", str(path), "--name", name, "--agent", f"worker={agent}",
+                       "--scope", "instance", "--operation-id", f"req-{uuid.uuid4().hex}")
+
+    adopt(instance, instance_review(first, "first", "alice"))
+    adopt(instance, instance_review(second, "second", "bob"))
+    source = tomlkit.parse(instance.policy.read_text())
+    if peer_change == "missing":
+        del source["agents"]["bob"]
+    else:
+        source["agents"]["bob"]["agent_id"] = "ag-cccccccccccccccccccccccccccccccc"
+    instance.apply(tomlkit.dumps(source))
+    observed = command(instance, "status", "first")
+    consumer = next(item for item in observed["shared_consumers"] if item["deployment"] == "second")
+    assert consumer["binding_state"] == "stale"
+    assert consumer["stale_agents"] == [{"name": "bob", "adopted_agent_id": "ag-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                                         "current_agent_id": None if peer_change == "missing" else "ag-cccccccccccccccccccccccccccccccc"}]
+    assert ["hosts", "shared.test", "egress"] in consumer["paths"]
+    (first.parent.parent / "access.toml").write_text(
+        '[hosts]\n"shared.test"={egress="allow"}\n"updated.test"={egress="allow"}\n')
+    adopt(instance, instance_review(first, "first", "alice"))
+    assert command(instance, "status", "first")["declared"]["definition_drift"] is False
+    adopt(instance, command(instance, "retire", "first"))
+    actual = tomllib.loads(instance.policy.read_text())
+    assert set(actual["project_bindings"]) == {"second"}
+    assert actual["hosts"]["shared.test"]["egress"] == "allow"
+    assert "first.test" not in actual["hosts"] and "updated.test" not in actual["hosts"]
+    assert ("bob" in actual["agents"]) == (peer_change != "missing")
+    if peer_change == "replaced":
+        assert actual["agents"]["bob"]["agent_id"] == "ag-cccccccccccccccccccccccccccccccc"
+
+
 def test_retirement_keeps_shared_and_referenced_state_and_recovers_original_operation(instance, tmp_path):
     first = project(tmp_path / "first", '[hosts]\n"shared.test"={egress="allow"}\n"first.test"={egress="allow"}\n')
     second = project(tmp_path / "second", '[hosts]\n"shared.test"={egress="allow"}\n')

@@ -308,6 +308,8 @@ Metadata lives in [`controls.toml`](../tests/blackbox/controls.toml). The [assur
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-project-lifecycle-py).
 - [tests/proxy_contracts/test_project_reconciliation.py](../tests/proxy_contracts/test_project_reconciliation.py#L56) — Matching native CLI/proxy; owned preparation, room, approval and gateway state; source fixtures do not boot a guest. Evidence: Existing CLI, PTY and NATS drivers; adopted identities, reviewed updates and retirement, shared contributions, original-operation recovery, runtime observations, local memory, exact Factory contracts and brief revisions.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-project-reconciliation-py).
+- [tests/proxy_contracts/test_project_reconciliation_installed.py](../tests/proxy_contracts/test_project_reconciliation_installed.py#L37) — Matching native owners; the explicitly selected installed case adds two live Linux/gVisor guests with prepared platform inputs. Evidence: Three bound deployments across two projects and two worktrees; shared service operations, broader existing authority, local binding and definition drift, deliberate update, original-operation recovery, maintained-feed decisions and scoped retirement; retained guest identities and cleanup.
+  Exact identities: [source inventory](#witness-tests-proxy-contracts-test-project-reconciliation-installed-py).
 
 ### BB-07 — Credential authorization / redirects
 
@@ -1020,6 +1022,8 @@ Metadata lives in [`controls.toml`](../tests/blackbox/controls.toml). The [assur
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-project-lifecycle-py).
 - [tests/proxy_contracts/test_project_reconciliation.py](../tests/proxy_contracts/test_project_reconciliation.py#L56) — Matching native CLI/proxy; owned preparation, room, approval and gateway state; source fixtures do not boot a guest. Evidence: Existing CLI, PTY and NATS drivers; adopted identities, reviewed updates and retirement, shared contributions, original-operation recovery, runtime observations, local memory, exact Factory contracts and brief revisions.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-project-reconciliation-py).
+- [tests/proxy_contracts/test_project_reconciliation_installed.py](../tests/proxy_contracts/test_project_reconciliation_installed.py#L37) — Matching native owners; the explicitly selected installed case adds two live Linux/gVisor guests with prepared platform inputs. Evidence: Three bound deployments across two projects and two worktrees; shared service operations, broader existing authority, local binding and definition drift, deliberate update, original-operation recovery, maintained-feed decisions and scoped retirement; retained guest identities and cleanup.
+  Exact identities: [source inventory](#witness-tests-proxy-contracts-test-project-reconciliation-installed-py).
 - [proxy/project/src/lifecycle.rs](../proxy/project/src/lifecycle.rs#L147) — Production project component; read-only settings and readiness classification. Evidence: Private identity, fixed-model and authentication/readiness controls; no runtime claim.
   Exact identities: [source inventory](#witness-proxy-project-src-lifecycle-rs-lifecycle-tests).
 
@@ -4186,18 +4190,19 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 
 Selection: [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
 
-- [`cargo test --manifest-path proxy/project/Cargo.toml --lib adoption::tests::scoped_composition_preserves_inherited_authority_identities_and_unrelated_source -- --exact`](../proxy/project/src/adoption_tests.rs#L45)
-- [`cargo test --manifest-path proxy/project/Cargo.toml --lib adoption::tests::instance_scope_is_operator_selected_and_changes_are_explicit -- --exact`](../proxy/project/src/adoption_tests.rs#L76)
-- [`cargo test --manifest-path proxy/project/Cargo.toml --lib adoption::tests::local_workspace_mount_and_default_memory_use_the_same_composition -- --exact`](../proxy/project/src/adoption_tests.rs#L97)
-- [`cargo test --manifest-path proxy/project/Cargo.toml --lib adoption::tests::fixed_choices_and_control_substitution_are_rechecked_at_adoption -- --exact`](../proxy/project/src/adoption_tests.rs#L127)
-- [`cargo test --manifest-path proxy/project/Cargo.toml --lib adoption::tests::existing_target_and_every_requested_agent_must_be_selected -- --exact`](../proxy/project/src/adoption_tests.rs#L161)
-- [`cargo test --manifest-path proxy/project/Cargo.toml --lib adoption::tests::rule_replacement_preserves_unrelated_rules_and_argument_lists_replace_whole -- --exact`](../proxy/project/src/adoption_tests.rs#L183)
-- [`cargo test --manifest-path proxy/project/Cargo.toml --lib adoption::tests::retained_kinds_and_fixed_choices_cannot_be_substituted_after_resolution -- --exact`](../proxy/project/src/adoption_tests.rs#L202)
-- [`cargo test --manifest-path proxy/project/Cargo.toml --lib adoption::tests::logical_agent_rule_and_local_service_names_bind_to_actual_deployment_names -- --exact`](../proxy/project/src/adoption_tests.rs#L218)
-- [`cargo test --manifest-path proxy/project/Cargo.toml --lib adoption::tests::fixed_read_only_mounts_and_shared_gateway_mapping_scope_are_explicit -- --exact`](../proxy/project/src/adoption_tests.rs#L244)
-- [`cargo test --manifest-path proxy/project/Cargo.toml --lib adoption::tests::actual_agent_aliases_coalesce_compatible_fields_and_reject_conflicts -- --exact`](../proxy/project/src/adoption_tests.rs#L269)
-- [`cargo test --manifest-path proxy/project/Cargo.toml --lib adoption::tests::local_requirements_cannot_overwrite_same_actual_setting_or_fixed_native_content -- --exact`](../proxy/project/src/adoption_tests.rs#L319)
-- [`cargo test --manifest-path proxy/project/Cargo.toml --lib adoption::tests::scoped_hosts_cannot_overwrite_a_conflicting_fixed_agent_request -- --exact`](../proxy/project/src/adoption_tests.rs#L407)
+- [`cargo test --manifest-path proxy/project/Cargo.toml --lib adoption::tests::shared_fields_use_retained_requests_without_requiring_a_live_peer_agent -- --exact`](../proxy/project/src/adoption_tests.rs#L45)
+- [`cargo test --manifest-path proxy/project/Cargo.toml --lib adoption::tests::scoped_composition_preserves_inherited_authority_identities_and_unrelated_source -- --exact`](../proxy/project/src/adoption_tests.rs#L83)
+- [`cargo test --manifest-path proxy/project/Cargo.toml --lib adoption::tests::instance_scope_is_operator_selected_and_changes_are_explicit -- --exact`](../proxy/project/src/adoption_tests.rs#L114)
+- [`cargo test --manifest-path proxy/project/Cargo.toml --lib adoption::tests::local_workspace_mount_and_default_memory_use_the_same_composition -- --exact`](../proxy/project/src/adoption_tests.rs#L135)
+- [`cargo test --manifest-path proxy/project/Cargo.toml --lib adoption::tests::fixed_choices_and_control_substitution_are_rechecked_at_adoption -- --exact`](../proxy/project/src/adoption_tests.rs#L165)
+- [`cargo test --manifest-path proxy/project/Cargo.toml --lib adoption::tests::existing_target_and_every_requested_agent_must_be_selected -- --exact`](../proxy/project/src/adoption_tests.rs#L199)
+- [`cargo test --manifest-path proxy/project/Cargo.toml --lib adoption::tests::rule_replacement_preserves_unrelated_rules_and_argument_lists_replace_whole -- --exact`](../proxy/project/src/adoption_tests.rs#L221)
+- [`cargo test --manifest-path proxy/project/Cargo.toml --lib adoption::tests::retained_kinds_and_fixed_choices_cannot_be_substituted_after_resolution -- --exact`](../proxy/project/src/adoption_tests.rs#L240)
+- [`cargo test --manifest-path proxy/project/Cargo.toml --lib adoption::tests::logical_agent_rule_and_local_service_names_bind_to_actual_deployment_names -- --exact`](../proxy/project/src/adoption_tests.rs#L256)
+- [`cargo test --manifest-path proxy/project/Cargo.toml --lib adoption::tests::fixed_read_only_mounts_and_shared_gateway_mapping_scope_are_explicit -- --exact`](../proxy/project/src/adoption_tests.rs#L282)
+- [`cargo test --manifest-path proxy/project/Cargo.toml --lib adoption::tests::actual_agent_aliases_coalesce_compatible_fields_and_reject_conflicts -- --exact`](../proxy/project/src/adoption_tests.rs#L307)
+- [`cargo test --manifest-path proxy/project/Cargo.toml --lib adoption::tests::local_requirements_cannot_overwrite_same_actual_setting_or_fixed_native_content -- --exact`](../proxy/project/src/adoption_tests.rs#L357)
+- [`cargo test --manifest-path proxy/project/Cargo.toml --lib adoption::tests::scoped_hosts_cannot_overwrite_a_conflicting_fixed_agent_request -- --exact`](../proxy/project/src/adoption_tests.rs#L445)
 
 <a id="witness-tests-proxy-contracts-test-project-lifecycle-py"></a>
 ### [`tests/proxy_contracts/test_project_lifecycle.py`](../tests/proxy_contracts/test_project_lifecycle.py)
@@ -4228,12 +4233,20 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 - [`tests/proxy_contracts/test_project_reconciliation.py::test_review_does_not_infer_an_existing_binding_from_a_copied_directory_name`](../tests/proxy_contracts/test_project_reconciliation.py#L137)
 - [`tests/proxy_contracts/test_project_reconciliation.py::test_deliberate_update_removes_only_its_contributions_and_preserves_manual_changes`](../tests/proxy_contracts/test_project_reconciliation.py#L149)
 - [`tests/proxy_contracts/test_project_reconciliation.py::test_concurrent_owner_change_is_visible_and_cannot_be_silently_overwritten`](../tests/proxy_contracts/test_project_reconciliation.py#L178)
-- [`tests/proxy_contracts/test_project_reconciliation.py::test_retirement_keeps_shared_and_referenced_state_and_recovers_original_operation`](../tests/proxy_contracts/test_project_reconciliation.py#L194)
-- [`tests/proxy_contracts/test_project_reconciliation.py::test_retirement_decision_rejects_a_stale_base`](../tests/proxy_contracts/test_project_reconciliation.py#L222)
-- [`tests/proxy_contracts/test_project_reconciliation.py::test_terminal_retirement_carries_context_and_can_defer_then_decline`](../tests/proxy_contracts/test_project_reconciliation.py#L234)
-- [`tests/proxy_contracts/test_project_reconciliation.py::test_live_list_refresh_stays_distinct_from_a_definition_or_authority_change`](../tests/proxy_contracts/test_project_reconciliation.py#L255)
-- [`tests/proxy_contracts/test_project_reconciliation.py::test_retiring_one_project_preserves_the_peer_and_shared_service_operations`](../tests/proxy_contracts/test_project_reconciliation.py#L274)
-- [`tests/proxy_contracts/test_project_reconciliation.py::test_accepted_maintained_feed_changes_decisions_without_readopting_project`](../tests/proxy_contracts/test_project_reconciliation.py#L318)
+- [`tests/proxy_contracts/test_project_reconciliation.py::test_stale_peer_does_not_block_status_update_or_scoped_retirement`](../tests/proxy_contracts/test_project_reconciliation.py#L195)
+- [`tests/proxy_contracts/test_project_reconciliation.py::test_retirement_keeps_shared_and_referenced_state_and_recovers_original_operation`](../tests/proxy_contracts/test_project_reconciliation.py#L231)
+- [`tests/proxy_contracts/test_project_reconciliation.py::test_retirement_decision_rejects_a_stale_base`](../tests/proxy_contracts/test_project_reconciliation.py#L259)
+- [`tests/proxy_contracts/test_project_reconciliation.py::test_terminal_retirement_carries_context_and_can_defer_then_decline`](../tests/proxy_contracts/test_project_reconciliation.py#L271)
+- [`tests/proxy_contracts/test_project_reconciliation.py::test_live_list_refresh_stays_distinct_from_a_definition_or_authority_change`](../tests/proxy_contracts/test_project_reconciliation.py#L292)
+- [`tests/proxy_contracts/test_project_reconciliation.py::test_retiring_one_project_preserves_the_peer_and_shared_service_operations`](../tests/proxy_contracts/test_project_reconciliation.py#L311)
+- [`tests/proxy_contracts/test_project_reconciliation.py::test_accepted_maintained_feed_changes_decisions_without_readopting_project`](../tests/proxy_contracts/test_project_reconciliation.py#L355)
+
+<a id="witness-tests-proxy-contracts-test-project-reconciliation-installed-py"></a>
+### [`tests/proxy_contracts/test_project_reconciliation_installed.py`](../tests/proxy_contracts/test_project_reconciliation_installed.py)
+
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+
+- [`tests/proxy_contracts/test_project_reconciliation_installed.py::test_two_projects_and_worktrees`](../tests/proxy_contracts/test_project_reconciliation_installed.py#L37)
 
 <a id="witness-proxy-project-src-lifecycle-rs-lifecycle-tests"></a>
 ### [`proxy/project/src/lifecycle.rs`](../proxy/project/src/lifecycle.rs)

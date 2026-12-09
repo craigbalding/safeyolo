@@ -1729,6 +1729,13 @@ scope = "Matching native CLI/proxy; owned preparation, room, approval and gatewa
 adapter = "Existing CLI, PTY and NATS drivers; adopted identities, reviewed updates and retirement, shared contributions, original-operation recovery, runtime observations, local memory, exact Factory contracts and brief revisions"
 
 [[witnesses]]
+paths = ["tests/proxy_contracts/test_project_reconciliation_installed.py"]
+controls = ["BB-28", "BB-06"]
+kind = "pytest"
+scope = "Matching native owners; the explicitly selected installed case adds two live Linux/gVisor guests with prepared platform inputs"
+adapter = "Three bound deployments across two projects and two worktrees; shared service operations, broader existing authority, local binding and definition drift, deliberate update, original-operation recovery, maintained-feed decisions and scoped retirement; retained guest identities and cleanup"
+
+[[witnesses]]
 paths = ["proxy/project/src/lifecycle.rs"]
 controls = ["BB-28"]
 kind = "cargo"

@@ -133,21 +133,27 @@ pub fn withdraw(
 
 /// Identify contributions that another adopted deployment still requests.
 pub fn shared_paths(
-    source: &str,
     owned: &[Change],
     candidate: &Candidate,
     deployment: &Deployment,
 ) -> Result<BTreeSet<Vec<String>>, String> {
-    let mut baseline: DocumentMut = source.parse::<DocumentMut>().map_err(|e| e.to_string())?;
-    for change in owned {
-        set(baseline.as_item_mut(), &change.path, None)?;
+    // This is a read of retained requests, not an adoption of the peer. Empty
+    // agent tables let composition map its fixed fields without requiring a
+    // missing or replaced peer agent to be configured in current policy.
+    let mut baseline = DocumentMut::new();
+    let mut agents = toml_edit::Table::new();
+    for actual in deployment.agents.values() {
+        agents.insert(actual, Item::Table(toml_edit::Table::new()));
     }
-    let baseline = baseline.to_string();
-    let requested = document(&crate::adoption::compose(candidate, &baseline, deployment)?)?;
-    let baseline = document(&baseline)?;
+    baseline.insert("agents", Item::Table(agents));
+    let requested = document(&crate::adoption::compose(
+        candidate,
+        &baseline.to_string(),
+        deployment,
+    )?)?;
     Ok(owned
         .iter()
-        .filter(|change| at(&requested, &change.path) != at(&baseline, &change.path))
+        .filter(|change| at(&requested, &change.path).is_some())
         .map(|change| change.path.clone())
         .collect())
 }

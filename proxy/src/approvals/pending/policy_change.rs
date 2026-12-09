@@ -431,6 +431,7 @@ fn project_consumers(
 ) -> Result<(std::collections::BTreeSet<Vec<String>>, Vec<Value>)> {
     let mut shared = std::collections::BTreeSet::new();
     let mut consumers = Vec::new();
+    let current = crate::policy::parse_toml_document(source).map_err(invalid)?;
     for (other, _) in policy
         .project_bindings()
         .and_then(Value::as_object)
@@ -444,14 +445,22 @@ fn project_consumers(
             .as_ref()
             .ok_or_else(|| invalid("shared project input unavailable"))?;
         let paths = safeyolo_project::reconciliation::shared_paths(
-            source,
             changes,
             &project.candidate,
             &project.deployment,
         )
         .map_err(invalid)?;
-        if !paths.is_empty() {
-            consumers.push(json!({"deployment":other,"paths":paths}));
+        let adopted =
+            crate::policy::parse_toml_document(&data.materialized).map_err(unavailable)?;
+        let stale_agents: Vec<_> = project.deployment.agents.values().filter_map(|actual| {
+            let expected = &adopted["agents"][actual]["agent_id"];
+            let observed = &current["agents"][actual]["agent_id"];
+            (current["agents"].get(actual).is_none() || expected != observed)
+                .then(||json!({"name":actual,"adopted_agent_id":expected,"current_agent_id":observed}))
+        }).collect();
+        if !paths.is_empty() || !stale_agents.is_empty() {
+            consumers.push(json!({"deployment":other,"paths":paths,
+                "binding_state":if stale_agents.is_empty(){"current"}else{"stale"},"stale_agents":stale_agents}));
             shared.extend(paths);
         }
     }
