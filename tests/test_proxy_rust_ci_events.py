@@ -170,6 +170,16 @@ def test_relevant_pr_updates_and_explicit_integration_checkpoints_trigger_the_wo
         ".github/workflows/ci.yml",
         "scripts/cargo_with_space.sh",
         "scripts/rust_cache_command.sh",
+        "scripts/build_host_executor.py",
+        "scripts/build_host_packages.py",
+        "scripts/rust_build_identity.rs",
+        "cli/src/safeyolo/agent_context/skills/safeyolo/scripts/host-operation.py",
+        "docs/host-operations.md",
+        "tests/test_host_executor_archive.py",
+        "LICENSE",
+        ".cargo/**",
+        "rust-toolchain",
+        "rust-toolchain.toml",
     ):
         assert path in paths
 
@@ -1091,7 +1101,7 @@ def test_platform_changes_add_relevant_macos_checks_without_full_contract_matrix
     assert job["needs"] == "native-changes"
     assert job["if"] == "needs.native-changes.outputs.macos == 'true'"
     assert "needs" not in jobs["native-changes"]
-    assert set(jobs["native-changes"]["outputs"]) == {"rust", "linux", "macos", "guest", "dispatch"}
+    assert set(jobs["native-changes"]["outputs"]) == {"rust", "linux", "macos", "guest", "dispatch", "executor"}
     assert not any("download-artifact@" in step.get("uses", "") for step in job["steps"])
     assert job["runs-on"] == "macos-latest"
     runs = "\n".join(step.get("run", "") for step in job["steps"])
@@ -1154,6 +1164,59 @@ def test_native_build_jobs_use_available_cpus():
         assert all("CARGO_BUILD_JOBS" not in step.get("env", {}) for step in job["steps"])
 
 
+@pytest.mark.parametrize("event,selected,packages,cancelled,failed,expected", [
+    ("push", "", False, False, False, False),
+    ("pull_request", "", False, False, False, False),
+    ("pull_request", "true", False, False, False, True),
+    ("push", "true", False, False, False, True),
+    ("schedule", "", False, False, False, True),
+    ("workflow_dispatch", "", False, False, False, True),
+    ("workflow_dispatch", "", True, False, False, False),
+    ("schedule", "", False, True, False, False),
+    ("push", "true", False, False, True, False),
+])
+def test_executor_selection_preserves_full_triggers_and_package_only_dispatch(
+    event, selected, packages, cancelled, failed, expected,
+):
+    job = rust_workflow()["jobs"]["host-executor"]
+    assert job["needs"] == "native-changes"
+    condition = job["if"]
+    for key, value in (("github.event_name", repr(event)), ("github.event.action", "''"),
+                       ("needs.native-changes.outputs.executor", repr(selected)),
+                       ("inputs.packages_only", str(packages)), ("cancelled()", str(cancelled)),
+                       ("failure()", str(failed))):
+        condition = condition.replace(key, value)
+    condition = condition.replace("!True", "False").replace("!False", "True")
+    condition = condition.replace("&&", "and").replace("||", "or")
+    assert eval(condition, {"__builtins__": {}}, {}) == expected
+    steps = job["steps"]
+    test = next(step for step in steps if step.get("name") == "Check the shared contract")
+    archive = next(step for step in steps if step.get("name") == "Build the Python-free target archive")
+    assert "test --release --locked" in test["run"]
+    assert "--target \"$EXECUTOR_TARGET\"" in test["run"]
+    assert "--no-run" in test["run"]
+    assert steps.index(test) < steps.index(archive)
+    assert "--target \"$EXECUTOR_TARGET\"" in archive["run"]
+
+
+@pytest.mark.parametrize("runner_os,cpus,override", [("Linux", "4", ""), ("macOS", "3", ""), ("Linux", "4", "2")])
+def test_executor_archive_receives_the_available_cpus(tmp_path, runner_os, cpus, override):
+    steps = rust_workflow()["jobs"]["host-executor"]["steps"]
+    setup = next(step for step in steps if step.get("name") == "Use the runner CPUs for the executor build")
+    commands = tmp_path / "bin"
+    commands.mkdir()
+    for command in ("sysctl", "nproc"):
+        path = commands / command
+        path.write_text(f"#!/bin/sh\nprintf '%s\\n' {shlex.quote(cpus)}\n")
+        path.chmod(0o755)
+    environment = tmp_path / "environment"
+    result = subprocess.run(["bash", "-e", "-c", setup["run"]], capture_output=True, text=True,
+                            env=dict(os.environ, PATH=f"{commands}:{os.environ['PATH']}", BASH_ENV=os.devnull,
+                                     RUNNER_OS=runner_os, CARGO_BUILD_JOBS=override, GITHUB_ENV=str(environment)))
+    assert result.returncode == 0, result.stderr
+    assert environment.read_text() == f"CARGO_BUILD_JOBS={override or cpus}\n"
+
+
 @pytest.mark.parametrize("build_jobs", [None, "2"])
 def test_linux_build_environment_uses_runner_cpus_and_incremental_compilation(tmp_path, build_jobs):
     steps = rust_workflow()["jobs"]["focused-pr"]["steps"]
@@ -1184,7 +1247,18 @@ def test_linux_build_environment_uses_runner_cpus_and_incremental_compilation(tm
     ("proxy/src/host_platform.rs", {"rust": "true", "linux": "true", "macos": "true"}, "available"),
     ("proxy/src/host_boot/lib.rs", {"rust": "true", "linux": "true", "macos": "true"}, "available"),
     ("proxy/component-tests/boot.rs", {"rust": "true"}, "available"),
-    ("host-executor/src/package.rs", {"rust": "true", "macos": "true"}, "available"),
+    ("host-executor/src/package.rs", {"rust": "true", "macos": "true", "executor": "true"}, "available"),
+    ("proxy/tests/fixtures/host_execution/package.json", {"rust": "true", "executor": "true"}, "available"),
+    ("scripts/build_host_executor.py", {"executor": "true"}, "available"),
+    ("scripts/build_host_packages.py", {"executor": "true"}, "available"),
+    ("scripts/rust_build_identity.rs", {"executor": "true"}, "available"),
+    ("proxy/rust-toolchain.toml", {"rust": "true", "executor": "true"}, "available"),
+    ("docs/host-operations.md", {"executor": "true"}, "available"),
+    ("cli/src/safeyolo/agent_context/skills/safeyolo/scripts/host-operation.py", {"executor": "true"}, "available"),
+    ("tests/test_host_executor_archive.py", {"executor": "true"}, "available"),
+    ("LICENSE", {"executor": "true"}, "available"),
+    (".cargo/config.toml", {"executor": "true"}, "available"),
+    ("rust-toolchain.toml", {"executor": "true"}, "available"),
     ("tests/proxy_contracts/test_native_policy_cli.py", {"rust": "true"}, "available"),
     ("tests/proxy_contracts/test_native_human_cli.py", {"rust": "true"}, "available"),
     ("tests/proxy_contracts/test_first_agent_launch.py", {"rust": "true"}, "available"),
@@ -1192,18 +1266,19 @@ def test_linux_build_environment_uses_runner_cpus_and_incremental_compilation(tm
     ("docs/DEVELOPERS.md", {}, "available"),
     ("site/index.md", {"dispatch": "true"}, "available"),
     (".github/workflows/pages.yml", {"dispatch": "true"}, "available"),
-    (".github/workflows/proxy-rust.yml", {"rust": "true", "macos": "true"}, "available"),
-    (".github/workflows/guest-test-inputs.yml", {"rust": "true", "macos": "true"}, "available"),
-    (".github/workflows/ci.yml", {"rust": "true", "macos": "true"}, "available"),
-    ("scripts/rust_cache_command.sh", {"rust": "true", "macos": "true"}, "available"),
-    ("scripts/cargo_with_space.sh", {"rust": "true"}, "available"),
+    (".github/workflows/proxy-rust.yml", {"rust": "true", "macos": "true", "executor": "true"}, "available"),
+    (".github/workflows/guest-test-inputs.yml", {"rust": "true", "macos": "true", "executor": "true"}, "available"),
+    (".github/workflows/ci.yml", {"rust": "true", "macos": "true", "executor": "true"}, "available"),
+    ("scripts/rust_cache_command.sh", {"rust": "true", "macos": "true", "executor": "true"}, "available"),
+    ("scripts/cargo_with_space.sh", {"rust": "true", "executor": "true"}, "available"),
     ("tests/test_proxy_rust_coord_fixture.py", {"rust": "true"}, "available"),
     ("tests/test_proxy_rust_ci_events.py", {}, "available"),
     ("tests/test_blackbox_harness.py", {}, "available"),
     ("guest/command/src/main.rs", {"guest": "true"}, "available"),
     ("proxy/src/host_platform.rs", {}, "missing"),
     ("proxy/src/host_platform.rs", {}, "failing"),
-], ids=["linux-only", "mac-only", "shared-native", "boot-component", "private-boot-tests", "shared-executor", "native-policy-only", "native-human-only", "first-agent-only", "readiness-only",
+], ids=["linux-only", "mac-only", "shared-native", "boot-component", "private-boot-tests", "shared-executor",
+        "executor-shared-fixture", "executor-builder", "shared-package-builder", "shared-build-identity", "executor-compiler", "executor-guide", "executor-agent-helper", "executor-archive-control", "executor-license", "shared-cargo-config", "root-compiler", "native-policy-only", "native-human-only", "first-agent-only", "readiness-only",
         "docs-only", "dispatch-content", "dispatch-workflow",
         "native-profile-workflow", "shared-profile-workflow", "python-profile-workflow", "rust-cache-command",
         "cargo-wrapper-only", "coord-fixture-only", "workflow-controls-only", "blackbox-only", "guest-only",
@@ -1219,7 +1294,7 @@ def test_pr_change_selection_runs_the_matching_platform_checks(tmp_path, path, e
         "commit", "-qm", "base")
     base = git("rev-parse", "HEAD")
     changed = tmp_path / path
-    changed.parent.mkdir(parents=True)
+    changed.parent.mkdir(parents=True, exist_ok=True)
     changed.touch()
     git("add", path)
     git("-c", "user.name=Runner test", "-c", "user.email=runner@example.invalid",

@@ -24,6 +24,15 @@ on:
       - "proxy/**"
       - "host-executor/**"
       - "scripts/build_host_executor.py"
+      - "scripts/build_host_packages.py"
+      - "scripts/rust_build_identity.rs"
+      - "cli/src/safeyolo/agent_context/skills/safeyolo/scripts/host-operation.py"
+      - "docs/host-operations.md"
+      - "tests/test_host_executor_archive.py"
+      - "LICENSE"
+      - ".cargo/**"
+      - "rust-toolchain"
+      - "rust-toolchain.toml"
       - "jobs/**"
       - "scripts/build_hyperlight_jobs.py"
       - "site/**"
@@ -69,7 +78,11 @@ concurrency:
 jobs:
   host-executor:
     name: Standalone executor (${{ matrix.target }})
-    if: github.event.action != 'ready_for_review' && !inputs.packages_only
+    needs: native-changes
+    # Scheduled and manual runs still qualify every target when selection skips.
+    if: >-
+      !cancelled() && !failure() && github.event.action != 'ready_for_review' && !inputs.packages_only &&
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || needs.native-changes.outputs.executor == 'true')
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     strategy:
@@ -119,11 +132,15 @@ jobs:
           workspaces: host-executor -> target
           shared-key: executor-${{ matrix.target }}
           cache-bin: false
+      - name: Use the runner CPUs for the executor build
+        run: |
+          if [[ "$RUNNER_OS" == macOS ]]; then cpus=$(sysctl -n hw.logicalcpu); else cpus=$(nproc); fi
+          printf 'CARGO_BUILD_JOBS=%s\n' "${CARGO_BUILD_JOBS:-$cpus}" >> "$GITHUB_ENV"
       - name: Check the shared contract
         run: |
           args=()
           if [[ "$EXECUTOR_TARGET" == x86_64-pc-windows-gnu ]]; then args+=(--no-run); fi
-          scripts/cargo_with_space.sh test --locked --manifest-path host-executor/Cargo.toml \
+          scripts/cargo_with_space.sh test --release --locked --manifest-path host-executor/Cargo.toml \
             --target "$EXECUTOR_TARGET" "${args[@]}"
       - name: Build the Python-free target archive
         run: |
@@ -198,6 +215,7 @@ jobs:
       rust: ${{ steps.changes.outputs.rust }}
       guest: ${{ steps.changes.outputs.guest }}
       dispatch: ${{ steps.changes.outputs.dispatch }}
+      executor: ${{ steps.changes.outputs.executor }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -218,6 +236,13 @@ jobs:
             BASE=HEAD~1
           fi
           git diff --name-only "$BASE" HEAD > "$RUNNER_TEMP/changed-paths"
+          # Include the archive's embedded files and its shared build helpers.
+          if grep -Eq '^(host-executor/|proxy/tests/fixtures/host_execution/|scripts/(build_host_executor\.py|build_host_packages\.py|rust_build_identity\.rs|cargo_with_space\.sh|rust_cache_command\.sh)$|proxy/rust-toolchain\.toml$|cli/src/safeyolo/agent_context/skills/safeyolo/scripts/host-operation\.py$|docs/host-operations\.md$|tests/test_host_executor_archive\.py$|LICENSE$|\.cargo/|rust-toolchain(\.toml)?$|\.github/workflows/(proxy-rust|guest-test-inputs|ci)\.yml$)' "$RUNNER_TEMP/changed-paths"; then
+            echo 'executor=true' >> "$GITHUB_OUTPUT"
+          elif [ "$?" -ne 1 ]; then
+            echo 'ERROR: changed-path matcher failed' >&2
+            exit 2
+          fi
           if grep -Eq '^(tests/blackbox/(installed_guest_proxy_relay\.py|fixtures/relay_h2_client\.go)$|proxy/|host-executor/|jobs/|scripts/build_hyperlight_jobs\.py$|tests/proxy_contracts/test_(native_policy_cli|native_human_cli|first_agent_launch)\.py$|tests/test_proxy_rust_coord_fixture\.py$|scripts/(cargo_with_space|rust_cache_command)\.sh$|\.github/workflows/(proxy-rust|guest-test-inputs|ci)\.yml$)' "$RUNNER_TEMP/changed-paths"; then
             echo 'rust=true' >> "$GITHUB_OUTPUT"
           elif [ "$?" -ne 1 ]; then
@@ -401,6 +426,15 @@ jobs:
           printf 'CARGO_BUILD_JOBS=%s\n' "${CARGO_BUILD_JOBS:-$(nproc)}" | tee -a "$GITHUB_ENV"
           free -m
           df -Pk . "$RUNNER_TEMP"
+          for target in proxy/target guest/command/target; do
+            if [[ -d "$target" ]]; then
+              du -sk "$target"
+              find "$target" -type d -name .fingerprint -print | sort
+              printf 'Restored compiled libraries in %s: ' "$target"
+              find "$target" -type f -name '*.rlib' | wc -l
+              find "$target" -type f \( -name 'liblibc-*.rlib' -o -name 'libfoldhash-*.rlib' -o -name 'libtypenum-*.rlib' \) -exec ls -l {} +
+            fi
+          done
           # rust-cache disables incremental compilation unless explicitly reset.
           printf 'CARGO_INCREMENTAL=1\n' >> "$GITHUB_ENV"
 
@@ -439,11 +473,14 @@ jobs:
         if: needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.guest == 'true'
         env:
           SAFEYOLO_BUILD_PROFILE: production
+          CARGO_LOG: cargo::core::compiler::fingerprint=info
         run: scripts/build_guest_command.sh
 
       - name: Build Linux production inputs
         id: linux_host_inputs
         if: needs.native-changes.outputs.rust == 'true'
+        env:
+          CARGO_LOG: cargo::core::compiler::fingerprint=info
         run: scripts/cargo_with_space.sh build --release --manifest-path proxy/Cargo.toml --locked --bin safeyolo --bin safeyolo-coord --bin safeyolo-proxy
 
       - name: Qualify the packaged patched gVisor runtime
