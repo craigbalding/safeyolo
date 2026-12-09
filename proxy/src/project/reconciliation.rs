@@ -64,7 +64,7 @@ async fn status(config: &Path, name: &str, options: &[String]) -> Result<Value, 
         match flag.as_str() {
             "--manifest" => manifest = Some(std::path::absolute(value)?),
             "--bindings" => bindings = super::load_bindings(Some(Path::new(value)))?,
-            _ => return Err("use project status NAME [--manifest FILE] [--bindings FILE]".into()),
+            _ => return Err(crate::cli_spec::usage::PROJECT_STATUS.into()),
         }
         rest = tail;
     }
@@ -240,9 +240,7 @@ async fn status(config: &Path, name: &str, options: &[String]) -> Result<Value, 
 async fn change(config: &Path, verb: &str, name: &str, options: &[String]) -> Result<Value, Error> {
     let (restore, options) = if verb == "rollback" {
         let Some((id, tail)) = options.split_first() else {
-            return Err(
-                "use project rollback NAME PRIOR_APPROVAL_ID [--operation-id req-ID]".into(),
-            );
+            return Err(crate::cli_spec::usage::PROJECT_ROLLBACK.into());
         };
         (Some(id), tail)
     } else {
