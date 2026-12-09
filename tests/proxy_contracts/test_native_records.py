@@ -208,6 +208,11 @@ def test_context_uses_retained_reference_and_import_preserves_reported_origins(t
 
 def test_native_record_terminal_and_direct_api_refusals(tmp_path):
     with coord_room_instance(tmp_path, source_fixture=True) as instance:
+        for arguments in (("records", "list"), ("records", "unknown-command", ROOM),
+                          ("records", "list", ROOM, "--unknown-option", "true")):
+            refused = cli(instance, *arguments)
+            assert refused.returncode != 0, refused
+            assert "use coord records --help" not in refused.stdout + refused.stderr
         source = tmp_path / "observations.json"
         source.write_bytes(record_bytes(observation("terminal")))
         master, slave = pty.openpty()

@@ -6,9 +6,11 @@ use super::{
 };
 use serde_json::{Value, json};
 
+const HELP: &str = crate::cli_spec::usage::COORD_RECORDS;
+
 pub(super) fn run(root: &Path, args: &[String]) -> Result<Value, Error> {
     let [command, room, rest @ ..] = args else {
-        return Err("use coord records --help".into());
+        return Err(HELP.into());
     };
     let mut positional = Vec::new();
     let mut options = serde_json::Map::new();
@@ -112,7 +114,7 @@ pub(super) fn run(root: &Path, args: &[String]) -> Result<Value, Error> {
         ("rebuild", []) => Request::Rebuild {
             operation_id: operation(),
         },
-        _ => return Err("invalid record command; use coord records --help".into()),
+        _ => return Err(HELP.into()),
     };
     // The CLI spec rejects unknown operands before dispatch. Retain the same
     // check here for direct callers of the owning module.

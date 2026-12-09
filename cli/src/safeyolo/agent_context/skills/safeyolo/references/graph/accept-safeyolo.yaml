@@ -815,6 +815,8 @@ nodes:
           sha256: f231fff9aa521b955529cc1f235729dd288e8b676d250d31fdf94d74cf250498
         - path: proxy/tests/native_coord/continuation.rs
           sha256: 75017675462bd552f1cc3a199a4fb37f98df4a2f950151578529ccd29ca6b822
+        - path: proxy/src/coord_rooms/records_cli.rs
+          sha256: 608165fc92bb625e4bba076d114319fb03f68b963c425beff7018357717356b4
         - path: proxy/src/coord_rooms/work/assessment.rs
           sha256: ef7f996dbaded5df37188d4c67bc094c0274ff076c6ce53af17f34c2cb10d11a
         - path: proxy/records/Cargo.toml
