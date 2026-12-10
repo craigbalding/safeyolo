@@ -344,9 +344,15 @@ effects and recovery steps. Put instructions for other actions on those
 actions’ records. Parent help lists public child paths. A bare group shows
 help when it has no command record of its own.
 
-The Pages build runs `safeyolo cli reference` with the CLI it just built. The
-site assembly step takes that HTML as its second argument and adds the site
-layout at `/cli/`. After Jekyll renders the site, the build runs
+The Pages and Dispatch publication workflows build only `safeyolo-site`, from
+`proxy/src/dispatch`. The tool shares the Dispatch validator, strict JSON and YAML
+decoder, and CLI reference renderer with the full CLI. It does not link the
+proxy, Coord or guest runtime. Normal product builds retain the inspection and
+operator-output components’ default features and tests. The workflows select
+changes to the tool, its component inputs, the command specification, Cargo
+inputs and the site.
+The site assembly step takes the generated reference HTML as its second
+argument and adds the site layout at `/cli/`. After Jekyll renders the site, the build runs
 `python3 scripts/site_reference.py agent-text ./_site` to generate Markdown page copies with
 Pandoc. The same step builds short `llms.txt` indexes at the root and in
 `how-it-works/` and `journey/`. Edit the command contract or website page to

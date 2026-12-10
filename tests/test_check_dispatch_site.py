@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import fnmatch
 import os
 import shlex
 import shutil
@@ -91,15 +92,24 @@ def test_publication_build_profile_matches_consumers_and_preserves_failures(
 ) -> None:
     workflow = yaml.safe_load((REPO_ROOT / ".github/workflows" / workflow_name).read_text())
     paths = workflow[True][event]["paths"]
-    for source in ("scripts/cargo_with_space.sh", "scripts/rust_cache_command.sh",
-                   f".github/workflows/{workflow_name}"):
-        assert source in paths
+    for source in (
+        "scripts/cargo_with_space.sh", "scripts/rust_cache_command.sh",
+        f".github/workflows/{workflow_name}", "website/index.html",
+        "site/_sources/dispatch/example.json", "proxy/src/dispatch/lib.rs",
+        "proxy/src/dispatch/site.rs", "proxy/src/dispatch/site_tool.rs",
+        "proxy/python-json/src/document.rs", "proxy/src/inspection/src/host_names.rs",
+        "proxy/data/host_names/nameprep.json", "proxy/operator-cli.json",
+        "proxy/operator_cli_codegen.rs", "proxy/src/operator_cli/build.rs",
+        "proxy/src/operator_cli/src/cli_spec.rs", "proxy/Cargo.toml",
+        "proxy/Cargo.lock", "proxy/rust-toolchain.toml",
+    ):
+        assert any(fnmatch.fnmatchcase(source, pattern) for pattern in paths), source
     job = workflow["jobs"][job_name]
     steps = job["steps"]
     cache = next(step for step in steps if step.get("uses", "").startswith("Swatinem/rust-cache@"))
     assert cache["with"]["shared-key"] == "development-dispatch"
     assert "key" not in cache["with"]
-    build = next(step for step in steps if step.get("name") == "Build the native Dispatch command")
+    build = next(step for step in steps if step.get("name") == "Build the site validation and reference tool")
     assert steps.index(cache) < steps.index(build)
     environment = {**job.get("env", {}), **build.get("env", {})}
     assert "CARGO_BUILD_JOBS" not in environment
@@ -107,11 +117,12 @@ def test_publication_build_profile_matches_consumers_and_preserves_failures(
     arguments = shlex.split(build["run"])
     assert arguments[arguments.index("--profile") + 1] == "dev"
     assert "--locked" in arguments
-    assert arguments[arguments.index("--bin") + 1] == "safeyolo"
-    consumers = [step for step in steps if "dispatch check-site" in step.get("run", "")]
+    assert arguments[arguments.index("--bin") + 1] == "safeyolo-site"
+    assert arguments[arguments.index("-p") + 1] == "safeyolo-dispatch"
+    consumers = [step for step in steps if "safeyolo-site check-site" in step.get("run", "")]
     assert consumers
     for consumer in consumers:
-        assert shlex.split(consumer["run"])[0] == "proxy/target/debug/safeyolo"
+        assert shlex.split(consumer["run"])[0] == "proxy/target/debug/safeyolo-site"
         assert steps.index(build) < steps.index(consumer)
         assert not consumer.get("continue-on-error")
 
@@ -129,3 +140,41 @@ def test_publication_build_profile_matches_consumers_and_preserves_failures(
     )
     assert result.returncode == build_status, result.stderr
     assert not build.get("continue-on-error")
+
+
+@pytest.mark.parametrize(("workflow_name", "job_name"), [
+    ("dispatch-publication.yml", "validate"),
+    ("pages.yml", "build"),
+])
+@pytest.mark.parametrize("tool_status", [0, 29])
+def test_site_workflow_consumers_propagate_tool_failures(
+    tmp_path: Path, workflow_name: str, job_name: str, tool_status: int,
+) -> None:
+    workflow = yaml.safe_load((REPO_ROOT / ".github/workflows" / workflow_name).read_text())
+    job = workflow["jobs"][job_name]
+    tool = tmp_path / "proxy/target/debug/safeyolo-site"
+    tool.parent.mkdir(parents=True)
+    tool.write_text('#!/bin/bash\nset -eu\n'
+                    'printf "%s\\n" "$*" >> "$TOOL_CALLS"\n'
+                    'exit "$TOOL_STATUS"\n')
+    tool.chmod(0o755)
+    assembly = tmp_path / "scripts/assemble_site.sh"
+    assembly.parent.mkdir()
+    assembly.write_text('#!/bin/bash\ntouch "$ASSEMBLED"\n')
+    assembly.chmod(0o755)
+    consumers = [step for step in job["steps"] if "safeyolo-site " in step.get("run", "")]
+    assert any("cli-reference" in step["run"] for step in consumers)
+    for number, step in enumerate(consumers):
+        calls, assembled = tmp_path / f"calls-{number}", tmp_path / f"assembled-{number}"
+        command = step["run"].replace("${{ github.event.pull_request.base.sha }}", "a" * 40)
+        result = subprocess.run(
+            ["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", command],
+            cwd=tmp_path, capture_output=True, text=True,
+            env={**os.environ, "RUNNER_TEMP": str(tmp_path), "TOOL_CALLS": str(calls),
+                 "TOOL_STATUS": str(tool_status), "ASSEMBLED": str(assembled)},
+        )
+        assert result.returncode == tool_status, result.stderr
+        assert calls.read_text().startswith(("check-site", "cli-reference"))
+        if "assemble_site.sh" in command:
+            assert assembled.exists() == (tool_status == 0)
+        assert not step.get("continue-on-error")

@@ -278,9 +278,9 @@ nodes:
         - path: tests/blackbox/host/job_network.py
           sha256: 4bd279712e00d68e8addc0dd2a1321b8eb39decd94a1835c8de918d2a855d209
         - path: proxy/Cargo.toml
-          sha256: ec13ece1731d5a44148a5dcae56606926d40120726495e2040ef85fc44bcc139
+          sha256: 1a3b108139130d55eb4cfba0539932161c74eb2d38423a4c51df8586d6a15327
         - path: proxy/Cargo.lock
-          sha256: 5cf71e2bccc4550bdcec0b10351a3d48aec08cde3c25f9ea4a30063c7da8427e
+          sha256: 288b67bfffbcab8a53d28a94c9d607ca68405b87e2b0449bf7624a93c173bf35
         - path: proxy/src/lib.rs
           sha256: 765e7d6d4645edff33d004a90ee37e66f08cd926b16de0af4166e433f2338490
         - path: proxy/src/bin/safeyolo.rs
@@ -387,9 +387,9 @@ nodes:
         - path: tests/blackbox/host/job_network.py
           sha256: 4bd279712e00d68e8addc0dd2a1321b8eb39decd94a1835c8de918d2a855d209
         - path: proxy/Cargo.toml
-          sha256: ec13ece1731d5a44148a5dcae56606926d40120726495e2040ef85fc44bcc139
+          sha256: 1a3b108139130d55eb4cfba0539932161c74eb2d38423a4c51df8586d6a15327
         - path: proxy/Cargo.lock
-          sha256: 5cf71e2bccc4550bdcec0b10351a3d48aec08cde3c25f9ea4a30063c7da8427e
+          sha256: 288b67bfffbcab8a53d28a94c9d607ca68405b87e2b0449bf7624a93c173bf35
         - path: proxy/src/lib.rs
           sha256: 765e7d6d4645edff33d004a90ee37e66f08cd926b16de0af4166e433f2338490
         - path: proxy/src/bin/safeyolo.rs
@@ -746,7 +746,7 @@ nodes:
         - path: proxy/coord-client/src/coord_tools/github.rs
           sha256: 113e34fbf91d7ea477acf1017afec6bce9569eaffac852cafabb5d5aea735db3
         - path: proxy/src/native_client.rs
-          sha256: 508fffe3a76d248695579606c5433a04814710d1661fc27774c93d85a9d4c2a7
+          sha256: 1366a5dd9d7e57225d49fa85a7d9965d0611f15102bd82114ae3944aa0f7398d
         - path: cli/src/safeyolo/services/github.yaml
           sha256: f50437e787384ca47f6515919cbadfb8c41365bb820f27cd64ddc1a2d461f1db
         - path: proxy/tests/native_coord/upgrade.rs
@@ -796,7 +796,7 @@ nodes:
         - path: proxy/src/coord_supervisor.rs
           sha256: e9309d9d3f88ddf3950f8ac14212e25f3b8d20d7b9df884da2a9ce9c8bce8e83
         - path: proxy/coord-client/src/agent_http.rs
-          sha256: 3a8002c036404bfd203d48e5a3063e3c4c0fcead3b490a2dff4ee0097e42d4d3
+          sha256: 136d1e29287ff794a6fbf00d73f292d5f8d689bdcf6563107865d0aed9d619ce
         - path: proxy/coord-client/src/capability_inputs.rs
           sha256: e9d24eadf28fbf1ff8d80b1189e96a8b0167983b589695d3bc7bd84ba06a3533
         - path: proxy/coord-client/src/state_files.rs
@@ -916,7 +916,7 @@ nodes:
         - path: proxy/src/coord_operator/catch_up/tests.rs
           sha256: b36cec3e532f69faad69fcb314a6273659101b6d530e8ebdf1ff10a605cc8078
         - path: proxy/src/coord_timeline.rs
-          sha256: 34b8cce10de3d93e3201e06739335da1a660cc53d3e17dbaf3e8423a9996d21b
+          sha256: 55116eec3ec3bd1aeff61995b2b1ac15d9cae400983e25f813c1a60c50c40246
         - path: proxy/tests/native_coord/catch_up.rs
           sha256: 7126f4374e070d659d5f4df0be455f8c5881f3dd0a47277689d74de6593c9146
       setup: "Use the pinned Rust toolchain with curl/tar and an approved NATS acquisition route or the configured verified NATS executable. Tests allocate their own roots and endpoints; never use the operator's live Coord data."

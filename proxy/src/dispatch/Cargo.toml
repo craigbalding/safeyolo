@@ -1,0 +1,28 @@
+[package]
+name = "safeyolo-dispatch"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.94"
+publish = false
+license-file = "../../../LICENSE"
+
+[lib]
+path = "lib.rs"
+
+[dependencies]
+safeyolo-inspection = { path = "../inspection", default-features = false }
+safeyolo-operator-cli = { path = "../operator_cli", default-features = false }
+safeyolo-python-json = { path = "../../python-json" }
+libc = "0.2"
+percent-encoding = "2"
+regex = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order", "arbitrary_precision", "raw_value"] }
+time = { version = "0.3", features = ["parsing", "formatting"] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[[bin]]
+name = "safeyolo-site"
+path = "site_tool.rs"

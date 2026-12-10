@@ -510,7 +510,7 @@ jobs:
       if: runner.os == 'Linux'
       env:
         SAFEYOLO_NATIVE_ARTIFACTS: ${{ github.workspace }}/proxy/target/release
-      run: uv run --frozen pytest -q tests/proxy_contracts/test_work_timeline.py --basetemp "$RUNNER_TEMP/coord-work-contracts"
+      run: uv run --frozen pytest -q tests/proxy_contracts/test_work_timeline.py --basetemp /tmp/safeyolo-coord-work
     - name: Build the changed guest Coord without a guest command
       if: runner.os == 'Linux'
       run: scripts/build_guest_command.sh --coord-only

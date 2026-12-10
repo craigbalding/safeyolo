@@ -11,8 +11,13 @@ on:
       - "proxy/operator-cli.json"
       - "proxy/operator_cli_codegen.rs"
       - "proxy/src/operator_cli/**"
-      - "proxy/src/bin/safeyolo.rs"
-      - "proxy/src/bin/safeyolo/**"
+      - "proxy/src/dispatch/**"
+      - "proxy/python-json/**"
+      - "proxy/src/inspection/**"
+      - "proxy/data/host_names/**"
+      - "proxy/Cargo.toml"
+      - "proxy/Cargo.lock"
+      - "proxy/rust-toolchain.toml"
       - "scripts/cargo_with_space.sh"
       - "scripts/rust_cache_command.sh"
       - ".github/workflows/dispatch-publication.yml"
@@ -47,21 +52,21 @@ jobs:
           workspaces: proxy -> target
           shared-key: development-dispatch
           cache-bin: false
-      - name: Build the native SafeYOLO CLI
+      - name: Build the site validation and reference tool
         env:
           # rust-cache disables incremental compilation during restore.
           CARGO_INCREMENTAL: "1"
           SAFEYOLO_BUILD_REVISION: ${{ github.event.pull_request.head.sha }}
-        run: scripts/cargo_with_space.sh build --profile dev --manifest-path proxy/Cargo.toml --locked --bin safeyolo
+        run: scripts/cargo_with_space.sh build --profile dev --manifest-path proxy/Cargo.toml --locked -p safeyolo-dispatch --bin safeyolo-site
       - name: Validate generated content, metadata, links, and hygiene
-        run: proxy/target/debug/safeyolo dispatch check-site
+        run: proxy/target/debug/safeyolo-site check-site
       - name: Enforce the publication-branch path boundary
         if: startsWith(github.head_ref, 'dispatch/')
         run: >-
-          proxy/target/debug/safeyolo dispatch check-site
+          proxy/target/debug/safeyolo-site check-site
           --publication-base "${{ github.event.pull_request.base.sha }}"
       - name: Generate the CLI reference
-        run: proxy/target/debug/safeyolo cli reference > "$RUNNER_TEMP/cli-reference.html"
+        run: proxy/target/debug/safeyolo-site cli-reference > "$RUNNER_TEMP/cli-reference.html"
       - name: Pass the generated reference to the site build
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:

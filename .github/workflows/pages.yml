@@ -11,8 +11,13 @@ on:
       - "proxy/operator-cli.json"
       - "proxy/operator_cli_codegen.rs"
       - "proxy/src/operator_cli/**"
-      - "proxy/src/bin/safeyolo.rs"
-      - "proxy/src/bin/safeyolo/**"
+      - "proxy/src/dispatch/**"
+      - "proxy/python-json/**"
+      - "proxy/src/inspection/**"
+      - "proxy/data/host_names/**"
+      - "proxy/Cargo.toml"
+      - "proxy/Cargo.lock"
+      - "proxy/rust-toolchain.toml"
       - "scripts/cargo_with_space.sh"
       - "scripts/rust_cache_command.sh"
       - ".github/workflows/pages.yml"
@@ -46,18 +51,18 @@ jobs:
           workspaces: proxy -> target
           shared-key: development-dispatch
           cache-bin: false
-      - name: Build the native SafeYOLO CLI
+      - name: Build the site validation and reference tool
         env:
           # rust-cache disables incremental compilation during restore.
           CARGO_INCREMENTAL: "1"
           SAFEYOLO_BUILD_REVISION: ${{ github.sha }}
-        run: scripts/cargo_with_space.sh build --profile dev --manifest-path proxy/Cargo.toml --locked --bin safeyolo
+        run: scripts/cargo_with_space.sh build --profile dev --manifest-path proxy/Cargo.toml --locked -p safeyolo-dispatch --bin safeyolo-site
       - name: Validate publication tree
-        run: proxy/target/debug/safeyolo dispatch check-site
+        run: proxy/target/debug/safeyolo-site check-site
       - uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5
       - name: Assemble website, Dispatch and CLI reference
         run: |
-          proxy/target/debug/safeyolo cli reference > "$RUNNER_TEMP/cli-reference.html"
+          proxy/target/debug/safeyolo-site cli-reference > "$RUNNER_TEMP/cli-reference.html"
           scripts/assemble_site.sh ./_assembled_site "$RUNNER_TEMP/cli-reference.html"
       - uses: actions/jekyll-build-pages@44a6e6beabd48582f863aeeb6cb2151cc1716697 # v1.0.13
         with:
