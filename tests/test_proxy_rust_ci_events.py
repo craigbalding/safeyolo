@@ -453,7 +453,19 @@ def test_linux_input_retention_requires_successful_producers_after_test_failure(
         "--bin safeyolo --bin safeyolo-coord --bin safeyolo-proxy"
     ) in host_build["run"]
     assert "pytest" not in host_build["run"]
-    assert guest_build["run"] == "scripts/build_guest_command.sh"
+    assert guest_build["run"].splitlines()[0] == "scripts/build_guest_command.sh"
+    assert guest_build["env"]["RETAIN_GUEST_INPUT"] == "${{ needs.native-changes.outputs.rust }}"
+    assert "--native-input guest --save-native-input" in guest_build["run"]
+    guest_upload = next(step for step in job["steps"] if step.get("with", {}).get("name") == "linux-guest-amd64-production")
+    assert set(guest_upload["with"]["path"].splitlines()) == {
+        "guest/command/target/release/safeyolo-guest",
+        "guest/command/target/release/safeyolo-guest.version",
+        "guest/command/target/release/safeyolo-guest.sha256",
+        "guest/command/target/release/safeyolo-coord",
+        "guest/command/target/release/safeyolo-coord.version",
+        "guest/command/target/release/safeyolo-coord.sha256",
+        "guest/command/target/release/native-input.json",
+    }
     assert guest_build["env"]["SAFEYOLO_BUILD_PROFILE"] == "production"
     for artifact in ("linux-host-amd64-production", "linux-guest-amd64-production"):
         upload = next(step for step in job["steps"] if step.get("with", {}).get("name") == artifact)
@@ -476,6 +488,51 @@ def test_linux_input_retention_requires_successful_producers_after_test_failure(
         assert job["steps"].index(host_build) < job["steps"].index(upload)
         assert job["steps"].index(guest_build) < job["steps"].index(upload)
     assert not job.get("continue-on-error")
+
+
+@pytest.mark.parametrize("retain,build_status,receipt_status,expected", [
+    ("true", 0, 0, 0),
+    ("false", 0, 0, 0),
+    ("true", 29, 0, 29),
+    ("true", 0, 31, 31),
+])
+def test_linux_guest_receipt_follows_a_successful_retained_build(
+    tmp_path, retain, build_status, receipt_status, expected
+):
+    steps = rust_workflow()["jobs"]["focused-pr"]["steps"]
+    build = next(step for step in steps if step.get("id") == "linux_guest_inputs")
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    command = scripts / "build_guest_command.sh"
+    command.write_text('#!/bin/sh\nprintf "guest build\\n"\nexit "$BUILD_STATUS"\n')
+    command.chmod(0o755)
+    (scripts / "native_package.sh").write_text("host_platform() { echo linux-amd64; }\n")
+    (scripts / "select_blackbox_artifacts.py").write_text(
+        "import json, os, sys\nfrom pathlib import Path\n"
+        'Path("receipt-call").write_text(json.dumps(sys.argv[1:]))\n'
+        'if os.environ["RECEIPT_STATUS"] != "0": raise SystemExit(31)\n'
+        'Path("native-input.json").write_text("controlled receipt\\n")\n'
+    )
+    commands = tmp_path / "commands"
+    commands.mkdir()
+    (commands / "python3").symlink_to(sys.executable)
+    result = subprocess.run(
+        ["bash", "-e", "-c", build["run"]], cwd=tmp_path,
+        capture_output=True, text=True,
+        env=dict(os.environ, PATH=f"{commands}:{os.environ['PATH']}", BASH_ENV=os.devnull,
+                 RETAIN_GUEST_INPUT=retain, BUILD_STATUS=str(build_status), RECEIPT_STATUS=str(receipt_status),
+                 SAFEYOLO_BUILD_REVISION="a" * 40),
+    )
+    assert result.returncode == expected, result.stderr
+    assert "guest build" in result.stdout
+    receipt_called = retain == "true" and build_status == 0
+    assert (tmp_path / "receipt-call").exists() == receipt_called
+    assert (tmp_path / "native-input.json").exists() == (receipt_called and receipt_status == 0)
+    if receipt_called:
+        assert json.loads((tmp_path / "receipt-call").read_text()) == [
+            "--native-input", "guest", "--save-native-input", "--platform", "linux-amd64",
+            "--profile", "production", "--revision", "a" * 40, "--output", "guest/command/target/release",
+        ]
 
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])

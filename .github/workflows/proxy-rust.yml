@@ -1144,7 +1144,15 @@ jobs:
         env:
           SAFEYOLO_BUILD_PROFILE: production
           CARGO_LOG: cargo::core::compiler::fingerprint=info
-        run: scripts/build_guest_command.sh
+          RETAIN_GUEST_INPUT: ${{ needs.native-changes.outputs.rust }}
+        run: |
+          scripts/build_guest_command.sh
+          if [ "$RETAIN_GUEST_INPUT" = true ]; then
+            source scripts/native_package.sh
+            python3 scripts/select_blackbox_artifacts.py --native-input guest --save-native-input \
+              --platform "$(host_platform)" --profile production --revision "$SAFEYOLO_BUILD_REVISION" \
+              --output guest/command/target/release
+          fi
 
       - name: Build Linux production inputs
         id: linux_host_inputs
@@ -1244,8 +1252,13 @@ jobs:
         with:
           name: linux-guest-amd64-production
           path: |
-            guest/command/target/release/safeyolo-guest*
-            guest/command/target/release/safeyolo-coord*
+            guest/command/target/release/safeyolo-guest
+            guest/command/target/release/safeyolo-guest.version
+            guest/command/target/release/safeyolo-guest.sha256
+            guest/command/target/release/safeyolo-coord
+            guest/command/target/release/safeyolo-coord.version
+            guest/command/target/release/safeyolo-coord.sha256
+            guest/command/target/release/native-input.json
           retention-days: 7
           if-no-files-found: error
 
