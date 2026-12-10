@@ -130,6 +130,41 @@ def test_native_incomplete_change_data_keeps_full_coverage(history, base):
 
 
 @pytest.mark.parametrize("event", ["pull_request", "push"])
+@pytest.mark.parametrize("paths,expected", [
+    (["docs/DEVELOPERS.md"], {}),
+    (["docs/host-operations.md"], {"executor": "true"}),
+    (["proxy/src/policy/budgets.rs", "docs/DEVELOPERS.md"],
+     {"policy_tests": "true", "policy": "true", "policy_source": "true"}),
+    (["tests/proxy_contracts/test_agent_api_budgets.py", "docs/DEVELOPERS.md"],
+     {"policy_tests": "true", "policy": "true"}),
+    (["proxy/coord-client/src/coord_tools.rs", "docs/DEVELOPERS.md"],
+     {"coord_tests": "true", "coord": "true", "coord_source": "true"}),
+    (["cli/tests/test_coord_mcp_adapter.py", "docs/DEVELOPERS.md"],
+     {"coord_tests": "true", "coord": "true"}),
+    (["proxy/src/policy/budgets.rs", "docs/host-operations.md"],
+     {"executor": "true", "policy_tests": "true", "policy": "true", "policy_source": "true"}),
+    (["proxy/coord-client/src/coord_tools.rs", "docs/host-operations.md"],
+     {"executor": "true", "coord_tests": "true", "coord": "true", "coord_source": "true"}),
+    (["proxy/src/policy/budgets.rs", "README.md", "SECURITY.md", "AGENTS.md"],
+     {"policy_tests": "true", "policy": "true", "policy_source": "true"}),
+    (["proxy/Cargo.lock", "docs/DEVELOPERS.md"], dict.fromkeys(
+        ("rust", "guest", "macos", "linux", "policy_tests", "coord_tests", "circuits_tests", "timeline_tests", "project_tests"), "true")),
+    (["unclassified-build-input", "docs/DEVELOPERS.md"], dict.fromkeys(
+        ("rust", "guest", "macos", "linux", "executor", "policy_tests", "coord_tests", "circuits_tests", "timeline_tests", "project_tests"), "true")),
+])
+def test_documentation_preserves_focused_native_consumers_and_packaged_guide(history, event, paths, expected):
+    root, base = history
+    for path in paths:
+        target = root / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("candidate\n")
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "native and documentation inputs")
+    assert run_native(root, base, event) == expected
+    assert run_general(root, base, event)[0]["lint"] == "true"
+
+
+@pytest.mark.parametrize("event", ["pull_request", "push"])
 @pytest.mark.parametrize("input_path", ["host-executor/src/lib.rs", "docs/host-operations.md",
                                        "LICENSE", "unclassified-build-input"])
 def test_independent_lock_does_not_hide_mixed_executor_inputs(history, event, input_path):
