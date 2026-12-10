@@ -2297,8 +2297,8 @@ Selection: phase `proxy` (host); [policy-control](../.github/workflows/proxy-rus
 Selection: phase `proxy` (host); [policy-control](../.github/workflows/proxy-rust.yml) (conditional CI; condition `needs.native-changes.outputs.policy == 'true'`); [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `(needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.guest == 'true' || needs.native-changes.outputs.linux == 'true') && (github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review')); step needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.policy_tests == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (conditional CI; condition `!cancelled() && needs.package-inputs.result == 'success' && (github.event_name == 'workflow_run' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && needs.guest-inputs.result == 'success'))`).
 
 - [`tests/proxy_contracts/test_connect_budgets.py::test_network_connect_limit_recovers_after_refill`](../tests/proxy_contracts/test_connect_budgets.py#L77)
-- [`tests/proxy_contracts/test_connect_budgets.py::test_network_limits_count_reused_requests_and_fresh_tunnels`](../tests/proxy_contracts/test_connect_budgets.py#L197)
-- [`tests/proxy_contracts/test_connect_budgets.py::test_network_connect_limit_scope_and_request_separation`](../tests/proxy_contracts/test_connect_budgets.py#L349)
+- [`tests/proxy_contracts/test_connect_budgets.py::test_network_limits_count_reused_requests_and_fresh_tunnels`](../tests/proxy_contracts/test_connect_budgets.py#L198)
+- [`tests/proxy_contracts/test_connect_budgets.py::test_network_connect_limit_scope_and_request_separation`](../tests/proxy_contracts/test_connect_budgets.py#L351)
 
 <a id="witness-tests-proxy-contracts-test-circuit-bypass-py"></a>
 ### [`tests/proxy_contracts/test_circuit_bypass.py`](../tests/proxy_contracts/test_circuit_bypass.py)
@@ -2659,8 +2659,8 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (conditional CI; condition `!cancelled() && needs.package-inputs.result == 'success' && (github.event_name == 'workflow_run' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && needs.guest-inputs.result == 'success'))`).
 
 - [`tests/proxy_contracts/test_native_ingress_observer.py::test_ingress_native_defaults_trace_and_origin`](../tests/proxy_contracts/test_native_ingress_observer.py#L24)
-- [`tests/proxy_contracts/test_native_ingress_observer.py::test_ingress_refuses_native_disabled_or_warn_control`](../tests/proxy_contracts/test_native_ingress_observer.py#L74)
-- [`tests/proxy_contracts/test_native_ingress_observer.py::test_peer_boundary_rejects_access_and_requires_own_positive_controls`](../tests/proxy_contracts/test_native_ingress_observer.py#L81)
+- [`tests/proxy_contracts/test_native_ingress_observer.py::test_ingress_refuses_native_disabled_or_warn_control`](../tests/proxy_contracts/test_native_ingress_observer.py#L75)
+- [`tests/proxy_contracts/test_native_ingress_observer.py::test_peer_boundary_rejects_access_and_requires_own_positive_controls`](../tests/proxy_contracts/test_native_ingress_observer.py#L83)
 
 <a id="witness-tests-proxy-contracts-test-native-managed-state-py"></a>
 ### [`tests/proxy_contracts/test_native_managed_state.py`](../tests/proxy_contracts/test_native_managed_state.py)

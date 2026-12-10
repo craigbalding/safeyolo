@@ -32,7 +32,8 @@ def test_ingress_native_defaults_trace_and_origin(tmp_path, monkeypatch, control
     try:
         with closing(SinkholeClient(f"http://127.0.0.1:{servers[1].server_port}")) as client:
             with native_instance(tmp_path, POLICY + controls, agent_api=True,
-                                 parent_proxy=f"http://127.0.0.1:{servers[0].server_port}") as instance:
+                                 parent_proxy=f"http://127.0.0.1:{servers[0].server_port}",
+                                 source_fixture=True, guest_assets=False, link_binaries=True) as instance:
                 policy = host.read_native_policy(str(instance.root / "bin/safeyolo"), instance.root)
                 assert host.check_ingress_policy(policy) == {"enabled": True, "action": "block", "homoglyph": True}
                 assert policy["sources"]["controls.network.action"] == (str(instance.policy) if controls else "default")
@@ -72,7 +73,8 @@ def test_ingress_native_defaults_trace_and_origin(tmp_path, monkeypatch, control
     ("enabled=false", "disabled"), ('action="warn"', "does not block"),
 ])
 def test_ingress_refuses_native_disabled_or_warn_control(tmp_path, control, message):
-    with native_instance(tmp_path, POLICY + f"[controls.network]\n{control}\n") as instance:
+    with native_instance(tmp_path, POLICY + f"[controls.network]\n{control}\n",
+                         source_fixture=True, guest_assets=False, link_binaries=True) as instance:
         policy = host.read_native_policy(str(instance.root / "bin/safeyolo"), instance.root)
         with pytest.raises(AssertionError, match=message):
             host.check_ingress_policy(policy)
