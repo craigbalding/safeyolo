@@ -26,6 +26,95 @@ def rust_workflow() -> dict:
     return yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
 
 
+def incremental_session(crate, name, *, locked=True):
+    session = crate / name
+    session.mkdir(parents=True)
+    (session / "object.o").write_bytes(b"reusable compiler output")
+    if locked:
+        session.with_name(name.rsplit("-", 1)[0] + ".lock").touch()
+    return session
+
+
+@pytest.mark.skipif(os.name == "nt", reason="The CI cache producer runs on Linux and macOS")
+@pytest.mark.parametrize("profile", ["release", "aarch64-unknown-linux-gnu/release", "debug"])
+def test_cache_pruning_keeps_newest_completed_sessions_and_compiler_outputs(tmp_path, profile):
+    target = tmp_path / "Cargo target"
+    crate = target / profile / "incremental" / "example-crate"
+    old = incremental_session(crate, "s-z-01-abc")
+    new = incremental_session(crate, "s-10-02-abc")
+    tie = incremental_session(crate, "s-10-03-def")
+    working = incremental_session(crate, "s-11-04-working")
+    unknown = incremental_session(crate, "unexpected-layout")
+    unlocked = incremental_session(crate, "s-y-05-abc", locked=False)
+    # Extraction and copied directory timestamps must not reverse selection.
+    os.utime(new, (1, 1))
+    library = target / profile / "deps" / "libexample.rlib"
+    library.parent.mkdir()
+    library.write_bytes(b"compiled dependency")
+    script = WORKFLOW.parents[2] / "scripts/prune_ci_cargo_cache.py"
+    result = subprocess.run([sys.executable, str(script), str(target), str(tmp_path / "missing")],
+                            capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    assert "Removed 1 superseded incremental sessions" in result.stdout
+    assert not old.exists() and not old.with_name("s-z-01.lock").exists()
+    for session in (new, tie, working, unknown, unlocked):
+        assert (session / "object.o").read_bytes() == b"reusable compiler output"
+    assert library.read_bytes() == b"compiled dependency"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="The CI cache producer runs on Linux and macOS")
+@pytest.mark.parametrize("platform,lock_name", [("linux", "flock"), ("darwin", "lockf")])
+def test_cache_pruning_preserves_sessions_locked_by_a_compiler(tmp_path, monkeypatch, platform, lock_name):
+    from scripts import prune_ci_cargo_cache
+
+    crate = tmp_path / "incremental" / "crate"
+    old = incremental_session(crate, "s-10-01-abc")
+    new = incremental_session(crate, "s-11-02-abc")
+    lock_path = old.with_name("s-10-01.lock")
+    command = (
+        "import fcntl,sys; f=open(sys.argv[1],'r+b'); "
+        f"fcntl.{lock_name}(f,fcntl.LOCK_EX); "
+        "print('locked',flush=True); sys.stdin.read()"
+    )
+    with subprocess.Popen([sys.executable, "-c", command, str(lock_path)],
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as compiler:
+        assert compiler.stdout.readline().strip() == "locked"
+        monkeypatch.setattr(prune_ci_cargo_cache.sys, "platform", platform)
+        assert prune_ci_cargo_cache.prune_crate(crate) == 0
+        assert old.is_dir() and new.is_dir()
+        compiler.communicate(input="", timeout=10)
+        assert compiler.returncode == 0
+    assert prune_ci_cargo_cache.prune_crate(crate) == 1
+    assert not old.exists() and new.is_dir()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="The CI cache producer runs on Linux and macOS")
+def test_cache_pruning_preserves_symlinked_outputs_and_reports_unexpected_failures(tmp_path, monkeypatch):
+    from scripts import prune_ci_cargo_cache
+
+    target = tmp_path / "target"
+    crate = target / "release" / "incremental" / "crate"
+    old = incremental_session(crate, "s-10-01-abc")
+    incremental_session(crate, "s-11-02-abc")
+    external = tmp_path / "external"
+    external_old = incremental_session(external, "s-10-01-abc")
+    incremental_session(external, "s-11-02-abc")
+    (crate.parent / "linked-crate").symlink_to(external, target_is_directory=True)
+    (crate / "s-1-03-abc").symlink_to(external_old, target_is_directory=True)
+    (target / "debug").symlink_to(target / "release", target_is_directory=True)
+    assert prune_ci_cargo_cache.prune_target(target) == 1
+    assert (external_old / "object.o").read_bytes() == b"reusable compiler output"
+    assert not old.exists()
+    incremental_session(crate, "s-10-01-abc")
+
+    def failed_removal(_):
+        raise PermissionError("cache removal denied")
+
+    monkeypatch.setattr(prune_ci_cargo_cache.shutil, "rmtree", failed_removal)
+    with pytest.raises(PermissionError, match="cache removal denied"):
+        prune_ci_cargo_cache.prune_target(target)
+
+
 def test_quick_acquisition_finishes_before_any_cargo_compilation():
     job = rust_workflow()["jobs"]["focused-pr"]
     assert job["env"]["SAFEYOLO_CARGO_SPACE_POLL_SECONDS"] == "1"
@@ -1129,9 +1218,15 @@ def test_native_incremental_outputs_survive_dependency_cache_cleanup(tmp_path, j
                    "Record runner resources and enable incremental compilation" if platform == "Linux"
                    else "Enable macOS incremental compilation"]
     save = steps[f"Save {platform} workspace outputs"]
+    prune = steps[f"Prune superseded {platform} incremental sessions"]
     names = list(steps)
     assert names.index(dependency["name"]) < names.index(restore["name"]) < names.index(enable["name"])
     assert names.index(enable["name"]) < names.index(save["name"])
+    assert names.index(prune["name"]) == names.index(save["name"]) - 1
+    assert prune["if"] == save["if"]
+    assert prune["run"] == "python3 scripts/prune_ci_cargo_cache.py " + (
+        '"$CARGO_TARGET_DIR"' if executor else "proxy/target guest/command/target"
+    )
     assert dependency["with"].get("cache-targets", True) == (
         "${{ matrix.os != 'macos-latest' }}" if job_name == "contracts" else platform != "macOS"
     )
@@ -1143,6 +1238,7 @@ def test_native_incremental_outputs_survive_dependency_cache_cleanup(tmp_path, j
     )
     assert "${{ env.RUSTUP_TOOLCHAIN }}" in restore["with"]["key"]
     assert "${{ runner.arch }}" in restore["with"]["key"]
+    assert "'scripts/prune_ci_cargo_cache.py'" in restore["with"]["key"]
     restore_keys = restore["with"]["restore-keys"].splitlines()
     assert len(restore_keys) == 2
     assert restore["with"]["key"].startswith(restore_keys[0])
@@ -1294,6 +1390,7 @@ def test_linux_build_environment_uses_runner_cpus_and_incremental_compilation(tm
     (".github/workflows/guest-test-inputs.yml", {"rust": "true", "macos": "true", "executor": "true"}, "available"),
     (".github/workflows/ci.yml", {"rust": "true", "macos": "true", "executor": "true"}, "available"),
     ("scripts/rust_cache_command.sh", {"rust": "true", "macos": "true", "executor": "true"}, "available"),
+    ("scripts/prune_ci_cargo_cache.py", {"rust": "true", "macos": "true", "executor": "true"}, "available"),
     ("scripts/cargo_with_space.sh", {"rust": "true", "executor": "true"}, "available"),
     ("tests/test_proxy_rust_coord_fixture.py", {"rust": "true"}, "available"),
     ("tests/test_proxy_rust_ci_events.py", {}, "available"),
@@ -1304,7 +1401,7 @@ def test_linux_build_environment_uses_runner_cpus_and_incremental_compilation(tm
 ], ids=["linux-only", "mac-only", "shared-native", "boot-component", "private-boot-tests", "shared-executor",
         "executor-shared-fixture", "executor-builder", "shared-package-builder", "shared-build-identity", "executor-compiler", "executor-guide", "executor-agent-helper", "executor-archive-control", "executor-license", "shared-cargo-config", "root-compiler", "native-policy-only", "native-human-only", "first-agent-only", "readiness-only",
         "docs-only", "dispatch-content", "dispatch-workflow",
-        "native-profile-workflow", "shared-profile-workflow", "python-profile-workflow", "rust-cache-command",
+        "native-profile-workflow", "shared-profile-workflow", "python-profile-workflow", "rust-cache-command", "incremental-cache-pruning",
         "cargo-wrapper-only", "coord-fixture-only", "workflow-controls-only", "blackbox-only", "guest-only",
         "missing-grep", "failing-grep"])
 def test_pr_change_selection_runs_the_matching_platform_checks(tmp_path, path, expected, matcher):

@@ -433,6 +433,13 @@ use a separate native-output cache to retain workspace and incremental outputs,
 including after test failures. Executor jobs enable incremental compilation
 after the dependency cache action. The Linux and executor dependency caches
 also restore compiled dependencies when the workspace cache is empty.
+Before each workspace save, `scripts/prune_ci_cargo_cache.py` reports target
+sizes and removes older completed incremental sessions. It keeps the newest
+compiler session for each crate, including timestamp ties. It preserves sessions
+with active compiler locks, unfinished sessions and unknown directory layouts.
+The script uses the pinned compiler's encoded session timestamp instead of
+directory modification times. Compiled dependencies, current workspace outputs
+and test commands stay unchanged.
 Each explicit workspace save runs before the dependency action's post-job
 cleanup. The Linux and executor jobs thus retain workspace and incremental
 outputs before that cleanup removes them.
