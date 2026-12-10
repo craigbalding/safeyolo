@@ -132,7 +132,7 @@ jobs:
 
   test-addons:
     needs: [ci-changes, guest-inputs, guest-oci-verifier]
-    if: ${{ !cancelled() && (needs.ci-changes.result != 'success' || needs.ci-changes.outputs.addons != 'false') }}
+    if: ${{ !cancelled() }}
     name: Test Addons (Python ${{ matrix.python-version || '3.12' }})${{ matrix.os && matrix.os != 'ubuntu-latest' && format(' ({0})', matrix.os) || '' }}
     runs-on: ${{ matrix.os }}
     # Quick checks passed in 8m41s and also exhausted 10m at the same source (#1559).
@@ -280,7 +280,7 @@ jobs:
   test-cli:
     name: Test CLI${{ matrix.os && matrix.os != 'ubuntu-latest' && format(' ({0})', matrix.os) || '' }}
     needs: [ci-changes, guest-inputs]
-    if: ${{ !cancelled() && (needs.ci-changes.result != 'success' || needs.ci-changes.outputs.cli != 'false') }}
+    if: ${{ !cancelled() }}
     strategy:
       fail-fast: false
       matrix:

@@ -175,7 +175,10 @@ def test_site_only_keeps_required_contexts_without_product_setup(history, event)
     assert selected == {"cli": "false", "addons": "false", "lint": "false", "site": "true"}
     workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
     for key in ("test-cli", "test-addons", "lint"):
-        steps = workflow["jobs"][key]["steps"]
+        job = workflow["jobs"][key]
+        if key in ("test-cli", "test-addons"):
+            assert job["if"] == "${{ !cancelled() }}"
+        steps = job["steps"]
         assert steps[0]["name"] == "Check affected-work selection"
         assert all("needs.ci-changes.outputs." in step["if"] for step in steps[1:])
 
