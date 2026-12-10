@@ -1778,3 +1778,37 @@ def test_apt_diagnostic_reports_lookup_timeout_and_request_failure(monkeypatch, 
     assert "timed out after 5s" in output
     assert "curl: exit 6" in output and "DNS failure" in output
     assert len(output) < 2500
+
+
+@pytest.mark.parametrize("packages", [
+    "gcc-13-x86-64-linux-gnu 13.3\ncpp-13-x86-64-linux-gnu 13.3\nbinutils-x86-64-linux-gnu 2.42\nlibc6:amd64 2.39\n",
+    "gcc-13-aarch64-linux-gnu 13.3\ncpp-13-aarch64-linux-gnu 13.3\nbinutils-aarch64-linux-gnu 2.42\nlibc6:arm64 2.39\n",
+    "gcc-14 14.2\nlibgcc-14-dev:arm64 14.2\nlibc6:arm64 2.41\n",
+])
+def test_executor_metadata_records_installed_packages_without_assuming_target_names(tmp_path, packages):
+    step = next(step for step in rust_workflow()["jobs"]["host-executor"]["steps"]
+                if step.get("name") == "Record native C and cache tools")
+    commands = tmp_path / "bin"
+    commands.mkdir()
+    for name in ("cc", "ld", "tar", "zstd"):
+        command = commands / name
+        command.write_text("#!/bin/sh\nprintf '%s\\n' 'tool version'\n")
+        command.chmod(0o755)
+    query = commands / "dpkg-query"
+    package_output = shlex.quote(packages + "unrelated-package 1.0\n")
+    query.write_text("#!/bin/sh\nfor argument; do\n"
+                     "case \"$argument\" in -W|-f=*) ;; *) exit 1 ;; esac\ndone\n"
+                     + f"printf '%s' {package_output}\n")
+    query.chmod(0o755)
+    result = subprocess.run(["bash", "-e", "-c", step["run"]], capture_output=True, text=True,
+                            env=dict(os.environ, PATH=f"{commands}:{os.environ['PATH']}",
+                                     BASH_ENV=os.devnull, RUNNER_OS="Linux"))
+    assert result.returncode == 0, result.stderr
+    for package in packages.splitlines():
+        assert package in result.stdout
+    assert "unrelated-package" not in result.stdout
+    query.write_text("#!/bin/sh\nexit 7\n")
+    failed = subprocess.run(["bash", "-e", "-c", step["run"]], capture_output=True, text=True,
+                            env=dict(os.environ, PATH=f"{commands}:{os.environ['PATH']}",
+                                     BASH_ENV=os.devnull, RUNNER_OS="Linux"))
+    assert failed.returncode == 7

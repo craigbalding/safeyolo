@@ -157,9 +157,9 @@ jobs:
           cc --version
           if [[ "$RUNNER_OS" == Linux ]]; then
             ld --version
-            multiarch=$(cc -dumpmachine)
-            dpkg-query -W "gcc-13-$multiarch" "cpp-13-$multiarch" \
-              libgcc-13-dev "binutils-$multiarch" libc6-dev libc6 zstd tar
+            set -o pipefail
+            dpkg-query -W -f='${binary:Package} ${Version}\n' |
+              awk '$1 ~ /^(gcc|cpp|binutils|libgcc|libc6|linux-libc-dev|zstd|libzstd1|tar)(-|:|$)/ { print }'
           fi
           tar --version
           if command -v gtar; then gtar --version; fi
