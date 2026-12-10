@@ -29,6 +29,16 @@ PLATFORMS = ("linux-amd64", "linux-arm64", "darwin-arm64")
 ROOT = Path(__file__).resolve().parents[1]
 INPUT_WORKFLOWS = (*HOST_WORKFLOWS, ".github/workflows/ci.yml")
 INPUT_RECEIPT = "native-input.json"
+INPUT_PRODUCER_JOB_NAMES = {
+    HOST_WORKFLOW: {
+        "focused-pr": ("Native platform validation (Ubuntu)",),
+        "consumer-contracts": ("Affected circuit, timeline and project contracts",),
+        "coord-client": ("Coord client contracts (ubuntu-latest)", "Coord client contracts (macos-latest)"),
+    },
+    ".github/workflows/ci.yml": {
+        "guest-oci-verifier": ("Linux guest OCI verifier",),
+    },
+}
 # These are the current Coord dependency crates and their out-of-crate inputs.
 # Runtime source equivalence never relaxes package qualification.
 COORD_INPUT_PATHS = (
@@ -139,8 +149,12 @@ def verify_producer(producer: dict, source: str, workflow: str, branch: str,
     elif "job_name" in producer:
         selected = [job for job in jobs if job["name"] == producer["job_name"]]
     else:
+        # GITHUB_JOB records the YAML key. The Actions jobs response reports
+        # the display name for producers that set one explicitly.
+        job_key = producer["job_key"]
+        names = INPUT_PRODUCER_JOB_NAMES.get(workflow, {}).get(job_key, (job_key,))
         selected = [job for job in jobs if job["runner_name"] == producer["runner_name"]
-                    and job["name"].split(" / ")[-1] == producer["job_key"]]
+                    and job["name"].rsplit(" / ", 1)[-1] in names]
     if len(selected) != 1:
         raise ValueError("the selected producer job is unavailable or ambiguous")
     job = selected[0]

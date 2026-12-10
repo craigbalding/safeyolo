@@ -462,6 +462,44 @@ def test_publisher_preparation_validates_inputs_before_exporting_paths(inputs, d
         assert not exports.exists()
 
 
+@pytest.mark.parametrize(("workflow", "job_key", "display_name"), [
+    (selection.HOST_WORKFLOW, "focused-pr", "Native platform validation (Ubuntu)"),
+    (selection.HOST_WORKFLOW, "consumer-contracts", "Affected circuit, timeline and project contracts"),
+    (selection.HOST_WORKFLOW, "coord-client", "Coord client contracts (ubuntu-latest)"),
+    (selection.HOST_WORKFLOW, "coord-client", "Coord client contracts (macos-latest)"),
+    (".github/workflows/ci.yml", "guest-oci-verifier", "Linux guest OCI verifier"),
+    (selection.INPUT_WORKFLOW, "build", "guest-inputs (amd64) / build"),
+    (selection.INPUT_WORKFLOW, "macos-host", "macos-host"),
+])
+def test_native_receipt_matches_api_job_display_name(monkeypatch, workflow, job_key, display_name):
+    run_record = {
+        "head_sha": "source", "head_branch": "master", "path": workflow,
+        "event": "schedule" if workflow == selection.INPUT_WORKFLOW else "push",
+        "run_attempt": 1, "status": "completed", "conclusion": "success",
+    }
+    receipt = {
+        "repository": selection.REPOSITORY, "workflow": workflow, "run_id": 10,
+        "run_attempt": 1, "job_key": job_key, "runner_name": "producer",
+    }
+    job = {"name": display_name, "runner_name": "producer", "status": "completed", "conclusion": "success"}
+    jobs = [{**job, "runner_name": "different-runner"}, job]
+    monkeypatch.setattr(selection, "gh", lambda _: run_record)
+    monkeypatch.setattr(selection, "pages", lambda *_: jobs)
+    assert selection.verify_producer(receipt, "source", workflow, "master", runtime_only=True) is job
+    jobs[1] = {**job, "name": "Unrelated job"}
+    with pytest.raises(ValueError, match="unavailable or ambiguous"):
+        selection.verify_producer(receipt, "source", workflow, "master", runtime_only=True)
+    jobs[:] = [{**job, "runner_name": "different-runner"}]
+    with pytest.raises(ValueError, match="unavailable or ambiguous"):
+        selection.verify_producer(receipt, "source", workflow, "master", runtime_only=True)
+    jobs[:] = [job, dict(job)]
+    with pytest.raises(ValueError, match="unavailable or ambiguous"):
+        selection.verify_producer(receipt, "source", workflow, "master", runtime_only=True)
+    jobs[:] = [{**job, "conclusion": "failure"}]
+    with pytest.raises(ValueError, match="did not complete successfully"):
+        selection.verify_producer(receipt, "source", workflow, "master", runtime_only=True)
+
+
 def test_reuse_keeps_independent_schedules_tests_and_package_assembly():
     for workflow_name in ("ci.yml", "proxy-rust.yml"):
         workflow = yaml.safe_load((ROOT / ".github/workflows" / workflow_name).read_text())

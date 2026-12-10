@@ -319,8 +319,11 @@ jobs:
         if: needs.ci-changes.outputs.cli == 'true'
         run: uv python install 3.12
 
+      # The quick CLI checks do not use the installed-runtime tools.
       - name: Install CLI test system dependencies
-        if: needs.ci-changes.outputs.cli == 'true' && (runner.os == 'Linux')
+        if: >-
+          needs.ci-changes.outputs.cli == 'true' && runner.os == 'Linux' &&
+          (github.event_name == 'workflow_run' || github.event_name == 'workflow_dispatch')
         run: |
           apt_status=0
           sudo apt-get update -qq &&

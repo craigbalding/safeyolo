@@ -1731,6 +1731,15 @@ def test_general_python_workflow_uses_quick_pr_and_full_overnight_selections(eve
         assert "workflow_run" in job["strategy"]["matrix"][matrix_key]
         assert "install.sh" not in steps[quick_name]["run"]
 
+    cli_steps = workflow["jobs"]["test-cli"]["steps"]
+    packages = next(step for step in cli_steps if step.get("name") == "Install CLI test system dependencies")
+    for runner_os, selected in (("Linux", "true"), ("Linux", "false"), ("macOS", "true")):
+        condition = packages["if"].replace("needs.ci-changes.outputs.cli", repr(selected))
+        condition = condition.replace("runner.os", repr(runner_os)).replace("github.event_name", repr(event))
+        condition = condition.replace("&&", " and ").replace("||", " or ")
+        expected = selected == "true" and runner_os == "Linux" and event in {"workflow_run", "workflow_dispatch"}
+        assert eval(condition, {"__builtins__": {}}, {}) is expected
+
     timeout = str(workflow["jobs"]["test-addons"]["timeout-minutes"])
     timeout = timeout.removeprefix("${{").removesuffix("}}")
     timeout = timeout.replace("github.event_name", repr(event))
