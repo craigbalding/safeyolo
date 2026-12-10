@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 
 from tests.proxy_contracts.harness import request as send_request
-from tests.proxy_contracts.scenarios import origin_server
+from tests.proxy_contracts.scenarios import origin_server, wait_for_reserved_audit
 from tests.proxy_contracts.test_agent_api_budgets import assert_no_refill
 from tests.proxy_contracts.test_agent_api_contract import AUTH_REQUIRED, api_request, assert_api_response
 from tests.proxy_contracts.test_native_network_policy import assert_rejection, policy_proxy, replace_policy
@@ -64,6 +64,12 @@ def test_agent_api_status_counts_real_requests_and_preserves_state_on_reload(pro
                 result = send_request(proxy.paths[agent], "http://allowed.invalid/status-counter")
                 if status == 200:
                     assert result[0] == 200 and result[2] == b"hello"
+                    wait_for_reserved_audit(
+                        proxy.audit_log,
+                        0,
+                        "traffic.egress",
+                        request_id={name.lower(): value for name, value in result[1].items()}["x-safeyolo-request-id"],
+                    )
                 else:
                     assert_rejection(*result, status, "allowed.invalid")
                 expected["engine_stats"]["evaluations"] += 1

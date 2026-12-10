@@ -574,9 +574,10 @@ def test_guest_producer_zip_members_allow_reuse_or_legacy_build(inputs, tmp_path
         assert not data["directory"].exists()
 
 
-@pytest.mark.parametrize("availability", ["empty", "failed-parent", "pull-request", "changed-runtime"])
+@pytest.mark.parametrize("availability", ["match", "empty", "failed-parent", "pull-request", "changed-runtime"])
+@pytest.mark.parametrize("lane", ["consumer-contracts", "policy-control"])
 @pytest.mark.parametrize("input_template", ["host"], indirect=True)
-def test_test_only_lane_builds_only_its_runtime_when_no_qualified_input_exists(inputs, availability):
+def test_test_only_lane_reuses_a_qualified_runtime_or_builds_only_its_runtime(inputs, availability, lane):
     data = inputs
     proxy_name = data["artifact"]["name"].replace("-host-", "-proxy-")
     data["routes"][f"repos/{selection.REPOSITORY}/actions/artifacts?name={proxy_name}&per_page=100"] = [{"artifacts": []}]
@@ -588,7 +589,7 @@ def test_test_only_lane_builds_only_its_runtime_when_no_qualified_input_exists(i
         data["producer"].update(conclusion="failure")
     elif availability == "pull-request":
         data["producer"].update(event="pull_request")
-    else:
+    elif availability == "changed-runtime":
         changed = data["source"] / "proxy/src/http.rs"
         changed.parent.mkdir(parents=True)
         changed.write_text("changed runtime\n")
@@ -598,24 +599,38 @@ def test_test_only_lane_builds_only_its_runtime_when_no_qualified_input_exists(i
         data["environment"]["SAFEYOLO_BUILD_REVISION"] = run("git", "rev-parse", "HEAD", cwd=data["source"]).stdout.strip()
     data["prepare"]()
     jobs = yaml.safe_load((ROOT / ".github/workflows/proxy-rust.yml").read_text())["jobs"]
-    steps = jobs["consumer-contracts"]["steps"]
-    reuse = next(step for step in steps if step.get("id") == "reuse_direct")
+    steps = jobs[lane]["steps"]
+    reuse_id = "reuse_policy" if lane == "policy-control" else "reuse_direct"
+    reuse = next(step for step in steps if step.get("id") == reuse_id)
     result = run("bash", "-eo", "pipefail", "-c", reuse["run"], cwd=data["source"], env=data["environment"])
     assert result.returncode == 0, result.stderr
-    assert Path(data["environment"]["GITHUB_OUTPUT"]).read_text() == "reused=false\n"
-    assert "/artifacts/1/zip" not in Path(data["environment"]["API_CALLS"]).read_text()
-    build = next(step for step in steps if step.get("name") == "Build only the affected host API and CLI")
-    condition = build["if"].replace("needs.native-changes.outputs.direct_source", "'false'")
-    condition = condition.replace("steps.reuse_direct.outputs.reused", "'false'")
+    reused = str(availability == "match").lower()
+    assert Path(data["environment"]["GITHUB_OUTPUT"]).read_text() == f"reused={reused}\n"
+    assert ("/artifacts/1/zip" in Path(data["environment"]["API_CALLS"]).read_text()) == (availability == "match")
+    build_name = "Build only the production proxy" if lane == "policy-control" else "Build only the affected host API and CLI"
+    build = next(step for step in steps if step.get("name") == build_name)
+    source_flag = "policy_source" if lane == "policy-control" else "direct_source"
+    condition = build["if"].replace(f"needs.native-changes.outputs.{source_flag}", "'false'")
+    condition = condition.replace(f"steps.{reuse_id}.outputs.reused", f"'{reused}'")
+    if lane == "policy-control":
+        for step in steps:
+            if step.get("name") in {"Install the pinned Rust toolchain", "Restore Rust dependency cache",
+                                    "Use the runner CPUs and warm incremental outputs"}:
+                assert step["if"] == build["if"]
     stub = data["source"] / "scripts/cargo_with_space.sh"
     stub.write_text('#!/bin/bash\nprintf "%s\\n" "$@" > "$RUNNER_TEMP/compiler-args"\n')
     stub.chmod(0o755)
-    result = run("bash", "-eo", "pipefail", "-c", f'[[ {condition} ]]\n{build["run"]}',
+    result = run("bash", "-eo", "pipefail", "-c", f'if [[ {condition} ]]; then\n{build["run"]}\nfi',
                  cwd=data["source"], env=data["environment"])
     assert result.returncode == 0, result.stderr
-    arguments = (Path(data["environment"]["RUNNER_TEMP"]) / "compiler-args").read_text().splitlines()
+    compiler_args = Path(data["environment"]["RUNNER_TEMP"]) / "compiler-args"
+    if availability == "match":
+        assert not compiler_args.exists()
+        return
+    arguments = compiler_args.read_text().splitlines()
+    binaries = ["--bin", "safeyolo-proxy"] if lane == "policy-control" else ["--bin", "safeyolo", "--bin", "safeyolo-proxy"]
     assert arguments == ["build", "--release", "--locked", "--manifest-path", "proxy/Cargo.toml",
-                         "--bin", "safeyolo", "--bin", "safeyolo-proxy", "--message-format=json"]
+                         *binaries, "--message-format=json"]
 
 
 @pytest.mark.parametrize("defect", ["none", "source", "unmerged", "fork", "event", "target", "failed-check",

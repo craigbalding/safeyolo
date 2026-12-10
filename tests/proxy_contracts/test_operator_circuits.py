@@ -18,7 +18,7 @@ import pytest
 from safeyolo.api import AdminAPI
 from tests.proxy_contracts.harness import read_events
 from tests.proxy_contracts.harness import request as send_request
-from tests.proxy_contracts.scenarios import Origin, OriginHandler
+from tests.proxy_contracts.scenarios import Origin, OriginHandler, wait_for_reserved_audit
 from tests.proxy_contracts.test_agent_api_contract import api_request, assert_api_response
 from tests.proxy_contracts.test_native_network_policy import ALLOW, DENY, assert_rejection, policy_proxy
 from tests.proxy_contracts.test_operator_budgets import TOKEN, operator_wire
@@ -144,6 +144,13 @@ def hit(proxy, origin, agent, path, expected):
     if expected in (200, 500):
         assert body == b"hello"
     contacted = int(expected in (200, 500))
+    if contacted:
+        wait_for_reserved_audit(
+            proxy.audit_log,
+            0,
+            "traffic.egress",
+            request_id={name.lower(): value for name, value in headers.items()}["x-safeyolo-request-id"],
+        )
     assert (origin.accepts, len(proxy.events("traffic.egress"))) == (before[0] + contacted, before[1] + contacted)
     with (proxy.audit_log.parent / "circuit-wire.jsonl").open("a") as output:
         output.write(

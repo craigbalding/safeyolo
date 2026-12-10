@@ -302,6 +302,7 @@ jobs:
       guest: ${{ steps.changes.outputs.guest }}
       executor: ${{ steps.changes.outputs.executor }}
       policy: ${{ steps.changes.outputs.policy }}
+      policy_source: ${{ steps.changes.outputs.policy_source }}
       coord: ${{ steps.changes.outputs.coord }}
       policy_tests: ${{ steps.changes.outputs.policy_tests }}
       coord_tests: ${{ steps.changes.outputs.coord_tests }}
@@ -419,7 +420,11 @@ jobs:
             exit 0
           fi
           if [ "$coord_source" = true ] && [ "$independent_manifest_changed" = false ]; then echo "coord_source=true" >> "$GITHUB_OUTPUT"; fi
-          if [ "$policy_only" = true ]; then echo 'policy=true' >> "$GITHUB_OUTPUT"; exit 0; fi
+          if [ "$policy_only" = true ]; then
+            echo 'policy=true' >> "$GITHUB_OUTPUT"
+            if grep -Fxq 'proxy/src/policy/budgets.rs' "$RUNNER_TEMP/changed-paths"; then echo 'policy_source=true' >> "$GITHUB_OUTPUT"; fi
+            exit 0
+          fi
           if [ "$coord_only" = true ]; then echo 'coord=true' >> "$GITHUB_OUTPUT"; exit 0; fi
           if [ "$storage_components_only" = true ]; then
             echo 'storage_components_only=true' >> "$GITHUB_OUTPUT"
@@ -483,6 +488,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
       CIRCUITS: ${{ needs.native-changes.outputs.circuits_tests }}
+      CIRCUIT_UNIT_TESTS: ${{ needs.native-changes.outputs.circuit_unit_tests }}
       TIMELINE: ${{ needs.native-changes.outputs.timeline_tests }}
       PROJECT: ${{ needs.native-changes.outputs.project_tests }}
       REPORT_TESTS: ${{ needs.native-changes.outputs.report_unit_tests }}
@@ -526,7 +532,7 @@ jobs:
       if: needs.native-changes.outputs.direct_source == 'true'
       run: |
         components=()
-        if [ "$CIRCUITS" = true ]; then components+=(-p safeyolo-circuits); fi
+        if [ "$CIRCUITS" = true ] || [ "$CIRCUIT_UNIT_TESTS" = true ]; then components+=(-p safeyolo-circuits); fi
         if [ "$TIMELINE" = true ]; then components+=(-p safeyolo-coord-timeline -p safeyolo-supervisor-report); fi
         if [ "$PROJECT" = true ]; then components+=(-p safeyolo-project); fi
         if [ "$REPORT_TESTS" = true ] && [ "$TIMELINE" != true ]; then components+=(-p safeyolo-supervisor-report); fi
@@ -654,19 +660,38 @@ jobs:
     if: needs.native-changes.outputs.policy == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
     env:
       SAFEYOLO_BUILD_REVISION: ${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha || github.sha }}
+      GH_TOKEN: ${{ github.token }}
+      DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         ref: ${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha || github.sha }}
         fetch-depth: 0
+    - name: Reuse the unchanged proxy for current budget tests
+      id: reuse_policy
+      if: needs.native-changes.outputs.policy_source != 'true'
+      run: |
+        source scripts/native_package.sh
+        python3 scripts/select_blackbox_artifacts.py --native-input proxy --matching-runtime --require-successful-run \
+          --platform "$(host_platform)" --profile production --revision "$SAFEYOLO_BUILD_REVISION" \
+          --branch "$DEFAULT_BRANCH" --output "$RUNNER_TEMP/policy-input"
+        if [ -f "$RUNNER_TEMP/policy-input/safeyolo-proxy" ]; then
+          mkdir -p proxy/target/release
+          install -m 0755 "$RUNNER_TEMP/policy-input/safeyolo-proxy" proxy/target/release/safeyolo-proxy
+        fi
     - name: Install the pinned Rust toolchain
+      if: needs.native-changes.outputs.policy_source == 'true' || steps.reuse_policy.outputs.reused != 'true'
       working-directory: proxy
       run: |
         rustup show active-toolchain
         printf 'RUSTUP_TOOLCHAIN=%s\n' "$(rustup show active-toolchain | awk '{print $1}')" >> "$GITHUB_ENV"
     - name: Restore Rust dependency cache
+      if: needs.native-changes.outputs.policy_source == 'true' || steps.reuse_policy.outputs.reused != 'true'
       uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
       with:
         cmd-format: bash "${{ github.workspace }}/scripts/rust_cache_command.sh" {0}
@@ -676,6 +701,7 @@ jobs:
         cache-bin: false
         cache-on-failure: true
     - name: Use the runner CPUs and warm incremental outputs
+      if: needs.native-changes.outputs.policy_source == 'true' || steps.reuse_policy.outputs.reused != 'true'
       run: |
         if [[ "$RUNNER_OS" == macOS ]]; then cpus=$(sysctl -n hw.logicalcpu); else cpus=$(nproc); fi
         printf 'CARGO_BUILD_JOBS=%s\nCARGO_INCREMENTAL=1\n' "${CARGO_BUILD_JOBS:-$cpus}" >> "$GITHUB_ENV"
@@ -689,13 +715,15 @@ jobs:
         uv python install 3.12
         uv sync --frozen --group dev --python 3.12
     - name: Build only the production proxy
+      if: needs.native-changes.outputs.policy_source == 'true' || steps.reuse_policy.outputs.reused != 'true'
       run: |
         scripts/cargo_with_space.sh build --release --locked --manifest-path proxy/Cargo.toml --bin safeyolo-proxy --message-format=json > "$RUNNER_TEMP/policy-build.json"
         jq -sc '[.[] | select(.reason == "compiler-artifact" and (.package_id | startswith("path+"))) | {kind: .target.kind, name: .target.name, fresh}] | {total: length, targets: .[:64]}' "$RUNNER_TEMP/policy-build.json"
     - name: Test budget enforcement and Agent API boundaries
       env:
         SAFEYOLO_RUST_PROXY: ${{ github.workspace }}/proxy/target/release/safeyolo-proxy
-      run: uv run --frozen pytest -q tests/proxy_contracts/test_agent_api_budgets.py tests/proxy_contracts/test_connect_budgets.py tests/proxy_contracts/test_operator_budgets.py --basetemp "$RUNNER_TEMP/policy-budget-contracts"
+      run: uv run --frozen pytest -q tests/proxy_contracts/test_agent_api_budgets.py tests/proxy_contracts/test_connect_budgets.py tests/proxy_contracts/test_operator_budgets.py
+        tests/proxy_contracts/test_agent_api_status.py tests/proxy_contracts/test_operator_circuits.py --basetemp "$RUNNER_TEMP/policy-budget-contracts"
   coord-client:
     name: Coord client contracts (${{ matrix.os }})
     needs: native-changes
@@ -1142,7 +1170,8 @@ jobs:
         if: needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.policy_tests == 'true'
         env:
           SAFEYOLO_RUST_PROXY: ${{ github.workspace }}/proxy/target/release/safeyolo-proxy
-        run: uv run --frozen pytest -q tests/proxy_contracts/test_agent_api_budgets.py tests/proxy_contracts/test_connect_budgets.py tests/proxy_contracts/test_operator_budgets.py --basetemp "$RUNNER_TEMP/policy-budget-contracts"
+        run: uv run --frozen pytest -q tests/proxy_contracts/test_agent_api_budgets.py tests/proxy_contracts/test_connect_budgets.py tests/proxy_contracts/test_operator_budgets.py
+          tests/proxy_contracts/test_agent_api_status.py tests/proxy_contracts/test_operator_circuits.py --basetemp "$RUNNER_TEMP/policy-budget-contracts"
 
       - name: Test affected Coord implementation and direct MCP contracts
         if: needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.coord_tests == 'true'

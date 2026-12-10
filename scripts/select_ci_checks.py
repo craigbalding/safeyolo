@@ -8,6 +8,12 @@ import json
 import subprocess
 from pathlib import Path
 
+NATIVE_BUDGET_TESTS = (
+    "tests/proxy_contracts/test_agent_api_budgets.py",
+    "tests/proxy_contracts/test_connect_budgets.py",
+    "tests/proxy_contracts/test_operator_budgets.py",
+)
+
 CHECKS = ("cli", "addons", "lint", "site")
 
 
@@ -24,7 +30,7 @@ def select(paths: list[str]) -> dict[str, bool]:
             continue
         if path.startswith("docs/") or path in ("README.md", "SECURITY.md", "AGENTS.md"):
             selected["lint"] = True
-        elif path.startswith("proxy/") and path.endswith(".rs"):
+        elif (path.startswith("proxy/") and path.endswith(".rs")) or path in NATIVE_BUDGET_TESTS:
             # Native jobs own compiled contracts and core-control proof. The
             # retained general Python suites still run on schedule and dispatch.
             selected["lint"] = True

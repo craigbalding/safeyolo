@@ -272,12 +272,37 @@ jobs:
       packages: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           scripts/install_oras.sh "$RUNNER_TEMP/bin"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Check whether promotion needs content verification
+        id: eligibility
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          COMPATIBILITY: ${{ inputs.compatibility || 'v1' }}
+          ACTIVITY: ${{ inputs.activity }}
+          OVERRIDE_INDEX: ${{ inputs.override_index }}
+          OVERRIDE_REASON: ${{ inputs.override_reason }}
+        run: |
+          override=()
+          if [[ "$ACTIVITY" == promote-override ]]; then
+            override=(--override-index="$OVERRIDE_INDEX" --override-reason="$OVERRIDE_REASON")
+          fi
+          scripts/publish_guest_oci.sh --promote --check-only --compatibility "$COMPATIBILITY" \
+            --verifier proxy/target/release/examples/verify_guest_oci --work-directory "$RUNNER_TEMP" \
+            "${override[@]}" > "$RUNNER_TEMP/promotion-check.json"
+          python3 - <<'PYTHON' >> "$GITHUB_OUTPUT"
+          import json, os
+          from pathlib import Path
+          result = json.loads((Path(os.environ['RUNNER_TEMP']) / 'promotion-check.json').read_text())
+          print(f"prepare_verifier={str(result['decision'] == 'eligible').lower()}")
+          PYTHON
       - name: Build the shared native OCI verifier
+        if: steps.eligibility.outputs.prepare_verifier == 'true'
         env:
           CARGO_BUILD_JOBS: '1'
           SAFEYOLO_BUILD_REVISION: ${{ github.sha }}

@@ -50,7 +50,7 @@ def run_native(root, base, event="pull_request"):
 
 
 @pytest.mark.parametrize("paths,expected", [
-    (["proxy/src/policy/budgets.rs"], {"policy_tests": "true", "policy": "true"}),
+    (["proxy/src/policy/budgets.rs"], {"policy_tests": "true", "policy": "true", "policy_source": "true"}),
     (["tests/proxy_contracts/test_agent_api_budgets.py"], {"policy_tests": "true", "policy": "true"}),
     (["tests/proxy_contracts/test_connect_budgets.py"], {"policy_tests": "true", "policy": "true"}),
     (["tests/proxy_contracts/test_operator_budgets.py"], {"policy_tests": "true", "policy": "true"}),
@@ -196,6 +196,59 @@ def test_site_only_keeps_required_contexts_without_product_setup(history, event)
         steps = job["steps"]
         assert steps[0]["name"] == "Check affected-work selection"
         assert all("needs.ci-changes.outputs." in step["if"] for step in steps[1:])
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request"])
+@pytest.mark.parametrize("path", [
+    "tests/proxy_contracts/test_agent_api_budgets.py",
+    "tests/proxy_contracts/test_connect_budgets.py",
+    "tests/proxy_contracts/test_operator_budgets.py",
+])
+@pytest.mark.parametrize("additional", [None, "cli/tests/test_cli.py", "unclassified-input"])
+def test_native_budget_tests_keep_their_owner_without_losing_mixed_general_checks(history, event, path, additional):
+    root, base = history
+    for changed in [path, *([additional] if additional else [])]:
+        target = root / changed
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("candidate\n")
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "budget tests")
+    general, _ = run_general(root, base, event)
+    if additional:
+        assert set(general.values()) == {"true"}
+    else:
+        assert general == {"cli": "false", "addons": "false", "lint": "true", "site": "false"}
+    assert run_native(root, base, event)["policy_tests"] == "true"
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request"])
+@pytest.mark.parametrize("source,packages", [
+    ("proxy/coord-timeline/src/lib.rs", ["safeyolo-coord-timeline", "safeyolo-supervisor-report"]),
+    ("proxy/src/project/reconciliation.rs", ["safeyolo-project"]),
+])
+def test_mixed_component_sources_run_changed_circuit_unit_tests(history, event, source, packages):
+    root, base = history
+    for changed in ["proxy/component-tests/circuits/config.rs", source]:
+        target = root / changed
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("candidate\n")
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "mixed component changes")
+    selected = run_native(root, base, event)
+    assert selected["direct_source"] == selected["circuit_unit_tests"] == "true"
+    job = yaml.safe_load((ROOT / ".github/workflows/proxy-rust.yml").read_text())["jobs"]["consumer-contracts"]
+    assert job["env"]["CIRCUIT_UNIT_TESTS"] == "${{ needs.native-changes.outputs.circuit_unit_tests }}"
+    step = next(step for step in job["steps"] if step.get("name") == "Test changed circuit and timeline components")
+    wrapper = root / "scripts/cargo_with_space.sh"
+    wrapper.parent.mkdir()
+    wrapper.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
+    wrapper.chmod(0o755)
+    result = subprocess.run(["bash", "-e", "-c", step["run"]], cwd=root, capture_output=True, text=True, check=True,
+                            env=dict(os.environ, CIRCUITS=selected.get("circuits_tests", "false"),
+                                     CIRCUIT_UNIT_TESTS=selected["circuit_unit_tests"],
+                                     TIMELINE=selected.get("timeline_tests", "false"),
+                                     PROJECT=selected.get("project_tests", "false"), REPORT_TESTS="false"))
+    assert [line for line in result.stdout.splitlines() if line.startswith("safeyolo-")] == ["safeyolo-circuits", *packages]
 
 
 def test_pr_diff_excludes_upstream_only_executor_edit_but_push_retains_it(history):
