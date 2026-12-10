@@ -4238,10 +4238,10 @@ Selection: phase `proxy` (host); [consumer-contracts](../.github/workflows/proxy
 - [`tests/proxy_contracts/test_project_reconciliation.py::test_stale_peer_does_not_block_status_update_or_scoped_retirement`](../tests/proxy_contracts/test_project_reconciliation.py#L195)
 - [`tests/proxy_contracts/test_project_reconciliation.py::test_retirement_keeps_shared_and_referenced_state_and_recovers_original_operation`](../tests/proxy_contracts/test_project_reconciliation.py#L231)
 - [`tests/proxy_contracts/test_project_reconciliation.py::test_retirement_decision_rejects_a_stale_base`](../tests/proxy_contracts/test_project_reconciliation.py#L259)
-- [`tests/proxy_contracts/test_project_reconciliation.py::test_terminal_retirement_carries_context_and_can_defer_then_decline`](../tests/proxy_contracts/test_project_reconciliation.py#L271)
-- [`tests/proxy_contracts/test_project_reconciliation.py::test_live_list_refresh_stays_distinct_from_a_definition_or_authority_change`](../tests/proxy_contracts/test_project_reconciliation.py#L292)
-- [`tests/proxy_contracts/test_project_reconciliation.py::test_retiring_one_project_preserves_the_peer_and_shared_service_operations`](../tests/proxy_contracts/test_project_reconciliation.py#L311)
-- [`tests/proxy_contracts/test_project_reconciliation.py::test_accepted_maintained_feed_changes_decisions_without_readopting_project`](../tests/proxy_contracts/test_project_reconciliation.py#L355)
+- [`tests/proxy_contracts/test_project_reconciliation.py::test_terminal_retirement_carries_context_and_can_defer_then_decline`](../tests/proxy_contracts/test_project_reconciliation.py#L272)
+- [`tests/proxy_contracts/test_project_reconciliation.py::test_live_list_refresh_stays_distinct_from_a_definition_or_authority_change`](../tests/proxy_contracts/test_project_reconciliation.py#L295)
+- [`tests/proxy_contracts/test_project_reconciliation.py::test_retiring_one_project_preserves_the_peer_and_shared_service_operations`](../tests/proxy_contracts/test_project_reconciliation.py#L314)
+- [`tests/proxy_contracts/test_project_reconciliation.py::test_accepted_maintained_feed_changes_decisions_without_readopting_project`](../tests/proxy_contracts/test_project_reconciliation.py#L358)
 
 <a id="witness-tests-proxy-contracts-test-project-reconciliation-installed-py"></a>
 ### [`tests/proxy_contracts/test_project_reconciliation_installed.py`](../tests/proxy_contracts/test_project_reconciliation_installed.py)
