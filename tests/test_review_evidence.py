@@ -13,6 +13,7 @@ import zipfile
 from pathlib import Path
 
 import pytest
+import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "tools/review_evidence.py"
@@ -80,6 +81,62 @@ def test_local_binary_is_opened_hashed_and_left_on_the_share(built):
     assert built.head in summary and hashlib.sha256(original).hexdigest() in summary
     assert built.binary.read_bytes() == original
     assert "exact-binary" in subprocess.check_output([built.binary], text=True)
+
+
+def test_native_ci_records_a_fresh_build_after_restoring_cached_records(built, monkeypatch, tmp_path):
+    steps = {
+        step["name"]: step
+        for step in yaml.safe_load((ROOT / ".github/workflows/proxy-rust.yml").read_text())[
+            "jobs"
+        ]["focused-pr"]["steps"]
+        if "name" in step
+    }
+    repository = built.repository
+    (repository / "tools").mkdir()
+    shutil.copyfile(SCRIPT, repository / "tools/review_evidence.py")
+    (repository / "scripts").mkdir()
+    build_command = repository / "scripts/cargo_with_space.sh"
+    build_command.write_text(
+        '#!/bin/sh\nset -eu\nmkdir -p proxy/target/release\n'
+        'exec cc native.c -o proxy/target/release/safeyolo\n'
+    )
+    build_command.chmod(0o755)
+    (repository / ".gitignore").write_text("proxy/target/\n")
+    built.git("add", ".")
+    built.git("commit", "-qm", "native CI build fixture")
+    head = built.git("rev-parse", "HEAD")
+    target = repository / "proxy/target/release"
+    target.mkdir(parents=True)
+    cached = {
+        target / "review-build.json": built.build.read_bytes(),
+        target / "review-evidence.json": built.evidence.read_bytes(),
+        target / "review-evidence.log": built.evidence.with_suffix(".log").read_bytes(),
+    }
+    for path, content in cached.items():
+        path.write_bytes(content)
+    commands = tmp_path / "bin"
+    commands.mkdir()
+    rustc = commands / "rustc"
+    rustc.write_text("#!/bin/sh\nprintf 'rustc fixture\\nhost: fixture-native\\n'\n")
+    rustc.chmod(0o755)
+    (commands / "python3").symlink_to(sys.executable)
+    monkeypatch.setenv("PATH", str(commands) + ":" + str(Path(shutil.which("cc")).parent) + ":/usr/bin:/bin")
+    monkeypatch.setenv("RUNNER_TEMP", str(built.share))
+    for name in (
+        "Build the native CLI for recovery and Dispatch checks",
+        "Validate the Dispatch publication tree",
+    ):
+        result = subprocess.run(["bash", "-e", "-c", steps[name]["run"]], cwd=repository,
+                                capture_output=True, text=True, timeout=30)
+        assert result.returncode == 0, result.stdout + result.stderr
+    output = built.share / "review-evidence"
+    record = json.loads((output / review.RECORD).read_text())
+    assert record["build"]["source_commit"] == head
+    assert record["build"]["binary"]["path"] == "safeyolo"
+    assert "exact-binary" in (output / "review-evidence.log").read_text()
+    assert head in review.verify_local(repository, head, str(output / review.RECORD), output)
+    for path, content in cached.items():
+        assert path.read_bytes() == content
 
 
 def test_printing_a_binary_path_cannot_stand_in_for_running_it(built):

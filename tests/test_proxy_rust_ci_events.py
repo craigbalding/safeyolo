@@ -283,14 +283,16 @@ def test_focused_pr_job_covers_fast_positive_and_negative_boundaries() -> None:
     assert "--bin safeyolo" in cli_build["run"]
     assert step_names.index(cli_build["name"]) < step_names.index(site_check["name"])
     assert "tools/review_evidence.py build" in cli_build["run"]
-    assert '--binary "$PWD/proxy/target/release/safeyolo"' in cli_build["run"]
+    assert '--binary "$RUNNER_TEMP/review-evidence/safeyolo"' in cli_build["run"]
+    assert 'cp proxy/target/release/safeyolo "$RUNNER_TEMP/review-evidence/safeyolo"' in cli_build["run"]
     assert "tools/review_evidence.py test" in site_check["run"]
     assert "-- '{binary}' dispatch check-site" in site_check["run"]
     evidence = steps["Retain the existing CLI and its recorded test"]
     assert step_names.index(site_check["name"]) < step_names.index(evidence["name"])
-    assert set(evidence["with"]["path"].split()) == {
-        "proxy/target/release/safeyolo", "proxy/target/release/review-evidence.json",
-        "proxy/target/release/review-evidence.log",
+    assert {path.strip() for path in evidence["with"]["path"].splitlines()} == {
+        "${{ runner.temp }}/review-evidence/safeyolo",
+        "${{ runner.temp }}/review-evidence/review-evidence.json",
+        "${{ runner.temp }}/review-evidence/review-evidence.log",
     }
     assert "--ignored" not in native["run"]
     runs = "\n".join(step.get("run", "") for step in job["steps"])

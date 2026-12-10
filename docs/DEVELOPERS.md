@@ -443,6 +443,9 @@ Restore first selects matching build definitions, then falls back
 to outputs from the same job, architecture and pinned compiler.
 Cargo validates restored outputs and builds the checked-out candidate before
 tests run. Production profiles and the Cargo disk-space guard still apply.
+The Linux review build stages its CLI and immutable review records under
+`RUNNER_TEMP`, outside the reusable Cargo target cache. Each run records its
+own build and test without overwriting a restored record.
 The full Rust lane uses the same implicit
 host target as the production input producers for Clippy, tests and builds.
 It retains the host target's Coord test runner. Production compilation, test

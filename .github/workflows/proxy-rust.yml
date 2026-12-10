@@ -589,12 +589,16 @@ jobs:
       - name: Build the native CLI for recovery and Dispatch checks
         if: needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.guest == 'true' || needs.native-changes.outputs.dispatch == 'true'
         run: |
+          mkdir -p "$RUNNER_TEMP/review-evidence"
           python3 tools/review_evidence.py build \
-            --binary "$PWD/proxy/target/release/safeyolo" \
-            --output "$PWD/proxy/target/release/review-build.json" \
+            --binary "$RUNNER_TEMP/review-evidence/safeyolo" \
+            --output "$RUNNER_TEMP/review-evidence/review-build.json" \
             --compiler "$(rustc -vV)" --profile production \
             --target "$(rustc -vV | sed -n 's/^host: //p')" \
-            -- scripts/cargo_with_space.sh build --release --manifest-path proxy/Cargo.toml --locked --bin safeyolo
+            -- bash -ec '
+              scripts/cargo_with_space.sh build --release --manifest-path proxy/Cargo.toml --locked --bin safeyolo
+              cp proxy/target/release/safeyolo "$RUNNER_TEMP/review-evidence/safeyolo"
+            '
 
       - name: Test Python-compatible JSON component
         if: needs.native-changes.outputs.rust == 'true'
@@ -612,8 +616,8 @@ jobs:
         if: needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.dispatch == 'true'
         run: |
           python3 tools/review_evidence.py test \
-            --build "$PWD/proxy/target/release/review-build.json" \
-            --output "$PWD/proxy/target/release/review-evidence.json" \
+            --build "$RUNNER_TEMP/review-evidence/review-build.json" \
+            --output "$RUNNER_TEMP/review-evidence/review-evidence.json" \
             --actions-job 'Native platform validation (Ubuntu)' \
             --actions-test-step 'Validate the Dispatch publication tree' \
             -- '{binary}' dispatch check-site
@@ -624,9 +628,9 @@ jobs:
         with:
           name: review-evidence-linux-amd64
           path: |
-            proxy/target/release/safeyolo
-            proxy/target/release/review-evidence.json
-            proxy/target/release/review-evidence.log
+            ${{ runner.temp }}/review-evidence/safeyolo
+            ${{ runner.temp }}/review-evidence/review-evidence.json
+            ${{ runner.temp }}/review-evidence/review-evidence.log
           retention-days: 7
           if-no-files-found: error
 
