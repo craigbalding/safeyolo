@@ -19,6 +19,29 @@ permissions:
   contents: read
 
 jobs:
+  ci-changes:
+    name: Select general CI checks
+    runs-on: ubuntu-latest
+    outputs:
+      cli: ${{ steps.select.outputs.cli }}
+      addons: ${{ steps.select.outputs.addons }}
+      lint: ${{ steps.select.outputs.lint }}
+      site: ${{ steps.select.outputs.site }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+      - name: Select affected checks
+        id: select
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          test -n "$EXPECTED_HEAD" && test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          python3 scripts/select_ci_checks.py --event "$EVENT" --base "$BASE" --head "$EXPECTED_HEAD" --output "$GITHUB_OUTPUT"
+
   guest-inputs:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     permissions:
@@ -36,9 +59,9 @@ jobs:
       guest_oci_verifier: ${{ matrix.architecture == 'amd64' }}
 
   test-addons:
-    needs: guest-inputs
-    if: ${{ !cancelled() && (needs.guest-inputs.result == 'success' || needs.guest-inputs.result == 'skipped') }}
-    name: Test Addons (Python ${{ matrix.python-version }})${{ matrix.os != 'ubuntu-latest' && format(' ({0})', matrix.os) || '' }}
+    needs: [ci-changes, guest-inputs]
+    if: ${{ !cancelled() && (needs.ci-changes.result != 'success' || needs.ci-changes.outputs.addons != 'false') }}
+    name: Test Addons (Python ${{ matrix.python-version || '3.12' }})${{ matrix.os && matrix.os != 'ubuntu-latest' && format(' ({0})', matrix.os) || '' }}
     runs-on: ${{ matrix.os }}
     # Quick checks passed in 8m41s and also exhausted 10m at the same source (#1559).
     # Give quick runs headroom; keep scheduled/manual deadlines unchanged.
@@ -51,19 +74,35 @@ jobs:
         python-version: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && fromJSON('["3.12", "3.13"]') || fromJSON('["3.12"]') }}
 
     steps:
+      - name: Check affected-work selection
+        env:
+          SELECTION: ${{ needs.ci-changes.result }}
+          SELECTED: ${{ needs.ci-changes.outputs.addons }}
+        run: |
+          test "$SELECTION" = success
+          case "$SELECTED" in
+            true) echo "Selected this check and its existing proof" ;;
+            false) echo "No inputs for this check changed; affected proof runs in the selected workflows" ;;
+            *) echo "Invalid CI selection" >&2; exit 1 ;;
+          esac
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: needs.ci-changes.outputs.addons == 'true'
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
       - name: Install uv
+        if: needs.ci-changes.outputs.addons == 'true'
         uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
         with:
           version: "0.9.24"
           prune-cache: true
 
       - name: Set up Python ${{ matrix.python-version }}
+        if: needs.ci-changes.outputs.addons == 'true'
         run: uv python install ${{ matrix.python-version }}
 
       - name: Install Mac package, archive and coding-client fixture dependencies
-        if: runner.os == 'macOS'
+        if: needs.ci-changes.outputs.addons == 'true' && (runner.os == 'macOS')
         run: |
           brew install dpkg tmux gnu-tar coreutils zstd bash mise
           printf '%s\n' "$(brew --prefix bash)/bin" \
@@ -71,11 +110,18 @@ jobs:
             "$(brew --prefix coreutils)/libexec/gnubin" >> "$GITHUB_PATH"
 
       - name: Install dependencies
+        if: needs.ci-changes.outputs.addons == 'true'
         run: uv sync --frozen --group dev
 
       - name: Quick runner and workflow checks
-        if: github.event_name != 'schedule' && github.event_name != 'workflow_dispatch'
+        if: needs.ci-changes.outputs.addons == 'true' && (github.event_name != 'schedule' && github.event_name != 'workflow_dispatch')
         run: |
+          # Package fixtures own separate roots. Run their real installer and
+          # retry controls alongside the other quick checks on this runner.
+          uv run --frozen pytest -q tests/test_host_packages.py tests/test_public_installer.py \
+            --basetemp "$RUNNER_TEMP/quick-packages" --durations=20 &
+          packages_pid=$!
+          status=0
           uv run --frozen pytest -q tests/test_blackbox_harness.py tests/test_blackbox_sinkhole.py \
             tests/test_blackbox_containment.py \
             tests/test_blackbox_catalogue.py tests/test_blackbox_execution_receipt.py \
@@ -86,26 +132,28 @@ jobs:
             tests/test_claude_blackbox_events.py \
             tests/test_kvm_p1_route.py tests/test_p2_installed_fixture.py \
             tests/test_installed_host_smoke.py tests/test_blackbox_cadence_contract.py \
-            tests/test_proxy_rust_ci_events.py tests/test_workflow_action_pins.py \
-            tests/test_host_packages.py \
-            tests/test_public_installer.py
+            tests/test_proxy_rust_ci_events.py tests/test_ci_selection.py tests/test_workflow_action_pins.py \
+            tests/test_native_runtime_dependency.py \
+            --basetemp "$RUNNER_TEMP/quick-workflows" --durations=20 || status=$?
+          wait "$packages_pid" || status=$?
+          exit "$status"
 
       - name: Download production native test inputs
-        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        if: needs.ci-changes.outputs.addons == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: ${{ runner.os == 'macOS' && 'darwin-host-arm64-production' || 'linux-host-amd64-production' }}
           path: proxy/target/release
 
       - name: Download production guest test inputs
-        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        if: needs.ci-changes.outputs.addons == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: linux-guest-${{ runner.arch == 'ARM64' && 'arm64' || 'amd64' }}-production
           path: guest/command/target/release
 
       - name: Restore native test executable permissions
-        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        if: needs.ci-changes.outputs.addons == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
         run: |
           chmod +x proxy/target/release/safeyolo proxy/target/release/safeyolo-coord proxy/target/release/safeyolo-proxy
           chmod +x guest/command/target/release/safeyolo-guest guest/command/target/release/safeyolo-coord
@@ -113,14 +161,14 @@ jobs:
           verify_native_artifacts proxy/target/release guest/command/target/release production "$(host_platform)"
 
       - name: Download Linux guest OCI verifier
-        if: runner.os == 'Linux' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        if: needs.ci-changes.outputs.addons == 'true' && (runner.os == 'Linux' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'))
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: linux-guest-oci-verifier-amd64-production
           path: ${{ runner.temp }}/guest-oci-verifier
 
       - name: Prepare Linux publisher tools
-        if: runner.os == 'Linux' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        if: needs.ci-changes.outputs.addons == 'true' && (runner.os == 'Linux' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'))
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SAFEYOLO_BUILD_REVISION: ${{ github.sha }}
@@ -140,7 +188,7 @@ jobs:
           printf 'ORAS=%s/test-tools/oras\nGUEST_OCI_VERIFIER=%s\n' "$RUNNER_TEMP" "$verifier" >> "$GITHUB_ENV"
 
       - name: All retained Python tests overnight
-        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        if: needs.ci-changes.outputs.addons == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
         env:
           SAFEYOLO_NATIVE_ARTIFACTS: ${{ github.workspace }}/proxy/target/release
           SAFEYOLO_RUST_PROXY: ${{ github.workspace }}/proxy/target/release/safeyolo-proxy
@@ -152,9 +200,9 @@ jobs:
           --timeout=60 --timeout-method=signal -o faulthandler_timeout=30
 
   test-cli:
-    name: Test CLI${{ matrix.os != 'ubuntu-latest' && format(' ({0})', matrix.os) || '' }}
-    needs: guest-inputs
-    if: ${{ !cancelled() && (needs.guest-inputs.result == 'success' || needs.guest-inputs.result == 'skipped') }}
+    name: Test CLI${{ matrix.os && matrix.os != 'ubuntu-latest' && format(' ({0})', matrix.os) || '' }}
+    needs: [ci-changes, guest-inputs]
+    if: ${{ !cancelled() && (needs.ci-changes.result != 'success' || needs.ci-changes.outputs.cli != 'false') }}
     strategy:
       fail-fast: false
       matrix:
@@ -162,7 +210,19 @@ jobs:
     runs-on: ${{ matrix.os }}
 
     steps:
+      - name: Check affected-work selection
+        env:
+          SELECTION: ${{ needs.ci-changes.result }}
+          SELECTED: ${{ needs.ci-changes.outputs.cli }}
+        run: |
+          test "$SELECTION" = success
+          case "$SELECTED" in
+            true) echo "Selected this check and its existing proof" ;;
+            false) echo "No inputs for this check changed; affected proof runs in the selected workflows" ;;
+            *) echo "Invalid CI selection" >&2; exit 1 ;;
+          esac
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: needs.ci-changes.outputs.cli == 'true'
         with:
           # Stage-0 coord acceptance extracts the exact PR base revision and
           # runs the exact candidate head (not GitHub's synthetic PR merge)
@@ -171,16 +231,18 @@ jobs:
           fetch-depth: 0
 
       - name: Install uv
+        if: needs.ci-changes.outputs.cli == 'true'
         uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
         with:
           version: "0.9.24"
           prune-cache: true
 
       - name: Set up Python 3.12
+        if: needs.ci-changes.outputs.cli == 'true'
         run: uv python install 3.12
 
       - name: Install CLI test system dependencies
-        if: runner.os == 'Linux'
+        if: needs.ci-changes.outputs.cli == 'true' && (runner.os == 'Linux')
         run: |
           apt_status=0
           sudo apt-get update -qq &&
@@ -191,22 +253,24 @@ jobs:
           fi
 
       - name: Install Mac CLI test dependencies
-        if: runner.os == 'macOS'
+        if: needs.ci-changes.outputs.cli == 'true' && (runner.os == 'macOS')
         run: |
           brew install socat tmux coreutils bash
           printf '%s\n' "$(brew --prefix bash)/bin" \
             "$(brew --prefix coreutils)/libexec/gnubin" >> "$GITHUB_PATH"
 
       - name: Install dependencies
+        if: needs.ci-changes.outputs.cli == 'true'
         run: uv sync --frozen --group dev
 
       - name: Check acceptance tool source bindings
+        if: needs.ci-changes.outputs.cli == 'true'
         run: >-
           uv run --frozen python -c
           'import runpy; runpy.run_path("cli/tests/test_host_setup_scripts.py")["test_safeyolo_acceptance_graph_tool_hashes_match_sources"]()'
 
       - name: Stage-0 two-revision coord upgrade acceptance
-        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        if: needs.ci-changes.outputs.cli == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
         env:
           SAFEYOLO_RUN_TWO_REVISION_ACCEPTANCE: "1"
           SAFEYOLO_COORD_ACCEPTANCE_BASE_SHA: ${{ github.event.pull_request.base.sha }}
@@ -216,34 +280,34 @@ jobs:
           uv run --frozen pytest cli/tests/test_coord_kernel_upgrade_acceptance.py -v --tb=short
 
       - name: Upload Stage-0 coord acceptance evidence
-        if: always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        if: needs.ci-changes.outputs.cli == 'true' && (always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'))
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: coord-stage0-acceptance-${{ matrix.os }}
           path: ${{ runner.temp }}/stage0-acceptance.json
 
       - name: Quick CLI checks
-        if: github.event_name != 'schedule' && github.event_name != 'workflow_dispatch'
+        if: needs.ci-changes.outputs.cli == 'true' && (github.event_name != 'schedule' && github.event_name != 'workflow_dispatch')
         run: |
           uv run --frozen pytest -q cli/tests/test_config.py cli/tests/test_api.py \
             cli/tests/test_sockets.py cli/tests/test_rust_proxy.py
 
       - name: Download production native test inputs
-        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        if: needs.ci-changes.outputs.cli == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: ${{ runner.os == 'macOS' && 'darwin-host-arm64-production' || 'linux-host-amd64-production' }}
           path: proxy/target/release
 
       - name: Download production guest test inputs
-        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        if: needs.ci-changes.outputs.cli == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: linux-guest-${{ runner.arch == 'ARM64' && 'arm64' || 'amd64' }}-production
           path: guest/command/target/release
 
       - name: Restore native test executable permissions
-        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        if: needs.ci-changes.outputs.cli == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
         run: |
           chmod +x proxy/target/release/safeyolo proxy/target/release/safeyolo-coord proxy/target/release/safeyolo-proxy
           chmod +x guest/command/target/release/safeyolo-guest guest/command/target/release/safeyolo-coord
@@ -251,7 +315,7 @@ jobs:
           verify_native_artifacts proxy/target/release guest/command/target/release production "$(host_platform)"
 
       - name: All retained CLI tests overnight
-        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        if: needs.ci-changes.outputs.cli == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
         env:
           SAFEYOLO_NATIVE_ARTIFACTS: ${{ github.workspace }}/proxy/target/release
           SAFEYOLO_RUST_PROXY: ${{ github.workspace }}/proxy/target/release/safeyolo-proxy
@@ -261,31 +325,56 @@ jobs:
 
   lint:
     name: Lint
+    needs: ci-changes
+    if: ${{ !cancelled() && (needs.ci-changes.result != 'success' || needs.ci-changes.outputs.lint != 'false' || needs.ci-changes.outputs.site != 'false') }}
     runs-on: ubuntu-latest
 
     steps:
+      - name: Check affected-work selection
+        env:
+          SELECTION: ${{ needs.ci-changes.result }}
+          SELECTED: ${{ needs.ci-changes.outputs.lint == 'true' && 'true' || needs.ci-changes.outputs.lint == 'false' && needs.ci-changes.outputs.site || '' }}
+        run: |
+          test "$SELECTION" = success
+          case "$SELECTED" in
+            true) echo "Selected this check and its existing proof" ;;
+            false) echo "No inputs for this check changed; affected proof runs in the selected workflows" ;;
+            *) echo "Invalid CI selection" >&2; exit 1 ;;
+          esac
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: needs.ci-changes.outputs.lint == 'true' || needs.ci-changes.outputs.site == 'true'
         with:
           # The skill-marker drift check diffs against the PR base or the
           # previous push. `fetch-depth: 0` gives it the history it needs.
           fetch-depth: 0
 
       - name: Install uv
+        if: needs.ci-changes.outputs.lint == 'true' || needs.ci-changes.outputs.site == 'true'
         uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
         with:
           version: "0.9.24"
           prune-cache: true
 
       - name: Set up Python 3.12
+        if: needs.ci-changes.outputs.lint == 'true' || needs.ci-changes.outputs.site == 'true'
         run: uv python install 3.12
 
       - name: Install dependencies
+        if: needs.ci-changes.outputs.lint == 'true' || needs.ci-changes.outputs.site == 'true'
         run: uv sync --frozen --group dev
 
       - name: Check Python syntax
+        if: needs.ci-changes.outputs.lint == 'true'
         run: find cli/src -name "*.py" -exec uv run python -m py_compile {} \;
 
+      - name: Check acceptance tool source bindings when CLI checks are unrelated
+        if: needs.ci-changes.outputs.cli != 'true' && needs.ci-changes.outputs.lint == 'true'
+        run: >-
+          uv run --frozen python -c
+          'import runpy; runpy.run_path("cli/tests/test_host_setup_scripts.py")["test_safeyolo_acceptance_graph_tool_hashes_match_sources"]()'
+
       - name: Test assurance contracts
+        if: needs.ci-changes.outputs.lint == 'true'
         run: |
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             BASE="${{ github.event.pull_request.base.sha }}"
@@ -298,18 +387,21 @@ jobs:
           uv run python scripts/check_test_assurance.py --range "$BASE..HEAD"
 
       - name: Lint with ruff
+        if: needs.ci-changes.outputs.lint == 'true'
         run: uv run ruff check cli/src/ tests/ --exclude tests/blackbox/
 
       # Blackbox docstring schema — every test class and function must
       # declare Title/What/Why. Uses AST validation (no pytest collection),
       # so runs without VM, sinkhole, or runsc — just parses the source.
       - name: Blackbox docstring schema
+        if: needs.ci-changes.outputs.lint == 'true'
         run: uv run python tests/blackbox/_docstring_lint.py
 
       # docs/blackbox-coverage.md is generated from test docstrings.
       # --check mode fails if the on-disk doc is stale, catching
       # regressions where a test was updated but the doc wasn't regen'd.
       - name: Blackbox coverage doc in sync
+        if: needs.ci-changes.outputs.lint == 'true'
         run: uv run python tests/blackbox/gen_docs.py --check
 
       # Skill marker / reference drift: any source line carrying a
@@ -318,6 +410,7 @@ jobs:
       # pull_request vs push, falling back to HEAD~1 for the zero-sha
       # initial-commit case.
       - name: Skill marker drift check
+        if: needs.ci-changes.outputs.lint == 'true'
         run: |
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             BASE="${{ github.event.pull_request.base.sha }}"
@@ -334,36 +427,43 @@ jobs:
       # --check fails if a rebuild would change any .mmd, catching the
       # "edited YAML but forgot to regenerate mermaid" mistake.
       - name: Skill triage graph render check
+        if: needs.ci-changes.outputs.lint == 'true'
         run: uv run python scripts/render_skill_graph.py --check
 
       # Shipped command examples must resolve against the compiled CLI contract.
       - name: Doc CLI-flag drift check
+        if: needs.ci-changes.outputs.lint == 'true'
         run: uv run python scripts/check_doc_cli_flags.py
 
       # Pinned values in source (rootfs size, mise/gh versions, attribution
       # CIDR, admin API bind, uid mapping) must match what user-facing docs
       # quote. Assertions live in scripts/doc_constants.toml.
       - name: Doc constants drift check
+        if: needs.ci-changes.outputs.lint == 'true'
         run: uv run python scripts/check_doc_constants.py
 
       # The blackbox workflow is the source of truth for scheduled full lanes
       # and public artifact publication. Marked cadence tables must match it.
       - name: Blackbox cadence docs in sync
+        if: needs.ci-changes.outputs.lint == 'true'
         run: uv run python scripts/check_blackbox_cadence.py
 
       # Repo-relative link check on the user-facing doc allowlist. External
       # URLs deliberately skipped to keep CI offline-safe.
       - name: Doc repo-relative link check
+        if: needs.ci-changes.outputs.lint == 'true'
         run: uv run python scripts/check_doc_links.py
 
       # Forbidden-phrase check: fails if any user-facing doc contains a
       # blacklisted phrase (stale mechanism claims for code removed months
       # ago). See scripts/doc_forbidden.toml.
       - name: Doc forbidden-phrase check
+        if: needs.ci-changes.outputs.lint == 'true'
         run: uv run python scripts/check_doc_forbidden.py
 
       # Every website page lists the black-box controls, assurance-map
       # decisions or factory behaviors its prose relies on. IDs must exist,
       # and cited controls must have a witness.
       - name: Website claims grounding check
+        if: needs.ci-changes.outputs.lint == 'true' || needs.ci-changes.outputs.site == 'true'
         run: uv run python scripts/check_website_claims.py

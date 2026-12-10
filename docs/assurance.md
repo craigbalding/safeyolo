@@ -47,7 +47,7 @@ Policy decisions use the loaded native runtime.
 | Interception TLS | [CA creation and configuration](../proxy/src/bin/safeyolo.rs), [configuration loading](../proxy/src/native_config.rs), [CA load and leaf issuance](../proxy/src/tls.rs), [CONNECT handshake](../proxy/src/http.rs) |
 | Credentials | [vault](../proxy/src/credentials.rs), [gateway injection](../proxy/src/credential_injection.rs), [grant check](../proxy/src/grants.rs) |
 | Provider services | [gateway selection](../proxy/src/services.rs), [provider admission](../proxy/src/http.rs), [Rust stream](../proxy/src/provider_stream.rs), [guest port transport](../proxy/src/host_platform.rs) |
-| Management and evidence | [Admin authentication](../proxy/src/admin_api.rs), [Agent API](../proxy/src/agent_api.rs), [flow store](../proxy/src/flow_store.rs), [export](../proxy/src/traffic_view.rs) |
+| Management and evidence | [Admin authentication](../proxy/src/admin_api.rs), [Agent API](../proxy/src/agent_api.rs), [flow store](../proxy/src/flow_store/lib.rs), [export](../proxy/src/traffic_view.rs) |
 | Policy publication | [load](../proxy/src/policy_runtime.rs), [durable writer](../proxy/src/approvals.rs), [runtime swap](../proxy/src/lib.rs) |
 | External effects | [forwarding and response handoff](../proxy/src/http.rs), [tunnel](../proxy/src/tunnels.rs), [WebSocket](../proxy/src/websocket.rs) |
 | Other sinks and launch | [native proxy launcher](../proxy/src/host_commands.rs), [desktop presenter](../proxy/src/desktop_present.rs), [coord client](../proxy/src/agent_api/coord.rs) |

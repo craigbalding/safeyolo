@@ -2657,6 +2657,51 @@ dependencies = [
 ]
 
 [[package]]
+name = "safeyolo-coord"
+version = "0.1.0"
+dependencies = [
+ "safeyolo-coord-client",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "safeyolo-coord-client"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "bytes",
+ "futures-util",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "libc",
+ "percent-encoding",
+ "regex",
+ "ring",
+ "rustls",
+ "rustls-native-certs",
+ "safeyolo-audit-log",
+ "safeyolo-coord-timeline",
+ "safeyolo-inspection",
+ "safeyolo-operator-cli",
+ "safeyolo-python-json",
+ "schemars",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "time",
+ "tokio",
+ "tokio-rustls",
+ "toml_edit",
+ "tree-sitter",
+ "tree-sitter-python",
+ "unicode-normalization",
+ "uuid",
+ "zeroize",
+]
+
+[[package]]
 name = "safeyolo-coord-timeline"
 version = "0.1.0"
 dependencies = [
@@ -2682,6 +2727,23 @@ dependencies = [
  "serde_json",
  "tempfile",
  "time",
+]
+
+[[package]]
+name = "safeyolo-flow-store"
+version = "0.1.0"
+dependencies = [
+ "fancy-regex",
+ "flate2",
+ "indexmap",
+ "num-bigint 0.4.8",
+ "ring",
+ "rusqlite",
+ "safeyolo-inspection",
+ "safeyolo-python-json",
+ "serde_json",
+ "tempfile",
+ "zeroize",
 ]
 
 [[package]]
@@ -2822,8 +2884,10 @@ dependencies = [
  "safeyolo-audit-log",
  "safeyolo-boot",
  "safeyolo-circuits",
+ "safeyolo-coord-client",
  "safeyolo-coord-timeline",
  "safeyolo-dispatch",
+ "safeyolo-flow-store",
  "safeyolo-github-checks",
  "safeyolo-guest-archive",
  "safeyolo-host-executor",
@@ -2832,6 +2896,7 @@ dependencies = [
  "safeyolo-project",
  "safeyolo-python-json",
  "safeyolo-records",
+ "safeyolo-request-trace",
  "schemars",
  "serde",
  "serde_json",
@@ -2866,6 +2931,7 @@ dependencies = [
  "serde_json",
  "time",
  "toml_edit",
+ "uuid",
  "yaml-rust2",
  "zeroize",
 ]
@@ -2881,6 +2947,18 @@ dependencies = [
  "serde_json",
  "tempfile",
  "uuid",
+]
+
+[[package]]
+name = "safeyolo-request-trace"
+version = "0.1.0"
+dependencies = [
+ "indexmap",
+ "num-bigint 0.4.8",
+ "safeyolo-python-json",
+ "serde",
+ "serde_json",
+ "zeroize",
 ]
 
 [[package]]

@@ -1,4 +1,8 @@
 use safeyolo_proxy::coding_client::{configure, conflicts, selected};
+#[path = "support/coord_binary.rs"]
+mod coord_binary;
+use coord_binary::coord_binary;
+
 use std::{
     fs,
     io::{Read, Write},
@@ -131,7 +135,7 @@ fn codex_inline_provider_settings_are_retained_and_invalid_shape_is_refused() {
 #[test]
 fn ordinary_client_authentication_launches_without_gateway_lookup() {
     let temp = tempfile::tempdir().unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_safeyolo-coord"))
+    let output = Command::new(coord_binary())
         .args([
             "client-exec",
             "claude",
@@ -208,7 +212,7 @@ fn codex_api_key_launch_uses_api_endpoint_without_changing_saved_choices() {
     ] {
         fs::write(&auth, login).unwrap();
         fs::write(&config, settings).unwrap();
-        let mut command = Command::new(env!("CARGO_BIN_EXE_safeyolo-coord"));
+        let mut command = Command::new(coord_binary());
         command
             .args(["client-exec", "codex", "--"])
             .arg(&client)
@@ -239,7 +243,7 @@ fn codex_api_key_launch_uses_api_endpoint_without_changing_saved_choices() {
         assert_eq!(fs::read_to_string(&config).unwrap(), settings);
     }
     fs::write(&auth, api_key).unwrap();
-    let generic = Command::new(env!("CARGO_BIN_EXE_safeyolo-coord"))
+    let generic = Command::new(coord_binary())
         .args([
             "client-exec",
             "codex",
@@ -258,7 +262,7 @@ fn codex_api_key_launch_uses_api_endpoint_without_changing_saved_choices() {
 }
 
 fn client_run(home: &Path, socket: &Path, token_file: &Path) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_safeyolo-coord"))
+    Command::new(coord_binary())
         .args(["client-exec","claude","--","/bin/sh","-c","test \"$CLAUDE_CODE_OAUTH_TOKEN\" = \"$EXPECTED_SYNTHETIC_TOKEN\" && test -z \"${ANTHROPIC_API_KEY+x}\" && printf CLIENT_STARTED"])
         .env("HOME",home).env("SAFEYOLO_COORD_SOCKET",socket).env("SAFEYOLO_COORD_TOKEN_PATH",token_file)
         .env("ANTHROPIC_API_KEY","synthetic-conflicting-key").env("EXPECTED_SYNTHETIC_TOKEN","sgw_second")

@@ -18,38 +18,17 @@ pub use crate::credentials::SubscriptionClient as Client;
 /// Inspect only the explicitly selected local file. Never expose its tokens,
 /// infer provider validity, or modify a source while building a login menu.
 pub fn inspect(path: &std::path::Path, client: Client) -> Value {
-    use std::{fs, io::Read, os::unix::fs::OpenOptionsExt};
+    use std::fs;
     let result = (|| -> Result<Value, Error> {
-        let mut file = fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-            .open(path)?;
-        let metadata = file.metadata()?;
-        if !metadata.is_file() || metadata.len() > 1024 * 1024 {
-            return Ok(
-                serde_json::json!({"state":"unsupported","reason":"expected a bounded ordinary login file"}),
-            );
-        }
-        let mut bytes = Zeroizing::new(Vec::new());
-        file.by_ref()
-            .take(1024 * 1024 + 1)
-            .read_to_end(&mut bytes)?;
-        if bytes.len() > 1024 * 1024 {
-            return Err("login file changed while reading".into());
-        }
-        let mut document: Value = match serde_json::from_slice(&bytes) {
-            Ok(value) => value,
-            Err(_) => {
-                return Ok(
-                    serde_json::json!({"state":"unsupported","reason":"not supported login JSON"}),
-                );
+        let (bytes, api_key) = match safeyolo_coord_client::client_login::read(path)? {
+            safeyolo_coord_client::client_login::LoginFile::Unsupported(reason) => {
+                return Ok(serde_json::json!({"state":"unsupported","reason":reason}));
             }
+            safeyolo_coord_client::client_login::LoginFile::Document {
+                bytes,
+                codex_api_key,
+            } => (bytes, client == Client::Codex && codex_api_key),
         };
-        let api_key = client == Client::Codex
-            && document["OPENAI_API_KEY"]
-                .as_str()
-                .is_some_and(|key| !key.is_empty());
-        wipe_json(&mut document);
         if api_key {
             return Ok(
                 serde_json::json!({"state":"found","kind":"API key","provider_validity":"unknown"}),

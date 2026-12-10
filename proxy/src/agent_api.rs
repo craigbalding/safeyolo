@@ -733,18 +733,7 @@ pub async fn respond_read_with_circuits<'p>(
     authenticated_read(request, policy, tasks, now_ms, circuits, None).await
 }
 
-pub(crate) fn valid_request_id(value: &str) -> bool {
-    // Python's ^req-[a-f0-9]{32}$ accepts one terminal LF. Preserve it for
-    // the exact retained-record lookup after validation.
-    let value = value.strip_suffix('\n').unwrap_or(value);
-    let Some(digits) = value.strip_prefix("req-") else {
-        return false;
-    };
-    digits.len() == 32
-        && digits
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-}
+pub(crate) use safeyolo_coord_client::request_ids::valid_request_id;
 
 async fn authorize(request: Request<'_>, token_path: &Path) -> Result<AuthScope, Outcome<'static>> {
     let path = route(request);

@@ -137,13 +137,14 @@ def test_network_connect_limit_recovers_after_refill(proxy_backend, tmp_path, sc
                 proxy.paths["alice"], f"http://127.0.0.1:{target.server_address[1]}/connect-control"
             )
             assert (status, body) == (200, b"hello")
+            http_id = {name.lower(): value for name, value in headers.items()}[
+                "x-safeyolo-request-id"
+            ]
+            wait_for_request_outcome(proxy, http_id)
             wait_for_accepts(target, before[0] + 1)
             assert len(target.requests) == before[1] + 1
             assert target.requests[-1] == {"method": "GET", "target": "/connect-control"}
             assert len(proxy.events("traffic.egress")) == before[2] + 1
-            http_id = {name.lower(): value for name, value in headers.items()}[
-                "x-safeyolo-request-id"
-            ]
             after_request = assert_api_response(api_request(proxy, "/budgets"), 200)["budgets"]
             assert {connect_key, request_key} <= set(after_request)
 
@@ -319,6 +320,7 @@ def test_network_limits_count_reused_requests_and_fresh_tunnels(proxy_backend, t
             identifier = {name.lower(): value for name, value in headers.items()}[
                 "x-safeyolo-request-id"
             ]
+            wait_for_request_outcome(proxy, identifier)
             attempts.append(("GET", "alice", "127.0.0.1", target.server_address[1],
                              status, identifier))
             assert len({row[5] for row in attempts}) == len(attempts)

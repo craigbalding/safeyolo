@@ -2,17 +2,7 @@
 //! Receiving an action never claims work, changes a verdict or accepts an output.
 use super::*;
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct Action {
-    pub key: String,
-    pub kind: String,
-    pub work_id: String,
-    pub work_version: i64,
-    pub claim_generation: i64,
-    pub target_generation: i64,
-    pub requires_action: bool,
-}
+pub(crate) use safeyolo_coord_client::work_action::Action;
 
 fn push(
     actions: &mut Vec<Action>,

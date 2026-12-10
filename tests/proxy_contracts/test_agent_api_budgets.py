@@ -13,7 +13,7 @@ import time
 import pytest
 
 from tests.proxy_contracts.harness import request as send_request
-from tests.proxy_contracts.scenarios import origin_server
+from tests.proxy_contracts.scenarios import origin_server, wait_for_reserved_audit
 from tests.proxy_contracts.test_agent_api_contract import AUTH_REQUIRED, api_proxy, api_request, assert_api_response
 from tests.proxy_contracts.test_native_network_policy import assert_rejection, policy_proxy, replace_policy
 
@@ -95,6 +95,10 @@ def test_agent_api_budgets_preview_and_denial_do_not_charge(proxy_backend, tmp_p
                 result = send_request(proxy.paths["alice"], f"http://{host}/budget-metadata")
                 if status == 200:
                     assert result[0] == 200 and result[2] == b"hello"
+                    wait_for_reserved_audit(
+                        proxy.audit_log, 0, "traffic.egress",
+                        request_id={name.lower(): value for name, value in result[1].items()}["x-safeyolo-request-id"],
+                    )
                     assert parent.accepts == before[0] + 1
                 else:
                     assert_rejection(*result, status, host)
@@ -118,6 +122,10 @@ def test_agent_api_budgets_retained_counter_uses_last_valid_rule(proxy_backend, 
             started = time.monotonic()
             result = send_request(proxy.paths["alice"], "http://alpha.invalid/retain-metadata")
             assert result[0] == 200 and result[2] == b"hello"
+            wait_for_reserved_audit(
+                proxy.audit_log, 0, "traffic.egress",
+                request_id={name.lower(): value for name, value in result[1].items()}["x-safeyolo-request-id"],
+            )
             read_budgets(proxy, parent, ALPHA)
             replace_policy(proxy, proxy_backend, directory, visible_allow)
             read_budgets(proxy, parent, ALPHA, agent="bob")
@@ -157,6 +165,10 @@ budget = 1
             for agent, host in (("alice", "zeta.invalid"), ("bob", "alpha.invalid")):
                 result = send_request(proxy.paths[agent], f"http://{host}/ordered-metadata")
                 assert result[0] == 200 and result[2] == b"hello"
+                wait_for_reserved_audit(
+                    proxy.audit_log, 0, "traffic.egress",
+                    request_id={name.lower(): value for name, value in result[1].items()}["x-safeyolo-request-id"],
+                )
             first = read_budgets(proxy, parent, expected)
             assert read_budgets(proxy, parent, expected, agent="bob") == first
             assert parent.accepts == 2 and len(proxy.events("traffic.egress")) == 2
@@ -174,6 +186,10 @@ observed = 2001-02-03
             started = time.monotonic()
             result = send_request(proxy.paths["alice"], "http://alpha.invalid/temporal-metadata")
             assert result[0] == 200 and result[2] == b"hello"
+            wait_for_reserved_audit(
+                proxy.audit_log, 0, "traffic.egress",
+                request_id={name.lower(): value for name, value in result[1].items()}["x-safeyolo-request-id"],
+            )
             first = read_budgets(proxy, parent, ALPHA)
             replace_policy(proxy, proxy_backend, directory, temporal)
             for agent in ("alice", "bob"):
@@ -184,6 +200,10 @@ observed = 2001-02-03
             # stable zero-valued reports alone would not prove no consumption.
             result = send_request(proxy.paths["bob"], "http://alpha.invalid/after-temporal-reads")
             assert result[0] == 200 and result[2] == b"hello"
+            wait_for_reserved_audit(
+                proxy.audit_log, 0, "traffic.egress",
+                request_id={name.lower(): value for name, value in result[1].items()}["x-safeyolo-request-id"],
+            )
             read_budgets(proxy, parent, ALPHA, agent="bob")
             assert parent.accepts == 2 and len(proxy.events("traffic.egress")) == 2
             assert_no_refill(started)

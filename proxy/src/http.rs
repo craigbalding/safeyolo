@@ -20,10 +20,7 @@ use hyper::{
     header,
 };
 use hyper_util::rt::TokioIo;
-use rustls::{
-    ClientConfig, RootCertStore,
-    pki_types::{CertificateDer, ServerName, pem::PemObject},
-};
+use rustls::{ClientConfig, pki_types::ServerName};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tokio::net::TcpStream;
@@ -1019,31 +1016,7 @@ pub(crate) fn parent_tls(config: &crate::Config) -> Result<Arc<ClientConfig>, Er
     client_tls(config.upstream_ca_file.as_deref())
 }
 
-pub(crate) fn client_tls(ca_file: Option<&std::path::Path>) -> Result<Arc<ClientConfig>, Error> {
-    let mut roots = RootCertStore::empty();
-    let native = rustls_native_certs::load_native_certs();
-    for cert in native.certs {
-        roots.add(cert)?;
-    }
-    for error in native.errors {
-        eprintln!("native TLS trust store: {error}");
-    }
-    if let Some(path) = ca_file {
-        for cert in CertificateDer::pem_reader_iter(std::fs::File::open(path)?) {
-            roots.add(cert?)?;
-        }
-    }
-    if roots.is_empty() {
-        return Err("HTTPS parent requires a usable system or configured CA trust store".into());
-    }
-    let mut tls =
-        ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-            .with_safe_default_protocol_versions()?
-            .with_root_certificates(roots)
-            .with_no_client_auth();
-    tls.alpn_protocols = vec![b"http/1.1".to_vec()];
-    Ok(Arc::new(tls))
-}
+pub(crate) use safeyolo_coord_client::client_tls::client_tls;
 
 #[derive(Debug)]
 struct AdminPortAccess;
@@ -6326,6 +6299,7 @@ pub(crate) fn serve_request(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rustls::RootCertStore;
     use serde_json::{Value, json};
     use tokio::{
         io::{AsyncReadExt, AsyncWriteExt},

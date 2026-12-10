@@ -7,8 +7,8 @@ publish = false
 license-file = "../LICENSE"
 
 [workspace]
-members = ["src/inspection", "src/operator_cli", "project", "python-json", "coord-timeline", "records", "src/audit", "src/circuits", "src/guest_acquisition", "src/host_boot", "github-checks", "src/dispatch"]
-default-members = ["src/inspection", "src/operator_cli", ".", "project", "python-json", "coord-timeline", "records", "src/audit", "src/circuits", "src/guest_acquisition", "src/host_boot", "github-checks", "src/dispatch"]
+members = ["coord", "coord-client", "src/inspection", "src/operator_cli", "project", "python-json", "coord-timeline", "records", "src/audit", "src/circuits", "src/guest_acquisition", "src/host_boot", "github-checks", "src/flow_store", "src/trace", "src/dispatch"]
+default-members = ["coord", "coord-client", "src/inspection", "src/operator_cli", ".", "project", "python-json", "coord-timeline", "records", "src/audit", "src/circuits", "src/guest_acquisition", "src/host_boot", "github-checks", "src/flow_store", "src/trace", "src/dispatch"]
 
 [profile.release.package.safeyolo-proxy]
 # Keep optimized proxy frames useful without rebuilding dependencies with debug info.
@@ -16,6 +16,9 @@ debug = "line-tables-only"
 
 [dependencies]
 safeyolo-dispatch = { path = "src/dispatch" }
+safeyolo-coord-client = { path = "coord-client" }
+safeyolo-flow-store = { path = "src/flow_store" }
+safeyolo-request-trace = { path = "src/trace" }
 safeyolo-github-checks = { path = "github-checks" }
 safeyolo-inspection = { path = "src/inspection" }
 safeyolo-operator-cli = { path = "src/operator_cli" }
@@ -24,7 +27,7 @@ safeyolo-guest-archive = { path = "src/guest_acquisition" }
 safeyolo-circuits = { path = "src/circuits" }
 safeyolo-audit-log = { path = "src/audit" }
 safeyolo-project = { path = "project" }
-safeyolo-python-json = { path = "python-json" }
+safeyolo-python-json = { path = "python-json", features = ["toml"] }
 safeyolo-coord-timeline = { path = "coord-timeline" }
 safeyolo-records = { path = "records" }
 safeyolo-host-executor = { path = "../host-executor" }
@@ -99,9 +102,6 @@ path = "src/main.rs"
 name = "safeyolo"
 path = "src/bin/safeyolo.rs"
 
-[[bin]]
-name = "safeyolo-coord"
-path = "src/bin/safeyolo-coord.rs"
 
 [patch.crates-io]
 fancy-regex = { path = "vendor/fancy-regex" }

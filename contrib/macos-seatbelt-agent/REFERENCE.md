@@ -47,7 +47,7 @@ LaunchServices, or control of other VM/container runtimes.
   or recovers the login shell and SSH configuration together.
 - [check-account.c](check-account.c) supplies the native account/ACL preflight.
 - The normal client route uses OpenSSH and `socat`. The optional
-  [configure-client](configure-client) and [native SSH CONNECT command](../../proxy/src/ssh_proxy.rs)
+  [configure-client](configure-client) and [native SSH CONNECT command](../../proxy/coord-client/src/ssh_proxy.rs)
   provide the alternative Python client setup described below.
 - [probe.py](probe.py) exercises representative workloads and denied operations
   against operator-created disposable fixtures.

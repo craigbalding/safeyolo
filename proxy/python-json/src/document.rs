@@ -781,3 +781,12 @@ mod tests {
         );
     }
 }
+
+#[cfg(feature = "toml")]
+mod toml;
+#[cfg(feature = "toml")]
+pub use toml::{
+    LargeIntegerContext, large_integer_marker_value, parse_toml_document,
+    parse_toml_document_with_context, parse_toml_for_edit, parse_toml_with_timestamps,
+    restore_large_toml_integers,
+};

@@ -34,7 +34,7 @@ async fn headers(stream: &mut (impl tokio::io::AsyncRead + Unpin)) -> Vec<u8> {
 }
 
 async fn adapter(root: &Path, agent: &str, name: &str, args: Value) -> std::process::Output {
-    let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_safeyolo-coord"));
+    let mut command = tokio::process::Command::new(coord_binary());
     command
         .args(["call", name])
         .env("SAFEYOLO_COORD_SOCKET", root.join(format!("{agent}.sock")))

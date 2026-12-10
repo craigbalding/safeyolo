@@ -4165,10 +4165,10 @@ def test_ordinary_native_setup_and_reapply_do_not_invoke_python(tmp_path, script
         assert wrapper.read_text() == REPO_MAP_COMMAND
         assert wrapper.stat().st_mode & 0o111
         command = [str(_host_command(wrapper))]
-        result = subprocess.run([*command, str(REPO_ROOT / "proxy/src/repo_map.rs")],
+        result = subprocess.run([*command, str(REPO_ROOT / "proxy/coord-client/src/repo_map.rs")],
                                 env={**os.environ, **env, "HOME": str(agent_home)}, capture_output=True, text=True)
         assert result.returncode == 0, result.stderr
-        assert "scope=proxy/src/repo_map.rs mode=detail" in result.stdout
+        assert "scope=proxy/coord-client/src/repo_map.rs mode=detail" in result.stdout
         assert "function run()" in result.stdout
     else:
         settings = json.loads((agent_home / ".claude/settings.json").read_text())

@@ -573,7 +573,7 @@ fn body_id(value: &CircuitValue) -> Result<Id, FlowFailure> {
         CircuitValue::Float(value) if value.is_infinite() => return Err(FlowFailure::Overflow),
         CircuitValue::Float(value) => value.to_bigint().ok_or(FlowFailure::Value)?,
         value @ (CircuitValue::Integer(_) | CircuitValue::Other(Value::String(_))) => {
-            flow_store::integer(value).ok_or(FlowFailure::Value)?
+            safeyolo_python_json::circuit_value::integer(value).ok_or(FlowFailure::Value)?
         }
         _ => return Err(FlowFailure::Type),
     };

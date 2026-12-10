@@ -358,8 +358,13 @@ def test_reuse_keeps_independent_schedules_tests_and_package_assembly():
         workflow = yaml.safe_load((ROOT / ".github/workflows" / workflow_name).read_text())
         assert workflow["jobs"]["guest-inputs"]["permissions"] == {"contents": "read", "actions": "read"}
         assert "schedule" in workflow[True]
-    for job in WORKFLOW["jobs"].values():
-        assert job["env"]["CARGO_BUILD_JOBS"] == "1"
+    for name, job in WORKFLOW["jobs"].items():
+        # The existing Linux producer keeps its bounded compiler setting.
+        # macOS uses the available runner CPUs.
+        if name == "build":
+            assert job["env"]["CARGO_BUILD_JOBS"] == "1"
+        else:
+            assert "CARGO_BUILD_JOBS" not in job["env"]
         assert job["env"]["SAFEYOLO_CARGO_RESERVE_GIB"] == "10"
         package = next(step for step in job["steps"] if "Retain complete" in step.get("name", ""))
         assert package["if"] == "inputs.retain_packages && inputs.profile == 'production'"

@@ -2,6 +2,10 @@
 //! Controlled ingress proves authority checks, not an installed guest journey.
 #![cfg(target_os = "linux")]
 
+#[path = "support/coord_binary.rs"]
+mod coord_binary;
+use coord_binary::coord_binary;
+
 use safeyolo_proxy::{coord_tools::Client, policy::Policy};
 use serde_json::{Value, json};
 use std::{fs, path::Path};
@@ -67,7 +71,7 @@ fn operation() -> String {
 }
 
 async fn installed_tool(f: &Fixture, name: &str, input: Value) -> Value {
-    let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_safeyolo-coord"))
+    let mut child = tokio::process::Command::new(coord_binary())
         .args(["call", name])
         .env("SAFEYOLO_COORD_SOCKET", f.root.path().join("worker.sock"))
         .env(

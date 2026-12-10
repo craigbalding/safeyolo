@@ -35,6 +35,7 @@ jobs:
       SAFEYOLO_BUILD_REVISION: ${{ inputs.revision }}
       SAFEYOLO_BUILD_PROFILE: ${{ inputs.profile }}
       SAFEYOLO_CARGO_RESERVE_GIB: "10"
+      SAFEYOLO_CARGO_SPACE_POLL_SECONDS: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
