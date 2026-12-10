@@ -20,13 +20,11 @@ from types import ModuleType
 REPOSITORY = "craigbalding/safeyolo"
 GUEST_REPOSITORY = "ghcr.io/craigbalding/safeyolo-guest"
 HOST_WORKFLOW = ".github/workflows/proxy-rust.yml"
-INPUT_WORKFLOW = ".github/workflows/guest-test-inputs.yml"
-HOST_WORKFLOWS = (HOST_WORKFLOW, INPUT_WORKFLOW)
 GUEST_WORKFLOW = ".github/workflows/guest-oci.yml"
 STAGING_TYPE = "application/vnd.safeyolo.guest.staging.v1+json"
 PLATFORMS = ("linux-amd64", "linux-arm64", "darwin-arm64")
 ROOT = Path(__file__).resolve().parents[1]
-INPUT_WORKFLOWS = (*HOST_WORKFLOWS, ".github/workflows/ci.yml")
+INPUT_WORKFLOWS = (HOST_WORKFLOW, ".github/workflows/ci.yml")
 INPUT_RECEIPT = "native-input.json"
 
 
@@ -44,19 +42,6 @@ def pages(endpoint: str, field: str) -> list[dict]:
     path = f"repos/{REPOSITORY}" + (f"/{endpoint}" if endpoint else "")
     result = json.loads(capture("gh", "api", "--paginate", "--slurp", path))
     return [row for page in result for row in page[field]]
-
-
-def verify_scheduled_input_run(event: dict, branch: str) -> None:
-    """Bind scheduled consumers to the successful producer attempt in their event."""
-    run_id, attempt = event["id"], event["run_attempt"]
-    if any(type(value) is not int or value <= 0 for value in (run_id, attempt)):
-        raise ValueError("scheduled input run and attempt must be positive IDs")
-    run = gh(f"actions/runs/{run_id}/attempts/{attempt}")
-    if (run["path"] != INPUT_WORKFLOW or run["event"] != "schedule"
-            or run["head_branch"] != branch or run["head_repository"]["full_name"] != REPOSITORY
-            or run["head_sha"] != event["head_sha"] or run["run_attempt"] != attempt
-            or run["status"] != "completed" or run["conclusion"] != "success"):
-        raise ValueError("scheduled inputs require the exact successful default-branch producer")
 
 
 def digest(value: str) -> str:
@@ -108,7 +93,6 @@ def verify_producer(producer: dict, source: str, workflow: str, branch: str,
     if (run["head_sha"] != source or run["head_branch"] != branch or run["path"] != workflow
             or run["event"] not in {"schedule", "workflow_dispatch"} or run["run_attempt"] != attempt):
         raise ValueError("producer must be the selected default-branch production attempt")
-    parent_qualified = workflow != INPUT_WORKFLOW or (run["status"] == "completed" and run["conclusion"] == "success")
     jobs = pages(f"actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100", "jobs")
     if "job_id" in producer:
         selected = [job for job in jobs if job["id"] == producer["job_id"]]
@@ -120,10 +104,10 @@ def verify_producer(producer: dict, source: str, workflow: str, branch: str,
     if len(selected) != 1:
         raise ValueError("the selected producer job is unavailable or ambiguous")
     job = selected[0]
-    if not parent_qualified or job["status"] != "completed" or job["conclusion"] != "success":
+    if job["status"] != "completed" or job["conclusion"] != "success":
         if not require_success:
             return None
-        raise ValueError("the selected producer job or required parent run did not complete successfully")
+        raise ValueError("the selected producer job did not complete successfully")
     return job
 
 
@@ -138,12 +122,12 @@ def select_host(platform: str, branch: str, run_id: int | None) -> dict:
     # Order identities first. An unavailable unselected historical run is irrelevant.
     for artifact in sorted(candidates, key=lambda item: (utc(item["created_at"]), item["id"]), reverse=True):
         run = gh(f"actions/runs/{artifact['workflow_run']['id']}")
-        if (run["path"] not in HOST_WORKFLOWS or run["event"] not in {"schedule", "workflow_dispatch"}
+        if (run["path"] != HOST_WORKFLOW or run["event"] not in {"schedule", "workflow_dispatch"}
                 or run["head_branch"] != branch):
             continue
-        producer = {"repository": REPOSITORY, "workflow": run["path"],
+        producer = {"repository": REPOSITORY, "workflow": HOST_WORKFLOW,
                     "run_id": artifact["workflow_run"]["id"], "run_attempt": run["run_attempt"]}
-        job = verify_producer({**producer, "job_name": job_name}, artifact["workflow_run"]["head_sha"], run["path"], branch,
+        job = verify_producer({**producer, "job_name": job_name}, artifact["workflow_run"]["head_sha"], HOST_WORKFLOW, branch,
                               require_success=bool(run_id))
         # Only production completion qualifies an upload; blackbox outcomes do not.
         if job is None:
@@ -343,10 +327,9 @@ def verify_host(artifact: dict, directory: Path, platform: str, branch: str) -> 
     if (build["schema"] != "safeyolo.host-build/v1" or build["platform"] != platform
             or build["profile"] != "production" or build["archive"]["name"] != archive_name
             or build["source_revision"] != artifact["workflow_run"]["head_sha"]
-            or build["producer"]["workflow"] not in HOST_WORKFLOWS
             or build["producer"]["run_id"] != artifact["workflow_run"]["id"]):
         raise ValueError("host artifact source/profile/platform/producer differs")
-    job = verify_producer(build["producer"], build["source_revision"], build["producer"]["workflow"], branch)
+    job = verify_producer(build["producer"], build["source_revision"], HOST_WORKFLOW, branch)
     if not utc(job["started_at"]) <= utc(build["built_at"]) <= utc(job["completed_at"]):
         raise ValueError("host build time is outside its successful producer job")
     producer = {key: build["producer"][key] for key in ("repository", "workflow", "run_id", "run_attempt")}

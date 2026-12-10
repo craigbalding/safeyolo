@@ -102,16 +102,26 @@ def test_setup_uv_preserves_v5_cache_pruning_behavior() -> None:
 def test_proxy_rust_compilation_and_execution_have_platform_limits() -> None:
     workflow = yaml.safe_load((WORKFLOW_DIR / "proxy-rust.yml").read_text(encoding="utf-8"))
     steps = workflow["jobs"]["contracts"]["steps"]
-    for name in ("Compile production native executables", "Test the Rust proxy"):
-        bounded_step = next(step for step in steps if step.get("name") == name)
-        assert bounded_step["timeout-minutes"] == "${{ matrix.os == 'macos-latest' && 20 || 15 }}"
     named = {step.get("name"): step for step in steps}
+    execution = named["Test the Rust proxy"]
+    assert execution["timeout-minutes"] == "${{ matrix.os == 'macos-latest' && 20 || 15 }}"
     test_compilation = named["Compile Rust contract executables"]
     assert test_compilation["timeout-minutes"] == "${{ matrix.os == 'macos-latest' && 20 || 25 }}"
     assert "test --release --locked --no-run --timings --verbose" in test_compilation["run"]
-    assert "build --release --locked --bins" in named["Compile production native executables"]["run"]
-    assert "test --release --locked" in named["Test the Rust proxy"]["run"]
-    assert "build --release --locked --bins" in named["Test the Rust proxy"]["run"]
+    producer = workflow["jobs"]["guest-inputs"]
+    assert producer["with"]["profile"] == "production"
+    assert producer["with"]["host_inputs"] is True
+    download = named["Download matching production host test inputs"]
+    assert download["with"]["name"] == (
+        "${{ runner.os == 'macOS' && 'darwin-host-arm64-production' || 'linux-host-amd64-production' }}"
+    )
+    verification = named["Restore Linux guest executable permissions"]
+    assert 'source scripts/native_package.sh' in verification["run"]
+    assert 'verify_native_artifacts "$SAFEYOLO_NATIVE_ARTIFACTS"' in verification["run"]
+    assert steps.index(download) < steps.index(verification) < steps.index(test_compilation)
+    assert "test --release --locked" in execution["run"]
+    assert "Compile production native executables" not in named
+    assert all("build --release --locked --bins" not in step.get("run", "") for step in steps)
 
 
 def test_codex_test_lock_covers_wrapper_and_all_platform_packages() -> None:

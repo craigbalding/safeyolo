@@ -231,22 +231,6 @@ def test_freeze_has_independent_sources_producers_and_quarantined_guest(retained
     assert all(call[:2] != ("oras", "tag") for call in retained["calls"])
 
 
-@pytest.mark.parametrize("status,conclusion", [
-    ("completed", "success"), ("in_progress", None), ("completed", "cancelled"),
-])
-def test_scheduled_host_package_keeps_exact_producer_and_parent_qualification(retained, tmp_path, status, conclusion):
-    retained["host"]["producer"]["workflow"] = selector.INPUT_WORKFLOW
-    retained["runs"][10].update(path=selector.INPUT_WORKFLOW, status=status, conclusion=conclusion)
-    retained["pack"]()
-    if conclusion == "success":
-        result = selector.select(tmp_path / "selection", PLATFORM)
-        assert result["host"]["producer"]["workflow"] == selector.INPUT_WORKFLOW
-        assert result["host"]["source_revision"] == SOURCE
-    else:
-        with pytest.raises(ValueError, match="no retained default-branch production host bundle"):
-            selector.select(tmp_path / "selection", PLATFORM)
-
-
 def test_producer_completing_during_selection_is_not_mistaken_for_future_input(retained, tmp_path, monkeypatch):
     class SelectionClock(datetime):
         calls = 0

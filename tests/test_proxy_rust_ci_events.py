@@ -232,7 +232,7 @@ def test_relevant_pr_updates_and_explicit_integration_checkpoints_trigger_the_wo
     workflow = rust_workflow()
     # PyYAML's YAML 1.1 loader parses the Actions key `on` as boolean True.
     events = workflow[True]
-    assert set(events) == {"pull_request", "push", "workflow_run", "workflow_dispatch"}
+    assert set(events) == {"pull_request", "push", "schedule", "workflow_dispatch"}
     assert set(events["pull_request"]["types"]) == {
         "opened",
         "reopened",
@@ -318,9 +318,9 @@ def test_package_dispatch_does_not_cancel_contracts_or_another_package_group():
 
 
 @pytest.mark.parametrize("workflow_name,full_event", [
-    ("ci.yml", "workflow_run"),
+    ("ci.yml", "schedule"),
     ("ci.yml", "workflow_dispatch"),
-    ("proxy-rust.yml", "workflow_run"),
+    ("proxy-rust.yml", "schedule"),
     ("proxy-rust.yml", "workflow_dispatch"),
     ("codeql.yml", "schedule"),
 ])
@@ -351,7 +351,7 @@ def test_focused_pr_job_covers_fast_positive_and_negative_boundaries() -> None:
     assert "CARGO_BUILD_JOBS" not in job["env"]
     assert job["needs"] == "native-changes"
     checkout = job["steps"][0]
-    assert checkout["with"]["ref"] == "${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha || github.sha }}"
+    assert checkout["with"]["ref"] == "${{ github.event.pull_request.head.sha || github.sha }}"
     classification = rust_workflow()["jobs"]["native-changes"]
     assert " ".join(classification["if"].split()) == (
         "github.event_name == 'push' || "
@@ -807,11 +807,11 @@ def test_package_dispatch_keeps_existing_producer_identity_profile_and_retention
     assert job["strategy"]["matrix"]["architecture"] == "${{ fromJSON(needs.package-inputs.outputs.architectures) }}"
     assert job["uses"] == "./.github/workflows/guest-test-inputs.yml"
     assert job["with"] == {
-        "revision": "${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha || github.sha }}",
+        "revision": "${{ github.event.pull_request.head.sha || github.sha }}",
         "profile": "production", "architecture": "${{ matrix.architecture }}",
         "host_inputs": True, "retain_packages": True,
     }
-    assert workflow["permissions"] == {"contents": "read", "actions": "read"}
+    assert workflow["permissions"] == {"contents": "read"}
     assert "continue-on-error" not in job
 
 
@@ -826,7 +826,7 @@ def test_linux_input_callers_pin_the_supported_ubuntu_runtime_baseline(workflow_
     assert shared[True]["workflow_call"]["inputs"]["architecture"]["default"] == "amd64"
     build = shared["jobs"]["build"]
     assert build["runs-on"] == (
-        "${{ matrix.architecture == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}"
+        "${{ inputs.architecture == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}"
     )
     steps = {step.get("name"): step for step in build["steps"]}
     package = steps["Retain complete Linux production bundle"]["run"]
@@ -840,11 +840,11 @@ def test_linux_input_callers_pin_the_supported_ubuntu_runtime_baseline(workflow_
 def test_full_matrix_is_overnight_or_explicit_and_uses_the_exact_head() -> None:
     job = rust_workflow()["jobs"]["contracts"]
     assert " ".join(job["if"].split()) == (
-        "!cancelled() && needs.package-inputs.result == 'success' && (github.event_name == 'workflow_run' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && needs.guest-inputs.result == 'success'))"
+        "github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)"
     )
     assert job["strategy"]["matrix"]["os"] == ["ubuntu-latest", "macos-latest"]
     checkout = job["steps"][0]
-    expected_head = "${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha || github.sha }}"
+    expected_head = "${{ github.event.pull_request.head.sha || github.sha }}"
     assert checkout["with"]["ref"] == expected_head
     assert job["steps"][1]["env"]["EXPECTED_HEAD"] == expected_head
     assert "git rev-parse HEAD" in job["steps"][1]["run"]
@@ -927,7 +927,7 @@ def test_overnight_compilation_prepares_shared_outputs_then_keeps_all_release_ta
     assert len(test_calls) == 6
     assert all(line.count(MAC_TEST_CONFIG) == 1 for line in test_calls)
     production = steps["Download matching production host test inputs"]["with"]
-    assert production["run-id"] == "${{ github.event.workflow_run.id || github.run_id }}"
+    assert "run-id" not in production
     assert production["path"] == "${{ runner.temp }}/native-host-inputs"
     assert not any(" build " in line for line in execution.splitlines())
     ordered = [steps[name] for name in (
@@ -1016,6 +1016,30 @@ def test_overnight_harness_callers_receive_prepared_native_inputs(tmp_path, maco
         )
     ]
     assert observed[2]["args"] == ["run", "--frozen", "pytest", "-q", "tests/proxy_contracts", "--proxy-backend", "rust"]
+
+
+def test_overnight_host_selection_exports_the_downloaded_coord(tmp_path):
+    job = rust_workflow()["jobs"]["contracts"]
+    assert "SAFEYOLO_COORD_TEST_BINARY" not in job["env"]
+    step = next(step for step in job["steps"] if step.get("name") == "Select the matching host executables")
+    directory = tmp_path / "native-host-inputs"
+    directory.mkdir()
+    for binary in ("safeyolo", "safeyolo-coord", "safeyolo-proxy"):
+        (directory / binary).touch()
+    environment = tmp_path / "job-env"
+    result = subprocess.run(["bash", "-e", "-c", step["run"]], cwd=tmp_path,
+                            capture_output=True, text=True,
+                            env=dict(os.environ, BASH_ENV=os.devnull, RUNNER_TEMP=str(tmp_path),
+                                     GITHUB_ENV=str(environment)))
+    assert result.returncode == 0, result.stderr
+    exported = dict(line.split("=", 1) for line in environment.read_text().splitlines())
+    assert exported == {
+        "SAFEYOLO_RUST_PROXY": str(directory / "safeyolo-proxy"),
+        "SAFEYOLO_NATIVE_CLI": str(directory / "safeyolo"),
+        "SAFEYOLO_COORD_TEST_BINARY": str(directory / "safeyolo-coord"),
+        "SAFEYOLO_NATIVE_ARTIFACTS": str(directory),
+    }
+    assert os.access(exported["SAFEYOLO_COORD_TEST_BINARY"], os.X_OK)
 
 
 def test_existing_graph_integrity_check_runs_for_quick_cli_and_before_guest_compilation():
@@ -1139,7 +1163,7 @@ def test_native_producers_and_consumers_share_the_existing_compatible_dependency
                 focused = next((name for name in ("policy-control", "coord-client", "storage-components")
                                 if job is workflow["jobs"].get(name)), None)
                 profile = "development" if focused == "storage-components" else "production"
-                expected = (f"{profile}-{focused}" if focused else "production-focused-pr") if workflow is not shared else "${{ (inputs.profile || 'production') }}-focused-pr"
+                expected = (f"{profile}-{focused}" if focused else "production-focused-pr") if workflow is not shared else "${{ inputs.profile }}-focused-pr"
                 assert options["shared-key"] == expected
                 assert "key" not in options  # The pinned action ignores key when shared-key is set.
                 workspaces = ["proxy -> target"]
@@ -1334,21 +1358,20 @@ def test_native_build_jobs_use_available_cpus():
     ("pull_request", "", False, False, False, False),
     ("pull_request", "true", False, False, False, True),
     ("push", "true", False, False, False, True),
-    ("workflow_run", "", False, False, False, True),
+    ("schedule", "", False, False, False, True),
     ("workflow_dispatch", "", False, False, False, True),
     ("workflow_dispatch", "", True, False, False, False),
-    ("workflow_run", "", False, True, False, False),
+    ("schedule", "", False, True, False, False),
     ("push", "true", False, False, True, False),
 ])
 def test_executor_selection_preserves_full_triggers_and_package_only_dispatch(
     event, selected, packages, cancelled, failed, expected,
 ):
     job = rust_workflow()["jobs"]["host-executor"]
-    assert job["needs"] == ["native-changes", "package-inputs"]
+    assert job["needs"] == "native-changes"
     condition = job["if"]
     for key, value in (("github.event_name", repr(event)), ("github.event.action", "''"),
                        ("needs.native-changes.outputs.executor", repr(selected)),
-                       ("needs.package-inputs.result", repr("success")),
                        ("inputs.packages_only", str(packages)), ("cancelled()", str(cancelled)),
                        ("failure()", str(failed))):
         condition = condition.replace(key, value)
@@ -1520,7 +1543,7 @@ def test_pr_change_selection_runs_the_matching_platform_checks(tmp_path, path, e
             "SAFEYOLO_RUST_PROXY": "${{ github.workspace }}/proxy/target/release/safeyolo-proxy",
         }
         assert rust_workflow()["jobs"]["focused-pr"]["env"]["SAFEYOLO_BUILD_REVISION"] == (
-            "${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha || github.sha }}"
+            "${{ github.event.pull_request.head.sha || github.sha }}"
         )
     if matcher != "available" or expected.get("guest"):
         return
@@ -1580,7 +1603,7 @@ def test_pr_change_selection_keeps_both_paths_of_a_renamed_executor_input(tmp_pa
 
 
 @pytest.mark.parametrize("event,timeout_minutes", [
-    ("push", 15), ("pull_request", 15), ("workflow_run", 10), ("workflow_dispatch", 10),
+    ("push", 15), ("pull_request", 15), ("schedule", 10), ("workflow_dispatch", 10),
 ])
 def test_general_python_workflow_uses_quick_pr_and_full_overnight_selections(event, timeout_minutes):
     workflow = yaml.safe_load(WORKFLOW.with_name("ci.yml").read_text())
@@ -1592,9 +1615,9 @@ def test_general_python_workflow_uses_quick_pr_and_full_overnight_selections(eve
         steps = {step.get("name"): step for step in job["steps"]}
         output = "addons" if job_name == "test-addons" else "cli"
         selected = f"needs.ci-changes.outputs.{output} == 'true' && "
-        assert steps[all_name]["if"] == selected + "(github.event_name == 'workflow_run' || github.event_name == 'workflow_dispatch')"
-        assert steps[quick_name]["if"] == selected + "(github.event_name != 'workflow_run' && github.event_name != 'workflow_dispatch')"
-        assert "workflow_run" in job["strategy"]["matrix"][matrix_key]
+        assert steps[all_name]["if"] == selected + "(github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')"
+        assert steps[quick_name]["if"] == selected + "(github.event_name != 'schedule' && github.event_name != 'workflow_dispatch')"
+        assert "schedule" in job["strategy"]["matrix"][matrix_key]
         assert "install.sh" not in steps[quick_name]["run"]
 
     timeout = str(workflow["jobs"]["test-addons"]["timeout-minutes"])

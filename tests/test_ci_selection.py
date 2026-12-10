@@ -53,6 +53,7 @@ def run_native(root, base, event="pull_request"):
     (["proxy/src/policy/budgets.rs"], {"policy_tests": "true", "policy": "true"}),
     (["tests/proxy_contracts/test_agent_api_budgets.py"], {"policy_tests": "true", "policy": "true"}),
     (["tests/proxy_contracts/test_connect_budgets.py"], {"policy_tests": "true", "policy": "true"}),
+    (["tests/proxy_contracts/test_operator_budgets.py"], {"policy_tests": "true", "policy": "true"}),
     (["proxy/coord-client/src/coord_tools.rs"], {"coord_tests": "true", "coord": "true"}),
     (["cli/tests/test_coord_mcp_adapter.py"], {"coord_tests": "true", "coord": "true"}),
     (["tests/proxy_contracts/test_work_timeline.py"], {"coord_tests": "true", "coord": "true"}),
@@ -141,6 +142,7 @@ def test_shared_native_build_keeps_direct_affected_checks(history, path, check):
     if check == "policy_tests":
         assert "test_agent_api_budgets.py" in affected["run"]
         assert "test_connect_budgets.py" in affected["run"]
+        assert "test_operator_budgets.py" in affected["run"]
         assert affected["env"]["SAFEYOLO_RUST_PROXY"].endswith("/proxy/target/release/safeyolo-proxy")
     else:
         assert selected["macos"] == "true"
