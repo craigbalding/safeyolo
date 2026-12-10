@@ -1,26 +1,20 @@
 //! Read-only projections of installed parsers. Validation grants no authority.
-use crate::Error;
-use schemars::{JsonSchema, schema_for};
-use serde::{Deserialize, Serialize};
+use crate::{Error, peer_support::operations::SupportActionChecks};
+use schemars::schema_for;
+use serde::Deserialize;
 use serde_json::{Value, json};
 
-#[derive(Clone, Copy, Deserialize, Serialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum Definition {
-    Controls,
-    SupportGrant,
-    Delegation,
-    SupportOperation,
-    DesktopPresent,
-    WebPublish,
-    EvidenceReads,
-    ServiceEffects,
-    ServiceDefinition,
-    HostExecutionPackage,
-    HostExecutionBinding,
+pub use safeyolo_coord_client::capability_inputs::Definition;
+
+trait DefinitionRuntime: Sized {
+    const ALL: [Self; 11];
+    fn schema(self) -> Value;
+    fn owner(self) -> &'static str;
+    fn human_name(self) -> &'static str;
+    fn description(self) -> Value;
 }
 
-impl Definition {
+impl DefinitionRuntime for Definition {
     const ALL: [Self; 11] = [
         Self::Controls,
         Self::SupportGrant,

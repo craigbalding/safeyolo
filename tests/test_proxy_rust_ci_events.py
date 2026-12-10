@@ -343,17 +343,20 @@ def test_superseded_quick_runs_still_cancel(workflow_name, event, ref):
 
 def test_focused_pr_job_covers_fast_positive_and_negative_boundaries() -> None:
     job = rust_workflow()["jobs"]["focused-pr"]
-    assert " ".join(job["if"].split()) == (
-        "github.event_name == 'push' || "
-        "(github.event_name == 'pull_request' && github.event.action != 'ready_for_review')"
-    )
+    assert "github.event_name == 'push'" in job["if"]
+    assert "github.event.action != 'ready_for_review'" in job["if"]
+    for changed in ("rust", "guest", "dispatch", "linux"):
+        assert f"needs.native-changes.outputs.{changed} == 'true'" in job["if"]
     assert job["runs-on"] == "ubuntu-latest"
     assert "CARGO_BUILD_JOBS" not in job["env"]
     assert job["needs"] == "native-changes"
     checkout = job["steps"][0]
     assert checkout["with"]["ref"] == "${{ github.event.pull_request.head.sha || github.sha }}"
     classification = rust_workflow()["jobs"]["native-changes"]
-    assert classification["if"] == job["if"]
+    assert " ".join(classification["if"].split()) == (
+        "github.event_name == 'push' || "
+        "(github.event_name == 'pull_request' && github.event.action != 'ready_for_review')"
+    )
     assert "git rev-parse HEAD" in classification["steps"][1]["run"]
     steps = {step["name"]: step for step in job["steps"] if "name" in step}
     assert "socat" in steps["Install preview test system dependency"]["run"]
@@ -1003,7 +1006,11 @@ def test_existing_graph_integrity_check_runs_for_quick_cli_and_before_guest_comp
     ):
         steps = {step.get("name"): step for step in job["steps"]}
         check = steps[check_name]
-        assert "if" not in check
+        if check_name == "Check acceptance tool source bindings":
+            assert check["if"] == "needs.ci-changes.outputs.cli == 'true'"
+            assert check["if"] in steps[following]["if"]
+        else:
+            assert "if" not in check
         assert 'runpy.run_path("cli/tests/test_host_setup_scripts.py")' in check["run"]
         assert 'test_safeyolo_acceptance_graph_tool_hashes_match_sources' in check["run"]
         assert job["steps"].index(check) < job["steps"].index(steps[following])
@@ -1192,7 +1199,7 @@ def test_platform_changes_add_relevant_macos_checks_without_full_contract_matrix
     assert job["needs"] == "native-changes"
     assert job["if"] == "needs.native-changes.outputs.macos == 'true'"
     assert "needs" not in jobs["native-changes"]
-    assert set(jobs["native-changes"]["outputs"]) == {"rust", "linux", "macos", "guest", "dispatch", "executor", "storage_components_only"}
+    assert set(jobs["native-changes"]["outputs"]) == {"rust", "linux", "macos", "guest", "dispatch", "executor", "storage_components_only", "policy", "coord"}
     assert not any("download-artifact@" in step.get("uses", "") for step in job["steps"])
     assert job["runs-on"] == "macos-latest"
     runs = "\n".join(step.get("run", "") for step in job["steps"])
@@ -1386,28 +1393,28 @@ def test_linux_build_environment_uses_runner_cpus_and_incremental_compilation(tm
     ("proxy/tests/fixtures/host_execution/package.json", {"rust": "true", "executor": "true"}, "available"),
     ("scripts/build_host_executor.py", {"executor": "true"}, "available"),
     ("scripts/build_host_packages.py", {"executor": "true"}, "available"),
-    ("scripts/rust_build_identity.rs", {"executor": "true"}, "available"),
-    ("proxy/rust-toolchain.toml", {"rust": "true", "executor": "true"}, "available"),
+    ("scripts/rust_build_identity.rs", dict.fromkeys(("rust", "guest", "macos", "linux", "executor", "dispatch"), "true"), "available"),
+    ("proxy/rust-toolchain.toml", dict.fromkeys(("rust", "guest", "macos", "linux", "executor", "dispatch"), "true"), "available"),
     ("docs/host-operations.md", {"executor": "true"}, "available"),
     ("cli/src/safeyolo/agent_context/skills/safeyolo/scripts/host-operation.py", {"executor": "true"}, "available"),
     ("tests/test_host_executor_archive.py", {"executor": "true"}, "available"),
     ("LICENSE", {"executor": "true"}, "available"),
-    (".cargo/config.toml", {"executor": "true"}, "available"),
-    ("rust-toolchain.toml", {"executor": "true"}, "available"),
+    (".cargo/config.toml", dict.fromkeys(("rust", "guest", "macos", "linux", "executor", "dispatch"), "true"), "available"),
+    ("rust-toolchain.toml", dict.fromkeys(("rust", "guest", "macos", "linux", "executor", "dispatch"), "true"), "available"),
     ("tests/proxy_contracts/test_native_policy_cli.py", {"rust": "true"}, "available"),
     ("tests/proxy_contracts/test_native_human_cli.py", {"rust": "true"}, "available"),
     ("tests/proxy_contracts/test_first_agent_launch.py", {"rust": "true"}, "available"),
-    ("tests/proxy_contracts/test_readiness.py", {}, "available"),
+    ("tests/proxy_contracts/test_readiness.py", {"rust": "true"}, "available"),
     ("docs/DEVELOPERS.md", {}, "available"),
     ("site/index.md", {"dispatch": "true"}, "available"),
     (".github/workflows/pages.yml", {"dispatch": "true"}, "available"),
-    (".github/workflows/proxy-rust.yml", {"rust": "true", "macos": "true", "executor": "true"}, "available"),
-    (".github/workflows/guest-test-inputs.yml", {"rust": "true", "macos": "true", "executor": "true"}, "available"),
-    (".github/workflows/ci.yml", {"rust": "true", "macos": "true", "executor": "true"}, "available"),
+    (".github/workflows/proxy-rust.yml", dict.fromkeys(("rust", "guest", "macos", "linux", "executor", "dispatch"), "true"), "available"),
+    (".github/workflows/guest-test-inputs.yml", dict.fromkeys(("rust", "guest", "macos", "linux", "executor", "dispatch"), "true"), "available"),
+    (".github/workflows/ci.yml", dict.fromkeys(("rust", "guest", "macos", "linux", "executor", "dispatch"), "true"), "available"),
     ("scripts/rust_cache_command.sh", {"rust": "true", "macos": "true", "executor": "true"}, "available"),
     ("scripts/prune_ci_cargo_cache.py", {"rust": "true", "macos": "true", "executor": "true"}, "available"),
     ("scripts/cargo_cache_source_times.py", {"rust": "true", "macos": "true", "executor": "true"}, "available"),
-    ("scripts/cargo_with_space.sh", {"rust": "true", "executor": "true"}, "available"),
+    ("scripts/cargo_with_space.sh", dict.fromkeys(("rust", "guest", "macos", "linux", "executor", "dispatch"), "true"), "available"),
     ("tests/test_proxy_rust_coord_fixture.py", {"rust": "true"}, "available"),
     ("tests/test_proxy_rust_ci_events.py", {}, "available"),
     ("tests/test_blackbox_harness.py", {}, "available"),
@@ -1556,8 +1563,10 @@ def test_general_python_workflow_uses_quick_pr_and_full_overnight_selections(eve
     ):
         job = workflow["jobs"][job_name]
         steps = {step.get("name"): step for step in job["steps"]}
-        assert steps[all_name]["if"] == "github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'"
-        assert steps[quick_name]["if"] == "github.event_name != 'schedule' && github.event_name != 'workflow_dispatch'"
+        output = "addons" if job_name == "test-addons" else "cli"
+        selected = f"needs.ci-changes.outputs.{output} == 'true' && "
+        assert steps[all_name]["if"] == selected + "(github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')"
+        assert steps[quick_name]["if"] == selected + "(github.event_name != 'schedule' && github.event_name != 'workflow_dispatch')"
         assert "schedule" in job["strategy"]["matrix"][matrix_key]
         assert "install.sh" not in steps[quick_name]["run"]
 

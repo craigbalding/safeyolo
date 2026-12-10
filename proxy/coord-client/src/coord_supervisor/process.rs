@@ -12,7 +12,7 @@ use std::{
 };
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
 
-pub(super) fn lock(path: &Path) -> Result<fs::File, Error> {
+pub fn lock(path: &Path) -> Result<fs::File, Error> {
     let mut name = path
         .file_name()
         .ok_or("state has no filename")?
@@ -36,7 +36,7 @@ pub(super) fn lock(path: &Path) -> Result<fs::File, Error> {
 }
 
 pub(super) fn token(pid: i32) -> Option<String> {
-    crate::host_lifecycle::process_token(i64::from(pid))
+    crate::process_identity::process_token(i64::from(pid))
 }
 #[cfg(target_os = "linux")]
 fn pid_handle(pid: i32, expected: &str) -> Option<OwnedFd> {
@@ -1173,7 +1173,7 @@ pub async fn harness_exec(args: Vec<OsString>) -> Result<i32, Error> {
     super::guest::execute(command).await
 }
 
-pub(super) fn terminate(owned: &Owned, number: i32) -> Result<(), Error> {
+pub fn terminate(owned: &Owned, number: i32) -> Result<(), Error> {
     if let Some(fd) = pid_handle(owned.pid, &owned.token) {
         signal(&fd, number);
     } else if alive(owned.pid, &owned.token)? {
@@ -1182,7 +1182,7 @@ pub(super) fn terminate(owned: &Owned, number: i32) -> Result<(), Error> {
     Ok(())
 }
 
-pub(super) async fn recover_supervisor(supervisor: &mut Supervisor) -> Result<(), Error> {
+pub async fn recover_supervisor(supervisor: &mut Supervisor) -> Result<(), Error> {
     if let Some(host) = &supervisor.host {
         if supervisor
             .state
@@ -1205,7 +1205,7 @@ pub(super) async fn recover_supervisor(supervisor: &mut Supervisor) -> Result<()
 }
 
 /// Retain the same interruption/session semantics after host-owned cleanup.
-pub(super) fn finish_host_recovery(state: &mut State, path: &Path) -> Result<(), Error> {
+pub fn finish_host_recovery(state: &mut State, path: &Path) -> Result<(), Error> {
     let uncertain = state.owned_process.is_some()
         || state.phase == "running"
         || state
@@ -1247,8 +1247,32 @@ mod tests {
         child.wait().unwrap();
     }
 
+    fn isolated(name: &str) -> bool {
+        if std::env::var("SAFEYOLO_TEST_PROCESS_INNER").as_deref() == Ok(name) {
+            return false;
+        }
+        let observed = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", name, "--nocapture"])
+            .env("SAFEYOLO_TEST_PROCESS_INNER", name)
+            .output()
+            .unwrap();
+        assert!(
+            observed.status.success(),
+            "child status: {}\n{}{}",
+            observed.status,
+            String::from_utf8_lossy(&observed.stdout),
+            String::from_utf8_lossy(&observed.stderr)
+        );
+        true
+    }
+
     #[tokio::test]
     async fn interrupted_recovery_keeps_claude_session_after_owned_cleanup() {
+        if isolated(
+            "coord_supervisor::process::tests::interrupted_recovery_keeps_claude_session_after_owned_cleanup",
+        ) {
+            return;
+        }
         let mut child = waiting_child();
         let owned = Owned {
             pid: child.id() as i32,
@@ -1286,23 +1310,9 @@ mod tests {
     fn capture_retains_live_identities_without_accumulating_exited_children() {
         // The supervisor owns a process tree, so isolate this witness from
         // child processes created by other concurrently running Rust tests.
-        if std::env::var_os("SAFEYOLO_TEST_CAPTURE_INNER").is_none() {
-            let observed = std::process::Command::new(std::env::current_exe().unwrap())
-                .args([
-                    "--exact",
-                    "coord_supervisor::process::tests::capture_retains_live_identities_without_accumulating_exited_children",
-                    "--nocapture",
-                ])
-                .env("SAFEYOLO_TEST_CAPTURE_INNER", "1")
-                .output()
-                .unwrap();
-            assert!(
-                observed.status.success(),
-                "child status: {}\n{}{}",
-                observed.status,
-                String::from_utf8_lossy(&observed.stdout),
-                String::from_utf8_lossy(&observed.stderr)
-            );
+        if isolated(
+            "coord_supervisor::process::tests::capture_retains_live_identities_without_accumulating_exited_children",
+        ) {
             return;
         }
         let pid = std::process::id() as i32;

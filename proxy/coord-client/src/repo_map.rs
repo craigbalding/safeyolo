@@ -545,7 +545,7 @@ fn files(
         if let Some(parent) = path.parent()
             && fs::create_dir_all(parent).is_ok()
         {
-            let _ = crate::guest_commands::write_json(&path, &serde_json::to_value(updated)?);
+            let _ = crate::state_files::write_json(&path, &serde_json::to_value(updated)?);
         }
     }
     Ok((output, indexed_count, cached_count))
@@ -677,8 +677,8 @@ fn hints_path(root: &Path, requested: Option<PathBuf>) -> Result<Option<PathBuf>
     ) {
         (Ok(hints), Ok(project)) => {
             let (Ok(hints), Ok(project)) = (
-                crate::policy::parse_toml_document(&hints),
-                crate::policy::parse_toml_document(&project),
+                safeyolo_python_json::document::parse_toml_document(&hints),
+                safeyolo_python_json::document::parse_toml_document(&project),
             ) else {
                 return Ok(None);
             };
@@ -694,7 +694,7 @@ fn hints(path: Option<&Path>, terms: &BTreeMap<String, usize>) -> Result<Vec<Hin
     let Some(path) = path else {
         return Ok(vec![]);
     };
-    let document = crate::policy::parse_toml_document(&fs::read_to_string(path)?)?;
+    let document = safeyolo_python_json::document::parse_toml_document(&fs::read_to_string(path)?)?;
     if document["version"] != 1 {
         return Err("unsupported repo-map guidance version".into());
     }

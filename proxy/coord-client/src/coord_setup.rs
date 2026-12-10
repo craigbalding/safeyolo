@@ -16,7 +16,7 @@ use toml_edit::{DocumentMut, Item, Table, value};
 
 const PROVENANCE: &str = "safeyolo.codex-provenance/v1";
 
-pub(crate) fn safe(path: &Path, directory: bool, mode: Option<u32>) -> Result<bool, Error> {
+pub fn safe(path: &Path, directory: bool, mode: Option<u32>) -> Result<bool, Error> {
     let metadata = match fs::symlink_metadata(path) {
         Ok(m) => m,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
@@ -33,14 +33,14 @@ pub(crate) fn safe(path: &Path, directory: bool, mode: Option<u32>) -> Result<bo
     }
     Ok(true)
 }
-pub(crate) fn directory(path: &Path) -> Result<(), Error> {
+pub fn directory(path: &Path) -> Result<(), Error> {
     if !safe(path, true, None)? {
         use std::os::unix::fs::DirBuilderExt;
         fs::DirBuilder::new().mode(0o700).create(path)?;
     }
     Ok(())
 }
-pub(crate) fn read_text(path: &Path) -> Result<String, Error> {
+pub fn read_text(path: &Path) -> Result<String, Error> {
     let mut file = fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
@@ -60,7 +60,12 @@ pub(crate) fn read_text(path: &Path) -> Result<String, Error> {
 
 /// Staging may run on macOS, so inspect the Linux artifact and its build
 /// receipts without executing it on the operator host.
-pub fn stage_runtime(home: &Path, source: &Path) -> Result<(), Error> {
+pub fn stage_runtime(
+    home: &Path,
+    source: &Path,
+    revision: &str,
+    profile: &str,
+) -> Result<(), Error> {
     safe(home, true, None)?
         .then_some(())
         .ok_or("agent home is missing")?;
@@ -91,8 +96,8 @@ pub fn stage_runtime(home: &Path, source: &Path) -> Result<(), Error> {
     let expected_identity = format!(
         "safeyolo-coord {} commit={} profile={}\n",
         env!("CARGO_PKG_VERSION"),
-        env!("SAFEYOLO_BUILD_REVISION"),
-        env!("SAFEYOLO_BUILD_PROFILE")
+        revision,
+        profile
     );
     if identity != expected_identity {
         return Err("Coord host and guest source/profile identities differ".into());
@@ -158,7 +163,7 @@ fn write_marker(path: &Path, state: &str) -> Result<(), Error> {
 
 /// Copy an explicitly selected login without replacing agent state. Copying and
 /// adoption do not grant proxy authorization; a trusted host import is separate.
-pub(crate) fn copy_codex_login(home: &Path, source: &Path) -> Result<(), Error> {
+pub fn copy_codex_login(home: &Path, source: &Path) -> Result<(), Error> {
     directory(home)?;
     let codex = home.join(".codex");
     directory(&codex)?;
@@ -567,8 +572,8 @@ fn stage_claude_state(home: &Path, operator_home: Option<&Path>) -> Result<(), E
     permissions.insert("defaultMode".into(), json!("bypassPermissions"));
     // Validate both documents before publishing either. Reuse the existing
     // atomic JSON writer without applying checkpoint size limits to settings.
-    crate::guest_commands::write_json(&config_path, &serde_json::to_value(config)?)?;
-    crate::guest_commands::write_json_with_mode(
+    crate::state_files::write_json(&config_path, &serde_json::to_value(config)?)?;
+    crate::state_files::write_json_with_mode(
         &settings_path,
         &serde_json::to_value(settings)?,
         settings_mode,
@@ -625,7 +630,7 @@ fn stage_claude_state(home: &Path, operator_home: Option<&Path>) -> Result<(), E
     Ok(())
 }
 
-pub(crate) fn sorted_json(value: &Value) -> Value {
+pub fn sorted_json(value: &Value) -> Value {
     match value {
         Value::Object(map) => {
             let sorted: std::collections::BTreeMap<_, _> = map
@@ -638,7 +643,7 @@ pub(crate) fn sorted_json(value: &Value) -> Value {
         _ => value.clone(),
     }
 }
-pub(crate) fn sha256(bytes: &[u8]) -> String {
+pub fn sha256(bytes: &[u8]) -> String {
     ring::digest::digest(&ring::digest::SHA256, bytes)
         .as_ref()
         .iter()
@@ -673,7 +678,7 @@ pub fn factory_stage(
     )
 }
 
-pub(crate) fn factory_config(
+pub fn factory_config(
     snapshot: &Value,
     agent: &str,
     role: &str,
@@ -799,7 +804,7 @@ pub fn supervised_launcher(path: &Path, harness: &str) -> Result<(), Error> {
     )
 }
 
-pub(crate) fn supervised_launcher_source(source: &str, harness: &str) -> Result<String, Error> {
+pub fn supervised_launcher_source(source: &str, harness: &str) -> Result<String, Error> {
     let (anchor, replacement) = match harness {
         "codex" => (
             "exec \"$HOME/.safeyolo/safeyolo-coord\" client-exec codex -- codex \"${args[@]}\" \"$@\"\n",
@@ -831,7 +836,7 @@ fn argument_text(argument: &std::ffi::OsStr) -> Result<&str, Error> {
         .ok_or_else(|| "command names and text options must be UTF-8".into())
 }
 
-pub fn run(arguments: &[OsString]) -> Result<(), Error> {
+pub fn run(arguments: &[OsString], revision: &str, profile: &str) -> Result<(), Error> {
     match arguments {
         [kind, rest @ ..] if kind == "codex-state" => {
             let mut home = std::env::var_os("HOME")
@@ -858,7 +863,7 @@ pub fn run(arguments: &[OsString]) -> Result<(), Error> {
             }
             codex_state(&home, launcher, local, recovery)
         }
-        [kind,home,source] if kind=="stage-runtime"=>stage_runtime(Path::new(home),Path::new(source)),
+        [kind,home,source] if kind=="stage-runtime"=>stage_runtime(Path::new(home),Path::new(source),revision,profile),
         [kind,home,operator_home] if kind=="claude-state"=>claude_state(Path::new(home),Path::new(operator_home)),
         [kind,home] if kind=="claude-state"=>stage_claude_state(Path::new(home),None),
         [kind,home,harness,rest @ ..] if kind=="stage-mcp"=>{
@@ -870,4 +875,8 @@ pub fn run(arguments: &[OsString]) -> Result<(), Error> {
         [kind,path,harness] if kind=="supervised-launcher"=>supervised_launcher(Path::new(path),argument_text(harness)?),
         _=>Err("usage: safeyolo-coord codex-state|claude-state|stage-mcp|factory-stage|ordinary-stage|supervised-launcher --help".into()),
     }
+}
+
+pub(crate) fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }

@@ -1203,19 +1203,7 @@ fn harness(agent: &Agent) -> Option<&'static str> {
 }
 
 #[cfg(target_os = "linux")]
-pub fn process_token(pid: i64) -> Option<String> {
-    if pid <= 0 {
-        return None;
-    }
-    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-    let fields: Vec<_> = stat.rsplit_once(')')?.1.split_whitespace().collect();
-    if fields.first() == Some(&"Z") {
-        return None;
-    }
-    let boot = std::fs::read_to_string("/proc/sys/kernel/random/boot_id").ok()?;
-    Some(format!("linux:{}:{pid}:{}", boot.trim(), fields.get(19)?))
-}
-
+pub use safeyolo_coord_client::process_identity::process_token;
 #[cfg(target_os = "macos")]
 pub fn process_token(pid: i64) -> Option<String> {
     crate::host_platform::macos_process_token(pid)

@@ -7,14 +7,15 @@ publish = false
 license-file = "../LICENSE"
 
 [workspace]
-members = ["src/inspection", "src/operator_cli", "project", "python-json", "coord-timeline", "records", "src/audit", "src/circuits", "src/guest_acquisition", "src/host_boot", "github-checks", "src/flow_store", "src/trace"]
-default-members = ["src/inspection", "src/operator_cli", ".", "project", "python-json", "coord-timeline", "records", "src/audit", "src/circuits", "src/guest_acquisition", "src/host_boot", "github-checks", "src/flow_store", "src/trace"]
+members = ["coord", "coord-client", "src/inspection", "src/operator_cli", "project", "python-json", "coord-timeline", "records", "src/audit", "src/circuits", "src/guest_acquisition", "src/host_boot", "github-checks", "src/flow_store", "src/trace"]
+default-members = ["coord", "coord-client", "src/inspection", "src/operator_cli", ".", "project", "python-json", "coord-timeline", "records", "src/audit", "src/circuits", "src/guest_acquisition", "src/host_boot", "github-checks", "src/flow_store", "src/trace"]
 
 [profile.release.package.safeyolo-proxy]
 # Keep optimized proxy frames useful without rebuilding dependencies with debug info.
 debug = "line-tables-only"
 
 [dependencies]
+safeyolo-coord-client = { path = "coord-client" }
 safeyolo-flow-store = { path = "src/flow_store" }
 safeyolo-request-trace = { path = "src/trace" }
 safeyolo-github-checks = { path = "github-checks" }
@@ -101,9 +102,6 @@ path = "src/main.rs"
 name = "safeyolo"
 path = "src/bin/safeyolo.rs"
 
-[[bin]]
-name = "safeyolo-coord"
-path = "src/bin/safeyolo-coord.rs"
 
 [patch.crates-io]
 fancy-regex = { path = "vendor/fancy-regex" }

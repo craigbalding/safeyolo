@@ -1,5 +1,9 @@
 //! Fresh native Coord ownership and real Agent API/NATS boundaries for #818.
 //! Run with SAFEYOLO_COORD_NATS_BINARY pointing at the pinned local NATS binary.
+#[path = "support/coord_binary.rs"]
+mod coord_binary;
+use coord_binary::coord_binary;
+
 use safeyolo_proxy::{Proxy, coord_rooms, coord_tools::Client, native_config};
 use serde_json::{Value, json};
 use std::{
@@ -1701,7 +1705,7 @@ async fn explicit_listener_ports_isolate_instances_and_refuse_conflicts() {
     );
 }
 async fn mcp(root: &Path, socket: &Path, requests: &str) -> Value {
-    let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_safeyolo-coord"))
+    let mut child = tokio::process::Command::new(coord_binary())
         .arg("mcp")
         .env("SAFEYOLO_COORD_SOCKET", socket)
         .env("SAFEYOLO_COORD_TOKEN_PATH", root.join("data/agent_token"))
@@ -1862,7 +1866,7 @@ async fn native_response_failures_keep_http_diagnostics_without_repeating_writes
             false,
         )
         .await;
-        let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_safeyolo-coord"))
+        let mut child = tokio::process::Command::new(coord_binary())
             .args(["call", "send"])
             .env_remove("SAFEYOLO_COORD_SOCKET")
             .env(

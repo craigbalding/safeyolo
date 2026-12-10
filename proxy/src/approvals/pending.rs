@@ -188,12 +188,7 @@ fn unavailable(_: impl std::fmt::Display) -> super::ApprovalError {
     }
 }
 
-pub(crate) fn valid_id(id: &str) -> bool {
-    crate::agent_api::valid_request_id(id)
-        || id.strip_prefix("apr-").is_some_and(|suffix| {
-            suffix.len() == 32 && suffix.bytes().all(|byte| byte.is_ascii_hexdigit())
-        })
-}
+pub(crate) use safeyolo_coord_client::request_ids::valid_approval_id as valid_id;
 
 pub(crate) fn normalized_expiry(value: &str) -> String {
     crate::policy::parse_expiry(value)

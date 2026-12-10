@@ -199,7 +199,7 @@ pub async fn run(host: &str, port: u16) -> Result<(), Error> {
         let ca = std::env::var_os("SSL_CERT_FILE")
             .or_else(|| std::env::var_os("REQUESTS_CA_BUNDLE"))
             .map(PathBuf::from);
-        let config = crate::http::client_tls(ca.as_deref())?;
+        let config = crate::client_tls::client_tls(ca.as_deref())?;
         let server = rustls::pki_types::ServerName::try_from(proxy_host)?;
         let mut stream = tokio::time::timeout(
             Duration::from_secs(15),

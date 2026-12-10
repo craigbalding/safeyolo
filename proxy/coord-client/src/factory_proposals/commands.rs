@@ -1,55 +1,52 @@
 //! CLI callers use the existing local operator or scoped Agent API reader.
 
 use super::*;
-use crate::{agent_api::coord::OperatorCoord, coord_tools::Client};
+use crate::coord_tools::Client;
 use std::ffi::OsString;
 
 pub const HELP: &str = crate::cli_spec::usage::COORD_PROPOSALS;
 
-enum Reader {
-    Operator(OperatorCoord),
-    Agent(Client),
+pub trait RoomHistory: Sync {
+    fn page<'a>(
+        &'a self,
+        room: &'a str,
+        since: u64,
+        limit: usize,
+    ) -> futures_util::future::BoxFuture<'a, Result<Value, Error>>;
 }
-impl Reader {
-    async fn page(&self, room: &str, since: u64, limit: usize) -> Result<Value, Error> {
-        match self {
-            Self::Operator(reader) => {
-                let (_cancel, rx) = tokio::sync::watch::channel(false);
-                Ok(reader.read(room, since, limit, false, rx).await?)
-            }
-            Self::Agent(reader) => {
-                reader
-                    .call(
-                        "read_room",
-                        &json!({"room_name":room,"since_sequence":since,"limit":limit}),
-                    )
-                    .await
-            }
-        }
-    }
-    async fn envelope(&self, room: &str, sequence: u64) -> Result<Value, Error> {
-        let page = self
-            .page(
-                room,
-                sequence.checked_sub(1).ok_or("sequence must be positive")?,
-                1,
+impl RoomHistory for Client {
+    fn page<'a>(
+        &'a self,
+        room: &'a str,
+        since: u64,
+        limit: usize,
+    ) -> futures_util::future::BoxFuture<'a, Result<Value, Error>> {
+        Box::pin(async move {
+            self.call(
+                "read_room",
+                &json!({"room_name":room,"since_sequence":since,"limit":limit}),
             )
-            .await?;
-        let messages = page["messages"]
-            .as_array()
-            .ok_or("Coord returned no message page")?;
-        let message = messages
-            .first()
-            .filter(|m| messages.len() == 1 && m["sequence"].as_u64() == Some(sequence))
-            .ok_or("requested retained Coord sequence is unavailable; no state was changed")?;
-        crate::completion_notes::provenance(message)?;
-        Ok(message.clone())
+            .await
+        })
     }
-    async fn shutdown(&self) {
-        if let Self::Operator(reader) = self {
-            reader.shutdown().await;
-        }
-    }
+}
+async fn envelope(reader: &dyn RoomHistory, room: &str, sequence: u64) -> Result<Value, Error> {
+    let page = reader
+        .page(
+            room,
+            sequence.checked_sub(1).ok_or("sequence must be positive")?,
+            1,
+        )
+        .await?;
+    let messages = page["messages"]
+        .as_array()
+        .ok_or("Coord returned no message page")?;
+    let message = messages
+        .first()
+        .filter(|m| messages.len() == 1 && m["sequence"].as_u64() == Some(sequence))
+        .ok_or("requested retained Coord sequence is unavailable; no state was changed")?;
+    crate::completion_notes::provenance(message)?;
+    Ok(message.clone())
 }
 
 #[derive(Default)]
@@ -117,7 +114,7 @@ fn options(command: &str, args: &[OsString]) -> Result<Options, Error> {
 }
 
 async fn execute(
-    reader: Option<&Reader>,
+    reader: Option<&dyn RoomHistory>,
     command: &str,
     options: Options,
     default_path: PathBuf,
@@ -130,10 +127,12 @@ async fn execute(
             .parse()
             .map_err(|_| "sequence must be positive")?;
         Some(
-            reader
-                .ok_or("Coord reader is missing")?
-                .envelope(&options.positional[0], sequence)
-                .await?,
+            envelope(
+                reader.ok_or("Coord reader is missing")?,
+                &options.positional[0],
+                sequence,
+            )
+            .await?,
         )
     } else {
         None
@@ -219,13 +218,29 @@ async fn execute(
     }
 }
 
-async fn run(config: Option<&Path>, args: &[OsString]) -> Result<(), Error> {
+pub struct Command {
+    name: String,
+    options: Options,
+}
+impl Command {
+    pub fn needs_history(&self) -> bool {
+        !matches!(self.name.as_str(), "list" | "pending")
+    }
+    pub async fn execute(
+        self,
+        reader: Option<&dyn RoomHistory>,
+        default_path: PathBuf,
+    ) -> Result<Value, Error> {
+        execute(reader, &self.name, self.options, default_path).await
+    }
+}
+pub fn parse(args: &[OsString]) -> Result<Option<Command>, Error> {
     if args.is_empty()
         || matches!(args, [help] if help == "--help")
         || matches!(args, [kind, help] if (kind == "proposals" || kind == "completion-notes") && help == "--help")
     {
         println!("{HELP}");
-        return Ok(());
+        return Ok(None);
     }
     let (command, rest) = match args {
         [kind, command, rest @ ..] if kind == "proposals" => (
@@ -237,43 +252,24 @@ async fn run(config: Option<&Path>, args: &[OsString]) -> Result<(), Error> {
         [kind, rest @ ..] if kind == "completion-notes" => ("completion-notes", rest),
         _ => return Err(crate::cli_spec::usage::COORD_PROPOSALS.into()),
     };
-    let options = options(command, rest)?;
-    let default_path = if let Some(config) = config {
-        crate::native_config::read(config)?
-            .data_dir
-            .ok_or("data directory is missing")?
-            .join("coord")
-            .join(LEDGER_NAME)
-    } else {
-        std::env::var_os("SAFEYOLO_COORD_DATA_DIR")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| {
-                PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
-                    .join(".safeyolo/data/coord")
-            })
-            .join(LEDGER_NAME)
-    };
-    let reader = if matches!(command, "list" | "pending") {
-        None
-    } else if let Some(config) = config {
-        Some(Reader::Operator(OperatorCoord::open(config)?))
-    } else {
-        Some(Reader::Agent(Client::default()))
-    };
-    let result = execute(reader.as_ref(), command, options, default_path).await;
-    if let Some(reader) = reader {
-        reader.shutdown().await;
-    }
-    if config.is_none() {
-        crate::operator_output::json(&result?)?;
-    } else {
-        crate::operator_output::coord(&result?)?;
-    }
-    Ok(())
+    Ok(Some(Command {
+        name: command.to_owned(),
+        options: options(command, rest)?,
+    }))
 }
-pub async fn run_operator(config: &Path, args: &[OsString]) -> Result<(), Error> {
-    run(Some(config), args).await
-}
+
 pub async fn run_agent(args: &[OsString]) -> Result<(), Error> {
-    run(None, args).await
+    let Some(command) = parse(args)? else {
+        return Ok(());
+    };
+    let path = std::env::var_os("SAFEYOLO_COORD_DATA_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".safeyolo/data/coord")
+        })
+        .join(LEDGER_NAME);
+    safeyolo_operator_cli::operator_output::json(
+        &command.execute(Some(&Client::default()), path).await?,
+    )?;
+    Ok(())
 }

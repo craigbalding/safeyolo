@@ -14,7 +14,7 @@ const COLLECTION_TIME: Duration = Duration::from_secs(2);
 /// Canonical refusal details also let guided operator edits refresh a stale
 /// preview. An HTTP failure remains distinct from an absent response.
 #[derive(Debug)]
-pub(crate) struct ApiError {
+pub struct ApiError {
     pub status: u16,
     pub body: Value,
     request_id: Option<String>,
@@ -111,14 +111,14 @@ impl std::fmt::Display for ApiError {
 impl std::error::Error for ApiError {}
 impl Drop for ApiError {
     fn drop(&mut self) {
-        crate::credentials::wipe_json(&mut self.body);
+        safeyolo_python_json::wipe_json(&mut self.body);
         if let Some(value) = &mut self.diagnostic {
-            crate::credentials::wipe_json(value);
+            safeyolo_python_json::wipe_json(value);
         }
     }
 }
 
-pub(crate) fn tool_failure(error: &Error) -> Value {
+pub fn tool_failure(error: &Error) -> Value {
     if let Some(error) = error.downcast_ref::<ApiError>() {
         return error.details();
     }
@@ -133,7 +133,7 @@ fn clean(text: &str, token: &str) -> String {
     } else {
         text.replace(token, "<redacted>")
     };
-    crate::network_guard::sanitize_with_limit(&crate::coord_timeline::redact_text(&text), 1024)
+    safeyolo_audit_log::sanitize_with_limit(&crate::display_text::redact_text(&text), 1024)
 }
 
 /// Reuse the existing secret-pattern display protection, also removing named
@@ -148,7 +148,7 @@ pub(super) fn protect(value: &mut Value, token: &str) -> bool {
         limited: &mut bool,
     ) {
         if depth > 12 || *remaining == 0 {
-            crate::credentials::wipe_json(value);
+            safeyolo_python_json::wipe_json(value);
             *value = json!("<omitted: diagnostic limit>");
             *limited = true;
             return;
@@ -167,7 +167,7 @@ pub(super) fn protect(value: &mut Value, token: &str) -> bool {
             Value::Array(values) => {
                 if values.len() > 128 {
                     for value in &mut values[128..] {
-                        crate::credentials::wipe_json(value);
+                        safeyolo_python_json::wipe_json(value);
                     }
                     values.truncate(128);
                     *limited = true;
@@ -220,7 +220,7 @@ pub(super) fn protect(value: &mut Value, token: &str) -> bool {
                             | "private_key"
                             | "credentials"
                     ) {
-                        crate::credentials::wipe_json(&mut value);
+                        safeyolo_python_json::wipe_json(&mut value);
                         value = json!("<redacted>");
                     } else {
                         visit(&mut value, token, depth + 1, remaining, limited);
@@ -257,7 +257,7 @@ pub(super) fn protect(value: &mut Value, token: &str) -> bool {
         if value["events"].is_array() {
             small["events"] = json!([]);
         }
-        crate::credentials::wipe_json(value);
+        safeyolo_python_json::wipe_json(value);
         *value = small;
         limited = true;
     }
@@ -329,7 +329,7 @@ pub(super) async fn collect(
                     || !reply.value["events"].is_array()
                 {
                     result["collection_state"] = json!("invalid_response");
-                    crate::credentials::wipe_json(&mut reply.value);
+                    safeyolo_python_json::wipe_json(&mut reply.value);
                     break;
                 }
                 // Success bodies also need bounded disclosure before entering
@@ -346,7 +346,7 @@ pub(super) async fn collect(
         }
     }
     if result.to_string().len() > MAX_OUTPUT_BYTES {
-        crate::credentials::wipe_json(&mut result["evidence"]);
+        safeyolo_python_json::wipe_json(&mut result["evidence"]);
         result["evidence"] = Value::Null;
         result["evidence_limited"] = json!(true);
     }

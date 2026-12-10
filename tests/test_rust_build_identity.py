@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import shutil
 import subprocess
@@ -9,7 +10,55 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import pytest
+
 REPO = Path(__file__).resolve().parents[1]
+
+
+@pytest.mark.parametrize("coord_only", [False, True])
+@pytest.mark.parametrize("failure", [False, True])
+def test_guest_builder_selects_coord_without_building_guest_command(tmp_path, coord_only, failure):
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    shutil.copy2(REPO / "scripts/build_guest_command.sh", scripts)
+    compiler = scripts / "cargo_with_space.sh"
+    compiler.write_text(
+        '#!/bin/bash\nset -eu\nprintf "%s\\n" "$*" >> "$BUILD_CALLS"\n'
+        'if [[ "$BUILD_FAILURE" == true ]]; then exit 31; fi\n'
+        'case "$*" in\n'
+        '  *guest/command/Cargo.toml*) name=safeyolo-guest ;;\n'
+        '  *"--bin safeyolo-coord"*) name=safeyolo-coord ;;\n'
+        '  *) exit 32 ;;\nesac\n'
+        'mkdir -p "$CARGO_TARGET_DIR/fixture-linux/release"\n'
+        'printf "%s\\n" "$name bytes" > "$CARGO_TARGET_DIR/fixture-linux/release/$name"\n'
+    )
+    compiler.chmod(0o755)
+    calls = tmp_path / "calls"
+    revision = "0123456789abcdef0123456789abcdef01234567"
+    environment = dict(os.environ, SAFEYOLO_BUILD_REVISION=revision,
+                       SAFEYOLO_GUEST_TARGET="fixture-linux", SAFEYOLO_BUILD_PROFILE="production",
+                       CARGO_TARGET_DIR=str(tmp_path / "host"),
+                       SAFEYOLO_GUEST_TARGET_DIR=str(tmp_path / "guest"),
+                       BUILD_CALLS=str(calls), BUILD_FAILURE=str(failure).lower())
+    result = subprocess.run(["bash", str(scripts / "build_guest_command.sh"),
+                             *(["--coord-only"] if coord_only else [])],
+                            capture_output=True, text=True, env=environment)
+    commands = calls.read_text().splitlines()
+    assert result.returncode == (31 if failure else 0), result.stderr
+    assert ("guest/command/Cargo.toml" in commands[0]) is not coord_only
+    if failure:
+        assert not list((tmp_path / "guest").rglob("*.version"))
+        return
+    assert len(commands) == (1 if coord_only else 2)
+    assert "--bin safeyolo-coord" in commands[-1]
+    names = ["safeyolo-coord"] if coord_only else ["safeyolo-guest", "safeyolo-coord"]
+    for name in names:
+        binary = tmp_path / "guest/fixture-linux/release" / name
+        assert binary.read_text() == f"{name} bytes\n"
+        assert binary.with_suffix(".version").read_text() == f"{name} 0.1.0 commit={revision} profile=production\n"
+        assert binary.with_suffix(".sha256").read_text().strip() == hashlib.sha256(binary.read_bytes()).hexdigest()
+    if coord_only:
+        assert not (tmp_path / "guest/fixture-linux/release/safeyolo-guest").exists()
 
 
 @unittest.skipUnless(shutil.which("rustc"), "Rust compiler is required for build identity checks")

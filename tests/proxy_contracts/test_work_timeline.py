@@ -577,7 +577,7 @@ def test_real_handoff_review_restart_and_interface_agreement(instance):
                                     capture_output=True, timeout=15, env=live.environment)
         assert redirected.returncode == 0 and "Work timeline" in redirected.stdout
         help_result = live.cli("coord", "work", "timeline", "--help")
-        assert help_result.returncode == 0 and "--after" in help_result.stdout and "unknown" in help_result.stdout
+        assert help_result.returncode == 0 and "--after" in help_result.stdout and "unchanged" in help_result.stdout
         assert stored_counts(live) == counts
 
 

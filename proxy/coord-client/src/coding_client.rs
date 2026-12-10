@@ -207,7 +207,7 @@ pub fn configure(home: &Path, client: &str, mode: &str, remove: bool) -> Result<
         if remove && mode == "host-vault" && auth.try_exists()? {
             std::fs::remove_file(&auth)?;
         }
-        crate::guest_commands::write_json(&directory_path.join("settings.json"), &config)?;
+        crate::state_files::write_json(&directory_path.join("settings.json"), &config)?;
     }
     Ok(())
 }
@@ -282,11 +282,7 @@ pub(crate) fn codex_api_key_arguments(args: &[OsString]) -> Result<&'static [&'s
             .get("model_provider")
             .and_then(Item::as_str)
             .is_none_or(|provider| provider == "openai")
-        && crate::subscription_login::inspect(
-            &home.join(".codex/auth.json"),
-            crate::subscription_login::Client::Codex,
-        )["kind"]
-            == "API key"
+        && crate::client_login::codex_api_key(&home.join(".codex/auth.json"))
     {
         // Codex 0.172's implicit provider sends API-key model discovery to
         // ChatGPT. An explicit API endpoint uses its bundled models instead.
@@ -319,8 +315,8 @@ pub(crate) async fn authenticate(
         let token = services["authorized"][client]["token"]
             .as_str()
             .filter(|token| token.starts_with("sgw_") && !token.chars().any(char::is_whitespace))
-            .map(crate::credentials::Secret::new);
-        crate::credentials::wipe_json(&mut services);
+            .map(safeyolo_inspection::secret::Secret::new);
+        safeyolo_python_json::wipe_json(&mut services);
         let token = token.ok_or_else(|| { trace.event(Stage::AuthorizationMissing,None); "selected client service is not authorized; run agent auth NAME on the host, then relaunch" })?;
         if client == "codex" {
             for name in ["OPENAI_API_KEY", "CODEX_API_KEY", "OPENAI_BASE_URL"] {

@@ -206,7 +206,7 @@ pub(crate) fn parse(envelope: &Value) -> Result<Parsed, Error> {
     {
         return Ok(result);
     }
-    let Ok(document) = crate::policy::parse_json(payload, true) else {
+    let Ok(document) = safeyolo_python_json::document::parse_json(payload, true) else {
         return Ok(result);
     };
     let Some(values) = document["candidates"].as_array() else {

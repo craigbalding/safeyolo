@@ -1,6 +1,6 @@
 //! Native work uses the existing checkpoint and canonical operation receipts.
 use super::*;
-use crate::coord_rooms::work::actions::Action;
+use crate::work_action::Action;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

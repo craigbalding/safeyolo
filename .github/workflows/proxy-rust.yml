@@ -75,6 +75,7 @@ env:
   # The guard also waits for Cargo exit. Its default 15-second poll delays
   # short warm commands on these jobs.
   SAFEYOLO_CARGO_SPACE_POLL_SECONDS: "1"
+  SAFEYOLO_COORD_TEST_BINARY: ${{ github.workspace }}/proxy/target/release/safeyolo-coord
 
 concurrency:
   # Keep scheduled and manual contracts independent of quick branch/PR updates.
@@ -270,6 +271,8 @@ jobs:
       guest: ${{ steps.changes.outputs.guest }}
       dispatch: ${{ steps.changes.outputs.dispatch }}
       executor: ${{ steps.changes.outputs.executor }}
+      policy: ${{ steps.changes.outputs.policy }}
+      coord: ${{ steps.changes.outputs.coord }}
       storage_components_only: ${{ steps.changes.outputs.storage_components_only }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -286,11 +289,46 @@ jobs:
         id: changes
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          EVENT: ${{ github.event_name }}
         run: |
+          full_selection() {
+            for check in rust guest macos linux executor dispatch; do echo "$check=true" >> "$GITHUB_OUTPUT"; done
+          }
           if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
-            BASE=HEAD~1
+            full_selection
+            exit 0
           fi
-          git diff --no-renames --name-only "$BASE" HEAD > "$RUNNER_TEMP/changed-paths"
+          revisions=("$BASE" HEAD)
+          if [ "$EVENT" = pull_request ]; then revisions=("$BASE...HEAD"); fi
+          # --no-renames retains both old and new consumers for a moved file.
+          if ! git diff --no-renames --name-only "${revisions[@]}" > "$RUNNER_TEMP/changed-paths"; then
+            full_selection
+            exit 0
+          fi
+          policy_only=true
+          coord_only=true
+          while IFS= read -r path; do
+            case "$path" in
+              proxy/src/policy/budgets.rs) ;;
+              *) policy_only=false ;;
+            esac
+            case "$path" in
+              proxy/coord-client/*|proxy/coord/*) ;;
+              *) coord_only=false ;;
+            esac
+          done < "$RUNNER_TEMP/changed-paths"
+          if [ ! -s "$RUNNER_TEMP/changed-paths" ]; then full_selection; exit 0; fi
+          if [ "$policy_only" = true ]; then echo 'policy=true' >> "$GITHUB_OUTPUT"; exit 0; fi
+          if [ "$coord_only" = true ]; then echo 'coord=true' >> "$GITHUB_OUTPUT"; exit 0; fi
+          # Shared build inputs and unclassified paths retain integration proof.
+          while IFS= read -r path; do
+            case "$path" in
+              */Cargo.toml|*/Cargo.lock|.cargo/*|rust-toolchain*|proxy/rust-toolchain.toml|scripts/rust_build_identity.rs|scripts/cargo_with_space.sh|.github/workflows/ci.yml|.github/workflows/proxy-rust.yml|.github/workflows/guest-test-inputs.yml)
+                full_selection; exit 0 ;;
+              proxy/*|host-executor/*|guest/command/*|jobs/*|vm/*|site/*|website/*|docs/*|README.md|SECURITY.md|AGENTS.md|LICENSE|cli/tests/*|tests/proxy_contracts/*|tests/blackbox/*|tests/reference/safeyolo/*|tests/test_*|cli/src/safeyolo/agent_context/skills/safeyolo/scripts/host-operation.py|scripts/build_host_executor.py|scripts/build_host_packages.py|scripts/build_hyperlight_jobs.py|scripts/build_guest_command.sh|scripts/install_native*|scripts/rust_cache_command.sh|scripts/prune_ci_cargo_cache.py|scripts/cargo_cache_source_times.py|.github/workflows/dispatch-publication.yml|.github/workflows/pages.yml) ;;
+              *) full_selection; exit 0 ;;
+            esac
+          done < "$RUNNER_TEMP/changed-paths"
           # Include the archive's embedded files and its shared build helpers.
           if grep -Eq '^(host-executor/|proxy/tests/fixtures/host_execution/|scripts/(build_host_executor\.py|build_host_packages\.py|rust_build_identity\.rs|cargo_with_space\.sh|rust_cache_command\.sh|prune_ci_cargo_cache\.py|cargo_cache_source_times\.py)$|proxy/rust-toolchain\.toml$|cli/src/safeyolo/agent_context/skills/safeyolo/scripts/host-operation\.py$|docs/host-operations\.md$|tests/test_host_executor_archive\.py$|LICENSE$|\.cargo/|rust-toolchain(\.toml)?$|\.github/workflows/(proxy-rust|guest-test-inputs|ci)\.yml$)' "$RUNNER_TEMP/changed-paths"; then
             echo 'executor=true' >> "$GITHUB_OUTPUT"
@@ -298,7 +336,7 @@ jobs:
             echo 'ERROR: changed-path matcher failed' >&2
             exit 2
           fi
-          if grep -Eq '^(tests/blackbox/(installed_guest_proxy_relay\.py|fixtures/relay_h2_client\.go)$|proxy/|host-executor/|jobs/|scripts/build_hyperlight_jobs\.py$|tests/proxy_contracts/test_(native_policy_cli|native_human_cli|native_host_journeys|first_agent_launch)\.py$|tests/test_proxy_rust_coord_fixture\.py$|scripts/((cargo_with_space|rust_cache_command)\.sh|prune_ci_cargo_cache\.py|cargo_cache_source_times\.py)$|\.github/workflows/(proxy-rust|guest-test-inputs|ci)\.yml$)' "$RUNNER_TEMP/changed-paths"; then
+          if grep -Eq '^(tests/blackbox/(installed_guest_proxy_relay\.py|fixtures/relay_h2_client\.go)$|proxy/|host-executor/|jobs/|scripts/build_hyperlight_jobs\.py$|tests/proxy_contracts/|tests/test_proxy_rust_coord_fixture\.py$|scripts/((cargo_with_space|rust_cache_command)\.sh|prune_ci_cargo_cache\.py|cargo_cache_source_times\.py)$|\.github/workflows/(proxy-rust|guest-test-inputs|ci)\.yml$)' "$RUNNER_TEMP/changed-paths"; then
             echo 'rust=true' >> "$GITHUB_OUTPUT"
           elif [ "$?" -ne 1 ]; then
             echo 'ERROR: changed-path matcher failed' >&2
@@ -341,12 +379,149 @@ jobs:
             echo 'storage_components_only=true' >> "$GITHUB_OUTPUT"
           fi
 
+  policy-control:
+    name: Policy budget contracts
+    needs: native-changes
+    if: needs.native-changes.outputs.policy == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      SAFEYOLO_BUILD_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        ref: ${{ github.event.pull_request.head.sha || github.sha }}
+        fetch-depth: 0
+    - name: Install the pinned Rust toolchain
+      working-directory: proxy
+      run: |
+        rustup show active-toolchain
+        printf 'RUSTUP_TOOLCHAIN=%s\n' "$(rustup show active-toolchain | awk '{print $1}')" >> "$GITHUB_ENV"
+    - name: Restore Rust dependency cache
+      uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      with:
+        cmd-format: bash "${{ github.workspace }}/scripts/rust_cache_command.sh" {0}
+        workspaces: |
+          proxy -> target
+          guest/command -> target
+        shared-key: production-focused-pr
+        cache-bin: false
+        cache-on-failure: true
+    - name: Use the runner CPUs and warm incremental outputs
+      run: |
+        if [[ "$RUNNER_OS" == macOS ]]; then cpus=$(sysctl -n hw.logicalcpu); else cpus=$(nproc); fi
+        printf 'CARGO_BUILD_JOBS=%s\nCARGO_INCREMENTAL=1\n' "${CARGO_BUILD_JOBS:-$cpus}" >> "$GITHUB_ENV"
+    - name: Install uv
+      uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
+      with:
+        version: 0.12.8
+        prune-cache: true
+    - name: Install the focused contract test environment
+      run: |
+        uv python install 3.12
+        uv sync --frozen --group dev --python 3.12
+    - name: Build only the production proxy
+      run: scripts/cargo_with_space.sh build --release --locked --manifest-path proxy/Cargo.toml --bin safeyolo-proxy --message-format=json > "$RUNNER_TEMP/policy-build.json"
+    - name: Test budget enforcement and Agent API boundaries
+      env:
+        SAFEYOLO_RUST_PROXY: ${{ github.workspace }}/proxy/target/release/safeyolo-proxy
+      run: uv run --frozen pytest -q tests/proxy_contracts/test_agent_api_budgets.py tests/proxy_contracts/test_connect_budgets.py --basetemp "$RUNNER_TEMP/policy-budget-contracts"
+  coord-client:
+    name: Coord client contracts (${{ matrix.os }})
+    needs: native-changes
+    if: needs.native-changes.outputs.coord == 'true'
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+        - ubuntu-latest
+        - macos-latest
+    timeout-minutes: 30
+    env:
+      SAFEYOLO_BUILD_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        ref: ${{ github.event.pull_request.head.sha || github.sha }}
+        fetch-depth: 0
+    - name: Install the pinned Rust toolchain
+      working-directory: proxy
+      run: |
+        rustup show active-toolchain
+        printf 'RUSTUP_TOOLCHAIN=%s\n' "$(rustup show active-toolchain | awk '{print $1}')" >> "$GITHUB_ENV"
+    - name: Restore Rust dependency cache
+      uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      with:
+        cmd-format: bash "${{ github.workspace }}/scripts/rust_cache_command.sh" {0}
+        workspaces: |
+          proxy -> target
+          guest/command -> target
+        shared-key: production-focused-pr
+        cache-bin: false
+        cache-on-failure: true
+    - name: Use the runner CPUs and warm incremental outputs
+      run: |
+        if [[ "$RUNNER_OS" == macOS ]]; then cpus=$(sysctl -n hw.logicalcpu); else cpus=$(nproc); fi
+        printf 'CARGO_BUILD_JOBS=%s\nCARGO_INCREMENTAL=1\n' "${CARGO_BUILD_JOBS:-$cpus}" >> "$GITHUB_ENV"
+    - name: Install uv
+      uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
+      with:
+        version: 0.12.8
+        prune-cache: true
+    - name: Install the focused contract test environment
+      run: |
+        uv python install 3.12
+        uv sync --frozen --group dev --python 3.12
+    - name: Test Coord implementation without root integration targets
+      run: scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-coord-client --lib
+    - name: Build Coord and its affected host API callers
+      run: scripts/cargo_with_space.sh build --release --locked --manifest-path proxy/Cargo.toml --bin safeyolo-coord --bin safeyolo --bin safeyolo-proxy
+        --message-format=json > "$RUNNER_TEMP/coord-build.json"
+    - name: Test native MCP input, output and refusal contracts
+      env:
+        SAFEYOLO_COORD_TEST_BINARY: ${{ github.workspace }}/proxy/target/release/safeyolo-coord
+      run: uv run --frozen pytest -q cli/tests/test_coord_mcp_adapter.py --basetemp "$RUNNER_TEMP/coord-client-contracts"
+    - name: Prepare the pinned NATS test binary
+      env:
+        SAFEYOLO_NATS_TEST_INSTANCE: quick-inputs
+        SAFEYOLO_COORD_DATA_DIR: ${{ runner.temp }}/nats-inputs
+      run: |
+        PYTHONPATH=tests/reference uv run --frozen python - <<'PYTHON'
+        import os
+        from safeyolo.coord.nats_runtime import ensure_binary
+
+        binary = ensure_binary()
+        with open(os.environ['GITHUB_ENV'], 'a') as environment:
+            environment.write(f'SAFEYOLO_COORD_NATS_BINARY={binary}\n')
+        PYTHON
+    - name: Test current native Coord bootstrap and refusal boundaries
+      env:
+        SAFEYOLO_NATIVE_CLI: ${{ github.workspace }}/proxy/target/release/safeyolo
+        SAFEYOLO_RUST_PROXY: ${{ github.workspace }}/proxy/target/release/safeyolo-proxy
+      run: uv run --frozen pytest -q tests/test_proxy_rust_coord_fixture.py --basetemp "$RUNNER_TEMP/coord-native-fixture"
+    - name: Prepare Linux guest and host supervision prerequisites
+      if: runner.os == 'Linux'
+      run: |-
+        sudo -n apt-get update -qq
+        sudo -n apt-get install -y -qq --no-install-recommends musl-tools uidmap
+        rustup target add "$(uname -m)-unknown-linux-musl"
+    - name: Test real MCP, work authority and host supervision without Rust test compilation
+      if: runner.os == 'Linux'
+      env:
+        SAFEYOLO_NATIVE_ARTIFACTS: ${{ github.workspace }}/proxy/target/release
+      run: uv run --frozen pytest -q tests/proxy_contracts/test_work_timeline.py --basetemp "$RUNNER_TEMP/coord-work-contracts"
+    - name: Build the changed guest Coord without a guest command
+      if: runner.os == 'Linux'
+      run: scripts/build_guest_command.sh --coord-only
+
   focused-pr:
     name: Native platform validation (Ubuntu)
     needs: native-changes
     if: >-
-      github.event_name == 'push' ||
-      (github.event_name == 'pull_request' && github.event.action != 'ready_for_review')
+      (needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.guest == 'true' || needs.native-changes.outputs.dispatch == 'true' || needs.native-changes.outputs.linux == 'true') &&
+      (github.event_name == 'push' ||
+      (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'))
     runs-on: ubuntu-latest
     env:
       SAFEYOLO_BUILD_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}

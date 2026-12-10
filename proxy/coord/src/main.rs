@@ -1,5 +1,5 @@
 //! Native agent Coord tools and model-turn supervisor; no operator credentials.
-use safeyolo_proxy::{Error, coord_tools::Client};
+use safeyolo_coord_client::{Error, coord_tools::Client};
 use serde_json::Value;
 use std::{ffi::OsString, io::Read, path::PathBuf};
 
@@ -18,7 +18,7 @@ async fn run() -> Result<(), Error> {
     let arguments: Vec<OsString> = std::env::args_os().skip(1).collect();
     match arguments.as_slice() {
         [kind, help] if kind == "client-auth" && help == "--help" => {
-            println!("{}", safeyolo_proxy::coding_client::HELP);
+            println!("{}", safeyolo_coord_client::coding_client::HELP);
         }
         [kind, home, client, mode, rest @ ..] if kind == "client-auth" => {
             let remove = match rest {
@@ -26,7 +26,7 @@ async fn run() -> Result<(), Error> {
                 [flag] if flag == "--remove-guest-auth" => true,
                 _ => return Err("unexpected client-auth option".into()),
             };
-            safeyolo_proxy::coding_client::configure(
+            safeyolo_coord_client::coding_client::configure(
                 &PathBuf::from(home),
                 client.to_str().ok_or("client must be text")?,
                 mode.to_str().ok_or("authentication must be text")?,
@@ -34,42 +34,42 @@ async fn run() -> Result<(), Error> {
             )?;
         }
         [kind, client, separator, command @ ..] if kind == "client-exec" && separator == "--" => {
-            safeyolo_proxy::coding_client::exec(
+            safeyolo_coord_client::coding_client::exec(
                 client.to_str().ok_or("client must be text")?,
                 command,
             )
             .await?;
         }
         [kind, rest @ ..] if kind == "codex-attention" => {
-            safeyolo_proxy::coord_codex_attention::run(rest).await?;
+            safeyolo_coord_client::coord_codex_attention::run(rest).await?;
         }
         [kind, rest @ ..] if kind == "acp-attention" => {
-            safeyolo_proxy::coord_acp_attention::run(rest).await?;
+            safeyolo_coord_client::coord_acp_attention::run(rest).await?;
         }
         [kind, rest @ ..] if kind == "claude-attention" => {
-            safeyolo_proxy::coord_claude_attention::run(rest).await?;
+            safeyolo_coord_client::coord_claude_attention::run(rest).await?;
         }
         [kind, rest @ ..] if kind == "claude-channel" => {
-            safeyolo_proxy::coord_tools::claude_channel(rest).await?;
+            safeyolo_coord_client::coord_tools::claude_channel(rest).await?;
         }
         [kind, help] if kind == "ssh-proxy" && help == "--help" => {
             println!(
                 "{}",
-                safeyolo_proxy::ssh_proxy::HELP.replace("safeyolo ", "safeyolo-coord ")
+                safeyolo_coord_client::ssh_proxy::HELP.replace("safeyolo ", "safeyolo-coord ")
             );
         }
         [kind, host, port] if kind == "ssh-proxy" => {
-            safeyolo_proxy::ssh_proxy::run(
+            safeyolo_coord_client::ssh_proxy::run(
                 host.to_str().ok_or("SSH host must be UTF-8")?,
                 port.to_str().ok_or("SSH port must be UTF-8")?.parse()?,
             )
             .await?;
         }
         [kind, ..] if kind == "completion-notes" || kind == "proposals" => {
-            safeyolo_proxy::factory_proposals::run_agent(&arguments).await?;
+            safeyolo_coord_client::factory_proposals::run_agent(&arguments).await?;
         }
         [kind, rest @ ..] if kind == "repo-map" => {
-            safeyolo_proxy::repo_map::run(rest)?;
+            safeyolo_coord_client::repo_map::run(rest)?;
         }
         [kind] if kind == "--version" => println!(
             "safeyolo-coord {} commit={} profile={}",
@@ -78,7 +78,7 @@ async fn run() -> Result<(), Error> {
             env!("SAFEYOLO_BUILD_PROFILE")
         ),
         [kind] if kind == "mcp" => {
-            return safeyolo_proxy::coord_tools::stdio(Client::default()).await;
+            return safeyolo_coord_client::coord_tools::stdio(Client::default()).await;
         }
         [kind, name] if kind == "call" => {
             let args = input()?;
@@ -91,11 +91,11 @@ async fn run() -> Result<(), Error> {
         }
         [kind, path] if kind == "inspect-state" => println!(
             "{}",
-            safeyolo_proxy::coord_supervisor::inspect(&PathBuf::from(path))?
+            safeyolo_coord_client::coord_supervisor::inspect(&PathBuf::from(path))?
         ),
         [kind, separator, args @ ..] if kind == "preflight" && separator == "--" => {
             let home = PathBuf::from(std::env::var_os("HOME").ok_or("HOME is missing")?);
-            safeyolo_proxy::coord_supervisor::preflight(
+            safeyolo_coord_client::coord_supervisor::preflight(
                 &home.join(".safeyolo/coord-supervisor.json"),
                 args,
             )
@@ -104,17 +104,18 @@ async fn run() -> Result<(), Error> {
         }
         [kind, path] if kind == "read-state" => println!(
             "{}",
-            serde_json::to_string(&safeyolo_proxy::coord_supervisor::State::load(
+            serde_json::to_string(&safeyolo_coord_client::coord_supervisor::State::load(
                 &PathBuf::from(path)
             )?)?
         ),
         [kind, path] if kind == "write-state" => {
-            let state: safeyolo_proxy::coord_supervisor::State = serde_json::from_value(input()?)?;
+            let state: safeyolo_coord_client::coord_supervisor::State =
+                serde_json::from_value(input()?)?;
             state.save(&PathBuf::from(path))?;
         }
         [kind, room, targets @ ..] if kind == "release-preview" => println!(
             "{}",
-            serde_json::to_string(&safeyolo_proxy::coord_supervisor::release_preview(
+            serde_json::to_string(&safeyolo_coord_client::coord_supervisor::release_preview(
                 input()?,
                 room.to_str().ok_or("room name must be UTF-8 text")?,
                 &targets
@@ -130,14 +131,16 @@ async fn run() -> Result<(), Error> {
             let generation = generation.to_str().ok_or("generation must be text")?;
             let invocation = invocation.to_str().ok_or("invocation must be text")?;
             if kind == "harness-prepare" {
-                safeyolo_proxy::coord_supervisor::harness_prepare(generation, invocation).await?;
+                safeyolo_coord_client::coord_supervisor::harness_prepare(generation, invocation)
+                    .await?;
             } else {
-                safeyolo_proxy::coord_supervisor::harness_stop(generation, invocation).await?;
+                safeyolo_coord_client::coord_supervisor::harness_stop(generation, invocation)
+                    .await?;
             }
         }
         [kind, separator, args @ ..] if kind == "harness-exec" && separator == "--" => {
             std::process::exit(
-                safeyolo_proxy::coord_supervisor::harness_exec(args.to_vec()).await?,
+                safeyolo_coord_client::coord_supervisor::harness_exec(args.to_vec()).await?,
             );
         }
         [kind, rest @ ..] if kind == "supervise" => {
@@ -172,7 +175,7 @@ async fn run() -> Result<(), Error> {
                 }
                 position += 1;
             }
-            return safeyolo_proxy::coord_supervisor::run(
+            return safeyolo_coord_client::coord_supervisor::run(
                 &config,
                 &state,
                 rest[position..].to_vec(),
@@ -184,7 +187,13 @@ async fn run() -> Result<(), Error> {
         [kind] if kind == "--help" || kind == "help" => println!(
             "safeyolo-coord mcp\nsafeyolo-coord call TOOL < ARGUMENTS_JSON\nsafeyolo-coord supervise [--config FILE] [--state FILE] [--once] [--confirm-fresh-identity] [-- HARNESS_ARGS...]\nsafeyolo-coord inspect-state FILE\nsafeyolo-coord stage-runtime HOME LINUX_EXECUTABLE\nsafeyolo-coord claude-state HOME [OPERATOR_HOME]\nsafeyolo-coord stage-mcp HOME codex|claude [--require-agent-local]\nsafeyolo-coord codex-state [--home HOME] [--mcp-launcher COMMAND] [--require-agent-local] [adopt|reset]\nsafeyolo-coord factory-stage CONFIG INSTRUCTIONS AGENT SNAPSHOT ROLE codex|pi\nsafeyolo-coord ordinary-stage CONFIG AGENT ROOMS COORDINATORS\nOmit OPERATOR_HOME from claude-state to stage guest defaults without reading host Claude state.\nMissing supervisor state requires --confirm-fresh-identity once, only when the configured identity or membership has never received targeted attention in any configured room. Valid checkpoints resume without confirmation. Clearing room messages does not reset attention.\nRuns tools and supervision inside the guest through its proxy and Agent API token. Staging runs on the operator host. Fresh Coord checkpoints only; uncertain work requires retained-history and working-tree inspection before repeated writes."
         ),
-        _ => return safeyolo_proxy::coord_setup::run(&arguments),
+        _ => {
+            return safeyolo_coord_client::coord_setup::run(
+                &arguments,
+                env!("SAFEYOLO_BUILD_REVISION"),
+                env!("SAFEYOLO_BUILD_PROFILE"),
+            );
+        }
     }
     Ok(())
 }

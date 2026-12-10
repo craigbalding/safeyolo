@@ -156,7 +156,7 @@ fn record_source(source: &mut Value, result: Result<Value, Error>) -> bool {
         }
         Err(error) => {
             source["availability"] = json!("unavailable");
-            let failure = crate::native_client::tool_failure(&error);
+            let failure = crate::agent_http::tool_failure(&error);
             source["error"] = failure["message"].clone();
             source["failure"] = failure;
             false

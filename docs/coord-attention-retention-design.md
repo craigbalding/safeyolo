@@ -29,8 +29,8 @@ The following are current source facts, rather than proposed behavior.
 | Agent API, `advance_over_retention_gap` | Loss **before projection** has a stable audit event and an atomic room-frontier update. `projection_sequence_was_lost` reads those audit outbox rows as correctness state. |
 | [Brief writes](../proxy/src/coord_rooms/brief.rs), `set` | Brief revision, current brief, edge, allocator, hint and operator ledger writes share one transaction. Brief history is immutable. |
 | [Room creation and grants](../proxy/src/coord_rooms.rs) | Each room stream retains at most 100,000 messages and seven days, with a 2 MiB message-size limit. Grant generations increase using the retained maximum `granted_at`. Permission changes can leave older rows active; receive queries select only the newest active generation. |
-| [MCP client](../proxy/src/coord_tools.rs), `Client::call` | `wait_for_coord` resolves every edge before returning `next_cursor`. One failed resolution returns no later cursor. |
-| [Supervisor](../proxy/src/coord_supervisor.rs), `accept_page` | The supervisor saves `safe_cursor` with its accepted objects. Returning a page does not acknowledge consumption to the server. |
+| [MCP client](../proxy/coord-client/src/coord_tools.rs), `Client::call` | `wait_for_coord` resolves every edge before returning `next_cursor`. One failed resolution returns no later cursor. |
+| [Supervisor](../proxy/coord-client/src/coord_supervisor.rs), `accept_page` | The supervisor saves `safe_cursor` with its accepted objects. Returning a page does not acknowledge consumption to the server. |
 
 Both native edge writers enqueue `attention-nats` rows. Message publication also
 sends a direct NATS hint. Source inspection at this base finds no native outbox

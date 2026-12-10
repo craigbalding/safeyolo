@@ -1,0 +1,42 @@
+[package]
+name = "safeyolo-coord-client"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.94"
+publish = false
+license-file = "../../LICENSE"
+
+[dependencies]
+safeyolo-inspection = { path = "../src/inspection" }
+safeyolo-operator-cli = { path = "../src/operator_cli" }
+safeyolo-audit-log = { path = "../src/audit" }
+safeyolo-python-json = { path = "../python-json" }
+safeyolo-coord-timeline = { path = "../coord-timeline" }
+base64 = "0.23"
+bytes = "1"
+http-body-util = "0.1"
+hyper = { version = "1.11", features = ["client", "server", "http1", "http2"] }
+hyper-util = { version = "0.1.20", features = ["tokio"] }
+libc = "0.2"
+percent-encoding = "2"
+regex = "1"
+ring = "0.17"
+rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-native-certs = "0.8"
+schemars = "1.2.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order", "arbitrary_precision", "raw_value"] }
+tempfile = "3"
+toml_edit = "0.25"
+tree-sitter = "=0.25.10"
+tree-sitter-python = "=0.25.0"
+time = { version = "0.3", features = ["parsing", "formatting"] }
+tokio = { version = "1", features = ["fs", "io-std", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
+futures-util = "0.3"
+tokio-rustls = { version = "0.26.5", default-features = false, features = ["ring", "tls12"] }
+unicode-normalization = "0.1"
+zeroize = "1"
+uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["test-util"] }

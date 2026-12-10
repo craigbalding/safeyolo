@@ -2,7 +2,6 @@
 
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
-use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::Caller;
@@ -17,38 +16,18 @@ use crate::{
 
 pub(crate) mod receipts;
 
-#[derive(schemars::JsonSchema, Clone, Serialize, Deserialize)]
-#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
-#[schemars(extend("x-scope" = "One granted target and current expected run", "x-lifetime" = "Operation receipts retain uncertain/completed results; authority is rechecked at execution", "x-effects" = "Inspection, guest commands/logs/probes, lifecycle or attributed factory direction, as selected by the action variant.", "x-dependencies" = "Current support grant, owning instance, target identity, runtime/control and peer transport when remote", "x-gaps" = "A valid action alone does not authorize its target or prove runtime readiness."))]
-pub(crate) enum Action {
-    Inspect,
-    FactoryState {
-        factory: String,
-        snapshot_id: String,
-    },
-    FactoryDirection {
-        factory: String,
-        snapshot_id: String,
-        kind: String,
-        text: String,
-    },
-    GuestCommand {
-        command: String,
-        timeout_seconds: u64,
-    },
-    GuestLog {
-        path: String,
-    },
-    GuestProbe {
-        timeout_seconds: u64,
-    },
-    Lifecycle {
-        operation: Lifecycle,
-    },
-}
+pub(crate) use safeyolo_coord_client::capability_inputs::{
+    SupportAction as Action, SupportRequest as Request,
+};
 
-impl Action {
-    pub(crate) fn validate(&self) -> Result<(), Error> {
+pub(crate) trait SupportActionChecks {
+    fn validate(&self) -> Result<(), Error>;
+    fn permitted(&self, grant: &Grant) -> bool;
+    fn permission(&self) -> Self;
+    fn name(&self) -> &'static str;
+}
+impl SupportActionChecks for Action {
+    fn validate(&self) -> Result<(), Error> {
         if let Action::FactoryDirection { text, .. } = self
             && (text.trim().is_empty() || text.len() > 256 * 1024)
         {
@@ -98,7 +77,7 @@ impl Action {
         Ok(())
     }
 
-    pub(crate) fn permitted(&self, grant: &Grant) -> bool {
+    fn permitted(&self, grant: &Grant) -> bool {
         if grant.diagnostics.is_some() {
             return false;
         }
@@ -162,17 +141,6 @@ impl Action {
             Self::Lifecycle { .. } => "lifecycle",
         }
     }
-}
-
-#[derive(schemars::JsonSchema, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct Request {
-    pub operation_id: String,
-    pub grant: String,
-    pub instance_id: Option<String>,
-    pub target_id: String,
-    pub expected_run: Option<String>,
-    pub operation: Action,
 }
 
 pub(crate) fn valid_operation_id(value: &str) -> bool {

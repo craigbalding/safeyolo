@@ -276,6 +276,36 @@ full suite or a product installation. Installed guest compositions use the
 
 ### Rust proxy development
 
+The `proxy/coord` package builds `safeyolo-coord`. Its implementation and
+private tests are in `proxy/coord-client`. The proxy keeps host launch,
+policy enforcement and operator credentials. Test the client library with
+`scripts/cargo_with_space.sh test --locked --manifest-path proxy/Cargo.toml -p safeyolo-coord-client --lib`.
+This command does not compile proxy integration targets or executables.
+
+For Coord wire and host supervision changes, build the matching executables:
+
+```sh
+scripts/cargo_with_space.sh build --release --locked --manifest-path proxy/Cargo.toml --bin safeyolo-coord --bin safeyolo --bin safeyolo-proxy
+export SAFEYOLO_COORD_TEST_BINARY="$PWD/proxy/target/release/safeyolo-coord"
+export SAFEYOLO_NATIVE_ARTIFACTS="$PWD/proxy/target/release"
+uv run --frozen pytest -q cli/tests/test_coord_mcp_adapter.py tests/proxy_contracts/test_work_timeline.py
+```
+
+Use the pinned NATS executable through `SAFEYOLO_COORD_NATS_BINARY` when it is
+already available. These Python journeys run the supplied native executables;
+editing the journeys requires no Rust compilation. Retained Rust integration
+tests also use `SAFEYOLO_COORD_TEST_BINARY` and check its source and profile.
+Cargo compiles every binary in a package for an integration target. An explicit
+`--test` filter alone does not isolate a production proxy build.
+
+An isolated `proxy/src/policy/budgets.rs` edit builds only `safeyolo-proxy`
+and runs the Agent API and CONNECT budget contracts. A Coord client edit runs
+the client library tests and the matching wire journeys. Shared build inputs,
+mixed changes and unknown paths retain the wider selected checks. Scheduled
+and manual integration runs keep the full contract coverage. A Linux guest
+Coord build can use `scripts/build_guest_command.sh --coord-only`; the default
+command still builds both guest executables.
+
 The installed CLI reads `config.toml` and `policy.toml` from its selected
 root. It selects that root's binaries, helper assets and process records.
 It does not generate `native.json`, select an old backend, install a wheel or

@@ -37,17 +37,6 @@ use std::{
 };
 
 #[cfg(target_os = "macos")]
-#[repr(C)]
-struct DarwinProcessInfo {
-    first_fields: [u32; 12],
-    command: [u8; 16],
-    name: [u8; 32],
-    other_fields: [u32; 5],
-    started_seconds: u64,
-    started_microseconds: u64,
-}
-
-#[cfg(target_os = "macos")]
 #[link(name = "proc")]
 unsafe extern "C" {
     fn proc_pidinfo(pid: i32, flavor: i32, arg: u64, buffer: *mut libc::c_void, size: i32) -> i32;
@@ -58,17 +47,12 @@ unsafe extern "C" {
 pub(crate) fn macos_process_token(pid: i64) -> Option<String> {
     macos_process_token_detail(pid).ok()
 }
-
 #[cfg(target_os = "macos")]
 fn macos_process_token_detail(pid: i64) -> Result<String, String> {
-    let pid = i32::try_from(pid)
-        .ok()
-        .filter(|pid| *pid > 0)
-        .ok_or_else(|| format!("stage=pid invalid_pid={pid}"))?;
     #[cfg(test)]
     if let Ok((fault_pid, Ok(fault))) =
         VZ_TEST_IDENTITY_FAULT.try_with(|(pid, path)| (*pid, std::fs::read_to_string(path)))
-        && fault_pid == pid
+        && i64::from(fault_pid) == pid
     {
         // Reproduce the retained lookup failure while the real helper and
         // its sockets remain live. Signal-zero still uses the operating system.
@@ -78,38 +62,7 @@ fn macos_process_token_detail(pid: i64) -> Result<String, String> {
             _ => panic!("invalid VZ test identity fault"),
         };
     }
-    let mut info = std::mem::MaybeUninit::<DarwinProcessInfo>::zeroed();
-    let size = std::mem::size_of::<DarwinProcessInfo>();
-    if size != 136 {
-        return Err(format!(
-            "stage=proc_pidinfo_layout expected=136 observed={size}"
-        ));
-    }
-    let returned = unsafe { proc_pidinfo(pid, 3, 0, info.as_mut_ptr().cast(), size as i32) };
-    if returned != size as i32 {
-        let errno = if returned <= 0 {
-            io::Error::last_os_error().raw_os_error()
-        } else {
-            None
-        };
-        return Err(format!(
-            "stage=proc_pidinfo return={returned} expected={size} errno={errno:?}"
-        ));
-    }
-    let info = unsafe { info.assume_init() };
-    if info.first_fields[3] != pid as u32
-        || info.started_seconds == 0
-        || info.started_microseconds >= 1_000_000
-    {
-        return Err(format!(
-            "stage=process_birth observed_pid={} seconds={} microseconds={}",
-            info.first_fields[3], info.started_seconds, info.started_microseconds
-        ));
-    }
-    Ok(format!(
-        "darwin:{pid}:{}:{}",
-        info.started_seconds, info.started_microseconds
-    ))
+    safeyolo_coord_client::process_identity::macos_process_token_detail(pid)
 }
 
 #[cfg(target_os = "macos")]

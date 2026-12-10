@@ -1,8 +1,21 @@
 //! The same supervisor with its checkpoint and decisions owned by the host.
 //! Harnesses still execute in their existing sandbox and credential context.
 use super::*;
+use crate::{
+    Error,
+    coord_tools::{Client, text},
+};
 use crate::{coord_rooms::work, host_platform};
 use rusqlite::OptionalExtension;
+use safeyolo_coord_timeline::supervisor::Report;
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+use std::{
+    ffi::OsString,
+    fs,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 #[derive(Clone)]
 pub struct Host {
@@ -198,7 +211,7 @@ impl Host {
             quote(&self.generation)
         );
         self.guest_control("harness-prepare", &invocation).await?;
-        state.invocation.as_mut().unwrap().guest_prepared = true;
+        state.invocation.as_mut().unwrap().mark_guest_prepared();
         state.save(path)?;
         // This is the existing sandbox transport, with privately owned pipes.
         Ok(
@@ -237,9 +250,7 @@ impl Host {
         if let Some(owned) = &state.owned_process {
             stop_transport(owned).await?;
         }
-        if invocation.guest_prepared
-            && invocation.host_generation.as_deref() == Some(&self.generation)
-        {
+        if invocation.guest_prepared() && invocation.host_generation() == Some(&self.generation) {
             self.guest_control("harness-stop", &invocation.observation.id)
                 .await?;
         }
@@ -288,7 +299,7 @@ impl Host {
 fn signal_host_process(owned: &Owned, number: i32) -> Result<(), Error> {
     #[cfg(target_os = "linux")]
     {
-        process::terminate(owned, number)
+        terminate(owned, number)
     }
     #[cfg(not(target_os = "linux"))]
     {
@@ -344,7 +355,7 @@ pub(crate) fn retain_checkpoint(root: &Path, name: &str) -> Result<(), Error> {
     if !source.try_exists()? {
         return Ok(());
     }
-    let _lock = process::lock(&source)?;
+    let _lock = lock(&source)?;
     let mut state = State::read_existing(&source)?;
     state.owned_process = None;
     state.invocation = None;
@@ -369,7 +380,7 @@ pub(crate) async fn run(root: &Path, name: &str, record: &Value) -> Result<(), E
     let config: Config = serde_json::from_value(record["coord_supervisor_config"].clone())?;
     config.validate()?;
     let path = state_path(root, name);
-    let _lock = process::lock(&path)?;
+    let _lock = lock(&path)?;
     let state = State::load_for_start(&path, record["confirm_fresh_identity"] == true)?;
     let native = crate::native_config::read(&host_platform::config_path())?;
     let mut supervisor = Supervisor {
@@ -392,9 +403,9 @@ pub(crate) async fn run(root: &Path, name: &str, record: &Value) -> Result<(), E
             })
             .collect::<Result<_, _>>()?,
         initial_preflight_complete: false,
-        host: Some(host),
+        host: Some(std::sync::Arc::new(host)),
     };
-    process::recover_supervisor(&mut supervisor).await?;
+    recover_supervisor(&mut supervisor).await?;
     // Confirmation belongs to the first checkpoint creation. A later killed
     // dispatcher must not recreate a lost established checkpoint as fresh.
     crate::host_lifecycle::update_launch(
@@ -489,11 +500,11 @@ pub(crate) async fn guard(root: &Path, name: &str, record: &Value) -> Result<i32
             // protected launch owner must recover them before reporting stop.
             let host = Host::new(root, name, &current)?;
             let path = state_path(root, name);
-            let _lock = process::lock(&path)?;
+            let _lock = lock(&path)?;
             let mut state =
                 State::load_for_start(&path, current["confirm_fresh_identity"] == true)?;
             host.stop_invocation(&state).await?;
-            process::finish_host_recovery(&mut state, &path)?;
+            finish_host_recovery(&mut state, &path)?;
             crate::host_lifecycle::update_launch(
                 name,
                 launch,
@@ -585,17 +596,58 @@ pub(crate) async fn stop(name: &str, record: &Value) -> Result<(), Error> {
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
     let path = state_path(&root, name);
-    let _lock = process::lock(&path)?;
+    let _lock = lock(&path)?;
     if path.try_exists()? {
         let mut state = State::read_existing(&path)?;
         Host::new(&root, name, record)?
             .stop_invocation(&state)
             .await?;
-        process::finish_host_recovery(&mut state, &path)?;
+        finish_host_recovery(&mut state, &path)?;
     }
     crate::host_lifecycle::update_launch(
         name,
         launch,
         &serde_json::Map::from_iter([("state".into(), json!("stopped"))]),
     )
+}
+
+impl SupervisorHost for Host {
+    fn verify(&self) -> Result<(), Error> {
+        Host::verify(self)
+    }
+    fn generation(&self) -> &str {
+        Host::generation(self)
+    }
+    fn preflight<'a>(
+        &'a self,
+        args: &'a [OsString],
+    ) -> futures_util::future::BoxFuture<'a, Result<(), Error>> {
+        Box::pin(Host::preflight(self, args))
+    }
+    fn client_trace(&self, id: &str, client: &str) -> crate::client_observations::Trace {
+        Host::client_trace(self, id, client)
+    }
+    fn spawn<'a>(
+        &'a self,
+        state: &'a mut State,
+        path: &'a Path,
+        args: &'a [OsString],
+        resuming: bool,
+    ) -> futures_util::future::BoxFuture<'a, Result<tokio::process::Child, Error>> {
+        Box::pin(Host::spawn(self, state, path, args, resuming))
+    }
+    fn stop_invocation<'a>(
+        &'a self,
+        state: &'a State,
+    ) -> futures_util::future::BoxFuture<'a, Result<(), Error>> {
+        Box::pin(Host::stop_invocation(self, state))
+    }
+    fn record(
+        &self,
+        room: String,
+        report: Report,
+        blocker: Option<BlockingInvocation>,
+    ) -> futures_util::future::BoxFuture<'_, ()> {
+        Box::pin(Host::record(self, room, report, blocker))
+    }
 }

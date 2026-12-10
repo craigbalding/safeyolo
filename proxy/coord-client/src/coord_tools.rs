@@ -1,6 +1,6 @@
 //! Agent-facing Coord tools. All authority remains at the native Agent API.
 
-use crate::{Error, native_client::helper_timeout};
+use crate::{Error, agent_http::helper_timeout};
 use hyper::Method;
 use serde_json::{Value, json};
 use std::{collections::HashSet, path::PathBuf, time::Duration};
@@ -339,7 +339,7 @@ impl Client {
             return github::read(self, args).await;
         }
         if name == "import_github_work" {
-            let reference = crate::coord_rooms::work::github::Reference::parse(text(args, "url")?)?;
+            let reference = crate::github_reference::Reference::parse(text(args, "url")?)?;
             let mut body = reference.create();
             if let Some(operation) = args.get("operation_id") {
                 body["operation_id"] = operation.clone();
@@ -361,7 +361,7 @@ impl Client {
         }
         if matches!(name, "read_approval" | "resolve_approval") {
             let id = text(args, "approval_id")?;
-            if !crate::approvals::pending::valid_id(id) {
+            if !crate::request_ids::valid_approval_id(id) {
                 return Err("invalid approval_id".into());
             }
             let path = format!("/approvals/{id}");
@@ -973,7 +973,7 @@ pub fn tools() -> Vec<Value> {
     add(
         "validate_policy_capability",
         "Check a proposed component form with its installed authoritative parser/validator and exact definition_version from discovery. Supply definition and value from the returned schema. No policy is read, changed, approved or activated. Full candidate assessment and current execution authority remain separate.",
-        json!({"definition":schemars::schema_for!(crate::policy::capabilities::Definition),"value":{},"definition_version":string}),
+        json!({"definition":schemars::schema_for!(crate::capability_inputs::Definition),"value":{},"definition_version":string}),
         &["definition", "value", "definition_version"],
     );
     add(
@@ -1462,12 +1462,12 @@ pub fn tools() -> Vec<Value> {
     for tool in &mut result {
         if tool["name"] == "support_operation" {
             tool["inputSchema"] = json!(schemars::schema_for!(
-                crate::peer_support::operations::Request
+                crate::capability_inputs::SupportRequest
             ));
         }
         if tool["name"] == "observe_support_capability" {
             tool["inputSchema"]["properties"]["request"] = json!(schemars::schema_for!(
-                crate::peer_support::operations::Request
+                crate::capability_inputs::SupportRequest
             ));
         }
 
@@ -1539,7 +1539,7 @@ async fn rpc(client: Client, request: Value) -> Option<Value> {
                     json!({"content":[{"type":"text","text":value.to_string()}],"structuredContent":value,"isError":false})
                 }
                 Err(error) => {
-                    let failure = crate::native_client::tool_failure(&error);
+                    let failure = crate::agent_http::tool_failure(&error);
                     let guidance = if failure["http_status"] == 503 {
                         "\nRead the installed safeyolo skill for this failure and continue permitted read-only investigation using the attached evidence and configured Agent API before reporting. Do not ask the operator to copy evidence already supplied here. Diagnosis does not retry the operation, authorize recovery or advance an attention cursor."
                     } else {

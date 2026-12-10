@@ -35,6 +35,12 @@ fn main() {
         PathBuf::from("github-checks/Cargo.toml"),
     ];
     sources(Path::new("src"), &mut paths);
+    sources(Path::new("coord-client/src"), &mut paths);
+    sources(Path::new("coord/src"), &mut paths);
+    paths.extend([
+        PathBuf::from("coord-client/Cargo.toml"),
+        PathBuf::from("coord/Cargo.toml"),
+    ]);
     sources(Path::new("vendor"), &mut paths);
     // Host package/schema types and their validators also back installed
     // capability discovery. Their changes must stale prior definition inputs.

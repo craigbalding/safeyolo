@@ -1,12 +1,12 @@
 //! Explicit external reads cannot mutate or delay the local work operations.
 use super::{Client, Error, segment, text};
-use crate::coord_rooms::work::github::Reference;
+use crate::github_reference::Reference;
 use serde_json::{Value, json};
 
 struct Services(Value);
 impl Drop for Services {
     fn drop(&mut self) {
-        crate::credentials::wipe_json(&mut self.0);
+        safeyolo_python_json::wipe_json(&mut self.0);
     }
 }
 
@@ -30,14 +30,11 @@ pub(super) async fn read(client: &Client, args: &Value) -> Result<Value, Error> 
     let reference = Reference::parse(work["external_ref"].as_str().unwrap_or(""))?;
     let acquired = async {
         let token = binding(client).await?;
-        let mut document = crate::native_client::gateway_json(
-            client.socket.as_deref(),
-            &reference.api_url,
-            &token,
-        )
-        .await?;
+        let mut document =
+            crate::agent_http::gateway_json(client.socket.as_deref(), &reference.api_url, &token)
+                .await?;
         let result = reference.metadata(&document);
-        crate::credentials::wipe_json(&mut document);
+        safeyolo_python_json::wipe_json(&mut document);
         // A revoked or replaced binding must not yield newly acquired metadata.
         if *binding(client).await? != *token {
             return Err("GitHub access changed during the read".into());
@@ -54,7 +51,7 @@ pub(super) async fn read(client: &Client, args: &Value) -> Result<Value, Error> 
             // Upstream bodies and transport errors are not external metadata.
             // Only a numeric HTTP status can cross this boundary.
             let status = error
-                .downcast_ref::<crate::native_client::RestStatusError>()
+                .downcast_ref::<crate::agent_http::RestStatusError>()
                 .map(|e| e.status);
             json!({"source":"github","status":"unavailable","url":reference.url,
                 "http_status":status,"reason":"GitHub metadata unavailable; check the caller's service access and transport"})

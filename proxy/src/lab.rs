@@ -255,7 +255,12 @@ fn stage(agent: &host_agents::Agent, lab: &Lab) -> Result<(), Error> {
             0o755,
         )?;
     }
-    crate::coord_setup::stage_runtime(&home, &root.join("assets/guest/safeyolo-coord"))?;
+    crate::coord_setup::stage_runtime(
+        &home,
+        &root.join("assets/guest/safeyolo-coord"),
+        env!("SAFEYOLO_BUILD_REVISION"),
+        env!("SAFEYOLO_BUILD_PROFILE"),
+    )?;
     stage_file(
         &managed.join("safeyolo-coord-mcp-launcher"),
         include_bytes!("../../contrib/safeyolo-coord-mcp-launcher.sh"),
