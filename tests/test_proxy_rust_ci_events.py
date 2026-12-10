@@ -1134,7 +1134,13 @@ def test_macos_incremental_outputs_survive_dependency_cache_cleanup(tmp_path, jo
     assert restore["with"]["path"] == save["with"]["path"] == "proxy/target\nguest/command/target\n"
     assert "${{ env.RUSTUP_TOOLCHAIN }}" in restore["with"]["key"]
     assert "${{ runner.arch }}" in restore["with"]["key"]
-    assert restore["with"]["key"].startswith(restore["with"]["restore-keys"])
+    restore_keys = restore["with"]["restore-keys"].splitlines()
+    assert len(restore_keys) == 2
+    assert restore["with"]["key"].startswith(restore_keys[0])
+    assert restore_keys[0].startswith(restore_keys[1])
+    assert restore_keys[1] == (
+        "native-macos-${{ github.job }}-${{ runner.arch }}-${{ env.RUSTUP_TOOLCHAIN }}-"
+    )
     assert "cache-primary-key" in save["with"]["key"]
     # An earlier failed check must still save useful compiler outputs; a skipped
     # restore or an exact cache hit must not create another cache entry.
@@ -1372,6 +1378,38 @@ def test_pr_change_selection_runs_the_matching_platform_checks(tmp_path, path, e
                                    capture_output=True, text=True, env=dict(os.environ, BASH_ENV=os.devnull))
         selected = expected.get("rust") == "true" or "if" not in prerequisite
         assert admission.returncode == (0 if selected else 1), (name, condition, admission.stderr)
+
+
+def test_pr_change_selection_keeps_both_paths_of_a_renamed_executor_input(tmp_path):
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=tmp_path, text=True).strip()
+
+    git("init", "-q")
+    original = tmp_path / "host-executor/examples/windows-starter.json"
+    original.parent.mkdir(parents=True)
+    original.write_bytes((WORKFLOW.parents[2] / "host-executor/examples/windows-starter.json").read_bytes())
+    git("add", ".")
+    git("-c", "user.name=Runner test", "-c", "user.email=runner@example.invalid",
+        "commit", "-qm", "executor input")
+    base = git("rev-parse", "HEAD")
+    destination = tmp_path / "site/renamed-starter.json"
+    destination.parent.mkdir()
+    original.rename(destination)
+    git("add", ".")
+    git("-c", "user.name=Runner test", "-c", "user.email=runner@example.invalid",
+        "commit", "-qm", "move executor input")
+    assert git("diff", "--name-status", base, "HEAD").startswith("R100\t")
+    step = next(step for step in rust_workflow()["jobs"]["native-changes"]["steps"]
+                if step.get("id") == "changes")
+    output = tmp_path / "outputs"
+    result = subprocess.run(["bash", "-e", "-c", step["run"]], cwd=tmp_path,
+                            capture_output=True, text=True,
+                            env=dict(os.environ, BASE=base, RUNNER_TEMP=str(tmp_path),
+                                     GITHUB_OUTPUT=str(output), BASH_ENV=os.devnull))
+    assert result.returncode == 0, result.stderr
+    assert dict(line.split("=", 1) for line in output.read_text().splitlines()) == {
+        "executor": "true", "rust": "true", "dispatch": "true", "macos": "true",
+    }
 
 
 @pytest.mark.parametrize("event,timeout_minutes", [

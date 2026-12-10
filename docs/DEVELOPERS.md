@@ -429,8 +429,10 @@ even when later checks fail, so correction rounds can reuse them.
 The macOS PR and overnight checks let Cargo use the available CPUs. They enable
 incremental compilation after the dependency cache action, which disables it.
 A separate native-output cache retains their workspace and incremental outputs,
-including after test failures. Its key separates jobs, architectures, toolchains,
-manifests, lockfiles and workflow settings; source revisions select new entries.
+including after test failures. Its primary key separates jobs, architectures,
+toolchains, manifests, lockfiles and workflow settings. Source revisions select
+new entries. Restore first selects matching build definitions, then falls back
+to outputs from the same job, architecture and pinned compiler.
 Cargo validates restored outputs and builds the checked-out candidate before
 tests run. Production profiles and the Cargo disk-space guard still apply.
 The full Rust lane uses the same implicit
