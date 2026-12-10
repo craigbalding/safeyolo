@@ -416,6 +416,21 @@ jobs:
           shared-key: production-focused-pr
           cache-bin: false
           cache-on-failure: true
+          cache-targets: false
+
+      - name: Restore Linux workspace outputs
+        if: needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.guest == 'true' || needs.native-changes.outputs.dispatch == 'true'
+        id: linux_rust_cache
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            proxy/target
+            guest/command/target
+          key: native-linux-${{ github.job }}-${{ runner.arch }}-${{ env.RUSTUP_TOOLCHAIN }}-${{ hashFiles('**/Cargo.lock', '**/Cargo.toml', '**/rust-toolchain.toml', '**/.cargo/config.toml', '.github/workflows/proxy-rust.yml', 'scripts/cargo_with_space.sh', 'scripts/build_guest_command.sh') }}-${{ github.event.pull_request.head.sha || github.sha }}
+          # Cargo checks the restored files against the selected build inputs.
+          restore-keys: |
+            native-linux-${{ github.job }}-${{ runner.arch }}-${{ env.RUSTUP_TOOLCHAIN }}-${{ hashFiles('**/Cargo.lock', '**/Cargo.toml', '**/rust-toolchain.toml', '**/.cargo/config.toml', '.github/workflows/proxy-rust.yml', 'scripts/cargo_with_space.sh', 'scripts/build_guest_command.sh') }}-
+            native-linux-${{ github.job }}-${{ runner.arch }}-${{ env.RUSTUP_TOOLCHAIN }}-
 
       - name: Record runner resources and enable incremental compilation
         if: needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.guest == 'true' || needs.native-changes.outputs.dispatch == 'true'
@@ -793,6 +808,15 @@ jobs:
           path: ${{ runner.temp }}/host-debug
           retention-days: 7
           if-no-files-found: ignore
+
+      - name: Save Linux workspace outputs
+        if: ${{ !cancelled() && steps.linux_rust_cache.outcome == 'success' && steps.linux_rust_cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            proxy/target
+            guest/command/target
+          key: ${{ steps.linux_rust_cache.outputs.cache-primary-key }}
 
   contracts:
     name: Overnight native contracts (${{ matrix.os }})
