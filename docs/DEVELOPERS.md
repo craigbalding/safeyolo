@@ -456,12 +456,21 @@ Each explicit workspace save runs before the dependency action's post-job
 cleanup. The Linux and executor jobs thus retain workspace and incremental
 outputs before that cleanup removes them.
 The workspace cache's primary key separates jobs, architectures,
-toolchains, manifests, lockfiles and workflow settings. Source revisions select
-new entries. Executor keys also separate operating systems and target triples.
+toolchains, manifests, lockfiles and workflow settings. Executor keys also
+separate operating systems and target triples. Source revisions reuse one
+immutable workspace entry while these build inputs stay compatible. This avoids
+saving another complete target for each revision. Cargo checks the current
+source and build stamp after every restore. A source change can therefore
+recompile a crate even on an exact cache hit. The first compatible cache remains
+the reuse point until its build inputs change or the cache expires.
 Restore first selects matching build definitions, then falls back
 to outputs from the same job, architecture and pinned compiler.
 Cargo validates restored outputs and builds the checked-out candidate before
 tests run. Production profiles and the Cargo disk-space guard still apply.
+The executor jobs log the native C compiler and cache-tool versions. Linux
+jobs also log the compiler, linker and C library package versions. After the
+build, each executor job records hashes of the bundled C libraries. These
+records help compare effective inputs across hosted and local builds.
 Native CI jobs set the guard's existing completion/space poll interval to one
 second. The default fifteen-second interval otherwise delays short warm Cargo
 commands after Cargo has finished. The reserve and emergency-stop behavior stay

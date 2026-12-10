@@ -1240,17 +1240,19 @@ def test_native_incremental_outputs_survive_dependency_cache_cleanup(tmp_path, j
     assert "${{ runner.arch }}" in restore["with"]["key"]
     assert "'scripts/prune_ci_cargo_cache.py'" in restore["with"]["key"]
     restore_keys = restore["with"]["restore-keys"].splitlines()
-    assert len(restore_keys) == 2
+    assert len(restore_keys) == 1
+    # Revisions reuse one immutable entry while build definitions stay compatible.
     assert restore["with"]["key"].startswith(restore_keys[0])
-    assert restore_keys[0].startswith(restore_keys[1])
+    assert "github.sha" not in restore["with"]["key"]
+    assert "pull_request.head.sha" not in restore["with"]["key"]
     if executor:
-        assert restore_keys[1] == (
+        assert restore_keys[0] == (
             "native-executor-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-"
             "${{ matrix.target }}-${{ env.RUSTUP_TOOLCHAIN }}-"
         )
         assert names.index("Build the Python-free target archive") < names.index(save["name"])
     else:
-        assert restore_keys[1] == (
+        assert restore_keys[0] == (
             f"native-{'linux' if platform == 'Linux' else 'macos'}-"
             "${{ github.job }}-${{ runner.arch }}-${{ env.RUSTUP_TOOLCHAIN }}-"
         )

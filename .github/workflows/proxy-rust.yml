@@ -143,9 +143,8 @@ jobs:
         uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: ${{ env.CARGO_TARGET_DIR }}
-          key: native-executor-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ matrix.target }}-${{ env.RUSTUP_TOOLCHAIN }}-${{ hashFiles('host-executor/Cargo.lock', 'host-executor/Cargo.toml', 'proxy/rust-toolchain.toml', '.cargo/config.toml', 'host-executor/.cargo/config.toml', '.github/workflows/proxy-rust.yml', 'scripts/cargo_with_space.sh', 'scripts/prune_ci_cargo_cache.py', 'scripts/build_host_executor.py') }}-${{ github.event.pull_request.head.sha || github.sha }}
+          key: native-executor-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ matrix.target }}-${{ env.RUSTUP_TOOLCHAIN }}-${{ hashFiles('host-executor/Cargo.lock', 'host-executor/Cargo.toml', 'proxy/rust-toolchain.toml', '.cargo/config.toml', 'host-executor/.cargo/config.toml', '.github/workflows/proxy-rust.yml', 'scripts/cargo_with_space.sh', 'scripts/prune_ci_cargo_cache.py', 'scripts/build_host_executor.py') }}
           restore-keys: |
-            native-executor-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ matrix.target }}-${{ env.RUSTUP_TOOLCHAIN }}-${{ hashFiles('host-executor/Cargo.lock', 'host-executor/Cargo.toml', 'proxy/rust-toolchain.toml', '.cargo/config.toml', 'host-executor/.cargo/config.toml', '.github/workflows/proxy-rust.yml', 'scripts/cargo_with_space.sh', 'scripts/prune_ci_cargo_cache.py', 'scripts/build_host_executor.py') }}-
             native-executor-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ matrix.target }}-${{ env.RUSTUP_TOOLCHAIN }}-
       - name: Use the runner CPUs for the executor build
         run: |
@@ -153,6 +152,18 @@ jobs:
           printf 'CARGO_BUILD_JOBS=%s\n' "${CARGO_BUILD_JOBS:-$cpus}" >> "$GITHUB_ENV"
           # Keep revision changes incremental after rust-cache exports zero.
           printf 'CARGO_INCREMENTAL=1\n' >> "$GITHUB_ENV"
+      - name: Record native C and cache tools
+        run: |
+          cc --version
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            ld --version
+            multiarch=$(cc -dumpmachine)
+            dpkg-query -W "gcc-13-$multiarch" "cpp-13-$multiarch" \
+              libgcc-13-dev "binutils-$multiarch" libc6-dev libc6 zstd tar
+          fi
+          tar --version
+          if command -v gtar; then gtar --version; fi
+          zstd --version
       - name: Check the shared contract
         run: |
           args=()
@@ -163,6 +174,18 @@ jobs:
         run: |
           python3 scripts/build_host_executor.py --target "$EXECUTOR_TARGET" \
             --output "$RUNNER_TEMP/safeyolo-host-executor-$EXECUTOR_TARGET.zip"
+      - name: Record bundled C library outputs
+        run: |
+          python3 - <<'PYTHON'
+          import hashlib
+          import os
+          from pathlib import Path
+          target = Path(os.environ["CARGO_TARGET_DIR"])
+          for library in sorted(target.glob("**/build/*/out/*.a")):
+              with library.open("rb") as source:
+                  digest = hashlib.file_digest(source, "sha256").hexdigest()
+              print(f"{digest}  {library.relative_to(target)}")
+          PYTHON
       - name: Retain the exact-source executor archive
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
@@ -465,10 +488,9 @@ jobs:
           path: |
             proxy/target
             guest/command/target
-          key: native-linux-${{ github.job }}-${{ runner.arch }}-${{ env.RUSTUP_TOOLCHAIN }}-${{ hashFiles('**/Cargo.lock', '**/Cargo.toml', '**/rust-toolchain.toml', '**/.cargo/config.toml', '.github/workflows/proxy-rust.yml', 'scripts/cargo_with_space.sh', 'scripts/prune_ci_cargo_cache.py', 'scripts/build_guest_command.sh') }}-${{ github.event.pull_request.head.sha || github.sha }}
+          key: native-linux-${{ github.job }}-${{ runner.arch }}-${{ env.RUSTUP_TOOLCHAIN }}-${{ hashFiles('**/Cargo.lock', '**/Cargo.toml', '**/rust-toolchain.toml', '**/.cargo/config.toml', '.github/workflows/proxy-rust.yml', 'scripts/cargo_with_space.sh', 'scripts/prune_ci_cargo_cache.py', 'scripts/build_guest_command.sh') }}
           # Cargo checks the restored files against the selected build inputs.
           restore-keys: |
-            native-linux-${{ github.job }}-${{ runner.arch }}-${{ env.RUSTUP_TOOLCHAIN }}-${{ hashFiles('**/Cargo.lock', '**/Cargo.toml', '**/rust-toolchain.toml', '**/.cargo/config.toml', '.github/workflows/proxy-rust.yml', 'scripts/cargo_with_space.sh', 'scripts/prune_ci_cargo_cache.py', 'scripts/build_guest_command.sh') }}-
             native-linux-${{ github.job }}-${{ runner.arch }}-${{ env.RUSTUP_TOOLCHAIN }}-
 
       - name: Record runner resources and enable incremental compilation
@@ -923,11 +945,10 @@ jobs:
           path: |
             proxy/target
             guest/command/target
-          key: native-macos-${{ github.job }}-${{ runner.arch }}-${{ env.RUSTUP_TOOLCHAIN }}-${{ hashFiles('**/Cargo.lock', '**/Cargo.toml', '**/rust-toolchain.toml', '**/.cargo/config.toml', '.github/workflows/proxy-rust.yml', 'scripts/cargo_with_space.sh', 'scripts/prune_ci_cargo_cache.py') }}-${{ github.event.pull_request.head.sha || github.sha }}
+          key: native-macos-${{ github.job }}-${{ runner.arch }}-${{ env.RUSTUP_TOOLCHAIN }}-${{ hashFiles('**/Cargo.lock', '**/Cargo.toml', '**/rust-toolchain.toml', '**/.cargo/config.toml', '.github/workflows/proxy-rust.yml', 'scripts/cargo_with_space.sh', 'scripts/prune_ci_cargo_cache.py') }}
           # Prefer matching build definitions. Cargo validates dependencies, flags
           # and source stamps when a workflow-only edit needs the compiler fallback.
           restore-keys: |
-            native-macos-${{ github.job }}-${{ runner.arch }}-${{ env.RUSTUP_TOOLCHAIN }}-${{ hashFiles('**/Cargo.lock', '**/Cargo.toml', '**/rust-toolchain.toml', '**/.cargo/config.toml', '.github/workflows/proxy-rust.yml', 'scripts/cargo_with_space.sh', 'scripts/prune_ci_cargo_cache.py') }}-
             native-macos-${{ github.job }}-${{ runner.arch }}-${{ env.RUSTUP_TOOLCHAIN }}-
 
       - name: Enable macOS incremental compilation
@@ -1300,11 +1321,10 @@ jobs:
           path: |
             proxy/target
             guest/command/target
-          key: native-macos-${{ github.job }}-${{ runner.arch }}-${{ env.RUSTUP_TOOLCHAIN }}-${{ hashFiles('**/Cargo.lock', '**/Cargo.toml', '**/rust-toolchain.toml', '**/.cargo/config.toml', '.github/workflows/proxy-rust.yml', 'scripts/cargo_with_space.sh', 'scripts/prune_ci_cargo_cache.py') }}-${{ github.event.pull_request.head.sha || github.sha }}
+          key: native-macos-${{ github.job }}-${{ runner.arch }}-${{ env.RUSTUP_TOOLCHAIN }}-${{ hashFiles('**/Cargo.lock', '**/Cargo.toml', '**/rust-toolchain.toml', '**/.cargo/config.toml', '.github/workflows/proxy-rust.yml', 'scripts/cargo_with_space.sh', 'scripts/prune_ci_cargo_cache.py') }}
           # Prefer matching build definitions. Cargo validates dependencies, flags
           # and source stamps when a workflow-only edit needs the compiler fallback.
           restore-keys: |
-            native-macos-${{ github.job }}-${{ runner.arch }}-${{ env.RUSTUP_TOOLCHAIN }}-${{ hashFiles('**/Cargo.lock', '**/Cargo.toml', '**/rust-toolchain.toml', '**/.cargo/config.toml', '.github/workflows/proxy-rust.yml', 'scripts/cargo_with_space.sh', 'scripts/prune_ci_cargo_cache.py') }}-
             native-macos-${{ github.job }}-${{ runner.arch }}-${{ env.RUSTUP_TOOLCHAIN }}-
 
       - name: Enable macOS incremental compilation
