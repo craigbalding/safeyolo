@@ -45,8 +45,11 @@ impl Terminal {
             0
         );
         let input = master.try_clone().unwrap();
-        let executable = std::env::var_os("SAFEYOLO_NATIVE_CLI")
-            .unwrap_or_else(|| env!("CARGO_BIN_EXE_safeyolo").into());
+        let executable = std::env::var_os("SAFEYOLO_NATIVE_CLI").unwrap_or_else(|| {
+            option_env!("CARGO_BIN_EXE_safeyolo")
+                .expect("set SAFEYOLO_NATIVE_CLI to the matching built CLI")
+                .into()
+        });
         let mut command = tokio::process::Command::new(executable);
         command
             .arg("--instance-dir")

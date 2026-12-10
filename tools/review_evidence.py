@@ -54,7 +54,7 @@ def source_tree(repository: Path, commit: str, *, tests: bool, paths: tuple[str,
             continue
         if documentation(name):
             continue
-        if not tests and name.startswith(("tests/", "cli/tests/", "proxy/tests/", "vm/Tests/")):
+        if not tests and name.startswith(("tests/", "cli/tests/", "proxy/tests/", "proxy/native-tests/", "vm/Tests/")):
             continue
         selected.append(entry)
     return hashlib.sha256(b"\0".join(selected)).hexdigest()

@@ -2,6 +2,9 @@
 
 use std::{fs, net::TcpListener, os::unix::fs::symlink, process::Command, time::Duration};
 
+#[path = "support/native_inputs.rs"]
+mod native_inputs;
+
 use safeyolo_proxy::{Proxy, coord_rooms, native_config};
 use serde_json::Value;
 use tempfile::TempDir;
@@ -13,7 +16,7 @@ use tokio::{
 fn install_configuration() -> TempDir {
     let directory = TempDir::new().unwrap();
     let root = directory.path();
-    let initialized = Command::new(env!("CARGO_BIN_EXE_safeyolo"))
+    let initialized = Command::new(native_inputs::cli())
         .env(safeyolo_proxy::host_root::ENVIRONMENT, "1")
         .arg("--instance-dir")
         .arg(root)
@@ -26,7 +29,7 @@ fn install_configuration() -> TempDir {
         String::from_utf8_lossy(&initialized.stderr)
     );
     fs::create_dir(root.join("bin")).unwrap();
-    symlink(env!("CARGO_BIN_EXE_safeyolo"), root.join("bin/safeyolo")).unwrap();
+    symlink(native_inputs::cli(), root.join("bin/safeyolo")).unwrap();
     let reservation = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let events_port = reservation.local_addr().unwrap().port();
     let source = fs::read_to_string(root.join("config.toml"))
@@ -103,11 +106,7 @@ async fn native_discovery_keeps_two_roots_separate_and_has_no_interpreter_fallba
     fs::write(a.path().join("bin/safeyolo"), b"non-executable fixture").unwrap();
     assert!(identity(&a).await["host_executable"].is_null());
     fs::remove_file(a.path().join("bin/safeyolo")).unwrap();
-    symlink(
-        env!("CARGO_BIN_EXE_safeyolo"),
-        a.path().join("bin/safeyolo"),
-    )
-    .unwrap();
+    symlink(native_inputs::cli(), a.path().join("bin/safeyolo")).unwrap();
     assert_eq!(identity(&a).await, id_a);
     proxy_a.shutdown().await;
     proxy_b.shutdown().await;
@@ -115,7 +114,7 @@ async fn native_discovery_keeps_two_roots_separate_and_has_no_interpreter_fallba
 
 fn coord_fixture(directory: &TempDir, marker: &str) {
     let root = directory.path();
-    let created = Command::new(env!("CARGO_BIN_EXE_safeyolo"))
+    let created = Command::new(native_inputs::cli())
         .arg("--instance-dir")
         .arg(root)
         .args(["agent", "create", "probe", "--json", "--workspace"])
@@ -153,7 +152,7 @@ fn coord_fixture(directory: &TempDir, marker: &str) {
         [principal],
     )
     .unwrap();
-    let brief = Command::new(env!("CARGO_BIN_EXE_safeyolo"))
+    let brief = Command::new(native_inputs::cli())
         .arg("--instance-dir")
         .arg(root)
         .args([
@@ -248,7 +247,7 @@ async fn command_centre_handoffs_export_three_pinned_owners_without_printing_cre
         );
         let destination = directory.path().join("operator-connection.json");
         let run = || {
-            tokio::process::Command::new(env!("CARGO_BIN_EXE_safeyolo"))
+            tokio::process::Command::new(native_inputs::cli())
                 .arg("--instance-dir")
                 .arg(directory.path())
                 .args(["configure", "command-centre"])
@@ -313,7 +312,7 @@ async fn command_centre_handoffs_export_three_pinned_owners_without_printing_cre
     )
     .unwrap();
     let refused_file = source.path().join("wrong-owner.json");
-    let refused = tokio::process::Command::new(env!("CARGO_BIN_EXE_safeyolo"))
+    let refused = tokio::process::Command::new(native_inputs::cli())
         .arg("--instance-dir")
         .arg(source.path())
         .args(["configure", "command-centre"])

@@ -2827,6 +2827,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "safeyolo-native-tests"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "ring",
+ "safeyolo-proxy",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "toml",
+ "toml_edit",
+]
+
+[[package]]
 name = "safeyolo-operator-cli"
 version = "0.1.0"
 dependencies = [

@@ -547,3 +547,7 @@ pub fn choose(
             .expect("invalid-input reminder"),
     )?)
 }
+
+#[cfg(test)]
+#[path = "../../../component-tests/operator-contract.rs"]
+mod contract_tests;

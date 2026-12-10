@@ -302,6 +302,27 @@ tests also use `SAFEYOLO_COORD_TEST_BINARY` and check its source and profile.
 Cargo compiles every binary in a package for an integration target. An explicit
 `--test` filter alone does not isolate a production proxy build.
 
+The `proxy/native-tests` package owns the remaining desktop, host-entry,
+discovery and private vault witnesses. It uses the real production proxy
+library without enabling that library's unit-test dependency features.
+The root library retains its SQL trace tests and their required features.
+Command specification checks run in `safeyolo-operator-cli`. First-use and
+discovery command journeys run in `tests/proxy_contracts/test_native_human_cli.py`.
+
+From the repository root, first build matching host inputs with the build
+command above. Select those existing executables before running the native
+witnesses. The test package does not build replacement executables:
+
+```sh
+export SAFEYOLO_NATIVE_CLI="$PWD/proxy/target/release/safeyolo"
+export SAFEYOLO_RUST_PROXY="$PWD/proxy/target/release/safeyolo-proxy"
+scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-native-tests
+```
+
+Expected result: the native witnesses pass. Changes to these Rust witnesses
+compile their test executables. Changes to the Python journeys use the selected
+matching executables without compiling Rust.
+
 An isolated `proxy/src/policy/budgets.rs` edit builds only `safeyolo-proxy`
 and runs the Agent API and CONNECT budget contracts. A Coord client edit runs
 the client library tests and the matching wire journeys. Website content adds

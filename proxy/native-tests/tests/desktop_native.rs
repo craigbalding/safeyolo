@@ -11,6 +11,9 @@ use std::{
     time::Duration,
 };
 
+#[path = "support/native_inputs.rs"]
+mod native_inputs;
+
 use safeyolo_proxy::{Config, Proxy};
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -26,20 +29,20 @@ const ID: &str = "ag-11111111111111111111111111111111";
 // runtime so all remaining tasks stop before the next fixture changes its inputs.
 static DESKTOP_TEST_ENV: Mutex<()> = Mutex::new(());
 
-#[path = "support/owned_run.rs"]
+#[path = "../../tests/support/owned_run.rs"]
 mod owned_run;
 use owned_run::OwnedRun;
 #[path = "desktop_native/delegation.rs"]
 mod delegation;
 #[path = "desktop_native/injected_requester.rs"]
 mod injected_requester;
-#[path = "support/operator_pty.rs"]
+#[path = "../../tests/support/operator_pty.rs"]
 mod operator_pty;
 #[path = "desktop_native/web.rs"]
 mod web;
 
 fn native_cli() -> std::ffi::OsString {
-    std::env::var_os("SAFEYOLO_NATIVE_CLI").unwrap_or_else(|| env!("CARGO_BIN_EXE_safeyolo").into())
+    native_inputs::cli()
 }
 
 async fn approval_details(root: &Path, id: &str) -> String {
@@ -1933,7 +1936,7 @@ esac
     let python = std::env::var("SAFEYOLO_DESKTOP_BROWSER_PYTHON").unwrap();
     let result = tokio::process::Command::new(python)
         .args(["-c", "from tests.proxy_contracts.test_desktop_waiting_page import native_browser_journey; native_browser_journey()"])
-        .env("PYTHONPATH", std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap())
+        .env("PYTHONPATH", std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap())
         .env("SAFEYOLO_DESKTOP_URL", presented["url"].as_str().unwrap())
         .env("SAFEYOLO_DESKTOP_CODE", presented["unlock_code"].as_str().unwrap())
         .env("SAFEYOLO_DESKTOP_FIXTURE", root.path())

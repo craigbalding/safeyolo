@@ -317,6 +317,8 @@ jobs:
       site_component: ${{ steps.changes.outputs.site_component }}
       circuit_unit_tests: ${{ steps.changes.outputs.circuit_unit_tests }}
       report_unit_tests: ${{ steps.changes.outputs.report_unit_tests }}
+      operator_tests: ${{ steps.changes.outputs.operator_tests }}
+      operator_unit_tests: ${{ steps.changes.outputs.operator_unit_tests }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -335,7 +337,7 @@ jobs:
           EVENT: ${{ github.event_name }}
         run: |
           full_selection() {
-            for check in rust guest macos linux policy_tests coord_tests circuits_tests timeline_tests project_tests; do echo "$check=true" >> "$GITHUB_OUTPUT"; done
+            for check in rust guest macos linux policy_tests coord_tests circuits_tests timeline_tests project_tests operator_tests; do echo "$check=true" >> "$GITHUB_OUTPUT"; done
             if [ "${1:-true}" = true ]; then echo "executor=true" >> "$GITHUB_OUTPUT"; fi
           }
           if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
@@ -378,8 +380,12 @@ jobs:
             native_paths=true
             case "$path" in
               proxy/src/circuits/*|proxy/src/policy/circuit_settings.rs|proxy/coord-timeline/*|proxy/src/project/reconciliation.rs) direct_source=true ;;
+              proxy/src/policy/budgets.rs) direct_source=true ;;
+              proxy/src/operator_cli/*|proxy/operator-cli.json|proxy/operator_cli_codegen.rs) direct_source=true ;;
+              tests/proxy_contracts/test_native_human_cli.py) ;;
+              tests/proxy_contracts/test_agent_api_budgets.py|tests/proxy_contracts/test_connect_budgets.py|tests/proxy_contracts/test_operator_budgets.py) ;;
               tests/proxy_contracts/test_circuit_bypass.py|tests/proxy_contracts/test_circuit_completion.py|tests/proxy_contracts/test_circuit_failure_recovery.py|tests/proxy_contracts/test_circuit_reload.py|tests/proxy_contracts/test_operator_circuits.py|tests/proxy_contracts/test_work_timeline.py|tests/proxy_contracts/test_native_project_cli.py|tests/proxy_contracts/test_project_reconciliation.py) ;;
-              proxy/component-tests/circuits/*|proxy/component-tests/supervisor-report.rs) ;;
+              proxy/component-tests/circuits/*|proxy/component-tests/supervisor-report.rs|proxy/component-tests/operator-contract.rs) ;;
               proxy/src/dispatch/site.rs|proxy/src/dispatch/site_tool.rs) echo 'site_component=true' >> "$GITHUB_OUTPUT" ;;
               *) direct_only=false ;;
             esac
@@ -416,7 +422,9 @@ jobs:
           if grep -Eq '^(proxy/src/project/|tests/proxy_contracts/test_(native_project_cli|project_reconciliation).py$)' "$RUNNER_TEMP/changed-paths"; then echo 'project_tests=true' >> "$GITHUB_OUTPUT"; fi
           if grep -Eq '^proxy/component-tests/circuits/' "$RUNNER_TEMP/changed-paths"; then echo 'circuit_unit_tests=true' >> "$GITHUB_OUTPUT"; fi
           if grep -Eq '^proxy/component-tests/supervisor-report.rs$' "$RUNNER_TEMP/changed-paths"; then echo 'report_unit_tests=true' >> "$GITHUB_OUTPUT"; fi
-          if [ "$direct_only" = true ]; then
+          if grep -Eq '^(proxy/src/operator_cli/|proxy/operator-cli.json$|proxy/operator_cli_codegen.rs$|tests/proxy_contracts/test_native_human_cli.py$)' "$RUNNER_TEMP/changed-paths"; then echo 'operator_tests=true' >> "$GITHUB_OUTPUT"; fi
+          if grep -Fxq 'proxy/component-tests/operator-contract.rs' "$RUNNER_TEMP/changed-paths"; then echo 'operator_unit_tests=true' >> "$GITHUB_OUTPUT"; fi
+          if [ "$direct_only" = true ] && [ "$policy_only" = false ]; then
             echo 'direct=true' >> "$GITHUB_OUTPUT"
             echo "direct_source=$direct_source" >> "$GITHUB_OUTPUT"
             exit 0
@@ -480,7 +488,7 @@ jobs:
     name: Affected circuit, timeline and project contracts
     needs: native-changes
     if: needs.native-changes.outputs.direct == 'true' && (needs.native-changes.outputs.circuits_tests == 'true' || needs.native-changes.outputs.timeline_tests == 'true'
-      || needs.native-changes.outputs.project_tests == 'true')
+      || needs.native-changes.outputs.project_tests == 'true' || needs.native-changes.outputs.policy_tests == 'true' || needs.native-changes.outputs.operator_tests == 'true')
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -494,6 +502,8 @@ jobs:
       TIMELINE: ${{ needs.native-changes.outputs.timeline_tests }}
       PROJECT: ${{ needs.native-changes.outputs.project_tests }}
       REPORT_TESTS: ${{ needs.native-changes.outputs.report_unit_tests }}
+      OPERATOR: ${{ needs.native-changes.outputs.operator_tests }}
+      OPERATOR_UNIT_TESTS: ${{ needs.native-changes.outputs.operator_unit_tests }}
       SAFEYOLO_NATIVE_CLI: ${{ github.workspace }}/proxy/target/release/safeyolo
       SAFEYOLO_RUST_PROXY: ${{ github.workspace }}/proxy/target/release/safeyolo-proxy
       SAFEYOLO_NATIVE_ARTIFACTS: ${{ github.workspace }}/proxy/target/release
@@ -538,7 +548,10 @@ jobs:
         if [ "$TIMELINE" = true ]; then components+=(-p safeyolo-coord-timeline -p safeyolo-supervisor-report); fi
         if [ "$PROJECT" = true ]; then components+=(-p safeyolo-project); fi
         if [ "$REPORT_TESTS" = true ] && [ "$TIMELINE" != true ]; then components+=(-p safeyolo-supervisor-report); fi
-        scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml "${components[@]}" --lib
+        if [ "$OPERATOR" = true ] || [ "$OPERATOR_UNIT_TESTS" = true ]; then components+=(-p safeyolo-operator-cli); fi
+        if (( ${#components[@]} )); then
+          scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml "${components[@]}" --lib
+        fi
     - name: Build only the affected host API and CLI
       if: needs.native-changes.outputs.direct_source == 'true' || steps.reuse_direct.outputs.reused != 'true'
       run: scripts/cargo_with_space.sh build --release --locked --manifest-path proxy/Cargo.toml --bin safeyolo --bin safeyolo-proxy --message-format=json > "$RUNNER_TEMP/direct-build.json"
@@ -592,9 +605,21 @@ jobs:
       if: needs.native-changes.outputs.circuits_tests == 'true'
       run: uv run --frozen pytest -q tests/proxy_contracts/test_circuit_bypass.py tests/proxy_contracts/test_circuit_completion.py tests/proxy_contracts/test_circuit_failure_recovery.py
         tests/proxy_contracts/test_circuit_reload.py tests/proxy_contracts/test_operator_circuits.py --proxy-backend rust --basetemp "$RUNNER_TEMP/direct-circuits"
+    - name: Test affected budget contracts on the same host inputs
+      if: needs.native-changes.outputs.policy_tests == 'true'
+      run: |
+        tests=(tests/proxy_contracts/test_agent_api_budgets.py
+          tests/proxy_contracts/test_connect_budgets.py
+          tests/proxy_contracts/test_operator_budgets.py
+          tests/proxy_contracts/test_agent_api_status.py)
+        if [ "$CIRCUITS" != true ]; then tests+=(tests/proxy_contracts/test_operator_circuits.py); fi
+        uv run --frozen pytest -q "${tests[@]}" --basetemp "$RUNNER_TEMP/direct-budget"
     - name: Test affected timeline contracts on current candidate tests
       if: needs.native-changes.outputs.timeline_tests == 'true'
       run: uv run --frozen pytest -q tests/proxy_contracts/test_work_timeline.py --proxy-backend rust --basetemp "$RUNNER_TEMP/direct-timeline"
+    - name: Test affected operator discovery on current candidate tests
+      if: needs.native-changes.outputs.operator_tests == 'true'
+      run: uv run --frozen pytest -q tests/proxy_contracts/test_native_human_cli.py --basetemp "$RUNNER_TEMP/direct-operator"
     - name: Test affected project contracts on current candidate tests
       if: needs.native-changes.outputs.project_tests == 'true'
       run: uv run --frozen pytest -q tests/proxy_contracts/test_native_project_cli.py tests/proxy_contracts/test_project_reconciliation.py --proxy-backend rust --basetemp
@@ -619,7 +644,7 @@ jobs:
     name: Private circuit and report tests
     needs: native-changes
     if: needs.native-changes.outputs.direct == 'true' && needs.native-changes.outputs.direct_source != 'true' && (needs.native-changes.outputs.circuit_unit_tests ==
-      'true' || needs.native-changes.outputs.report_unit_tests == 'true')
+      'true' || needs.native-changes.outputs.report_unit_tests == 'true' || needs.native-changes.outputs.operator_unit_tests == 'true')
     runs-on: ubuntu-24.04
     env:
       CARGO_PROFILE_DEV_DEBUG: '0'
@@ -642,10 +667,12 @@ jobs:
       env:
         CIRCUITS: ${{ needs.native-changes.outputs.circuit_unit_tests }}
         REPORTS: ${{ needs.native-changes.outputs.report_unit_tests }}
+        OPERATOR: ${{ needs.native-changes.outputs.operator_unit_tests }}
       run: |
         components=()
         if [ "$CIRCUITS" = true ]; then components+=(-p safeyolo-circuits); fi
         if [ "$REPORTS" = true ]; then components+=(-p safeyolo-supervisor-report); fi
+        if [ "$OPERATOR" = true ]; then components+=(-p safeyolo-operator-cli); fi
         scripts/cargo_with_space.sh test --locked --manifest-path proxy/Cargo.toml "${components[@]}" --lib
 
   site-component:
@@ -1491,7 +1518,10 @@ jobs:
       - name: Test native desktop presentation and host entry
         if: needs.native-changes.outputs.rust == 'true'
         working-directory: proxy
-        run: ../scripts/cargo_with_space.sh test --release --locked --test desktop_native --test native_host_cli --test native_human_cli --test operator_contract
+        env:
+          SAFEYOLO_NATIVE_CLI: ${{ github.workspace }}/proxy/target/release/safeyolo
+          SAFEYOLO_RUST_PROXY: ${{ github.workspace }}/proxy/target/release/safeyolo-proxy
+        run: ../scripts/cargo_with_space.sh test --release --locked -p safeyolo-native-tests
 
       - name: Test changed Linux platform boundaries
         if: needs.native-changes.outputs.linux == 'true' && needs.native-changes.outputs.rust == 'true'
@@ -2024,9 +2054,13 @@ jobs:
       - name: Test changed native platform boundaries
         if: needs.native-changes.outputs.rust == 'true'
         working-directory: proxy
+        env:
+          SAFEYOLO_NATIVE_CLI: ${{ github.workspace }}/proxy/target/release/safeyolo
+          SAFEYOLO_RUST_PROXY: ${{ github.workspace }}/proxy/target/release/safeyolo-proxy
         run: |
           uv run --project .. --frozen pytest -q ../tests/test_native_runtime_dependency.py
-          ../scripts/cargo_with_space.sh test --release --locked --test native_host_cli --test native_host_identity
+          ../scripts/cargo_with_space.sh build --release --locked --bin safeyolo --bin safeyolo-proxy
+          ../scripts/cargo_with_space.sh test --release --locked -p safeyolo-native-tests --test native_host_cli --test native_host_identity
       - name: Test affected Coord and direct MCP contracts on macOS
         if: needs.native-changes.outputs.coord_tests == 'true'
         env:
