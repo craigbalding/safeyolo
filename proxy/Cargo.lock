@@ -2669,6 +2669,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "safeyolo-dispatch"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "percent-encoding",
+ "regex",
+ "safeyolo-inspection",
+ "safeyolo-operator-cli",
+ "safeyolo-python-json",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "time",
+]
+
+[[package]]
 name = "safeyolo-github-checks"
 version = "0.1.0"
 dependencies = [
@@ -2807,6 +2823,7 @@ dependencies = [
  "safeyolo-boot",
  "safeyolo-circuits",
  "safeyolo-coord-timeline",
+ "safeyolo-dispatch",
  "safeyolo-github-checks",
  "safeyolo-guest-archive",
  "safeyolo-host-executor",
@@ -2834,7 +2851,6 @@ dependencies = [
  "unicode-width",
  "uuid",
  "x509-parser",
- "yaml-rust2",
  "zeroize",
  "zstd",
 ]
@@ -2845,10 +2861,12 @@ version = "0.1.0"
 dependencies = [
  "indexmap",
  "num-bigint 0.4.8",
+ "regex",
  "serde",
  "serde_json",
  "time",
  "toml_edit",
+ "yaml-rust2",
  "zeroize",
 ]
 

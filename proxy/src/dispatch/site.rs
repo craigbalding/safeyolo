@@ -45,7 +45,7 @@ fn front_matter(content: &str) -> Result<Value, Error> {
     if !closed {
         return Err("YAML front matter is not closed".into());
     }
-    let front = crate::policy::parse_yaml(&front)?;
+    let front = safeyolo_python_json::document::parse_yaml(&front)?;
     if !front.is_object() {
         return Err("YAML front matter must be a mapping".into());
     }
@@ -232,7 +232,7 @@ fn validate_links(root: &Path, pages: &[Page]) -> Result<(), Error> {
     Ok(())
 }
 
-pub(super) fn run(arguments: &[String]) -> Result<(), Error> {
+pub fn run(arguments: &[String]) -> Result<(), Error> {
     let mut root = PathBuf::from("site");
     let mut base = None;
     let mut args = arguments.iter();

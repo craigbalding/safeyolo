@@ -6,20 +6,24 @@ rust-version = "1.94"
 publish = false
 license-file = "../../../LICENSE"
 
+[features]
+default = ["content-inspection"]
+content-inspection = ["dep:base64", "dep:brotli-decompressor", "dep:bzip2", "dep:encoding_rs", "dep:fancy-regex", "dep:flate2", "dep:percent-encoding", "dep:regex", "dep:ring", "dep:zeroize", "dep:zstd"]
+
 [dependencies]
-base64 = "0.23"
-brotli-decompressor = "=5.0.3"
-bzip2 = "=0.6.1"
-encoding_rs = "0.8.41"
-fancy-regex = "0.19.2"
-flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
-percent-encoding = "2"
-regex = "1"
-ring = "0.17"
+base64 = { version = "0.23", optional = true }
+brotli-decompressor = { version = "=5.0.3", optional = true }
+bzip2 = { version = "=0.6.1", optional = true }
+encoding_rs = { version = "0.8.41", optional = true }
+fancy-regex = { version = "0.19.2", optional = true }
+flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"], optional = true }
+percent-encoding = { version = "2", optional = true }
+regex = { version = "1", optional = true }
+ring = { version = "0.17", optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order", "arbitrary_precision", "raw_value"] }
-zeroize = "1"
-zstd = { version = "=0.14.3", default-features = false }
+zeroize = { version = "1", optional = true }
+zstd = { version = "=0.14.3", default-features = false, optional = true }
 
 [dev-dependencies]
 tempfile = "3"

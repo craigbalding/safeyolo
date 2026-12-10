@@ -7,14 +7,15 @@ publish = false
 license-file = "../LICENSE"
 
 [workspace]
-members = ["src/inspection", "src/operator_cli", "project", "python-json", "coord-timeline", "records", "src/audit", "src/circuits", "src/guest_acquisition", "src/host_boot", "github-checks"]
-default-members = ["src/inspection", "src/operator_cli", ".", "project", "python-json", "coord-timeline", "records", "src/audit", "src/circuits", "src/guest_acquisition", "src/host_boot", "github-checks"]
+members = ["src/inspection", "src/operator_cli", "project", "python-json", "coord-timeline", "records", "src/audit", "src/circuits", "src/guest_acquisition", "src/host_boot", "github-checks", "src/dispatch"]
+default-members = ["src/inspection", "src/operator_cli", ".", "project", "python-json", "coord-timeline", "records", "src/audit", "src/circuits", "src/guest_acquisition", "src/host_boot", "github-checks", "src/dispatch"]
 
 [profile.release.package.safeyolo-proxy]
 # Keep optimized proxy frames useful without rebuilding dependencies with debug info.
 debug = "line-tables-only"
 
 [dependencies]
+safeyolo-dispatch = { path = "src/dispatch" }
 safeyolo-github-checks = { path = "github-checks" }
 safeyolo-inspection = { path = "src/inspection" }
 safeyolo-operator-cli = { path = "src/operator_cli" }
@@ -74,7 +75,6 @@ uuid = { version = "1", features = ["v4"] }
 unicode-normalization = "0.1"
 unicode-width = "0.2"
 x509-parser = "0.18"
-yaml-rust2 = { version = "0.13", default-features = false }
 zeroize = "1"
 zstd = { version = "=0.14.3", default-features = false }
 
