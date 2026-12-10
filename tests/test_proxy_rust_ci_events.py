@@ -1224,9 +1224,14 @@ def test_native_incremental_outputs_survive_dependency_cache_cleanup(tmp_path, j
     assert names.index(enable["name"]) < names.index(save["name"])
     assert names.index(prune["name"]) == names.index(save["name"]) - 1
     assert prune["if"] == save["if"]
-    assert prune["run"] == "python3 scripts/prune_ci_cargo_cache.py " + (
-        '"$CARGO_TARGET_DIR"' if executor else "proxy/target guest/command/target"
-    )
+    target = '"$CARGO_TARGET_DIR"' if executor else "proxy/target"
+    assert prune["run"].splitlines() == [
+        "python3 scripts/prune_ci_cargo_cache.py " + (
+            target if executor else "proxy/target guest/command/target jobs/hyperlight-host/target"
+        ),
+        f"python3 scripts/cargo_cache_source_times.py save {target}",
+    ]
+    assert enable["run"].splitlines()[0] == f"python3 scripts/cargo_cache_source_times.py restore {target}"
     assert dependency["with"].get("cache-targets", True) == (
         "${{ matrix.os != 'macos-latest' }}" if job_name == "contracts" else platform != "macOS"
     )
@@ -1234,11 +1239,12 @@ def test_native_incremental_outputs_survive_dependency_cache_cleanup(tmp_path, j
         "matrix.os == 'macos-latest'" if job_name == "contracts" else dependency.get("if")
     )
     assert restore["with"]["path"] == save["with"]["path"] == (
-        "${{ env.CARGO_TARGET_DIR }}" if executor else "proxy/target\nguest/command/target\n"
+        "${{ env.CARGO_TARGET_DIR }}" if executor else "proxy/target\nguest/command/target\njobs/hyperlight-host/target\n"
     )
     assert "${{ env.RUSTUP_TOOLCHAIN }}" in restore["with"]["key"]
     assert "${{ runner.arch }}" in restore["with"]["key"]
     assert "'scripts/prune_ci_cargo_cache.py'" in restore["with"]["key"]
+    assert "'scripts/cargo_cache_source_times.py'" in restore["with"]["key"]
     restore_keys = restore["with"]["restore-keys"].splitlines()
     assert len(restore_keys) == 1
     # Revisions reuse one immutable entry while build definitions stay compatible.
@@ -1271,9 +1277,13 @@ def test_native_incremental_outputs_survive_dependency_cache_cleanup(tmp_path, j
         assert result.returncode == (0 if expected else 1), result.stderr
     environment = tmp_path / "job-env"
     environment.write_text("CARGO_INCREMENTAL=0\n")
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    shutil.copyfile(WORKFLOW.parents[2] / "scripts/cargo_cache_source_times.py", scripts / "cargo_cache_source_times.py")
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
     result = subprocess.run(["bash", "-e", "-c", enable["run"]], cwd=tmp_path, capture_output=True, text=True,
                             env=dict(os.environ, GITHUB_ENV=str(environment), RUNNER_TEMP=str(tmp_path),
-                                     CARGO_INCREMENTAL="0"))
+                                     CARGO_TARGET_DIR=str(tmp_path / "target"), CARGO_INCREMENTAL="0"))
     assert result.returncode == 0, result.stderr
     assert environment.read_text().splitlines()[-1] == "CARGO_INCREMENTAL=1"
 
@@ -1396,6 +1406,7 @@ def test_linux_build_environment_uses_runner_cpus_and_incremental_compilation(tm
     (".github/workflows/ci.yml", {"rust": "true", "macos": "true", "executor": "true"}, "available"),
     ("scripts/rust_cache_command.sh", {"rust": "true", "macos": "true", "executor": "true"}, "available"),
     ("scripts/prune_ci_cargo_cache.py", {"rust": "true", "macos": "true", "executor": "true"}, "available"),
+    ("scripts/cargo_cache_source_times.py", {"rust": "true", "macos": "true", "executor": "true"}, "available"),
     ("scripts/cargo_with_space.sh", {"rust": "true", "executor": "true"}, "available"),
     ("tests/test_proxy_rust_coord_fixture.py", {"rust": "true"}, "available"),
     ("tests/test_proxy_rust_ci_events.py", {}, "available"),
@@ -1406,7 +1417,7 @@ def test_linux_build_environment_uses_runner_cpus_and_incremental_compilation(tm
 ], ids=["linux-only", "mac-only", "shared-native", "boot-component", "private-boot-tests", "flow-component", "private-trace-tests", "component-with-caller", "shared-executor",
         "executor-shared-fixture", "executor-builder", "shared-package-builder", "shared-build-identity", "executor-compiler", "executor-guide", "executor-agent-helper", "executor-archive-control", "executor-license", "shared-cargo-config", "root-compiler", "native-policy-only", "native-human-only", "first-agent-only", "readiness-only",
         "docs-only", "dispatch-content", "dispatch-workflow",
-        "native-profile-workflow", "shared-profile-workflow", "python-profile-workflow", "rust-cache-command", "incremental-cache-pruning",
+        "native-profile-workflow", "shared-profile-workflow", "python-profile-workflow", "rust-cache-command", "incremental-cache-pruning", "cargo-source-times",
         "cargo-wrapper-only", "coord-fixture-only", "workflow-controls-only", "blackbox-only", "guest-only",
         "missing-grep", "failing-grep"])
 def test_pr_change_selection_runs_the_matching_platform_checks(tmp_path, path, expected, matcher):

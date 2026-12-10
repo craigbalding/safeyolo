@@ -64,6 +64,7 @@ on:
       - "scripts/cargo_with_space.sh"
       - "scripts/rust_cache_command.sh"
       - "scripts/prune_ci_cargo_cache.py"
+      - "scripts/cargo_cache_source_times.py"
   push:
     branches: [master, main]
 
@@ -143,11 +144,12 @@ jobs:
         uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: ${{ env.CARGO_TARGET_DIR }}
-          key: native-executor-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ matrix.target }}-${{ env.RUSTUP_TOOLCHAIN }}-${{ hashFiles('host-executor/Cargo.lock', 'host-executor/Cargo.toml', 'proxy/rust-toolchain.toml', '.cargo/config.toml', 'host-executor/.cargo/config.toml', '.github/workflows/proxy-rust.yml', 'scripts/cargo_with_space.sh', 'scripts/prune_ci_cargo_cache.py', 'scripts/build_host_executor.py') }}
+          key: native-executor-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ matrix.target }}-${{ env.RUSTUP_TOOLCHAIN }}-${{ hashFiles('host-executor/Cargo.lock', 'host-executor/Cargo.toml', 'proxy/rust-toolchain.toml', '.cargo/config.toml', 'host-executor/.cargo/config.toml', '.github/workflows/proxy-rust.yml', 'scripts/cargo_with_space.sh', 'scripts/prune_ci_cargo_cache.py', 'scripts/cargo_cache_source_times.py', 'scripts/build_host_executor.py') }}
           restore-keys: |
             native-executor-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ matrix.target }}-${{ env.RUSTUP_TOOLCHAIN }}-
       - name: Use the runner CPUs for the executor build
         run: |
+          python3 scripts/cargo_cache_source_times.py restore "$CARGO_TARGET_DIR"
           if [[ "$RUNNER_OS" == macOS ]]; then cpus=$(sysctl -n hw.logicalcpu); else cpus=$(nproc); fi
           printf 'CARGO_BUILD_JOBS=%s\n' "${CARGO_BUILD_JOBS:-$cpus}" >> "$GITHUB_ENV"
           # Keep revision changes incremental after rust-cache exports zero.
@@ -194,7 +196,9 @@ jobs:
           if-no-files-found: error
       - name: Prune superseded executor incremental sessions
         if: ${{ !cancelled() && steps.executor_rust_cache.outcome == 'success' && steps.executor_rust_cache.outputs.cache-hit != 'true' }}
-        run: python3 scripts/prune_ci_cargo_cache.py "$CARGO_TARGET_DIR"
+        run: |
+          python3 scripts/prune_ci_cargo_cache.py "$CARGO_TARGET_DIR"
+          python3 scripts/cargo_cache_source_times.py save "$CARGO_TARGET_DIR"
 
       - name: Save executor workspace outputs
         if: ${{ !cancelled() && steps.executor_rust_cache.outcome == 'success' && steps.executor_rust_cache.outputs.cache-hit != 'true' }}
@@ -288,13 +292,13 @@ jobs:
           fi
           git diff --no-renames --name-only "$BASE" HEAD > "$RUNNER_TEMP/changed-paths"
           # Include the archive's embedded files and its shared build helpers.
-          if grep -Eq '^(host-executor/|proxy/tests/fixtures/host_execution/|scripts/(build_host_executor\.py|build_host_packages\.py|rust_build_identity\.rs|cargo_with_space\.sh|rust_cache_command\.sh|prune_ci_cargo_cache\.py)$|proxy/rust-toolchain\.toml$|cli/src/safeyolo/agent_context/skills/safeyolo/scripts/host-operation\.py$|docs/host-operations\.md$|tests/test_host_executor_archive\.py$|LICENSE$|\.cargo/|rust-toolchain(\.toml)?$|\.github/workflows/(proxy-rust|guest-test-inputs|ci)\.yml$)' "$RUNNER_TEMP/changed-paths"; then
+          if grep -Eq '^(host-executor/|proxy/tests/fixtures/host_execution/|scripts/(build_host_executor\.py|build_host_packages\.py|rust_build_identity\.rs|cargo_with_space\.sh|rust_cache_command\.sh|prune_ci_cargo_cache\.py|cargo_cache_source_times\.py)$|proxy/rust-toolchain\.toml$|cli/src/safeyolo/agent_context/skills/safeyolo/scripts/host-operation\.py$|docs/host-operations\.md$|tests/test_host_executor_archive\.py$|LICENSE$|\.cargo/|rust-toolchain(\.toml)?$|\.github/workflows/(proxy-rust|guest-test-inputs|ci)\.yml$)' "$RUNNER_TEMP/changed-paths"; then
             echo 'executor=true' >> "$GITHUB_OUTPUT"
           elif [ "$?" -ne 1 ]; then
             echo 'ERROR: changed-path matcher failed' >&2
             exit 2
           fi
-          if grep -Eq '^(tests/blackbox/(installed_guest_proxy_relay\.py|fixtures/relay_h2_client\.go)$|proxy/|host-executor/|jobs/|scripts/build_hyperlight_jobs\.py$|tests/proxy_contracts/test_(native_policy_cli|native_human_cli|native_host_journeys|first_agent_launch)\.py$|tests/test_proxy_rust_coord_fixture\.py$|scripts/((cargo_with_space|rust_cache_command)\.sh|prune_ci_cargo_cache\.py)$|\.github/workflows/(proxy-rust|guest-test-inputs|ci)\.yml$)' "$RUNNER_TEMP/changed-paths"; then
+          if grep -Eq '^(tests/blackbox/(installed_guest_proxy_relay\.py|fixtures/relay_h2_client\.go)$|proxy/|host-executor/|jobs/|scripts/build_hyperlight_jobs\.py$|tests/proxy_contracts/test_(native_policy_cli|native_human_cli|native_host_journeys|first_agent_launch)\.py$|tests/test_proxy_rust_coord_fixture\.py$|scripts/((cargo_with_space|rust_cache_command)\.sh|prune_ci_cargo_cache\.py|cargo_cache_source_times\.py)$|\.github/workflows/(proxy-rust|guest-test-inputs|ci)\.yml$)' "$RUNNER_TEMP/changed-paths"; then
             echo 'rust=true' >> "$GITHUB_OUTPUT"
           elif [ "$?" -ne 1 ]; then
             echo 'ERROR: changed-path matcher failed' >&2
@@ -312,7 +316,7 @@ jobs:
             echo 'ERROR: changed-path matcher failed' >&2
             exit 2
           fi
-          if grep -Eq '^(host-executor/|jobs/|scripts/(rust_cache_command\.sh|prune_ci_cargo_cache\.py)$|\.github/workflows/(proxy-rust|guest-test-inputs|ci)\.yml$|vm/|proxy/src/(jobs|host_platform|host_boot/|desktop_|provider_stream)|tests/reference/safeyolo/(vm|runtime_identity|platform/(darwin|__init__))|cli/tests/test_vm_(control|diagnostics))' "$RUNNER_TEMP/changed-paths"; then
+          if grep -Eq '^(host-executor/|jobs/|scripts/(rust_cache_command\.sh|prune_ci_cargo_cache\.py|cargo_cache_source_times\.py)$|\.github/workflows/(proxy-rust|guest-test-inputs|ci)\.yml$|vm/|proxy/src/(jobs|host_platform|host_boot/|desktop_|provider_stream)|tests/reference/safeyolo/(vm|runtime_identity|platform/(darwin|__init__))|cli/tests/test_vm_(control|diagnostics))' "$RUNNER_TEMP/changed-paths"; then
             echo 'macos=true' >> "$GITHUB_OUTPUT"
           elif [ "$?" -ne 1 ]; then
             echo 'ERROR: changed-path matcher failed' >&2
@@ -488,7 +492,8 @@ jobs:
           path: |
             proxy/target
             guest/command/target
-          key: native-linux-${{ github.job }}-${{ runner.arch }}-${{ env.RUSTUP_TOOLCHAIN }}-${{ hashFiles('**/Cargo.lock', '**/Cargo.toml', '**/rust-toolchain.toml', '**/.cargo/config.toml', '.github/workflows/proxy-rust.yml', 'scripts/cargo_with_space.sh', 'scripts/prune_ci_cargo_cache.py', 'scripts/build_guest_command.sh') }}
+            jobs/hyperlight-host/target
+          key: native-linux-${{ github.job }}-${{ runner.arch }}-${{ env.RUSTUP_TOOLCHAIN }}-${{ hashFiles('**/Cargo.lock', '**/Cargo.toml', '**/rust-toolchain.toml', '**/.cargo/config.toml', '.github/workflows/proxy-rust.yml', 'scripts/cargo_with_space.sh', 'scripts/prune_ci_cargo_cache.py', 'scripts/cargo_cache_source_times.py', 'scripts/build_guest_command.sh') }}
           # Cargo checks the restored files against the selected build inputs.
           restore-keys: |
             native-linux-${{ github.job }}-${{ runner.arch }}-${{ env.RUSTUP_TOOLCHAIN }}-
@@ -496,6 +501,7 @@ jobs:
       - name: Record runner resources and enable incremental compilation
         if: needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.guest == 'true' || needs.native-changes.outputs.dispatch == 'true'
         run: |
+          python3 scripts/cargo_cache_source_times.py restore proxy/target
           printf 'Available CPUs: %s\n' "$(nproc)"
           # The guest producer defaults to one job for constrained local hosts.
           # This runner has the memory for its available CPUs; preserve an override.
@@ -693,6 +699,7 @@ jobs:
             tests/test_blackbox_harness.py \
             tests/proxy_contracts/test_readiness.py \
             tests/test_proxy_rust_ci_events.py \
+            tests/test_cargo_cache_source_times.py \
             tests/test_linux_share_mount_observations.py \
             tests/test_proxy_cutover_deletion_map.py \
             tests/test_blackbox_sinkhole.py::test_sinkhole_head_has_get_headers_no_body_and_control_observation \
@@ -886,7 +893,9 @@ jobs:
 
       - name: Prune superseded Linux incremental sessions
         if: ${{ !cancelled() && steps.linux_rust_cache.outcome == 'success' && steps.linux_rust_cache.outputs.cache-hit != 'true' }}
-        run: python3 scripts/prune_ci_cargo_cache.py proxy/target guest/command/target
+        run: |
+          python3 scripts/prune_ci_cargo_cache.py proxy/target guest/command/target jobs/hyperlight-host/target
+          python3 scripts/cargo_cache_source_times.py save proxy/target
 
       - name: Save Linux workspace outputs
         if: ${{ !cancelled() && steps.linux_rust_cache.outcome == 'success' && steps.linux_rust_cache.outputs.cache-hit != 'true' }}
@@ -895,6 +904,7 @@ jobs:
           path: |
             proxy/target
             guest/command/target
+            jobs/hyperlight-host/target
           key: ${{ steps.linux_rust_cache.outputs.cache-primary-key }}
 
   contracts:
@@ -945,7 +955,8 @@ jobs:
           path: |
             proxy/target
             guest/command/target
-          key: native-macos-${{ github.job }}-${{ runner.arch }}-${{ env.RUSTUP_TOOLCHAIN }}-${{ hashFiles('**/Cargo.lock', '**/Cargo.toml', '**/rust-toolchain.toml', '**/.cargo/config.toml', '.github/workflows/proxy-rust.yml', 'scripts/cargo_with_space.sh', 'scripts/prune_ci_cargo_cache.py') }}
+            jobs/hyperlight-host/target
+          key: native-macos-${{ github.job }}-${{ runner.arch }}-${{ env.RUSTUP_TOOLCHAIN }}-${{ hashFiles('**/Cargo.lock', '**/Cargo.toml', '**/rust-toolchain.toml', '**/.cargo/config.toml', '.github/workflows/proxy-rust.yml', 'scripts/cargo_with_space.sh', 'scripts/prune_ci_cargo_cache.py', 'scripts/cargo_cache_source_times.py') }}
           # Prefer matching build definitions. Cargo validates dependencies, flags
           # and source stamps when a workflow-only edit needs the compiler fallback.
           restore-keys: |
@@ -955,7 +966,9 @@ jobs:
         if: matrix.os == 'macos-latest'
         # rust-cache exports zero and removes incremental files from its targets.
         # Keep macOS targets in the separate cache and override zero afterwards.
-        run: printf 'CARGO_INCREMENTAL=1\n' >> "$GITHUB_ENV"
+        run: |
+          python3 scripts/cargo_cache_source_times.py restore proxy/target
+          printf 'CARGO_INCREMENTAL=1\n' >> "$GITHUB_ENV"
 
       - name: Check Rust formatting and lint
         working-directory: proxy
@@ -1268,7 +1281,9 @@ jobs:
 
       - name: Prune superseded macOS incremental sessions
         if: ${{ !cancelled() && steps.macos_rust_cache.outcome == 'success' && steps.macos_rust_cache.outputs.cache-hit != 'true' }}
-        run: python3 scripts/prune_ci_cargo_cache.py proxy/target guest/command/target
+        run: |
+          python3 scripts/prune_ci_cargo_cache.py proxy/target guest/command/target jobs/hyperlight-host/target
+          python3 scripts/cargo_cache_source_times.py save proxy/target
 
       - name: Save macOS workspace outputs
         if: ${{ !cancelled() && steps.macos_rust_cache.outcome == 'success' && steps.macos_rust_cache.outputs.cache-hit != 'true' }}
@@ -1277,6 +1292,7 @@ jobs:
           path: |
             proxy/target
             guest/command/target
+            jobs/hyperlight-host/target
           key: ${{ steps.macos_rust_cache.outputs.cache-primary-key }}
 
   macos-pr:
@@ -1321,7 +1337,8 @@ jobs:
           path: |
             proxy/target
             guest/command/target
-          key: native-macos-${{ github.job }}-${{ runner.arch }}-${{ env.RUSTUP_TOOLCHAIN }}-${{ hashFiles('**/Cargo.lock', '**/Cargo.toml', '**/rust-toolchain.toml', '**/.cargo/config.toml', '.github/workflows/proxy-rust.yml', 'scripts/cargo_with_space.sh', 'scripts/prune_ci_cargo_cache.py') }}
+            jobs/hyperlight-host/target
+          key: native-macos-${{ github.job }}-${{ runner.arch }}-${{ env.RUSTUP_TOOLCHAIN }}-${{ hashFiles('**/Cargo.lock', '**/Cargo.toml', '**/rust-toolchain.toml', '**/.cargo/config.toml', '.github/workflows/proxy-rust.yml', 'scripts/cargo_with_space.sh', 'scripts/prune_ci_cargo_cache.py', 'scripts/cargo_cache_source_times.py') }}
           # Prefer matching build definitions. Cargo validates dependencies, flags
           # and source stamps when a workflow-only edit needs the compiler fallback.
           restore-keys: |
@@ -1329,7 +1346,9 @@ jobs:
 
       - name: Enable macOS incremental compilation
         if: needs.native-changes.outputs.rust == 'true'
-        run: printf 'CARGO_INCREMENTAL=1\n' >> "$GITHUB_ENV"
+        run: |
+          python3 scripts/cargo_cache_source_times.py restore proxy/target
+          printf 'CARGO_INCREMENTAL=1\n' >> "$GITHUB_ENV"
 
       - name: Install uv
         uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
@@ -1371,7 +1390,9 @@ jobs:
 
       - name: Prune superseded macOS incremental sessions
         if: ${{ !cancelled() && steps.macos_rust_cache.outcome == 'success' && steps.macos_rust_cache.outputs.cache-hit != 'true' }}
-        run: python3 scripts/prune_ci_cargo_cache.py proxy/target guest/command/target
+        run: |
+          python3 scripts/prune_ci_cargo_cache.py proxy/target guest/command/target jobs/hyperlight-host/target
+          python3 scripts/cargo_cache_source_times.py save proxy/target
 
       - name: Save macOS workspace outputs
         if: ${{ !cancelled() && steps.macos_rust_cache.outcome == 'success' && steps.macos_rust_cache.outputs.cache-hit != 'true' }}
@@ -1380,4 +1401,5 @@ jobs:
           path: |
             proxy/target
             guest/command/target
+            jobs/hyperlight-host/target
           key: ${{ steps.macos_rust_cache.outputs.cache-primary-key }}

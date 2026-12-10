@@ -574,6 +574,15 @@ acceptance, keep the target if the next approved work can reuse it within that
 source-batch binding. Retire it when it is no longer useful; keep the commands,
 patches, hashes, and required executables as evidence.
 
+The native CI workspace caches retain the proxy, guest command and Hyperlight
+host adapter targets. Before saving, `scripts/cargo_cache_source_times.py`
+records tracked file hashes and timestamps inside the target cache. After
+restore, the helper restores timestamps only for identical contents. Changed
+and new files get fresh timestamps. This prevents a fresh checkout from
+invalidating unchanged local and vendored crates. Cargo still checks its
+compiler, flags, dependencies and build-script inputs. A cache without the
+timestamp record uses normal Cargo invalidation.
+
 Reuse one target directory per active candidate through coding and reviewer
 correction rounds. Keep the source location, toolchain, profile and target mode
 consistent so Cargo can reuse valid build files. Give concurrent candidates
