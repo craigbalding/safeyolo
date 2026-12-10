@@ -666,19 +666,6 @@ reports remain untouched.
 
 ### Retain production packages in CI
 
-`guest-test-inputs.yml` runs once each day at 03:07 UTC. It produces the matching
-Linux and macOS executables, guest inputs and complete production packages.
-CI and Native proxy contracts start independently after that producer succeeds.
-Each checks the canonical producer attempt and uses its source commit and run
-ID for checkout and downloads. A failed or cancelled producer cannot supply
-these scheduled consumers. Manual runs keep their explicit producer inputs.
-
-Both consumers wait for the full producer, including package qualification.
-The macOS producer also waits for the Linux guest inputs. This can delay their
-start compared with the former overlapping schedules. Compare that wait and
-artifact download time with the removed duplicate build phases in actual runs;
-duplicate runner time alone does not establish a shorter critical path.
-
 The shared `guest-test-inputs.yml` jobs check retained host and guest executable
 artifacts before compilation. Reuse requires the exact source, platform, profile,
 compiler, default features and build flags from `native-input.json`. The selected

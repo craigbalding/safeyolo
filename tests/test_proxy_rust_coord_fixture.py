@@ -13,6 +13,7 @@ from hashlib import sha256
 from pathlib import Path
 
 import pytest
+import yaml
 
 from proxy.tests import coord_fixture
 
@@ -385,25 +386,38 @@ def test_rust_workflow_orders_fixture_setup_and_teardown() -> None:
     assert "coord_fixture.py --teardown" in teardown_block
 
 
-def test_rust_workflow_exposes_production_inputs_and_restores_their_dependency_features() -> None:
-    """All production and test outputs use the producers' implicit host target."""
-    workflow = WORKFLOW.read_text(encoding="utf-8")
-    compile_production = workflow.index("- name: Compile production native executables")
-    compile_tests = workflow.index("- name: Compile Rust contract executables")
-    setup = workflow.index("- name: Start the native Coord fixture")
-    test = workflow.index("- name: Test the Rust proxy")
-    teardown = workflow.index("- name: Stop the native Coord fixture")
-    assert compile_production < compile_tests < setup < test < teardown
-    assert "build --release --locked --bins" in workflow[compile_production:compile_tests]
-    assert "${{ matrix.os == 'macos-latest' && '--config profile.release.package.safeyolo-proxy.opt-level=1' || '' }} test --release --locked --no-run" in workflow[compile_tests:setup]
-    test_block = workflow[test:teardown]
-    assert test_block.index("${{ matrix.os == 'macos-latest' && '--config profile.release.package.safeyolo-proxy.opt-level=1' || '' }} test --release --locked") < test_block.index("cargo_with_space.sh build --release --locked --bins")
-    production_block = workflow[compile_production:compile_tests]
-    binary = production_block.index('rust_proxy="$GITHUB_WORKSPACE/proxy/target/release/safeyolo-proxy"')
-    export = production_block.index('printf \'SAFEYOLO_RUST_PROXY=%s\\n\' "$rust_proxy" >> "$GITHUB_ENV"')
-    assert binary < export
-    assert 'test -x "$rust_proxy"' in production_block[binary:export]
-    assert 'verify_native_artifacts "$SAFEYOLO_NATIVE_ARTIFACTS" guest/command/target/release production' in production_block
+def test_rust_workflow_exports_qualified_production_inputs(tmp_path: Path) -> None:
+    workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    steps = workflow["jobs"]["contracts"]["steps"]
+    named = {step.get("name"): step for step in steps}
+    download = named["Download matching production host test inputs"]
+    select = named["Select the matching host executables"]
+    verify = named["Restore Linux guest executable permissions"]
+    assert download["with"]["path"] == "${{ runner.temp }}/native-host-inputs"
+    assert steps.index(download) < steps.index(select) < steps.index(verify)
+
+    root = tmp_path / "native-host-inputs"
+    root.mkdir()
+    executables = {
+        "SAFEYOLO_RUST_PROXY": root / "safeyolo-proxy",
+        "SAFEYOLO_NATIVE_CLI": root / "safeyolo",
+        "SAFEYOLO_COORD_TEST_BINARY": root / "safeyolo-coord",
+    }
+    for path in executables.values():
+        path.write_text("", encoding="utf-8")
+        path.chmod(0o644)
+    github_env = tmp_path / "github-env"
+    subprocess.run(
+        ["bash", "-e", "-o", "pipefail", "-c", select["run"]],
+        env={"PATH": os.defpath, "RUNNER_TEMP": str(tmp_path), "GITHUB_ENV": str(github_env)},
+        timeout=5,
+        check=True,
+    )
+    exports = dict(line.split("=", 1) for line in github_env.read_text(encoding="utf-8").splitlines())
+    assert exports == {key: str(path) for key, path in executables.items()} | {
+        "SAFEYOLO_NATIVE_ARTIFACTS": str(root),
+    }
+    assert all(os.access(path, os.X_OK) for path in executables.values())
 
 
 def test_cargo_uses_coord_runner_with_the_producers_implicit_host_target(tmp_path, monkeypatch):
