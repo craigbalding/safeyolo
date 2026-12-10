@@ -460,8 +460,8 @@ fn actual_source_store_workflows_preserve_order_reports_and_partial_errors() {
                                 .unwrap()
                                 .remove("not_loaded");
                             assert_eq!(
-                                crate::python_json::encode(&report),
-                                crate::python_json::encode(&expected_report),
+                                safeyolo_python_json::encode(&report),
+                                safeyolo_python_json::encode(&expected_report),
                                 "{name}/{index}"
                             );
                         }
@@ -469,8 +469,8 @@ fn actual_source_store_workflows_preserve_order_reports_and_partial_errors() {
                 }
             }
             assert_eq!(
-                crate::python_json::encode(&state(&store)),
-                crate::python_json::encode(&expected["state"]),
+                safeyolo_python_json::encode(&state(&store)),
+                safeyolo_python_json::encode(&expected["state"]),
                 "{name}/{index} state"
             );
         }

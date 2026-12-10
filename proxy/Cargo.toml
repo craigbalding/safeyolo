@@ -7,14 +7,16 @@ publish = false
 license-file = "../LICENSE"
 
 [workspace]
-members = ["src/inspection", "src/operator_cli", "project", "python-json", "coord-timeline", "records", "src/audit", "src/circuits", "src/guest_acquisition", "src/host_boot", "github-checks"]
-default-members = ["src/inspection", "src/operator_cli", ".", "project", "python-json", "coord-timeline", "records", "src/audit", "src/circuits", "src/guest_acquisition", "src/host_boot", "github-checks"]
+members = ["src/inspection", "src/operator_cli", "project", "python-json", "coord-timeline", "records", "src/audit", "src/circuits", "src/guest_acquisition", "src/host_boot", "github-checks", "src/flow_store", "src/trace"]
+default-members = ["src/inspection", "src/operator_cli", ".", "project", "python-json", "coord-timeline", "records", "src/audit", "src/circuits", "src/guest_acquisition", "src/host_boot", "github-checks", "src/flow_store", "src/trace"]
 
 [profile.release.package.safeyolo-proxy]
 # Keep optimized proxy frames useful without rebuilding dependencies with debug info.
 debug = "line-tables-only"
 
 [dependencies]
+safeyolo-flow-store = { path = "src/flow_store" }
+safeyolo-request-trace = { path = "src/trace" }
 safeyolo-github-checks = { path = "github-checks" }
 safeyolo-inspection = { path = "src/inspection" }
 safeyolo-operator-cli = { path = "src/operator_cli" }

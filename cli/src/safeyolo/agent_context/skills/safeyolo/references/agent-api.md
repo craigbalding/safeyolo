@@ -454,7 +454,7 @@ on a detector name in an audit event. Named controls include `network`,
 `credentials`, `patterns`, `circuits`, `test_context` and `services`.
 The response has no `addon` selector.
 
-The implementation is in `proxy/src/trace.rs`, `proxy/src/request_trace.rs`
+The implementation is in `proxy/src/trace/lib.rs`, `proxy/src/request_trace.rs`
 and the reached HTTP hooks. `proxy/src/policy/native.rs` names controls on
 the response in `proxy/src/http.rs`. The existing consumer
 `tests/proxy_contracts/test_native_policy_cli.py::test_installed_context_declare_injection_expiry_clear_and_evidence`

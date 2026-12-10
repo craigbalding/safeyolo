@@ -1,8 +1,8 @@
 use std::path::Path;
 use std::process::Command;
 
+use crate::{ErrorKind, FlowStore, Settings};
 use rusqlite::Connection;
-use safeyolo_proxy::flow_store::{ErrorKind, FlowStore, Settings};
 
 #[test]
 fn failed_initialization_preserves_source_v1_and_v2_ddl_boundaries() {
@@ -68,7 +68,11 @@ fn filenames_are_relative_or_literal_without_invented_parent_creation() {
     ] {
         let directory = tempfile::tempdir().unwrap();
         let output = Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "filename_semantics_child", "--nocapture"])
+            .args([
+                "--exact",
+                "flow_store_open_tests::filename_semantics_child",
+                "--nocapture",
+            ])
             .env("FLOW_STORE_FILENAME_TEST", name)
             .current_dir(directory.path())
             .output()
@@ -84,7 +88,7 @@ fn filenames_are_relative_or_literal_without_invented_parent_creation() {
 
 #[test]
 fn recorder_start_retains_missing_and_partial_connections() {
-    use safeyolo_proxy::flow_store::{FlowRecord, Side};
+    use crate::{FlowRecord, Side};
     use serde_json::json;
     let (store, error) = FlowStore::start(Err(ErrorKind::Type), Settings::default());
     assert_eq!(error.unwrap().kind(), ErrorKind::Type);

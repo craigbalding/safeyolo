@@ -374,11 +374,23 @@ changed component during development. For example, from the repository root:
 scripts/cargo_with_space.sh test --locked --manifest-path proxy/src/audit/Cargo.toml
 scripts/cargo_with_space.sh test --locked --manifest-path proxy/Cargo.toml \
   -p safeyolo-circuits -p safeyolo-guest-archive -p safeyolo-boot
+scripts/cargo_with_space.sh test --locked --manifest-path proxy/Cargo.toml \
+  -p safeyolo-flow-store -p safeyolo-request-trace
 ```
 
 These commands do not compile the proxy unit-test executable. Pure test files
 live in `proxy/component-tests`, outside the production definition hash paths.
 The files remain private modules selected by `cfg(test)` in their owning crate.
+The flow-store crate owns SQLite recording, queries, retained-body decoding,
+tags and diffs. The request-trace crate owns in-memory trace storage and its
+retention rules. Their focused commands compile neither the proxy library
+nor unrelated proxy test executables. The proxy uses these same production
+crates. Transport identity and API authorization stay with their callers.
+For pull requests that change only these two storage components or their
+private tests, the Ubuntu job checks the component tests and shipping binary
+callers. It does not compile unrelated proxy test executables. A change outside
+those paths keeps the full focused selection. Overnight checks keep the full
+workspace selection.
 
 The native configuration and composite boot consumers link the production
 library through ordinary integration targets:
@@ -450,6 +462,10 @@ Restore first selects matching build definitions, then falls back
 to outputs from the same job, architecture and pinned compiler.
 Cargo validates restored outputs and builds the checked-out candidate before
 tests run. Production profiles and the Cargo disk-space guard still apply.
+Native CI jobs set the guard's existing completion/space poll interval to one
+second. The default fifteen-second interval otherwise delays short warm Cargo
+commands after Cargo has finished. The reserve and emergency-stop behavior stay
+in place.
 The Linux review build stages its CLI and immutable review records under
 `RUNNER_TEMP`, outside the reusable Cargo target cache. Each run records its
 own build and test without overwriting a restored record.
@@ -1197,6 +1213,25 @@ Editing these tests requires no Rust compilation. The Ubuntu focused workflow
 runs this group after building the CLI. Full Linux and macOS contract runs
 discover the same Python cases. Private vault assertions, runtime-owned checks
 and the remaining terminal/host journeys retain their Rust lanes.
+
+For lab recovery, external-ingress reloads and ephemeral-instance cleanup,
+select matching `safeyolo`, `safeyolo-proxy` and `safeyolo-coord` binaries in
+`SAFEYOLO_NATIVE_ARTIFACTS`. The following command runs the existing command
+and transport journeys without Cargo:
+
+```bash
+uv run --frozen pytest -v tests/proxy_contracts/test_native_host_journeys.py
+```
+
+The tests check the source and profile identities before starting temporary
+instances. They retain cancellation, peer ownership, explicit asset reuse,
+path refusal and cleanup checks. They require tmux. The source-only check in
+`tests/test_native_runtime_dependency.py` also needs no Rust compilation.
+On macOS, the Lab case also consumes the matching Linux guest Coord artifact
+from `SAFEYOLO_GUEST_ARTIFACTS`, or `guest/command/target/release` by default.
+Required quick Python checks run the package-fixture group beside the workflow
+group, with separate temporary roots. The job waits for both groups and fails
+if either group fails. The required job name and test selection remain in place.
 
 **Test credential detection:**
 ```bash

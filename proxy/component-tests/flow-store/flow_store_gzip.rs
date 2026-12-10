@@ -1,7 +1,7 @@
 use std::process::Command;
 
+use crate::{ErrorKind, FlowRecord, FlowStore, Settings, Side};
 use rusqlite::{Connection, params};
-use safeyolo_proxy::flow_store::{ErrorKind, FlowRecord, FlowStore, Settings, Side};
 use serde_json::{Value, json};
 
 fn unhex(text: &str) -> Vec<u8> {
@@ -13,7 +13,7 @@ fn unhex(text: &str) -> Vec<u8> {
 
 #[test]
 fn stored_gzip_frozen_source_framing_and_error_classes() {
-    compare(serde_json::from_str(include_str!("flow_store_gzip_source.json")).unwrap());
+    compare(serde_json::from_str(include_str!("../../tests/flow_store_gzip_source.json")).unwrap());
 }
 
 #[test]
@@ -23,7 +23,7 @@ fn stored_gzip_live_source_framing_and_error_classes() {
     let output = Command::new(python)
         .arg(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/tests/flow_store_gzip_oracle.py"
+            "/../../tests/flow_store_gzip_oracle.py"
         ))
         .output()
         .unwrap();

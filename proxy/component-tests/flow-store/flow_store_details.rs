@@ -1,11 +1,9 @@
 use std::path::Path;
 use std::process::Command;
 
+use crate::{BodyInput, ErrorKind, FlowRecord, FlowStore, Settings};
 use rusqlite::{Connection, params};
-use safeyolo_proxy::{
-    circuits::CircuitValue,
-    flow_store::{BodyInput, ErrorKind, FlowRecord, FlowStore, Settings},
-};
+use safeyolo_python_json::circuit_value::CircuitValue;
 use serde_json::{Value, json};
 
 fn record(store: &FlowStore, name: &str, body: &[u8], content_type: &str) {
@@ -170,7 +168,9 @@ fn compare(fixture: &Value) {
 
 #[test]
 fn retained_tags_and_diff_match_frozen_source() {
-    compare(&serde_json::from_str(include_str!("flow_store_details_source.json")).unwrap());
+    compare(
+        &serde_json::from_str(include_str!("../../tests/flow_store_details_source.json")).unwrap(),
+    );
 }
 
 #[test]
@@ -183,7 +183,7 @@ fn retained_tags_and_diff_match_live_source() {
     let output = Command::new(python)
         .arg(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/tests/flow_store_details_oracle.py"
+            "/../../tests/flow_store_details_oracle.py"
         ))
         .env("SAFEYOLO_SOURCE_ROOT", source)
         .output()
@@ -262,7 +262,7 @@ fn pending_schema(path: &Path) {
 #[test]
 fn tag_commit_releases_existing_pending_initialization_like_source() {
     let fixture: Value =
-        serde_json::from_str(include_str!("flow_store_details_source.json")).unwrap();
+        serde_json::from_str(include_str!("../../tests/flow_store_details_source.json")).unwrap();
     let expected = &fixture["pending"];
     assert_eq!(expected["error"], "OperationalError");
     let directory = tempfile::tempdir().unwrap();

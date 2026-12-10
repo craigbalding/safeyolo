@@ -362,8 +362,8 @@ def test_focused_pr_job_covers_fast_positive_and_negative_boundaries() -> None:
         "Test native desktop presentation and host entry"
     )
     native = steps["Test focused native boundaries"]
-    assert native["if"] == "needs.native-changes.outputs.rust == 'true'"
-    assert steps["Check Rust formatting and lint"]["if"] == native["if"]
+    assert native["if"] == "needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.storage_components_only != 'true'"
+    assert steps["Check Rust formatting and lint"]["if"] == "needs.native-changes.outputs.rust == 'true'"
     assert steps["Install the pinned Rust toolchain"]["if"] == (
         "needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.guest == 'true' || needs.native-changes.outputs.dispatch == 'true'"
     )
@@ -393,7 +393,7 @@ def test_focused_pr_job_covers_fast_positive_and_negative_boundaries() -> None:
         "tests/test_proxy_rust_coord_fixture.py",
         "tests/test_proxy_cutover_deletion_map.py",
         "--test desktop_native --test native_host_cli",
-        "--test native_runtime_dependency",
+        "tests/test_native_runtime_dependency.py",
         "tests/test_blackbox_harness.py",
         "tests/proxy_contracts/test_readiness.py",
         "tests/proxy_contracts/test_first_agent_launch.py",
@@ -402,7 +402,7 @@ def test_focused_pr_job_covers_fast_positive_and_negative_boundaries() -> None:
         "cargo_with_space.sh test --release --locked --test agent_api_audit",
         "cargo_with_space.sh test --release --locked --test gateway_workflow oauth_refresh_reaches_origin_once_and_shared_flight_reuses_token -- --exact",
         "cargo_with_space.sh test --release --locked --manifest-path src/audit/Cargo.toml",
-        "cargo_with_space.sh test --release --locked -p safeyolo-circuits -p safeyolo-guest-archive -p safeyolo-boot",
+        "cargo_with_space.sh test --release --locked -p safeyolo-circuits -p safeyolo-guest-archive -p safeyolo-boot -p safeyolo-flow-store -p safeyolo-request-trace",
         "cargo_with_space.sh test --release --locked -p safeyolo-proxy --test native_configuration --test native_boot",
     ):
         assert required in runs
@@ -1192,14 +1192,14 @@ def test_platform_changes_add_relevant_macos_checks_without_full_contract_matrix
     assert job["needs"] == "native-changes"
     assert job["if"] == "needs.native-changes.outputs.macos == 'true'"
     assert "needs" not in jobs["native-changes"]
-    assert set(jobs["native-changes"]["outputs"]) == {"rust", "linux", "macos", "guest", "dispatch", "executor"}
+    assert set(jobs["native-changes"]["outputs"]) == {"rust", "linux", "macos", "guest", "dispatch", "executor", "storage_components_only"}
     assert not any("download-artifact@" in step.get("uses", "") for step in job["steps"])
     assert job["runs-on"] == "macos-latest"
     runs = "\n".join(step.get("run", "") for step in job["steps"])
     assert "test_vm_control.py" in runs
     assert "--test native_host_identity" in runs
     assert "test_vm_diagnostics.py" in runs
-    assert "--test native_runtime_dependency" in runs
+    assert "tests/test_native_runtime_dependency.py" in runs
     assert "tests/proxy_contracts --proxy-backend rust" not in runs
     assert "install.sh" not in runs and "bootstrap" not in runs
 
@@ -1367,6 +1367,9 @@ def test_linux_build_environment_uses_runner_cpus_and_incremental_compilation(tm
     ("proxy/src/host_platform.rs", {"rust": "true", "linux": "true", "macos": "true"}, "available"),
     ("proxy/src/host_boot/lib.rs", {"rust": "true", "linux": "true", "macos": "true"}, "available"),
     ("proxy/component-tests/boot.rs", {"rust": "true"}, "available"),
+    ("proxy/src/flow_store/query.rs", {"rust": "true", "storage_components_only": "true"}, "available"),
+    ("proxy/component-tests/request-trace/tests.rs", {"rust": "true", "storage_components_only": "true"}, "available"),
+    (("proxy/src/trace/lib.rs", "proxy/src/http.rs"), {"rust": "true"}, "available"),
     ("host-executor/src/package.rs", {"rust": "true", "macos": "true", "executor": "true"}, "available"),
     ("proxy/tests/fixtures/host_execution/package.json", {"rust": "true", "executor": "true"}, "available"),
     ("scripts/build_host_executor.py", {"executor": "true"}, "available"),
@@ -1398,7 +1401,7 @@ def test_linux_build_environment_uses_runner_cpus_and_incremental_compilation(tm
     ("guest/command/src/main.rs", {"guest": "true"}, "available"),
     ("proxy/src/host_platform.rs", {}, "missing"),
     ("proxy/src/host_platform.rs", {}, "failing"),
-], ids=["linux-only", "mac-only", "shared-native", "boot-component", "private-boot-tests", "shared-executor",
+], ids=["linux-only", "mac-only", "shared-native", "boot-component", "private-boot-tests", "flow-component", "private-trace-tests", "component-with-caller", "shared-executor",
         "executor-shared-fixture", "executor-builder", "shared-package-builder", "shared-build-identity", "executor-compiler", "executor-guide", "executor-agent-helper", "executor-archive-control", "executor-license", "shared-cargo-config", "root-compiler", "native-policy-only", "native-human-only", "first-agent-only", "readiness-only",
         "docs-only", "dispatch-content", "dispatch-workflow",
         "native-profile-workflow", "shared-profile-workflow", "python-profile-workflow", "rust-cache-command", "incremental-cache-pruning",
@@ -1414,10 +1417,12 @@ def test_pr_change_selection_runs_the_matching_platform_checks(tmp_path, path, e
     git("-c", "user.name=Runner test", "-c", "user.email=runner@example.invalid",
         "commit", "-qm", "base")
     base = git("rev-parse", "HEAD")
-    changed = tmp_path / path
-    changed.parent.mkdir(parents=True, exist_ok=True)
-    changed.touch()
-    git("add", path)
+    paths = (path,) if isinstance(path, str) else path
+    for selected_path in paths:
+        changed = tmp_path / selected_path
+        changed.parent.mkdir(parents=True, exist_ok=True)
+        changed.touch()
+    git("add", *paths)
     git("-c", "user.name=Runner test", "-c", "user.email=runner@example.invalid",
         "commit", "-qm", "change")
     output = tmp_path / "outputs"
@@ -1549,6 +1554,50 @@ def test_general_python_workflow_uses_quick_pr_and_full_overnight_selections(eve
     # These comparisons and nonzero numeric choices share Actions' truth table.
     timeout = timeout.replace("&&", " and ").replace("||", " or ")
     assert eval(timeout, {"__builtins__": {}}, {}) == timeout_minutes
+
+
+@pytest.mark.parametrize("packages_status,workflows_status", [(0, 0), (23, 0), (0, 37), (23, 37)])
+def test_parallel_quick_checks_wait_for_both_groups_and_preserve_failures(tmp_path, packages_status, workflows_status):
+    workflow = yaml.safe_load(WORKFLOW.with_name("ci.yml").read_text())
+    step = next(step for step in workflow["jobs"]["test-addons"]["steps"]
+                if step.get("name") == "Quick runner and workflow checks")
+    commands = tmp_path / "bin"
+    commands.mkdir()
+    uv = commands / "uv"
+    uv.write_text(f"#!{sys.executable}\n" + '''import json, os, sys, time
+from pathlib import Path
+root = Path(os.environ["RUNNER_TEMP"])
+group = "packages" if "tests/test_host_packages.py" in sys.argv else "workflows"
+other = "workflows" if group == "packages" else "packages"
+(root / (group + ".json")).write_text(json.dumps(sys.argv[1:]))
+deadline = time.monotonic() + 5
+while not (root / (other + ".json")).is_file():
+    if time.monotonic() > deadline:
+        raise SystemExit("The two groups did not run concurrently")
+    time.sleep(0.01)
+(root / (group + ".finished")).touch()
+sys.exit(int(os.environ[group.upper() + "_STATUS"]))
+''')
+    uv.chmod(0o755)
+    result = subprocess.run(
+        ["bash", "--noprofile", "--norc", "-e", "-c", step["run"]],
+        env=dict(os.environ, BASH_ENV=os.devnull, PATH=str(commands) + os.pathsep + os.environ["PATH"],
+                 RUNNER_TEMP=str(tmp_path), PACKAGES_STATUS=str(packages_status),
+                 WORKFLOWS_STATUS=str(workflows_status)),
+        text=True, capture_output=True, timeout=10,
+    )
+    assert result.returncode == (packages_status or workflows_status), result.stderr
+    selections = []
+    for group in ("packages", "workflows"):
+        assert (tmp_path / f"{group}.finished").is_file()
+        arguments = json.loads((tmp_path / f"{group}.json").read_text())
+        assert arguments[arguments.index("--basetemp") + 1] == str(tmp_path / f"quick-{group}")
+        assert "--durations=20" in arguments
+        selections.extend(argument for argument in arguments if argument.endswith(".py"))
+    assert len(selections) == len(set(selections))
+    assert {"tests/test_host_packages.py", "tests/test_public_installer.py",
+            "tests/test_blackbox_harness.py", "tests/test_proxy_rust_ci_events.py",
+            "tests/test_native_runtime_dependency.py"} <= set(selections)
 
 
 @pytest.mark.parametrize("failure", ["none", "mirror", "update", "install", "target"])

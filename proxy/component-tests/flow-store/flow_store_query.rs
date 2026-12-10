@@ -1,12 +1,12 @@
 //! Current native SQLite selections over synthetic records and fixed expectations.
 //! Fixtures contain only synthetic data; authorization is an API caller concern.
 
-use safeyolo_proxy::circuits::CircuitValue;
-use safeyolo_proxy::flow_store::{BodyInput, ErrorKind, FlowRecord, FlowStore, Settings};
+use crate::{BodyInput, ErrorKind, FlowRecord, FlowStore, Settings};
+use safeyolo_python_json::circuit_value::CircuitValue;
 use serde_json::{Value, json};
 
 fn fixture() -> Value {
-    serde_json::from_str(include_str!("flow_store_query_cases.json")).unwrap()
+    serde_json::from_str(include_str!("../../tests/flow_store_query_cases.json")).unwrap()
 }
 
 #[test]

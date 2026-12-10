@@ -70,6 +70,11 @@ on:
 permissions:
   contents: read
 
+env:
+  # The guard also waits for Cargo exit. Its default 15-second poll delays
+  # short warm commands on these jobs.
+  SAFEYOLO_CARGO_SPACE_POLL_SECONDS: "1"
+
 concurrency:
   # Keep scheduled and manual contracts independent of quick branch/PR updates.
   group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}-${{ inputs.packages_only && inputs.package_architecture || '' }}
@@ -238,6 +243,7 @@ jobs:
       guest: ${{ steps.changes.outputs.guest }}
       dispatch: ${{ steps.changes.outputs.dispatch }}
       executor: ${{ steps.changes.outputs.executor }}
+      storage_components_only: ${{ steps.changes.outputs.storage_components_only }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -265,7 +271,7 @@ jobs:
             echo 'ERROR: changed-path matcher failed' >&2
             exit 2
           fi
-          if grep -Eq '^(tests/blackbox/(installed_guest_proxy_relay\.py|fixtures/relay_h2_client\.go)$|proxy/|host-executor/|jobs/|scripts/build_hyperlight_jobs\.py$|tests/proxy_contracts/test_(native_policy_cli|native_human_cli|first_agent_launch)\.py$|tests/test_proxy_rust_coord_fixture\.py$|scripts/((cargo_with_space|rust_cache_command)\.sh|prune_ci_cargo_cache\.py)$|\.github/workflows/(proxy-rust|guest-test-inputs|ci)\.yml$)' "$RUNNER_TEMP/changed-paths"; then
+          if grep -Eq '^(tests/blackbox/(installed_guest_proxy_relay\.py|fixtures/relay_h2_client\.go)$|proxy/|host-executor/|jobs/|scripts/build_hyperlight_jobs\.py$|tests/proxy_contracts/test_(native_policy_cli|native_human_cli|native_host_journeys|first_agent_launch)\.py$|tests/test_proxy_rust_coord_fixture\.py$|scripts/((cargo_with_space|rust_cache_command)\.sh|prune_ci_cargo_cache\.py)$|\.github/workflows/(proxy-rust|guest-test-inputs|ci)\.yml$)' "$RUNNER_TEMP/changed-paths"; then
             echo 'rust=true' >> "$GITHUB_OUTPUT"
           elif [ "$?" -ne 1 ]; then
             echo 'ERROR: changed-path matcher failed' >&2
@@ -294,6 +300,18 @@ jobs:
           elif [ "$?" -ne 1 ]; then
             echo 'ERROR: changed-path matcher failed' >&2
             exit 2
+          fi
+          # An isolated storage edit needs its component tests and shipping
+          # callers, without compiling unrelated proxy test executables.
+          storage_components_only=true
+          while IFS= read -r path; do
+            case "$path" in
+              proxy/src/flow_store/*|proxy/src/trace/*|proxy/component-tests/flow-store/*|proxy/component-tests/request-trace/*) ;;
+              *) storage_components_only=false ;;
+            esac
+          done < "$RUNNER_TEMP/changed-paths"
+          if [ -s "$RUNNER_TEMP/changed-paths" ] && [ "$storage_components_only" = true ]; then
+            echo 'storage_components_only=true' >> "$GITHUB_OUTPUT"
           fi
 
   focused-pr:
@@ -487,10 +505,15 @@ jobs:
         run: |
           df -Pk .
           ../scripts/cargo_with_space.sh fmt --all -- --check
-          ../scripts/cargo_with_space.sh clippy --release --locked --all-targets -- -D warnings
+          if [ '${{ needs.native-changes.outputs.storage_components_only }}' = true ]; then
+            ../scripts/cargo_with_space.sh clippy --release --locked -p safeyolo-flow-store -p safeyolo-request-trace --all-targets -- -D warnings
+            ../scripts/cargo_with_space.sh clippy --release --locked --bins -- -D warnings
+          else
+            ../scripts/cargo_with_space.sh clippy --release --locked --all-targets -- -D warnings
+          fi
 
       - name: Check the Hyperlight host adapter
-        if: needs.native-changes.outputs.rust == 'true'
+        if: needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.storage_components_only != 'true'
         run: |
           scripts/cargo_with_space.sh fmt --manifest-path jobs/hyperlight-host/Cargo.toml -- --check
           scripts/cargo_with_space.sh clippy --locked --all-targets --manifest-path jobs/hyperlight-host/Cargo.toml -- -D warnings
@@ -615,6 +638,7 @@ jobs:
         if: needs.native-changes.outputs.rust == 'true'
         run: |
           uv run --frozen pytest -v tests/proxy_contracts/test_native_human_cli.py \
+            tests/proxy_contracts/test_native_host_journeys.py \
             --basetemp "$RUNNER_TEMP/native-discovery" --junitxml "$RUNNER_TEMP/native-discovery.xml" -o junit_logging=system-out
 
       - name: Validate the Dispatch publication tree
@@ -795,17 +819,16 @@ jobs:
         run: uv run --frozen pytest -q tests/proxy_contracts/test_native_desktop_approvals.py --basetemp "$RUNNER_TEMP/native-approvals"
 
       - name: Test native desktop presentation and host entry
-        if: needs.native-changes.outputs.rust == 'true'
+        if: needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.storage_components_only != 'true'
         working-directory: proxy
         run: ../scripts/cargo_with_space.sh test --release --locked --test desktop_native --test native_host_cli --test native_human_cli --test operator_contract
 
       - name: Test changed Linux platform boundaries
         if: needs.native-changes.outputs.linux == 'true' && needs.native-changes.outputs.rust == 'true'
-        working-directory: proxy
-        run: ../scripts/cargo_with_space.sh test --release --locked --test native_runtime_dependency
+        run: uv run --frozen pytest -q tests/test_native_runtime_dependency.py
 
       - name: Test focused native boundaries
-        if: needs.native-changes.outputs.rust == 'true'
+        if: needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.storage_components_only != 'true'
         timeout-minutes: 10
         working-directory: proxy
         env:
@@ -817,9 +840,14 @@ jobs:
           ../scripts/cargo_with_space.sh test --release --locked --manifest-path src/inspection/Cargo.toml
           ../scripts/cargo_with_space.sh test --release --locked --manifest-path src/operator_cli/Cargo.toml
           ../scripts/cargo_with_space.sh test --release --locked --manifest-path src/audit/Cargo.toml
-          ../scripts/cargo_with_space.sh test --release --locked -p safeyolo-circuits -p safeyolo-guest-archive -p safeyolo-boot
+          ../scripts/cargo_with_space.sh test --release --locked -p safeyolo-circuits -p safeyolo-guest-archive -p safeyolo-boot -p safeyolo-flow-store -p safeyolo-request-trace
           ../scripts/cargo_with_space.sh test --release --locked -p safeyolo-proxy --test native_configuration --test native_boot
           ../scripts/cargo_with_space.sh test --release --locked --test command_centre_lifecycle
+
+      - name: Test changed storage components
+        if: needs.native-changes.outputs.storage_components_only == 'true'
+        working-directory: proxy
+        run: ../scripts/cargo_with_space.sh test --release --locked -p safeyolo-flow-store -p safeyolo-request-trace
 
       - name: Build and save master debug release runtimes
         if: github.event_name == 'push' && github.ref == 'refs/heads/master' && needs.native-changes.outputs.rust == 'true'
@@ -1298,7 +1326,9 @@ jobs:
       - name: Test changed native platform boundaries
         if: needs.native-changes.outputs.rust == 'true'
         working-directory: proxy
-        run: ../scripts/cargo_with_space.sh test --release --locked --test native_runtime_dependency --test native_host_cli --test native_host_identity
+        run: |
+          uv run --project .. --frozen pytest -q ../tests/test_native_runtime_dependency.py
+          ../scripts/cargo_with_space.sh test --release --locked --test native_host_cli --test native_host_identity
       - name: Compile the Hyperlight host adapter on macOS
         if: needs.native-changes.outputs.rust == 'true'
         run: |

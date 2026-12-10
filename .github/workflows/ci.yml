@@ -76,6 +76,12 @@ jobs:
       - name: Quick runner and workflow checks
         if: github.event_name != 'schedule' && github.event_name != 'workflow_dispatch'
         run: |
+          # Package fixtures own separate roots. Run their real installer and
+          # retry controls alongside the other quick checks on this runner.
+          uv run --frozen pytest -q tests/test_host_packages.py tests/test_public_installer.py \
+            --basetemp "$RUNNER_TEMP/quick-packages" --durations=20 &
+          packages_pid=$!
+          status=0
           uv run --frozen pytest -q tests/test_blackbox_harness.py tests/test_blackbox_sinkhole.py \
             tests/test_blackbox_containment.py \
             tests/test_blackbox_catalogue.py tests/test_blackbox_execution_receipt.py \
@@ -87,8 +93,10 @@ jobs:
             tests/test_kvm_p1_route.py tests/test_p2_installed_fixture.py \
             tests/test_installed_host_smoke.py tests/test_blackbox_cadence_contract.py \
             tests/test_proxy_rust_ci_events.py tests/test_workflow_action_pins.py \
-            tests/test_host_packages.py \
-            tests/test_public_installer.py --durations=20
+            tests/test_native_runtime_dependency.py \
+            --basetemp "$RUNNER_TEMP/quick-workflows" --durations=20 || status=$?
+          wait "$packages_pid" || status=$?
+          exit "$status"
 
       - name: Download production native test inputs
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'

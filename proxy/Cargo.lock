@@ -2669,6 +2669,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "safeyolo-flow-store"
+version = "0.1.0"
+dependencies = [
+ "fancy-regex",
+ "flate2",
+ "indexmap",
+ "num-bigint 0.4.8",
+ "ring",
+ "rusqlite",
+ "safeyolo-inspection",
+ "safeyolo-python-json",
+ "serde_json",
+ "tempfile",
+ "zeroize",
+]
+
+[[package]]
 name = "safeyolo-github-checks"
 version = "0.1.0"
 dependencies = [
@@ -2807,6 +2824,7 @@ dependencies = [
  "safeyolo-boot",
  "safeyolo-circuits",
  "safeyolo-coord-timeline",
+ "safeyolo-flow-store",
  "safeyolo-github-checks",
  "safeyolo-guest-archive",
  "safeyolo-host-executor",
@@ -2815,6 +2833,7 @@ dependencies = [
  "safeyolo-project",
  "safeyolo-python-json",
  "safeyolo-records",
+ "safeyolo-request-trace",
  "schemars",
  "serde",
  "serde_json",
@@ -2863,6 +2882,18 @@ dependencies = [
  "serde_json",
  "tempfile",
  "uuid",
+]
+
+[[package]]
+name = "safeyolo-request-trace"
+version = "0.1.0"
+dependencies = [
+ "indexmap",
+ "num-bigint 0.4.8",
+ "safeyolo-python-json",
+ "serde",
+ "serde_json",
+ "zeroize",
 ]
 
 [[package]]

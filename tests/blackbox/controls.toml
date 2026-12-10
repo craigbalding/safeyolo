@@ -733,6 +733,10 @@ adapter = "Owned HTTP origins; real native executable"
 paths = ["tests/proxy_contracts/test_event_log_reader.py", "tests/proxy_contracts/test_heap_release.py", "tests/proxy_contracts/test_native_skill_trace.py", "tests/proxy_contracts/test_observability_contract.py", "tests/proxy_contracts/test_doctor_cli.py", "tests/proxy_contracts/test_native_human_cli.py", "tests/proxy_contracts/test_native_help.py"]
 reason = "Harness, presentation, reporting or diagnostic behavior; no additional BB control assertion is claimed. Existing tests remain selected by the native-contract runner."
 
+[[out_of_scope]]
+paths = ["tests/proxy_contracts/test_native_host_journeys.py"]
+reason = "Host CLI selection, ingress reload, lab recovery and ephemeral-instance process cleanup. These tests do not create an agent sandbox or assert an additional BB control."
+
 [[witnesses]]
 paths = ["tests/blackbox/isolation/test_vm_isolation.py"]
 controls = ["BB-01", "BB-02", "BB-03", "BB-04"]

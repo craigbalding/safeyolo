@@ -7,7 +7,6 @@
 
 mod details;
 mod query;
-pub(crate) use query::integer;
 pub use query::{QueryError, QueryOperation, query_contract};
 mod gzip;
 mod sql;
@@ -28,7 +27,7 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, params, params_fro
 use serde_json::{Map, Value};
 use zeroize::{Zeroize, Zeroizing};
 
-use crate::circuits::CircuitValue;
+use safeyolo_python_json::circuit_value::CircuitValue;
 
 /// Categorical failures never include SQLite text, paths or recorded content.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -170,12 +169,12 @@ pub struct StoredBody {
 }
 impl Drop for StoredBody {
     fn drop(&mut self) {
-        crate::credentials::wipe_json(&mut Value::Object(std::mem::take(&mut self.metadata)));
+        safeyolo_python_json::wipe_json(&mut Value::Object(std::mem::take(&mut self.metadata)));
     }
 }
 
 pub struct FlowStore {
-    pub(super) connection: Mutex<Option<Connection>>,
+    connection: Mutex<Option<Connection>>,
     settings: Settings,
 }
 
@@ -193,7 +192,7 @@ impl DerefMut for ConnectionGuard<'_> {
 }
 
 impl FlowStore {
-    pub(crate) fn storage_resources(&self) -> Value {
+    pub fn storage_resources(&self) -> Value {
         let Ok(connection) = self.connection.try_lock() else {
             return serde_json::json!({"status":"unavailable","reason":"capture store busy"});
         };
@@ -370,7 +369,7 @@ impl FlowStore {
             .get("attribution_provenance_json")
             .unwrap_or(&Value::Null);
         let rendered_provenance = match provenance {
-            Value::Object(_) => Some(Zeroizing::new(crate::python_json::encode(provenance))),
+            Value::Object(_) => Some(Zeroizing::new(safeyolo_python_json::encode(provenance))),
             Value::Null => Some(Zeroizing::new(
                 "{\"compatibility\": \"implicit_agent_id\"}".to_owned(),
             )),
@@ -771,9 +770,9 @@ pub fn is_text_like_content_type(value: &Value) -> Result<bool> {
         .split(';')
         .next()
         .unwrap_or_default()
-        .trim_matches(crate::policy::python_whitespace);
+        .trim_matches(safeyolo_inspection::text::python_whitespace);
     static PATTERN: OnceLock<std::result::Result<fancy_regex::Regex, ()>> = OnceLock::new();
-    let pattern = PATTERN.get_or_init(|| crate::inspection::compile_python_pattern(
+    let pattern = PATTERN.get_or_init(|| safeyolo_inspection::compile_python_pattern(
         r"^(text/.*|application/json|application/javascript|application/xml|application/x-www-form-urlencoded|application/problem\+json|application/graphql-response\+json|application/[a-zA-Z0-9._-]+\+json|application/[a-zA-Z0-9._-]+\+xml)$", true).map_err(|_| ()));
     pattern
         .as_ref()
@@ -860,3 +859,19 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../../component-tests/flow-store/flow_store_details.rs"]
+mod flow_store_details_tests;
+#[cfg(test)]
+#[path = "../../component-tests/flow-store/flow_store_gzip.rs"]
+mod flow_store_gzip_tests;
+#[cfg(test)]
+#[path = "../../component-tests/flow-store/flow_store_open.rs"]
+mod flow_store_open_tests;
+#[cfg(test)]
+#[path = "../../component-tests/flow-store/flow_store_query.rs"]
+mod flow_store_query_tests;
+#[cfg(test)]
+#[path = "../../component-tests/flow-store/flow_store.rs"]
+mod flow_store_tests;

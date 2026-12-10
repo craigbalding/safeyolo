@@ -664,13 +664,13 @@ authority = "Operator token controls Admin routes. Agent token plus trusted list
 checks = "Admin binds 127.0.0.1 and compares bearer bytes in constant time. Agent API remains local for the reserved host; direct flow reads enforce evidence owner."
 effects = "Policy and mode mutation, audit JSONL, SQLite flow storage, authorized raw body reads, terminal export and event stream."
 failure = "Failed authentication and cross-owner flow access return local errors. Raw flow evidence can contain credentials; it is intentionally distinct from routine redacted audit events."
-tests = ["proxy/tests/operator_controls.rs", "proxy/tests/agent_api_flows.rs", "proxy/tests/flow_store_details.rs", "tests/proxy_contracts/test_http_contract.py", "tests/blackbox/installed_access.py", "tests/blackbox/isolation/installed_access.py", "tests/blackbox/installed_state_transition.py"]
+tests = ["proxy/tests/operator_controls.rs", "proxy/tests/agent_api_flows.rs", "proxy/component-tests/flow-store/flow_store_details.rs", "tests/proxy_contracts/test_http_contract.py", "tests/blackbox/installed_access.py", "tests/blackbox/isolation/installed_access.py", "tests/blackbox/installed_state_transition.py"]
 symbols = [
   "proxy/src/admin_api.rs::authenticate",
   "proxy/src/admin_api.rs::respond_with_context",
   "proxy/src/agent_api.rs::authenticate",
   "proxy/src/http.rs::local_agent_api",
-  "proxy/src/flow_store.rs::record",
+  "proxy/src/flow_store/lib.rs::record",
   "proxy/src/agent_api/flows.rs::execute",
   "proxy/src/agent_api/flows.rs::owned",
   "proxy/src/traffic_view.rs::export",
@@ -719,7 +719,7 @@ authority = "CLI selects the native binary and verifies its process/instance rea
 checks = "Startup has no silent Python fallback. Listener reload requires acknowledgement. Desktop presentation validates agent identity and the configured platform commands."
 effects = "Proxy process spawn, NATS client connection, guest desktop command, native desktop preview listener and readiness publication."
 failure = "A missing binary or readiness mismatch fails startup; unavailable NATS or presenter fails its own request without becoming arbitrary proxy egress."
-tests = ["cli/tests/test_rust_proxy.py", "proxy/tests/desktop_native.rs", "proxy/tests/native_runtime_dependency.rs", "cli/tests/test_command_centre.py", "proxy/tests/coord_fixture.py", "tests/blackbox/installed_state_transition.py"]
+tests = ["cli/tests/test_rust_proxy.py", "proxy/tests/desktop_native.rs", "tests/test_native_runtime_dependency.py", "cli/tests/test_command_centre.py", "proxy/tests/coord_fixture.py", "tests/blackbox/installed_state_transition.py"]
 symbols = [
   "cli/src/safeyolo/rust_proxy.py::_binary",
   "cli/src/safeyolo/rust_proxy.py::prepare",

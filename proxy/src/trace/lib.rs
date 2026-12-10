@@ -8,11 +8,11 @@ use num_bigint::BigInt;
 use serde_json::{Value, json};
 use zeroize::Zeroize;
 
-use crate::circuits::{CircuitValue as C, ErrorKind as NumericError};
+use safeyolo_python_json::circuit_value::{CircuitValue as C, ErrorKind as NumericError};
 
 // First request observations in the native HTTP path. CONNECT only runs network
 // admission. This describes execution order, not component availability.
-pub(crate) const REQUEST_CONTROLS: [&str; 6] = [
+pub const REQUEST_CONTROLS: [&str; 6] = [
     "network-guard",
     "circuit-breaker",
     "credential-guard",
@@ -71,7 +71,9 @@ impl Settings {
         let integer = |value: Option<&str>, default: i32| {
             value
                 .and_then(|value| {
-                    crate::flow_store::integer(&C::Other(Value::String(value.into())))
+                    safeyolo_python_json::circuit_value::integer(&C::Other(Value::String(
+                        value.into(),
+                    )))
                 })
                 .unwrap_or_else(|| default.into())
         };
@@ -432,7 +434,7 @@ impl TraceStore {
 }
 
 fn numeric_error(error: safeyolo_python_json::circuit_value::Error) -> Error {
-    Error(match crate::circuits::ErrorKind::from(error.kind()) {
+    Error(match error.kind() {
         NumericError::Type => ErrorKind::Type,
         NumericError::Overflow => ErrorKind::Overflow,
         _ => ErrorKind::Compatibility,
@@ -487,7 +489,7 @@ fn cap_details(details: &C, limit: &BigInt) -> Result<Value> {
     let cleaned = Value::Object(cleaned);
     // Source names this a byte cap, but counts default json.dumps characters.
     // The shared formatter emits ASCII escapes, so its byte length is exact.
-    if BigInt::from(crate::python_json::encoded_len(&cleaned)) > *limit {
+    if BigInt::from(safeyolo_python_json::encoded_len(&cleaned)) > *limit {
         Ok(json!({"_truncated":true}))
     } else {
         Ok(cleaned)
@@ -495,4 +497,5 @@ fn cap_details(details: &C, limit: &BigInt) -> Result<Value> {
 }
 
 #[cfg(test)]
+#[path = "../../component-tests/request-trace/tests.rs"]
 mod tests;

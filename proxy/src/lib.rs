@@ -50,7 +50,7 @@ pub mod factory_proposals;
 mod flow_recorder;
 #[cfg(test)]
 mod flow_runtime_tests;
-pub mod flow_store;
+pub use safeyolo_flow_store as flow_store;
 mod flow_writer;
 pub mod github_git;
 pub mod grants;
@@ -146,7 +146,7 @@ pub mod test_context;
 pub(crate) mod test_owned_endpoint;
 pub mod tls;
 mod tls_identity;
-pub mod trace;
+pub use safeyolo_request_trace as trace;
 pub(crate) mod traffic_view;
 #[cfg(test)]
 mod traffic_view_runtime_tests;

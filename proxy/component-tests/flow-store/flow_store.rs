@@ -1,11 +1,11 @@
 use std::path::Path;
 use std::process::Command;
 
-use rusqlite::{Connection, params};
-use safeyolo_proxy::circuits::CircuitValue;
-use safeyolo_proxy::flow_store::{
+use crate::{
     BodyInput, ErrorKind, FlowRecord, FlowStore, Settings, Side, is_text_like_content_type,
 };
+use rusqlite::{Connection, params};
+use safeyolo_python_json::circuit_value::CircuitValue;
 use serde_json::{Map, Value, json};
 
 const NOW: i64 = 1_000_123;
@@ -17,7 +17,7 @@ fn record(
     metadata: &Map<String, Value>,
     request: &[u8],
     response: &[u8],
-) -> safeyolo_proxy::flow_store::Result<safeyolo_proxy::flow_store::Recorded> {
+) -> crate::Result<crate::Recorded> {
     store.record(
         FlowRecord {
             metadata,
@@ -454,7 +454,7 @@ fn source(mode: &str, path: &Path) -> Value {
     let output = Command::new(python)
         .arg(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/tests/flow_store_oracle.py"
+            "/../../tests/flow_store_oracle.py"
         ))
         .arg(mode)
         .arg(path)
