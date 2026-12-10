@@ -593,7 +593,7 @@ impl State {
             if !simple_name(&c.room_name) || !matches!(c.report, Report::Capacity { .. }) {
                 return Err("invalid checkpoint capacity observation".into());
             }
-            c.report.validate().map_err(|e| e.1)?;
+            c.report.validate().map_err(str::to_owned)?;
         }
         if let Some(r) = &self.repair_selection {
             validate_pending(&r.instruction)?;

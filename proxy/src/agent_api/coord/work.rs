@@ -396,7 +396,7 @@ async fn observe_supervisor(
         let tx = conn.transaction()?;
         let actor = client.remote.as_ref().map_or(Actor::Agent(&principal), Actor::Remote);
         let room_id = work::authorize(&tx, &room, actor, true)?;
-        report.validate().map_err(|e| work::WorkError(e.0,e.1))?;
+        report.validate().map_err(|message| work::WorkError(400,message.into()))?;
         for value in report.actions() {
             let action: work::actions::Action = serde_json::from_value(value.clone())
                 .map_err(|_|work::WorkError(400,"invalid supervisor action".into()))?;

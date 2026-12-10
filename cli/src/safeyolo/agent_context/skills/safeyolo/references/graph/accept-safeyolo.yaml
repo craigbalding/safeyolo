@@ -806,7 +806,7 @@ nodes:
         - path: proxy/coord-client/src/process_identity.rs
           sha256: 0e4e5c4eed9103fbef1f4cb4036cd20a2178c35611a8d3a1c7c1e00fd3e15906
         - path: proxy/coord-client/src/coord_supervisor.rs
-          sha256: 444b0980651bb56013c8d63d5d3c2c96e639558f41404927990368b0f28eaa53
+          sha256: 207a532850c8b7b99d17ac732667199ed1ba31b22b324f9c41d361f142fd82d9
         - path: proxy/coord-client/src/coord_supervisor/guest.rs
           sha256: dddfc7996a1151bd374f68e62c45a25d552776cf5ee366fcfb8d4c33e4deb794
         - path: proxy/src/coord_supervisor_host.rs
@@ -880,7 +880,7 @@ nodes:
         - path: proxy/src/coord_rooms/timeline_cli.rs
           sha256: d94003e90ef388b3051b125bdc3765b71e99b830022ea43b949e7304586d1cde
         - path: proxy/src/agent_api/coord/work.rs
-          sha256: fbfe3afbbb1490003c467940d7c178337d30772ff87e9083e505ddc46cec2131
+          sha256: bc25338a30bb051a3544cb6a2ec7087b6cc76cabda77e7247128e45c09a36084
         - path: proxy/src/coord_work_schema.sql
           sha256: 49024b4ef4fd3505f2a0cfcf5a874d01461c449411f38a371709b8e8755f5df3
         - path: proxy/src/coord_schema.sql
