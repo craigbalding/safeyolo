@@ -1113,38 +1113,49 @@ def test_platform_changes_add_relevant_macos_checks_without_full_contract_matrix
     assert "install.sh" not in runs and "bootstrap" not in runs
 
 
-@pytest.mark.parametrize("job_name", ["macos-pr", "contracts", "focused-pr"])
+@pytest.mark.parametrize("job_name", ["macos-pr", "contracts", "focused-pr", "host-executor"])
 def test_native_incremental_outputs_survive_dependency_cache_cleanup(tmp_path, job_name):
     job = rust_workflow()["jobs"][job_name]
     assert "CARGO_BUILD_JOBS" not in job["env"]
     steps = {step["name"]: step for step in job["steps"] if "name" in step}
-    dependency = steps["Restore Rust dependency cache"]
-    platform = "Linux" if job_name == "focused-pr" else "macOS"
-    cache_id = "linux_rust_cache" if platform == "Linux" else "macos_rust_cache"
+    executor = job_name == "host-executor"
+    dependency = steps["Restore executor build dependencies" if executor else "Restore Rust dependency cache"]
+    platform = "executor" if executor else "Linux" if job_name == "focused-pr" else "macOS"
+    cache_id = "executor_rust_cache" if executor else "linux_rust_cache" if platform == "Linux" else "macos_rust_cache"
     restore = steps[f"Restore {platform} workspace outputs"]
-    enable = steps["Record runner resources and enable incremental compilation" if platform == "Linux"
+    enable = steps["Use the runner CPUs for the executor build" if executor else
+                   "Record runner resources and enable incremental compilation" if platform == "Linux"
                    else "Enable macOS incremental compilation"]
     save = steps[f"Save {platform} workspace outputs"]
     names = list(steps)
     assert names.index(dependency["name"]) < names.index(restore["name"]) < names.index(enable["name"])
     assert names.index(enable["name"]) < names.index(save["name"])
-    assert dependency["with"]["cache-targets"] == (
-        "${{ matrix.os != 'macos-latest' }}" if job_name == "contracts" else False
+    assert dependency["with"].get("cache-targets", True) == (
+        "${{ matrix.os != 'macos-latest' }}" if job_name == "contracts" else platform != "macOS"
     )
-    assert restore["if"] == enable["if"] == (
-        "matrix.os == 'macos-latest'" if job_name == "contracts" else dependency["if"]
+    assert restore.get("if") == enable.get("if") == (
+        "matrix.os == 'macos-latest'" if job_name == "contracts" else dependency.get("if")
     )
-    assert restore["with"]["path"] == save["with"]["path"] == "proxy/target\nguest/command/target\n"
+    assert restore["with"]["path"] == save["with"]["path"] == (
+        "${{ env.CARGO_TARGET_DIR }}" if executor else "proxy/target\nguest/command/target\n"
+    )
     assert "${{ env.RUSTUP_TOOLCHAIN }}" in restore["with"]["key"]
     assert "${{ runner.arch }}" in restore["with"]["key"]
     restore_keys = restore["with"]["restore-keys"].splitlines()
     assert len(restore_keys) == 2
     assert restore["with"]["key"].startswith(restore_keys[0])
     assert restore_keys[0].startswith(restore_keys[1])
-    assert restore_keys[1] == (
-        f"native-{'linux' if platform == 'Linux' else 'macos'}-"
-        "${{ github.job }}-${{ runner.arch }}-${{ env.RUSTUP_TOOLCHAIN }}-"
-    )
+    if executor:
+        assert restore_keys[1] == (
+            "native-executor-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-"
+            "${{ matrix.target }}-${{ env.RUSTUP_TOOLCHAIN }}-"
+        )
+        assert names.index("Build the Python-free target archive") < names.index(save["name"])
+    else:
+        assert restore_keys[1] == (
+            f"native-{'linux' if platform == 'Linux' else 'macos'}-"
+            "${{ github.job }}-${{ runner.arch }}-${{ env.RUSTUP_TOOLCHAIN }}-"
+        )
     assert "cache-primary-key" in save["with"]["key"]
     # An earlier failed check must still save useful compiler outputs; a skipped
     # restore or an exact cache hit must not create another cache entry.
@@ -1225,7 +1236,7 @@ def test_executor_archive_receives_the_available_cpus(tmp_path, runner_os, cpus,
                             env=dict(os.environ, PATH=f"{commands}:{os.environ['PATH']}", BASH_ENV=os.devnull,
                                      RUNNER_OS=runner_os, CARGO_BUILD_JOBS=override, GITHUB_ENV=str(environment)))
     assert result.returncode == 0, result.stderr
-    assert environment.read_text() == f"CARGO_BUILD_JOBS={override or cpus}\n"
+    assert environment.read_text() == f"CARGO_BUILD_JOBS={override or cpus}\nCARGO_INCREMENTAL=1\n"
 
 
 @pytest.mark.parametrize("build_jobs", [None, "2"])

@@ -428,11 +428,18 @@ caches after selecting the pinned toolchain. Jobs save these dependency caches
 even when later checks fail, so correction rounds can reuse them.
 The macOS PR and overnight checks let Cargo use the available CPUs. They enable
 incremental compilation after the dependency cache action, which disables it.
-The Linux PR checks and the macOS PR and overnight checks use a separate
-native-output cache to retain workspace and incremental outputs, including
-after test failures. Its primary key separates jobs, architectures,
+The standalone executor jobs, Linux PR checks and macOS PR and overnight checks
+use a separate native-output cache to retain workspace and incremental outputs,
+including after test failures. Executor jobs enable incremental compilation
+after the dependency cache action. The Linux and executor dependency caches
+also restore compiled dependencies when the workspace cache is empty.
+Each explicit workspace save runs before the dependency action's post-job
+cleanup. The Linux and executor jobs thus retain workspace and incremental
+outputs before that cleanup removes them.
+The workspace cache's primary key separates jobs, architectures,
 toolchains, manifests, lockfiles and workflow settings. Source revisions select
-new entries. Restore first selects matching build definitions, then falls back
+new entries. Executor keys also separate operating systems and target triples.
+Restore first selects matching build definitions, then falls back
 to outputs from the same job, architecture and pinned compiler.
 Cargo validates restored outputs and builds the checked-out candidate before
 tests run. Production profiles and the Cargo disk-space guard still apply.
