@@ -577,7 +577,7 @@ impl State {
             return Err("invalid owned invocation identity".into());
         }
         if let Some(i) = &self.invocation {
-            i.observation.validate().map_err(|e| e.1)?;
+            i.observation.validate().map_err(str::to_owned)?;
             if i.actions.len() > MAX_PENDING
                 || i.actions.iter().any(|d| {
                     !simple_name(&d.room_name)
