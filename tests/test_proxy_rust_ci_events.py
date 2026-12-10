@@ -1942,6 +1942,7 @@ def test_executor_metadata_records_installed_packages_without_assuming_target_na
     ("policy-control", "Build only the production proxy"),
     ("coord-client", "Build Coord and its affected host API callers"),
     ("coord-client", "Build the changed guest Coord without a guest command"),
+    ("consumer-contracts", "Build only the missing guest Coord"),
 ])
 @pytest.mark.parametrize("build_status", [0, 31])
 def test_focused_cargo_summaries_keep_actual_targets_bounds_and_build_failures(tmp_path, job_name, step_name, build_status):

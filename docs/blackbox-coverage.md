@@ -848,7 +848,7 @@ Metadata lives in [`controls.toml`](../tests/blackbox/controls.toml). The [assur
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-native-coord-operator-py).
 - [tests/proxy_contracts/test_installed_coord_events.py](../tests/proxy_contracts/test_installed_coord_events.py#L24) — Native process; Linux/macOS; host identity. Evidence: Owned HTTP origins; real native executable.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-installed-coord-events-py).
-- [tests/proxy_contracts/test_native_factory_cli.py](../tests/proxy_contracts/test_native_factory_cli.py#L152) — Native process; Linux/macOS; host identity. Evidence: Owned HTTP origins; real native executable.
+- [tests/proxy_contracts/test_native_factory_cli.py](../tests/proxy_contracts/test_native_factory_cli.py#L154) — Native process; Linux/macOS; host identity. Evidence: Owned HTTP origins; real native executable.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-native-factory-cli-py).
 - [tests/proxy_contracts/test_native_harness_attention.py](../tests/proxy_contracts/test_native_harness_attention.py#L87) — Native process; Linux/macOS; host identity. Evidence: Owned HTTP origins; real native executable.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-native-harness-attention-py).
@@ -1186,7 +1186,7 @@ Metadata lives in [`controls.toml`](../tests/blackbox/controls.toml). The [assur
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-native-coord-operator-py).
 - [tests/proxy_contracts/test_installed_coord_events.py](../tests/proxy_contracts/test_installed_coord_events.py#L24) — Native process; Linux/macOS; host identity. Evidence: Owned HTTP origins; real native executable.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-installed-coord-events-py).
-- [tests/proxy_contracts/test_native_factory_cli.py](../tests/proxy_contracts/test_native_factory_cli.py#L152) — Native process; Linux/macOS; host identity. Evidence: Owned HTTP origins; real native executable.
+- [tests/proxy_contracts/test_native_factory_cli.py](../tests/proxy_contracts/test_native_factory_cli.py#L154) — Native process; Linux/macOS; host identity. Evidence: Owned HTTP origins; real native executable.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-native-factory-cli-py).
 - [tests/proxy_contracts/test_native_harness_attention.py](../tests/proxy_contracts/test_native_harness_attention.py#L87) — Native process; Linux/macOS; host identity. Evidence: Owned HTTP origins; real native executable.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-native-harness-attention-py).
@@ -2510,51 +2510,51 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 
 Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (conditional CI; condition `!cancelled() && needs.package-inputs.result == 'success' && (github.event_name == 'workflow_run' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && needs.guest-inputs.result == 'success'))`).
 
-- [`tests/proxy_contracts/test_native_factory_cli.py::test_setup_preview_keeps_exact_contract_and_approval_separate`](../tests/proxy_contracts/test_native_factory_cli.py#L152)
-- [`tests/proxy_contracts/test_native_factory_cli.py::test_setup_resumes_prepared_roles_without_reapplying_or_initializing_checkpoints`](../tests/proxy_contracts/test_native_factory_cli.py#L175)
-- [`tests/proxy_contracts/test_native_factory_cli.py::test_setup_keeps_valid_checkpoint_and_diagnoses_corrupt_checkpoint`](../tests/proxy_contracts/test_native_factory_cli.py#L195)
-- [`tests/proxy_contracts/test_native_factory_cli.py::test_setup_approval_and_workspace_requirements_do_not_launch_roles`](../tests/proxy_contracts/test_native_factory_cli.py#L226)
-- [`tests/proxy_contracts/test_native_factory_cli.py::test_setup_keeps_explicit_codex_adoption_before_runtime_start`](../tests/proxy_contracts/test_native_factory_cli.py#L242)
-- [`tests/proxy_contracts/test_native_factory_cli.py::test_setup_repairs_stopped_staging_and_explicitly_changed_workspace`](../tests/proxy_contracts/test_native_factory_cli.py#L256)
+- [`tests/proxy_contracts/test_native_factory_cli.py::test_setup_preview_keeps_exact_contract_and_approval_separate`](../tests/proxy_contracts/test_native_factory_cli.py#L154)
+- [`tests/proxy_contracts/test_native_factory_cli.py::test_setup_resumes_prepared_roles_without_reapplying_or_initializing_checkpoints`](../tests/proxy_contracts/test_native_factory_cli.py#L177)
+- [`tests/proxy_contracts/test_native_factory_cli.py::test_setup_keeps_valid_checkpoint_and_diagnoses_corrupt_checkpoint`](../tests/proxy_contracts/test_native_factory_cli.py#L197)
+- [`tests/proxy_contracts/test_native_factory_cli.py::test_setup_approval_and_workspace_requirements_do_not_launch_roles`](../tests/proxy_contracts/test_native_factory_cli.py#L228)
+- [`tests/proxy_contracts/test_native_factory_cli.py::test_setup_keeps_explicit_codex_adoption_before_runtime_start`](../tests/proxy_contracts/test_native_factory_cli.py#L244)
+- [`tests/proxy_contracts/test_native_factory_cli.py::test_setup_repairs_stopped_staging_and_explicitly_changed_workspace`](../tests/proxy_contracts/test_native_factory_cli.py#L258)
 Selection: phase `proxy` (host); [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `(needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.guest == 'true' || needs.native-changes.outputs.linux == 'true') && (github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review')); step !cancelled() && steps.installed_test_inputs.outcome == 'success'`); [contracts](../.github/workflows/proxy-rust.yml) (conditional CI; condition `!cancelled() && needs.package-inputs.result == 'success' && (github.event_name == 'workflow_run' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && needs.guest-inputs.result == 'success'))`).
 
-- [`tests/proxy_contracts/test_native_factory_cli.py::test_installed_prepare_stages_codex_pi_and_retains_state_and_peer_grants`](../tests/proxy_contracts/test_native_factory_cli.py#L276)
+- [`tests/proxy_contracts/test_native_factory_cli.py::test_installed_prepare_stages_codex_pi_and_retains_state_and_peer_grants`](../tests/proxy_contracts/test_native_factory_cli.py#L278)
 Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (conditional CI; condition `!cancelled() && needs.package-inputs.result == 'success' && (github.event_name == 'workflow_run' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && needs.guest-inputs.result == 'success'))`).
 
-- [`tests/proxy_contracts/test_native_factory_cli.py::test_installed_repo_map_reads_working_tree_and_reports_guidance`](../tests/proxy_contracts/test_native_factory_cli.py#L361)
-- [`tests/proxy_contracts/test_native_factory_cli.py::test_installed_doctor_checks_actual_direct_and_wrapped_role_commands`](../tests/proxy_contracts/test_native_factory_cli.py#L399)
+- [`tests/proxy_contracts/test_native_factory_cli.py::test_installed_repo_map_reads_working_tree_and_reports_guidance`](../tests/proxy_contracts/test_native_factory_cli.py#L363)
+- [`tests/proxy_contracts/test_native_factory_cli.py::test_installed_doctor_checks_actual_direct_and_wrapped_role_commands`](../tests/proxy_contracts/test_native_factory_cli.py#L401)
 Selection: phase `proxy` (host); [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `(needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.guest == 'true' || needs.native-changes.outputs.linux == 'true') && (github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review')); step !cancelled() && steps.installed_test_inputs.outcome == 'success'`); [contracts](../.github/workflows/proxy-rust.yml) (conditional CI; condition `!cancelled() && needs.package-inputs.result == 'success' && (github.event_name == 'workflow_run' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && needs.guest-inputs.result == 'success'))`).
 
-- [`tests/proxy_contracts/test_native_factory_cli.py::test_doctor_rejects_failed_or_paused_command_with_a_healthy_runtime`](../tests/proxy_contracts/test_native_factory_cli.py#L475)
+- [`tests/proxy_contracts/test_native_factory_cli.py::test_doctor_rejects_failed_or_paused_command_with_a_healthy_runtime`](../tests/proxy_contracts/test_native_factory_cli.py#L477)
 Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (conditional CI; condition `!cancelled() && needs.package-inputs.result == 'success' && (github.event_name == 'workflow_run' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && needs.guest-inputs.result == 'success'))`).
 
-- [`tests/proxy_contracts/test_native_factory_cli.py::test_native_release_preserves_other_work_and_requires_canonical_audit`](../tests/proxy_contracts/test_native_factory_cli.py#L598)
-- [`tests/proxy_contracts/test_native_factory_cli.py::test_doctor_names_missing_role_executable_and_room_permission`](../tests/proxy_contracts/test_native_factory_cli.py#L637)
-- [`tests/proxy_contracts/test_native_factory_cli.py::test_factory_stop_interprets_lifecycle_errors`](../tests/proxy_contracts/test_native_factory_cli.py#L680)
-- [`tests/proxy_contracts/test_native_factory_cli.py::test_factory_run_does_not_boot_workers_without_coord`](../tests/proxy_contracts/test_native_factory_cli.py#L703)
-- [`tests/proxy_contracts/test_native_factory_cli.py::test_factory_run_does_not_boot_workers_when_room_provisioning_fails`](../tests/proxy_contracts/test_native_factory_cli.py#L716)
+- [`tests/proxy_contracts/test_native_factory_cli.py::test_native_release_preserves_other_work_and_requires_canonical_audit`](../tests/proxy_contracts/test_native_factory_cli.py#L600)
+- [`tests/proxy_contracts/test_native_factory_cli.py::test_doctor_names_missing_role_executable_and_room_permission`](../tests/proxy_contracts/test_native_factory_cli.py#L639)
+- [`tests/proxy_contracts/test_native_factory_cli.py::test_factory_stop_interprets_lifecycle_errors`](../tests/proxy_contracts/test_native_factory_cli.py#L682)
+- [`tests/proxy_contracts/test_native_factory_cli.py::test_factory_run_does_not_boot_workers_without_coord`](../tests/proxy_contracts/test_native_factory_cli.py#L705)
+- [`tests/proxy_contracts/test_native_factory_cli.py::test_factory_run_does_not_boot_workers_when_room_provisioning_fails`](../tests/proxy_contracts/test_native_factory_cli.py#L718)
 Selection: phase `proxy` (host); [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `(needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.guest == 'true' || needs.native-changes.outputs.linux == 'true') && (github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review')); step !cancelled() && steps.installed_test_inputs.outcome == 'success'`); [contracts](../.github/workflows/proxy-rust.yml) (conditional CI; condition `!cancelled() && needs.package-inputs.result == 'success' && (github.event_name == 'workflow_run' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && needs.guest-inputs.result == 'success'))`).
 
-- [`tests/proxy_contracts/test_native_factory_cli.py::test_factory_run_requires_confirmation_before_any_role_starts`](../tests/proxy_contracts/test_native_factory_cli.py#L728)
+- [`tests/proxy_contracts/test_native_factory_cli.py::test_factory_run_requires_confirmation_before_any_role_starts`](../tests/proxy_contracts/test_native_factory_cli.py#L730)
 Selection: optional: select `SAFEYOLO_FACTORY_ACCEPTANCE_SOURCE` explicitly (Explicit disposable installed guided-setup acceptance root.); phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (conditional CI; condition `!cancelled() && needs.package-inputs.result == 'success' && (github.event_name == 'workflow_run' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && needs.guest-inputs.result == 'success'))`).
 
-- [`tests/proxy_contracts/test_native_factory_cli.py::test_factory_setup_interruption_preserves_prepared_roles`](../tests/proxy_contracts/test_native_factory_cli.py#L755)
+- [`tests/proxy_contracts/test_native_factory_cli.py::test_factory_setup_interruption_preserves_prepared_roles`](../tests/proxy_contracts/test_native_factory_cli.py#L757)
 Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (conditional CI; condition `!cancelled() && needs.package-inputs.result == 'success' && (github.event_name == 'workflow_run' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && needs.guest-inputs.result == 'success'))`).
 
-- [`tests/proxy_contracts/test_native_factory_cli.py::test_installed_claude_direction_reads_exact_envelope`](../tests/proxy_contracts/test_native_factory_cli.py#L839)
-- [`tests/proxy_contracts/test_native_factory_cli.py::test_installed_claude_direction_rejects_unmatched_envelope`](../tests/proxy_contracts/test_native_factory_cli.py#L861)
-- [`tests/proxy_contracts/test_native_factory_cli.py::test_installed_claude_direction_native_readback`](../tests/proxy_contracts/test_native_factory_cli.py#L872)
-- [`tests/proxy_contracts/test_native_factory_cli.py::test_pending_claude_caller_refuses_replaying_started_work`](../tests/proxy_contracts/test_native_factory_cli.py#L1189)
-- [`tests/proxy_contracts/test_native_factory_cli.py::test_pending_claude_caller_observes_setup_recovery_and_scoped_grants`](../tests/proxy_contracts/test_native_factory_cli.py#L1216)
+- [`tests/proxy_contracts/test_native_factory_cli.py::test_installed_claude_direction_reads_exact_envelope`](../tests/proxy_contracts/test_native_factory_cli.py#L841)
+- [`tests/proxy_contracts/test_native_factory_cli.py::test_installed_claude_direction_rejects_unmatched_envelope`](../tests/proxy_contracts/test_native_factory_cli.py#L863)
+- [`tests/proxy_contracts/test_native_factory_cli.py::test_installed_claude_direction_native_readback`](../tests/proxy_contracts/test_native_factory_cli.py#L874)
+- [`tests/proxy_contracts/test_native_factory_cli.py::test_pending_claude_caller_refuses_replaying_started_work`](../tests/proxy_contracts/test_native_factory_cli.py#L1191)
+- [`tests/proxy_contracts/test_native_factory_cli.py::test_pending_claude_caller_observes_setup_recovery_and_scoped_grants`](../tests/proxy_contracts/test_native_factory_cli.py#L1218)
 Selection: optional: select `SAFEYOLO_FACTORY_ACCEPTANCE_ROOT` explicitly (Explicit disposable installed Factory acceptance root.); phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (conditional CI; condition `!cancelled() && needs.package-inputs.result == 'success' && (github.event_name == 'workflow_run' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && needs.guest-inputs.result == 'success'))`).
 
-- [`tests/proxy_contracts/test_native_factory_cli.py::test_factory_pending_claude_work_survives_restart`](../tests/proxy_contracts/test_native_factory_cli.py#L1339)
+- [`tests/proxy_contracts/test_native_factory_cli.py::test_factory_pending_claude_work_survives_restart`](../tests/proxy_contracts/test_native_factory_cli.py#L1341)
 Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (conditional CI; condition `!cancelled() && needs.package-inputs.result == 'success' && (github.event_name == 'workflow_run' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && needs.guest-inputs.result == 'success'))`).
 
-- [`tests/proxy_contracts/test_native_factory_cli.py::test_pending_claude_case_preserves_other_factory_selections`](../tests/proxy_contracts/test_native_factory_cli.py#L1356)
+- [`tests/proxy_contracts/test_native_factory_cli.py::test_pending_claude_case_preserves_other_factory_selections`](../tests/proxy_contracts/test_native_factory_cli.py#L1358)
 Selection: optional: select `SAFEYOLO_FACTORY_ACCEPTANCE_ROOT` explicitly (Explicit disposable installed Factory acceptance root.); phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (conditional CI; condition `!cancelled() && needs.package-inputs.result == 'success' && (github.event_name == 'workflow_run' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && needs.guest-inputs.result == 'success'))`).
 
-- [`tests/proxy_contracts/test_native_factory_cli.py::test_factory_run_executes_staged_worker_commands`](../tests/proxy_contracts/test_native_factory_cli.py#L1379)
+- [`tests/proxy_contracts/test_native_factory_cli.py::test_factory_run_executes_staged_worker_commands`](../tests/proxy_contracts/test_native_factory_cli.py#L1381)
 
 <a id="witness-tests-proxy-contracts-test-native-harness-attention-py"></a>
 ### [`tests/proxy_contracts/test_native_harness_attention.py`](../tests/proxy_contracts/test_native_harness_attention.py)
@@ -4231,17 +4231,17 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 Selection: phase `proxy` (host); [consumer-contracts](../.github/workflows/proxy-rust.yml) (conditional CI; condition `needs.native-changes.outputs.direct == 'true' && (needs.native-changes.outputs.circuits_tests == 'true' || needs.native-changes.outputs.timeline_tests == 'true' || needs.native-changes.outputs.project_tests == 'true'); step needs.native-changes.outputs.project_tests == 'true'`); [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `(needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.guest == 'true' || needs.native-changes.outputs.linux == 'true') && (github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review')); step needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.project_tests == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (conditional CI; condition `!cancelled() && needs.package-inputs.result == 'success' && (github.event_name == 'workflow_run' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && needs.guest-inputs.result == 'success'))`).
 
 - [`tests/proxy_contracts/test_project_reconciliation.py::test_room_origin_survives_updates_and_retirement_keeps_live_context`](../tests/proxy_contracts/test_project_reconciliation.py#L56)
-- [`tests/proxy_contracts/test_project_reconciliation.py::test_status_distinguishes_two_worktrees_code_control_and_unavailable_source`](../tests/proxy_contracts/test_project_reconciliation.py#L104)
-- [`tests/proxy_contracts/test_project_reconciliation.py::test_review_does_not_infer_an_existing_binding_from_a_copied_directory_name`](../tests/proxy_contracts/test_project_reconciliation.py#L137)
-- [`tests/proxy_contracts/test_project_reconciliation.py::test_deliberate_update_removes_only_its_contributions_and_preserves_manual_changes`](../tests/proxy_contracts/test_project_reconciliation.py#L149)
-- [`tests/proxy_contracts/test_project_reconciliation.py::test_concurrent_owner_change_is_visible_and_cannot_be_silently_overwritten`](../tests/proxy_contracts/test_project_reconciliation.py#L178)
-- [`tests/proxy_contracts/test_project_reconciliation.py::test_stale_peer_does_not_block_status_update_or_scoped_retirement`](../tests/proxy_contracts/test_project_reconciliation.py#L195)
-- [`tests/proxy_contracts/test_project_reconciliation.py::test_retirement_keeps_shared_and_referenced_state_and_recovers_original_operation`](../tests/proxy_contracts/test_project_reconciliation.py#L231)
-- [`tests/proxy_contracts/test_project_reconciliation.py::test_retirement_decision_rejects_a_stale_base`](../tests/proxy_contracts/test_project_reconciliation.py#L259)
-- [`tests/proxy_contracts/test_project_reconciliation.py::test_terminal_retirement_carries_context_and_can_defer_then_decline`](../tests/proxy_contracts/test_project_reconciliation.py#L272)
-- [`tests/proxy_contracts/test_project_reconciliation.py::test_live_list_refresh_stays_distinct_from_a_definition_or_authority_change`](../tests/proxy_contracts/test_project_reconciliation.py#L295)
-- [`tests/proxy_contracts/test_project_reconciliation.py::test_retiring_one_project_preserves_the_peer_and_shared_service_operations`](../tests/proxy_contracts/test_project_reconciliation.py#L314)
-- [`tests/proxy_contracts/test_project_reconciliation.py::test_accepted_maintained_feed_changes_decisions_without_readopting_project`](../tests/proxy_contracts/test_project_reconciliation.py#L358)
+- [`tests/proxy_contracts/test_project_reconciliation.py::test_status_distinguishes_two_worktrees_code_control_and_unavailable_source`](../tests/proxy_contracts/test_project_reconciliation.py#L106)
+- [`tests/proxy_contracts/test_project_reconciliation.py::test_review_does_not_infer_an_existing_binding_from_a_copied_directory_name`](../tests/proxy_contracts/test_project_reconciliation.py#L139)
+- [`tests/proxy_contracts/test_project_reconciliation.py::test_deliberate_update_removes_only_its_contributions_and_preserves_manual_changes`](../tests/proxy_contracts/test_project_reconciliation.py#L151)
+- [`tests/proxy_contracts/test_project_reconciliation.py::test_concurrent_owner_change_is_visible_and_cannot_be_silently_overwritten`](../tests/proxy_contracts/test_project_reconciliation.py#L180)
+- [`tests/proxy_contracts/test_project_reconciliation.py::test_stale_peer_does_not_block_status_update_or_scoped_retirement`](../tests/proxy_contracts/test_project_reconciliation.py#L197)
+- [`tests/proxy_contracts/test_project_reconciliation.py::test_retirement_keeps_shared_and_referenced_state_and_recovers_original_operation`](../tests/proxy_contracts/test_project_reconciliation.py#L233)
+- [`tests/proxy_contracts/test_project_reconciliation.py::test_retirement_decision_rejects_a_stale_base`](../tests/proxy_contracts/test_project_reconciliation.py#L261)
+- [`tests/proxy_contracts/test_project_reconciliation.py::test_terminal_retirement_carries_context_and_can_defer_then_decline`](../tests/proxy_contracts/test_project_reconciliation.py#L274)
+- [`tests/proxy_contracts/test_project_reconciliation.py::test_live_list_refresh_stays_distinct_from_a_definition_or_authority_change`](../tests/proxy_contracts/test_project_reconciliation.py#L297)
+- [`tests/proxy_contracts/test_project_reconciliation.py::test_retiring_one_project_preserves_the_peer_and_shared_service_operations`](../tests/proxy_contracts/test_project_reconciliation.py#L316)
+- [`tests/proxy_contracts/test_project_reconciliation.py::test_accepted_maintained_feed_changes_decisions_without_readopting_project`](../tests/proxy_contracts/test_project_reconciliation.py#L361)
 
 <a id="witness-tests-proxy-contracts-test-project-reconciliation-installed-py"></a>
 ### [`tests/proxy_contracts/test_project_reconciliation_installed.py`](../tests/proxy_contracts/test_project_reconciliation_installed.py)

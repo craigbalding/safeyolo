@@ -57,7 +57,9 @@ def test_room_origin_survives_updates_and_retirement_keeps_live_context(tmp_path
     from tests.proxy_contracts.test_native_factory_cli import prepared
     from tests.proxy_contracts.test_native_project_cli import definition, manifest
 
-    with prepared(tmp_path, _binary_cache, source_fixture=True, link_binaries=True) as (instance, _):
+    with prepared(tmp_path, _binary_cache, source_fixture=True, link_binaries=True,
+                  guest_binaries=("safeyolo-coord",)) as (instance, _):
+        assert not (instance.root / "assets/guest/safeyolo-guest").exists()
         instance.apply(instance.policy.read_text())
         directory = tmp_path / "project"
         directory.mkdir()
@@ -319,7 +321,8 @@ def test_retiring_one_project_preserves_the_peer_and_shared_service_operations(t
 
     source = adoption.BASE + POLICY.replace('[hosts."*"]\negress = "deny"\n', '')
     with _origin("127.0.0.1") as origin, native_instance(
-        tmp_path, source=source, source_fixture=True, link_binaries=True, services=True, agent_api=True,
+        tmp_path, source=source, source_fixture=True, link_binaries=True, guest_assets=False,
+        services=True, agent_api=True,
         parent_proxy=f"http://127.0.0.1:{origin.server_address[1]}",
         service_sources={"proofspot.yaml": SERVICE},
     ) as instance:

@@ -61,7 +61,8 @@ def input_template(tmp_path_factory, request):
         "with open(os.environ['API_CALLS'], 'a') as calls: calls.write(endpoint + '\\n')\n"
         "if os.environ.get('API_FAILURE') == 'true': raise SystemExit(37)\n"
         "if endpoint.endswith('/zip'):\n"
-        "    sys.stdout.buffer.write(pathlib.Path(os.environ['ARTIFACT_ZIP']).read_bytes())\n"
+        "    archive = json.loads(os.environ.get('ARTIFACT_ZIPS', '{}')).get(endpoint, os.environ['ARTIFACT_ZIP'])\n"
+        "    sys.stdout.buffer.write(pathlib.Path(archive).read_bytes())\n"
         "else:\n"
         "    print(json.dumps(json.loads(pathlib.Path(os.environ['API_ROUTES']).read_text())[endpoint]))\n",
     )
@@ -719,3 +720,72 @@ def test_coord_consumer_downloads_only_the_coord_archive(inputs):
     assert result.returncode == 0, result.stderr
     assert Path(data["environment"]["GITHUB_OUTPUT"]).read_text() == "reused=true\n"
     assert {path.name for path in data["directory"].iterdir()} == {"safeyolo-coord", selection.INPUT_RECEIPT}
+
+
+@pytest.mark.parametrize("input_template", ["host"], indirect=True)
+@pytest.mark.parametrize("case", ["match", "guest-command-lock", "missing", "source", "failed-parent",
+                                  "failed-job", "settings", "checksum", "legacy"])
+def test_project_caller_reuses_a_qualified_same_source_coord_pair(inputs, case):
+    data = inputs
+    guest = data["source"] / "guest/command/target/release"
+    environment = data["environment"]
+    saved = run(sys.executable, "scripts/select_blackbox_artifacts.py", "--native-input", "guest",
+                "--save-native-input", "--platform", environment["INPUT_PLATFORM"],
+                "--revision", environment["SAFEYOLO_BUILD_REVISION"], "--output", str(guest),
+                cwd=data["source"], env=dict(environment, GITHUB_RUN_ID="20"))
+    assert saved.returncode == 0, saved.stderr
+    receipt = json.loads((guest / selection.INPUT_RECEIPT).read_bytes())
+    payload = {name: (guest / name).read_bytes() for name in selection.native_input_files("guest")}
+    if case == "guest-command-lock":
+        receipt["settings"]["guest_cargo_lock_sha256"] = "0" * 64
+    elif case == "settings":
+        receipt["settings"]["guest_target"] = "wrong-target"
+    elif case == "checksum":
+        payload["safeyolo-coord"] += b"changed guest bytes"
+    if case != "legacy":
+        payload[selection.INPUT_RECEIPT] = json.dumps(receipt).encode()
+    archive_path = Path(environment["RUNNER_TEMP"]) / "guest.zip"
+    with zipfile.ZipFile(archive_path, "w") as archive:
+        for name, content in payload.items():
+            archive.writestr(name, content)
+    environment["ARTIFACT_ZIPS"] = json.dumps({f"repos/{selection.REPOSITORY}/actions/artifacts/2/zip": str(archive_path)})
+    artifact = {**data["artifact"], "id": 2, "name": data["artifact"]["name"].replace("-host-", "-guest-"),
+                "digest": "sha256:" + packages.sha256(archive_path),
+                "workflow_run": {**data["artifact"]["workflow_run"], "id": 20}}
+    if case == "source":
+        artifact["workflow_run"]["head_sha"] = "b" * 40
+    producer = {**data["producer"], "id": 20}
+    job = {**data["job"], "id": 200}
+    if case == "failed-parent":
+        producer["conclusion"] = "failure"
+    elif case == "failed-job":
+        job["conclusion"] = "failure"
+    coord_name = data["artifact"]["name"].replace("-host-", "-coord-")
+    data["routes"].update({
+        f"repos/{selection.REPOSITORY}/actions/artifacts?name={coord_name}&per_page=100": [{"artifacts": []}],
+        f"repos/{selection.REPOSITORY}/actions/artifacts?name={artifact['name']}&per_page=100": [{"artifacts": [] if case == "missing" else [artifact]}],
+        f"repos/{selection.REPOSITORY}/actions/runs/20": producer,
+        f"repos/{selection.REPOSITORY}/actions/runs/20/attempts/1": producer,
+        f"repos/{selection.REPOSITORY}/actions/runs/20/attempts/1/jobs?per_page=100": [{"jobs": [job]}],
+    })
+    data["prepare"]()
+    shutil.rmtree(guest)
+    step = next(step for step in yaml.safe_load((ROOT / ".github/workflows/proxy-rust.yml").read_text())["jobs"]["consumer-contracts"]["steps"]
+                if step.get("id") == "reuse_coord")
+    result = run("bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", step["run"],
+                 cwd=data["source"], env=dict(environment, PROJECT="true"))
+    if case == "checksum":
+        assert result.returncode != 0 and "checksums differ" in result.stderr
+        assert not Path(environment["GITHUB_OUTPUT"]).exists()
+    else:
+        assert result.returncode == 0, result.stderr
+        reused = case in {"match", "guest-command-lock"}
+        assert Path(environment["GITHUB_OUTPUT"]).read_text() == f"reused={str(reused).lower()}\n"
+        assert guest.exists() == reused
+        if reused:
+            assert {path.name for path in guest.iterdir()} == {"safeyolo-coord" + suffix for suffix in ("", ".version", ".sha256")}
+            for path in guest.iterdir():
+                assert path.read_bytes() == payload[path.name]
+            assert (data["directory"] / "safeyolo-coord").read_bytes() == data["payload"]["safeyolo-coord"]
+        else:
+            assert not data["directory"].exists()

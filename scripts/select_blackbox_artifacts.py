@@ -30,7 +30,7 @@ ROOT = Path(__file__).resolve().parents[1]
 INPUT_WORKFLOWS = (*HOST_WORKFLOWS, ".github/workflows/ci.yml")
 INPUT_RECEIPT = "native-input.json"
 # These are the current Coord dependency crates and their out-of-crate inputs.
-# Runtime source equivalence never relaxes package or guest qualification.
+# Runtime source equivalence never relaxes package qualification.
 COORD_INPUT_PATHS = (
     "proxy/coord", "proxy/coord-client", "proxy/supervisor-report",
     "proxy/src/inspection", "proxy/src/operator_cli", "proxy/src/audit",
@@ -351,14 +351,21 @@ def successful_input_producer(producer: dict, revision: str, branch: str, *, req
     return job
 
 
-def verify_native_input(directory: Path, identity: dict, branch: str, *, require_successful_run: bool, runtime_only: bool = False) -> bool:
+def verify_native_input(directory: Path, identity: dict, branch: str, *, require_successful_run: bool,
+                        runtime_only: bool = False, guest_coord_only: bool = False) -> bool:
     packages = input_package_tools()
     receipt = json.loads((directory / INPUT_RECEIPT).read_bytes())
     if receipt["schema"] != "safeyolo.native-input/v1":
         raise ValueError("native input receipt schema differs")
     if any(receipt[key] != value for key, value in identity.items() if key != "settings"):
         raise ValueError("native input receipt source/profile/platform/kind differs")
-    if receipt["settings"] != identity["settings"]:
+    actual_settings, expected_settings = receipt["settings"], identity["settings"]
+    if guest_coord_only:
+        # This test consumer stages only Coord from a fully verified guest
+        # artifact. The separate guest command's lockfile cannot affect Coord.
+        actual_settings = {key: value for key, value in actual_settings.items() if key != "guest_cargo_lock_sha256"}
+        expected_settings = {key: value for key, value in expected_settings.items() if key != "guest_cargo_lock_sha256"}
+    if actual_settings != expected_settings:
         return False
     job = successful_input_producer(receipt["producer"], identity["source_revision"], branch,
                                     require_successful_run=require_successful_run, runtime_only=runtime_only)
@@ -371,7 +378,37 @@ def verify_native_input(directory: Path, identity: dict, branch: str, *, require
     return True
 
 
-def reuse_native_input(directory: Path, identity: dict, branch: str, *, require_successful_run: bool = False, runtime_only: bool = False) -> bool:
+def reuse_guest_coord(directory: Path, identity: dict, branch: str) -> bool:
+    """Select qualified guest Coord bytes from the chosen host Coord's source."""
+    name = f"linux-guest-{identity['platform'].rsplit('-', 1)[1]}-{identity['profile']}"
+    artifacts = [artifact for artifact in pages(f"actions/artifacts?name={name}&per_page=100", "artifacts")
+                 if artifact["name"] == name and not artifact["expired"]
+                 and artifact["workflow_run"]["head_sha"] == identity["source_revision"]
+                 and artifact["workflow_run"]["head_branch"] == branch]
+    for artifact in sorted(artifacts, key=lambda item: (utc(item["created_at"]), item["id"]), reverse=True):
+        run = gh(f"actions/runs/{artifact['workflow_run']['id']}")
+        if (run["path"] not in INPUT_WORKFLOWS or run["event"] not in {"schedule", "workflow_dispatch", "push"}
+                or run["head_repository"]["full_name"] != REPOSITORY
+                or run["status"] != "completed" or run["conclusion"] != "success"):
+            continue
+        with tempfile.TemporaryDirectory(prefix="guest-coord-", dir=directory.parent) as temporary:
+            staging = Path(temporary)
+            if not download_artifact(artifact, staging, [*native_input_files("guest"), INPUT_RECEIPT], legacy_input=True):
+                continue
+            if not verify_native_input(staging, identity, branch, require_successful_run=True,
+                                       runtime_only=True, guest_coord_only=True):
+                continue
+            directory.mkdir()
+            for suffix in ("", ".version", ".sha256"):
+                shutil.copyfile(staging / ("safeyolo-coord" + suffix), directory / ("safeyolo-coord" + suffix))
+            (directory / "safeyolo-coord").chmod(0o755)
+        print(f"Reused guest Coord from artifact {artifact['id']} (run {run['id']}, source {identity['source_revision']})")
+        return True
+    return False
+
+
+def reuse_native_input(directory: Path, identity: dict, branch: str, *, require_successful_run: bool = False,
+                       runtime_only: bool = False, with_guest_coord: bool = False) -> bool:
     """Reuse the newest exact-source scheduled input, or leave compilation necessary."""
     if runtime_only:
         require_successful_run = True
@@ -419,11 +456,18 @@ def reuse_native_input(directory: Path, identity: dict, branch: str, *, require_
                 return False
             if not verify_native_input(staging, selected_identity, branch, require_successful_run=require_successful_run, runtime_only=runtime_only):
                 return False
+            if with_guest_coord:
+                guest_identity = native_input_identity("guest", platform, identity["profile"], identity["source_revision"])
+                guest_identity["source_revision"] = source
+                if not reuse_guest_coord(staging / "guest", guest_identity, branch):
+                    continue
             directory.mkdir(parents=True, exist_ok=True)
             for name in [*native_input_files(kind), INPUT_RECEIPT]:
                 shutil.copyfile(staging / name, directory / name)
                 if "." not in name:
                     (directory / name).chmod(0o755)
+            if with_guest_coord:
+                shutil.copytree(staging / "guest", directory / "guest")
         print(f"Reused {artifact_name} from artifact {artifact['id']} (run {run['id']}, source {source}, candidate {identity['source_revision']})")
         return True
     return False
@@ -700,10 +744,13 @@ def main() -> int:
     parser.add_argument("--branch", help="Repository default branch for CI input reuse")
     parser.add_argument("--require-successful-run", action="store_true", help="Require whole-run success for inputs used in retained production packages")
     parser.add_argument("--matching-runtime", action="store_true", help="Reuse source-equivalent host or Coord inputs for fresh tests; never for packages")
+    parser.add_argument("--with-guest-coord", action="store_true", help="Also require a qualified Linux guest Coord from the same source as the reused host Coord")
     parser.add_argument("--executor-target", help="Reuse a matching merged-PR executor contract for this target; do not reuse its binary")
     args = parser.parse_args()
     if args.matching_runtime and (args.native_input not in {"host", "coord", "proxy"} or args.save_native_input):
         parser.error("--matching-runtime requires host, proxy or Coord test input reuse")
+    if args.with_guest_coord and not (args.native_input == "coord" and args.matching_runtime):
+        parser.error("--with-guest-coord requires --native-input coord --matching-runtime")
     try:
         if args.executor_target:
             reused = reuse_executor_contract(args.output, args.revision, args.executor_target)
@@ -716,7 +763,8 @@ def main() -> int:
                 save_native_input(args.output, identity)
             else:
                 reused = reuse_native_input(args.output, identity, args.branch,
-                                             require_successful_run=args.require_successful_run, runtime_only=args.matching_runtime)
+                                             require_successful_run=args.require_successful_run, runtime_only=args.matching_runtime,
+                                             with_guest_coord=args.with_guest_coord)
                 with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
                     output.write(f"reused={str(reused).lower()}\n")
             return 0

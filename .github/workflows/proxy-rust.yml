@@ -547,16 +547,35 @@ jobs:
       if: needs.native-changes.outputs.timeline_tests == 'true' || needs.native-changes.outputs.project_tests == 'true'
       run: |
         source scripts/native_package.sh
+        guest_coord=()
+        if [ "$PROJECT" = true ]; then guest_coord+=(--with-guest-coord); fi
         python3 scripts/select_blackbox_artifacts.py --native-input coord --matching-runtime --require-successful-run \
           --platform "$(host_platform)" --profile production --revision "$SAFEYOLO_BUILD_REVISION" \
-          --branch "$DEFAULT_BRANCH" --output "$RUNNER_TEMP/coord-input"
+          --branch "$DEFAULT_BRANCH" --output "$RUNNER_TEMP/coord-input" "${guest_coord[@]}"
         if [ -f "$RUNNER_TEMP/coord-input/safeyolo-coord" ]; then
           mkdir -p proxy/target/release
           install -m 0755 "$RUNNER_TEMP/coord-input/safeyolo-coord" proxy/target/release/safeyolo-coord
+          if [ "$PROJECT" = true ]; then
+            mkdir -p guest/command/target/release
+            for suffix in '' .version .sha256; do
+              cp "$RUNNER_TEMP/coord-input/guest/safeyolo-coord$suffix" "guest/command/target/release/safeyolo-coord$suffix"
+            done
+          fi
         fi
     - name: Build only the missing Coord consumer
       if: (needs.native-changes.outputs.timeline_tests == 'true' || needs.native-changes.outputs.project_tests == 'true') && steps.reuse_coord.outputs.reused != 'true'
       run: scripts/cargo_with_space.sh build --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-coord --bin safeyolo-coord
+    - name: Prepare the missing Linux guest Coord target
+      if: needs.native-changes.outputs.project_tests == 'true' && steps.reuse_coord.outputs.reused != 'true'
+      run: |
+        sudo -n apt-get update -qq
+        sudo -n apt-get install -y -qq --no-install-recommends musl-tools
+        rustup target add "$(uname -m)-unknown-linux-musl"
+    - name: Build only the missing guest Coord
+      if: needs.native-changes.outputs.project_tests == 'true' && steps.reuse_coord.outputs.reused != 'true'
+      run: |
+        scripts/build_guest_command.sh --coord-only > "$RUNNER_TEMP/project-guest-coord-build.jsonl"
+        jq -Rsc '[split("\n")[] | fromjson? | select(.reason == "compiler-artifact" and (.package_id | startswith("path+"))) | {kind: .target.kind, name: .target.name, fresh}] | {total: length, targets: .[:64]}' "$RUNNER_TEMP/project-guest-coord-build.jsonl"
     - name: Prepare the pinned NATS test binary
       if: needs.native-changes.outputs.timeline_tests == 'true' || needs.native-changes.outputs.project_tests == 'true'
       env:
