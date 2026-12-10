@@ -33,6 +33,10 @@ fn main() {
         PathBuf::from("project/Cargo.toml"),
         PathBuf::from("python-json/Cargo.toml"),
         PathBuf::from("github-checks/Cargo.toml"),
+        PathBuf::from("guest-oci/Cargo.toml"),
+        PathBuf::from("guest-oci/lib.rs"),
+        PathBuf::from("supervisor-report/Cargo.toml"),
+        PathBuf::from("supervisor-report/src/lib.rs"),
     ];
     sources(Path::new("src"), &mut paths);
     sources(Path::new("coord-client/src"), &mut paths);
