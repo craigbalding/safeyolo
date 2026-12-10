@@ -392,9 +392,18 @@ def test_rust_workflow_exports_qualified_production_inputs(tmp_path: Path) -> No
     named = {step.get("name"): step for step in steps}
     download = named["Download matching production host test inputs"]
     select = named["Select the matching host executables"]
+    guest_download = named["Download matching Linux guest test inputs"]
     verify = named["Restore Linux guest executable permissions"]
     assert download["with"]["path"] == "${{ runner.temp }}/native-host-inputs"
-    assert steps.index(download) < steps.index(select) < steps.index(verify)
+    assert guest_download["with"] == {
+        "name": "linux-guest-${{ runner.arch == 'ARM64' && 'arm64' || 'amd64' }}-production",
+        "path": "guest/command/target/release",
+    }
+    assert steps.index(download) < steps.index(select) < steps.index(guest_download) < steps.index(verify)
+    assert (
+        'verify_native_artifacts "$SAFEYOLO_NATIVE_ARTIFACTS" '
+        'guest/command/target/release production "$(host_platform)"'
+    ) in verify["run"]
 
     root = tmp_path / "native-host-inputs"
     root.mkdir()
