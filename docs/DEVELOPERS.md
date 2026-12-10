@@ -281,6 +281,10 @@ private tests are in `proxy/coord-client`. The proxy keeps host launch,
 policy enforcement and operator credentials. Test the client library with
 `scripts/cargo_with_space.sh test --locked --manifest-path proxy/Cargo.toml -p safeyolo-coord-client --lib`.
 This command does not compile proxy integration targets or executables.
+The client uses the audit crate's sanitizer and state locks without its event
+writer. It also uses the inspection crate's zeroizing secret type without the
+content decoders. The proxy enables audit events, content inspection and TOML
+editing. The site tool uses the shared JSON and YAML parser without TOML editing.
 
 For Coord wire and host supervision changes, build the matching executables:
 
@@ -300,8 +304,12 @@ Cargo compiles every binary in a package for an integration target. An explicit
 
 An isolated `proxy/src/policy/budgets.rs` edit builds only `safeyolo-proxy`
 and runs the Agent API and CONNECT budget contracts. A Coord client edit runs
-the client library tests and the matching wire journeys. Shared build inputs,
-mixed changes and unknown paths retain the wider selected checks. Scheduled
+the client library tests and the matching wire journeys. Website content adds
+its site check without changing the affected native route. Shared build inputs,
+mixed native changes and unknown paths retain the wider selected checks.
+Affected budget and direct MCP tests still run when shared code requires that
+wider build. They use its matching executables. Coord changes also retain the
+applicable macOS checks. Scheduled
 and manual integration runs keep the full contract coverage. A Linux guest
 Coord build can use `scripts/build_guest_command.sh --coord-only`; the default
 command still builds both guest executables.
@@ -423,10 +431,16 @@ retention rules. Their focused commands compile neither the proxy library
 nor unrelated proxy test executables. The proxy uses these same production
 crates. Transport identity and API authorization stay with their callers.
 For pull requests that change only these two storage components or their
-private tests, the Ubuntu job checks the component tests and shipping binary
-callers. It does not compile unrelated proxy test executables. A change outside
-those paths keeps the full focused selection. Overnight checks keep the full
-workspace selection.
+private tests, the storage job runs the component tests. Implementation changes
+also run the flow and trace API contracts and the proxy's retained-flow journey.
+Private-test changes do not build those callers. This job does not prepare a
+guest command, Coord executable or runtime package. The policy, Coord and storage
+jobs cache only their proxy workspace outputs, with a separate cache key for
+each job. Other native changes keep the wider selection.
+Overnight checks keep the full workspace selection.
+The storage job uses the development profile without debug information. These
+checks exercise logic and caller composition; release qualification remains in
+the existing integration jobs.
 
 The native configuration and composite boot consumers link the production
 library through ordinary integration targets:
@@ -526,13 +540,14 @@ the complete default target selection, including examples, and reuses those
 outputs. macOS contract-test compilation and execution select package
 optimization level 1 through the same command-specific Cargo override. Linux
 tests, dependencies and production builds keep their release settings.
-The post-test production build restores the normal optimized executables.
+Overnight installed consumers use the qualified producer executables in
+`$RUNNER_TEMP/native-host-inputs`. Cargo tests cannot replace those bytes.
 The focused Ubuntu diagnostics use the proxy from the preceding production
 build to check its revision, production profile and source-line symbols.
 They invoke no Cargo command and verify that the shipping executables stay
-unchanged. Run `python3 tests/test_rust_build_identity.py` for the guest
-build-script identity cases and optimized panic backtrace. This standard-library
-test compiles the guest build script and a small panic fixture directly with
+unchanged. Run `uv run --frozen python tests/test_rust_build_identity.py` for the
+guest and Coord build-script identity cases and optimized panic backtrace. The
+test compiles the build scripts and a small panic fixture directly with
 `rustc`, independently of the proxy package. Both the focused Ubuntu diagnostics
 and the full Linux/macOS Rust lane run it.
 The dependency cache does not supply these workspace executables. Completed Cargo timing
@@ -650,6 +665,19 @@ or explicitly retired with its receipt. Source, fixtures, patches and review
 reports remain untouched.
 
 ### Retain production packages in CI
+
+`guest-test-inputs.yml` runs once each day at 03:07 UTC. It produces the matching
+Linux and macOS executables, guest inputs and complete production packages.
+CI and Native proxy contracts start independently after that producer succeeds.
+Each checks the canonical producer attempt and uses its source commit and run
+ID for checkout and downloads. A failed or cancelled producer cannot supply
+these scheduled consumers. Manual runs keep their explicit producer inputs.
+
+Both consumers wait for the full producer, including package qualification.
+The macOS producer also waits for the Linux guest inputs. This can delay their
+start compared with the former overlapping schedules. Compare that wait and
+artifact download time with the removed duplicate build phases in actual runs;
+duplicate runner time alone does not establish a shorter critical path.
 
 The shared `guest-test-inputs.yml` jobs check retained host and guest executable
 artifacts before compilation. Reuse requires the exact source, platform, profile,

@@ -164,6 +164,22 @@ async fn actual_source_diff_tag_status_types_state_and_order() {
         let mut actual = CircuitValue::parse_json(std::str::from_utf8(&raw).unwrap()).unwrap();
         normalize_times(&mut actual, before, now());
         match name {
+            "diff_null" | "diff_bad_json" => {
+                assert_eq!(row["status"], 400);
+                assert_eq!(outcome.response.status, 400);
+                // Current flow parsing supplies structured validation. Keep the
+                // original capture and check the complete current response.
+                let expected = CircuitValue::from(json!({
+                    "error": "Invalid JSON body",
+                    "validation": {"code": "invalid_json", "field": "$",
+                        "value_type": "invalid_json", "expected": "JSON object", "alternatives": []}
+                }));
+                assert_eq!(
+                    actual.render_json(false).unwrap(),
+                    expected.render_json(false).unwrap(),
+                    "{name}"
+                );
+            }
             "diff_ownerless_defect" | "tag_ownerless_defect" => {
                 assert_eq!(row["status"], 200);
                 assert_eq!(outcome.response.status, 404);
@@ -188,14 +204,22 @@ async fn actual_source_diff_tag_status_types_state_and_order() {
                     "\"/explain\", \"/approvals/{request_id}\", \"/approvals\", \"/approvals/{approval_id}/resolve (POST)\", \"/api/coord/request-access (POST)\", \"/api/coord/request-collaboration (POST)\", \"/approvals/{request_id}/prepare (POST)\", \"/trace\"",
                 );
                 expected = expected.replace(
+                    "\"/policy\", \"/lookup\"",
+                    "\"/policy\", \"/policy/snapshots (POST)\", \"/policy/changes (POST)\", \"/policy/changes/{request_id}\", \"/policy/assess (POST)\", \"/policy/snapshots/{request_id}\", \"/policy/capabilities\", \"/policy/capabilities/validate (POST)\", \"/policy/capabilities/support (POST)\", \"/lookup\"",
+                );
+                expected = expected.replace(
                     "\"/agents\", \"/circuits\"",
-                    "\"/agents\", \"/support/grants\", \"/support/operations (POST)\", \"/support/operations/{operation_id}\", \"/circuits\"",
+                    "\"/agents\", \"/support/grants\", \"/support/diagnostics\", \"/support/diagnostics/requests (POST)\", \"/support/diagnostics/query (POST)\", \"/support/operations (POST)\", \"/support/operations/{operation_id}\", \"/circuits\"",
+                );
+                expected = expected.replace(
+                    "\"/gateway/services\", \"/api/flows/search\"",
+                    "\"/gateway/services\", \"/gateway/host (GET)\", \"/gateway/host/{binding} (POST)\", \"/gateway/host-setup (GET, POST)\", \"/gateway/host-setup/{operation_id} (GET)\", \"/gateway/host/{binding}/resume (POST)\", \"/api/flows/contract\"",
                 );
                 expected = expected.replace(
                     "\"/gateway/request-access\",",
                     "\"/gateway/request-access\", \"/gateway/challenges/{challenge_id}\", \"/gateway/challenges/{challenge_id}/escalate (POST)\",",
                 );
-                expected = expected.replace("\"/desktop/present\",", "\"/desktop/present\", \"/operator-actions\", \"/operator-actions/{action_request_id}\",");
+                expected = expected.replace("\"/desktop/present\",", "\"/desktop/present\", \"/operator-actions\", \"/lifecycle\", \"/lifecycle/stop (POST)\", \"/lifecycle/requests/{operation_id}\", \"/operator-actions/{action_request_id}\",");
                 if name == "detail_after_tag" {
                     // #1150 added this nullable detail column after the capture.
                     expected = expected.replace(
@@ -203,6 +227,12 @@ async fn actual_source_diff_tag_status_types_state_and_order() {
                         "\"reason\": null, \"connection_json\": null, \"request_content_type\"",
                     );
                 }
+                // Current unavailable-store replies retain the error text and
+                // add the machine-readable code used by the flow client.
+                expected = expected.replace(
+                    r#"{"error": "Flow store not available"}"#,
+                    r#"{"error": "Flow store not available", "code": "flow_store_unavailable"}"#,
+                );
                 assert_eq!(actual.render_json(false).unwrap(), expected, "{name}");
             }
         }

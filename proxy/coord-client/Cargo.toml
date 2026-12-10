@@ -7,10 +7,10 @@ publish = false
 license-file = "../../LICENSE"
 
 [dependencies]
-safeyolo-inspection = { path = "../src/inspection" }
+safeyolo-inspection = { path = "../src/inspection", default-features = false }
 safeyolo-operator-cli = { path = "../src/operator_cli" }
-safeyolo-audit-log = { path = "../src/audit" }
-safeyolo-python-json = { path = "../python-json" }
+safeyolo-audit-log = { path = "../src/audit", default-features = false }
+safeyolo-python-json = { path = "../python-json", features = ["toml"] }
 safeyolo-coord-timeline = { path = "../coord-timeline" }
 base64 = "0.23"
 bytes = "1"

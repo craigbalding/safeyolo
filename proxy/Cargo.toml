@@ -27,7 +27,7 @@ safeyolo-guest-archive = { path = "src/guest_acquisition" }
 safeyolo-circuits = { path = "src/circuits" }
 safeyolo-audit-log = { path = "src/audit" }
 safeyolo-project = { path = "project" }
-safeyolo-python-json = { path = "python-json" }
+safeyolo-python-json = { path = "python-json", features = ["toml"] }
 safeyolo-coord-timeline = { path = "coord-timeline" }
 safeyolo-records = { path = "records" }
 safeyolo-host-executor = { path = "../host-executor" }

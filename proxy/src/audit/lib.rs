@@ -1,22 +1,35 @@
 //! Current audit envelopes and one lazy JSONL writer. The caller retains
 //! one writer across runtime snapshots; this module performs no global setup.
 
+#[cfg(feature = "events")]
 mod envelope;
+#[cfg(feature = "events")]
 mod explain;
+#[cfg(feature = "events")]
 mod nsm;
+#[cfg(feature = "events")]
 mod reader;
+#[cfg(feature = "events")]
 pub mod schemas;
+#[cfg(feature = "events")]
 mod writer;
 
+#[cfg(feature = "events")]
 pub use envelope::{
     Approval, ApprovalType, Attribution, AttributionStatus, Decision, Event, Initiator, Kind,
     Severity,
 };
+#[cfg(feature = "events")]
 pub use envelope::{RequestScope, wipe};
+#[cfg(feature = "events")]
 pub use explain::{ExplainError, ExplainErrorKind};
+#[cfg(feature = "events")]
 pub use reader::{LocalTail, parse_record};
+#[cfg(feature = "events")]
 pub use reader::{local_tail, local_tail_matching, selected_tails};
+#[cfg(feature = "events")]
 pub use writer::backup;
+#[cfg(feature = "events")]
 pub use writer::{Settings, Submission, Worker, Writer};
 
 use std::fmt;
@@ -57,6 +70,7 @@ impl std::error::Error for Error {}
 
 pub type Result<T> = std::result::Result<T, Error>;
 
+#[cfg(feature = "events")]
 pub use safeyolo_python_json::wipe_json;
 use serde_json::Value;
 pub type BoxError = Box<dyn std::error::Error + Send + Sync>;
@@ -98,9 +112,12 @@ pub fn control_label(name: &str) -> &str {
     }
 }
 mod file_lock;
+#[cfg(feature = "events")]
 pub use explain::retained;
 pub use file_lock::host_state_lock;
+#[cfg(feature = "events")]
 mod disclosure;
+#[cfg(feature = "events")]
 pub use disclosure::system_record;
 pub fn valid_agent_id(agent_id: &str) -> bool {
     !agent_id.is_empty()
@@ -114,4 +131,5 @@ pub use sanitize::{sanitize, sanitize_with_limit, unicode_range_contains, unicod
 mod command;
 pub use command::{display_command, shell_quote};
 
+#[cfg(feature = "events")]
 pub use nsm::{SocketProgress, is_request_decision, is_scoped};

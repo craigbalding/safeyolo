@@ -60,6 +60,7 @@ fi
 # Keep Coord's dependency cache in the proxy tree. Copy both guest executables
 # to the guest artifact directory used by installation and CI consumers.
 coord_target_dir=${CARGO_TARGET_DIR:-$repository/proxy/target}
+if [[ ${1:-} == --coord-only ]]; then options+=(--message-format=json); fi
 (cd "$repository"; env "${revision_env[@]}" ${compiler_env[@]+"${compiler_env[@]}"} \
   CARGO_TARGET_DIR=$coord_target_dir scripts/cargo_with_space.sh build \
   --manifest-path proxy/Cargo.toml --locked --bin safeyolo-coord "${options[@]}")

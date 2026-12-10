@@ -8,7 +8,7 @@ license-file = "../../../LICENSE"
 
 [features]
 default = ["content-inspection"]
-content-inspection = ["dep:base64", "dep:brotli-decompressor", "dep:bzip2", "dep:encoding_rs", "dep:fancy-regex", "dep:flate2", "dep:percent-encoding", "dep:regex", "dep:ring", "dep:zeroize", "dep:zstd"]
+content-inspection = ["dep:base64", "dep:brotli-decompressor", "dep:bzip2", "dep:encoding_rs", "dep:fancy-regex", "dep:flate2", "dep:percent-encoding", "dep:regex", "dep:ring", "dep:zstd"]
 
 [dependencies]
 base64 = { version = "0.23", optional = true }
@@ -22,7 +22,7 @@ regex = { version = "1", optional = true }
 ring = { version = "0.17", optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order", "arbitrary_precision", "raw_value"] }
-zeroize = { version = "1", optional = true }
+zeroize = "1"
 zstd = { version = "=0.14.3", default-features = false, optional = true }
 
 [dev-dependencies]

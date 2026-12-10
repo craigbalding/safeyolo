@@ -51,6 +51,7 @@ def test_guest_builder_selects_coord_without_building_guest_command(tmp_path, co
         return
     assert len(commands) == (1 if coord_only else 2)
     assert "--bin safeyolo-coord" in commands[-1]
+    assert ("--message-format=json" in commands[-1]) is coord_only
     names = ["safeyolo-coord"] if coord_only else ["safeyolo-guest", "safeyolo-coord"]
     for name in names:
         binary = tmp_path / "guest/fixture-linux/release" / name
@@ -64,27 +65,36 @@ def test_guest_builder_selects_coord_without_building_guest_command(tmp_path, co
 @unittest.skipUnless(shutil.which("rustc"), "Rust compiler is required for build identity checks")
 class RustBuildIdentityTests(unittest.TestCase):
     def test_guest_build_script_stamps_identity_without_proxy_dependencies(self):
-        guest = REPO / "guest/command"
+        for crate in (REPO / "guest/command", REPO / "proxy/coord"):
+            with self.subTest(crate=crate):
+                self.check_build_script(crate)
+
+    def check_build_script(self, crate):
         with tempfile.TemporaryDirectory(prefix="safeyolo-build-identity-") as temporary:
             executable = Path(temporary) / "guest-build-script"
             compiled = subprocess.run(
                 ["rustc", "--edition=2024", "build.rs", "-o", str(executable)],
-                cwd=guest, capture_output=True, text=True,
+                cwd=crate, capture_output=True, text=True,
+                env=dict(os.environ, CARGO_MANIFEST_DIR=str(crate)),
             )
             self.assertEqual(compiled.returncode, 0, compiled.stderr)
             revision = "0123456789abcdef0123456789abcdef01234567"
             for profile, expected in [("debug", "debug"), ("release", "production")]:
                 with self.subTest(profile=profile):
                     result = subprocess.run(
-                        [str(executable)], cwd=guest, capture_output=True, text=True,
+                        [str(executable)], cwd=crate, capture_output=True, text=True,
                         env=dict(os.environ, SAFEYOLO_BUILD_REVISION=revision, PROFILE=profile),
                     )
                     self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertIn(f"cargo:rustc-env=SAFEYOLO_BUILD_REVISION={revision}", result.stdout)
                     self.assertIn(f"cargo:rustc-env=SAFEYOLO_BUILD_PROFILE={expected}", result.stdout)
                     self.assertNotIn("SAFEYOLO_DEFINITION_VERSION", result.stdout)
+                    tracked = [line.removeprefix("cargo:rerun-if-changed=")
+                               for line in result.stdout.splitlines() if line.startswith("cargo:rerun-if-changed=")]
+                    self.assertTrue(tracked)
+                    self.assertTrue(all((crate / path).is_file() for path in tracked), tracked)
             invalid = subprocess.run(
-                [str(executable)], cwd=guest, capture_output=True, text=True,
+                [str(executable)], cwd=crate, capture_output=True, text=True,
                 env=dict(os.environ, SAFEYOLO_BUILD_REVISION="short-id", PROFILE="debug"),
             )
             self.assertNotEqual(invalid.returncode, 0)

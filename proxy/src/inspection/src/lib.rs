@@ -15,7 +15,6 @@ pub mod host_names;
 pub mod http_content;
 #[cfg(feature = "content-inspection")]
 pub mod resources;
-#[cfg(feature = "content-inspection")]
 pub mod secret;
 #[cfg(feature = "content-inspection")]
 pub mod text;

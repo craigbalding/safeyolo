@@ -11,7 +11,7 @@ default = ["operator-output"]
 operator-output = ["dep:safeyolo-audit-log"]
 
 [dependencies]
-safeyolo-audit-log = { path = "../audit", optional = true }
+safeyolo-audit-log = { path = "../audit", default-features = false, optional = true }
 shlex = "2"
 time = { version = "0.3", features = ["formatting"] }
 libc = "0.2"
