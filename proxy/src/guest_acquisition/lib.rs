@@ -1,7 +1,7 @@
 //! Verified guest archive metadata, decoding and private staging.
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
 mod archive;
-pub mod guest_oci;
+pub use safeyolo_guest_oci as guest_oci;
 mod mapping;
 mod package;
 pub use archive::{

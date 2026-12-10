@@ -413,7 +413,7 @@ def test_focused_pr_job_covers_fast_positive_and_negative_boundaries() -> None:
         "cargo_with_space.sh test --release --locked --test agent_api_audit",
         "cargo_with_space.sh test --release --locked --test gateway_workflow oauth_refresh_reaches_origin_once_and_shared_flight_reuses_token -- --exact",
         "cargo_with_space.sh test --release --locked --manifest-path src/audit/Cargo.toml",
-        "cargo_with_space.sh test --release --locked -p safeyolo-circuits -p safeyolo-guest-archive -p safeyolo-boot -p safeyolo-flow-store -p safeyolo-request-trace",
+        "cargo_with_space.sh test --release --locked -p safeyolo-circuits -p safeyolo-guest-archive -p safeyolo-guest-oci -p safeyolo-boot -p safeyolo-flow-store -p safeyolo-request-trace",
         "cargo_with_space.sh test --release --locked -p safeyolo-proxy --test native_configuration --test native_boot",
     ):
         assert required in runs

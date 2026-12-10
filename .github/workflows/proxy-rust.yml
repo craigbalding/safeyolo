@@ -168,7 +168,17 @@ jobs:
           tar --version
           if command -v gtar; then gtar --version; fi
           zstd --version
+      - name: Reuse the matching merged PR executor check
+        id: reuse_executor_check
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          source scripts/native_package.sh
+          python3 scripts/select_blackbox_artifacts.py --executor-target "$EXECUTOR_TARGET" \
+            --platform "$(host_platform)" --revision "$SAFEYOLO_BUILD_REVISION" --output "$RUNNER_TEMP/executor-check"
       - name: Check the shared contract
+        if: steps.reuse_executor_check.outputs.reused != 'true'
         run: |
           args=()
           if [[ "$EXECUTOR_TARGET" == x86_64-pc-windows-gnu ]]; then args+=(--no-run); fi
@@ -345,11 +355,16 @@ jobs:
           coord_only=true
           storage_components_only=true
           storage_callers=false
+          independent_manifest_changed=false
           native_paths=false
           while IFS= read -r path; do
             case "$path" in
               proxy/*Cargo.toml|proxy/*Cargo.lock|guest/*Cargo.toml|guest/*Cargo.lock|jobs/*Cargo.toml|jobs/*Cargo.lock)
-                full_selection false; exit 0 ;;
+                independent_manifest_changed=true
+                direct_only=false
+                policy_only=false
+                coord_only=false
+                storage_components_only=false ;;
               */Cargo.toml|*/Cargo.lock|.cargo/*|rust-toolchain*|proxy/rust-toolchain.toml|scripts/rust_build_identity.rs|scripts/cargo_with_space.sh|.github/workflows/ci.yml|.github/workflows/proxy-rust.yml|.github/workflows/guest-test-inputs.yml)
                 full_selection; exit 0 ;;
             esac
@@ -403,7 +418,7 @@ jobs:
             echo "direct_source=$direct_source" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          if [ "$coord_source" = true ]; then echo "coord_source=true" >> "$GITHUB_OUTPUT"; fi
+          if [ "$coord_source" = true ] && [ "$independent_manifest_changed" = false ]; then echo "coord_source=true" >> "$GITHUB_OUTPUT"; fi
           if [ "$policy_only" = true ]; then echo 'policy=true' >> "$GITHUB_OUTPUT"; exit 0; fi
           if [ "$coord_only" = true ]; then echo 'coord=true' >> "$GITHUB_OUTPUT"; exit 0; fi
           if [ "$storage_components_only" = true ]; then
@@ -424,6 +439,10 @@ jobs:
           elif [ "$?" -ne 1 ]; then
             echo 'ERROR: changed-path matcher failed' >&2
             exit 2
+          fi
+          if [ "$independent_manifest_changed" = true ]; then
+            full_selection false
+            exit 0
           fi
           if grep -Eq '^(tests/blackbox/(installed_guest_proxy_relay\.py|fixtures/relay_h2_client\.go)$|proxy/|host-executor/|jobs/|scripts/build_hyperlight_jobs\.py$|tests/proxy_contracts/|tests/test_proxy_rust_coord_fixture\.py$|scripts/((cargo_with_space|rust_cache_command)\.sh|prune_ci_cargo_cache\.py|cargo_cache_source_times\.py)$|\.github/workflows/(proxy-rust|guest-test-inputs|ci)\.yml$)' "$RUNNER_TEMP/changed-paths"; then
             echo 'rust=true' >> "$GITHUB_OUTPUT"
@@ -487,8 +506,16 @@ jobs:
         prune-cache: true
     - name: Install the candidate contract tests
       run: uv sync --frozen --group dev --python 3.12
+    - name: Reuse matching runtime inputs for candidate tests
+      id: reuse_direct
+      if: needs.native-changes.outputs.direct_source != 'true'
+      run: |
+        source scripts/native_package.sh
+        python3 scripts/select_blackbox_artifacts.py --native-input proxy --matching-runtime --require-successful-run \
+          --platform "$(host_platform)" --profile production --revision "$SAFEYOLO_BUILD_REVISION" \
+          --branch "$DEFAULT_BRANCH" --output proxy/target/release
     - name: Restore the changed components and host outputs
-      if: needs.native-changes.outputs.direct_source == 'true'
+      if: needs.native-changes.outputs.direct_source == 'true' || steps.reuse_direct.outputs.reused != 'true'
       uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
       with:
         cmd-format: bash "${{ github.workspace }}/scripts/rust_cache_command.sh" {0}
@@ -505,23 +532,23 @@ jobs:
         if [ "$REPORT_TESTS" = true ] && [ "$TIMELINE" != true ]; then components+=(-p safeyolo-supervisor-report); fi
         scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml "${components[@]}" --lib
     - name: Build only the affected host API and CLI
-      if: needs.native-changes.outputs.direct_source == 'true'
+      if: needs.native-changes.outputs.direct_source == 'true' || steps.reuse_direct.outputs.reused != 'true'
       run: scripts/cargo_with_space.sh build --release --locked --manifest-path proxy/Cargo.toml --bin safeyolo --bin safeyolo-proxy --message-format=json > "$RUNNER_TEMP/direct-build.json"
-    - name: Reuse matching runtime inputs for candidate tests
-      if: needs.native-changes.outputs.direct_source != 'true'
-      run: |
-        source scripts/native_package.sh
-        python3 scripts/select_blackbox_artifacts.py --native-input proxy --matching-runtime --require-successful-run \
-          --platform "$(host_platform)" --profile production --revision "$SAFEYOLO_BUILD_REVISION" \
-          --branch "$DEFAULT_BRANCH" --output proxy/target/release
     - name: Reuse the unchanged Coord consumer for timeline and project journeys
+      id: reuse_coord
       if: needs.native-changes.outputs.timeline_tests == 'true' || needs.native-changes.outputs.project_tests == 'true'
       run: |
         source scripts/native_package.sh
         python3 scripts/select_blackbox_artifacts.py --native-input coord --matching-runtime --require-successful-run \
           --platform "$(host_platform)" --profile production --revision "$SAFEYOLO_BUILD_REVISION" \
           --branch "$DEFAULT_BRANCH" --output "$RUNNER_TEMP/coord-input"
-        install -m 0755 "$RUNNER_TEMP/coord-input/safeyolo-coord" proxy/target/release/safeyolo-coord
+        if [ -f "$RUNNER_TEMP/coord-input/safeyolo-coord" ]; then
+          mkdir -p proxy/target/release
+          install -m 0755 "$RUNNER_TEMP/coord-input/safeyolo-coord" proxy/target/release/safeyolo-coord
+        fi
+    - name: Build only the missing Coord consumer
+      if: (needs.native-changes.outputs.timeline_tests == 'true' || needs.native-changes.outputs.project_tests == 'true') && steps.reuse_coord.outputs.reused != 'true'
+      run: scripts/cargo_with_space.sh build --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-coord --bin safeyolo-coord
     - name: Prepare the pinned NATS test binary
       if: needs.native-changes.outputs.timeline_tests == 'true' || needs.native-changes.outputs.project_tests == 'true'
       env:
@@ -693,7 +720,19 @@ jobs:
       run: |
         rustup show active-toolchain
         printf 'RUSTUP_TOOLCHAIN=%s\n' "$(rustup show active-toolchain | awk '{print $1}')" >> "$GITHUB_ENV"
+    - name: Reuse matching runtime inputs for candidate Coord tests
+      id: reuse_coord_host
+      if: needs.native-changes.outputs.coord_source != 'true'
+      env:
+        GH_TOKEN: ${{ github.token }}
+        DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+      run: |
+        source scripts/native_package.sh
+        python3 scripts/select_blackbox_artifacts.py --native-input host --matching-runtime --require-successful-run \
+          --platform "$(host_platform)" --profile production --revision "$SAFEYOLO_BUILD_REVISION" \
+          --branch "$DEFAULT_BRANCH" --output proxy/target/release
     - name: Restore Rust dependency cache
+      if: needs.native-changes.outputs.coord_source == 'true' || steps.reuse_coord_host.outputs.reused != 'true'
       uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
       with:
         cmd-format: bash "${{ github.workspace }}/scripts/rust_cache_command.sh" {0}
@@ -715,22 +754,12 @@ jobs:
       run: |
         uv python install 3.12
         uv sync --frozen --group dev --python 3.12
-    - name: Reuse matching runtime inputs for candidate Coord tests
-      if: needs.native-changes.outputs.coord_source != 'true'
-      env:
-        GH_TOKEN: ${{ github.token }}
-        DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-      run: |
-        source scripts/native_package.sh
-        python3 scripts/select_blackbox_artifacts.py --native-input host --matching-runtime --require-successful-run \
-          --platform "$(host_platform)" --profile production --revision "$SAFEYOLO_BUILD_REVISION" \
-          --branch "$DEFAULT_BRANCH" --output proxy/target/release
     - name: Test Coord implementation without root integration targets
       if: needs.native-changes.outputs.coord_source == 'true'
       run: scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-coord-client -p safeyolo-supervisor-report -p safeyolo-coord-timeline
         --lib
     - name: Build Coord and its affected host API callers
-      if: needs.native-changes.outputs.coord_source == 'true'
+      if: needs.native-changes.outputs.coord_source == 'true' || steps.reuse_coord_host.outputs.reused != 'true'
       run: |
         scripts/cargo_with_space.sh build --release --locked --manifest-path proxy/Cargo.toml --bin safeyolo-coord --bin safeyolo --bin safeyolo-proxy --message-format=json > "$RUNNER_TEMP/coord-build.json"
         jq -sc '[.[] | select(.reason == "compiler-artifact" and (.package_id | startswith("path+"))) | {kind: .target.kind, name: .target.name, fresh}] | {total: length, targets: .[:64]}' "$RUNNER_TEMP/coord-build.json"
@@ -788,6 +817,22 @@ jobs:
           proxy/target/release/safeyolo-coord
           proxy/target/release/safeyolo-proxy
           proxy/target/release/native-input.json
+        if-no-files-found: error
+
+    - name: Retain the standalone Coord runtime input
+      if: github.event_name == 'push' && needs.native-changes.outputs.coord_source == 'true'
+      run: |
+        source scripts/native_package.sh
+        mkdir -p "$RUNNER_TEMP/coord-runtime"
+        install -m 0755 proxy/target/release/safeyolo-coord "$RUNNER_TEMP/coord-runtime/safeyolo-coord"
+        python3 scripts/select_blackbox_artifacts.py --native-input coord --save-native-input \
+          --platform "$(host_platform)" --profile production --revision "$SAFEYOLO_BUILD_REVISION" --output "$RUNNER_TEMP/coord-runtime"
+    - name: Upload the standalone Coord runtime input
+      if: github.event_name == 'push' && needs.native-changes.outputs.coord_source == 'true'
+      uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+      with:
+        name: ${{ runner.os == 'macOS' && 'darwin-coord-arm64-production' || 'linux-coord-amd64-production' }}
+        path: ${{ runner.temp }}/coord-runtime
         if-no-files-found: error
     permissions:
       contents: read
@@ -1398,7 +1443,7 @@ jobs:
           ../scripts/cargo_with_space.sh test --release --locked --manifest-path src/inspection/Cargo.toml
           ../scripts/cargo_with_space.sh test --release --locked --manifest-path src/operator_cli/Cargo.toml
           ../scripts/cargo_with_space.sh test --release --locked --manifest-path src/audit/Cargo.toml
-          ../scripts/cargo_with_space.sh test --release --locked -p safeyolo-circuits -p safeyolo-guest-archive -p safeyolo-boot -p safeyolo-flow-store -p safeyolo-request-trace -p safeyolo-coord-client -p safeyolo-supervisor-report -p safeyolo-coord-timeline
+          ../scripts/cargo_with_space.sh test --release --locked -p safeyolo-circuits -p safeyolo-guest-archive -p safeyolo-guest-oci -p safeyolo-boot -p safeyolo-flow-store -p safeyolo-request-trace -p safeyolo-coord-client -p safeyolo-supervisor-report -p safeyolo-coord-timeline
           ../scripts/cargo_with_space.sh test --release --locked -p safeyolo-proxy --test native_configuration --test native_boot
           ../scripts/cargo_with_space.sh test --release --locked --test command_centre_lifecycle
 
@@ -1431,6 +1476,22 @@ jobs:
             proxy/target/release/safeyolo-coord
             proxy/target/release/safeyolo-proxy
             proxy/target/release/native-input.json
+          if-no-files-found: error
+
+      - name: Retain the standalone Coord runtime input
+        if: github.event_name == 'push' && needs.native-changes.outputs.rust == 'true'
+        run: |
+          source scripts/native_package.sh
+          mkdir -p "$RUNNER_TEMP/coord-runtime"
+          install -m 0755 proxy/target/release/safeyolo-coord "$RUNNER_TEMP/coord-runtime/safeyolo-coord"
+          python3 scripts/select_blackbox_artifacts.py --native-input coord --save-native-input \
+            --platform "$(host_platform)" --profile production --revision "$SAFEYOLO_BUILD_REVISION" --output "$RUNNER_TEMP/coord-runtime"
+      - name: Upload the standalone Coord runtime input
+        if: github.event_name == 'push' && needs.native-changes.outputs.rust == 'true'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: linux-coord-amd64-production
+          path: ${{ runner.temp }}/coord-runtime
           if-no-files-found: error
 
       - name: Prune superseded Linux incremental sessions

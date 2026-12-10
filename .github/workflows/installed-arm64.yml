@@ -577,7 +577,7 @@ jobs:
           mkdir -p "$CARGO_TARGET_DIR"
           df -h "$CARGO_TARGET_DIR"
           du -sh "$CARGO_TARGET_DIR"
-          scripts/cargo_with_space.sh build --release --manifest-path proxy/Cargo.toml --locked --example verify_guest_oci
+          scripts/cargo_with_space.sh build --release --manifest-path proxy/Cargo.toml --locked -p safeyolo-guest-oci --example verify_guest_oci
       - name: Verify the selected index and extract Linux ARM64 assets
         shell: bash
         run: |

@@ -198,7 +198,7 @@ jobs:
         env:
           CARGO_BUILD_JOBS: '1'
           SAFEYOLO_BUILD_REVISION: ${{ github.sha }}
-        run: scripts/cargo_with_space.sh build --release --manifest-path proxy/Cargo.toml --locked --example verify_guest_oci
+        run: scripts/cargo_with_space.sh build --release --manifest-path proxy/Cargo.toml --locked -p safeyolo-guest-oci --example verify_guest_oci
       - name: Prepare and verify complete local content
         env:
           VERSION: ${{ needs.resolve.outputs.version }}
@@ -281,7 +281,7 @@ jobs:
         env:
           CARGO_BUILD_JOBS: '1'
           SAFEYOLO_BUILD_REVISION: ${{ github.sha }}
-        run: scripts/cargo_with_space.sh build --release --manifest-path proxy/Cargo.toml --locked --example verify_guest_oci
+        run: scripts/cargo_with_space.sh build --release --manifest-path proxy/Cargo.toml --locked -p safeyolo-guest-oci --example verify_guest_oci
       - name: Verify and promote a staged guest
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -422,7 +422,7 @@ jobs:
       - env:
           CARGO_BUILD_JOBS: '1'
           SAFEYOLO_BUILD_REVISION: ${{ github.sha }}
-        run: scripts/cargo_with_space.sh build --release --manifest-path proxy/Cargo.toml --locked --example verify_guest_oci
+        run: scripts/cargo_with_space.sh build --release --manifest-path proxy/Cargo.toml --locked -p safeyolo-guest-oci --example verify_guest_oci
       - name: Prepare and publish the nonbootable fixture by digest only
         env:
           SEED_INDEX: ${{ inputs.transport_index }}
@@ -480,7 +480,7 @@ jobs:
         env:
           CARGO_BUILD_JOBS: '1'
           SAFEYOLO_BUILD_REVISION: ${{ github.sha }}
-        run: scripts/cargo_with_space.sh build --release --manifest-path proxy/Cargo.toml --locked --example verify_guest_oci
+        run: scripts/cargo_with_space.sh build --release --manifest-path proxy/Cargo.toml --locked -p safeyolo-guest-oci --example verify_guest_oci
       - name: Verify the selected custom layout before registry authentication
         shell: bash
         env:

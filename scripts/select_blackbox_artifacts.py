@@ -238,6 +238,67 @@ def input_package_tools() -> ModuleType:
     return build_host_packages
 
 
+def reuse_executor_contract(directory: Path, revision: str, target: str) -> bool:
+    """Reuse a passed merged-PR check; never execute or install its archive."""
+    if __package__:
+        from . import build_host_executor as executor
+    else:
+        import build_host_executor as executor
+    inputs = (
+        "host-executor", "proxy/tests/fixtures/host_execution", "proxy/rust-toolchain.toml",
+        ".cargo", "rust-toolchain.toml", "rust-toolchain", HOST_WORKFLOW,
+        "scripts/rust_build_identity.rs", "scripts/cargo_with_space.sh",
+        "scripts/build_host_executor.py", "scripts/build_host_packages.py",
+        "scripts/select_blackbox_artifacts.py", "scripts/rust_cache_command.sh",
+        "scripts/prune_ci_cargo_cache.py", "scripts/cargo_cache_source_times.py",
+        "docs/host-operations.md", "LICENSE",
+        "cli/src/safeyolo/agent_context/skills/safeyolo/scripts/host-operation.py",
+    )
+    for pr in gh(f"commits/{revision}/pulls"):
+        if not pr.get("merged_at") or pr["base"]["repo"]["full_name"] != REPOSITORY:
+            continue
+        source = pr["head"]["sha"]
+        # Fetch objects through native Git. No candidate code is run here.
+        capture("git", "fetch", "--no-tags", "origin", source)
+        if capture("git", "-C", str(ROOT), "diff", "--name-only", source, revision, "--", *inputs).strip():
+            continue
+        runs = gh(f"actions/workflows/proxy-rust.yml/runs?head_sha={source}&event=pull_request&per_page=100")["workflow_runs"]
+        for run in sorted(runs, key=lambda row: row["id"], reverse=True):
+            if (run["path"] != HOST_WORKFLOW or run["event"] != "pull_request" or run["head_sha"] != source
+                    or run["head_repository"]["full_name"] != REPOSITORY):
+                continue
+            jobs = pages(f"actions/runs/{run['id']}/attempts/{run['run_attempt']}/jobs?per_page=100", "jobs")
+            name = f"Standalone executor ({target})"
+            matches = [job for job in jobs if job["name"] == name and job["status"] == "completed"
+                       and job["conclusion"] == "success" and any(
+                           step["name"] == "Check the shared contract" and step["conclusion"] == "success"
+                           for step in job["steps"])]
+            if len(matches) != 1:
+                continue
+            job = matches[0]
+            artifacts = pages(f"actions/runs/{run['id']}/artifacts?per_page=100", "artifacts")
+            matches = [artifact for artifact in artifacts if not artifact["expired"]
+                       and artifact["name"] == f"host-executor-{target}-{source}"]
+            if len(matches) != 1:
+                continue
+            if not utc(job["started_at"]) <= utc(matches[0]["created_at"]) <= utc(job["completed_at"]):
+                continue
+            directory.mkdir(parents=True, exist_ok=True)
+            with tempfile.TemporaryDirectory(prefix="executor-check-", dir=directory) as scratch:
+                archive_name = f"safeyolo-host-executor-{target}.zip"
+                download_artifact(matches[0], Path(scratch), [archive_name])
+                with zipfile.ZipFile(Path(scratch) / archive_name) as archive:
+                    metadata = json.loads(archive.read("host-executor.json"))
+                if (metadata["git_sha"] != source or metadata["target"] != target
+                        or metadata["profile"] != "production"
+                        or metadata["rustc"] != executor.output("rustc", "-vV")
+                        or metadata["build_environment"] != executor.build_environment()):
+                    continue
+            print(f"Reused {name} contract from PR {pr['number']}, run {run['id']} attempt {run['run_attempt']}; source {source}, candidate {revision}")
+            return True
+    return False
+
+
 def native_input_identity(kind: str, platform: str, profile: str, revision: str) -> dict:
     packages = input_package_tools()
     if packages.commit() != revision:
@@ -315,13 +376,14 @@ def reuse_native_input(directory: Path, identity: dict, branch: str, *, require_
     if runtime_only:
         require_successful_run = True
     platform, kind = identity["platform"], identity["kind"]
-    kinds = ("host", "proxy") if runtime_only and kind == "proxy" else (("host",) if runtime_only and kind == "coord" else (kind,))
+    kinds = ("host", "proxy") if runtime_only and kind == "proxy" else (("coord", "host") if runtime_only and kind == "coord" else (kind,))
     artifact_names = {f"{platform.split('-')[0]}-{item}-{platform.rsplit('-', 1)[1]}-{identity['profile']}": item for item in kinds}
     artifacts = [artifact for name in artifact_names
                  for artifact in pages(f"actions/artifacts?name={name}&per_page=100", "artifacts")
                  if artifact["name"] == name and artifact["workflow_run"]["head_branch"] == branch
                  and (runtime_only or artifact["workflow_run"]["head_sha"] == identity["source_revision"])]
-    for artifact in sorted(artifacts, key=lambda item: (utc(item["created_at"]), item["id"]), reverse=True):
+    for artifact in sorted(artifacts, key=lambda item: (runtime_only and artifact_names[item["name"]] == kind,
+                                                       utc(item["created_at"]), item["id"]), reverse=True):
         run = gh(f"actions/runs/{artifact['workflow_run']['id']}")
         allowed_events = {"schedule", "workflow_dispatch", "push"} if runtime_only else {"schedule", "workflow_dispatch"}
         if run["path"] not in INPUT_WORKFLOWS or run["event"] not in allowed_events:
@@ -335,6 +397,8 @@ def reuse_native_input(directory: Path, identity: dict, branch: str, *, require_
         artifact_kind = artifact_names[artifact_name]
         selected_identity = {**identity, "source_revision": source, "kind": artifact_kind}
         if artifact["expired"] or (require_successful_run and (run["status"] != "completed" or run["conclusion"] != "success")):
+            if runtime_only:
+                continue
             return False
         if not runtime_only:
             producer = {"repository": REPOSITORY, "workflow": run["path"], "run_id": run["id"],
@@ -636,10 +700,16 @@ def main() -> int:
     parser.add_argument("--branch", help="Repository default branch for CI input reuse")
     parser.add_argument("--require-successful-run", action="store_true", help="Require whole-run success for inputs used in retained production packages")
     parser.add_argument("--matching-runtime", action="store_true", help="Reuse source-equivalent host or Coord inputs for fresh tests; never for packages")
+    parser.add_argument("--executor-target", help="Reuse a matching merged-PR executor contract for this target; do not reuse its binary")
     args = parser.parse_args()
     if args.matching_runtime and (args.native_input not in {"host", "coord", "proxy"} or args.save_native_input):
         parser.error("--matching-runtime requires host, proxy or Coord test input reuse")
     try:
+        if args.executor_target:
+            reused = reuse_executor_contract(args.output, args.revision, args.executor_target)
+            with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
+                output.write(f"reused={str(reused).lower()}\n")
+            return 0
         if args.native_input:
             identity = native_input_identity(args.native_input, args.platform, args.profile, args.revision)
             if args.save_native_input:
@@ -647,8 +717,6 @@ def main() -> int:
             else:
                 reused = reuse_native_input(args.output, identity, args.branch,
                                              require_successful_run=args.require_successful_run, runtime_only=args.matching_runtime)
-                if args.matching_runtime and not reused:
-                    raise ValueError("no qualified matching runtime input; retain the missing producer instead of compiling test-only changes")
                 with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
                     output.write(f"reused={str(reused).lower()}\n")
             return 0

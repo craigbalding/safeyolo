@@ -417,7 +417,7 @@ changed component during development. For example, from the repository root:
 ```sh
 scripts/cargo_with_space.sh test --locked --manifest-path proxy/src/audit/Cargo.toml
 scripts/cargo_with_space.sh test --locked --manifest-path proxy/Cargo.toml \
-  -p safeyolo-circuits -p safeyolo-guest-archive -p safeyolo-boot
+  -p safeyolo-circuits -p safeyolo-guest-archive -p safeyolo-guest-oci -p safeyolo-boot
 scripts/cargo_with_space.sh test --locked --manifest-path proxy/Cargo.toml \
   -p safeyolo-flow-store -p safeyolo-request-trace
 ```
@@ -442,6 +442,11 @@ The storage job uses the development profile without debug information. These
 checks exercise logic and caller composition; release qualification remains in
 the existing integration jobs.
 
+The `safeyolo-guest-oci` crate owns the shared OCI manifest parser and the
+`verify_guest_oci` example. The guest archive and proxy reexport that same parser.
+Staging, promotion, scheduled inputs and installed smoke checks build the example
+with `-p safeyolo-guest-oci`. They do not compile the archive installer or proxy.
+
 The circuit, timeline and project reconciliation routes run their direct Python
 contracts against production host executables. Circuit implementation or settings
 changes run the circuit crate tests and build only the host CLI and proxy. Timeline
@@ -459,7 +464,8 @@ Review evidence source selection and excludes private component tests. General
 review build and test fingerprints keep their existing meaning. Coord additionally uses its dependency crates and
 embedded inputs, including the shared report and vendored dependencies. Test-only
 results never qualify shipping packages. If no matching runtime input exists, the
-job reports that missing input and does not compile a replacement. Private circuit
+job builds only the affected host runtime. It does not prepare a guest command,
+package or unrelated runtime. Private circuit
 and report Rust tests compile only their owning component. Site validator changes
 run their component unit tests. The existing publication workflows build and run
 `safeyolo-site`, without the host proxy, Coord, guest command or runtime packaging.
@@ -468,6 +474,14 @@ Project reconciliation changes keep the native CLI argument and real policy-owne
 checks. The public argument checks need no instance or guest. Changes to guest
 launch, deployment lifecycle or shared inputs keep their wider qualification.
 Mixed and unknown changes retain the wider build and affected direct checks.
+Coord-only runtime consumers first select the small Coord artifact. The complete
+host artifact remains available to consumers that need all three executables.
+
+On a default-branch push, the standalone executor can reuse a passed contract
+check from its merged pull request. The source inputs, workflow, target, compiler,
+flags and downloaded artifact identity must match. A missing match runs the
+contract. The push still builds and verifies its own exact-source archive.
+
 Independent executor archives follow their own manifest, lockfile, compiler,
 shared build helpers and embedded files; an independent proxy or guest lockfile
 change does not select those archives. General CI owns the repeated harness,

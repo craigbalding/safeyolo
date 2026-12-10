@@ -14,9 +14,7 @@ time = { version = "0.3", features = ["parsing", "formatting"] }
 safeyolo-audit-log = { path = "../audit" }
 bytes = "1"
 libc = "0.2"
-ring = "0.17"
-serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["preserve_order", "arbitrary_precision", "raw_value"] }
 tempfile = "3"
 tokio = { version = "1", features = ["sync", "rt-multi-thread", "macros"] }
 zstd = { version = "=0.14.3", default-features = false }
+safeyolo-guest-oci = { path = "../../guest-oci" }

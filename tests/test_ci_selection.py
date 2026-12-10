@@ -129,6 +129,21 @@ def test_native_incomplete_change_data_keeps_full_coverage(history, base):
         ("rust", "guest", "macos", "linux", "executor", "policy_tests", "coord_tests", "circuits_tests", "timeline_tests", "project_tests"), "true")
 
 
+@pytest.mark.parametrize("event", ["pull_request", "push"])
+@pytest.mark.parametrize("input_path", ["host-executor/src/lib.rs", "docs/host-operations.md",
+                                       "LICENSE", "unclassified-build-input"])
+def test_independent_lock_does_not_hide_mixed_executor_inputs(history, event, input_path):
+    root, base = history
+    for path in ("proxy/Cargo.lock", input_path):
+        target = root / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("candidate\n")
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "independent lock and executor input")
+    selected = run_native(root, base, event)
+    assert selected["executor"] == selected["rust"] == "true"
+
+
 @pytest.mark.parametrize("path,check", [
     ("proxy/src/policy/budgets.rs", "policy_tests"),
     ("proxy/coord-client/src/coord_tools.rs", "coord_tests"),

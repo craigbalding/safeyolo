@@ -35,6 +35,16 @@ def run(*args, **kwargs):
     return subprocess.run(args, capture_output=True, text=True, **kwargs)
 
 
+def test_verifier_consumers_build_only_the_shared_oci_component():
+    builds = []
+    for name in ("guest-oci", "installed-arm64", "ci"):
+        workflow = yaml.safe_load((ROOT / f".github/workflows/{name}.yml").read_text())
+        builds.extend(step["run"] for job in workflow["jobs"].values() for step in job.get("steps", [])
+                      if "--example verify_guest_oci" in step.get("run", ""))
+    assert len(builds) == 6
+    assert all("-p safeyolo-guest-oci --example verify_guest_oci" in command for command in builds)
+
+
 @pytest.fixture
 def archive_tools():
     if not all(shutil.which(tool) for tool in ("tar", "zstd", "sudo")):

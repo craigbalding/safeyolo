@@ -579,7 +579,7 @@ fn validates_actual_oras_1_3_4_layout_with_inferred_consumer_platforms() {
     // ORAS 1.3.4 push --image-spec v1.1 --config ... and manifest index create
     // produced this tiny synthetic layout. It is wire data, not installed proof.
     let layout =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/guest-oci");
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures/guest-oci");
     let read = |digest: &str| {
         std::fs::read(
             layout

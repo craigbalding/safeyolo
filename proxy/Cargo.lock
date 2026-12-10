@@ -2770,14 +2770,23 @@ dependencies = [
  "bytes",
  "libc",
  "regex",
- "ring",
  "safeyolo-audit-log",
- "serde",
- "serde_json",
+ "safeyolo-guest-oci",
  "tempfile",
  "time",
  "tokio",
  "zstd",
+]
+
+[[package]]
+name = "safeyolo-guest-oci"
+version = "0.1.0"
+dependencies = [
+ "regex",
+ "ring",
+ "serde",
+ "serde_json",
+ "time",
 ]
 
 [[package]]
