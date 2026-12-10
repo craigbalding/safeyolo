@@ -10,6 +10,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 import zipfile
@@ -20,12 +21,34 @@ from types import ModuleType
 REPOSITORY = "craigbalding/safeyolo"
 GUEST_REPOSITORY = "ghcr.io/craigbalding/safeyolo-guest"
 HOST_WORKFLOW = ".github/workflows/proxy-rust.yml"
+INPUT_WORKFLOW = ".github/workflows/guest-test-inputs.yml"
+HOST_WORKFLOWS = (HOST_WORKFLOW, INPUT_WORKFLOW)
 GUEST_WORKFLOW = ".github/workflows/guest-oci.yml"
 STAGING_TYPE = "application/vnd.safeyolo.guest.staging.v1+json"
 PLATFORMS = ("linux-amd64", "linux-arm64", "darwin-arm64")
 ROOT = Path(__file__).resolve().parents[1]
-INPUT_WORKFLOWS = (HOST_WORKFLOW, ".github/workflows/ci.yml")
+INPUT_WORKFLOWS = (*HOST_WORKFLOWS, ".github/workflows/ci.yml")
 INPUT_RECEIPT = "native-input.json"
+# These are the current Coord dependency crates and their out-of-crate inputs.
+# Runtime source equivalence never relaxes package or guest qualification.
+COORD_INPUT_PATHS = (
+    "proxy/coord", "proxy/coord-client", "proxy/supervisor-report",
+    "proxy/src/inspection", "proxy/src/operator_cli", "proxy/src/audit",
+    "proxy/python-json", "host-executor", "proxy/data", "proxy/operator-cli.json",
+    "proxy/operator_cli_codegen.rs", "proxy/Cargo.toml", "proxy/Cargo.lock",
+    "proxy/rust-toolchain.toml", "proxy/vendor", "proxy/.cargo", ".cargo", "rust-toolchain.toml",
+    "rust-toolchain", "scripts/rust_build_identity.rs", "scripts/cargo_with_space.sh",
+)
+
+
+def same_runtime_source(producer: str, candidate: str, kind: str) -> bool:
+    # Share the review tool's treatment of test-only and documentation inputs.
+    if str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
+    from tools.review_evidence import source_tree
+
+    paths = COORD_INPUT_PATHS if kind == "coord" else ()
+    return source_tree(ROOT, producer, tests=False, paths=paths, ignore_component_tests=True) == source_tree(ROOT, candidate, tests=False, paths=paths, ignore_component_tests=True)
 
 
 def capture(*arguments: str) -> bytes:
@@ -42,6 +65,19 @@ def pages(endpoint: str, field: str) -> list[dict]:
     path = f"repos/{REPOSITORY}" + (f"/{endpoint}" if endpoint else "")
     result = json.loads(capture("gh", "api", "--paginate", "--slurp", path))
     return [row for page in result for row in page[field]]
+
+
+def verify_scheduled_input_run(event: dict, branch: str) -> None:
+    """Bind scheduled consumers to the successful producer attempt in their event."""
+    run_id, attempt = event["id"], event["run_attempt"]
+    if any(type(value) is not int or value <= 0 for value in (run_id, attempt)):
+        raise ValueError("scheduled input run and attempt must be positive IDs")
+    run = gh(f"actions/runs/{run_id}/attempts/{attempt}")
+    if (run["path"] != INPUT_WORKFLOW or run["event"] != "schedule"
+            or run["head_branch"] != branch or run["head_repository"]["full_name"] != REPOSITORY
+            or run["head_sha"] != event["head_sha"] or run["run_attempt"] != attempt
+            or run["status"] != "completed" or run["conclusion"] != "success"):
+        raise ValueError("scheduled inputs require the exact successful default-branch producer")
 
 
 def digest(value: str) -> str:
@@ -82,7 +118,7 @@ def installed_binaries(platform: str) -> tuple[str, ...]:
 
 
 def verify_producer(producer: dict, source: str, workflow: str, branch: str,
-                    *, require_success: bool = True) -> dict | None:
+                    *, require_success: bool = True, runtime_only: bool = False) -> dict | None:
     """Verify identity; automatic qualification can skip known unsuccessful jobs."""
     if producer["repository"] != REPOSITORY or producer["workflow"] != workflow:
         raise ValueError("untrusted producer repository/workflow")
@@ -91,8 +127,10 @@ def verify_producer(producer: dict, source: str, workflow: str, branch: str,
         raise ValueError("producer run, attempt and job must be positive IDs")
     run = gh(f"actions/runs/{run_id}/attempts/{attempt}")
     if (run["head_sha"] != source or run["head_branch"] != branch or run["path"] != workflow
-            or run["event"] not in {"schedule", "workflow_dispatch"} or run["run_attempt"] != attempt):
+            or run["event"] not in ({"schedule", "workflow_dispatch", "push"} if runtime_only else {"schedule", "workflow_dispatch"})
+            or run["run_attempt"] != attempt):
         raise ValueError("producer must be the selected default-branch production attempt")
+    parent_qualified = workflow != INPUT_WORKFLOW or (run["status"] == "completed" and run["conclusion"] == "success")
     jobs = pages(f"actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100", "jobs")
     if "job_id" in producer:
         selected = [job for job in jobs if job["id"] == producer["job_id"]]
@@ -104,10 +142,10 @@ def verify_producer(producer: dict, source: str, workflow: str, branch: str,
     if len(selected) != 1:
         raise ValueError("the selected producer job is unavailable or ambiguous")
     job = selected[0]
-    if job["status"] != "completed" or job["conclusion"] != "success":
+    if not parent_qualified or job["status"] != "completed" or job["conclusion"] != "success":
         if not require_success:
             return None
-        raise ValueError("the selected producer job did not complete successfully")
+        raise ValueError("the selected producer job or required parent run did not complete successfully")
     return job
 
 
@@ -122,12 +160,12 @@ def select_host(platform: str, branch: str, run_id: int | None) -> dict:
     # Order identities first. An unavailable unselected historical run is irrelevant.
     for artifact in sorted(candidates, key=lambda item: (utc(item["created_at"]), item["id"]), reverse=True):
         run = gh(f"actions/runs/{artifact['workflow_run']['id']}")
-        if (run["path"] != HOST_WORKFLOW or run["event"] not in {"schedule", "workflow_dispatch"}
+        if (run["path"] not in HOST_WORKFLOWS or run["event"] not in {"schedule", "workflow_dispatch"}
                 or run["head_branch"] != branch):
             continue
-        producer = {"repository": REPOSITORY, "workflow": HOST_WORKFLOW,
+        producer = {"repository": REPOSITORY, "workflow": run["path"],
                     "run_id": artifact["workflow_run"]["id"], "run_attempt": run["run_attempt"]}
-        job = verify_producer({**producer, "job_name": job_name}, artifact["workflow_run"]["head_sha"], HOST_WORKFLOW, branch,
+        job = verify_producer({**producer, "job_name": job_name}, artifact["workflow_run"]["head_sha"], run["path"], branch,
                               require_success=bool(run_id))
         # Only production completion qualifies an upload; blackbox outcomes do not.
         if job is None:
@@ -178,6 +216,10 @@ def download_artifact(artifact: dict, directory: Path, names: list[str], *, lega
 
 
 def native_input_files(kind: str) -> list[str]:
+    if kind == "coord":
+        return ["safeyolo-coord"]
+    if kind == "proxy":
+        return ["safeyolo", "safeyolo-proxy"]
     if kind == "host":
         return ["safeyolo", "safeyolo-coord", "safeyolo-proxy"]
     if kind == "guest-oci-verifier":
@@ -232,11 +274,11 @@ def save_native_input(directory: Path, identity: dict) -> None:
     (directory / INPUT_RECEIPT).write_text(json.dumps(receipt, indent=2) + "\n")
 
 
-def successful_input_producer(producer: dict, revision: str, branch: str, *, require_successful_run: bool) -> dict | None:
+def successful_input_producer(producer: dict, revision: str, branch: str, *, require_successful_run: bool, runtime_only: bool = False) -> dict | None:
     workflow = producer["workflow"]
     if workflow not in INPUT_WORKFLOWS:
         raise ValueError("untrusted native input workflow")
-    job = verify_producer(producer, revision, workflow, branch, require_success=False)
+    job = verify_producer(producer, revision, workflow, branch, require_success=False, runtime_only=runtime_only)
     if job is None:
         return None
     if require_successful_run:
@@ -248,7 +290,7 @@ def successful_input_producer(producer: dict, revision: str, branch: str, *, req
     return job
 
 
-def verify_native_input(directory: Path, identity: dict, branch: str, *, require_successful_run: bool) -> bool:
+def verify_native_input(directory: Path, identity: dict, branch: str, *, require_successful_run: bool, runtime_only: bool = False) -> bool:
     packages = input_package_tools()
     receipt = json.loads((directory / INPUT_RECEIPT).read_bytes())
     if receipt["schema"] != "safeyolo.native-input/v1":
@@ -258,7 +300,7 @@ def verify_native_input(directory: Path, identity: dict, branch: str, *, require
     if receipt["settings"] != identity["settings"]:
         return False
     job = successful_input_producer(receipt["producer"], identity["source_revision"], branch,
-                                    require_successful_run=require_successful_run)
+                                    require_successful_run=require_successful_run, runtime_only=runtime_only)
     if job is None:
         return False
     if not utc(job["started_at"]) <= utc(receipt["built_at"]) <= utc(job["completed_at"]):
@@ -268,42 +310,57 @@ def verify_native_input(directory: Path, identity: dict, branch: str, *, require
     return True
 
 
-def reuse_native_input(directory: Path, identity: dict, branch: str, *, require_successful_run: bool = False) -> bool:
+def reuse_native_input(directory: Path, identity: dict, branch: str, *, require_successful_run: bool = False, runtime_only: bool = False) -> bool:
     """Reuse the newest exact-source scheduled input, or leave compilation necessary."""
+    if runtime_only:
+        require_successful_run = True
     platform, kind = identity["platform"], identity["kind"]
-    artifact_name = f"{platform.split('-')[0]}-{kind}-{platform.rsplit('-', 1)[1]}-{identity['profile']}"
-    artifacts = [artifact for artifact in pages(f"actions/artifacts?name={artifact_name}&per_page=100", "artifacts")
-                 if artifact["name"] == artifact_name and artifact["workflow_run"]["head_branch"] == branch
-                 and artifact["workflow_run"]["head_sha"] == identity["source_revision"]]
+    kinds = ("host", "proxy") if runtime_only and kind == "proxy" else (("host",) if runtime_only and kind == "coord" else (kind,))
+    artifact_names = {f"{platform.split('-')[0]}-{item}-{platform.rsplit('-', 1)[1]}-{identity['profile']}": item for item in kinds}
+    artifacts = [artifact for name in artifact_names
+                 for artifact in pages(f"actions/artifacts?name={name}&per_page=100", "artifacts")
+                 if artifact["name"] == name and artifact["workflow_run"]["head_branch"] == branch
+                 and (runtime_only or artifact["workflow_run"]["head_sha"] == identity["source_revision"])]
     for artifact in sorted(artifacts, key=lambda item: (utc(item["created_at"]), item["id"]), reverse=True):
         run = gh(f"actions/runs/{artifact['workflow_run']['id']}")
-        if run["path"] not in INPUT_WORKFLOWS or run["event"] not in {"schedule", "workflow_dispatch"}:
+        allowed_events = {"schedule", "workflow_dispatch", "push"} if runtime_only else {"schedule", "workflow_dispatch"}
+        if run["path"] not in INPUT_WORKFLOWS or run["event"] not in allowed_events:
             continue
+        source = artifact["workflow_run"]["head_sha"]
+        if runtime_only and run["head_repository"]["full_name"] != REPOSITORY:
+            continue
+        if runtime_only and not same_runtime_source(source, identity["source_revision"], kind):
+            continue
+        artifact_name = artifact["name"]
+        artifact_kind = artifact_names[artifact_name]
+        selected_identity = {**identity, "source_revision": source, "kind": artifact_kind}
         if artifact["expired"] or (require_successful_run and (run["status"] != "completed" or run["conclusion"] != "success")):
             return False
-        producer = {"repository": REPOSITORY, "workflow": run["path"], "run_id": run["id"],
-                    "run_attempt": run["run_attempt"],
-                    "job_name": f"guest-inputs ({platform.rsplit('-', 1)[1]}) / "
-                                + ("macos-host" if platform == "darwin-arm64" else "build")}
-        artifact_job = successful_input_producer(producer, identity["source_revision"], branch,
-                                                 require_successful_run=require_successful_run)
-        if artifact_job is None:
-            return False
-        if not utc(artifact_job["started_at"]) <= utc(artifact["created_at"]) <= utc(artifact_job["completed_at"]):
-            raise ValueError("native input upload is outside its producer job")
+        if not runtime_only:
+            producer = {"repository": REPOSITORY, "workflow": run["path"], "run_id": run["id"],
+                        "run_attempt": run["run_attempt"],
+                        "job_name": ("Native platform validation (Ubuntu)" if run["event"] == "push" else
+                                     f"guest-inputs ({platform.rsplit('-', 1)[1]}) / "
+                                     + ("macos-host" if platform == "darwin-arm64" else "build"))}
+            artifact_job = successful_input_producer(producer, source, branch,
+                                                     require_successful_run=require_successful_run, runtime_only=runtime_only)
+            if artifact_job is None:
+                return False
+            if not utc(artifact_job["started_at"]) <= utc(artifact["created_at"]) <= utc(artifact_job["completed_at"]):
+                raise ValueError("native input upload is outside its producer job")
         directory.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix="native-input-", dir=directory.parent) as temporary:
             staging = Path(temporary)
-            if not download_artifact(artifact, staging, [*native_input_files(kind), INPUT_RECEIPT], legacy_input=True):
+            if not download_artifact(artifact, staging, [*native_input_files(artifact_kind), INPUT_RECEIPT], legacy_input=True):
                 return False
-            if not verify_native_input(staging, identity, branch, require_successful_run=require_successful_run):
+            if not verify_native_input(staging, selected_identity, branch, require_successful_run=require_successful_run, runtime_only=runtime_only):
                 return False
             directory.mkdir(parents=True, exist_ok=True)
             for name in [*native_input_files(kind), INPUT_RECEIPT]:
                 shutil.copyfile(staging / name, directory / name)
                 if "." not in name:
                     (directory / name).chmod(0o755)
-        print(f"Reused {artifact_name} from artifact {artifact['id']} (run {run['id']})")
+        print(f"Reused {artifact_name} from artifact {artifact['id']} (run {run['id']}, source {source}, candidate {identity['source_revision']})")
         return True
     return False
 
@@ -327,9 +384,10 @@ def verify_host(artifact: dict, directory: Path, platform: str, branch: str) -> 
     if (build["schema"] != "safeyolo.host-build/v1" or build["platform"] != platform
             or build["profile"] != "production" or build["archive"]["name"] != archive_name
             or build["source_revision"] != artifact["workflow_run"]["head_sha"]
+            or build["producer"]["workflow"] not in HOST_WORKFLOWS
             or build["producer"]["run_id"] != artifact["workflow_run"]["id"]):
         raise ValueError("host artifact source/profile/platform/producer differs")
-    job = verify_producer(build["producer"], build["source_revision"], HOST_WORKFLOW, branch)
+    job = verify_producer(build["producer"], build["source_revision"], build["producer"]["workflow"], branch)
     if not utc(job["started_at"]) <= utc(build["built_at"]) <= utc(job["completed_at"]):
         raise ValueError("host build time is outside its successful producer job")
     producer = {key: build["producer"][key] for key in ("repository", "workflow", "run_id", "run_attempt")}
@@ -571,13 +629,16 @@ def main() -> int:
     parser.add_argument("--host-run", type=int, help="Exact trusted default-branch producer run, instead of newest build")
     parser.add_argument("--guest-index", help="Exact staged index, instead of newest completed compatible staging")
     parser.add_argument("--download-guest-archive", action="store_true", help="Also retain the exact platform archive for offline hardware execution")
-    parser.add_argument("--native-input", choices=("host", "guest", "guest-oci-verifier"), help="Reuse exact-source CI executables instead of selecting installed blackbox inputs")
+    parser.add_argument("--native-input", choices=("host", "guest", "guest-oci-verifier", "coord", "proxy"), help="Reuse exact-source CI executables instead of selecting installed blackbox inputs")
     parser.add_argument("--save-native-input", action="store_true", help="Record freshly built CI input bytes")
     parser.add_argument("--revision", help="Exact source required for CI input reuse")
     parser.add_argument("--profile", choices=("production", "debug"), default="production")
     parser.add_argument("--branch", help="Repository default branch for CI input reuse")
     parser.add_argument("--require-successful-run", action="store_true", help="Require whole-run success for inputs used in retained production packages")
+    parser.add_argument("--matching-runtime", action="store_true", help="Reuse source-equivalent host or Coord inputs for fresh tests; never for packages")
     args = parser.parse_args()
+    if args.matching_runtime and (args.native_input not in {"host", "coord", "proxy"} or args.save_native_input):
+        parser.error("--matching-runtime requires host, proxy or Coord test input reuse")
     try:
         if args.native_input:
             identity = native_input_identity(args.native_input, args.platform, args.profile, args.revision)
@@ -585,7 +646,9 @@ def main() -> int:
                 save_native_input(args.output, identity)
             else:
                 reused = reuse_native_input(args.output, identity, args.branch,
-                                             require_successful_run=args.require_successful_run)
+                                             require_successful_run=args.require_successful_run, runtime_only=args.matching_runtime)
+                if args.matching_runtime and not reused:
+                    raise ValueError("no qualified matching runtime input; retain the missing producer instead of compiling test-only changes")
                 with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
                     output.write(f"reused={str(reused).lower()}\n")
             return 0

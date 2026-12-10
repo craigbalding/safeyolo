@@ -39,6 +39,8 @@ def input_template(tmp_path_factory, request):
     for tree in ("proxy", "guest/command"):
         (source / tree).mkdir(parents=True)
         shutil.copy2(ROOT / tree / "Cargo.lock", source / tree / "Cargo.lock")
+    (source / "tools").mkdir()
+    shutil.copy2(ROOT / "tools/review_evidence.py", source / "tools/review_evidence.py")
     (source / ".gitignore").write_text("__pycache__/\nproxy/target/\nguest/command/target/\n")
     for command in (("git", "init", "-q"), ("git", "add", "."),
                     ("git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test",
@@ -97,10 +99,11 @@ def input_template(tmp_path_factory, request):
     # Cargo leaves this file beside the guest executable. Select archive
     # members from the producer's actual patterns, independently of the reader.
     (guest / "safeyolo-guest.d").write_text("safeyolo-guest: fixture source\n")
-    steps = WORKFLOW["jobs"]["build"]["steps"]
+    steps = (yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]["guest-oci-verifier"]["steps"]
+             if kind == "guest-oci-verifier" else WORKFLOW["jobs"]["build"]["steps"])
     upload = next(step for step in steps if step.get("with", {}).get("name") ==
-                  "linux-" + kind + "-${{ inputs.architecture }}-${{ inputs.profile }}")
-    patterns = upload["with"]["path"].replace("${{ inputs.profile == 'production' && 'release' || 'debug' }}", "release")
+                  ("linux-guest-oci-verifier-amd64-production" if kind == "guest-oci-verifier" else "linux-" + kind + "-${{ matrix.architecture }}-${{ (inputs.profile || 'production') }}"))
+    patterns = upload["with"]["path"].replace("${{ (inputs.profile || 'production') == 'production' && 'release' || 'debug' }}", "release")
     patterns = patterns.replace("${{ runner.temp }}", str(tmp_path))
     payload = {path.name: path.read_bytes() for pattern in patterns.splitlines()
                for path in (Path(pattern).parent.glob(Path(pattern).name) if Path(pattern).is_absolute()
@@ -109,7 +112,8 @@ def input_template(tmp_path_factory, request):
     arch = environment["INPUT_PLATFORM"].split("-")[1]
     name = f"linux-{kind}-{arch}-production"
     run_record = {"id": 10, "head_sha": revision, "head_branch": "master", "path": ".github/workflows/ci.yml",
-                  "event": "schedule", "run_attempt": 1, "status": "completed", "conclusion": "success"}
+                  "event": "schedule", "run_attempt": 1, "status": "completed", "conclusion": "success",
+                  "head_repository": {"full_name": selection.REPOSITORY}}
     job = {"id": 100, "name": f"guest-inputs ({arch}) / build", "runner_name": "producer",
            "status": "completed", "conclusion": "success",
            "started_at": "2026-01-01T00:00:00Z", "completed_at": "2027-01-01T00:00:00Z"}
@@ -122,7 +126,13 @@ def input_template(tmp_path_factory, request):
         f"repos/{selection.REPOSITORY}/actions/runs/10/attempts/1/jobs?per_page=100": [{"jobs": [job]}],
     }
     step_id = "reuse_verifier" if kind == "guest-oci-verifier" else f"reuse_{kind}"
-    step = next(step for step in steps if step.get("id") == step_id)
+    step = (next(step for step in steps if step.get("id") == step_id) if kind != "guest-oci-verifier" else {
+        "id": step_id,
+        "run": 'python3 scripts/select_blackbox_artifacts.py --native-input guest-oci-verifier '
+               '--platform "$INPUT_PLATFORM" --profile "$SAFEYOLO_BUILD_PROFILE" --revision "$SAFEYOLO_BUILD_REVISION" '
+               '--branch "$DEFAULT_BRANCH" --output "$RUNNER_TEMP/guest-oci-verifier" '
+               '$(if [ "$REQUIRE_SUCCESSFUL_RUN" = true ]; then echo --require-successful-run; fi)',
+    })
     return {"root": tmp_path, "source": source, "environment": environment, "kind": kind,
             "directory": directory, "receipt": receipt, "payload": payload, "artifact": artifact,
             "routes": routes, "producer": run_record, "job": job, "step": step}
@@ -172,6 +182,96 @@ def test_input_rows_keep_private_files_and_records(inputs, input_template):
     assert input_template["routes"][endpoint][0]["artifacts"][0]["name"] != "changed row artifact"
     inputs["payload"]["changed row member"] = b"changed bytes"
     assert "changed row member" not in input_template["payload"]
+
+
+@pytest.mark.parametrize("input_template", ["host"], indirect=True)
+@pytest.mark.parametrize("kind,path,allowed", [
+    ("proxy", "tests/proxy_contracts/test_circuit_reload.py", True),
+    ("proxy", "proxy/component-tests/circuits/config.rs", True),
+    ("proxy", "proxy/src/circuits/config.rs", False),
+    ("proxy", "docs/AGENTS.md", False),
+    ("coord", "proxy/coord-timeline/src/monitor.css", True),
+    ("coord", "proxy/coord-timeline/src/schema.sql", True),
+    ("coord", "proxy/src/policy/budgets.rs", True),
+    ("coord", "proxy/supervisor-report/src/lib.rs", False),
+    ("coord", "proxy/operator-cli.json", False),
+    ("coord", "proxy/vendor/hyper/src/lib.rs", False),
+    ("coord", "proxy/data/inspection/names.txt", False),
+])
+def test_fresh_candidate_tests_reuse_only_matching_runtime_inputs(inputs, kind, path, allowed):
+    data = inputs
+    changed = data["source"] / path
+    changed.parent.mkdir(parents=True, exist_ok=True)
+    changed.write_text("candidate input\n")
+    for arguments in (("git", "add", "."), ("git", "-c", "user.name=Fixture",
+                      "-c", "user.email=fixture@example.test", "commit", "-qm", "candidate")):
+        result = run(*arguments, cwd=data["source"])
+        assert result.returncode == 0, result.stderr
+    candidate = run("git", "rev-parse", "HEAD", cwd=data["source"]).stdout.strip()
+    data["environment"]["SAFEYOLO_BUILD_REVISION"] = candidate
+    if kind == "proxy":
+        name = data["artifact"]["name"].replace("-host-", "-proxy-")
+        data["routes"][f"repos/{selection.REPOSITORY}/actions/artifacts?name={name}&per_page=100"] = [{"artifacts": []}]
+    data["prepare"]()
+    result = run(sys.executable, "scripts/select_blackbox_artifacts.py", "--native-input", kind,
+                 "--matching-runtime", "--require-successful-run", "--platform", data["environment"]["INPUT_PLATFORM"],
+                 "--revision", candidate, "--branch", "master", "--output", str(data["directory"]),
+                 cwd=data["source"], env=data["environment"])
+    assert (result.returncode == 0) == allowed, result.stderr
+    if allowed:
+        assert {p.name for p in data["directory"].iterdir()} == {*selection.native_input_files(kind), selection.INPUT_RECEIPT}
+        assert candidate in result.stdout and data["receipt"]["source_revision"] in result.stdout
+        for name in selection.native_input_files(kind):
+            assert os.access(data["directory"] / name, os.X_OK)
+    else:
+        assert "no qualified matching runtime input" in result.stderr
+        assert not data["directory"].exists()
+
+
+@pytest.mark.parametrize("status,conclusion,reused", [
+    ("completed", "success", True), ("in_progress", None, False),
+    ("completed", "cancelled", False), ("completed", "failure", False),
+])
+def test_standalone_input_producer_needs_successful_parent_before_download(inputs, status, conclusion, reused):
+    inputs["producer"].update(path=selection.INPUT_WORKFLOW, status=status, conclusion=conclusion)
+    inputs["receipt"]["producer"]["workflow"] = selection.INPUT_WORKFLOW
+    inputs["prepare"]()
+    result = run("bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", inputs["step"]["run"],
+                 cwd=inputs["source"], env=inputs["environment"])
+    assert result.returncode == 0, result.stderr
+    assert Path(inputs["environment"]["GITHUB_OUTPUT"]).read_text() == f"reused={str(reused).lower()}\n"
+    assert inputs["directory"].exists() == reused
+    calls = Path(inputs["environment"]["API_CALLS"]).read_text()
+    assert calls.count("/artifacts/1/zip") == int(reused)
+
+
+@pytest.mark.parametrize("field,value", [
+    ("path", ".github/workflows/ci.yml"), ("event", "pull_request"),
+    ("head_branch", "feature"), ("head_sha", "b" * 40), ("run_attempt", 3),
+    ("head_repository", {"full_name": "other/repository"}),
+    ("status", "in_progress"), ("conclusion", "cancelled"), ("conclusion", "failure"),
+    (None, None),
+])
+def test_scheduled_consumer_verifies_canonical_exact_producer(monkeypatch, field, value):
+    event = {"id": 10, "run_attempt": 2, "head_sha": "a" * 40}
+    producer = {**event, "path": selection.INPUT_WORKFLOW, "event": "schedule",
+                "head_branch": "master", "head_repository": {"full_name": selection.REPOSITORY},
+                "status": "completed", "conclusion": "success"}
+    if field:
+        producer[field] = value
+    calls = []
+
+    def canonical_run(endpoint):
+        calls.append(endpoint)
+        return producer
+
+    monkeypatch.setattr(selection, "gh", canonical_run)
+    if field:
+        with pytest.raises(ValueError, match="exact successful default-branch producer"):
+            selection.verify_scheduled_input_run(event, "master")
+    else:
+        selection.verify_scheduled_input_run(event, "master")
+    assert calls == ["actions/runs/10/attempts/2"]
 
 
 @pytest.mark.parametrize("case", ["match", "missing", "expired", "failed-run", "unfinished-run", "source",
@@ -261,10 +361,14 @@ def test_native_input_selection_and_actions_caller(inputs, case):
     # under the explicit Actions Bash flags with that same failure condition.
     build_name = {"guest": "Build Linux guest executables and receipts", "host": "Build Linux host test inputs",
                   "guest-oci-verifier": "Build Linux guest OCI verifier"}[data["kind"]]
+    if data["kind"] == "guest-oci-verifier":
+        # The sole production consumer builds this example independently. The
+        # table above still exercises the input selector's verifier validation.
+        return
     build = next(step for step in WORKFLOW["jobs"]["build"]["steps"] if step.get("name") == build_name)
     condition = build["if"].replace(f"steps.{data['step']['id']}.outputs.reused", shlex.quote(expected))
-    condition = condition.replace("inputs.host_inputs", "true").replace("inputs.architecture", "'amd64'").replace("inputs.retain_packages", "true")
-    condition = condition.replace("inputs.guest_oci_verifier", "true")
+    condition = condition.replace("inputs.host_inputs", "true").replace("matrix.architecture", "'amd64'").replace("inputs.retain_packages", "true")
+    condition = condition.replace("inputs.guest_oci_verifier", "true").replace("github.event_name", "'workflow_dispatch'")
     admitted = run("bash", "--noprofile", "--norc", "-eo", "pipefail", "-c",
                    f"[[ {result.returncode} == 0 && ( {condition} ) ]]")
     assert (admitted.returncode == 0) == (case in missing)
@@ -336,7 +440,7 @@ def test_publisher_preparation_validates_inputs_before_exporting_paths(inputs, d
     workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
     steps = workflow["jobs"]["test-addons"]["steps"]
     prepare = next(step for step in steps if step.get("name") == "Prepare Linux publisher tools")
-    context = {"${{ github.sha }}": environment["SAFEYOLO_BUILD_REVISION"],
+    context = {"${{ github.event.workflow_run.head_sha || github.sha }}": environment["SAFEYOLO_BUILD_REVISION"],
                "${{ secrets.GITHUB_TOKEN }}": "controlled-publisher-token"}
     environment.pop("GH_TOKEN", None)
     environment.pop("GITHUB_TOKEN", None)
@@ -357,7 +461,9 @@ def test_reuse_keeps_independent_schedules_tests_and_package_assembly():
     for workflow_name in ("ci.yml", "proxy-rust.yml"):
         workflow = yaml.safe_load((ROOT / ".github/workflows" / workflow_name).read_text())
         assert workflow["jobs"]["guest-inputs"]["permissions"] == {"contents": "read", "actions": "read"}
-        assert "schedule" in workflow[True]
+        assert "schedule" not in workflow[True]
+        assert workflow[True]["workflow_run"]["workflows"] == ["Native test inputs"]
+        assert workflow["jobs"]["guest-inputs"]["if"] == "github.event_name == 'workflow_dispatch'"
     for name, job in WORKFLOW["jobs"].items():
         # The existing Linux producer keeps its bounded compiler setting.
         # macOS uses the available runner CPUs.
@@ -367,7 +473,7 @@ def test_reuse_keeps_independent_schedules_tests_and_package_assembly():
             assert "CARGO_BUILD_JOBS" not in job["env"]
         assert job["env"]["SAFEYOLO_CARGO_RESERVE_GIB"] == "10"
         package = next(step for step in job["steps"] if "Retain complete" in step.get("name", ""))
-        assert package["if"] == "inputs.retain_packages && inputs.profile == 'production'"
+        assert package["if"] == "(github.event_name == 'schedule' || inputs.retain_packages) && (inputs.profile || 'production') == 'production'"
         assert "build_host_packages.sh" in package["run"]
         assert '--hyperlight-artifacts "$RUNNER_TEMP/hyperlight"' in package["run"]
         assert "reuse" not in package["if"]
@@ -382,7 +488,7 @@ def test_reuse_keeps_independent_schedules_tests_and_package_assembly():
         assert not hyperlight.get("continue-on-error")
         selectors = [step for step in job["steps"] if step.get("id", "").startswith("reuse_")]
         for step in selectors:
-            assert step["env"]["REQUIRE_SUCCESSFUL_RUN"] == "${{ inputs.retain_packages && inputs.profile == 'production' }}"
+            assert step["env"]["REQUIRE_SUCCESSFUL_RUN"] == "${{ (github.event_name == 'schedule' || inputs.retain_packages) && (inputs.profile || 'production') == 'production' }}"
     steps = WORKFLOW["jobs"]["build"]["steps"]
     guest_build = next(step for step in steps if step.get("name") == "Build Linux guest executables and receipts")
     host_select = next(step for step in steps if step.get("id") == "reuse_host")

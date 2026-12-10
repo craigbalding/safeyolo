@@ -2682,10 +2682,10 @@ dependencies = [
  "rustls",
  "rustls-native-certs",
  "safeyolo-audit-log",
- "safeyolo-coord-timeline",
  "safeyolo-inspection",
  "safeyolo-operator-cli",
  "safeyolo-python-json",
+ "safeyolo-supervisor-report",
  "schemars",
  "serde",
  "serde_json",
@@ -2707,6 +2707,7 @@ version = "0.1.0"
 dependencies = [
  "ring",
  "rusqlite",
+ "safeyolo-supervisor-report",
  "serde",
  "serde_json",
  "tempfile",
@@ -2959,6 +2960,14 @@ dependencies = [
  "serde",
  "serde_json",
  "zeroize",
+]
+
+[[package]]
+name = "safeyolo-supervisor-report"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

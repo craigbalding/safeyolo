@@ -396,6 +396,8 @@ def test_rust_workflow_exports_qualified_production_inputs(tmp_path: Path) -> No
     verify = named["Restore Linux guest executable permissions"]
     assert download["with"]["path"] == "${{ runner.temp }}/native-host-inputs"
     assert guest_download["with"] == {
+        "run-id": "${{ github.event.workflow_run.id || github.run_id }}",
+        "github-token": "${{ github.token }}",
         "name": "linux-guest-${{ runner.arch == 'ARM64' && 'arm64' || 'amd64' }}-production",
         "path": "guest/command/target/release",
     }

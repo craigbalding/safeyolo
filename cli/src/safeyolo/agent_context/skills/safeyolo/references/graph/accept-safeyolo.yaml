@@ -278,9 +278,9 @@ nodes:
         - path: tests/blackbox/host/job_network.py
           sha256: 4bd279712e00d68e8addc0dd2a1321b8eb39decd94a1835c8de918d2a855d209
         - path: proxy/Cargo.toml
-          sha256: a8766319f7c6be2ed7db649d32defbbb36f506c89bb37a5c496877e018fa9504
+          sha256: ae426b54fa748b7b0a6f54ef22db3ac48ed5c6dbd64f91f18f902a7c2578b33a
         - path: proxy/Cargo.lock
-          sha256: 288b67bfffbcab8a53d28a94c9d607ca68405b87e2b0449bf7624a93c173bf35
+          sha256: 839777d6df979434074e3006e9583dbf5764467e3ea9011969dc8cf507dddffc
         - path: proxy/src/lib.rs
           sha256: 765e7d6d4645edff33d004a90ee37e66f08cd926b16de0af4166e433f2338490
         - path: proxy/src/bin/safeyolo.rs
@@ -387,9 +387,9 @@ nodes:
         - path: tests/blackbox/host/job_network.py
           sha256: 4bd279712e00d68e8addc0dd2a1321b8eb39decd94a1835c8de918d2a855d209
         - path: proxy/Cargo.toml
-          sha256: a8766319f7c6be2ed7db649d32defbbb36f506c89bb37a5c496877e018fa9504
+          sha256: ae426b54fa748b7b0a6f54ef22db3ac48ed5c6dbd64f91f18f902a7c2578b33a
         - path: proxy/Cargo.lock
-          sha256: 288b67bfffbcab8a53d28a94c9d607ca68405b87e2b0449bf7624a93c173bf35
+          sha256: 839777d6df979434074e3006e9583dbf5764467e3ea9011969dc8cf507dddffc
         - path: proxy/src/lib.rs
           sha256: 765e7d6d4645edff33d004a90ee37e66f08cd926b16de0af4166e433f2338490
         - path: proxy/src/bin/safeyolo.rs
@@ -786,7 +786,7 @@ nodes:
         - path: proxy/coord-client/src/coord_supervisor/process.rs
           sha256: 8c1c056a22a44a469d2b5e03f008178c97e0faf0cf904e7422b26914be410382
         - path: proxy/coord-client/Cargo.toml
-          sha256: 06a2e07a4d9b5ab305be6d1810d1032de12d96613fc9ed3f9941694bafba06b0
+          sha256: d09896297f92f9bed2d5715531a51b9148c155097cfea4e607ba467107879ad1
         - path: proxy/coord/Cargo.toml
           sha256: df696d2b19e5cb393397aad3830c4a9938366bccbdd17bb34baa577ac2466eb4
         - path: proxy/coord/build.rs
@@ -806,7 +806,7 @@ nodes:
         - path: proxy/coord-client/src/process_identity.rs
           sha256: 0e4e5c4eed9103fbef1f4cb4036cd20a2178c35611a8d3a1c7c1e00fd3e15906
         - path: proxy/coord-client/src/coord_supervisor.rs
-          sha256: aad0e3eab92c7b80f5f3ddef54d132f3afc4a7136d0c9803b7e645673204b8e8
+          sha256: 444b0980651bb56013c8d63d5d3c2c96e639558f41404927990368b0f28eaa53
         - path: proxy/coord-client/src/coord_supervisor/guest.rs
           sha256: dddfc7996a1151bd374f68e62c45a25d552776cf5ee366fcfb8d4c33e4deb794
         - path: proxy/src/coord_supervisor_host.rs

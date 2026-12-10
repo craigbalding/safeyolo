@@ -7,8 +7,8 @@ publish = false
 license-file = "../LICENSE"
 
 [workspace]
-members = ["coord", "coord-client", "src/inspection", "src/operator_cli", "project", "python-json", "coord-timeline", "records", "src/audit", "src/circuits", "src/guest_acquisition", "src/host_boot", "github-checks", "src/flow_store", "src/trace", "src/dispatch"]
-default-members = ["coord", "coord-client", "src/inspection", "src/operator_cli", ".", "project", "python-json", "coord-timeline", "records", "src/audit", "src/circuits", "src/guest_acquisition", "src/host_boot", "github-checks", "src/flow_store", "src/trace", "src/dispatch"]
+members = ["coord", "coord-client", "src/inspection", "src/operator_cli", "project", "python-json", "coord-timeline", "supervisor-report", "records", "src/audit", "src/circuits", "src/guest_acquisition", "src/host_boot", "github-checks", "src/flow_store", "src/trace", "src/dispatch"]
+default-members = ["coord", "coord-client", "src/inspection", "src/operator_cli", ".", "project", "python-json", "coord-timeline", "supervisor-report", "records", "src/audit", "src/circuits", "src/guest_acquisition", "src/host_boot", "github-checks", "src/flow_store", "src/trace", "src/dispatch"]
 
 [profile.release.package.safeyolo-proxy]
 # Keep optimized proxy frames useful without rebuilding dependencies with debug info.

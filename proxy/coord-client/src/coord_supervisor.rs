@@ -8,7 +8,7 @@ mod process;
 pub use guest::{harness_prepare, harness_stop};
 pub use process::harness_exec;
 
-use safeyolo_coord_timeline::supervisor::{Invocation, Report};
+use safeyolo_supervisor_report::{Invocation, Report};
 
 use crate::{
     Error,

@@ -232,7 +232,7 @@ def test_relevant_pr_updates_and_explicit_integration_checkpoints_trigger_the_wo
     workflow = rust_workflow()
     # PyYAML's YAML 1.1 loader parses the Actions key `on` as boolean True.
     events = workflow[True]
-    assert set(events) == {"pull_request", "push", "schedule", "workflow_dispatch"}
+    assert set(events) == {"pull_request", "push", "workflow_run", "workflow_dispatch"}
     assert set(events["pull_request"]["types"]) == {
         "opened",
         "reopened",
@@ -248,7 +248,6 @@ def test_relevant_pr_updates_and_explicit_integration_checkpoints_trigger_the_wo
         "proxy/**",
         "tests/blackbox/proxy_backend.py",
         "tests/blackbox/run-tests.sh",
-        "tests/test_blackbox_harness.py",
         "tests/test_proxy_rust_ci_events.py",
         "tests/test_proxy_rust_coord_fixture.py",
         "tests/reference/safeyolo/platform/**",
@@ -318,9 +317,9 @@ def test_package_dispatch_does_not_cancel_contracts_or_another_package_group():
 
 
 @pytest.mark.parametrize("workflow_name,full_event", [
-    ("ci.yml", "schedule"),
+    ("ci.yml", "workflow_run"),
     ("ci.yml", "workflow_dispatch"),
-    ("proxy-rust.yml", "schedule"),
+    ("proxy-rust.yml", "workflow_run"),
     ("proxy-rust.yml", "workflow_dispatch"),
     ("codeql.yml", "schedule"),
 ])
@@ -351,7 +350,7 @@ def test_focused_pr_job_covers_fast_positive_and_negative_boundaries() -> None:
     assert "CARGO_BUILD_JOBS" not in job["env"]
     assert job["needs"] == "native-changes"
     checkout = job["steps"][0]
-    assert checkout["with"]["ref"] == "${{ github.event.pull_request.head.sha || github.sha }}"
+    assert checkout["with"]["ref"] == "${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha || github.sha }}"
     classification = rust_workflow()["jobs"]["native-changes"]
     assert " ".join(classification["if"].split()) == (
         "github.event_name == 'push' || "
@@ -407,7 +406,6 @@ def test_focused_pr_job_covers_fast_positive_and_negative_boundaries() -> None:
         "tests/test_proxy_cutover_deletion_map.py",
         "--test desktop_native --test native_host_cli",
         "tests/test_native_runtime_dependency.py",
-        "tests/test_blackbox_harness.py",
         "tests/proxy_contracts/test_readiness.py",
         "tests/proxy_contracts/test_first_agent_launch.py",
         "cli/tests/test_host_setup_scripts.py::test_claude_host_state_choice_controls_auth_preferences_and_extensions",
@@ -419,6 +417,11 @@ def test_focused_pr_job_covers_fast_positive_and_negative_boundaries() -> None:
         "cargo_with_space.sh test --release --locked -p safeyolo-proxy --test native_configuration --test native_boot",
     ):
         assert required in runs
+    general = yaml.safe_load(WORKFLOW.with_name("ci.yml").read_text())
+    owner = next(step for step in general["jobs"]["test-addons"]["steps"] if step.get("name") == "Quick runner and workflow checks")
+    for name in ("test_blackbox_harness.py", "test_proxy_rust_ci_events.py", "test_workflow_action_pins.py", "test_blackbox_sinkhole.py"):
+        assert name in owner["run"]
+        assert name not in runs
     assert "../scripts/cargo_with_space.sh test --release --locked --lib" not in native["run"].splitlines()
     # The concurrent resource observation remains in the final full suite;
     # it does not turn each intermediate PR's focused check into a load probe.
@@ -807,11 +810,11 @@ def test_package_dispatch_keeps_existing_producer_identity_profile_and_retention
     assert job["strategy"]["matrix"]["architecture"] == "${{ fromJSON(needs.package-inputs.outputs.architectures) }}"
     assert job["uses"] == "./.github/workflows/guest-test-inputs.yml"
     assert job["with"] == {
-        "revision": "${{ github.event.pull_request.head.sha || github.sha }}",
+        "revision": "${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha || github.sha }}",
         "profile": "production", "architecture": "${{ matrix.architecture }}",
         "host_inputs": True, "retain_packages": True,
     }
-    assert workflow["permissions"] == {"contents": "read"}
+    assert workflow["permissions"] == {"contents": "read", "actions": "read"}
     assert "continue-on-error" not in job
 
 
@@ -826,7 +829,7 @@ def test_linux_input_callers_pin_the_supported_ubuntu_runtime_baseline(workflow_
     assert shared[True]["workflow_call"]["inputs"]["architecture"]["default"] == "amd64"
     build = shared["jobs"]["build"]
     assert build["runs-on"] == (
-        "${{ inputs.architecture == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}"
+        "${{ matrix.architecture == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}"
     )
     steps = {step.get("name"): step for step in build["steps"]}
     package = steps["Retain complete Linux production bundle"]["run"]
@@ -840,11 +843,11 @@ def test_linux_input_callers_pin_the_supported_ubuntu_runtime_baseline(workflow_
 def test_full_matrix_is_overnight_or_explicit_and_uses_the_exact_head() -> None:
     job = rust_workflow()["jobs"]["contracts"]
     assert " ".join(job["if"].split()) == (
-        "github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)"
+        "!cancelled() && needs.package-inputs.result == 'success' && (github.event_name == 'workflow_run' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && needs.guest-inputs.result == 'success'))"
     )
     assert job["strategy"]["matrix"]["os"] == ["ubuntu-latest", "macos-latest"]
     checkout = job["steps"][0]
-    expected_head = "${{ github.event.pull_request.head.sha || github.sha }}"
+    expected_head = "${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha || github.sha }}"
     assert checkout["with"]["ref"] == expected_head
     assert job["steps"][1]["env"]["EXPECTED_HEAD"] == expected_head
     assert "git rev-parse HEAD" in job["steps"][1]["run"]
@@ -927,7 +930,7 @@ def test_overnight_compilation_prepares_shared_outputs_then_keeps_all_release_ta
     assert len(test_calls) == 6
     assert all(line.count(MAC_TEST_CONFIG) == 1 for line in test_calls)
     production = steps["Download matching production host test inputs"]["with"]
-    assert "run-id" not in production
+    assert production["run-id"] == "${{ github.event.workflow_run.id || github.run_id }}"
     assert production["path"] == "${{ runner.temp }}/native-host-inputs"
     assert not any(" build " in line for line in execution.splitlines())
     ordered = [steps[name] for name in (
@@ -1040,6 +1043,7 @@ def test_overnight_host_selection_exports_the_downloaded_coord(tmp_path):
         "SAFEYOLO_NATIVE_ARTIFACTS": str(directory),
     }
     assert os.access(exported["SAFEYOLO_COORD_TEST_BINARY"], os.X_OK)
+
 
 
 def test_existing_graph_integrity_check_runs_for_quick_cli_and_before_guest_compilation():
@@ -1160,10 +1164,10 @@ def test_native_producers_and_consumers_share_the_existing_compatible_dependency
                     assert "key" not in options
                     assert options["cache-bin"] is False
                     continue
-                focused = next((name for name in ("policy-control", "coord-client", "storage-components")
+                focused = next((name for name in ("policy-control", "coord-client", "storage-components", "consumer-contracts", "site-component", "circuit-report-tests")
                                 if job is workflow["jobs"].get(name)), None)
-                profile = "development" if focused == "storage-components" else "production"
-                expected = (f"{profile}-{focused}" if focused else "production-focused-pr") if workflow is not shared else "${{ inputs.profile }}-focused-pr"
+                profile = "development" if focused in ("storage-components", "site-component", "circuit-report-tests") else "production"
+                expected = (f"{profile}-{focused}" if focused else "production-focused-pr") if workflow is not shared else "${{ (inputs.profile || 'production') }}-focused-pr"
                 assert options["shared-key"] == expected
                 assert "key" not in options  # The pinned action ignores key when shared-key is set.
                 workspaces = ["proxy -> target"]
@@ -1196,7 +1200,7 @@ def test_rust_caches_use_the_selected_compiler_without_disabling_compatibility_h
                 assert selection["working-directory"] == "proxy"
                 assert "rustup show active-toolchain" in selection["run"]
                 assert "RUSTUP_TOOLCHAIN=%s" in selection["run"]
-                assert selection.get("if") == step.get("if")
+                assert selection.get("if") in (None, step.get("if"))
 
 
 @pytest.mark.parametrize("ambient", ["1.98.1", "1.99.0"])
@@ -1249,7 +1253,7 @@ def test_platform_changes_add_relevant_macos_checks_without_full_contract_matrix
     assert job["needs"] == "native-changes"
     assert job["if"] == "needs.native-changes.outputs.macos == 'true'"
     assert "needs" not in jobs["native-changes"]
-    assert set(jobs["native-changes"]["outputs"]) == {"rust", "linux", "macos", "guest", "executor", "storage_components_only", "storage_callers", "policy", "coord", "policy_tests", "coord_tests"}
+    assert set(jobs["native-changes"]["outputs"]) == {"rust", "linux", "macos", "guest", "executor", "storage_components_only", "storage_callers", "policy", "coord", "policy_tests", "coord_tests", "circuits_tests", "timeline_tests", "project_tests", "direct", "direct_source", "coord_source", "site_component", "circuit_unit_tests", "report_unit_tests"}
     assert not any("download-artifact@" in step.get("uses", "") for step in job["steps"])
     assert job["runs-on"] == "macos-latest"
     runs = "\n".join(step.get("run", "") for step in job["steps"])
@@ -1358,20 +1362,21 @@ def test_native_build_jobs_use_available_cpus():
     ("pull_request", "", False, False, False, False),
     ("pull_request", "true", False, False, False, True),
     ("push", "true", False, False, False, True),
-    ("schedule", "", False, False, False, True),
+    ("workflow_run", "", False, False, False, True),
     ("workflow_dispatch", "", False, False, False, True),
     ("workflow_dispatch", "", True, False, False, False),
-    ("schedule", "", False, True, False, False),
+    ("workflow_run", "", False, True, False, False),
     ("push", "true", False, False, True, False),
 ])
 def test_executor_selection_preserves_full_triggers_and_package_only_dispatch(
     event, selected, packages, cancelled, failed, expected,
 ):
     job = rust_workflow()["jobs"]["host-executor"]
-    assert job["needs"] == "native-changes"
+    assert job["needs"] == ["native-changes", "package-inputs"]
     condition = job["if"]
     for key, value in (("github.event_name", repr(event)), ("github.event.action", "''"),
                        ("needs.native-changes.outputs.executor", repr(selected)),
+                       ("needs.package-inputs.result", repr("success")),
                        ("inputs.packages_only", str(packages)), ("cancelled()", str(cancelled)),
                        ("failure()", str(failed))):
         condition = condition.replace(key, value)
@@ -1443,14 +1448,14 @@ def test_linux_build_environment_uses_runner_cpus_and_incremental_compilation(tm
     ("proxy/tests/fixtures/host_execution/package.json", {"rust": "true", "executor": "true"}, "available"),
     ("scripts/build_host_executor.py", {"executor": "true"}, "available"),
     ("scripts/build_host_packages.py", {"executor": "true"}, "available"),
-    ("scripts/rust_build_identity.rs", dict.fromkeys(("rust", "guest", "macos", "linux", "executor", "policy_tests", "coord_tests"), "true"), "available"),
-    ("proxy/rust-toolchain.toml", dict.fromkeys(("rust", "guest", "macos", "linux", "executor", "policy_tests", "coord_tests"), "true"), "available"),
+    ("scripts/rust_build_identity.rs", dict.fromkeys(("rust", "guest", "macos", "linux", "executor", "policy_tests", "coord_tests", "circuits_tests", "timeline_tests", "project_tests"), "true"), "available"),
+    ("proxy/rust-toolchain.toml", dict.fromkeys(("rust", "guest", "macos", "linux", "executor", "policy_tests", "coord_tests", "circuits_tests", "timeline_tests", "project_tests"), "true"), "available"),
     ("docs/host-operations.md", {"executor": "true"}, "available"),
     ("cli/src/safeyolo/agent_context/skills/safeyolo/scripts/host-operation.py", {"executor": "true"}, "available"),
     ("tests/test_host_executor_archive.py", {"executor": "true"}, "available"),
     ("LICENSE", {"executor": "true"}, "available"),
-    (".cargo/config.toml", dict.fromkeys(("rust", "guest", "macos", "linux", "executor", "policy_tests", "coord_tests"), "true"), "available"),
-    ("rust-toolchain.toml", dict.fromkeys(("rust", "guest", "macos", "linux", "executor", "policy_tests", "coord_tests"), "true"), "available"),
+    (".cargo/config.toml", dict.fromkeys(("rust", "guest", "macos", "linux", "executor", "policy_tests", "coord_tests", "circuits_tests", "timeline_tests", "project_tests"), "true"), "available"),
+    ("rust-toolchain.toml", dict.fromkeys(("rust", "guest", "macos", "linux", "executor", "policy_tests", "coord_tests", "circuits_tests", "timeline_tests", "project_tests"), "true"), "available"),
     ("tests/proxy_contracts/test_native_policy_cli.py", {"rust": "true"}, "available"),
     ("tests/proxy_contracts/test_native_human_cli.py", {"rust": "true"}, "available"),
     ("tests/proxy_contracts/test_first_agent_launch.py", {"rust": "true"}, "available"),
@@ -1458,13 +1463,13 @@ def test_linux_build_environment_uses_runner_cpus_and_incremental_compilation(tm
     ("docs/DEVELOPERS.md", {}, "available"),
     ("site/index.md", {}, "available"),
     (".github/workflows/pages.yml", {}, "available"),
-    (".github/workflows/proxy-rust.yml", dict.fromkeys(("rust", "guest", "macos", "linux", "executor", "policy_tests", "coord_tests"), "true"), "available"),
-    (".github/workflows/guest-test-inputs.yml", dict.fromkeys(("rust", "guest", "macos", "linux", "executor", "policy_tests", "coord_tests"), "true"), "available"),
-    (".github/workflows/ci.yml", dict.fromkeys(("rust", "guest", "macos", "linux", "executor", "policy_tests", "coord_tests"), "true"), "available"),
+    (".github/workflows/proxy-rust.yml", dict.fromkeys(("rust", "guest", "macos", "linux", "executor", "policy_tests", "coord_tests", "circuits_tests", "timeline_tests", "project_tests"), "true"), "available"),
+    (".github/workflows/guest-test-inputs.yml", dict.fromkeys(("rust", "guest", "macos", "linux", "executor", "policy_tests", "coord_tests", "circuits_tests", "timeline_tests", "project_tests"), "true"), "available"),
+    (".github/workflows/ci.yml", dict.fromkeys(("rust", "guest", "macos", "linux", "executor", "policy_tests", "coord_tests", "circuits_tests", "timeline_tests", "project_tests"), "true"), "available"),
     ("scripts/rust_cache_command.sh", {"rust": "true", "macos": "true", "executor": "true"}, "available"),
     ("scripts/prune_ci_cargo_cache.py", {"rust": "true", "macos": "true", "executor": "true"}, "available"),
     ("scripts/cargo_cache_source_times.py", {"rust": "true", "macos": "true", "executor": "true"}, "available"),
-    ("scripts/cargo_with_space.sh", dict.fromkeys(("rust", "guest", "macos", "linux", "executor", "policy_tests", "coord_tests"), "true"), "available"),
+    ("scripts/cargo_with_space.sh", dict.fromkeys(("rust", "guest", "macos", "linux", "executor", "policy_tests", "coord_tests", "circuits_tests", "timeline_tests", "project_tests"), "true"), "available"),
     ("tests/test_proxy_rust_coord_fixture.py", {"rust": "true"}, "available"),
     ("tests/test_proxy_rust_ci_events.py", {}, "available"),
     ("tests/test_blackbox_harness.py", {}, "available"),
@@ -1543,7 +1548,7 @@ def test_pr_change_selection_runs_the_matching_platform_checks(tmp_path, path, e
             "SAFEYOLO_RUST_PROXY": "${{ github.workspace }}/proxy/target/release/safeyolo-proxy",
         }
         assert rust_workflow()["jobs"]["focused-pr"]["env"]["SAFEYOLO_BUILD_REVISION"] == (
-            "${{ github.event.pull_request.head.sha || github.sha }}"
+            "${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha || github.sha }}"
         )
     if matcher != "available" or expected.get("guest"):
         return
@@ -1603,7 +1608,7 @@ def test_pr_change_selection_keeps_both_paths_of_a_renamed_executor_input(tmp_pa
 
 
 @pytest.mark.parametrize("event,timeout_minutes", [
-    ("push", 15), ("pull_request", 15), ("schedule", 10), ("workflow_dispatch", 10),
+    ("push", 15), ("pull_request", 15), ("workflow_run", 10), ("workflow_dispatch", 10),
 ])
 def test_general_python_workflow_uses_quick_pr_and_full_overnight_selections(event, timeout_minutes):
     workflow = yaml.safe_load(WORKFLOW.with_name("ci.yml").read_text())
@@ -1615,9 +1620,9 @@ def test_general_python_workflow_uses_quick_pr_and_full_overnight_selections(eve
         steps = {step.get("name"): step for step in job["steps"]}
         output = "addons" if job_name == "test-addons" else "cli"
         selected = f"needs.ci-changes.outputs.{output} == 'true' && "
-        assert steps[all_name]["if"] == selected + "(github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')"
-        assert steps[quick_name]["if"] == selected + "(github.event_name != 'schedule' && github.event_name != 'workflow_dispatch')"
-        assert "schedule" in job["strategy"]["matrix"][matrix_key]
+        assert steps[all_name]["if"] == selected + "(github.event_name == 'workflow_run' || github.event_name == 'workflow_dispatch')"
+        assert steps[quick_name]["if"] == selected + "(github.event_name != 'workflow_run' && github.event_name != 'workflow_dispatch')"
+        assert "workflow_run" in job["strategy"]["matrix"][matrix_key]
         assert "install.sh" not in steps[quick_name]["run"]
 
     timeout = str(workflow["jobs"]["test-addons"]["timeout-minutes"])

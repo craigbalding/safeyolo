@@ -1,8 +1,10 @@
 name: Native proxy contracts
 
 on:
-  schedule:
-    - cron: "23 3 * * *"
+  workflow_run:
+    workflows: [Native test inputs]
+    types: [completed]
+    branches: [master, main]
   workflow_dispatch:
     inputs:
       packages_only:
@@ -68,6 +70,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 env:
   # The guard also waits for Cargo exit. Its default 15-second poll delays
@@ -84,11 +87,11 @@ concurrency:
 jobs:
   host-executor:
     name: Standalone executor (${{ matrix.target }})
-    needs: native-changes
+    needs: [native-changes, package-inputs]
     # Scheduled and manual runs still qualify every target when selection skips.
     if: >-
       !cancelled() && !failure() && github.event.action != 'ready_for_review' && !inputs.packages_only &&
-      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || needs.native-changes.outputs.executor == 'true')
+      ((github.event_name == 'workflow_run' && needs.package-inputs.result == 'success') || github.event_name == 'workflow_dispatch' || needs.native-changes.outputs.executor == 'true')
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     strategy:
@@ -105,12 +108,12 @@ jobs:
             target: x86_64-pc-windows-gnu
     env:
       CARGO_TARGET_DIR: ${{ github.workspace }}/host-executor/target
-      SAFEYOLO_BUILD_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+      SAFEYOLO_BUILD_REVISION: ${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha || github.sha }}
       EXECUTOR_TARGET: ${{ matrix.target }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha || github.sha }}
       - name: Install the pinned Rust toolchain
         working-directory: proxy
         run: |
@@ -190,7 +193,7 @@ jobs:
       - name: Retain the exact-source executor archive
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
-          name: host-executor-${{ matrix.target }}-${{ github.event.pull_request.head.sha || github.sha }}
+          name: host-executor-${{ matrix.target }}-${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha || github.sha }}
           path: ${{ runner.temp }}/safeyolo-host-executor-${{ matrix.target }}.zip
           if-no-files-found: error
       - name: Prune superseded executor incremental sessions
@@ -207,11 +210,31 @@ jobs:
           key: ${{ steps.executor_rust_cache.outputs.cache-primary-key }}
 
   package-inputs:
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: >-
+      (github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_run') &&
+      (github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'schedule' && github.event.workflow_run.path == '.github/workflows/guest-test-inputs.yml' && github.event.workflow_run.head_branch == github.event.repository.default_branch && github.event.workflow_run.head_repository.full_name == github.repository))
     runs-on: ubuntu-latest
     outputs:
       architectures: ${{ steps.select.outputs.architectures }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha || github.sha }}
+      - name: Verify the scheduled producer attempt
+        if: github.event_name == 'workflow_run'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          python3 - <<'PYTHON'
+          import json
+          import os
+          from pathlib import Path
+          from scripts.select_blackbox_artifacts import verify_scheduled_input_run
+
+          event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
+          verify_scheduled_input_run(event["workflow_run"], os.environ["DEFAULT_BRANCH"])
+          PYTHON
       - name: Select package inputs
         id: select
         env:
@@ -239,7 +262,7 @@ jobs:
           printf 'architectures=%s\n' "$architectures" >> "$GITHUB_OUTPUT"
 
   guest-inputs:
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch'
     permissions:
       contents: read
       actions: read
@@ -250,7 +273,7 @@ jobs:
         architecture: ${{ fromJSON(needs.package-inputs.outputs.architectures) }}
     uses: ./.github/workflows/guest-test-inputs.yml
     with:
-      revision: ${{ github.event.pull_request.head.sha || github.sha }}
+      revision: ${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha || github.sha }}
       profile: production
       architecture: ${{ matrix.architecture }}
       host_inputs: true
@@ -274,15 +297,24 @@ jobs:
       coord_tests: ${{ steps.changes.outputs.coord_tests }}
       storage_components_only: ${{ steps.changes.outputs.storage_components_only }}
       storage_callers: ${{ steps.changes.outputs.storage_callers }}
+      circuits_tests: ${{ steps.changes.outputs.circuits_tests }}
+      timeline_tests: ${{ steps.changes.outputs.timeline_tests }}
+      project_tests: ${{ steps.changes.outputs.project_tests }}
+      direct: ${{ steps.changes.outputs.direct }}
+      direct_source: ${{ steps.changes.outputs.direct_source }}
+      coord_source: ${{ steps.changes.outputs.coord_source }}
+      site_component: ${{ steps.changes.outputs.site_component }}
+      circuit_unit_tests: ${{ steps.changes.outputs.circuit_unit_tests }}
+      report_unit_tests: ${{ steps.changes.outputs.report_unit_tests }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha || github.sha }}
           fetch-depth: 0
 
       - name: Verify the exact pull-request head
         env:
-          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha || github.sha }}
         run: test -n "$EXPECTED_HEAD" && test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
 
       - name: Select relevant native and platform checks
@@ -292,7 +324,8 @@ jobs:
           EVENT: ${{ github.event_name }}
         run: |
           full_selection() {
-            for check in rust guest macos linux executor policy_tests coord_tests; do echo "$check=true" >> "$GITHUB_OUTPUT"; done
+            for check in rust guest macos linux policy_tests coord_tests circuits_tests timeline_tests project_tests; do echo "$check=true" >> "$GITHUB_OUTPUT"; done
+            if [ "${1:-true}" = true ]; then echo "executor=true" >> "$GITHUB_OUTPUT"; fi
           }
           if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
             full_selection
@@ -305,6 +338,9 @@ jobs:
             full_selection
             exit 0
           fi
+          direct_only=true
+          direct_source=false
+          coord_source=false
           policy_only=true
           coord_only=true
           storage_components_only=true
@@ -312,6 +348,8 @@ jobs:
           native_paths=false
           while IFS= read -r path; do
             case "$path" in
+              proxy/*Cargo.toml|proxy/*Cargo.lock|guest/*Cargo.toml|guest/*Cargo.lock|jobs/*Cargo.toml|jobs/*Cargo.lock)
+                full_selection false; exit 0 ;;
               */Cargo.toml|*/Cargo.lock|.cargo/*|rust-toolchain*|proxy/rust-toolchain.toml|scripts/rust_build_identity.rs|scripts/cargo_with_space.sh|.github/workflows/ci.yml|.github/workflows/proxy-rust.yml|.github/workflows/guest-test-inputs.yml)
                 full_selection; exit 0 ;;
             esac
@@ -321,11 +359,19 @@ jobs:
             esac
             native_paths=true
             case "$path" in
+              proxy/src/circuits/*|proxy/src/policy/circuit_settings.rs|proxy/coord-timeline/*|proxy/src/project/reconciliation.rs) direct_source=true ;;
+              tests/proxy_contracts/test_circuit_bypass.py|tests/proxy_contracts/test_circuit_completion.py|tests/proxy_contracts/test_circuit_failure_recovery.py|tests/proxy_contracts/test_circuit_reload.py|tests/proxy_contracts/test_operator_circuits.py|tests/proxy_contracts/test_work_timeline.py|tests/proxy_contracts/test_native_project_cli.py|tests/proxy_contracts/test_project_reconciliation.py) ;;
+              proxy/component-tests/circuits/*|proxy/component-tests/supervisor-report.rs) ;;
+              proxy/src/dispatch/site.rs|proxy/src/dispatch/site_tool.rs) echo 'site_component=true' >> "$GITHUB_OUTPUT" ;;
+              *) direct_only=false ;;
+            esac
+            case "$path" in proxy/coord-client/*|proxy/coord/*|proxy/supervisor-report/*) coord_source=true ;; esac
+            case "$path" in
               proxy/src/policy/budgets.rs|tests/proxy_contracts/test_agent_api_budgets.py|tests/proxy_contracts/test_connect_budgets.py|tests/proxy_contracts/test_operator_budgets.py) ;;
               *) policy_only=false ;;
             esac
             case "$path" in
-              proxy/coord-client/*|proxy/coord/*|cli/tests/test_coord_mcp_adapter.py|tests/proxy_contracts/test_work_timeline.py) ;;
+              proxy/coord-client/*|proxy/coord/*|proxy/supervisor-report/*|cli/tests/test_coord_mcp_adapter.py) ;;
               *) coord_only=false ;;
             esac
             case "$path" in
@@ -342,11 +388,22 @@ jobs:
           elif [ "$?" -ne 1 ]; then
             echo 'ERROR: changed-path matcher failed' >&2; exit 2
           fi
-          if grep -Eq '^(proxy/coord(-client)?/|cli/tests/test_coord_mcp_adapter.py$|tests/proxy_contracts/test_work_timeline.py$)' "$RUNNER_TEMP/changed-paths"; then
+          if grep -Eq '^(proxy/(coord(-client)?|supervisor-report)/|cli/tests/test_coord_mcp_adapter.py$)' "$RUNNER_TEMP/changed-paths"; then
             echo 'coord_tests=true' >> "$GITHUB_OUTPUT"
           elif [ "$?" -ne 1 ]; then
             echo 'ERROR: changed-path matcher failed' >&2; exit 2
           fi
+          if grep -Eq '^(proxy/src/circuits/|proxy/src/policy/circuit_settings.rs$|tests/proxy_contracts/test_(circuit_(bypass|completion|failure_recovery|reload)|operator_circuits).py$)' "$RUNNER_TEMP/changed-paths"; then echo 'circuits_tests=true' >> "$GITHUB_OUTPUT"; fi
+          if grep -Eq '^(proxy/coord-timeline/|proxy/supervisor-report/|tests/proxy_contracts/test_work_timeline.py$)' "$RUNNER_TEMP/changed-paths"; then echo 'timeline_tests=true' >> "$GITHUB_OUTPUT"; fi
+          if grep -Eq '^(proxy/src/project/|tests/proxy_contracts/test_(native_project_cli|project_reconciliation).py$)' "$RUNNER_TEMP/changed-paths"; then echo 'project_tests=true' >> "$GITHUB_OUTPUT"; fi
+          if grep -Eq '^proxy/component-tests/circuits/' "$RUNNER_TEMP/changed-paths"; then echo 'circuit_unit_tests=true' >> "$GITHUB_OUTPUT"; fi
+          if grep -Eq '^proxy/component-tests/supervisor-report.rs$' "$RUNNER_TEMP/changed-paths"; then echo 'report_unit_tests=true' >> "$GITHUB_OUTPUT"; fi
+          if [ "$direct_only" = true ]; then
+            echo 'direct=true' >> "$GITHUB_OUTPUT"
+            echo "direct_source=$direct_source" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "$coord_source" = true ]; then echo "coord_source=true" >> "$GITHUB_OUTPUT"; fi
           if [ "$policy_only" = true ]; then echo 'policy=true' >> "$GITHUB_OUTPUT"; exit 0; fi
           if [ "$coord_only" = true ]; then echo 'coord=true' >> "$GITHUB_OUTPUT"; exit 0; fi
           if [ "$storage_components_only" = true ]; then
@@ -380,7 +437,7 @@ jobs:
             echo 'ERROR: changed-path matcher failed' >&2
             exit 2
           fi
-          if grep -Eq '^(proxy/coord(-client)?/|cli/tests/test_coord_mcp_adapter.py$|tests/proxy_contracts/test_work_timeline.py$|host-executor/|jobs/|scripts/(rust_cache_command\.sh|prune_ci_cargo_cache\.py|cargo_cache_source_times\.py)$|\.github/workflows/(proxy-rust|guest-test-inputs|ci)\.yml$|vm/|proxy/src/(jobs|host_platform|host_boot/|desktop_|provider_stream)|tests/reference/safeyolo/(vm|runtime_identity|platform/(darwin|__init__))|cli/tests/test_vm_(control|diagnostics))' "$RUNNER_TEMP/changed-paths"; then
+          if grep -Eq '^(proxy/(coord(-client)?|supervisor-report)/|cli/tests/test_coord_mcp_adapter.py$|host-executor/|jobs/|scripts/(rust_cache_command\.sh|prune_ci_cargo_cache\.py|cargo_cache_source_times\.py)$|\.github/workflows/(proxy-rust|guest-test-inputs|ci)\.yml$|vm/|proxy/src/(jobs|host_platform|host_boot/|desktop_|provider_stream)|tests/reference/safeyolo/(vm|runtime_identity|platform/(darwin|__init__))|cli/tests/test_vm_(control|diagnostics))' "$RUNNER_TEMP/changed-paths"; then
             echo 'macos=true' >> "$GITHUB_OUTPUT"
           elif [ "$?" -ne 1 ]; then
             echo 'ERROR: changed-path matcher failed' >&2
@@ -393,6 +450,177 @@ jobs:
             exit 2
           fi
 
+  consumer-contracts:
+    name: Affected circuit, timeline and project contracts
+    needs: native-changes
+    if: needs.native-changes.outputs.direct == 'true' && (needs.native-changes.outputs.circuits_tests == 'true' || needs.native-changes.outputs.timeline_tests == 'true'
+      || needs.native-changes.outputs.project_tests == 'true')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+    env:
+      SAFEYOLO_BUILD_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+      GH_TOKEN: ${{ github.token }}
+      DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+      CIRCUITS: ${{ needs.native-changes.outputs.circuits_tests }}
+      TIMELINE: ${{ needs.native-changes.outputs.timeline_tests }}
+      PROJECT: ${{ needs.native-changes.outputs.project_tests }}
+      REPORT_TESTS: ${{ needs.native-changes.outputs.report_unit_tests }}
+      SAFEYOLO_NATIVE_CLI: ${{ github.workspace }}/proxy/target/release/safeyolo
+      SAFEYOLO_RUST_PROXY: ${{ github.workspace }}/proxy/target/release/safeyolo-proxy
+      SAFEYOLO_NATIVE_ARTIFACTS: ${{ github.workspace }}/proxy/target/release
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        ref: ${{ github.event.pull_request.head.sha || github.sha }}
+        fetch-depth: 0
+    - name: Install the pinned Rust toolchain
+      working-directory: proxy
+      run: |
+        rustup show active-toolchain
+        printf 'RUSTUP_TOOLCHAIN=%s\n' "$(rustup show active-toolchain | awk '{print $1}')" >> "$GITHUB_ENV"
+    - name: Install uv
+      uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
+      with:
+        version: 0.12.8
+        prune-cache: true
+    - name: Install the candidate contract tests
+      run: uv sync --frozen --group dev --python 3.12
+    - name: Restore the changed components and host outputs
+      if: needs.native-changes.outputs.direct_source == 'true'
+      uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      with:
+        cmd-format: bash "${{ github.workspace }}/scripts/rust_cache_command.sh" {0}
+        workspaces: proxy -> target
+        shared-key: production-consumer-contracts
+        cache-bin: false
+    - name: Test changed circuit and timeline components
+      if: needs.native-changes.outputs.direct_source == 'true'
+      run: |
+        components=()
+        if [ "$CIRCUITS" = true ]; then components+=(-p safeyolo-circuits); fi
+        if [ "$TIMELINE" = true ]; then components+=(-p safeyolo-coord-timeline -p safeyolo-supervisor-report); fi
+        if [ "$PROJECT" = true ]; then components+=(-p safeyolo-project); fi
+        if [ "$REPORT_TESTS" = true ] && [ "$TIMELINE" != true ]; then components+=(-p safeyolo-supervisor-report); fi
+        scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml "${components[@]}" --lib
+    - name: Build only the affected host API and CLI
+      if: needs.native-changes.outputs.direct_source == 'true'
+      run: scripts/cargo_with_space.sh build --release --locked --manifest-path proxy/Cargo.toml --bin safeyolo --bin safeyolo-proxy --message-format=json > "$RUNNER_TEMP/direct-build.json"
+    - name: Reuse matching runtime inputs for candidate tests
+      if: needs.native-changes.outputs.direct_source != 'true'
+      run: |
+        source scripts/native_package.sh
+        python3 scripts/select_blackbox_artifacts.py --native-input proxy --matching-runtime --require-successful-run \
+          --platform "$(host_platform)" --profile production --revision "$SAFEYOLO_BUILD_REVISION" \
+          --branch "$DEFAULT_BRANCH" --output proxy/target/release
+    - name: Reuse the unchanged Coord consumer for timeline and project journeys
+      if: needs.native-changes.outputs.timeline_tests == 'true' || needs.native-changes.outputs.project_tests == 'true'
+      run: |
+        source scripts/native_package.sh
+        python3 scripts/select_blackbox_artifacts.py --native-input coord --matching-runtime --require-successful-run \
+          --platform "$(host_platform)" --profile production --revision "$SAFEYOLO_BUILD_REVISION" \
+          --branch "$DEFAULT_BRANCH" --output "$RUNNER_TEMP/coord-input"
+        install -m 0755 "$RUNNER_TEMP/coord-input/safeyolo-coord" proxy/target/release/safeyolo-coord
+    - name: Prepare the pinned NATS test binary
+      if: needs.native-changes.outputs.timeline_tests == 'true' || needs.native-changes.outputs.project_tests == 'true'
+      env:
+        SAFEYOLO_NATS_TEST_INSTANCE: quick-inputs
+        SAFEYOLO_COORD_DATA_DIR: ${{ runner.temp }}/nats-inputs
+      run: |
+        PYTHONPATH=tests/reference uv run --frozen python - <<'PYTHON'
+        import os
+        from safeyolo.coord.nats_runtime import ensure_binary
+        with open(os.environ['GITHUB_ENV'], 'a') as environment:
+            environment.write(f'SAFEYOLO_COORD_NATS_BINARY={ensure_binary()}\n')
+        PYTHON
+    - name: Test affected circuits contracts on current candidate tests
+      if: needs.native-changes.outputs.circuits_tests == 'true'
+      run: uv run --frozen pytest -q tests/proxy_contracts/test_circuit_bypass.py tests/proxy_contracts/test_circuit_completion.py tests/proxy_contracts/test_circuit_failure_recovery.py
+        tests/proxy_contracts/test_circuit_reload.py tests/proxy_contracts/test_operator_circuits.py --proxy-backend rust --basetemp "$RUNNER_TEMP/direct-circuits"
+    - name: Test affected timeline contracts on current candidate tests
+      if: needs.native-changes.outputs.timeline_tests == 'true'
+      run: uv run --frozen pytest -q tests/proxy_contracts/test_work_timeline.py --proxy-backend rust --basetemp "$RUNNER_TEMP/direct-timeline"
+    - name: Test affected project contracts on current candidate tests
+      if: needs.native-changes.outputs.project_tests == 'true'
+      run: uv run --frozen pytest -q tests/proxy_contracts/test_native_project_cli.py tests/proxy_contracts/test_project_reconciliation.py --proxy-backend rust --basetemp
+        "$RUNNER_TEMP/direct-project"
+    - name: Retain the new host API inputs for future test-only changes
+      if: github.event_name == 'push' && needs.native-changes.outputs.direct_source == 'true'
+      run: |
+        python3 scripts/select_blackbox_artifacts.py --native-input proxy --save-native-input \
+          --platform linux-amd64 --profile production --revision "$SAFEYOLO_BUILD_REVISION" --output proxy/target/release
+    - name: Upload the new host API inputs
+      if: github.event_name == 'push' && needs.native-changes.outputs.direct_source == 'true'
+      uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+      with:
+        name: linux-proxy-amd64-production
+        path: |
+          proxy/target/release/safeyolo
+          proxy/target/release/safeyolo-proxy
+          proxy/target/release/native-input.json
+        if-no-files-found: error
+
+  circuit-report-tests:
+    name: Private circuit and report tests
+    needs: native-changes
+    if: needs.native-changes.outputs.direct == 'true' && needs.native-changes.outputs.direct_source != 'true' && (needs.native-changes.outputs.circuit_unit_tests ==
+      'true' || needs.native-changes.outputs.report_unit_tests == 'true')
+    runs-on: ubuntu-24.04
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        ref: ${{ github.event.pull_request.head.sha || github.sha }}
+    - name: Install the pinned Rust toolchain
+      working-directory: proxy
+      run: |
+        rustup show active-toolchain
+        printf 'RUSTUP_TOOLCHAIN=%s\n' "$(rustup show active-toolchain | awk '{print $1}')" >> "$GITHUB_ENV"
+    - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      with:
+        cmd-format: bash "${{ github.workspace }}/scripts/rust_cache_command.sh" {0}
+        workspaces: proxy -> target
+        shared-key: development-circuit-report-tests
+        cache-bin: false
+    - name: Run only the changed component tests
+      env:
+        CIRCUITS: ${{ needs.native-changes.outputs.circuit_unit_tests }}
+        REPORTS: ${{ needs.native-changes.outputs.report_unit_tests }}
+      run: |
+        components=()
+        if [ "$CIRCUITS" = true ]; then components+=(-p safeyolo-circuits); fi
+        if [ "$REPORTS" = true ]; then components+=(-p safeyolo-supervisor-report); fi
+        scripts/cargo_with_space.sh test --locked --manifest-path proxy/Cargo.toml "${components[@]}" --lib
+
+  site-component:
+    name: Site validation component
+    needs: native-changes
+    if: needs.native-changes.outputs.direct == 'true' && needs.native-changes.outputs.site_component == 'true'
+    runs-on: ubuntu-24.04
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        ref: ${{ github.event.pull_request.head.sha || github.sha }}
+        fetch-depth: 0
+    - name: Install the pinned Rust toolchain
+      working-directory: proxy
+      run: |
+        rustup show active-toolchain
+        printf 'RUSTUP_TOOLCHAIN=%s\n' "$(rustup show active-toolchain | awk '{print $1}')" >> "$GITHUB_ENV"
+    - name: Restore site component outputs
+      uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      with:
+        cmd-format: bash "${{ github.workspace }}/scripts/rust_cache_command.sh" {0}
+        workspaces: proxy -> target
+        shared-key: development-site-component
+        cache-bin: false
+    - name: Test the changed site component
+      run: scripts/cargo_with_space.sh test --locked --manifest-path proxy/Cargo.toml -p safeyolo-dispatch --lib
+
   policy-control:
     name: Policy budget contracts
     needs: native-changes
@@ -400,11 +628,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
-      SAFEYOLO_BUILD_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+      SAFEYOLO_BUILD_REVISION: ${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha || github.sha }}
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
-        ref: ${{ github.event.pull_request.head.sha || github.sha }}
+        ref: ${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha || github.sha }}
         fetch-depth: 0
     - name: Install the pinned Rust toolchain
       working-directory: proxy
@@ -454,11 +682,11 @@ jobs:
         - macos-latest
     timeout-minutes: 30
     env:
-      SAFEYOLO_BUILD_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+      SAFEYOLO_BUILD_REVISION: ${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha || github.sha }}
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
-        ref: ${{ github.event.pull_request.head.sha || github.sha }}
+        ref: ${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha || github.sha }}
         fetch-depth: 0
     - name: Install the pinned Rust toolchain
       working-directory: proxy
@@ -487,9 +715,22 @@ jobs:
       run: |
         uv python install 3.12
         uv sync --frozen --group dev --python 3.12
+    - name: Reuse matching runtime inputs for candidate Coord tests
+      if: needs.native-changes.outputs.coord_source != 'true'
+      env:
+        GH_TOKEN: ${{ github.token }}
+        DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+      run: |
+        source scripts/native_package.sh
+        python3 scripts/select_blackbox_artifacts.py --native-input host --matching-runtime --require-successful-run \
+          --platform "$(host_platform)" --profile production --revision "$SAFEYOLO_BUILD_REVISION" \
+          --branch "$DEFAULT_BRANCH" --output proxy/target/release
     - name: Test Coord implementation without root integration targets
-      run: scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-coord-client --lib
+      if: needs.native-changes.outputs.coord_source == 'true'
+      run: scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-coord-client -p safeyolo-supervisor-report -p safeyolo-coord-timeline
+        --lib
     - name: Build Coord and its affected host API callers
+      if: needs.native-changes.outputs.coord_source == 'true'
       run: |
         scripts/cargo_with_space.sh build --release --locked --manifest-path proxy/Cargo.toml --bin safeyolo-coord --bin safeyolo --bin safeyolo-proxy --message-format=json > "$RUNNER_TEMP/coord-build.json"
         jq -sc '[.[] | select(.reason == "compiler-artifact" and (.package_id | startswith("path+"))) | {kind: .target.kind, name: .target.name, fresh}] | {total: length, targets: .[:64]}' "$RUNNER_TEMP/coord-build.json"
@@ -527,10 +768,30 @@ jobs:
         SAFEYOLO_NATIVE_ARTIFACTS: ${{ github.workspace }}/proxy/target/release
       run: uv run --frozen pytest -q tests/proxy_contracts/test_work_timeline.py --basetemp /tmp/safeyolo-coord-work
     - name: Build the changed guest Coord without a guest command
-      if: runner.os == 'Linux'
+      if: runner.os == 'Linux' && needs.native-changes.outputs.coord_source == 'true'
       run: |
         scripts/build_guest_command.sh --coord-only > "$RUNNER_TEMP/guest-coord-build.jsonl"
         jq -Rsc '[split("\n")[] | fromjson? | select(.reason == "compiler-artifact" and (.package_id | startswith("path+"))) | {kind: .target.kind, name: .target.name, fresh}] | {total: length, targets: .[:64]}' "$RUNNER_TEMP/guest-coord-build.jsonl"
+    - name: Retain the new Coord and host API inputs
+      if: github.event_name == 'push' && needs.native-changes.outputs.coord_source == 'true'
+      run: |
+        source scripts/native_package.sh
+        python3 scripts/select_blackbox_artifacts.py --native-input host --save-native-input \
+          --platform "$(host_platform)" --profile production --revision "$SAFEYOLO_BUILD_REVISION" --output proxy/target/release
+    - name: Upload the new Coord and host API inputs
+      if: github.event_name == 'push' && needs.native-changes.outputs.coord_source == 'true'
+      uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+      with:
+        name: ${{ runner.os == 'macOS' && 'darwin-host-arm64-production' || 'linux-host-amd64-production' }}
+        path: |
+          proxy/target/release/safeyolo
+          proxy/target/release/safeyolo-coord
+          proxy/target/release/safeyolo-proxy
+          proxy/target/release/native-input.json
+        if-no-files-found: error
+    permissions:
+      contents: read
+      actions: read
 
   storage-components:
     name: Flow store and request trace contracts
@@ -539,11 +800,11 @@ jobs:
     runs-on: ubuntu-latest
     env:
       CARGO_PROFILE_DEV_DEBUG: "0"
-      SAFEYOLO_BUILD_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+      SAFEYOLO_BUILD_REVISION: ${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha || github.sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha || github.sha }}
       - name: Install the pinned Rust toolchain
         working-directory: proxy
         run: |
@@ -582,12 +843,12 @@ jobs:
       (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'))
     runs-on: ubuntu-latest
     env:
-      SAFEYOLO_BUILD_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+      SAFEYOLO_BUILD_REVISION: ${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha || github.sha }}
       SAFEYOLO_CARGO_SPACE_POLL_SECONDS: '1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha || github.sha }}
           fetch-depth: 0
 
       - name: Free unused Android SDK space for native checks
@@ -808,6 +1069,30 @@ jobs:
               cp proxy/target/release/safeyolo "$RUNNER_TEMP/review-evidence/safeyolo"
             '
 
+      - name: Test affected circuits contracts after a shared build
+        if: needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.circuits_tests == 'true'
+        env:
+          SAFEYOLO_NATIVE_CLI: ${{ github.workspace }}/proxy/target/release/safeyolo
+          SAFEYOLO_RUST_PROXY: ${{ github.workspace }}/proxy/target/release/safeyolo-proxy
+          SAFEYOLO_NATIVE_ARTIFACTS: ${{ github.workspace }}/proxy/target/release
+        run: uv run --frozen pytest -q tests/proxy_contracts/test_circuit_bypass.py tests/proxy_contracts/test_circuit_completion.py tests/proxy_contracts/test_circuit_failure_recovery.py
+          tests/proxy_contracts/test_circuit_reload.py tests/proxy_contracts/test_operator_circuits.py --proxy-backend rust --basetemp "$RUNNER_TEMP/affected-circuits"
+      - name: Test affected timeline contracts after a shared build
+        if: needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.timeline_tests == 'true'
+        env:
+          SAFEYOLO_NATIVE_CLI: ${{ github.workspace }}/proxy/target/release/safeyolo
+          SAFEYOLO_RUST_PROXY: ${{ github.workspace }}/proxy/target/release/safeyolo-proxy
+          SAFEYOLO_NATIVE_ARTIFACTS: ${{ github.workspace }}/proxy/target/release
+        run: uv run --frozen pytest -q tests/proxy_contracts/test_work_timeline.py --proxy-backend rust --basetemp "$RUNNER_TEMP/affected-timeline"
+      - name: Test affected project contracts after a shared build
+        if: needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.project_tests == 'true'
+        env:
+          SAFEYOLO_NATIVE_CLI: ${{ github.workspace }}/proxy/target/release/safeyolo
+          SAFEYOLO_RUST_PROXY: ${{ github.workspace }}/proxy/target/release/safeyolo-proxy
+          SAFEYOLO_NATIVE_ARTIFACTS: ${{ github.workspace }}/proxy/target/release
+        run: uv run --frozen pytest -q tests/proxy_contracts/test_native_project_cli.py tests/proxy_contracts/test_project_reconciliation.py --proxy-backend rust --basetemp
+          "$RUNNER_TEMP/affected-project"
+
       - name: Test affected budget API and CONNECT contracts with the built proxy
         if: needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.policy_tests == 'true'
         env:
@@ -944,14 +1229,10 @@ jobs:
           uv run --frozen pytest -q \
             cli/tests/test_rust_proxy.py \
             cli/tests/test_sockets.py \
-            tests/test_blackbox_harness.py \
             tests/proxy_contracts/test_readiness.py \
-            tests/test_proxy_rust_ci_events.py \
             tests/test_cargo_cache_source_times.py \
             tests/test_linux_share_mount_observations.py \
-            tests/test_proxy_cutover_deletion_map.py \
-            tests/test_blackbox_sinkhole.py::test_sinkhole_head_has_get_headers_no_body_and_control_observation \
-            tests/test_workflow_action_pins.py
+            tests/test_proxy_cutover_deletion_map.py
 
       - name: Test current native Coord fixture boundaries
         if: needs.native-changes.outputs.rust == 'true'
@@ -1117,7 +1398,7 @@ jobs:
           ../scripts/cargo_with_space.sh test --release --locked --manifest-path src/inspection/Cargo.toml
           ../scripts/cargo_with_space.sh test --release --locked --manifest-path src/operator_cli/Cargo.toml
           ../scripts/cargo_with_space.sh test --release --locked --manifest-path src/audit/Cargo.toml
-          ../scripts/cargo_with_space.sh test --release --locked -p safeyolo-circuits -p safeyolo-guest-archive -p safeyolo-boot -p safeyolo-flow-store -p safeyolo-request-trace -p safeyolo-coord-client
+          ../scripts/cargo_with_space.sh test --release --locked -p safeyolo-circuits -p safeyolo-guest-archive -p safeyolo-boot -p safeyolo-flow-store -p safeyolo-request-trace -p safeyolo-coord-client -p safeyolo-supervisor-report -p safeyolo-coord-timeline
           ../scripts/cargo_with_space.sh test --release --locked -p safeyolo-proxy --test native_configuration --test native_boot
           ../scripts/cargo_with_space.sh test --release --locked --test command_centre_lifecycle
 
@@ -1133,6 +1414,24 @@ jobs:
           path: ${{ runner.temp }}/host-debug
           retention-days: 7
           if-no-files-found: ignore
+
+      - name: Retain matching host runtime inputs
+        if: github.event_name == 'push' && needs.native-changes.outputs.rust == 'true'
+        run: |
+          source scripts/native_package.sh
+          python3 scripts/select_blackbox_artifacts.py --native-input host --save-native-input \
+            --platform "$(host_platform)" --profile production --revision "$SAFEYOLO_BUILD_REVISION" --output proxy/target/release
+      - name: Upload matching host runtime inputs
+        if: github.event_name == 'push' && needs.native-changes.outputs.rust == 'true'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: linux-host-amd64-production
+          path: |
+            proxy/target/release/safeyolo
+            proxy/target/release/safeyolo-coord
+            proxy/target/release/safeyolo-proxy
+            proxy/target/release/native-input.json
+          if-no-files-found: error
 
       - name: Prune superseded Linux incremental sessions
         if: ${{ !cancelled() && steps.linux_rust_cache.outcome == 'success' && steps.linux_rust_cache.outputs.cache-hit != 'true' }}
@@ -1152,11 +1451,14 @@ jobs:
 
   contracts:
     name: Overnight native contracts (${{ matrix.os }})
-    needs: guest-inputs
+    needs: [package-inputs, guest-inputs]
     env:
-      SAFEYOLO_BUILD_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+      SAFEYOLO_BUILD_REVISION: ${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha || github.sha }}
     # Package dispatch reuses the producer without starting full regression.
-    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)
+    if: >-
+      !cancelled() && needs.package-inputs.result == 'success' &&
+      (github.event_name == 'workflow_run' ||
+      (github.event_name == 'workflow_dispatch' && !inputs.packages_only && needs.guest-inputs.result == 'success'))
     strategy:
       fail-fast: false
       matrix:
@@ -1165,11 +1467,11 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha || github.sha }}
 
       - name: Verify the event's exact head
         env:
-          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha || github.sha }}
         run: test -n "$EXPECTED_HEAD" && test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
 
       - name: Install the pinned Rust toolchain
@@ -1275,6 +1577,8 @@ jobs:
       - name: Download matching production host test inputs
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
+          run-id: ${{ github.event.workflow_run.id || github.run_id }}
+          github-token: ${{ github.token }}
           name: ${{ runner.os == 'macOS' && 'darwin-host-arm64-production' || 'linux-host-amd64-production' }}
           path: ${{ runner.temp }}/native-host-inputs
       - name: Select the matching host executables
@@ -1288,6 +1592,8 @@ jobs:
       - name: Download matching Linux guest test inputs
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
+          run-id: ${{ github.event.workflow_run.id || github.run_id }}
+          github-token: ${{ github.token }}
           name: linux-guest-${{ runner.arch == 'ARM64' && 'arm64' || 'amd64' }}-production
           path: guest/command/target/release
 
@@ -1463,6 +1769,8 @@ jobs:
         if: matrix.os == 'macos-latest'
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
+          run-id: ${{ github.event.workflow_run.id || github.run_id }}
+          github-token: ${{ github.token }}
           name: linux-guest-terminal-arm64-production
           path: ${{ runner.temp }}/native-contract-vm
 
@@ -1476,6 +1784,8 @@ jobs:
         if: runner.os == 'Linux'
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
+          run-id: ${{ github.event.workflow_run.id || github.run_id }}
+          github-token: ${{ github.token }}
           name: runsc-linux-${{ runner.arch == 'ARM64' && 'arm64' || 'amd64' }}
           path: ${{ runner.temp }}/gvisor-runtime
 
@@ -1540,11 +1850,11 @@ jobs:
     if: needs.native-changes.outputs.macos == 'true'
     runs-on: macos-latest
     env:
-      SAFEYOLO_BUILD_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+      SAFEYOLO_BUILD_REVISION: ${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha || github.sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha || github.sha }}
       - name: Verify the native socket relay
         run: make -C vm test-relays
 

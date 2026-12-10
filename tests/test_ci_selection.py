@@ -54,21 +54,34 @@ def run_native(root, base, event="pull_request"):
     (["tests/proxy_contracts/test_agent_api_budgets.py"], {"policy_tests": "true", "policy": "true"}),
     (["tests/proxy_contracts/test_connect_budgets.py"], {"policy_tests": "true", "policy": "true"}),
     (["tests/proxy_contracts/test_operator_budgets.py"], {"policy_tests": "true", "policy": "true"}),
-    (["proxy/coord-client/src/coord_tools.rs"], {"coord_tests": "true", "coord": "true"}),
+    (["proxy/coord-client/src/coord_tools.rs"], {"coord_tests": "true", "coord": "true", "coord_source": "true"}),
     (["cli/tests/test_coord_mcp_adapter.py"], {"coord_tests": "true", "coord": "true"}),
-    (["tests/proxy_contracts/test_work_timeline.py"], {"coord_tests": "true", "coord": "true"}),
-    (["proxy/coord/src/main.rs", "proxy/coord-client/src/coord_tools.rs"], {"coord_tests": "true", "coord": "true"}),
+    (["tests/proxy_contracts/test_work_timeline.py"], {"timeline_tests": "true", "direct": "true", "direct_source": "false"}),
+    (["proxy/coord/src/main.rs", "proxy/coord-client/src/coord_tools.rs"], {"coord_tests": "true", "coord": "true", "coord_source": "true"}),
     (["proxy/src/flow_store/query.rs"], {"storage_components_only": "true", "storage_callers": "true"}),
     (["proxy/src/trace/lib.rs"], {"storage_components_only": "true", "storage_callers": "true"}),
     (["proxy/component-tests/flow-store/flow_store.rs"], {"storage_components_only": "true", "storage_callers": "false"}),
+    (["proxy/src/circuits/config.rs"], {"circuits_tests": "true", "direct": "true", "direct_source": "true"}),
+    (["proxy/src/policy/circuit_settings.rs"], {"circuits_tests": "true", "direct": "true", "direct_source": "true"}),
+    (["tests/proxy_contracts/test_circuit_reload.py"], {"circuits_tests": "true", "direct": "true", "direct_source": "false"}),
+    (["proxy/coord-timeline/src/lib.rs"], {"timeline_tests": "true", "direct": "true", "direct_source": "true"}),
+    (["proxy/coord-timeline/src/schema.sql"], {"timeline_tests": "true", "direct": "true", "direct_source": "true"}),
+    (["proxy/coord-timeline/src/monitor.css"], {"timeline_tests": "true", "direct": "true", "direct_source": "true"}),
+    (["proxy/supervisor-report/src/lib.rs"], {"coord_tests": "true", "timeline_tests": "true", "coord": "true", "coord_source": "true"}),
+    (["proxy/src/project/reconciliation.rs"], {"project_tests": "true", "direct": "true", "direct_source": "true"}),
+    (["tests/proxy_contracts/test_native_project_cli.py"], {"project_tests": "true", "direct": "true", "direct_source": "false"}),
+    (["proxy/src/dispatch/site.rs"], {"site_component": "true", "direct": "true", "direct_source": "false"}),
+    (["guest/command/Cargo.lock"], dict.fromkeys(("rust", "guest", "macos", "linux", "policy_tests", "coord_tests", "circuits_tests", "timeline_tests", "project_tests"), "true")),
+    (["proxy/component-tests/circuits/config.rs"], {"circuit_unit_tests":"true", "direct":"true", "direct_source":"false"}),
+    (["proxy/component-tests/supervisor-report.rs"], {"report_unit_tests":"true", "direct":"true", "direct_source":"false"}),
     (["website/index.html"], {}),
     (["proxy/src/policy/budgets.rs", "proxy/src/http.rs"], {"rust": "true", "policy_tests": "true"}),
-    (["proxy/coord-client/src/coord_tools.rs", "proxy/src/http.rs"], {"rust": "true", "coord_tests": "true", "macos": "true"}),
-    (["proxy/src/flow_store/Cargo.toml"], dict.fromkeys(("rust", "guest", "macos", "linux", "executor", "policy_tests", "coord_tests"), "true")),
-    (["proxy/coord/Cargo.toml"], dict.fromkeys(("rust", "guest", "macos", "linux", "executor", "policy_tests", "coord_tests"), "true")),
+    (["proxy/coord-client/src/coord_tools.rs", "proxy/src/http.rs"], {"rust": "true", "coord_tests": "true", "macos": "true", "coord_source": "true"}),
+    (["proxy/src/flow_store/Cargo.toml"], dict.fromkeys(("rust", "guest", "macos", "linux", "policy_tests", "coord_tests", "circuits_tests", "timeline_tests", "project_tests"), "true")),
+    (["proxy/coord/Cargo.toml"], dict.fromkeys(("rust", "guest", "macos", "linux", "policy_tests", "coord_tests", "circuits_tests", "timeline_tests", "project_tests"), "true")),
     (["site/index.md"], {}),
-    (["proxy/Cargo.lock"], dict.fromkeys(("rust", "guest", "macos", "linux", "executor", "policy_tests", "coord_tests"), "true")),
-    (["unclassified-build-input"], dict.fromkeys(("rust", "guest", "macos", "linux", "executor", "policy_tests", "coord_tests"), "true")),
+    (["proxy/Cargo.lock"], dict.fromkeys(("rust", "guest", "macos", "linux", "policy_tests", "coord_tests", "circuits_tests", "timeline_tests", "project_tests"), "true")),
+    (["unclassified-build-input"], dict.fromkeys(("rust", "guest", "macos", "linux", "executor", "policy_tests", "coord_tests", "circuits_tests", "timeline_tests", "project_tests"), "true")),
 ])
 @pytest.mark.parametrize("with_website", [False, True])
 def test_native_routing_keeps_component_and_shared_consumers(history, paths, expected, with_website):
@@ -105,7 +118,7 @@ def test_native_pr_diff_excludes_upstream_and_rename_keeps_both_consumers(histor
     git(root, "mv", "website/index.html", "proxy/coord-client/src/moved.rs")
     git(root, "commit", "-qm", "rename across boundaries")
     # Both sides of the move retain their real consumers: site and Coord.
-    assert run_native(root, candidate) == {"coord_tests": "true", "coord": "true"}
+    assert run_native(root, candidate) == {"coord_tests": "true", "coord": "true", "coord_source": "true"}
     assert run_general(root, candidate)[0]["site"] == "true"
 
 
@@ -113,7 +126,7 @@ def test_native_pr_diff_excludes_upstream_and_rename_keeps_both_consumers(histor
 def test_native_incomplete_change_data_keeps_full_coverage(history, base):
     root, _ = history
     assert run_native(root, base) == dict.fromkeys(
-        ("rust", "guest", "macos", "linux", "executor", "policy_tests", "coord_tests"), "true")
+        ("rust", "guest", "macos", "linux", "executor", "policy_tests", "coord_tests", "circuits_tests", "timeline_tests", "project_tests"), "true")
 
 
 @pytest.mark.parametrize("path,check", [

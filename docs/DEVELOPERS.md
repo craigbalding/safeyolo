@@ -442,6 +442,38 @@ The storage job uses the development profile without debug information. These
 checks exercise logic and caller composition; release qualification remains in
 the existing integration jobs.
 
+The circuit, timeline and project reconciliation routes run their direct Python
+contracts against production host executables. Circuit implementation or settings
+changes run the circuit crate tests and build only the host CLI and proxy. Timeline
+storage, SQL and monitor changes run the timeline and shared report tests and build
+those same host consumers. The Coord client uses `safeyolo-supervisor-report` for
+its report wire and validation; it does not depend on timeline storage or monitor
+rendering. The shared report contract still requires both consumers. Coord source
+changes retain Linux, macOS, MCP and musl qualification.
+
+Python-only circuit, timeline, project and MCP test changes run the candidate tests
+on qualified matching binaries. These routes invoke no Cargo build or test. Reuse
+checks the original successful default-branch producer, source inputs, platform,
+profile, compiler, flags and file hashes. Source equivalence uses the existing
+Review evidence source selection and excludes private component tests. General
+review build and test fingerprints keep their existing meaning. Coord additionally uses its dependency crates and
+embedded inputs, including the shared report and vendored dependencies. Test-only
+results never qualify shipping packages. If no matching runtime input exists, the
+job reports that missing input and does not compile a replacement. Private circuit
+and report Rust tests compile only their owning component. Site validator changes
+run their component unit tests. The existing publication workflows build and run
+`safeyolo-site`, without the host proxy, Coord, guest command or runtime packaging.
+
+Project reconciliation changes keep the native CLI argument and real policy-owner
+checks. The public argument checks need no instance or guest. Changes to guest
+launch, deployment lifecycle or shared inputs keep their wider qualification.
+Mixed and unknown changes retain the wider build and affected direct checks.
+Independent executor archives follow their own manifest, lockfile, compiler,
+shared build helpers and embedded files; an independent proxy or guest lockfile
+change does not select those archives. General CI owns the repeated harness,
+workflow, action-pin and sinkhole checks. Native product checks keep their separate
+binary and runtime consumers.
+
 The native configuration and composite boot consumers link the production
 library through ordinary integration targets:
 
@@ -558,8 +590,9 @@ Linux library acquisition tests use the built CLI to validate imported rootfs
 metadata inside the archive-coordinate namespace. Build `safeyolo` with the selected profile, then set
 `SAFEYOLO_NATIVE_CLI` to its absolute path when running those tests. Both Rust
 CI lanes supply this input.
-The input producers and native checks share the existing quick-job dependency
-cache namespace for each profile. The pinned cache action still separates
+The input producers and full native checks share the existing quick-job
+dependency cache namespace for each profile. Focused component routes use their
+own profile and job cache namespaces. The pinned cache action still separates
 operating systems, architectures, Rust toolchains, flags and lockfile inputs.
 
 Normal and isolated candidates use the same wrapper:
@@ -665,6 +698,13 @@ or explicitly retired with its receipt. Source, fixtures, patches and review
 reports remain untouched.
 
 ### Retain production packages in CI
+
+The `Native test inputs` schedule produces the shared Linux host, guest and
+macOS inputs once. General CI and Native proxy contracts verify the successful
+scheduled parent attempt and check out its exact source before their independent
+tests. Manual runs keep their existing producer and package controls. General CI
+builds the Linux OCI verifier in its own job because only Test Addons downloads
+that example. Native contracts do not wait for the verifier.
 
 The shared `guest-test-inputs.yml` jobs check retained host and guest executable
 artifacts before compilation. Reuse requires the exact source, platform, profile,

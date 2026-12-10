@@ -1,8 +1,10 @@
 name: CI
 
 on:
-  schedule:
-    - cron: "7 3 * * *"
+  workflow_run:
+    workflows: [Native test inputs]
+    types: [completed]
+    branches: [master, main]
   workflow_dispatch:
   push:
     branches: [master, main]
@@ -17,9 +19,12 @@ concurrency:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   ci-changes:
+    if: >-
+      github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'schedule' && github.event.workflow_run.path == '.github/workflows/guest-test-inputs.yml' && github.event.workflow_run.head_branch == github.event.repository.default_branch && github.event.workflow_run.head_repository.full_name == github.repository)
     name: Select general CI checks
     runs-on: ubuntu-latest
     outputs:
@@ -30,20 +35,35 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha || github.sha }}
           fetch-depth: 0
+      - name: Verify the scheduled producer attempt
+        if: github.event_name == 'workflow_run'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          python3 - <<'PYTHON'
+          import json
+          import os
+          from pathlib import Path
+          from scripts.select_blackbox_artifacts import verify_scheduled_input_run
+
+          event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
+          verify_scheduled_input_run(event["workflow_run"], os.environ["DEFAULT_BRANCH"])
+          PYTHON
       - name: Select affected checks
         id: select
         env:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha || github.sha }}
         run: |
           test -n "$EXPECTED_HEAD" && test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
           python3 scripts/select_ci_checks.py --event "$EVENT" --base "$BASE" --head "$EXPECTED_HEAD" --output "$GITHUB_OUTPUT"
 
   guest-inputs:
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch'
     permissions:
       contents: read
       actions: read
@@ -53,25 +73,77 @@ jobs:
         architecture: [amd64, arm64]
     uses: ./.github/workflows/guest-test-inputs.yml
     with:
-      revision: ${{ github.event.pull_request.head.sha || github.sha }}
+      revision: ${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha || github.sha }}
       profile: production
       architecture: ${{ matrix.architecture }}
-      guest_oci_verifier: ${{ matrix.architecture == 'amd64' }}
+
+  guest-oci-verifier:
+    name: Linux guest OCI verifier
+    if: (github.event_name == 'workflow_run' || github.event_name == 'workflow_dispatch') && needs.ci-changes.result == 'success'
+    needs: ci-changes
+    runs-on: ubuntu-24.04
+    env:
+      SAFEYOLO_BUILD_REVISION: ${{ github.event.workflow_run.head_sha || github.sha }}
+      SAFEYOLO_BUILD_PROFILE: production
+      SAFEYOLO_CARGO_RESERVE_GIB: '10'
+      SAFEYOLO_CARGO_SPACE_POLL_SECONDS: '1'
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+    - name: Install the pinned Rust toolchain
+      working-directory: proxy
+      run: |
+        rustup show active-toolchain
+        printf 'RUSTUP_TOOLCHAIN=%s\n' "$(rustup show active-toolchain | awk '{print $1}')" >> "$GITHUB_ENV"
+    - name: Restore verifier Rust dependencies
+      uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      with:
+        cmd-format: bash "${{ github.workspace }}/scripts/rust_cache_command.sh" {0}
+        workspaces: proxy -> target
+        shared-key: production-guest-oci-verifier
+        cache-bin: false
+    - name: Build Linux guest OCI verifier
+      shell: bash
+      run: |
+        options=()
+        directory=debug
+        if [[ "$SAFEYOLO_BUILD_PROFILE" == production ]]; then options+=(--release); directory=release; fi
+        scripts/cargo_with_space.sh build --manifest-path proxy/Cargo.toml --locked --example verify_guest_oci "${options[@]}"
+        mkdir -p "$RUNNER_TEMP/guest-oci-verifier"
+        install -m 0755 "proxy/target/$directory/examples/verify_guest_oci" "$RUNNER_TEMP/guest-oci-verifier/verify_guest_oci"
+        source scripts/native_package.sh
+        python3 scripts/select_blackbox_artifacts.py --native-input guest-oci-verifier --save-native-input \
+          --platform "$(host_platform)" --profile "$SAFEYOLO_BUILD_PROFILE" --revision "$SAFEYOLO_BUILD_REVISION" \
+          --output "$RUNNER_TEMP/guest-oci-verifier"
+    - name: Check Linux guest OCI verifier executable
+      shell: bash
+      run: |
+        source scripts/native_package.sh
+        native_executable "$RUNNER_TEMP/guest-oci-verifier/verify_guest_oci" "$(host_platform)"
+    - name: Upload Linux guest OCI verifier
+      uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+      with:
+        name: linux-guest-oci-verifier-amd64-production
+        path: |
+          ${{ runner.temp }}/guest-oci-verifier/verify_guest_oci
+          ${{ runner.temp }}/guest-oci-verifier/native-input.json
+        if-no-files-found: error
 
   test-addons:
-    needs: [ci-changes, guest-inputs]
+    needs: [ci-changes, guest-inputs, guest-oci-verifier]
     if: ${{ !cancelled() && (needs.ci-changes.result != 'success' || needs.ci-changes.outputs.addons != 'false') }}
     name: Test Addons (Python ${{ matrix.python-version || '3.12' }})${{ matrix.os && matrix.os != 'ubuntu-latest' && format(' ({0})', matrix.os) || '' }}
     runs-on: ${{ matrix.os }}
     # Quick checks passed in 8m41s and also exhausted 10m at the same source (#1559).
     # Give quick runs headroom; keep scheduled/manual deadlines unchanged.
-    timeout-minutes: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 10 || 15 }}
+    timeout-minutes: ${{ (github.event_name == 'workflow_run' || github.event_name == 'workflow_dispatch') && 10 || 15 }}
     strategy:
       fail-fast: false
       matrix:
         # Normal PRs and pushes use quick checks. Full retained tests run overnight.
-        os: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && fromJSON('["ubuntu-latest", "macos-latest"]') || fromJSON('["ubuntu-latest"]') }}
-        python-version: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && fromJSON('["3.12", "3.13"]') || fromJSON('["3.12"]') }}
+        os: ${{ (github.event_name == 'workflow_run' || github.event_name == 'workflow_dispatch') && fromJSON('["ubuntu-latest", "macos-latest"]') || fromJSON('["ubuntu-latest"]') }}
+        python-version: ${{ (github.event_name == 'workflow_run' || github.event_name == 'workflow_dispatch') && fromJSON('["3.12", "3.13"]') || fromJSON('["3.12"]') }}
 
     steps:
       - name: Check affected-work selection
@@ -88,7 +160,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: needs.ci-changes.outputs.addons == 'true'
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha || github.sha }}
 
       - name: Install uv
         if: needs.ci-changes.outputs.addons == 'true'
@@ -114,7 +186,7 @@ jobs:
         run: uv sync --frozen --group dev
 
       - name: Quick runner and workflow checks
-        if: needs.ci-changes.outputs.addons == 'true' && (github.event_name != 'schedule' && github.event_name != 'workflow_dispatch')
+        if: needs.ci-changes.outputs.addons == 'true' && (github.event_name != 'workflow_run' && github.event_name != 'workflow_dispatch')
         run: |
           # Package fixtures own separate roots. Run their real installer and
           # retry controls alongside the other quick checks on this runner.
@@ -139,21 +211,25 @@ jobs:
           exit "$status"
 
       - name: Download production native test inputs
-        if: needs.ci-changes.outputs.addons == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        if: needs.ci-changes.outputs.addons == 'true' && (github.event_name == 'workflow_run' || github.event_name == 'workflow_dispatch')
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
+          run-id: ${{ github.event.workflow_run.id || github.run_id }}
+          github-token: ${{ github.token }}
           name: ${{ runner.os == 'macOS' && 'darwin-host-arm64-production' || 'linux-host-amd64-production' }}
           path: proxy/target/release
 
       - name: Download production guest test inputs
-        if: needs.ci-changes.outputs.addons == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        if: needs.ci-changes.outputs.addons == 'true' && (github.event_name == 'workflow_run' || github.event_name == 'workflow_dispatch')
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
+          run-id: ${{ github.event.workflow_run.id || github.run_id }}
+          github-token: ${{ github.token }}
           name: linux-guest-${{ runner.arch == 'ARM64' && 'arm64' || 'amd64' }}-production
           path: guest/command/target/release
 
       - name: Restore native test executable permissions
-        if: needs.ci-changes.outputs.addons == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        if: needs.ci-changes.outputs.addons == 'true' && (github.event_name == 'workflow_run' || github.event_name == 'workflow_dispatch')
         run: |
           chmod +x proxy/target/release/safeyolo proxy/target/release/safeyolo-coord proxy/target/release/safeyolo-proxy
           chmod +x guest/command/target/release/safeyolo-guest guest/command/target/release/safeyolo-coord
@@ -161,17 +237,19 @@ jobs:
           verify_native_artifacts proxy/target/release guest/command/target/release production "$(host_platform)"
 
       - name: Download Linux guest OCI verifier
-        if: needs.ci-changes.outputs.addons == 'true' && (runner.os == 'Linux' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'))
+        if: needs.ci-changes.outputs.addons == 'true' && (runner.os == 'Linux' && (github.event_name == 'workflow_run' || github.event_name == 'workflow_dispatch'))
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
+          run-id: ${{ github.run_id }}
+          github-token: ${{ github.token }}
           name: linux-guest-oci-verifier-amd64-production
           path: ${{ runner.temp }}/guest-oci-verifier
 
       - name: Prepare Linux publisher tools
-        if: needs.ci-changes.outputs.addons == 'true' && (runner.os == 'Linux' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'))
+        if: needs.ci-changes.outputs.addons == 'true' && (runner.os == 'Linux' && (github.event_name == 'workflow_run' || github.event_name == 'workflow_dispatch'))
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          SAFEYOLO_BUILD_REVISION: ${{ github.sha }}
+          SAFEYOLO_BUILD_REVISION: ${{ github.event.workflow_run.head_sha || github.sha }}
         run: |
           scripts/install_oras.sh "$RUNNER_TEMP/test-tools"
           verifier="$RUNNER_TEMP/guest-oci-verifier/verify_guest_oci"
@@ -188,7 +266,7 @@ jobs:
           printf 'ORAS=%s/test-tools/oras\nGUEST_OCI_VERIFIER=%s\n' "$RUNNER_TEMP" "$verifier" >> "$GITHUB_ENV"
 
       - name: All retained Python tests overnight
-        if: needs.ci-changes.outputs.addons == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        if: needs.ci-changes.outputs.addons == 'true' && (github.event_name == 'workflow_run' || github.event_name == 'workflow_dispatch')
         env:
           SAFEYOLO_NATIVE_ARTIFACTS: ${{ github.workspace }}/proxy/target/release
           SAFEYOLO_RUST_PROXY: ${{ github.workspace }}/proxy/target/release/safeyolo-proxy
@@ -206,7 +284,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && fromJSON('["ubuntu-latest", "macos-latest"]') || fromJSON('["ubuntu-latest"]') }}
+        os: ${{ (github.event_name == 'workflow_run' || github.event_name == 'workflow_dispatch') && fromJSON('["ubuntu-latest", "macos-latest"]') || fromJSON('["ubuntu-latest"]') }}
     runs-on: ${{ matrix.os }}
 
     steps:
@@ -227,7 +305,7 @@ jobs:
           # Stage-0 coord acceptance extracts the exact PR base revision and
           # runs the exact candidate head (not GitHub's synthetic PR merge)
           # against the same SQLite + JetStream stores.
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha || github.sha }}
           fetch-depth: 0
 
       - name: Install uv
@@ -270,7 +348,7 @@ jobs:
           'import runpy; runpy.run_path("cli/tests/test_host_setup_scripts.py")["test_safeyolo_acceptance_graph_tool_hashes_match_sources"]()'
 
       - name: Stage-0 two-revision coord upgrade acceptance
-        if: needs.ci-changes.outputs.cli == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        if: needs.ci-changes.outputs.cli == 'true' && (github.event_name == 'workflow_run' || github.event_name == 'workflow_dispatch')
         env:
           SAFEYOLO_RUN_TWO_REVISION_ACCEPTANCE: "1"
           SAFEYOLO_COORD_ACCEPTANCE_BASE_SHA: ${{ github.event.pull_request.base.sha }}
@@ -280,34 +358,38 @@ jobs:
           uv run --frozen pytest cli/tests/test_coord_kernel_upgrade_acceptance.py -v --tb=short
 
       - name: Upload Stage-0 coord acceptance evidence
-        if: needs.ci-changes.outputs.cli == 'true' && (always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'))
+        if: needs.ci-changes.outputs.cli == 'true' && (always() && (github.event_name == 'workflow_run' || github.event_name == 'workflow_dispatch'))
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: coord-stage0-acceptance-${{ matrix.os }}
           path: ${{ runner.temp }}/stage0-acceptance.json
 
       - name: Quick CLI checks
-        if: needs.ci-changes.outputs.cli == 'true' && (github.event_name != 'schedule' && github.event_name != 'workflow_dispatch')
+        if: needs.ci-changes.outputs.cli == 'true' && (github.event_name != 'workflow_run' && github.event_name != 'workflow_dispatch')
         run: |
           uv run --frozen pytest -q cli/tests/test_config.py cli/tests/test_api.py \
             cli/tests/test_sockets.py cli/tests/test_rust_proxy.py
 
       - name: Download production native test inputs
-        if: needs.ci-changes.outputs.cli == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        if: needs.ci-changes.outputs.cli == 'true' && (github.event_name == 'workflow_run' || github.event_name == 'workflow_dispatch')
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
+          run-id: ${{ github.event.workflow_run.id || github.run_id }}
+          github-token: ${{ github.token }}
           name: ${{ runner.os == 'macOS' && 'darwin-host-arm64-production' || 'linux-host-amd64-production' }}
           path: proxy/target/release
 
       - name: Download production guest test inputs
-        if: needs.ci-changes.outputs.cli == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        if: needs.ci-changes.outputs.cli == 'true' && (github.event_name == 'workflow_run' || github.event_name == 'workflow_dispatch')
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
+          run-id: ${{ github.event.workflow_run.id || github.run_id }}
+          github-token: ${{ github.token }}
           name: linux-guest-${{ runner.arch == 'ARM64' && 'arm64' || 'amd64' }}-production
           path: guest/command/target/release
 
       - name: Restore native test executable permissions
-        if: needs.ci-changes.outputs.cli == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        if: needs.ci-changes.outputs.cli == 'true' && (github.event_name == 'workflow_run' || github.event_name == 'workflow_dispatch')
         run: |
           chmod +x proxy/target/release/safeyolo proxy/target/release/safeyolo-coord proxy/target/release/safeyolo-proxy
           chmod +x guest/command/target/release/safeyolo-guest guest/command/target/release/safeyolo-coord
@@ -315,7 +397,7 @@ jobs:
           verify_native_artifacts proxy/target/release guest/command/target/release production "$(host_platform)"
 
       - name: All retained CLI tests overnight
-        if: needs.ci-changes.outputs.cli == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        if: needs.ci-changes.outputs.cli == 'true' && (github.event_name == 'workflow_run' || github.event_name == 'workflow_dispatch')
         env:
           SAFEYOLO_NATIVE_ARTIFACTS: ${{ github.workspace }}/proxy/target/release
           SAFEYOLO_RUST_PROXY: ${{ github.workspace }}/proxy/target/release/safeyolo-proxy

@@ -72,6 +72,24 @@ def project_cli(tmp_path):
     return SimpleNamespace(run=run, executable=executable, environment=environment)
 
 
+@pytest.mark.parametrize("arguments,code,message", [
+    (("status", "project", "--unknown-example", "value"), 2, "Unknown option for project status"),
+    (("rollback", "project"), 2, "safeyolo project rollback NAME PRIOR_APPROVAL_ID"),
+    (("status", "project"), 1, "No such file or directory"),
+])
+@pytest.mark.parametrize("json_output", [False, True])
+def test_public_arguments_are_checked_before_instance_or_guest_setup(project_cli, tmp_path, arguments, code, message, json_output):
+    words = [str(project_cli.executable), "project", *arguments]
+    if json_output:
+        words.append("--json")
+    result = subprocess.run(words, cwd=tmp_path, env=project_cli.environment, input="",
+                            capture_output=True, text=True, timeout=15, check=False)
+    assert result.returncode == code, (result.stdout, result.stderr)
+    assert message in result.stdout + result.stderr
+    assert not (tmp_path / "absent-instance").exists()
+    assert not (tmp_path / "empty-home").exists()
+
+
 def manifest(directory, definitions="", requirements=""):
     folder = directory / ".safeyolo"
     folder.mkdir(exist_ok=True)
