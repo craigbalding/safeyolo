@@ -478,6 +478,38 @@ def test_linux_input_retention_requires_successful_producers_after_test_failure(
     assert not job.get("continue-on-error")
 
 
+@pytest.mark.parametrize("event", ["push", "pull_request"])
+@pytest.mark.parametrize("checks_succeeded", [True, False])
+def test_linux_host_upload_is_unique_and_includes_its_receipt(event, checks_succeeded):
+    steps = rust_workflow()["jobs"]["focused-pr"]["steps"]
+    admitted = []
+    for step in steps:
+        if step.get("with", {}).get("name") != "linux-host-amd64-production":
+            continue
+        condition = step["if"].strip().removeprefix("${{").removesuffix("}}").strip()
+        # Without a status function, Actions requires all preceding steps to pass.
+        if not checks_succeeded and not any(
+            status in condition for status in ("success()", "failure()", "cancelled()", "always()")
+        ):
+            continue
+        for name, value in (("github.event_name", event), ("needs.native-changes.outputs.rust", "true"),
+                            ("steps.linux_host_inputs.outcome", "success"),
+                            ("steps.linux_guest_inputs.outcome", "success")):
+            condition = condition.replace(name, shlex.quote(value))
+        condition = condition.replace("!cancelled()", "'true' == 'true'")
+        result = subprocess.run(["bash", "-e", "-c", f"[[ {condition} ]]"], capture_output=True, text=True)
+        assert result.returncode in (0, 1), result.stderr
+        if result.returncode == 0:
+            admitted.append(step)
+    assert len(admitted) == 1, [step["name"] for step in admitted]
+    assert set(admitted[0]["with"]["path"].splitlines()) == {
+        "proxy/target/release/safeyolo", "proxy/target/release/safeyolo-coord",
+        "proxy/target/release/safeyolo-proxy", "proxy/target/release/native-input.json",
+    }
+    producer = next(step for step in steps if step.get("id") == "linux_host_inputs")
+    assert "--native-input host --save-native-input" in producer["run"]
+
+
 @pytest.mark.parametrize("failure", [None, "identity", "profile", "symbol", "line", "lookup", "panic", "rebuilt"])
 def test_production_diagnostics_check_the_retained_executable_and_panic(tmp_path, failure):
     steps = rust_workflow()["jobs"]["focused-pr"]["steps"]
@@ -708,7 +740,7 @@ sys.exit(23 if os.environ["FIXTURE_FAILURE"] == group else 0)
     return early_factory, outcomes
 
 
-@pytest.mark.parametrize("failure", [None, "build", "fixture"])
+@pytest.mark.parametrize("failure", [None, "build", "receipt", "fixture"])
 def test_quick_coord_fixture_preserves_producer_and_consumer_failures(tmp_path, failure):
     """Run the workflow commands with controlled build and pytest exits."""
     steps = rust_workflow()["jobs"]["focused-pr"]["steps"]
@@ -723,6 +755,13 @@ def test_quick_coord_fixture_preserves_producer_and_consumer_failures(tmp_path, 
                      '[ "$FIXTURE_BUILD_EXIT" = 0 ] || exit "$FIXTURE_BUILD_EXIT"\n'
                      'mkdir -p proxy/target/release\nprintf "fixture binary" > proxy/target/release/safeyolo\n')
     cargo.chmod(0o755)
+    (scripts / "native_package.sh").write_text("host_platform() { echo linux-amd64; }\n")
+    (scripts / "select_blackbox_artifacts.py").write_text(
+        "import json, os, sys\nfrom pathlib import Path\n"
+        'Path("receipt-call").write_text(json.dumps(sys.argv[1:]))\n'
+        'if os.environ["FIXTURE_RECEIPT_EXIT"] != "0": raise SystemExit(31)\n'
+        'Path("proxy/target/release/native-input.json").write_text("controlled receipt\\n")\n'
+    )
     commands = tmp_path / "commands"
     commands.mkdir()
     uv = commands / "uv"
@@ -743,15 +782,25 @@ def test_quick_coord_fixture_preserves_producer_and_consumer_failures(tmp_path, 
         capture_output=True, text=True,
         env=dict(os.environ, PATH=f"{commands}:{os.environ['PATH']}", BASH_ENV=os.devnull,
                  RUNNER_TEMP=str(tmp_path), FIXTURE_BUILD_EXIT="29" if failure == "build" else "0",
-                 FIXTURE_TEST_EXIT="23" if failure == "fixture" else "0", FIXTURE_UV_CALLS=str(calls)),
+                 FIXTURE_RECEIPT_EXIT="31" if failure == "receipt" else "0",
+                 FIXTURE_TEST_EXIT="23" if failure == "fixture" else "0", FIXTURE_UV_CALLS=str(calls),
+                 SAFEYOLO_BUILD_REVISION="a" * 40),
     )
     assert "native preparation" in result.stdout
     # The recorder reports a failed build with exit 1 and retains Cargo's error.
-    assert result.returncode == {None: 0, "build": 1, "fixture": 23}[failure]
+    assert result.returncode == {None: 0, "build": 1, "receipt": 31, "fixture": 23}[failure]
     if failure == "build":
         assert "non-zero exit status 29" in result.stderr
-        assert not calls.exists()
     else:
+        assert json.loads((tmp_path / "receipt-call").read_text()) == [
+            "--native-input", "host", "--save-native-input", "--platform", "linux-amd64",
+            "--profile", "production", "--revision", "a" * 40, "--output", "proxy/target/release",
+        ]
+    if failure in ("build", "receipt"):
+        assert not calls.exists()
+        assert not (tmp_path / "proxy/target/release/native-input.json").exists()
+    else:
+        assert (tmp_path / "proxy/target/release/native-input.json").read_text() == "controlled receipt\n"
         assert calls.read_text().splitlines() == ["run --frozen pytest -q tests/test_proxy_rust_coord_fixture.py"]
         assert "fixture command diagnostic" in result.stderr
 

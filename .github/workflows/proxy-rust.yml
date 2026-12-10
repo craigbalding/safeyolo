@@ -1143,6 +1143,9 @@ jobs:
               scripts/cargo_with_space.sh build --release --manifest-path proxy/Cargo.toml --locked --bin safeyolo --bin safeyolo-coord --bin safeyolo-proxy
               cp proxy/target/release/safeyolo "$RUNNER_TEMP/review-evidence/safeyolo"
             '
+          source scripts/native_package.sh
+          python3 scripts/select_blackbox_artifacts.py --native-input host --save-native-input \
+            --platform "$(host_platform)" --profile production --revision "$SAFEYOLO_BUILD_REVISION" --output proxy/target/release
 
       - name: Test affected circuits contracts after a shared build
         if: needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.circuits_tests == 'true'
@@ -1211,6 +1214,7 @@ jobs:
             proxy/target/release/safeyolo
             proxy/target/release/safeyolo-coord
             proxy/target/release/safeyolo-proxy
+            proxy/target/release/native-input.json
           retention-days: 7
           if-no-files-found: error
       - name: Retain matching Linux guest inputs
@@ -1490,24 +1494,6 @@ jobs:
           path: ${{ runner.temp }}/host-debug
           retention-days: 7
           if-no-files-found: ignore
-
-      - name: Retain matching host runtime inputs
-        if: github.event_name == 'push' && needs.native-changes.outputs.rust == 'true'
-        run: |
-          source scripts/native_package.sh
-          python3 scripts/select_blackbox_artifacts.py --native-input host --save-native-input \
-            --platform "$(host_platform)" --profile production --revision "$SAFEYOLO_BUILD_REVISION" --output proxy/target/release
-      - name: Upload matching host runtime inputs
-        if: github.event_name == 'push' && needs.native-changes.outputs.rust == 'true'
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
-        with:
-          name: linux-host-amd64-production
-          path: |
-            proxy/target/release/safeyolo
-            proxy/target/release/safeyolo-coord
-            proxy/target/release/safeyolo-proxy
-            proxy/target/release/native-input.json
-          if-no-files-found: error
 
       - name: Retain the standalone Coord runtime input
         if: github.event_name == 'push' && needs.native-changes.outputs.rust == 'true'
