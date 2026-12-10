@@ -61,7 +61,7 @@ jobs:
   test-addons:
     needs: [ci-changes, guest-inputs]
     if: ${{ !cancelled() && (needs.ci-changes.result != 'success' || needs.ci-changes.outputs.addons != 'false') }}
-    name: Test Addons (Python ${{ matrix.python-version }})${{ matrix.os != 'ubuntu-latest' && format(' ({0})', matrix.os) || '' }}
+    name: Test Addons (Python ${{ matrix.python-version || '3.12' }})${{ matrix.os && matrix.os != 'ubuntu-latest' && format(' ({0})', matrix.os) || '' }}
     runs-on: ${{ matrix.os }}
     # Quick checks passed in 8m41s and also exhausted 10m at the same source (#1559).
     # Give quick runs headroom; keep scheduled/manual deadlines unchanged.
@@ -198,7 +198,7 @@ jobs:
           --timeout=60 --timeout-method=signal -o faulthandler_timeout=30
 
   test-cli:
-    name: Test CLI${{ matrix.os != 'ubuntu-latest' && format(' ({0})', matrix.os) || '' }}
+    name: Test CLI${{ matrix.os && matrix.os != 'ubuntu-latest' && format(' ({0})', matrix.os) || '' }}
     needs: [ci-changes, guest-inputs]
     if: ${{ !cancelled() && (needs.ci-changes.result != 'success' || needs.ci-changes.outputs.cli != 'false') }}
     strategy:
@@ -364,6 +364,12 @@ jobs:
       - name: Check Python syntax
         if: needs.ci-changes.outputs.lint == 'true'
         run: find cli/src -name "*.py" -exec uv run python -m py_compile {} \;
+
+      - name: Check acceptance tool source bindings when CLI checks are unrelated
+        if: needs.ci-changes.outputs.cli != 'true' && (needs.ci-changes.outputs.lint == 'true' || needs.ci-changes.outputs.site == 'true')
+        run: >-
+          uv run --frozen python -c
+          'import runpy; runpy.run_path("cli/tests/test_host_setup_scripts.py")["test_safeyolo_acceptance_graph_tool_hashes_match_sources"]()'
 
       - name: Test assurance contracts
         if: needs.ci-changes.outputs.lint == 'true'

@@ -188,6 +188,7 @@ pub(crate) struct OperatorEvents {
 pub(crate) async fn operator_events(config: &Path) -> Result<OperatorEvents, Error> {
     event_stream(config, "/admin/events").await
 }
+/// Authenticated local attachment to the same Admin stream as Commander.
 pub(crate) async fn event_stream(config: &Path, path: &str) -> Result<OperatorEvents, Error> {
     tokio::time::timeout(TIMEOUT, async {
         let (socket, host, token) = operator_socket(config).await?;

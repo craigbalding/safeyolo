@@ -566,8 +566,6 @@ async fn helper_reply(
     .await
 }
 
-/// Authenticated local attachment to the same Admin stream as Commander.
-
 trait Stream: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send {}
 impl<T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send> Stream for T {}
 type BoxStream = Box<dyn Stream>;
