@@ -2830,14 +2830,17 @@ dependencies = [
 name = "safeyolo-native-tests"
 version = "0.1.0"
 dependencies = [
+ "hyper",
  "libc",
  "ring",
+ "rusqlite",
  "safeyolo-proxy",
  "serde_json",
  "tempfile",
  "tokio",
  "toml",
  "toml_edit",
+ "uuid",
 ]
 
 [[package]]

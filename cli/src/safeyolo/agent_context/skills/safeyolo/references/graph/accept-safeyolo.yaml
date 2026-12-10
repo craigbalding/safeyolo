@@ -280,7 +280,7 @@ nodes:
         - path: proxy/Cargo.toml
           sha256: 6b191addb53e88879c22235238172de752db8933d945929ec5707e238f09e03a
         - path: proxy/Cargo.lock
-          sha256: 25acda41d651830e5ee3cdbf8abefff6613a62e5f5aa274735bc29c55d23422f
+          sha256: 0838f0d527f165cfe741ef62e0f3e28ec3f8f58d3597bb5bd7249e2a39bf55a4
         - path: proxy/src/lib.rs
           sha256: 765e7d6d4645edff33d004a90ee37e66f08cd926b16de0af4166e433f2338490
         - path: proxy/src/bin/safeyolo.rs
@@ -389,7 +389,7 @@ nodes:
         - path: proxy/Cargo.toml
           sha256: 6b191addb53e88879c22235238172de752db8933d945929ec5707e238f09e03a
         - path: proxy/Cargo.lock
-          sha256: 25acda41d651830e5ee3cdbf8abefff6613a62e5f5aa274735bc29c55d23422f
+          sha256: 0838f0d527f165cfe741ef62e0f3e28ec3f8f58d3597bb5bd7249e2a39bf55a4
         - path: proxy/src/lib.rs
           sha256: 765e7d6d4645edff33d004a90ee37e66f08cd926b16de0af4166e433f2338490
         - path: proxy/src/bin/safeyolo.rs
@@ -720,7 +720,7 @@ nodes:
         - path: proxy/tests/native_operator_cli/watch.rs
           sha256: a3cd4c7f7dea6d061caed082fc1b8e8a0f98a33409faf504b44ad31b485be3ef
         - path: proxy/tests/support/operator_pty.rs
-          sha256: 8c99cdf86284b0fd20a9e26ce10d5d7dce742781834259829ff2dcb25aed6dbe
+          sha256: 14c1269f1722347198c4b8ae33812ab308f7b253b2e02b96088c7b0e5a55cd61
         - path: proxy/tests/native_operator_cli.rs
           sha256: 1a94c95236c5cd20114574a2374a7891bb3e3c23b8bae34303372e377a97ce2a
         - path: proxy/tests/native_coord/federation.rs
@@ -1054,9 +1054,9 @@ nodes:
         - path: tests/blackbox/host/uds_transport.py
           sha256: 3f4c2d9f5cea0a7e63e6bf8a80cb5df1cba86eda021e223a5bd62c1316355eab
         - path: proxy/native-tests/tests/native_host_cli.rs
-          sha256: 8f31b7dad6dae9ce6c2cecc1829266ff8575b09d6efeb1ce2c5e2801fef69e59
+          sha256: 96254e4370235b3089d5d8b2f07cb8f1b57ccd5b4b850d96ea43dc3a3cc6fec4
         - path: proxy/native-tests/Cargo.toml
-          sha256: 0bd340f576dcab8f0f86853dc578ee86608aa7b5c97fdfef230e6c54e7ac059d
+          sha256: 34c5fdf48081dad8f1a77d72cf8ba05af88e867efeb20604a63b2c84f1304b03
         - path: proxy/native-tests/tests/support/native_inputs.rs
           sha256: fd406b0e0e0b916c7947c4057e65c7b22fdd50acf9820ebb9b641f64f99f9023
       setup: "Use the prepared native proxy/platform lane for system evidence. From the checkout root, build matching safeyolo and safeyolo-proxy executables first. Select them with SAFEYOLO_NATIVE_CLI and SAFEYOLO_RUST_PROXY. For an ownership probe, select the affected native_host_cli test in safeyolo-native-tests with the trusted Cargo toolchain and warm target."

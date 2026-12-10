@@ -1,6 +1,6 @@
 //! Command specification checks run with their owning component.
 
-use super::{self as cli_spec, COMMANDS};
+use crate::cli_spec::{self, COMMANDS};
 use std::{
     collections::{BTreeMap, BTreeSet},
     ffi::OsString,

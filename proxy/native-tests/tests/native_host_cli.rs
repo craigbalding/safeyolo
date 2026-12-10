@@ -1127,7 +1127,7 @@ if [ "$4" = entrypoint ] && [ '{pause}' != transport ]; then
 fi
 exec '{binary}' "$@"
 "#,
-                binary = native_inputs::cli()
+                binary = Path::new(&native_inputs::cli()).display()
             ),
         )
         .unwrap();
@@ -4676,7 +4676,7 @@ fn retirement_previews_retention_and_preserves_a_concurrent_saved_writer() {
         &script,
         format!(
             "#!/bin/sh\n'{}' --instance-dir '{}' agent configure bob --memory 777 >/dev/null\n",
-            native_inputs::cli(),
+            Path::new(&native_inputs::cli()).display(),
             root.display()
         ),
     )

@@ -1064,6 +1064,9 @@ def test_overnight_compilation_prepares_shared_outputs_then_keeps_all_release_ta
 def test_overnight_harness_callers_receive_prepared_native_inputs(tmp_path, macos, package_exit):
     job = rust_workflow()["jobs"]["contracts"]
     steps = {step.get("name"): step for step in job["steps"]}
+    native = steps["Test the Rust proxy"]
+    assert native["env"]["SAFEYOLO_NATIVE_CLI"] == "${{ github.workspace }}/proxy/target/release/safeyolo"
+    assert native["env"]["SAFEYOLO_RUST_PROXY"] == "${{ github.workspace }}/proxy/target/release/safeyolo-proxy"
     consumer = steps["Run native proxy component contracts"]
     assert consumer["shell"] == "bash"
     assert "if" not in consumer

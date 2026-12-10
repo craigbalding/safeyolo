@@ -35,7 +35,7 @@ def selected_cli():
 
 @pytest.fixture(scope="module", autouse=True)
 def matching_cli():
-    native_cli(selected_cli(), revision=os.environ.get("SAFEYOLO_BUILD_REVISION"))
+    native_cli(selected_cli(), revision=os.environ.get("SAFEYOLO_BUILD_REVISION"), matching_runtime=True)
 
 
 def discovery_command(instance, *args):
