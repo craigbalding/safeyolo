@@ -41,13 +41,15 @@ COORD_INPUT_PATHS = (
 )
 
 
-def same_runtime_source(producer: str, candidate: str, kind: str) -> bool:
+def same_runtime_source(producer: str, candidate: str, kind: str, *, with_guest_coord: bool = False) -> bool:
     # Share the review tool's treatment of test-only and documentation inputs.
     if str(ROOT) not in sys.path:
         sys.path.insert(0, str(ROOT))
     from tools.review_evidence import source_tree
 
     paths = COORD_INPUT_PATHS if kind == "coord" else ()
+    if with_guest_coord:
+        paths = (*paths, "scripts/build_guest_command.sh")
     return source_tree(ROOT, producer, tests=False, paths=paths, ignore_component_tests=True) == source_tree(ROOT, candidate, tests=False, paths=paths, ignore_component_tests=True)
 
 
@@ -428,7 +430,7 @@ def reuse_native_input(directory: Path, identity: dict, branch: str, *, require_
         source = artifact["workflow_run"]["head_sha"]
         if runtime_only and run["head_repository"]["full_name"] != REPOSITORY:
             continue
-        if runtime_only and not same_runtime_source(source, identity["source_revision"], kind):
+        if runtime_only and not same_runtime_source(source, identity["source_revision"], kind, with_guest_coord=with_guest_coord):
             continue
         artifact_name = artifact["name"]
         artifact_kind = artifact_names[artifact_name]

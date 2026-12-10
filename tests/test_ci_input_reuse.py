@@ -34,7 +34,7 @@ def input_template(tmp_path_factory, request):
     tmp_path = tmp_path_factory.mktemp(f"native-input-{request.param}")
     source = tmp_path / "source"
     (source / "scripts").mkdir(parents=True)
-    for name in ("select_blackbox_artifacts.py", "build_host_packages.py", "native_package.sh"):
+    for name in ("select_blackbox_artifacts.py", "build_host_packages.py", "native_package.sh", "build_guest_command.sh"):
         shutil.copy2(ROOT / "scripts" / name, source / "scripts" / name)
     for tree in ("proxy", "guest/command"):
         (source / tree).mkdir(parents=True)
@@ -198,6 +198,7 @@ def test_input_rows_keep_private_files_and_records(inputs, input_template):
     ("coord", "proxy/operator-cli.json", False),
     ("coord", "proxy/vendor/hyper/src/lib.rs", False),
     ("coord", "proxy/data/inspection/names.txt", False),
+    ("coord", "scripts/build_guest_command.sh", True),
 ])
 def test_fresh_candidate_tests_reuse_only_matching_runtime_inputs(inputs, kind, path, allowed):
     data = inputs
@@ -723,7 +724,7 @@ def test_coord_consumer_downloads_only_the_coord_archive(inputs):
 
 
 @pytest.mark.parametrize("input_template", ["host"], indirect=True)
-@pytest.mark.parametrize("case", ["match", "guest-command-lock", "missing", "source", "failed-parent",
+@pytest.mark.parametrize("case", ["match", "guest-command-lock", "guest-recipe", "missing", "source", "failed-parent",
                                   "failed-job", "settings", "checksum", "legacy"])
 def test_project_caller_reuses_a_qualified_same_source_coord_pair(inputs, case):
     data = inputs
@@ -736,6 +737,14 @@ def test_project_caller_reuses_a_qualified_same_source_coord_pair(inputs, case):
     assert saved.returncode == 0, saved.stderr
     receipt = json.loads((guest / selection.INPUT_RECEIPT).read_bytes())
     payload = {name: (guest / name).read_bytes() for name in selection.native_input_files("guest")}
+    if case == "guest-recipe":
+        recipe = data["source"] / "scripts/build_guest_command.sh"
+        recipe.write_text(recipe.read_text().replace("--bin safeyolo-coord", "--bin safeyolo-coord --config profile.release.opt-level=1"))
+        for arguments in (("git", "add", "."), ("git", "-c", "user.name=Fixture",
+                          "-c", "user.email=fixture@example.test", "commit", "-qm", "guest Coord recipe")):
+            committed = run(*arguments, cwd=data["source"])
+            assert committed.returncode == 0, committed.stderr
+        environment["SAFEYOLO_BUILD_REVISION"] = run("git", "rev-parse", "HEAD", cwd=data["source"]).stdout.strip()
     if case == "guest-command-lock":
         receipt["settings"]["guest_cargo_lock_sha256"] = "0" * 64
     elif case == "settings":
