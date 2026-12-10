@@ -806,7 +806,7 @@ nodes:
         - path: proxy/coord-client/src/process_identity.rs
           sha256: 0e4e5c4eed9103fbef1f4cb4036cd20a2178c35611a8d3a1c7c1e00fd3e15906
         - path: proxy/coord-client/src/coord_supervisor.rs
-          sha256: 207a532850c8b7b99d17ac732667199ed1ba31b22b324f9c41d361f142fd82d9
+          sha256: 1335ba08b6b12f0ecf98023152f09605a98f689c363263fbbd353b64a8b01e92
         - path: proxy/coord-client/src/coord_supervisor/guest.rs
           sha256: dddfc7996a1151bd374f68e62c45a25d552776cf5ee366fcfb8d4c33e4deb794
         - path: proxy/src/coord_supervisor_host.rs
