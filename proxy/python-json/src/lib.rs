@@ -340,3 +340,5 @@ pub fn wipe_json(value: &mut Value) {
         _ => {}
     }
 }
+
+pub mod document;

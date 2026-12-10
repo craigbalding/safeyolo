@@ -1,6 +1,7 @@
 //! Operator command definitions and terminal input.
 
 pub mod cli_spec;
+#[cfg(feature = "operator-output")]
 pub mod operator_output;
 pub mod terminal_input;
 

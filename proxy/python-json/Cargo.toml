@@ -14,3 +14,5 @@ time = { version = "0.3", features = ["parsing", "formatting"] }
 toml_edit = "0.25"
 serde_json = { version = "1", features = ["preserve_order", "arbitrary_precision", "raw_value"] }
 zeroize = "1"
+regex = "1"
+yaml-rust2 = { version = "0.13", default-features = false }
