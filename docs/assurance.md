@@ -173,12 +173,15 @@ PR or issue review link gives Sylab a source for the health update.
 
 ## Current enforcement boundary
 
-[The PR workflow](../.github/workflows/proxy-assurance.yml) checks the exact
-candidate head with base-revision controls and publishes both reports.
-Candidate changes to the checker, rules, map, snapshot, Semgrep ignore file,
-acceptance-tool inputs, workflow files or assurance tests are proposed control
-changes. The job reads those controls from the base checkout. It never executes
-candidate source, dependencies or build scripts. It requests only
+[The PR workflow](../.github/workflows/proxy-assurance.yml) compares the exact
+base and candidate trees. A complete change to regular site publication files
+can skip proxy drift analysis. Classified changes that affect other inputs use
+the base-revision controls and publish both reports. An incomplete comparison
+or an unclassified input fails before analysis. Candidate changes to the
+checker, rules, map, snapshot, Semgrep ignore file, acceptance-tool inputs,
+workflow files or assurance tests are proposed control changes. The job reads
+those controls from the base checkout. It never executes candidate source,
+dependencies or build scripts. It requests only
 `contents: read` and no approval or release credentials.
 
 The workflow and [CODEOWNERS](../.github/CODEOWNERS) files alone do not enforce

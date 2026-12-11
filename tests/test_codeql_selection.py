@@ -10,6 +10,7 @@ import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
+DISPATCH_MANIFEST = "site/_sources/dispatch/2026-08-29.json"
 
 
 def git(root, *args):
@@ -33,6 +34,7 @@ def run_codeql(root, base, event="push", expected_head=None, selector_source=Non
     step = next(step for step in steps if step.get("id") == "select")
     script = root / "scripts/select_codeql_checks.py"
     script.parent.mkdir(exist_ok=True)
+    shutil.copyfile(ROOT / "scripts/select_ci_checks.py", script.parent / "select_ci_checks.py")
     if selector_source is None:
         shutil.copyfile(ROOT / "scripts/select_codeql_checks.py", script)
     else:
@@ -51,6 +53,9 @@ def run_codeql(root, base, event="push", expected_head=None, selector_source=Non
 @pytest.mark.parametrize("path,analyze", [
     ("website/index.html", "false"),
     ("site/dispatch/news.md", "false"),
+    (DISPATCH_MANIFEST, "false"),
+    ("site/_sources/dispatch/2026-8-29.json", "true"),
+    ("site/_sources/other/2026-08-29.json", "true"),
     ("website/assets/site.css", "false"),
     ("website/assets/walkthrough.js", "false"),
     ("website/assets/mark.svg", "false"),
@@ -145,7 +150,7 @@ def test_codeql_fetches_only_the_missing_exact_before_tip(history, multi_commit,
 
 
 @pytest.mark.parametrize("unreadable_origin", [False, True])
-def test_codeql_failed_exact_tip_fetch_keeps_analysis(history, unreadable_origin):
+def test_codeql_failed_exact_tip_fetch_blocks_selection(history, unreadable_origin):
     root, base = history
     (root / "website/index.html").write_text("static update\n")
     git(root, "commit", "-qam", "head")
@@ -156,9 +161,9 @@ def test_codeql_failed_exact_tip_fetch_keeps_analysis(history, unreadable_origin
     else:
         base = "f" * 40
     result, selected = run_codeql(checkout, base)
-    assert result.returncode == 0, result.stderr
-    assert "Cannot fetch the before revision" in result.stdout
-    assert selected == {"analyze": "true"}
+    assert result.returncode == 1, result.stderr
+    assert "Cannot fetch the before revision" in result.stderr
+    assert selected == {}
     assert git(checkout, "cat-file", "--batch-all-objects", "--batch-check=%(objecttype)").splitlines().count("commit") == 1
 
 
@@ -177,12 +182,31 @@ def test_codeql_uses_all_paths_beyond_the_event_filter_limit(history, mixed):
     assert json.loads(result.stdout)["changed_paths"] == 310 + mixed
 
 
-@pytest.mark.parametrize("base", ["", "0" * 40, "unavailable", "HEAD"])
-def test_codeql_missing_or_empty_diff_keeps_analysis(history, base):
+@pytest.mark.parametrize("base", ["", "0" * 40, "unavailable"])
+def test_codeql_incomplete_push_diff_blocks_selection(history, base):
     root, _ = history
     result, selected = run_codeql(root, base)
+    assert result.returncode == 1, result.stderr
+    assert selected == {}
+
+
+def test_codeql_complete_empty_push_diff_skips_analysis(history):
+    root, base = history
+    result, selected = run_codeql(root, base)
     assert result.returncode == 0, result.stderr
-    assert selected == {"analyze": "true"}
+    assert selected == {"analyze": "false"}
+
+
+def test_codeql_push_blocks_a_mixed_change_with_an_unclassified_input(history):
+    root, base = history
+    (root / "website/index.html").write_text("copy change\n")
+    (root / "unclassified-root-input").write_text("unknown\n")
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "mixed change")
+    result, selected = run_codeql(root, base)
+    assert result.returncode == 1, result.stderr
+    assert "unclassified CI input" in result.stderr
+    assert selected == {}
 
 
 @pytest.mark.parametrize("event", ["pull_request", "schedule"])
@@ -193,6 +217,98 @@ def test_codeql_pr_and_schedule_keep_full_analysis(history, event):
     result, selected = run_codeql(root, base, event)
     assert result.returncode == 0, result.stderr
     assert selected == {"analyze": "true"}
+
+
+@pytest.mark.parametrize(("event", "extra", "analyze"), [
+    ("push", None, "false"),
+    ("pull_request", None, "true"),
+    ("push", "python", "true"),
+    ("push", "symlink", "true"),
+])
+def test_dispatch_publication_keeps_python_and_nonregular_inputs_in_scope(history, event, extra, analyze):
+    root, base = history
+    manifest = root / DISPATCH_MANIFEST
+    manifest.parent.mkdir(parents=True)
+    if extra == "symlink":
+        manifest.symlink_to("source.py")
+    else:
+        shutil.copyfile(ROOT / DISPATCH_MANIFEST, manifest)
+    page = root / "site/dispatch/2026-08-29.md"
+    page.parent.mkdir()
+    shutil.copyfile(ROOT / "site/dispatch/2026-08-29.md", page)
+    if extra == "python":
+        (root / "site/source.py").write_text("print('Python input')\n")
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "dispatch publication")
+    result, selected = run_codeql(root, base, event)
+    assert result.returncode == 0, result.stderr
+    assert selected == {"analyze": analyze}
+
+
+@pytest.mark.parametrize("change,static_only", [
+    ("publication", "true"),
+    ("python", "false"),
+    ("symlink", "false"),
+    ("missing-head", None),
+    ("unknown-mixed", None),
+    ("older-base", "false"),
+    ("changed-control", "false"),
+])
+def test_proxy_drift_scope_reads_only_trusted_code_and_exact_checkout_trees(history, tmp_path_factory, change, static_only):
+    root, _ = history
+    checkouts = tmp_path_factory.mktemp("drift-checkouts")
+    tools = root / "scripts"
+    tools.mkdir()
+    module = tools / "select_codeql_checks.py"
+    shutil.copyfile(ROOT / "scripts/select_ci_checks.py", tools / "select_ci_checks.py")
+    if change == "older-base":
+        module.write_text("def select_codeql(diff, event):\n    return True\n")
+    else:
+        shutil.copyfile(ROOT / "scripts/select_codeql_checks.py", module)
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "trusted controls")
+    base = git(root, "rev-parse", "HEAD")
+    # Independent shallow stores, as used by the real workflow.
+    git(root, "clone", "--quiet", "--depth=1", root.as_uri(), str(checkouts / "trusted"))
+    git(root, "clone", "--quiet", "--depth=1", root.as_uri(), str(checkouts / "candidate"))
+    candidate = checkouts / "candidate"
+    # Change the source repo, then fetch the new tree into its separate candidate checkout.
+    page = root / "website/index.html"
+    if change == "symlink":
+        page.unlink()
+        page.symlink_to("source.py")
+    else:
+        page.write_text("copy update\n")
+    if change == "python":
+        (root / "website/source.py").write_text("print('Python input')\n")
+    if change == "unknown-mixed":
+        (root / "unclassified-root-input").write_text("unknown\n")
+    if change == "changed-control":
+        module.write_text("raise AssertionError('candidate code must never run')\n")
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "candidate source")
+    head = git(root, "rev-parse", "HEAD")
+    git(candidate, "fetch", "--quiet", "--depth=1", "origin", head)
+    git(candidate, "checkout", "--quiet", "--detach", head)
+    workflow = yaml.safe_load((ROOT / ".github/workflows/proxy-assurance.yml").read_text())
+    steps = workflow["jobs"]["source-drift"]["steps"]
+    scope = next(step for step in steps if step.get("id") == "scope")
+    output = checkouts / "scope-output"
+    result = subprocess.run(
+        ["bash", "-e", "-c", scope["run"]], cwd=checkouts, capture_output=True, text=True,
+        env=dict(os.environ, GITHUB_WORKSPACE=str(checkouts), GITHUB_OUTPUT=str(output),
+                 EXPECTED_BASE=base, EXPECTED_HEAD="f" * 40 if change == "missing-head" else head,
+                 BASH_ENV=os.devnull),
+    )
+    if static_only is None:
+        assert result.returncode == 1, result.stderr
+        assert not output.exists()
+        assert "Cannot select CI checks" in result.stderr
+    else:
+        assert result.returncode == 0, result.stderr
+        assert output.read_text() == f"static_only={static_only}\n"
+    assert all(steps[i]["if"] == "steps.scope.outputs.static_only != 'true'" for i in (-4, -3, -2))
+    assert steps[-1]["if"] == "always() && steps.scope.outputs.static_only == 'false'"
 
 
 @pytest.mark.parametrize("reverse", [False, True])

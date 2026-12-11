@@ -1,60 +1,13 @@
 use sha2::{Digest, Sha256};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 #[path = "../scripts/rust_build_identity.rs"]
 mod build_identity;
 
-fn sources(path: &Path, paths: &mut Vec<PathBuf>) {
-    for entry in std::fs::read_dir(path).expect("read implementation sources") {
-        let path = entry.expect("source entry").path();
-        if path.is_dir() {
-            sources(&path, paths);
-        } else if path.extension().is_some_and(|extension| extension == "rs")
-            || path.file_name().is_some_and(|name| name == "Cargo.toml")
-        {
-            paths.push(path);
-        }
-    }
-}
+mod definition_inputs;
 
 fn main() {
-    // The installed definitions include validators and availability owners,
-    // including source edits that have not yet received a Git commit.
-    let mut paths = vec![
-        PathBuf::from("Cargo.toml"),
-        PathBuf::from("Cargo.lock"),
-        PathBuf::from("build.rs"),
-        PathBuf::from("operator-cli.json"),
-        PathBuf::from("data/host_names/nameprep.json"),
-        PathBuf::from("data/credential_guard/catalogue.json"),
-        PathBuf::from("operator_cli_codegen.rs"),
-        PathBuf::from("../scripts/rust_build_identity.rs"),
-        PathBuf::from("../host-executor/Cargo.toml"),
-        PathBuf::from("project/Cargo.toml"),
-        PathBuf::from("python-json/Cargo.toml"),
-        PathBuf::from("github-checks/Cargo.toml"),
-    ];
-    sources(Path::new("src"), &mut paths);
-    sources(Path::new("coord-client/src"), &mut paths);
-    sources(Path::new("coord/src"), &mut paths);
-    paths.extend([
-        PathBuf::from("coord-client/Cargo.toml"),
-        PathBuf::from("coord/Cargo.toml"),
-    ]);
-    sources(Path::new("vendor"), &mut paths);
-    // Host package/schema types and their validators also back installed
-    // capability discovery. Their changes must stale prior definition inputs.
-    sources(Path::new("../host-executor/src"), &mut paths);
-    sources(Path::new("project/src"), &mut paths);
-    sources(Path::new("coord-timeline/src"), &mut paths);
-    paths.push(PathBuf::from("coord-timeline/Cargo.toml"));
-    paths.push(PathBuf::from("coord-timeline/src/schema.sql"));
-    sources(Path::new("python-json/src"), &mut paths);
-    sources(Path::new("github-checks/src"), &mut paths);
-    for name in ["names.txt", "unicode.json"] {
-        paths.push(PathBuf::from("data/inspection").join(name));
-    }
-    paths.sort();
+    let paths = definition_inputs::paths(Path::new("."));
     let mut hash = Sha256::new();
     println!("cargo:rerun-if-changed=src");
     println!("cargo:rerun-if-changed=vendor");

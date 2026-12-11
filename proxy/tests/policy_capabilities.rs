@@ -314,46 +314,24 @@ async fn current_permissions_readiness_and_undisclosed_targets_remain_distinct()
     fixture.stop().await;
 }
 
+#[path = "../definition_inputs.rs"]
+mod definition_inputs;
+
 #[test]
 fn compiled_definition_version_tracks_operation_source_and_schema_changes() {
     use ring::digest::{Context, SHA256};
-    use std::path::{Path, PathBuf};
-    fn files(directory: &Path, paths: &mut Vec<PathBuf>) {
-        for entry in fs::read_dir(directory).unwrap() {
-            let path = entry.unwrap().path();
-            if path.is_dir() {
-                files(&path, paths)
-            } else if path.extension().is_some_and(|extension| extension == "rs")
-                || path.file_name().is_some_and(|name| name == "Cargo.toml")
-            {
-                paths.push(path)
-            }
-        }
-    }
+    use std::path::Path;
+
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let mut paths = vec![
-        root.join("Cargo.toml"),
-        root.join("Cargo.lock"),
-        root.join("build.rs"),
-        root.join("../scripts/rust_build_identity.rs"),
-        root.join("../host-executor/Cargo.toml"),
-    ];
-    files(&root.join("src"), &mut paths);
-    files(&root.join("vendor"), &mut paths);
-    files(&root.join("../host-executor/src"), &mut paths);
-    paths.sort();
+    let paths = definition_inputs::paths(root);
+    assert!(paths.iter().any(|path| path.starts_with("coord-client/")));
+    assert!(!paths.iter().any(|path| path.starts_with("coord/")));
     let fingerprint = |change: bool| {
         let mut context = Context::new(&SHA256);
         for path in &paths {
-            context.update(
-                path.strip_prefix(root)
-                    .unwrap()
-                    .to_str()
-                    .unwrap()
-                    .as_bytes(),
-            );
+            context.update(path.to_str().unwrap().as_bytes());
             context.update(&[0]);
-            let source = fs::read(path).unwrap();
+            let source = fs::read(root.join(path)).unwrap();
             if change && path.ends_with("policy/native.rs") {
                 let text = String::from_utf8(source).unwrap();
                 assert!(text.contains("    Block,"));

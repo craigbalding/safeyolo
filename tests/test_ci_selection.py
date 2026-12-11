@@ -145,7 +145,9 @@ def test_codeql_inputs_select_focused_checks_without_native_producers(history, p
     (["proxy/src/policy/budgets.rs", "proxy/src/http.rs"], {"rust": "true", "policy_tests": "true"}),
     (["proxy/coord-client/src/coord_tools.rs", "proxy/src/http.rs"], {"rust": "true", "coord_tests": "true", "macos": "true"}),
     (["proxy/src/flow_store/Cargo.toml"], dict.fromkeys(("rust", "guest", "macos", "linux", "executor", "policy_tests", "coord_tests", "project_tests", "project_launch_tests"), "true")),
-    (["proxy/coord/Cargo.toml"], dict.fromkeys(("rust", "guest", "macos", "linux", "executor", "policy_tests", "coord_tests", "project_tests", "project_launch_tests"), "true")),
+    (["proxy/coord/Cargo.toml"], {"coord_tests": "true", "coord": "true"}),
+    (["proxy/coord/Cargo.toml", "proxy/coord/src/main.rs"], {"coord_tests": "true", "coord": "true"}),
+    (["proxy/coord/Cargo.toml", "proxy/Cargo.lock"], dict.fromkeys(("rust", "guest", "macos", "linux", "executor", "policy_tests", "coord_tests", "project_tests", "project_launch_tests"), "true")),
     (["site/index.md"], {}),
     (["proxy/Cargo.lock"], dict.fromkeys(("rust", "guest", "macos", "linux", "executor", "policy_tests", "coord_tests", "project_tests", "project_launch_tests"), "true")),
     (["unclassified-build-input"], None),
@@ -179,6 +181,24 @@ def test_native_routing_keeps_component_and_shared_consumers(history, paths, exp
     assert run_native(root, base) == expected
     if with_website:
         assert run_general(root, base)[0]["site"] == "true"
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request"])
+@pytest.mark.parametrize("with_website", [False, True])
+def test_standalone_coord_manifest_selects_lint_and_focused_coord(history, event, with_website):
+    root, base = history
+    manifest = root / "proxy/coord/Cargo.toml"
+    manifest.parent.mkdir(parents=True)
+    manifest.write_text("candidate\n")
+    if with_website:
+        (root / "website/index.html").write_text("candidate\n")
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "standalone Coord manifest")
+    assert run_general(root, base, event)[0] == {
+        "cli": "false", "addons": "false", "lint": "true", "site": str(with_website).lower(),
+        "codeql_tests": "false", "native_input_tests": "false",
+    }
+    assert run_native(root, base, event) == {"coord_tests": "true", "coord": "true"}
 
 
 def test_shared_general_selector_remains_a_native_pr_input():
