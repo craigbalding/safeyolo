@@ -7,6 +7,7 @@ publish = false
 license-file = "../../LICENSE"
 
 [dependencies]
+safeyolo-supervisor-report = { path = "../supervisor-report" }
 time = { version = "0.3", features = ["parsing"] }
 serde = { version = "1", features = ["derive"] }
 ring = "0.17"

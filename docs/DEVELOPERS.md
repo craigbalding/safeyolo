@@ -302,17 +302,87 @@ tests also use `SAFEYOLO_COORD_TEST_BINARY` and check its source and profile.
 Cargo compiles every binary in a package for an integration target. An explicit
 `--test` filter alone does not isolate a production proxy build.
 
+The `proxy/native-tests` package owns the remaining desktop, host-entry,
+discovery and private vault witnesses. It uses the real production proxy
+library without enabling that library's unit-test dependency features.
+The root library retains its SQL trace tests and their required features.
+Command specification checks run in `safeyolo-operator-cli`. First-use and
+discovery command journeys run in `tests/proxy_contracts/test_native_human_cli.py`.
+
+From the repository root, first build matching host inputs with the build
+command above. Select those existing executables before running the native
+witnesses. The test package does not build replacement executables:
+
+```sh
+export SAFEYOLO_NATIVE_CLI="$PWD/proxy/target/release/safeyolo"
+export SAFEYOLO_RUST_PROXY="$PWD/proxy/target/release/safeyolo-proxy"
+scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-native-tests
+```
+
+Expected result: the native witnesses pass. Changes to these Rust witnesses
+compile their test executables. Changes to the Python journeys use the selected
+matching executables without compiling Rust.
+
 An isolated `proxy/src/policy/budgets.rs` edit builds only `safeyolo-proxy`
-and runs the Agent API and CONNECT budget contracts. A Coord client edit runs
-the client library tests and the matching wire journeys. Website content adds
-its site check without changing the affected native route. Shared build inputs,
-mixed native changes and unknown paths retain the wider selected checks.
+and runs the Agent API and CONNECT budget contracts. An edit confined to the
+status contract uses this same policy job and its matching proxy reuse.
+A Coord client edit runs the client library tests and the matching wire journeys.
+If policy and Coord inputs change together, their Linux contracts use the same
+host producer. An unchanged standalone Coord input can be reused when budget
+source invalidates the combined host input. Changed Coord source keeps its
+affected build and separate guest Coord build.
+Policy changes combined with storage components or their private tests run both
+focused jobs without guest preparation. The same jobs handle policy, Coord and
+storage changes together. Edited MCP contracts stay in the native consumer.
+Website content adds its site check
+without changing the affected native route. Shared build inputs, other mixed
+native changes and unknown paths retain the wider selected checks.
 Affected budget and direct MCP tests still run when shared code requires that
 wider build. They use its matching executables. Coord changes also retain the
 applicable macOS checks. Scheduled
 and manual integration runs keep the full contract coverage. A Linux guest
 Coord build can use `scripts/build_guest_command.sh --coord-only`; the default
 command still builds both guest executables.
+
+The broad Linux job gives API, component and lifecycle boundaries separate
+ten-minute steps. Component tests share one Cargo invocation to avoid repeated
+feature-specific builds. That invocation retains library tests, integration
+tests, examples and documentation tests. A normal failed check can still save
+settled workspace outputs. Linux cache pruning first checks for remaining Cargo,
+compiler and target processes. Active processes or an incomplete process check
+skip pruning and saving. Cancelled jobs do not save workspace outputs.
+
+A control-digest update in `tools/assurance/accepted.json` keeps the affected native
+route only when each changed digest matches its map, checker or workflow and all
+product snapshot fields are unchanged. Changes confined to the assurance checker,
+its tests, matching control pins and documentation keep Lint and the existing
+trusted assurance checks at their normal triggers. These routes omit unrelated
+CLI, Addons, native and guest preparation. Other
+assurance paths and product snapshot changes retain broader qualification.
+The trusted checksum and independent blackbox checks
+still run. Changes confined to general CI job admission keep CLI and Addons checks
+without rebuilding unchanged native producers. Artifact receivers, validation
+commands, shared settings and unknown workflow changes keep their proof.
+Budget and digest selection use the Python standard library. Each selector
+prepares a frozen, hash-checked PyYAML-only environment when `ci.yml` changes.
+If that setup fails, comparison keeps broader checks. Neither selector
+installs the development dependency group for selection.
+Quick Addons checks run receipt, workflow and cutover-ledger controls first.
+The native job also checks current ledger paths before expensive preparation,
+using its existing Python environment. Each job runs the ledger check once. Host package and
+public installer fixtures run when package inputs or consumers change.
+The Hyperlight adapter follows its own source, shared tools and protocol
+consumers; full integration runs retain its checks.
+
+Ubuntu native checks reclaim the Android SDK only below 35 GiB of free space.
+This allows the 20 GiB Cargo reserve plus the largest sampled build growth,
+rounded to 15 GiB. Cargo still checks its reserve during compilation.
+Patched gVisor caches also bind the runner system, C compiler and linker.
+The complete runtime checks and packaged qualification remain required.
+To retain diagnostic development runtimes, select `debug_runtimes` in a full
+manual native contract run with `packages_only` disabled. The existing debug
+recipe checks source, platform, helper and digests before upload. Ordinary
+pushes and scheduled runs do not build these diagnostic copies.
 
 The installed CLI reads `config.toml` and `policy.toml` from its selected
 root. It selects that root's binaries, helper assets and process records.
@@ -417,7 +487,7 @@ changed component during development. For example, from the repository root:
 ```sh
 scripts/cargo_with_space.sh test --locked --manifest-path proxy/src/audit/Cargo.toml
 scripts/cargo_with_space.sh test --locked --manifest-path proxy/Cargo.toml \
-  -p safeyolo-circuits -p safeyolo-guest-archive -p safeyolo-boot
+  -p safeyolo-circuits -p safeyolo-guest-archive -p safeyolo-guest-oci -p safeyolo-boot
 scripts/cargo_with_space.sh test --locked --manifest-path proxy/Cargo.toml \
   -p safeyolo-flow-store -p safeyolo-request-trace
 ```
@@ -441,6 +511,52 @@ Overnight checks keep the full workspace selection.
 The storage job uses the development profile without debug information. These
 checks exercise logic and caller composition; release qualification remains in
 the existing integration jobs.
+
+The `safeyolo-guest-oci` crate owns the shared OCI manifest parser and the
+`verify_guest_oci` example. The guest archive and proxy reexport that same parser.
+Staging, promotion, scheduled inputs and installed smoke checks build the example
+with `-p safeyolo-guest-oci`. They do not compile the archive installer or proxy.
+
+The circuit, timeline and project reconciliation routes run their direct Python
+contracts against production host executables. Circuit implementation or settings
+changes run the circuit crate tests and build only the host CLI and proxy. Timeline
+storage, SQL and monitor changes run the timeline and shared report tests and build
+those same host consumers. The Coord client uses `safeyolo-supervisor-report` for
+its report wire and validation; it does not depend on timeline storage or monitor
+rendering. The shared report contract still requires both consumers. Coord source
+changes retain Linux, macOS, MCP and musl qualification.
+
+Python-only circuit, timeline, project and MCP test changes run the candidate tests
+on qualified matching binaries. These routes invoke no Cargo build or test. Reuse
+checks the original successful default-branch producer, source inputs, platform,
+profile, compiler, flags and file hashes. Source equivalence uses the existing
+Review evidence source selection and excludes private component tests. General
+review build and test fingerprints keep their existing meaning. Coord additionally uses its dependency crates and
+embedded inputs, including the shared report and vendored dependencies. Test-only
+results never qualify shipping packages. If no matching runtime input exists, the
+job builds only the affected host runtime. It does not prepare a guest command,
+package or unrelated runtime. Private circuit
+and report Rust tests compile only their owning component. Site validator changes
+run their component unit tests. The existing publication workflows build and run
+`safeyolo-site`, without the host proxy, Coord, guest command or runtime packaging.
+
+Project reconciliation changes keep the native CLI argument and real policy-owner
+checks. The public argument checks need no instance or guest. Changes to guest
+launch, deployment lifecycle or shared inputs keep their wider qualification.
+Mixed and unknown changes retain the wider build and affected direct checks.
+Coord-only runtime consumers first select the small Coord artifact. The complete
+host artifact remains available to consumers that need all three executables.
+
+On a default-branch push, the standalone executor can reuse a passed contract
+check from its merged pull request. The source inputs, workflow, target, compiler,
+flags and downloaded artifact identity must match. A missing match runs the
+contract. The push still builds and verifies its own exact-source archive.
+
+Independent executor archives follow their own manifest, lockfile, compiler,
+shared build helpers and embedded files; an independent proxy or guest lockfile
+change does not select those archives. General CI owns the repeated harness,
+workflow, action-pin and sinkhole checks. Native product checks keep their separate
+binary and runtime consumers.
 
 The native configuration and composite boot consumers link the production
 library through ordinary integration targets:
@@ -558,8 +674,9 @@ Linux library acquisition tests use the built CLI to validate imported rootfs
 metadata inside the archive-coordinate namespace. Build `safeyolo` with the selected profile, then set
 `SAFEYOLO_NATIVE_CLI` to its absolute path when running those tests. Both Rust
 CI lanes supply this input.
-The input producers and native checks share the existing quick-job dependency
-cache namespace for each profile. The pinned cache action still separates
+The input producers and full native checks share the existing quick-job
+dependency cache namespace for each profile. Focused component routes use their
+own profile and job cache namespaces. The pinned cache action still separates
 operating systems, architectures, Rust toolchains, flags and lockfile inputs.
 
 Normal and isolated candidates use the same wrapper:
@@ -665,6 +782,13 @@ or explicitly retired with its receipt. Source, fixtures, patches and review
 reports remain untouched.
 
 ### Retain production packages in CI
+
+The `Native test inputs` schedule produces the shared Linux host, guest and
+macOS inputs once. General CI and Native proxy contracts verify the successful
+scheduled parent attempt and check out its exact source before their independent
+tests. Manual runs keep their existing producer and package controls. General CI
+builds the Linux OCI verifier in its own job because only Test Addons downloads
+that example. Native contracts do not wait for the verifier.
 
 The shared `guest-test-inputs.yml` jobs check retained host and guest executable
 artifacts before compilation. Reuse requires the exact source, platform, profile,
@@ -1298,9 +1422,11 @@ path refusal and cleanup checks. They require tmux. The source-only check in
 `tests/test_native_runtime_dependency.py` also needs no Rust compilation.
 On macOS, the Lab case also consumes the matching Linux guest Coord artifact
 from `SAFEYOLO_GUEST_ARTIFACTS`, or `guest/command/target/release` by default.
-Required quick Python checks run the package-fixture group beside the workflow
-group, with separate temporary roots. The job waits for both groups and fails
-if either group fails. The required job name and test selection remain in place.
+Required quick Python checks run affected receipt and workflow controls first.
+When package inputs or consumers change, the package-fixture group runs beside
+the remaining workflow checks, with separate temporary roots. The job waits
+for both selected groups and fails if either group fails. Scheduled and manual
+runs retain the full suites and the required job name stays the same.
 
 **Test credential detection:**
 ```bash

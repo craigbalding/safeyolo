@@ -6,6 +6,7 @@ import argparse
 import hashlib
 import importlib.util
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -101,6 +102,15 @@ def test_native_ci_records_a_fresh_build_after_restoring_cached_records(built, m
         'exec cc native.c -o proxy/target/release/safeyolo\n'
     )
     build_command.chmod(0o755)
+    # The receipt contract has separate controls. This fixture exercises the
+    # recorder around a real C build, including the producer's receipt call.
+    (repository / "scripts/native_package.sh").write_text(
+        'host_platform() { printf "fixture-native\\n"; }\n'
+        'write_native_input_receipt() { :; }\n'
+    )
+    (repository / "scripts/select_blackbox_artifacts.py").write_text(
+        '# Artifact selection has its own controls; exercise the recorder here.\n'
+    )
     (repository / ".gitignore").write_text("proxy/target/\n")
     built.git("add", ".")
     built.git("commit", "-qm", "native CI build fixture")
@@ -122,9 +132,10 @@ def test_native_ci_records_a_fresh_build_after_restoring_cached_records(built, m
     (commands / "python3").symlink_to(sys.executable)
     monkeypatch.setenv("PATH", str(commands) + ":" + str(Path(shutil.which("cc")).parent) + ":/usr/bin:/bin")
     monkeypatch.setenv("RUNNER_TEMP", str(built.share))
+    monkeypatch.setenv("BASH_ENV", os.devnull)
     for name in (
-        "Build the native CLI for recovery and Dispatch checks",
-        "Validate the Dispatch publication tree",
+        "Build Linux production inputs",
+        "Record the native CLI contract witness",
     ):
         result = subprocess.run(["bash", "-e", "-c", steps[name]["run"]], cwd=repository,
                                 capture_output=True, text=True, timeout=30)
@@ -208,9 +219,12 @@ def test_missing_changed_or_unbound_evidence_blocks(built, damage):
         verify(built)
 
 
-def test_test_only_commit_reuses_runtime_but_requires_current_test_result(built):
+@pytest.mark.parametrize("name", ["tests/test_contract.py", "proxy/native-tests/tests/native_host_cli.rs", "proxy/native-tests/Cargo.toml"])
+def test_test_only_commit_reuses_runtime_but_requires_current_test_result(built, name):
     before = built.binary.stat().st_mtime_ns
-    (built.repository / "tests/test_contract.py").write_text("changed contract\n")
+    path = built.repository / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("changed contract\n")
     built.git("add", ".")
     built.git("commit", "-qm", "test change")
     new_head = built.git("rev-parse", "HEAD")
@@ -233,12 +247,15 @@ def test_changed_production_or_embedded_inputs_cannot_reuse_old_binary(built, na
         verify(built, built.git("rev-parse", "HEAD"))
 
 
-def test_compiled_test_input_is_kept_when_recording_a_test_executable(built):
+@pytest.mark.parametrize("name", ["proxy/tests/contract.rs", "proxy/native-tests/tests/native_host_cli.rs"])
+def test_compiled_test_input_is_kept_when_recording_a_test_executable(built, name):
     data = json.loads(built.build.read_text())
     data["test_binary"] = True
     data["inputs_sha256"] = review.source_tree(built.repository, built.head, tests=True)
     built.build.write_text(json.dumps(data))
-    (built.repository / "proxy/tests/contract.rs").write_text("new native assertion\n")
+    path = built.repository / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("new native assertion\n")
     built.git("add", ".")
     built.git("commit", "-qm", "compiled test changed")
     result = run("test", "--repository", built.repository, "--build", built.build,

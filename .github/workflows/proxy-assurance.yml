@@ -14,7 +14,7 @@ jobs:
     timeout-minutes: 25
     steps:
       # The base supplies the checker, rules, map, snapshot and locked tools.
-      # Candidate files are copied only as parser input. Nothing from the
+      # Candidate files are read only as data. Nothing from the
       # candidate checkout is built, imported or run in this job.
       - name: Check out trusted base
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -41,18 +41,48 @@ jobs:
           test -f trusted/tools/assurance/check.py
           test -f trusted/tools/assurance/accepted.json
 
+      - name: Compare assurance inputs with the trusted base
+        id: scope
+        working-directory: candidate
+        run: |
+          if python3 -I - <<'PY'
+          import runpy
+          import sys
+          from pathlib import Path
+
+          trusted = Path('../trusted').resolve(strict=True)
+          checker = runpy.run_path(str(trusted / 'tools/assurance/check.py'))
+
+          def hashes(root):
+              paths = set().union(*(checker[name](root) for name in
+                                    ('source_paths', 'input_paths', 'control_paths')))
+              return checker['file_hashes'](root, paths)
+
+          sys.exit(0 if hashes(trusted) == hashes(Path.cwd()) else 1)
+          PY
+          then
+            echo 'analyze=false' >> "$GITHUB_OUTPUT"
+            echo 'Assurance source, input and control files are unchanged; omit product analysis.'
+          else
+            echo 'analyze=true' >> "$GITHUB_OUTPUT"
+            echo 'Assurance inputs changed or could not be compared; run product analysis.'
+          fi
+
       - name: Install pinned analysis tools from trusted base
+        if: steps.scope.outputs.analyze != 'false'
         uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
         with:
           version: "0.9.24"
           prune-cache: true
 
       - name: Set up Python and Semgrep
+        if: steps.scope.outputs.analyze != 'false'
         run: |
           uv python install 3.12
           uv sync --frozen --group static --project trusted/tools/acceptance --python 3.12
 
       - name: Analyze the candidate as source data
+        if: steps.scope.outputs.analyze != 'false'
         run: |
           set +e
           trusted/tools/acceptance/.venv/bin/python -I trusted/tools/assurance/check.py check \
@@ -66,7 +96,7 @@ jobs:
           exit "$result"
 
       - name: Publish the drift report
-        if: always()
+        if: always() && steps.scope.outputs.analyze != 'false'
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: proxy-assurance-${{ github.event.pull_request.head.sha }}

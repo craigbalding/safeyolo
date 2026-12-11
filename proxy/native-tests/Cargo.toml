@@ -1,0 +1,22 @@
+[package]
+name = "safeyolo-native-tests"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.94"
+publish = false
+license-file = "../../LICENSE"
+
+# Keep process and real Config/Proxy witnesses separate from the proxy library's
+# private unit-test features. These tests use explicitly selected host binaries.
+[dev-dependencies]
+safeyolo-proxy = { path = ".." }
+hyper = "1.11"
+libc = "0.2"
+ring = "0.17"
+rusqlite = { version = "=0.41.0", default-features = false, features = ["bundled"] }
+serde_json = { version = "1", features = ["preserve_order", "arbitrary_precision", "raw_value"] }
+tempfile = "3"
+tokio = { version = "1", features = ["io-util", "macros", "net", "process", "rt-multi-thread", "sync", "time"] }
+toml = "1.1"
+toml_edit = "0.25"
+uuid = { version = "1", features = ["v4"] }

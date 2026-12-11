@@ -8,7 +8,7 @@ use serde::de::{
 };
 use serde_json::value::RawValue;
 
-use crate::Error;
+pub type Error = Box<dyn std::error::Error + Send + Sync>;
 
 pub const REPOSITORY: &str = "ghcr.io/craigbalding/safeyolo-guest";
 pub const SOURCE: &str = "https://github.com/craigbalding/safeyolo";
@@ -672,5 +672,5 @@ pub fn validate_platform_config(
 }
 
 #[cfg(test)]
-#[path = "../../component-tests/guest_archive/oci.rs"]
+#[path = "../component-tests/guest_archive/oci.rs"]
 mod tests;

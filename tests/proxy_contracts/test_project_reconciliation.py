@@ -19,7 +19,7 @@ import tomlkit
 
 from tests.proxy_contracts import test_native_policy_feeds as feeds
 from tests.proxy_contracts import test_project_adoption as adoption
-from tests.proxy_contracts.test_native_coord_operator import terminal
+from tests.proxy_contracts.test_native_coord_operator import terminal, wait_terminal_exit
 from tests.proxy_contracts.test_project_adoption import project
 from tests.proxy_contracts.test_project_lifecycle import setup_existing
 
@@ -57,7 +57,9 @@ def test_room_origin_survives_updates_and_retirement_keeps_live_context(tmp_path
     from tests.proxy_contracts.test_native_factory_cli import prepared
     from tests.proxy_contracts.test_native_project_cli import definition, manifest
 
-    with prepared(tmp_path, _binary_cache, source_fixture=True, link_binaries=True) as (instance, _):
+    with prepared(tmp_path, _binary_cache, source_fixture=True, link_binaries=True,
+                  guest_binaries=("safeyolo-coord",)) as (instance, _):
+        assert not (instance.root / "assets/guest/safeyolo-guest").exists()
         instance.apply(instance.policy.read_text())
         directory = tmp_path / "project"
         directory.mkdir()
@@ -268,8 +270,11 @@ def test_retirement_decision_rejects_a_stale_base(instance, tmp_path):
     assert "selected" in tomllib.loads(current)["project_bindings"]
 
 
-def test_terminal_retirement_carries_context_and_can_defer_then_decline(instance, tmp_path):
-    path = project(tmp_path / "project")
+@pytest.mark.parametrize("host_count", [1, 120], ids=["small-review", "large-review"])
+def test_terminal_retirement_carries_context_and_can_defer_then_decline(instance, tmp_path, host_count):
+    # A large assessment leaves unread output after the status marker.
+    source = '[hosts]\n' + ''.join(f'"host-{index}.test"={{egress="allow"}}\n' for index in range(host_count))
+    path = project(tmp_path / "project", source)
     adopt(instance, review(instance, path, "selected"))
     before = instance.policy.read_bytes()
     with terminal(instance, ["project", "retire", "selected"]) as (process, fd, until):
@@ -279,13 +284,13 @@ def test_terminal_retirement_carries_context_and_can_defer_then_decline(instance
         original = re.search(rb"req-[a-f0-9]{32}", output).group().decode()
         os.write(fd, b"d\n")
         until(b"Status: pending")
-        assert process.wait(timeout=5) == 0
+        assert wait_terminal_exit(process, fd, bytearray(), timeout=5) == 0
     assert instance.policy.read_bytes() == before
     with terminal(instance, ["project", "retire", "selected", "--operation-id", original]) as (process, fd, until):
         until(b"Project decision")
         os.write(fd, b"r\n")
         until(b"Status: rejected")
-        assert process.wait(timeout=5) == 0
+        assert wait_terminal_exit(process, fd, bytearray(), timeout=5) == 0
     assert instance.policy.read_bytes() == before
 
 
@@ -316,7 +321,8 @@ def test_retiring_one_project_preserves_the_peer_and_shared_service_operations(t
 
     source = adoption.BASE + POLICY.replace('[hosts."*"]\negress = "deny"\n', '')
     with _origin("127.0.0.1") as origin, native_instance(
-        tmp_path, source=source, source_fixture=True, link_binaries=True, services=True, agent_api=True,
+        tmp_path, source=source, source_fixture=True, link_binaries=True, guest_assets=False,
+        services=True, agent_api=True,
         parent_proxy=f"http://127.0.0.1:{origin.server_address[1]}",
         service_sources={"proofspot.yaml": SERVICE},
     ) as instance:

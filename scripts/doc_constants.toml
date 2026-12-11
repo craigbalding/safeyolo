@@ -9,6 +9,13 @@
 # phrases over generic ones ("2048 MiB" beats "MiB").
 
 [[assertion]]
+name = "native-runner-cleanup-threshold"
+source = ".github/workflows/proxy-rust.yml"
+pattern = 'cleanup_threshold_gib=(?P<gib>\d+)'
+docs = ["docs/DEVELOPERS.md"]
+must_contain = "SDK only below {gib} GiB"
+
+[[assertion]]
 name = "hyperlight-template-count"
 source = "jobs/hyperlight-host/src/template.rs"
 pattern = 'MAX_ENTRIES: usize = (?P<count>\d+)'

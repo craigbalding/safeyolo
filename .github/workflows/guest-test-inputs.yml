@@ -1,6 +1,8 @@
 name: Native test inputs
 
 on:
+  schedule:
+    - cron: "7 3 * * *"
   workflow_call:
     inputs:
       revision:
@@ -15,9 +17,6 @@ on:
       host_inputs:
         default: true
         type: boolean
-      guest_oci_verifier:
-        default: false
-        type: boolean
       retain_packages:
         default: false
         type: boolean
@@ -26,20 +25,29 @@ permissions:
   contents: read
   actions: read
 
+concurrency:
+  group: native-inputs-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}-${{ inputs.architecture }}-${{ (inputs.profile || 'production') }}
+  cancel-in-progress: true
+
 jobs:
   build:
+    name: ${{ github.event_name == 'schedule' && format('guest-inputs ({0}) / build', matrix.architecture) || 'build' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        architecture: ${{ github.event_name == 'schedule' && fromJSON('["amd64", "arm64"]') || fromJSON(format('["{0}"]', inputs.architecture)) }}
     # Build host executables and acquire tmux on the supported glibc baseline.
-    runs-on: ${{ inputs.architecture == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    runs-on: ${{ matrix.architecture == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     env:
       CARGO_BUILD_JOBS: "1"
-      SAFEYOLO_BUILD_REVISION: ${{ inputs.revision }}
-      SAFEYOLO_BUILD_PROFILE: ${{ inputs.profile }}
+      SAFEYOLO_BUILD_REVISION: ${{ (inputs.revision || github.sha) }}
+      SAFEYOLO_BUILD_PROFILE: ${{ (inputs.profile || 'production') }}
       SAFEYOLO_CARGO_RESERVE_GIB: "10"
       SAFEYOLO_CARGO_SPACE_POLL_SECONDS: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.revision }}
+          ref: ${{ (inputs.revision || github.sha) }}
       - name: Install uv for the existing source-binding check
         uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
         with:
@@ -76,7 +84,7 @@ jobs:
             guest/command -> target
             jobs/hyperlight-host -> target
             jobs/hyperlight-guest -> target
-          shared-key: ${{ inputs.profile }}-focused-pr
+          shared-key: ${{ (inputs.profile || 'production') }}-focused-pr
           cache-bin: false
       - name: Reuse matching Linux guest inputs
         id: reuse_guest
@@ -84,8 +92,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-          INPUT_PLATFORM: linux-${{ inputs.architecture }}
-          REQUIRE_SUCCESSFUL_RUN: ${{ inputs.retain_packages && inputs.profile == 'production' }}
+          INPUT_PLATFORM: linux-${{ matrix.architecture }}
+          REQUIRE_SUCCESSFUL_RUN: ${{ (github.event_name == 'schedule' || inputs.retain_packages) && (inputs.profile || 'production') == 'production' }}
         run: |
           qualification=()
           if [[ "$REQUIRE_SUCCESSFUL_RUN" == true ]]; then qualification+=(--require-successful-run); fi
@@ -118,13 +126,13 @@ jobs:
           done
       - name: Reuse matching Linux host inputs
         id: reuse_host
-        if: inputs.host_inputs && (inputs.architecture == 'amd64' || inputs.retain_packages)
+        if: (github.event_name == 'schedule' || inputs.host_inputs) && (matrix.architecture == 'amd64' || (github.event_name == 'schedule' || inputs.retain_packages))
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-          INPUT_PLATFORM: linux-${{ inputs.architecture }}
-          REQUIRE_SUCCESSFUL_RUN: ${{ inputs.retain_packages && inputs.profile == 'production' }}
+          INPUT_PLATFORM: linux-${{ matrix.architecture }}
+          REQUIRE_SUCCESSFUL_RUN: ${{ (github.event_name == 'schedule' || inputs.retain_packages) && (inputs.profile || 'production') == 'production' }}
         run: |
           qualification=()
           if [[ "$REQUIRE_SUCCESSFUL_RUN" == true ]]; then qualification+=(--require-successful-run); fi
@@ -134,7 +142,7 @@ jobs:
             --platform "$INPUT_PLATFORM" --profile "$SAFEYOLO_BUILD_PROFILE" --revision "$SAFEYOLO_BUILD_REVISION" \
             --branch "$DEFAULT_BRANCH" --output "proxy/target/$directory" "${qualification[@]}"
       - name: Build Linux host test inputs
-        if: inputs.host_inputs && (inputs.architecture == 'amd64' || inputs.retain_packages) && steps.reuse_host.outputs.reused != 'true'
+        if: (github.event_name == 'schedule' || inputs.host_inputs) && (matrix.architecture == 'amd64' || (github.event_name == 'schedule' || inputs.retain_packages)) && steps.reuse_host.outputs.reused != 'true'
         run: |
           options=()
           if [ "$SAFEYOLO_BUILD_PROFILE" = production ]; then options+=(--release); fi
@@ -156,7 +164,7 @@ jobs:
         env:
           REUSED_GUEST: ${{ steps.reuse_guest.outputs.reused }}
           REUSED_HOST: ${{ steps.reuse_host.outputs.reused }}
-          HOST_INPUTS: ${{ inputs.host_inputs && (inputs.architecture == 'amd64' || inputs.retain_packages) }}
+          HOST_INPUTS: ${{ (github.event_name == 'schedule' || inputs.host_inputs) && (matrix.architecture == 'amd64' || (github.event_name == 'schedule' || inputs.retain_packages)) }}
         run: |
           source scripts/native_package.sh
           directory=debug
@@ -172,64 +180,19 @@ jobs:
               --output "proxy/target/$directory"
           fi
       - name: Upload Linux host test inputs
-        if: inputs.host_inputs && (inputs.architecture == 'amd64' || inputs.retain_packages)
+        if: (github.event_name == 'schedule' || inputs.host_inputs) && (matrix.architecture == 'amd64' || (github.event_name == 'schedule' || inputs.retain_packages))
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
-          name: linux-host-${{ inputs.architecture }}-${{ inputs.profile }}
+          name: linux-host-${{ matrix.architecture }}-${{ (inputs.profile || 'production') }}
           path: |
-            proxy/target/${{ inputs.profile == 'production' && 'release' || 'debug' }}/safeyolo
-            proxy/target/${{ inputs.profile == 'production' && 'release' || 'debug' }}/safeyolo-coord
-            proxy/target/${{ inputs.profile == 'production' && 'release' || 'debug' }}/safeyolo-proxy
-            proxy/target/${{ inputs.profile == 'production' && 'release' || 'debug' }}/native-input.json
-          if-no-files-found: error
-
-      - name: Reuse matching Linux guest OCI verifier
-        id: reuse_verifier
-        if: inputs.guest_oci_verifier
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-          INPUT_PLATFORM: linux-${{ inputs.architecture }}
-          REQUIRE_SUCCESSFUL_RUN: ${{ inputs.retain_packages && inputs.profile == 'production' }}
-        run: |
-          qualification=()
-          if [[ "$REQUIRE_SUCCESSFUL_RUN" == true ]]; then qualification+=(--require-successful-run); fi
-          python3 scripts/select_blackbox_artifacts.py --native-input guest-oci-verifier \
-            --platform "$INPUT_PLATFORM" --profile "$SAFEYOLO_BUILD_PROFILE" --revision "$SAFEYOLO_BUILD_REVISION" \
-            --branch "$DEFAULT_BRANCH" --output "$RUNNER_TEMP/guest-oci-verifier" "${qualification[@]}"
-      - name: Build Linux guest OCI verifier
-        if: inputs.guest_oci_verifier && steps.reuse_verifier.outputs.reused != 'true'
-        shell: bash
-        run: |
-          options=()
-          directory=debug
-          if [[ "$SAFEYOLO_BUILD_PROFILE" == production ]]; then options+=(--release); directory=release; fi
-          scripts/cargo_with_space.sh build --manifest-path proxy/Cargo.toml --locked --example verify_guest_oci "${options[@]}"
-          mkdir -p "$RUNNER_TEMP/guest-oci-verifier"
-          install -m 0755 "proxy/target/$directory/examples/verify_guest_oci" "$RUNNER_TEMP/guest-oci-verifier/verify_guest_oci"
-          source scripts/native_package.sh
-          python3 scripts/select_blackbox_artifacts.py --native-input guest-oci-verifier --save-native-input \
-            --platform "$(host_platform)" --profile "$SAFEYOLO_BUILD_PROFILE" --revision "$SAFEYOLO_BUILD_REVISION" \
-            --output "$RUNNER_TEMP/guest-oci-verifier"
-      - name: Check Linux guest OCI verifier executable
-        if: inputs.guest_oci_verifier
-        shell: bash
-        run: |
-          source scripts/native_package.sh
-          native_executable "$RUNNER_TEMP/guest-oci-verifier/verify_guest_oci" "$(host_platform)"
-      - name: Upload Linux guest OCI verifier
-        if: inputs.guest_oci_verifier
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
-        with:
-          name: linux-guest-oci-verifier-${{ inputs.architecture }}-${{ inputs.profile }}
-          path: |
-            ${{ runner.temp }}/guest-oci-verifier/verify_guest_oci
-            ${{ runner.temp }}/guest-oci-verifier/native-input.json
+            proxy/target/${{ (inputs.profile || 'production') == 'production' && 'release' || 'debug' }}/safeyolo
+            proxy/target/${{ (inputs.profile || 'production') == 'production' && 'release' || 'debug' }}/safeyolo-coord
+            proxy/target/${{ (inputs.profile || 'production') == 'production' && 'release' || 'debug' }}/safeyolo-proxy
+            proxy/target/${{ (inputs.profile || 'production') == 'production' && 'release' || 'debug' }}/native-input.json
           if-no-files-found: error
 
       - name: Build Linux guest terminal input
-        if: inputs.architecture == 'arm64'
+        if: matrix.architecture == 'arm64'
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends gcc-aarch64-linux-gnu
@@ -240,26 +203,26 @@ jobs:
           printf 'vsock-term commit=%s\n' "$SAFEYOLO_BUILD_REVISION" > "$RUNNER_TEMP/guest-terminal/vsock-term.version"
           sha256sum "$RUNNER_TEMP/guest-terminal/vsock-term" | awk '{print $1}' > "$RUNNER_TEMP/guest-terminal/vsock-term.sha256"
       - name: Upload Linux guest terminal input
-        if: inputs.architecture == 'arm64'
+        if: matrix.architecture == 'arm64'
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
-          name: linux-guest-terminal-arm64-${{ inputs.profile }}
+          name: linux-guest-terminal-arm64-${{ (inputs.profile || 'production') }}
           path: ${{ runner.temp }}/guest-terminal
           if-no-files-found: error
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
-          name: linux-guest-${{ inputs.architecture }}-${{ inputs.profile }}
+          name: linux-guest-${{ matrix.architecture }}-${{ (inputs.profile || 'production') }}
           path: |
-            guest/command/target/${{ inputs.profile == 'production' && 'release' || 'debug' }}/safeyolo-guest
-            guest/command/target/${{ inputs.profile == 'production' && 'release' || 'debug' }}/safeyolo-guest.version
-            guest/command/target/${{ inputs.profile == 'production' && 'release' || 'debug' }}/safeyolo-guest.sha256
-            guest/command/target/${{ inputs.profile == 'production' && 'release' || 'debug' }}/safeyolo-coord
-            guest/command/target/${{ inputs.profile == 'production' && 'release' || 'debug' }}/safeyolo-coord.version
-            guest/command/target/${{ inputs.profile == 'production' && 'release' || 'debug' }}/safeyolo-coord.sha256
-            guest/command/target/${{ inputs.profile == 'production' && 'release' || 'debug' }}/native-input.json
+            guest/command/target/${{ (inputs.profile || 'production') == 'production' && 'release' || 'debug' }}/safeyolo-guest
+            guest/command/target/${{ (inputs.profile || 'production') == 'production' && 'release' || 'debug' }}/safeyolo-guest.version
+            guest/command/target/${{ (inputs.profile || 'production') == 'production' && 'release' || 'debug' }}/safeyolo-guest.sha256
+            guest/command/target/${{ (inputs.profile || 'production') == 'production' && 'release' || 'debug' }}/safeyolo-coord
+            guest/command/target/${{ (inputs.profile || 'production') == 'production' && 'release' || 'debug' }}/safeyolo-coord.version
+            guest/command/target/${{ (inputs.profile || 'production') == 'production' && 'release' || 'debug' }}/safeyolo-coord.sha256
+            guest/command/target/${{ (inputs.profile || 'production') == 'production' && 'release' || 'debug' }}/native-input.json
           if-no-files-found: error
       - name: Install patched runtime build dependencies
-        if: inputs.retain_packages && inputs.profile == 'production'
+        if: (github.event_name == 'schedule' || inputs.retain_packages) && (inputs.profile || 'production') == 'production'
         run: |
           df -Pk "$RUNNER_TEMP"
           test "$(df -Pk "$RUNNER_TEMP" | awk 'NR == 2 {print $4}')" -ge 10485760
@@ -273,7 +236,7 @@ jobs:
 
       - name: Prepare the complete patched gVisor runtime
         id: runsc_inputs
-        if: inputs.retain_packages && inputs.profile == 'production'
+        if: (github.event_name == 'schedule' || inputs.retain_packages) && (inputs.profile || 'production') == 'production'
         shell: bash
         run: |
           # The upstream BPF build uses the distro Clang target support.
@@ -286,22 +249,22 @@ jobs:
         if: ${{ !cancelled() && steps.runsc_inputs.outcome == 'success' }}
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
-          name: runsc-linux-${{ inputs.architecture }}
+          name: runsc-linux-${{ matrix.architecture }}
           path: ${{ runner.temp }}/gvisor-runtime
           retention-days: 7
           if-no-files-found: error
 
       - name: Retain runtime preparation diagnostics
-        if: always() && inputs.retain_packages && inputs.profile == 'production'
+        if: always() && (github.event_name == 'schedule' || inputs.retain_packages) && (inputs.profile || 'production') == 'production'
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
-          name: runsc-preparation-linux-${{ inputs.architecture }}
+          name: runsc-preparation-linux-${{ matrix.architecture }}
           path: ${{ runner.temp }}/gvisor-preparation.log
           retention-days: 7
           if-no-files-found: ignore
 
       - name: Build the pinned Linux Hyperlight bundle
-        if: inputs.retain_packages && inputs.profile == 'production'
+        if: (github.event_name == 'schedule' || inputs.retain_packages) && (inputs.profile || 'production') == 'production'
         run: |
           rustup component add rust-src
           CARGO_TARGET_DIR="$RUNNER_TEMP/hyperlight-tools-target" scripts/cargo_with_space.sh install \
@@ -311,7 +274,7 @@ jobs:
             --output "$RUNNER_TEMP/hyperlight" --profile production
 
       - name: Retain complete Linux production bundle
-        if: inputs.retain_packages && inputs.profile == 'production'
+        if: (github.event_name == 'schedule' || inputs.retain_packages) && (inputs.profile || 'production') == 'production'
         run: |
           scripts/build_host_packages.sh --output "$RUNNER_TEMP/host-package" \
             --artifacts proxy/target/release --guest-artifacts guest/command/target/release \
@@ -319,10 +282,10 @@ jobs:
             --hyperlight-artifacts "$RUNNER_TEMP/hyperlight" --profile production
           python3 scripts/build_host_packages.py save-production --output "$RUNNER_TEMP/host-package"
       - name: Upload complete Linux production bundle
-        if: inputs.retain_packages && inputs.profile == 'production'
+        if: (github.event_name == 'schedule' || inputs.retain_packages) && (inputs.profile || 'production') == 'production'
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
-          name: nightly-host-linux-${{ inputs.architecture }}-production
+          name: nightly-host-linux-${{ matrix.architecture }}-production
           path: |
             ${{ runner.temp }}/host-package/*.tar.gz
             ${{ runner.temp }}/host-package/SHA256SUMS
@@ -332,17 +295,18 @@ jobs:
           if-no-files-found: error
 
   macos-host:
-    if: inputs.host_inputs && inputs.architecture == 'arm64'
+    name: ${{ github.event_name == 'schedule' && 'guest-inputs (arm64) / macos-host' || 'macos-host' }}
+    if: github.event_name == 'schedule' || (inputs.host_inputs && inputs.architecture == 'arm64')
     needs: build
     runs-on: macos-latest
     env:
-      SAFEYOLO_BUILD_REVISION: ${{ inputs.revision }}
-      SAFEYOLO_BUILD_PROFILE: ${{ inputs.profile }}
+      SAFEYOLO_BUILD_REVISION: ${{ (inputs.revision || github.sha) }}
+      SAFEYOLO_BUILD_PROFILE: ${{ (inputs.profile || 'production') }}
       SAFEYOLO_CARGO_RESERVE_GIB: "10"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.revision }}
+          ref: ${{ (inputs.revision || github.sha) }}
       - name: Install the pinned Rust toolchain
         working-directory: proxy
         run: |
@@ -356,7 +320,7 @@ jobs:
             guest/command -> target
             jobs/hyperlight-host -> target
             jobs/hyperlight-guest -> target
-          shared-key: ${{ inputs.profile }}-focused-pr
+          shared-key: ${{ (inputs.profile || 'production') }}-focused-pr
           cache-bin: false
       - name: Reuse matching Mac host inputs
         id: reuse_host
@@ -364,7 +328,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-          REQUIRE_SUCCESSFUL_RUN: ${{ inputs.retain_packages && inputs.profile == 'production' }}
+          REQUIRE_SUCCESSFUL_RUN: ${{ (github.event_name == 'schedule' || inputs.retain_packages) && (inputs.profile || 'production') == 'production' }}
         run: |
           qualification=()
           if [[ "$REQUIRE_SUCCESSFUL_RUN" == true ]]; then qualification+=(--require-successful-run); fi
@@ -375,12 +339,12 @@ jobs:
             --branch "$DEFAULT_BRANCH" --output "proxy/target/$directory" "${qualification[@]}"
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
-          name: linux-guest-arm64-${{ inputs.profile }}
-          path: guest/command/target/${{ inputs.profile == 'production' && 'release' || 'debug' }}
+          name: linux-guest-arm64-${{ (inputs.profile || 'production') }}
+          path: guest/command/target/${{ (inputs.profile || 'production') == 'production' && 'release' || 'debug' }}
       - name: Build and check Mac host test inputs
         if: steps.reuse_host.outputs.reused != 'true'
         env:
-          SAFEYOLO_BUILD_PROFILE: ${{ inputs.profile }}
+          SAFEYOLO_BUILD_PROFILE: ${{ (inputs.profile || 'production') }}
         run: |
           options=() directory=debug
           if [ "$SAFEYOLO_BUILD_PROFILE" = production ]; then options+=(--release); directory=release; fi
@@ -408,27 +372,27 @@ jobs:
             --output "proxy/target/$directory"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
-          name: darwin-host-arm64-${{ inputs.profile }}
+          name: darwin-host-arm64-${{ (inputs.profile || 'production') }}
           path: |
-            proxy/target/${{ inputs.profile == 'production' && 'release' || 'debug' }}/safeyolo
-            proxy/target/${{ inputs.profile == 'production' && 'release' || 'debug' }}/safeyolo-coord
-            proxy/target/${{ inputs.profile == 'production' && 'release' || 'debug' }}/safeyolo-proxy
-            proxy/target/${{ inputs.profile == 'production' && 'release' || 'debug' }}/native-input.json
+            proxy/target/${{ (inputs.profile || 'production') == 'production' && 'release' || 'debug' }}/safeyolo
+            proxy/target/${{ (inputs.profile || 'production') == 'production' && 'release' || 'debug' }}/safeyolo-coord
+            proxy/target/${{ (inputs.profile || 'production') == 'production' && 'release' || 'debug' }}/safeyolo-proxy
+            proxy/target/${{ (inputs.profile || 'production') == 'production' && 'release' || 'debug' }}/native-input.json
           if-no-files-found: error
       - name: Download matching guest terminal for the production bundle
-        if: inputs.retain_packages && inputs.profile == 'production'
+        if: (github.event_name == 'schedule' || inputs.retain_packages) && (inputs.profile || 'production') == 'production'
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: linux-guest-terminal-arm64-production
           path: ${{ runner.temp }}/host-vm
       - name: Install uv for Hyperlight bundle preparation
-        if: inputs.retain_packages && inputs.profile == 'production'
+        if: (github.event_name == 'schedule' || inputs.retain_packages) && (inputs.profile || 'production') == 'production'
         uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
         with:
           version: "0.9.24"
           prune-cache: true
       - name: Build the pinned macOS Hyperlight bundle
-        if: inputs.retain_packages && inputs.profile == 'production'
+        if: (github.event_name == 'schedule' || inputs.retain_packages) && (inputs.profile || 'production') == 'production'
         run: |
           brew install llvm
           rustup component add rust-src
@@ -438,7 +402,7 @@ jobs:
           uv run --no-project --python 3.12 python scripts/build_hyperlight_jobs.py \
             --output "$RUNNER_TEMP/hyperlight" --profile production
       - name: Retain complete macOS production bundle
-        if: inputs.retain_packages && inputs.profile == 'production'
+        if: (github.event_name == 'schedule' || inputs.retain_packages) && (inputs.profile || 'production') == 'production'
         run: |
           brew install tmux
           chmod +x "$RUNNER_TEMP/host-vm/vsock-term"
@@ -450,7 +414,7 @@ jobs:
             --hyperlight-artifacts "$RUNNER_TEMP/hyperlight" --profile production
           python3 scripts/build_host_packages.py save-production --output "$RUNNER_TEMP/host-package"
       - name: Upload complete macOS production bundle
-        if: inputs.retain_packages && inputs.profile == 'production'
+        if: (github.event_name == 'schedule' || inputs.retain_packages) && (inputs.profile || 'production') == 'production'
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: nightly-host-darwin-arm64-production

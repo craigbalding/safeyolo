@@ -59,6 +59,16 @@ native_executable() {
   esac
 }
 
+runsc_build_environment() {  # DOC: docs/DEVELOPERS.md
+  local compiler linker system fingerprint
+  compiler=$(cc -v 2>&1) || return
+  linker=$(ld --version) || return
+  system=$(cat /etc/os-release) || return
+  fingerprint=$(printf '%s\n' "$system" "$compiler" "$linker" "${CC:-}" "${CXX:-}" \
+    "${CFLAGS:-}" "${CXXFLAGS:-}" "${LDFLAGS:-}" | sha256sum) || return
+  printf '%s\n' "${fingerprint%% *}"
+}
+
 runsc_files() {
   printf '%s\n' runsc gvisor-bin/gvisor-sentry-prewarmer \
     gvisor-bin/gvisor_sentry gvisor-bin/runsc-fd-parking

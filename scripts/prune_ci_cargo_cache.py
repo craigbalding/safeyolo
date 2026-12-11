@@ -4,11 +4,37 @@
 from __future__ import annotations
 
 import fcntl
+import os
 import re
 import shutil
 import subprocess
 import sys
 from pathlib import Path
+
+
+def outputs_are_idle(targets: list[Path]) -> bool:
+    """Check the isolated Linux runner before archiving a failed step's outputs."""
+    try:
+        processes = subprocess.check_output(["ps", "-eww", "-o", "pid=,stat=,comm=,args="], text=True)
+    except (OSError, subprocess.CalledProcessError):
+        print("Skip workspace cache: cannot establish whether build processes remain", flush=True)
+        return False
+    if not processes.strip():
+        print("Skip workspace cache: empty process observation", flush=True)
+        return False
+    references = [str(path) + "/" for target in targets for path in (target, target.resolve())]
+    for process in processes.splitlines():
+        fields = process.split(None, 3)
+        if len(fields) != 4:
+            print("Skip workspace cache: incomplete process observation", flush=True)
+            return False
+        pid, state, command, arguments = fields
+        if pid == str(os.getpid()) or state.startswith(("Z", "X")):
+            continue
+        if command in {"cargo", "rustc"} or any(path in arguments for path in references):
+            print(f"Skip workspace cache: build or target process {pid} ({command}) remains", flush=True)
+            return False
+    return True
 
 
 def prune_crate(crate: Path) -> int:
@@ -62,6 +88,8 @@ def prune_target(target: Path) -> int:
 
 
 def main() -> None:
+    if sys.argv[1:2] == ["--check-idle"]:
+        raise SystemExit(0 if outputs_are_idle([Path(path) for path in sys.argv[2:]]) else 1)
     for argument in sys.argv[1:]:
         target = Path(argument)
         if target.is_symlink() or not target.is_dir():

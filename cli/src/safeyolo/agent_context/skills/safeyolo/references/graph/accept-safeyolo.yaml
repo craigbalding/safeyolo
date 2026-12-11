@@ -278,9 +278,9 @@ nodes:
         - path: tests/blackbox/host/job_network.py
           sha256: 4bd279712e00d68e8addc0dd2a1321b8eb39decd94a1835c8de918d2a855d209
         - path: proxy/Cargo.toml
-          sha256: a8766319f7c6be2ed7db649d32defbbb36f506c89bb37a5c496877e018fa9504
+          sha256: 6b191addb53e88879c22235238172de752db8933d945929ec5707e238f09e03a
         - path: proxy/Cargo.lock
-          sha256: 288b67bfffbcab8a53d28a94c9d607ca68405b87e2b0449bf7624a93c173bf35
+          sha256: 0838f0d527f165cfe741ef62e0f3e28ec3f8f58d3597bb5bd7249e2a39bf55a4
         - path: proxy/src/lib.rs
           sha256: 765e7d6d4645edff33d004a90ee37e66f08cd926b16de0af4166e433f2338490
         - path: proxy/src/bin/safeyolo.rs
@@ -387,9 +387,9 @@ nodes:
         - path: tests/blackbox/host/job_network.py
           sha256: 4bd279712e00d68e8addc0dd2a1321b8eb39decd94a1835c8de918d2a855d209
         - path: proxy/Cargo.toml
-          sha256: a8766319f7c6be2ed7db649d32defbbb36f506c89bb37a5c496877e018fa9504
+          sha256: 6b191addb53e88879c22235238172de752db8933d945929ec5707e238f09e03a
         - path: proxy/Cargo.lock
-          sha256: 288b67bfffbcab8a53d28a94c9d607ca68405b87e2b0449bf7624a93c173bf35
+          sha256: 0838f0d527f165cfe741ef62e0f3e28ec3f8f58d3597bb5bd7249e2a39bf55a4
         - path: proxy/src/lib.rs
           sha256: 765e7d6d4645edff33d004a90ee37e66f08cd926b16de0af4166e433f2338490
         - path: proxy/src/bin/safeyolo.rs
@@ -720,7 +720,7 @@ nodes:
         - path: proxy/tests/native_operator_cli/watch.rs
           sha256: a3cd4c7f7dea6d061caed082fc1b8e8a0f98a33409faf504b44ad31b485be3ef
         - path: proxy/tests/support/operator_pty.rs
-          sha256: 23f744ba76d7b23007d33fcdd43a2dddae772298a262b1a43345cc90e055219a
+          sha256: 14c1269f1722347198c4b8ae33812ab308f7b253b2e02b96088c7b0e5a55cd61
         - path: proxy/tests/native_operator_cli.rs
           sha256: 1a94c95236c5cd20114574a2374a7891bb3e3c23b8bae34303372e377a97ce2a
         - path: proxy/tests/native_coord/federation.rs
@@ -786,7 +786,7 @@ nodes:
         - path: proxy/coord-client/src/coord_supervisor/process.rs
           sha256: 8c1c056a22a44a469d2b5e03f008178c97e0faf0cf904e7422b26914be410382
         - path: proxy/coord-client/Cargo.toml
-          sha256: 06a2e07a4d9b5ab305be6d1810d1032de12d96613fc9ed3f9941694bafba06b0
+          sha256: d09896297f92f9bed2d5715531a51b9148c155097cfea4e607ba467107879ad1
         - path: proxy/coord/Cargo.toml
           sha256: df696d2b19e5cb393397aad3830c4a9938366bccbdd17bb34baa577ac2466eb4
         - path: proxy/coord/build.rs
@@ -806,7 +806,7 @@ nodes:
         - path: proxy/coord-client/src/process_identity.rs
           sha256: 0e4e5c4eed9103fbef1f4cb4036cd20a2178c35611a8d3a1c7c1e00fd3e15906
         - path: proxy/coord-client/src/coord_supervisor.rs
-          sha256: aad0e3eab92c7b80f5f3ddef54d132f3afc4a7136d0c9803b7e645673204b8e8
+          sha256: 1335ba08b6b12f0ecf98023152f09605a98f689c363263fbbd353b64a8b01e92
         - path: proxy/coord-client/src/coord_supervisor/guest.rs
           sha256: dddfc7996a1151bd374f68e62c45a25d552776cf5ee366fcfb8d4c33e4deb794
         - path: proxy/src/coord_supervisor_host.rs
@@ -880,7 +880,7 @@ nodes:
         - path: proxy/src/coord_rooms/timeline_cli.rs
           sha256: d94003e90ef388b3051b125bdc3765b71e99b830022ea43b949e7304586d1cde
         - path: proxy/src/agent_api/coord/work.rs
-          sha256: fbfe3afbbb1490003c467940d7c178337d30772ff87e9083e505ddc46cec2131
+          sha256: bc25338a30bb051a3544cb6a2ec7087b6cc76cabda77e7247128e45c09a36084
         - path: proxy/src/coord_work_schema.sql
           sha256: 49024b4ef4fd3505f2a0cfcf5a874d01461c449411f38a371709b8e8755f5df3
         - path: proxy/src/coord_schema.sql
@@ -941,7 +941,7 @@ nodes:
         - path: cli/tests/test_agent_command_supervisor.py
           sha256: 241bf2aba99b2d5bb155773d239a9b15fe8a851306cf5b9297ae312e66f05fad
         - path: tests/proxy_contracts/test_native_factory_cli.py
-          sha256: 624a328454f35fd34fb963d77c0152c07d98895bee89f7ba689249e6929b5ca1
+          sha256: 7eece7b7092d28e2476edbea403713ae39c4e32559dfb571b9bd0514beb1f752
       setup: "Use the trusted base's locked Python test environment and warm native production artifacts. Set SAFEYOLO_GUEST_ARTIFACTS to the verified guest artifact directory. Source fixtures start no guest or model; the optional launch case requires a separately owned installed Ubuntu host."
       verify: "sha256sum cli/tests/test_codex_coord_supervisor.py cli/tests/test_agent_command_supervisor.py tests/proxy_contracts/test_native_factory_cli.py"
       run: "uv run pytest -q cli/tests/test_codex_coord_supervisor.py cli/tests/test_agent_command_supervisor.py tests/proxy_contracts/test_native_factory_cli.py"
@@ -1053,13 +1053,17 @@ nodes:
           sha256: 61e260170020bddc06ddf7a0ba25656ca9694d7cb2dd8de93ccd22c2934729b3
         - path: tests/blackbox/host/uds_transport.py
           sha256: 3f4c2d9f5cea0a7e63e6bf8a80cb5df1cba86eda021e223a5bd62c1316355eab
-        - path: proxy/tests/native_host_cli.rs
-          sha256: f9f8c18149a4b6f097a2964c6027a4c4765d8a69454e614e815ac098ec45c730
-      setup: "Use the prepared native proxy/platform lane for system evidence. For an ownership probe, select the affected native_host_cli test with the trusted Cargo toolchain and warm target."
-      verify: "sha256sum tests/blackbox/run-tests.sh tests/blackbox/host/uds_transport.py proxy/tests/native_host_cli.rs"
+        - path: proxy/native-tests/tests/native_host_cli.rs
+          sha256: 96254e4370235b3089d5d8b2f07cb8f1b57ccd5b4b850d96ea43dc3a3cc6fec4
+        - path: proxy/native-tests/Cargo.toml
+          sha256: 34c5fdf48081dad8f1a77d72cf8ba05af88e867efeb20604a63b2c84f1304b03
+        - path: proxy/native-tests/tests/support/native_inputs.rs
+          sha256: fd406b0e0e0b916c7947c4057e65c7b22fdd50acf9820ebb9b641f64f99f9023
+      setup: "Use the prepared native proxy/platform lane for system evidence. From the checkout root, build matching safeyolo and safeyolo-proxy executables first. Select them with SAFEYOLO_NATIVE_CLI and SAFEYOLO_RUST_PROXY. For an ownership probe, select the affected native_host_cli test in safeyolo-native-tests with the trusted Cargo toolchain and warm target."
+      verify: "sha256sum tests/blackbox/run-tests.sh tests/blackbox/host/uds_transport.py proxy/native-tests/tests/native_host_cli.rs"
       run:
         real_proxy_uds: "./tests/blackbox/run-tests.sh --proxy --verbose"
-        focused_implementation: "CARGO_BUILD_JOBS=1 scripts/cargo_with_space.sh test --manifest-path proxy/Cargo.toml --locked --test native_host_cli <affected-test-name>"
+        focused_implementation: "scripts/cargo_with_space.sh test --manifest-path proxy/Cargo.toml --locked -p safeyolo-native-tests --test native_host_cli <affected-test-name>"
       capture: [trusted base, real or focused boundary, UDS path identity, agent attribution, transport result, exit status]
 
   - id: ev.accept_ruff_lane

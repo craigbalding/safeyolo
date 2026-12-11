@@ -1,9 +1,6 @@
 //! Verify a complete local OCI guest layout without registry access or installation.
 
-use safeyolo_proxy::{
-    Error,
-    guest_oci::{self, GuestIndex},
-};
+use safeyolo_guest_oci::{self as guest_oci, Error, GuestIndex};
 use std::{
     fs::{self, File},
     path::{Path, PathBuf},

@@ -8,7 +8,7 @@ mod process;
 pub use guest::{harness_prepare, harness_stop};
 pub use process::harness_exec;
 
-use safeyolo_coord_timeline::supervisor::{Invocation, Report};
+use safeyolo_supervisor_report::{Invocation, Report};
 
 use crate::{
     Error,
@@ -577,7 +577,7 @@ impl State {
             return Err("invalid owned invocation identity".into());
         }
         if let Some(i) = &self.invocation {
-            i.observation.validate().map_err(|e| e.1)?;
+            i.observation.validate().map_err(str::to_owned)?;
             if i.actions.len() > MAX_PENDING
                 || i.actions.iter().any(|d| {
                     !simple_name(&d.room_name)
@@ -593,7 +593,7 @@ impl State {
             if !simple_name(&c.room_name) || !matches!(c.report, Report::Capacity { .. }) {
                 return Err("invalid checkpoint capacity observation".into());
             }
-            c.report.validate().map_err(|e| e.1)?;
+            c.report.validate().map_err(str::to_owned)?;
         }
         if let Some(r) = &self.repair_selection {
             validate_pending(&r.instruction)?;

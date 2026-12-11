@@ -14,7 +14,7 @@ from pathlib import Path
 
 
 def native_cli(binary: Path | None = None, *, proxy: Path | None = None,
-               revision: str | None = None) -> Path:
+               revision: str | None = None, matching_runtime: bool = False) -> Path:
     """Require a usable native CLI, matching the selected runtime when supplied."""
     selected = binary or os.environ.get("SAFEYOLO_NATIVE_CLI")
     if not selected:
@@ -36,6 +36,12 @@ def native_cli(binary: Path | None = None, *, proxy: Path | None = None,
     if proxy is not None and selected_identity != identity(proxy, "safeyolo-proxy"):
         raise RuntimeError("Native credential CLI and selected proxy source/profile identities differ")
     if revision and selected_identity[0] != f"commit={revision}":
+        if matching_runtime:
+            # Load the shared source comparison only for source-equivalent reuse.
+            from scripts.select_blackbox_artifacts import same_runtime_source
+
+            if same_runtime_source(selected_identity[0].removeprefix("commit="), revision, "proxy"):
+                return binary
         raise RuntimeError("Native credential CLI does not match the selected install commit")
     return binary
 

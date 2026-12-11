@@ -13,7 +13,24 @@ import zipfile
 from pathlib import Path
 from urllib.parse import urljoin
 
-from build_host_packages import ROOT, commit, output, sha256
+if __package__:
+    from .build_host_packages import ROOT, commit, output, sha256
+else:
+    from build_host_packages import ROOT, commit, output, sha256
+
+
+def build_environment() -> dict[str, str]:
+    """Record the flags that determine the standalone target's bytes."""
+    return {
+        name: value for name, value in sorted(os.environ.items())
+        if name in {
+            "RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS", "CARGO_BUILD_TARGET",
+            "MACOSX_DEPLOYMENT_TARGET", "CC", "CFLAGS", "CPPFLAGS", "LDFLAGS", "AR",
+        } or (
+            name.startswith(("CARGO_PROFILE_", "CARGO_TARGET_", "CC_", "CFLAGS_", "CPPFLAGS_", "AR_"))
+            and name != "CARGO_TARGET_DIR"
+        )
+    }
 
 
 def operator_guide(revision: str) -> str:
@@ -73,16 +90,7 @@ def main() -> None:
         "rustc": compiler,
         "binary_sha256": sha256(binary),
         "documentation": f"https://github.com/craigbalding/safeyolo/blob/{revision}/docs/host-execution-contract.md",
-        "build_environment": {
-            name: value for name, value in sorted(os.environ.items())
-            if name in {
-                "RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS", "CARGO_BUILD_TARGET",
-                "MACOSX_DEPLOYMENT_TARGET", "CC", "CFLAGS", "CPPFLAGS", "LDFLAGS", "AR",
-            } or (
-                name.startswith(("CARGO_PROFILE_", "CARGO_TARGET_", "CC_", "CFLAGS_", "CPPFLAGS_", "AR_"))
-                and name != "CARGO_TARGET_DIR"
-            )
-        },
+        "build_environment": build_environment(),
     }
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(args.output, "x", compression=zipfile.ZIP_DEFLATED) as archive:

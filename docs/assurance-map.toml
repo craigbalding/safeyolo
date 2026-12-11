@@ -570,7 +570,7 @@ authority = "The host CLI creates and mounts the per-agent UDS path. The Rust li
 checks = "Network guard, credential guard and scoped API routes consume the accepted listener owner. Request claims and retired map files cannot select it. The proxy does not use SO_PEERCRED; socket provisioning is the ingress boundary."
 effects = "UDS accept, attributed request routing and per-agent evidence ownership."
 failure = "Agent-scoped routes reject missing identity. Global network policy still applies to ownerless traffic, which cannot create an agent-owned flow row. Readiness is withheld on invalid startup configuration."
-tests = ["proxy/tests/transport.rs", "proxy/src/http/agent_audit_tests.rs", "proxy/tests/agent_api_agents.rs", "proxy/tests/native_host_cli.rs", "tests/blackbox/installed_ingress.py", "tests/blackbox/installed_lifecycle.py"]
+tests = ["proxy/tests/transport.rs", "proxy/src/http/agent_audit_tests.rs", "proxy/tests/agent_api_agents.rs", "proxy/native-tests/tests/native_host_cli.rs", "tests/blackbox/installed_ingress.py", "tests/blackbox/installed_lifecycle.py"]
 symbols = [
   "proxy/src/host_commands.rs::restore_attachments",
   "proxy/src/host_lifecycle.rs::sync_agent_listeners",
@@ -719,7 +719,7 @@ authority = "CLI selects the native binary and verifies its process/instance rea
 checks = "Startup has no silent Python fallback. Listener reload requires acknowledgement. Desktop presentation validates agent identity and the configured platform commands."
 effects = "Proxy process spawn, NATS client connection, guest desktop command, native desktop preview listener and readiness publication."
 failure = "A missing binary or readiness mismatch fails startup; unavailable NATS or presenter fails its own request without becoming arbitrary proxy egress."
-tests = ["cli/tests/test_rust_proxy.py", "proxy/tests/desktop_native.rs", "tests/test_native_runtime_dependency.py", "cli/tests/test_command_centre.py", "proxy/tests/coord_fixture.py", "tests/blackbox/installed_state_transition.py"]
+tests = ["cli/tests/test_rust_proxy.py", "proxy/native-tests/tests/desktop_native.rs", "tests/test_native_runtime_dependency.py", "cli/tests/test_command_centre.py", "proxy/tests/coord_fixture.py", "tests/blackbox/installed_state_transition.py"]
 symbols = [
   "cli/src/safeyolo/rust_proxy.py::_binary",
   "cli/src/safeyolo/rust_proxy.py::prepare",

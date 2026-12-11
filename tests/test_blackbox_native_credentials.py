@@ -90,3 +90,62 @@ def test_credential_setup_help_failure_stops_before_writing(tmp_path, monkeypatc
         native_credentials.store_credential(data, "fixture", "synthetic-access", binary=tmp_path / "safeyolo")
     assert "private help" not in str(error.value)
     assert len(commands) == 3 and not data.parent.exists()
+
+
+@pytest.mark.parametrize("changed,matching_runtime,accepted", [
+    ("tests/contract.py", False, False),
+    ("tests/contract.py", True, True),
+    ("proxy/native-tests/tests/native_host_cli.rs", True, True),
+    ("proxy/src/lib.rs", True, False),
+])
+def test_native_cli_reuses_only_source_equivalent_runtime_inputs(tmp_path, monkeypatch, changed, matching_runtime, accepted):
+    from scripts import select_blackbox_artifacts
+
+    repository = tmp_path / "source"
+    repository.mkdir()
+
+    def git(*args):
+        return subprocess.check_output(["git", "-C", str(repository), *args], text=True).strip()
+
+    git("init", "-q")
+    git("config", "user.name", "Native input test")
+    git("config", "user.email", "native@example.invalid")
+    production = repository / "proxy/src/lib.rs"
+    production.parent.mkdir(parents=True)
+    production.write_text("production input\n")
+    git("add", ".")
+    git("commit", "-qm", "producer")
+    producer = git("rev-parse", "HEAD")
+    path = repository / changed
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("changed input\n")
+    git("add", ".")
+    git("commit", "-qm", "candidate")
+    candidate = git("rev-parse", "HEAD")
+    monkeypatch.setattr(select_blackbox_artifacts, "ROOT", repository)
+    original_run = subprocess.run
+    binary = tmp_path / "safeyolo"
+
+    def run(command, **kwargs):
+        if command == [str(binary), "--version"]:
+            return subprocess.CompletedProcess(command, 0, f"safeyolo 0.1.0 commit={producer} profile=production", "")
+        return original_run(command, **kwargs)
+
+    monkeypatch.setattr(native_credentials.subprocess, "run", run)
+    if accepted:
+        assert native_credentials.native_cli(binary, revision=candidate, matching_runtime=matching_runtime) == binary
+    else:
+        with pytest.raises(RuntimeError, match="selected install commit"):
+            native_credentials.native_cli(binary, revision=candidate, matching_runtime=matching_runtime)
+
+
+def test_source_equivalent_selection_keeps_cli_proxy_identity_check(tmp_path, monkeypatch):
+    def run(command, **kwargs):
+        name = Path(command[0]).name
+        profile = "production" if name == "safeyolo" else "debug"
+        return subprocess.CompletedProcess(command, 0, f"{name} 0.1.0 commit=selected profile={profile}", "")
+
+    monkeypatch.setattr(native_credentials.subprocess, "run", run)
+    with pytest.raises(RuntimeError, match="source/profile identities differ"):
+        native_credentials.native_cli(tmp_path / "safeyolo", proxy=tmp_path / "safeyolo-proxy",
+                                      revision="candidate", matching_runtime=True)
