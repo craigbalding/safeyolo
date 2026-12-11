@@ -126,19 +126,20 @@ def test_linux_cache_saves_settled_failed_checks_and_skips_active_target_process
     assert prune_ci_cargo_cache.outputs_are_idle([target])
     if writer_kind == "cargo":
         cargo = tmp_path / "cargo"
-        shutil.copy2(shutil.which("cat"), cargo)
+        cargo.write_text("#!/bin/sh\nprintf 'ready\\n'\nread -r line\nexit 0\n")
+        cargo.chmod(0o755)
         command = [str(cargo)]
     else:
         command = [sys.executable, "-c", "import sys; print('ready',flush=True); sys.stdin.read()",
                    str(target / "output.o")]
     with subprocess.Popen(command,
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as writer:
-        if writer_kind == "cargo":
-            writer.stdin.write("ready\n")
-            writer.stdin.flush()
         assert writer.stdout.readline().strip() == "ready"
+        if writer_kind == "cargo":
+            assert Path(f"/proc/{writer.pid}/comm").read_text().strip() == "cargo"
         assert not prune_ci_cargo_cache.outputs_are_idle([target])
         writer.communicate(input="", timeout=10)
+        assert writer.returncode == 0
     assert prune_ci_cargo_cache.outputs_are_idle([target])
 
 
