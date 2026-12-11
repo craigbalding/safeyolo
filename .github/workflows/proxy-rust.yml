@@ -442,6 +442,7 @@ jobs:
             # documentation and site content use their own checks.
             case "$path" in
               docs/host-operations.md) echo 'executor=true' >> "$GITHUB_OUTPUT"; continue ;;
+              tools/assurance/check.py|tools/assurance/test_check.py) continue ;;
               website/*|site/*|docs/*|README.md|SECURITY.md|AGENTS.md) continue ;;
             esac
             native_paths=true
@@ -515,6 +516,7 @@ jobs:
           # Shared build inputs and unclassified paths retain integration proof.
           while IFS= read -r path; do
             case "$path" in
+              tools/assurance/check.py|tools/assurance/test_check.py) ;;
               proxy/*|host-executor/*|guest/command/*|jobs/*|vm/*|site/*|website/*|docs/*|README.md|SECURITY.md|AGENTS.md|LICENSE|cli/tests/*|tests/proxy_contracts/*|tests/blackbox/*|tests/reference/safeyolo/*|tests/test_*|cli/src/safeyolo/agent_context/skills/safeyolo/scripts/host-operation.py|scripts/build_host_executor.py|scripts/build_host_packages.py|scripts/build_hyperlight_jobs.py|scripts/build_guest_command.sh|scripts/install_native*|scripts/rust_cache_command.sh|scripts/prune_ci_cargo_cache.py|scripts/cargo_cache_source_times.py|.github/workflows/dispatch-publication.yml|.github/workflows/pages.yml) ;;
               *) full_selection; exit 0 ;;
             esac
@@ -1655,10 +1657,26 @@ jobs:
           ../scripts/cargo_with_space.sh test --release --locked --test agent_api_audit
           ../scripts/cargo_with_space.sh test --release --locked --test tls existing_rsa_ca_formats_survive_native_import_and_restart -- --exact
           ../scripts/cargo_with_space.sh test --release --locked --test gateway_workflow oauth_refresh_reaches_origin_once_and_shared_flight_reuses_token -- --exact
-          ../scripts/cargo_with_space.sh test --release --locked --manifest-path src/inspection/Cargo.toml
-          ../scripts/cargo_with_space.sh test --release --locked --manifest-path src/operator_cli/Cargo.toml
-          ../scripts/cargo_with_space.sh test --release --locked --manifest-path src/audit/Cargo.toml
-          ../scripts/cargo_with_space.sh test --release --locked -p safeyolo-circuits -p safeyolo-guest-archive -p safeyolo-guest-oci -p safeyolo-boot -p safeyolo-flow-store -p safeyolo-request-trace -p safeyolo-coord-client -p safeyolo-supervisor-report -p safeyolo-coord-timeline
+
+      - name: Test focused native components
+        if: needs.native-changes.outputs.rust == 'true'
+        timeout-minutes: 10
+        working-directory: proxy
+        # One feature graph avoids rebuilding shared libraries for each package.
+        run: >-
+          ../scripts/cargo_with_space.sh test --release --locked
+          -p safeyolo-inspection -p safeyolo-operator-cli -p safeyolo-audit-log
+          -p safeyolo-circuits -p safeyolo-guest-archive -p safeyolo-guest-oci
+          -p safeyolo-boot -p safeyolo-flow-store -p safeyolo-request-trace
+          -p safeyolo-coord-client -p safeyolo-supervisor-report -p safeyolo-coord-timeline
+
+      - name: Test native lifecycle boundaries
+        if: needs.native-changes.outputs.rust == 'true'
+        timeout-minutes: 10
+        working-directory: proxy
+        env:
+          SAFEYOLO_NATIVE_CLI: ${{ github.workspace }}/proxy/target/release/safeyolo
+        run: |
           ../scripts/cargo_with_space.sh test --release --locked -p safeyolo-proxy --test native_configuration --test native_boot
           ../scripts/cargo_with_space.sh test --release --locked --test command_centre_lifecycle
 
@@ -1680,13 +1698,18 @@ jobs:
           if-no-files-found: error
 
       - name: Prune superseded Linux incremental sessions
+        id: linux_cache_prepare
         if: ${{ !cancelled() && steps.linux_rust_cache.outcome == 'success' && steps.linux_rust_cache.outputs.cache-hit != 'true' }}
         run: |
+          if ! python3 scripts/prune_ci_cargo_cache.py --check-idle proxy/target guest/command/target jobs/hyperlight-host/target; then
+            exit 0
+          fi
           python3 scripts/prune_ci_cargo_cache.py proxy/target guest/command/target jobs/hyperlight-host/target
           python3 scripts/cargo_cache_source_times.py save proxy/target
+          echo 'cache-ready=true' >> "$GITHUB_OUTPUT"
 
       - name: Save Linux workspace outputs
-        if: ${{ !cancelled() && steps.linux_rust_cache.outcome == 'success' && steps.linux_rust_cache.outputs.cache-hit != 'true' }}
+        if: ${{ !cancelled() && steps.linux_cache_prepare.outputs.cache-ready == 'true' }}
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: |

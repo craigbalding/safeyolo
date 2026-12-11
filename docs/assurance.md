@@ -67,6 +67,14 @@ missing tool, unparsed file or reduced extraction scope cannot produce a clean
 result. The output is JSON and a Markdown delta. A finding means review is
 needed; it does not prove a vulnerability.
 
+For a complete, nonempty pull-request diff confined to `website/` and `site/`,
+the workflow omits product analysis and its tool preparation. The workflow
+compares the exact revisions directly with Git. Both paths of a rename remain
+in the comparison.
+Mixed, empty or unavailable comparisons retain analysis. Site validation and
+publication keep their own checks. This route does not accept product source
+or change the assurance baseline.
+
 The checker selects Rust source in `proxy/src` and `proxy/python-json/src`,
 Python source under `cli/src/safeyolo`, and `pdp` if present. Those Python
 directories are scanner inputs, not evidence of a shipped Python CLI. See the

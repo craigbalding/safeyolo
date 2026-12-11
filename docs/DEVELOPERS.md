@@ -344,9 +344,22 @@ and manual integration runs keep the full contract coverage. A Linux guest
 Coord build can use `scripts/build_guest_command.sh --coord-only`; the default
 command still builds both guest executables.
 
-A map-digest update in `tools/assurance/accepted.json` keeps the affected native
-route only when the digest matches the proposed map and all other snapshot
-fields are unchanged. The trusted checksum and independent blackbox checks
+The broad Linux job gives API, component and lifecycle boundaries separate
+ten-minute steps. Component tests share one Cargo invocation to avoid repeated
+feature-specific builds. That invocation retains library tests, integration
+tests, examples and documentation tests. A normal failed check can still save
+settled workspace outputs. Linux cache pruning first checks for remaining Cargo,
+compiler and target processes. Active processes or an incomplete process check
+skip pruning and saving. Cancelled jobs do not save workspace outputs.
+
+A control-digest update in `tools/assurance/accepted.json` keeps the affected native
+route only when each changed digest matches its map, checker or workflow and all
+product snapshot fields are unchanged. Changes confined to the assurance checker,
+its tests, matching control pins and documentation keep Lint and the existing
+trusted assurance checks at their normal triggers. These routes omit unrelated
+CLI, Addons, native and guest preparation. Other
+assurance paths and product snapshot changes retain broader qualification.
+The trusted checksum and independent blackbox checks
 still run. Changes confined to general CI job admission keep CLI and Addons checks
 without rebuilding unchanged native producers. Artifact receivers, validation
 commands, shared settings and unknown workflow changes keep their proof.

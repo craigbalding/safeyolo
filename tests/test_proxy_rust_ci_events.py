@@ -115,6 +115,50 @@ def test_cache_pruning_preserves_symlinked_outputs_and_reports_unexpected_failur
         prune_ci_cargo_cache.prune_target(target)
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="The focused workspace cache runs on Linux")
+@pytest.mark.parametrize("writer_kind", ["target", "cargo"])
+def test_linux_cache_saves_settled_failed_checks_and_skips_active_target_processes(tmp_path, writer_kind):
+    from scripts import prune_ci_cargo_cache
+
+    target = tmp_path / "target"
+    target.mkdir()
+    assert subprocess.run(["bash", "-c", "exit 1"]).returncode == 1
+    assert prune_ci_cargo_cache.outputs_are_idle([target])
+    if writer_kind == "cargo":
+        cargo = tmp_path / "cargo"
+        shutil.copy2(shutil.which("cat"), cargo)
+        command = [str(cargo)]
+    else:
+        command = [sys.executable, "-c", "import sys; print('ready',flush=True); sys.stdin.read()",
+                   str(target / "output.o")]
+    with subprocess.Popen(command,
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as writer:
+        if writer_kind == "cargo":
+            writer.stdin.write("ready\n")
+            writer.stdin.flush()
+        assert writer.stdout.readline().strip() == "ready"
+        assert not prune_ci_cargo_cache.outputs_are_idle([target])
+        writer.communicate(input="", timeout=10)
+    assert prune_ci_cargo_cache.outputs_are_idle([target])
+
+
+@pytest.mark.parametrize("observation", ["cargo", "rustc", "unavailable", "incomplete", "empty"])
+def test_linux_cache_skips_active_compilers_or_unknown_process_state(tmp_path, monkeypatch, observation):
+    from scripts import prune_ci_cargo_cache
+
+    def processes(*_args, **_kwargs):
+        if observation == "unavailable":
+            raise subprocess.CalledProcessError(1, "ps")
+        if observation == "incomplete":
+            return "unexpected process row\n"
+        if observation == "empty":
+            return ""
+        return f"12345 S {observation} {observation} --version\n"
+
+    monkeypatch.setattr(prune_ci_cargo_cache.subprocess, "check_output", processes)
+    assert not prune_ci_cargo_cache.outputs_are_idle([tmp_path / "target"])
+
+
 def test_quick_acquisition_finishes_before_any_cargo_compilation():
     job = rust_workflow()["jobs"]["focused-pr"]
     assert job["env"]["SAFEYOLO_CARGO_SPACE_POLL_SECONDS"] == "1"
@@ -416,8 +460,8 @@ def test_focused_pr_job_covers_fast_positive_and_negative_boundaries() -> None:
         "cli/tests/test_host_setup_scripts.py::test_claude_setup_does_not_write_through_guest_created_host_links",
         "cargo_with_space.sh test --release --locked --test agent_api_audit",
         "cargo_with_space.sh test --release --locked --test gateway_workflow oauth_refresh_reaches_origin_once_and_shared_flight_reuses_token -- --exact",
-        "cargo_with_space.sh test --release --locked --manifest-path src/audit/Cargo.toml",
-        "cargo_with_space.sh test --release --locked -p safeyolo-circuits -p safeyolo-guest-archive -p safeyolo-guest-oci -p safeyolo-boot -p safeyolo-flow-store -p safeyolo-request-trace",
+        "-p safeyolo-inspection -p safeyolo-operator-cli -p safeyolo-audit-log",
+        "-p safeyolo-circuits -p safeyolo-guest-archive -p safeyolo-guest-oci",
         "cargo_with_space.sh test --release --locked -p safeyolo-proxy --test native_configuration --test native_boot",
     ):
         assert required in runs
@@ -617,10 +661,24 @@ def test_production_diagnostics_check_the_retained_executable_and_panic(tmp_path
         assert not (tmp_path / "python-call").exists()
 
 
-@pytest.mark.parametrize("failure", [None, "component", "integration"])
+@pytest.mark.parametrize("failure", [None, "api", "component", "integration"])
 def test_focused_native_boundaries_preserve_component_and_caller_failures(tmp_path, failure):
     steps = rust_workflow()["jobs"]["focused-pr"]["steps"]
     focused = next(step for step in steps if step.get("name") == "Test focused native boundaries")
+    components = next(step for step in steps if step.get("name") == "Test focused native components")
+    lifecycle = next(step for step in steps if step.get("name") == "Test native lifecycle boundaries")
+    for step in (focused, components, lifecycle):
+        assert step["if"] == "needs.native-changes.outputs.rust == 'true'"
+        assert step["timeout-minutes"] == 10
+        assert not step.get("continue-on-error")
+    assert steps.index(focused) < steps.index(components) < steps.index(lifecycle)
+    command = shlex.split(components["run"])
+    assert [command[i + 1] for i, word in enumerate(command) if word == "-p"] == [
+        "safeyolo-inspection", "safeyolo-operator-cli", "safeyolo-audit-log", "safeyolo-circuits",
+        "safeyolo-guest-archive", "safeyolo-guest-oci", "safeyolo-boot", "safeyolo-flow-store",
+        "safeyolo-request-trace", "safeyolo-coord-client", "safeyolo-supervisor-report", "safeyolo-coord-timeline",
+    ]
+    assert not {"--lib", "--tests", "--no-run", "--exclude"}.intersection(command)
     runs = "\n".join(step.get("run", "") for step in steps)
     assert "--lib --no-run" not in runs
     assert "test --release --locked --lib" not in runs
@@ -636,23 +694,25 @@ def test_focused_native_boundaries_preserve_component_and_caller_failures(tmp_pa
     cargo.write_text(
         '#!/bin/sh\nprintf "%s\n" "$*" >> "$FIXTURE_CALLS"\n'
         'case "$*" in\n'
-        '  *src/audit/Cargo.toml*) [ "$FIXTURE_FAILURE" != component ] || exit 17 ;;\n'
+        '  *agent_api_audit*) [ "$FIXTURE_FAILURE" != api ] || exit 13 ;;\n'
+        '  *safeyolo-audit-log*) [ "$FIXTURE_FAILURE" != component ] || exit 17 ;;\n'
         '  *native_configuration*) [ "$FIXTURE_FAILURE" != integration ] || exit 23 ;;\n'
         'esac\n'
     )
     cargo.chmod(0o755)
     calls = tmp_path / "calls"
     result = subprocess.run(
-        ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", focused["run"]],
+        ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c",
+         "\n".join(step["run"] for step in (focused, components, lifecycle))],
         cwd=tmp_path / "proxy", capture_output=True, text=True,
         env=dict(os.environ, BASH_ENV=os.devnull, FIXTURE_CALLS=str(calls),
                  FIXTURE_FAILURE=failure or ""), timeout=10,
     )
-    assert result.returncode == {None: 0, "component": 17, "integration": 23}[failure], result.stderr
+    assert result.returncode == {None: 0, "api": 13, "component": 17, "integration": 23}[failure], result.stderr
     executed = calls.read_text().splitlines()
     assert any("agent_api_audit" in line for line in executed)
-    assert any("src/audit/Cargo.toml" in line for line in executed)
-    assert any("native_configuration" in line for line in executed) == (failure != "component")
+    assert any("safeyolo-audit-log" in line for line in executed) == (failure != "api")
+    assert any("native_configuration" in line for line in executed) == (failure not in ("api", "component"))
     assert any("command_centre_lifecycle" in line for line in executed) == (failure is None)
 
 
@@ -1398,14 +1458,28 @@ def test_native_incremental_outputs_survive_dependency_cache_cleanup(tmp_path, j
     assert names.index(dependency["name"]) < names.index(restore["name"]) < names.index(enable["name"])
     assert names.index(enable["name"]) < names.index(save["name"])
     assert names.index(prune["name"]) == names.index(save["name"]) - 1
-    assert prune["if"] == save["if"]
+    if job_name == "focused-pr":
+        assert prune["id"] == "linux_cache_prepare"
+        assert "steps.linux_cache_prepare.outputs.cache-ready == 'true'" in save["if"]
+    else:
+        assert prune["if"] == save["if"]
     target = '"$CARGO_TARGET_DIR"' if executor else "proxy/target"
-    assert prune["run"].splitlines() == [
+    prune_commands = [
         "python3 scripts/prune_ci_cargo_cache.py " + (
             target if executor else "proxy/target guest/command/target jobs/hyperlight-host/target"
         ),
         f"python3 scripts/cargo_cache_source_times.py save {target}",
     ]
+    if job_name == "focused-pr":
+        assert prune["run"].splitlines() == [
+            "if ! python3 scripts/prune_ci_cargo_cache.py --check-idle proxy/target guest/command/target jobs/hyperlight-host/target; then",
+            "  exit 0",
+            "fi",
+            *prune_commands,
+            "echo 'cache-ready=true' >> \"$GITHUB_OUTPUT\"",
+        ]
+    else:
+        assert prune["run"].splitlines() == prune_commands
     assert enable["run"].splitlines()[0] == f"python3 scripts/cargo_cache_source_times.py restore {target}"
     assert dependency["with"].get("cache-targets", True) == (
         "${{ matrix.os != 'macos-latest' }}" if job_name == "contracts" else platform != "macOS"
@@ -1438,18 +1512,28 @@ def test_native_incremental_outputs_survive_dependency_cache_cleanup(tmp_path, j
             "${{ github.job }}-${{ runner.arch }}-${{ env.RUSTUP_TOOLCHAIN }}-"
         )
     assert "cache-primary-key" in save["with"]["key"]
-    # An earlier failed check must still save useful compiler outputs; a skipped
-    # restore or an exact cache hit must not create another cache entry.
-    for cancelled, outcome, hit, expected in [
-        (False, "success", "false", True), (False, "success", "true", False),
-        (False, "skipped", "", False), (True, "success", "false", False),
+    # A failed assertion keeps useful settled output. Missing restores, exact
+    # hits and cancellation save none. Linux also requires the idle preparation.
+    for status, outcome, hit, expected in [
+        ("success", "success", "false", True), ("success", "success", "true", False),
+        ("success", "skipped", "", False), ("success", "failure", "false", False),
+        ("failure", "success", "false", True),
+        ("cancelled", "success", "false", False),
     ]:
-        condition = save["if"].removeprefix("${{").removesuffix("}}").strip()
-        condition = condition.replace("!cancelled()", "'false' == 'true'" if cancelled else "'true' == 'true'")
+        condition = prune["if"].removeprefix("${{").removesuffix("}}").strip()
+        condition = condition.replace("!cancelled()", "'false' == 'true'" if status == "cancelled" else "'true' == 'true'")
         condition = condition.replace(f"steps.{cache_id}.outcome", shlex.quote(outcome))
         condition = condition.replace(f"steps.{cache_id}.outputs.cache-hit", shlex.quote(hit))
         result = subprocess.run(["bash", "-e", "-c", f"[[ {condition} ]]"], capture_output=True, text=True)
         assert result.returncode == (0 if expected else 1), result.stderr
+        if job_name == "focused-pr":
+            for ready in ("", "true"):
+                condition = save["if"].removeprefix("${{").removesuffix("}}").strip()
+                condition = condition.replace("!cancelled()", "'false' == 'true'" if status == "cancelled" else "'true' == 'true'")
+                condition = condition.replace("steps.linux_cache_prepare.outputs.cache-ready", shlex.quote(ready))
+                result = subprocess.run(["bash", "-e", "-c", f"[[ {condition} ]]"], capture_output=True, text=True)
+                # Only a successfully completed, idle prune step produces true.
+                assert result.returncode == (0 if ready == "true" and status != "cancelled" else 1), result.stderr
     environment = tmp_path / "job-env"
     environment.write_text("CARGO_INCREMENTAL=0\n")
     scripts = tmp_path / "scripts"

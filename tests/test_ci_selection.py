@@ -54,6 +54,67 @@ def run_native(root, base, event="pull_request", *, without_yaml=False):
     return dict(line.split("=", 1) for line in output.read_text().splitlines()) if output.exists() else {}
 
 
+@pytest.mark.parametrize("change,analyze", [
+    ("website/index.html", False), ("site/post.md", False), ("both-sites", False),
+    ("mixed", True), ("tools/assurance/rules.yml", True),
+    (".github/workflows/proxy-assurance.yml", True),
+    ("rename-into-site", True), ("rename-out-of-site", True),
+    ("empty", True), ("missing-base", True), ("incomplete-history", True),
+])
+def test_assurance_uses_trusted_complete_diff_before_preparing_analysis(tmp_path, change, analyze):
+    job = yaml.safe_load((ROOT / ".github/workflows/proxy-assurance.yml").read_text())["jobs"]["source-drift"]
+    steps = job["steps"]
+    scope = next(step for step in steps if step.get("id") == "scope")
+    checkout = next(step for step in steps if step.get("name") == "Check out exact candidate head")
+    assert checkout["with"]["fetch-depth"] == 0
+    assert scope["working-directory"] == "candidate"
+    assert steps.index(next(step for step in steps if step.get("name") == "Verify both revisions and trusted controls")) < steps.index(scope)
+    for name in ("Install pinned analysis tools from trusted base", "Set up Python and Semgrep", "Analyze the candidate as source data"):
+        step = next(step for step in steps if step.get("name") == name)
+        assert steps.index(scope) < steps.index(step)
+        assert step["if"] == "steps.scope.outputs.analyze != 'false'"
+    trusted = tmp_path / "trusted/scripts"
+    trusted.mkdir(parents=True)
+    # Rollout must not depend on a selector interface added by this candidate.
+    (trusted / "select_ci_checks.py").write_text("raise RuntimeError('trusted selector must not run')\n")
+    candidate = tmp_path / "candidate"
+    candidate.mkdir()
+    git(candidate, "init", "-q")
+    git(candidate, "config", "user.name", "Assurance scope test")
+    git(candidate, "config", "user.email", "ci-test@example.invalid")
+    for path in ("website/index.html", "proxy/src/control.rs", "scripts/select_ci_checks.py"):
+        target = candidate / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("raise RuntimeError('candidate code must never run')\n")
+    git(candidate, "add", ".")
+    git(candidate, "commit", "-qm", "base")
+    base = git(candidate, "rev-parse", "HEAD")
+    if change == "rename-into-site":
+        git(candidate, "mv", "proxy/src/control.rs", "website/control.rs")
+    elif change == "rename-out-of-site":
+        git(candidate, "mv", "website/index.html", "proxy/src/control.html")
+    elif change not in ("empty", "missing-base", "incomplete-history"):
+        paths = {"both-sites": ["website/index.html", "site/post.md"],
+                 "mixed": ["website/index.html", "proxy/src/control.rs"]}.get(change, [change])
+        for path in paths:
+            target = candidate / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text("changed\n")
+    git(candidate, "add", ".")
+    git(candidate, "commit", "--allow-empty", "-qm", "candidate")
+    if change == "missing-base":
+        base = "0" * 40
+    elif change == "incomplete-history":
+        base = "f" * 40
+    output = tmp_path / "scope-output"
+    result = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", scope["run"]],
+                            cwd=candidate, capture_output=True, text=True, timeout=10,
+                            env=dict(os.environ, BASH_ENV=os.devnull, EXPECTED_BASE=base,
+                                     EXPECTED_HEAD=git(candidate, "rev-parse", "HEAD"), GITHUB_OUTPUT=str(output)))
+    assert result.returncode == 0, result.stderr
+    assert output.read_text() == f"analyze={str(analyze).lower()}\n"
+
+
 @pytest.mark.parametrize("event", ["push", "pull_request"])
 @pytest.mark.parametrize("defect", [None, "baseline", "type", "digest", "missing-map", "malformed"])
 def test_map_digest_update_keeps_the_budget_route_and_snapshot_changes_keep_integration(history, event, defect):
@@ -101,6 +162,62 @@ def test_map_digest_update_keeps_the_budget_route_and_snapshot_changes_keep_inte
     else:
         assert all(selected[key] == "true" for key in ("rust", "guest", "macos", "executor", "policy_tests"))
         assert run_general(root, base, event)[0]["package_tests"] == "true"
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request"])
+@pytest.mark.parametrize("additional", [None, "budget", "guest", "executor", "unknown", "rules", "baseline", "wrong-pin"])
+def test_checker_changes_keep_their_controls_and_all_affected_mixed_consumers(history, event, additional):
+    root, _ = history
+    contents = {
+        "docs/assurance.md": "checker documentation\n",
+        "docs/assurance-map.toml": "accepted map\n",
+        "tools/assurance/check.py": "old checker\n",
+        "tools/assurance/test_check.py": "old checker controls\n",
+    }
+    for path, text in contents.items():
+        target = root / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text)
+    snapshot = root / "tools/assurance/accepted.json"
+    accepted = {"map_sha256": hashlib.sha256(contents["docs/assurance-map.toml"].encode()).hexdigest(),
+                "checker_sha256": hashlib.sha256(contents["tools/assurance/check.py"].encode()).hexdigest(),
+                "source_revision": "accepted", "functions": {"retained": "digest"}}
+    snapshot.write_text(json.dumps(accepted))
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "accepted controls")
+    base = git(root, "rev-parse", "HEAD")
+    for path in ("docs/assurance.md", "tools/assurance/check.py", "tools/assurance/test_check.py"):
+        (root / path).write_text("changed checker input\n")
+    accepted["checker_sha256"] = hashlib.sha256((root / "tools/assurance/check.py").read_bytes()).hexdigest()
+    if additional in ("baseline", "wrong-pin"):
+        accepted["source_revision" if additional == "baseline" else "checker_sha256"] = "changed"
+    snapshot.write_text(json.dumps(accepted))
+    extra = {"budget": "proxy/src/policy/budgets.rs", "guest": "guest/command/src/main.rs",
+             "executor": "host-executor/src/main.rs", "unknown": "unclassified-input",
+             "rules": "tools/assurance/rules.yml"}.get(additional)
+    if extra:
+        path = root / extra
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("changed affected consumer\n")
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "checker repair and affected consumers")
+    selected = run_native(root, base, event, without_yaml=True)
+    general, _ = run_general(root, base, event, without_yaml=True)
+    assert general["lint"] == "true"
+    if additional is None:
+        assert selected == {}
+        assert general["cli"] == general["addons"] == general["site"] == general["package_tests"] == "false"
+    elif additional == "budget":
+        assert selected == {"policy_tests": "true", "policy": "true", "policy_source": "true"}
+        assert general["cli"] == general["addons"] == general["package_tests"] == "false"
+    elif additional == "guest":
+        assert selected["guest"] == "true"
+        assert selected.get("executor") != "true"
+    elif additional == "executor":
+        assert selected["executor"] == "true"
+    else:
+        assert selected["rust"] == selected["guest"] == selected["executor"] == "true"
+        assert general["cli"] == general["addons"] == general["package_tests"] == "true"
 
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])

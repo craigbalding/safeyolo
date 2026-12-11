@@ -19,6 +19,7 @@ NATIVE_CONTRACT_TESTS = (
 )
 
 CHECKS = ("cli", "addons", "lint", "site")
+ASSURANCE_CHECKER_PATHS = ("tools/assurance/check.py", "tools/assurance/test_check.py")
 
 
 def git_file(revision: str, path: str) -> bytes:
@@ -26,13 +27,19 @@ def git_file(revision: str, path: str) -> bytes:
 
 
 def assurance_metadata_only(base: str, head: str) -> bool:
-    """Only a matching map digest can leave the native build route."""
+    """Matching control digests leave the product baseline unchanged."""
     path = "tools/assurance/accepted.json"
     before, after = (json.loads(git_file(revision, path)) for revision in (base, head))
     if not isinstance(before, dict) or not isinstance(after, dict):
         return False
     actual = hashlib.sha256(git_file(head, "docs/assurance-map.toml")).hexdigest()
-    unchanged = [json.dumps({key: value for key, value in snapshot.items() if key != "map_sha256"}, sort_keys=True)
+    controls = {"map_sha256": "docs/assurance-map.toml", "checker_sha256": "tools/assurance/check.py",
+                "workflow_sha256": ".github/workflows/proxy-assurance.yml"}
+    for key, source in controls.items():
+        if (key in before) != (key in after) or before.get(key) != after.get(key):
+            if after.get(key) != hashlib.sha256(git_file(head, source)).hexdigest():
+                return False
+    unchanged = [json.dumps({key: value for key, value in snapshot.items() if key not in controls}, sort_keys=True)
                  for snapshot in (before, after)]
     return after.get("map_sha256") == actual and unchanged[0] == unchanged[1]  # DOC: docs/DEVELOPERS.md
 
@@ -85,7 +92,7 @@ def needs_package_tests(paths: list[str], base: str, head: str) -> bool:
         if (path.startswith(("docs/", "website/", "site/"))
                 or path in ("README.md", "SECURITY.md", "AGENTS.md", "tests/test_ci_input_reuse.py",
                             "tests/test_ci_selection.py", "tests/test_proxy_rust_ci_events.py",
-                            "tests/test_workflow_action_pins.py", *NATIVE_CONTRACT_TESTS)
+                            "tests/test_workflow_action_pins.py", *NATIVE_CONTRACT_TESTS, *ASSURANCE_CHECKER_PATHS)
                 or path.startswith("proxy/") and path.endswith(".rs")
                 or native_metadata_only(path, base, head)):
             continue
@@ -93,7 +100,7 @@ def needs_package_tests(paths: list[str], base: str, head: str) -> bool:
     return False
 
 
-def select(paths: list[str]) -> dict[str, bool]:
+def select(paths: list[str], base: str, head: str) -> dict[str, bool]:
     """Unknown and shared inputs keep all checks; site publication owns site proof."""
     if not paths:
         return dict.fromkeys(CHECKS, True)
@@ -107,6 +114,9 @@ def select(paths: list[str]) -> dict[str, bool]:
         if path == "docs/proxy-cutover-deletion-map.md":
             selected["addons"] = selected["lint"] = True
         elif path.startswith("docs/") or path in ("README.md", "SECURITY.md", "AGENTS.md"):
+            selected["lint"] = True
+        elif path in ASSURANCE_CHECKER_PATHS or (path == "tools/assurance/accepted.json"
+                                               and native_metadata_only(path, base, head)):
             selected["lint"] = True
         elif (path.startswith("proxy/") and path.endswith(".rs")) or path in NATIVE_CONTRACT_TESTS:
             # Native jobs own compiled contracts and core-control proof. The
@@ -157,10 +167,10 @@ def main() -> None:
     if args.workflow_comparison_only:
         result = {"yaml": ".github/workflows/ci.yml" in paths}
     else:
-        result = select(paths)
         base = args.base
         if paths and args.event == "pull_request":
             base = subprocess.check_output(["git", "merge-base", base, args.head], text=True).strip()
+        result = select(paths, base, args.head)
         result["package_tests"] = needs_package_tests(paths, base, args.head)
     with args.output.open("a", encoding="utf-8") as output:
         for name, enabled in result.items():

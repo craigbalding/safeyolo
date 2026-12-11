@@ -29,6 +29,7 @@ jobs:
           repository: ${{ github.event.pull_request.head.repo.full_name }}
           ref: ${{ github.event.pull_request.head.sha }}
           path: candidate
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Verify both revisions and trusted controls
@@ -41,18 +42,45 @@ jobs:
           test -f trusted/tools/assurance/check.py
           test -f trusted/tools/assurance/accepted.json
 
+      - name: Select product analysis from the complete trusted comparison
+        id: scope
+        working-directory: candidate
+        env:
+          EXPECTED_BASE: ${{ github.event.pull_request.base.sha }}
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          python3 -I - <<'PY'
+          import os
+          import subprocess
+          from pathlib import Path
+
+          comparison = subprocess.run(
+              ['git', 'diff', '--no-ext-diff', '--no-renames', '--name-only', '-z',
+               f"{os.environ['EXPECTED_BASE']}...{os.environ['EXPECTED_HEAD']}"],
+              capture_output=True, check=False,
+          )
+          paths = comparison.stdout.split(b'\0')[:-1] if comparison.returncode == 0 else []
+          analyze = not paths or any(not path.startswith((b'website/', b'site/')) for path in paths)
+          with Path(os.environ['GITHUB_OUTPUT']).open('a') as output:
+              output.write(f'analyze={str(analyze).lower()}\n')
+          print(f'Product analysis: {analyze}; comparison exit: {comparison.returncode}; {len(paths)} changed paths')
+          PY
+
       - name: Install pinned analysis tools from trusted base
+        if: steps.scope.outputs.analyze != 'false'
         uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
         with:
           version: "0.9.24"
           prune-cache: true
 
       - name: Set up Python and Semgrep
+        if: steps.scope.outputs.analyze != 'false'
         run: |
           uv python install 3.12
           uv sync --frozen --group static --project trusted/tools/acceptance --python 3.12
 
       - name: Analyze the candidate as source data
+        if: steps.scope.outputs.analyze != 'false'
         run: |
           set +e
           trusted/tools/acceptance/.venv/bin/python -I trusted/tools/assurance/check.py check \
@@ -66,7 +94,7 @@ jobs:
           exit "$result"
 
       - name: Publish the drift report
-        if: always()
+        if: always() && steps.scope.outputs.analyze != 'false'
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: proxy-assurance-${{ github.event.pull_request.head.sha }}
