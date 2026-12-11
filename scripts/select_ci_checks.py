@@ -20,6 +20,14 @@ NATIVE_INPUT_TESTS = {
     "tests/test_ci_input_reuse.py",
     "tests/test_review_evidence.py",
 }
+CIRCUIT_CONTRACTS = {
+    "proxy/tests/circuit_nonfinite_source.json",
+    "tests/proxy_contracts/test_circuit_bypass.py",
+    "tests/proxy_contracts/test_circuit_completion.py",
+    "tests/proxy_contracts/test_circuit_failure_recovery.py",
+    "tests/proxy_contracts/test_circuit_reload.py",
+    "tests/proxy_contracts/test_operator_circuits.py",
+}
 CLUSTERFUZZLITE_INPUTS = {
     ".clusterfuzzlite/Dockerfile", ".clusterfuzzlite/build.sh",
     ".clusterfuzzlite/project.yaml", ".clusterfuzzlite/pyproject.toml", ".clusterfuzzlite/uv.lock",
@@ -98,7 +106,7 @@ GENERAL_TEST_FILES = {
 }
 # These workflow controls have general lint, packaging or workflow-test consumers.
 GENERAL_WORKFLOWS = {
-    "assurance-map-checksum", "blackbox-changes", "blackbox", "cflite_batch", "cflite_pr",
+    "assurance-map-checksum", "blackbox-changes", "blackbox", "cflite_batch", "cflite_pr", "ci",
     "dispatch-publication", "guest-oci", "gvisor-pin", "installed-arm64", "pages",
     "proxy-assurance", "scorecard",
 }
@@ -127,7 +135,7 @@ NATIVE_FILES = {
     "scripts/probe_runsc_nofollow.py", "scripts/qualify_runsc_host_uds.sh", "scripts/qualify_runsc_nofollow.sh",
     "scripts/gvisor/portforward.patch", "scripts/gvisor/host-uds-paths.patch",
     "scripts/native_package.sh", "scripts/build_host_packages.sh",
-    ".github/workflows/ci.yml", ".github/workflows/proxy-rust.yml",
+    ".github/workflows/proxy-rust.yml",
     ".github/workflows/guest-test-inputs.yml",
 }
 
@@ -156,7 +164,7 @@ def select(paths: list[str]) -> dict[str, bool]:
     for path in paths:
         if "\n" in path or "\r" in path:
             raise ValueError(f"unclassified CI input {path!r}; changed-path records require one line per path")
-        if path in PROJECT_CONTRACTS or path in CLUSTERFUZZLITE_INPUTS or (
+        if path in PROJECT_CONTRACTS or path in CIRCUIT_CONTRACTS or path in CLUSTERFUZZLITE_INPUTS or (
             path.endswith("_fuzzer.py") and Path(path).parent == Path("fuzz")
         ) or path in COMMAND_CENTRE_INPUTS or path in NESTED_LINUX_INPUTS:
             # Separate workflows and documented acceptance lanes own runtime

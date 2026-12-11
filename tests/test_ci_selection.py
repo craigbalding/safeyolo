@@ -99,6 +99,53 @@ def assert_no_native_producers(native, event, selector_failed=False):
 
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
+@pytest.mark.parametrize("paths,expected,producers", [
+    (["proxy/src/circuits/config.rs"], {"circuit_tests", "circuit_unit_tests", "policy"}, ["policy-control"]),
+    (["proxy/src/policy/circuit_settings.rs"], {"circuit_tests", "policy"}, ["policy-control"]),
+    (["tests/proxy_contracts/test_circuit_reload.py"], {"circuit_tests", "policy"}, ["policy-control"]),
+    (["proxy/component-tests/circuits/config.rs"], {"circuit_unit_tests", "policy"}, ["policy-control"]),
+    (["proxy/tests/circuit_nonfinite_source.json"], {"circuit_unit_tests", "policy"}, ["policy-control"]),
+    (["proxy/src/circuits/config.rs", "proxy/src/policy/budgets.rs"],
+     {"circuit_tests", "circuit_unit_tests", "policy_tests", "policy"}, ["policy-control"]),
+    (["proxy/src/policy/circuit_settings.rs", "proxy/src/http.rs"],
+     {"circuit_tests", "rust"}, ["focused-pr"]),
+    (["tests/proxy_contracts/test_operator_circuits.py", "proxy/Cargo.lock"],
+     {"circuit_tests", "rust", "guest", "macos", "linux", "policy_tests", "coord_tests",
+      "project_tests", "project_launch_tests"}, ["focused-pr", "macos-pr"]),
+    (["proxy/src/circuits/config.rs", "unclassified-input"], None, []),
+])
+def test_circuit_inputs_use_affected_proxy_checks(history, paths, expected, producers, event):
+    root, base = history
+    for path in paths:
+        changed = root / path
+        changed.parent.mkdir(parents=True, exist_ok=True)
+        changed.write_text("candidate\n")
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "circuit inputs")
+    if expected is None:
+        with pytest.raises(subprocess.CalledProcessError):
+            run_general(root, base, event)
+        with pytest.raises(subprocess.CalledProcessError):
+            run_native(root, base, event)
+        assert not (root / ".git/native-selection").exists()
+        return
+    native = run_native(root, base, event)
+    assert native == dict.fromkeys(expected, "true")
+    assert native_producers(native, event) == producers
+    if producers == ["policy-control"]:
+        general, _ = run_general(root, base, event)
+        assert {name for name, enabled in general.items() if enabled == "true"} == {"lint"}
+        steps = yaml.safe_load((ROOT / ".github/workflows/proxy-rust.yml").read_text())["jobs"]["policy-control"]["steps"]
+        build = next(step for step in steps if step.get("name") == "Build only the production proxy")
+        condition = build["if"]
+        for flag in ("policy_tests", "circuit_tests"):
+            condition = condition.replace(f"needs.native-changes.outputs.{flag}", repr(native.get(flag, "")))
+        assert eval(condition.replace("||", "or"), {"__builtins__": {}}, {}) == bool(
+            {"policy_tests", "circuit_tests"} & expected
+        )
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request"])
 @pytest.mark.parametrize("paths", [
     [".github/workflows/codeql.yml"],
     [".github/codeql/codeql-config.yml"],
@@ -331,7 +378,7 @@ def test_explicit_integration_triggers_keep_full_coverage(history, event):
 @pytest.mark.parametrize("event", ["push", "pull_request"])
 @pytest.mark.parametrize("case", ["missing-base", "zero-base", "unreadable-diff", "unclassified", "unclassified-script",
                                   "shared-before-unknown", "unknown-before-shared", "unclassified-manifest",
-                                  "fuzz-helper", "fuzz-config", "command-centre-input", "agent-skill", "nested-input"])
+                                  "general-ci-unknown", "fuzz-helper", "fuzz-config", "command-centre-input", "agent-skill", "nested-input"])
 def test_unknown_comparison_or_scope_fails_selectors_and_required_checks(history, event, case):
     root, base = history
     paths = ["website/index.html"]
@@ -343,6 +390,8 @@ def test_unknown_comparison_or_scope_fails_selectors_and_required_checks(history
         paths.append("unknown-component/Cargo.toml")
     if case == "unclassified-script":
         paths.append("scripts/unknown_checker.py")
+    if case == "general-ci-unknown":
+        paths.extend([".github/workflows/ci.yml", "unclassified-build-input"])
     unknown_owned_directory = {
         "fuzz-helper": "fuzz/unclassified.py",
         "fuzz-config": ".clusterfuzzlite/local-secret-override.yaml",
@@ -407,7 +456,7 @@ def test_known_shared_and_component_inputs_keep_their_general_consumers(history,
 @pytest.mark.parametrize("path", [
     "install.sh", "scripts/check_doc_constants.py", "config/policy.yaml",
     "cli/src/safeyolo/config.py", "scripts/check_doc_links.py",
-    "tests/conftest.py", ".github/workflows/blackbox-changes.yml",
+    "tests/conftest.py", ".github/workflows/blackbox-changes.yml", ".github/workflows/ci.yml",
     "contrib/HOST_SCRIPT_GUIDE.md", "examples/coord/assess.py", "guest/resolve_inputs.py",
 ])
 def test_general_only_inputs_pass_both_callers_and_required_guards(history, path, event):
@@ -435,6 +484,7 @@ def test_general_only_inputs_pass_both_callers_and_required_guards(history, path
 @pytest.mark.parametrize("event", ["push", "pull_request"])
 @pytest.mark.parametrize("general_path,native_path,expected", [
     ("install.sh", "proxy/src/policy/budgets.rs", {"policy_tests": "true", "policy": "true"}),
+    (".github/workflows/ci.yml", "proxy/src/policy/budgets.rs", {"policy_tests": "true", "policy": "true"}),
     ("scripts/check_doc_constants.py", "proxy/coord-client/src/coord_tools.rs", {"coord_tests": "true", "coord": "true"}),
     ("config/policy.yaml", "proxy/src/http.rs", {"rust": "true"}),
     ("config/policy.yaml", "scripts/gvisor/host-uds-paths.patch", {"rust": "true"}),
@@ -561,6 +611,44 @@ def test_classified_mixed_changes_use_both_focused_consumers(history):
     assert run_general(root, base)[0] == {
         "cli": "false", "addons": "false", "lint": "true", "site": "true", "codeql_tests": "true", "native_input_tests": "false"}
     assert run_native(root, base) == {"policy_tests": "true", "policy": "true"}
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request"])
+@pytest.mark.parametrize("policy_input,policy_checks", [
+    ("proxy/src/policy/budgets.rs", {"policy_tests"}),
+    ("proxy/src/circuits/config.rs", {"circuit_tests", "circuit_unit_tests"}),
+    ("proxy/component-tests/circuits/config.rs", {"circuit_unit_tests"}),
+])
+def test_mixed_policy_and_coord_share_the_proxy_build(history, event, policy_input, policy_checks):
+    root, base = history
+    for path in (policy_input, "proxy/coord/Cargo.toml"):
+        changed = root / path
+        changed.parent.mkdir(parents=True, exist_ok=True)
+        changed.write_text("candidate\n")
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "mixed policy control and Coord change")
+    native = run_native(root, base, event)
+    assert native == dict.fromkeys({"policy", "coord", "coord_tests"} | policy_checks, "true")
+    assert native_producers(native, event) == ["coord-client"]
+    general, _ = run_general(root, base, event)
+    assert {name for name, enabled in general.items() if enabled == "true"} == {"lint"}
+
+    jobs = yaml.safe_load((ROOT / ".github/workflows/proxy-rust.yml").read_text())["jobs"]
+    steps = jobs["coord-client"]["steps"]
+    producer = next(i for i, step in enumerate(steps) if "--bin safeyolo-proxy" in step.get("run", ""))
+    test_names = {
+        "policy_tests": "Test mixed budget changes against the shared proxy",
+        "circuit_tests": "Test mixed circuit changes against the shared proxy",
+        "circuit_unit_tests": "Test the affected circuit implementation alongside Coord",
+    }
+    assert steps[producer]["run"].count("--bin safeyolo-proxy") == 1
+    assert any("build_guest_command.sh --coord-only" in step.get("run", "") for step in steps)
+    for flag, name in test_names.items():
+        position, step = next((i, step) for i, step in enumerate(steps) if step.get("name") == name)
+        assert position > producer
+        assert step["if"] == f"runner.os == 'Linux' && needs.native-changes.outputs.{flag} == 'true'"
+        if flag != "circuit_unit_tests":
+            assert step["env"]["SAFEYOLO_RUST_PROXY"] == "${{ github.workspace }}/proxy/target/release/safeyolo-proxy"
 
 
 def test_complete_empty_comparison_is_not_an_unknown_change(history):

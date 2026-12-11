@@ -283,6 +283,8 @@ jobs:
       project_tests: ${{ steps.changes.outputs.project_tests }}
       project_launch_tests: ${{ steps.changes.outputs.project_launch_tests }}
       policy_tests: ${{ steps.changes.outputs.policy_tests }}
+      circuit_tests: ${{ steps.changes.outputs.circuit_tests }}
+      circuit_unit_tests: ${{ steps.changes.outputs.circuit_unit_tests }}
       coord_tests: ${{ steps.changes.outputs.coord_tests }}
       storage_components_only: ${{ steps.changes.outputs.storage_components_only }}
       storage_callers: ${{ steps.changes.outputs.storage_callers }}
@@ -305,9 +307,9 @@ jobs:
         run: bash scripts/select_native_checks.sh
 
   policy-control:
-    name: Policy budget contracts
+    name: Affected proxy control contracts
     needs: native-changes
-    if: needs.native-changes.outputs.policy == 'true'
+    if: needs.native-changes.outputs.policy == 'true' && needs.native-changes.outputs.coord != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -336,22 +338,40 @@ jobs:
         if [[ "$RUNNER_OS" == macOS ]]; then cpus=$(sysctl -n hw.logicalcpu); else cpus=$(nproc); fi
         printf 'CARGO_BUILD_JOBS=%s\nCARGO_INCREMENTAL=1\n' "${CARGO_BUILD_JOBS:-$cpus}" >> "$GITHUB_ENV"
     - name: Install uv
+      if: needs.native-changes.outputs.policy_tests == 'true' || needs.native-changes.outputs.circuit_tests == 'true'
       uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
       with:
         version: 0.12.8
         prune-cache: true
     - name: Install the focused contract test environment
+      if: needs.native-changes.outputs.policy_tests == 'true' || needs.native-changes.outputs.circuit_tests == 'true'
       run: |
         uv python install 3.12
         uv sync --frozen --group dev --python 3.12
     - name: Build only the production proxy
+      if: needs.native-changes.outputs.policy_tests == 'true' || needs.native-changes.outputs.circuit_tests == 'true'
       run: |
         scripts/cargo_with_space.sh build --release --locked --manifest-path proxy/Cargo.toml --bin safeyolo-proxy --message-format=json > "$RUNNER_TEMP/policy-build.json"
         jq -sc '[.[] | select(.reason == "compiler-artifact" and (.package_id | startswith("path+"))) | {kind: .target.kind, name: .target.name, fresh}] | {total: length, targets: .[:64]}' "$RUNNER_TEMP/policy-build.json"
     - name: Test budget enforcement and Agent API boundaries
+      if: needs.native-changes.outputs.policy_tests == 'true'
       env:
         SAFEYOLO_RUST_PROXY: ${{ github.workspace }}/proxy/target/release/safeyolo-proxy
       run: uv run --frozen pytest -q tests/proxy_contracts/test_agent_api_budgets.py tests/proxy_contracts/test_connect_budgets.py tests/proxy_contracts/test_operator_budgets.py --basetemp "$RUNNER_TEMP/policy-budget-contracts"
+    - name: Test the affected circuit implementation
+      if: needs.native-changes.outputs.circuit_unit_tests == 'true'
+      run: scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/src/circuits/Cargo.toml
+    - name: Test circuit enforcement, reload and recovery against the built proxy
+      if: needs.native-changes.outputs.circuit_tests == 'true'
+      env:
+        SAFEYOLO_RUST_PROXY: ${{ github.workspace }}/proxy/target/release/safeyolo-proxy
+      run: |
+        uv run --frozen pytest -q --proxy-backend rust --basetemp "$RUNNER_TEMP/circuit-contracts" \
+          tests/proxy_contracts/test_circuit_bypass.py \
+          tests/proxy_contracts/test_circuit_completion.py \
+          tests/proxy_contracts/test_circuit_failure_recovery.py \
+          tests/proxy_contracts/test_circuit_reload.py \
+          tests/proxy_contracts/test_operator_circuits.py
   coord-client:
     name: Coord client contracts (${{ matrix.os }})
     needs: native-changes
@@ -404,6 +424,25 @@ jobs:
       run: |
         scripts/cargo_with_space.sh build --release --locked --manifest-path proxy/Cargo.toml --bin safeyolo-coord --bin safeyolo --bin safeyolo-proxy --message-format=json > "$RUNNER_TEMP/coord-build.json"
         jq -sc '[.[] | select(.reason == "compiler-artifact" and (.package_id | startswith("path+"))) | {kind: .target.kind, name: .target.name, fresh}] | {total: length, targets: .[:64]}' "$RUNNER_TEMP/coord-build.json"
+    - name: Test mixed budget changes against the shared proxy
+      if: runner.os == 'Linux' && needs.native-changes.outputs.policy_tests == 'true'
+      env:
+        SAFEYOLO_RUST_PROXY: ${{ github.workspace }}/proxy/target/release/safeyolo-proxy
+      run: uv run --frozen pytest -q tests/proxy_contracts/test_agent_api_budgets.py tests/proxy_contracts/test_connect_budgets.py tests/proxy_contracts/test_operator_budgets.py --basetemp "$RUNNER_TEMP/policy-budget-contracts"
+    - name: Test the affected circuit implementation alongside Coord
+      if: runner.os == 'Linux' && needs.native-changes.outputs.circuit_unit_tests == 'true'
+      run: scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/src/circuits/Cargo.toml
+    - name: Test mixed circuit changes against the shared proxy
+      if: runner.os == 'Linux' && needs.native-changes.outputs.circuit_tests == 'true'
+      env:
+        SAFEYOLO_RUST_PROXY: ${{ github.workspace }}/proxy/target/release/safeyolo-proxy
+      run: |
+        uv run --frozen pytest -q --proxy-backend rust --basetemp "$RUNNER_TEMP/circuit-contracts" \
+          tests/proxy_contracts/test_circuit_bypass.py \
+          tests/proxy_contracts/test_circuit_completion.py \
+          tests/proxy_contracts/test_circuit_failure_recovery.py \
+          tests/proxy_contracts/test_circuit_reload.py \
+          tests/proxy_contracts/test_operator_circuits.py
     - name: Test native MCP input, output and refusal contracts
       env:
         SAFEYOLO_COORD_TEST_BINARY: ${{ github.workspace }}/proxy/target/release/safeyolo-coord
@@ -867,6 +906,18 @@ jobs:
         env:
           SAFEYOLO_RUST_PROXY: ${{ github.workspace }}/proxy/target/release/safeyolo-proxy
         run: uv run --frozen pytest -q tests/proxy_contracts/test_agent_api_budgets.py tests/proxy_contracts/test_connect_budgets.py tests/proxy_contracts/test_operator_budgets.py --basetemp "$RUNNER_TEMP/policy-budget-contracts"
+
+      - name: Test circuit enforcement, reload and recovery after a shared build
+        if: needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.circuit_tests == 'true'
+        env:
+          SAFEYOLO_RUST_PROXY: ${{ github.workspace }}/proxy/target/release/safeyolo-proxy
+        run: |
+          uv run --frozen pytest -q --proxy-backend rust --basetemp "$RUNNER_TEMP/circuit-contracts" \
+            tests/proxy_contracts/test_circuit_bypass.py \
+            tests/proxy_contracts/test_circuit_completion.py \
+            tests/proxy_contracts/test_circuit_failure_recovery.py \
+            tests/proxy_contracts/test_circuit_reload.py \
+            tests/proxy_contracts/test_operator_circuits.py
 
       - name: Test affected Coord implementation and direct MCP contracts
         if: needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.coord_tests == 'true'

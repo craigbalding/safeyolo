@@ -260,7 +260,7 @@ nodes:
         - path: proxy/src/host_boot/lib.rs
           sha256: a0abf85b94ce20e3cba110a500a8c05ef4e22ffada90daeb70f589fdfbce9862
         - path: proxy/src/audit/Cargo.toml
-          sha256: 2324b687af9a2f2c3c3cc091a6969173439a214f0280725d0c3bd650fb7dbc85
+          sha256: cda03b7d1df48cf07e9a0bd2f3a99b90a1760268087f3113f62e1b8b4425d34c
         - path: proxy/src/audit/lib.rs
           sha256: b67629e7e9f9ff432bc6f66cabfe6a58e7d43eb25d4afc2a9d45cf4f16b014a7
         - path: proxy/src/audit/file_lock.rs
@@ -280,7 +280,7 @@ nodes:
         - path: proxy/Cargo.toml
           sha256: a8766319f7c6be2ed7db649d32defbbb36f506c89bb37a5c496877e018fa9504
         - path: proxy/Cargo.lock
-          sha256: 288b67bfffbcab8a53d28a94c9d607ca68405b87e2b0449bf7624a93c173bf35
+          sha256: e6b4208cb6cb603cd8bc0cdb9b36c29e8e3b4306763089f72e47a4feed7ae250
         - path: proxy/src/lib.rs
           sha256: 765e7d6d4645edff33d004a90ee37e66f08cd926b16de0af4166e433f2338490
         - path: proxy/src/bin/safeyolo.rs
@@ -371,7 +371,7 @@ nodes:
         - path: proxy/src/host_boot/lib.rs
           sha256: a0abf85b94ce20e3cba110a500a8c05ef4e22ffada90daeb70f589fdfbce9862
         - path: proxy/src/audit/Cargo.toml
-          sha256: 2324b687af9a2f2c3c3cc091a6969173439a214f0280725d0c3bd650fb7dbc85
+          sha256: cda03b7d1df48cf07e9a0bd2f3a99b90a1760268087f3113f62e1b8b4425d34c
         - path: proxy/src/audit/lib.rs
           sha256: b67629e7e9f9ff432bc6f66cabfe6a58e7d43eb25d4afc2a9d45cf4f16b014a7
         - path: proxy/src/audit/file_lock.rs
@@ -389,7 +389,7 @@ nodes:
         - path: proxy/Cargo.toml
           sha256: a8766319f7c6be2ed7db649d32defbbb36f506c89bb37a5c496877e018fa9504
         - path: proxy/Cargo.lock
-          sha256: 288b67bfffbcab8a53d28a94c9d607ca68405b87e2b0449bf7624a93c173bf35
+          sha256: e6b4208cb6cb603cd8bc0cdb9b36c29e8e3b4306763089f72e47a4feed7ae250
         - path: proxy/src/lib.rs
           sha256: 765e7d6d4645edff33d004a90ee37e66f08cd926b16de0af4166e433f2338490
         - path: proxy/src/bin/safeyolo.rs
