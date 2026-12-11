@@ -1,5 +1,6 @@
 //! Scoped Coord clients, harness supervision and agent-local setup.
 //! The proxy owns host launch authority and policy enforcement.
+//! Coord-only CI diagnostic witness.
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
 pub use safeyolo_operator_cli::cli_spec;
 pub mod agent_http;
