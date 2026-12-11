@@ -11,6 +11,10 @@ from pathlib import Path
 GENERAL_CHECKS = ("cli", "addons", "lint", "site", "codeql_tests")
 CHECKS = (*GENERAL_CHECKS, "native_input_tests")
 NATIVE_INPUT_TESTS = {
+    "scripts/select_ci_checks.py",
+    "scripts/select_native_checks.sh",
+    "tests/test_ci_selection.py",
+    "tests/test_proxy_rust_ci_events.py",
     "scripts/select_blackbox_artifacts.py",
     "tools/review_evidence.py",
     "tests/test_ci_input_reuse.py",
@@ -119,7 +123,6 @@ NATIVE_FILES = {
     "scripts/build_hyperlight_jobs.py", "scripts/build_guest_command.sh", "scripts/install_native.sh",
     "scripts/rust_build_identity.rs", "scripts/cargo_with_space.sh", "scripts/rust_cache_command.sh",
     "scripts/prune_ci_cargo_cache.py", "scripts/cargo_cache_source_times.py",
-    "scripts/select_ci_checks.py", "scripts/select_native_checks.sh",
     "scripts/acquire_runsc.sh", "scripts/build_runsc.sh", "scripts/check_runsc_sentry.py",
     "scripts/probe_runsc_nofollow.py", "scripts/qualify_runsc_host_uds.sh", "scripts/qualify_runsc_nofollow.sh",
     "scripts/gvisor/portforward.patch", "scripts/gvisor/host-uds-paths.patch",

@@ -63,12 +63,13 @@ def run_native(root, base, event="pull_request"):
 
 
 def admitted_addon_steps(selected, event):
-    steps = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]["test-addons"]["steps"]
+    jobs = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]
+    steps = jobs["test-addons"]["steps"]
     admitted = []
     for step in steps[1:]:
         condition = step["if"]
-        for key, value in selected.items():
-            condition = condition.replace(f"needs.ci-changes.outputs.{key}", repr(value))
+        for key in jobs["ci-changes"]["outputs"]:
+            condition = condition.replace(f"needs.ci-changes.outputs.{key}", repr(selected.get(key, "")))
         condition = condition.replace("github.event_name", repr(event)).replace("runner.os", "'Linux'")
         if eval(condition.replace("&&", "and").replace("||", "or"), {"__builtins__": {}}, {}):
             admitted.append(step.get("name", "checkout"))
@@ -144,20 +145,22 @@ def test_codeql_inputs_select_focused_checks_without_native_producers(history, p
     (["website/index.html"], {}),
     (["proxy/src/policy/budgets.rs", "proxy/src/http.rs"], {"rust": "true", "policy_tests": "true"}),
     (["proxy/coord-client/src/coord_tools.rs", "proxy/src/http.rs"], {"rust": "true", "coord_tests": "true", "macos": "true"}),
-    (["proxy/src/flow_store/Cargo.toml"], dict.fromkeys(("rust", "guest", "macos", "linux", "executor", "policy_tests", "coord_tests", "project_tests", "project_launch_tests"), "true")),
+    (["proxy/src/flow_store/Cargo.toml"], dict.fromkeys(("rust", "guest", "macos", "linux", "policy_tests", "coord_tests", "project_tests", "project_launch_tests"), "true")),
     (["proxy/coord/Cargo.toml"], {"coord_tests": "true", "coord": "true"}),
     (["proxy/coord/Cargo.toml", "proxy/coord/src/main.rs"], {"coord_tests": "true", "coord": "true"}),
-    (["proxy/coord/Cargo.toml", "proxy/Cargo.lock"], dict.fromkeys(("rust", "guest", "macos", "linux", "executor", "policy_tests", "coord_tests", "project_tests", "project_launch_tests"), "true")),
+    (["proxy/coord/Cargo.toml", "proxy/Cargo.lock"], dict.fromkeys(("rust", "guest", "macos", "linux", "policy_tests", "coord_tests", "project_tests", "project_launch_tests"), "true")),
     (["site/index.md"], {}),
-    (["proxy/Cargo.lock"], dict.fromkeys(("rust", "guest", "macos", "linux", "executor", "policy_tests", "coord_tests", "project_tests", "project_launch_tests"), "true")),
+    (["proxy/Cargo.lock"], dict.fromkeys(("rust", "guest", "macos", "linux", "policy_tests", "coord_tests", "project_tests", "project_launch_tests"), "true")),
     (["unclassified-build-input"], None),
-    (["scripts/select_ci_checks.py"], dict.fromkeys(("rust", "guest", "macos", "linux", "executor", "policy_tests", "coord_tests", "project_tests", "project_launch_tests"), "true")),
+    (["scripts/select_ci_checks.py"], {}),
+    (["scripts/select_native_checks.sh", "proxy/src/policy/budgets.rs"], {"policy_tests": "true", "policy": "true"}),
     ([".github/workflows/unknown.yml"], None),
     (["scripts/unknown_checker.py"], None),
     (["tests/codeql/unknown.py"], None),
     (["scripts/select_codeql_checks.py", "proxy/src/policy/budgets.rs"], {"policy_tests": "true", "policy": "true"}),
     ([".github/workflows/codeql.yml", "proxy/src/http.rs"], {"rust": "true"}),
     (["tests/test_codeql_selection.py", "host-executor/src/main.rs"], {"rust": "true", "macos": "true", "executor": "true"}),
+    (["host-executor/Cargo.lock"], dict.fromkeys(("rust", "guest", "macos", "linux", "executor", "policy_tests", "coord_tests", "project_tests", "project_launch_tests"), "true")),
     ([".github/codeql/codeql-config.yml", "unclassified-build-input"], None),
 ])
 @pytest.mark.parametrize("with_website", [False, True])
@@ -440,7 +443,7 @@ def test_general_only_inputs_pass_both_callers_and_required_guards(history, path
     ("scripts/check_doc_constants.py", "scripts/native_package.sh",
      dict.fromkeys(("rust", "guest", "macos", "linux", "executor", "policy_tests", "coord_tests", "project_tests", "project_launch_tests"), "true")),
     ("scripts/check_doc_constants.py", "proxy/Cargo.lock",
-     dict.fromkeys(("rust", "guest", "macos", "linux", "executor", "policy_tests", "coord_tests", "project_tests", "project_launch_tests"), "true")),
+     dict.fromkeys(("rust", "guest", "macos", "linux", "policy_tests", "coord_tests", "project_tests", "project_launch_tests"), "true")),
     ("config/policy.yaml", "tools/review_evidence.py", {}),
     ("config/policy.yaml", "scripts/select_blackbox_artifacts.py", {}),
 ])
@@ -506,6 +509,45 @@ def test_native_input_helpers_keep_their_focused_assurance(history, path, event,
     steps = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]["test-addons"]["steps"]
     focus = next(step for step in steps if step.get("name") == "Test native input selection and evidence")
     assert "tests/test_ci_input_reuse.py tests/test_review_evidence.py" in focus["run"]
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request"])
+@pytest.mark.parametrize("path,selected", [
+    ("scripts/select_ci_checks.py", "true"),
+    ("scripts/select_native_checks.sh", "true"),
+    ("tests/test_ci_selection.py", "true"),
+    ("website/index.html", "false"),
+])
+def test_required_selector_tests_follow_the_git_diff(history, event, path, selected):
+    root, base = history
+    changed = root / path
+    changed.parent.mkdir(parents=True, exist_ok=True)
+    changed.write_text("candidate\n")
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "selector control comparison")
+    jobs = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]
+    steps = jobs["ci-changes"]["steps"]
+    step = next(step for step in steps if step.get("id") == "selector-controls")
+    output = root / ".git/selector-controls"
+    env = dict(os.environ, BASE=base, EXPECTED_HEAD=git(root, "rev-parse", "HEAD"), EVENT=event,
+               GITHUB_OUTPUT=str(output), BASH_ENV=os.devnull)
+    subprocess.run(["bash", "-e", "-c", step["run"]], cwd=root, env=env, check=True)
+    assert output.read_text() == f"changed={selected}\n"
+    assert "steps.selector-controls.outputs.changed == 'true'" in jobs["ci-changes"]["outputs"]["native_input_tests"]
+    assert run_native(root, base, event) == {}
+    if selected == "true":
+        selected_checks, _ = run_general(root, base, event)
+        assert {name for name, enabled in selected_checks.items() if enabled == "true"} == {"lint", "native_input_tests"}
+        controls = next(step for step in jobs["test-addons"]["steps"]
+                        if step.get("name") == "Test changed CI selectors without a product build")
+        assert "needs.ci-changes.outputs.addons != 'true'" in controls["if"]
+        assert "tests/test_ci_selection.py" in controls["run"]
+        assert "tests/test_proxy_rust_ci_events.py" in controls["run"]
+        selected_checks["selector_controls"] = selected
+        assert controls["name"] in admitted_addon_steps(selected_checks, event)
+        mixed_steps = admitted_addon_steps(dict(selected_checks, addons="true"), event)
+        assert controls["name"] not in mixed_steps
+        assert "Quick runner and workflow checks" in mixed_steps
 
 
 def test_classified_mixed_changes_use_both_focused_consumers(history):
@@ -755,9 +797,8 @@ def test_project_launch_witness_remains_after_shared_or_mixed_builds(history, ev
     admitted = native_producers(selected, event)
     assert "focused-pr" in admitted and "project-contracts" not in admitted
     if other.endswith("Cargo.lock"):
-        assert "host-executor" in admitted and "macos-pr" in admitted
-    else:
-        assert "host-executor" not in admitted
+        assert "macos-pr" in admitted
+    assert "host-executor" not in admitted
     steps = yaml.safe_load((ROOT / ".github/workflows/proxy-rust.yml").read_text())["jobs"]["focused-pr"]["steps"]
     build = next(step for step in steps if step.get("id") == "linux_host_inputs")
     launch = next(step for step in steps if step.get("name") == "Test affected project launch contracts after a shared build")
