@@ -14,7 +14,7 @@ jobs:
     timeout-minutes: 25
     steps:
       # The base supplies the checker, rules, map, snapshot and locked tools.
-      # Candidate files are copied only as parser input. Nothing from the
+      # Candidate files are read only as data. Nothing from the
       # candidate checkout is built, imported or run in this job.
       - name: Check out trusted base
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -29,7 +29,6 @@ jobs:
           repository: ${{ github.event.pull_request.head.repo.full_name }}
           ref: ${{ github.event.pull_request.head.sha }}
           path: candidate
-          fetch-depth: 0
           persist-credentials: false
 
       - name: Verify both revisions and trusted controls
@@ -42,29 +41,32 @@ jobs:
           test -f trusted/tools/assurance/check.py
           test -f trusted/tools/assurance/accepted.json
 
-      - name: Select product analysis from the complete trusted comparison
+      - name: Compare assurance inputs with the trusted base
         id: scope
         working-directory: candidate
-        env:
-          EXPECTED_BASE: ${{ github.event.pull_request.base.sha }}
-          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
-          python3 -I - <<'PY'
-          import os
-          import subprocess
+          if python3 -I - <<'PY'
+          import runpy
+          import sys
           from pathlib import Path
 
-          comparison = subprocess.run(
-              ['git', 'diff', '--no-ext-diff', '--no-renames', '--name-only', '-z',
-               f"{os.environ['EXPECTED_BASE']}...{os.environ['EXPECTED_HEAD']}"],
-              capture_output=True, check=False,
-          )
-          paths = comparison.stdout.split(b'\0')[:-1] if comparison.returncode == 0 else []
-          analyze = not paths or any(not path.startswith((b'website/', b'site/')) for path in paths)
-          with Path(os.environ['GITHUB_OUTPUT']).open('a') as output:
-              output.write(f'analyze={str(analyze).lower()}\n')
-          print(f'Product analysis: {analyze}; comparison exit: {comparison.returncode}; {len(paths)} changed paths')
+          trusted = Path('../trusted').resolve(strict=True)
+          checker = runpy.run_path(str(trusted / 'tools/assurance/check.py'))
+
+          def hashes(root):
+              paths = set().union(*(checker[name](root) for name in
+                                    ('source_paths', 'input_paths', 'control_paths')))
+              return checker['file_hashes'](root, paths)
+
+          sys.exit(0 if hashes(trusted) == hashes(Path.cwd()) else 1)
           PY
+          then
+            echo 'analyze=false' >> "$GITHUB_OUTPUT"
+            echo 'Assurance source, input and control files are unchanged; omit product analysis.'
+          else
+            echo 'analyze=true' >> "$GITHUB_OUTPUT"
+            echo 'Assurance inputs changed or could not be compared; run product analysis.'
+          fi
 
       - name: Install pinned analysis tools from trusted base
         if: steps.scope.outputs.analyze != 'false'

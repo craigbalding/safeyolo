@@ -56,45 +56,78 @@ def run_native(root, base, event="pull_request", *, without_yaml=False):
 
 @pytest.mark.parametrize("change,analyze", [
     ("website/index.html", False), ("site/post.md", False), ("both-sites", False),
-    ("mixed", True), ("tools/assurance/rules.yml", True),
+    ("many-sites", False), ("docs/unrelated.md", False), ("empty", False),
+    ("mixed", True), ("proxy/Cargo.toml", True), ("proxy/python-json/Cargo.toml", True),
+    ("new-source", True), ("deleted-source", True), ("deleted-input", True),
+    ("tools/assurance/rules.yml", True), ("tools/acceptance/uv.lock", True),
+    ("tools/assurance/accepted.json", True), (".github/CODEOWNERS", True),
     (".github/workflows/proxy-assurance.yml", True),
     ("rename-into-site", True), ("rename-out-of-site", True),
-    ("empty", True), ("missing-base", True), ("incomplete-history", True),
+    ("symlink", True), ("incomplete-source", True), ("missing-checker", True),
+    ("broken-checker", True), ("missing-helper", True), ("candidate-checker", True),
+    ("wrong-base", True), ("wrong-head", True), ("missing-snapshot", True),
 ])
-def test_assurance_uses_trusted_complete_diff_before_preparing_analysis(tmp_path, change, analyze):
+def test_assurance_compares_trusted_inputs_before_preparing_analysis(tmp_path, change, analyze):
     job = yaml.safe_load((ROOT / ".github/workflows/proxy-assurance.yml").read_text())["jobs"]["source-drift"]
     steps = job["steps"]
     scope = next(step for step in steps if step.get("id") == "scope")
     checkout = next(step for step in steps if step.get("name") == "Check out exact candidate head")
-    assert checkout["with"]["fetch-depth"] == 0
+    assert checkout["with"].get("fetch-depth", 1) == 1
     assert scope["working-directory"] == "candidate"
     assert steps.index(next(step for step in steps if step.get("name") == "Verify both revisions and trusted controls")) < steps.index(scope)
     for name in ("Install pinned analysis tools from trusted base", "Set up Python and Semgrep", "Analyze the candidate as source data"):
         step = next(step for step in steps if step.get("name") == name)
         assert steps.index(scope) < steps.index(step)
         assert step["if"] == "steps.scope.outputs.analyze != 'false'"
-    trusted = tmp_path / "trusted/scripts"
-    trusted.mkdir(parents=True)
-    # Rollout must not depend on a selector interface added by this candidate.
-    (trusted / "select_ci_checks.py").write_text("raise RuntimeError('trusted selector must not run')\n")
-    candidate = tmp_path / "candidate"
-    candidate.mkdir()
-    git(candidate, "init", "-q")
-    git(candidate, "config", "user.name", "Assurance scope test")
-    git(candidate, "config", "user.email", "ci-test@example.invalid")
-    for path in ("website/index.html", "proxy/src/control.rs", "scripts/select_ci_checks.py"):
-        target = candidate / path
+    trusted = tmp_path / "trusted"
+    trusted.mkdir()
+    sentinel = tmp_path / "candidate-executed"
+    candidate_code = f"from pathlib import Path\nPath({str(sentinel)!r}).touch()\n"
+    for path in ("website/index.html", "proxy/src/control.rs", "proxy/src/retained.rs",
+                 "cli/src/safeyolo/launcher.py", "proxy/Cargo.toml", "tools/assurance/rules.yml",
+                 "tools/assurance/accepted.json", "tools/acceptance/uv.lock", ".github/CODEOWNERS",
+                 ".github/workflows/proxy-assurance.yml"):
+        target = trusted / path
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text("raise RuntimeError('candidate code must never run')\n")
-    git(candidate, "add", ".")
-    git(candidate, "commit", "-qm", "base")
-    base = git(candidate, "rev-parse", "HEAD")
+        target.write_text(candidate_code)
+    shutil.copyfile(ROOT / "tools/assurance/check.py", trusted / "tools/assurance/check.py")
+    git(trusted, "init", "-q")
+    git(trusted, "config", "user.name", "Assurance scope test")
+    git(trusted, "config", "user.email", "ci-test@example.invalid")
+    git(trusted, "add", ".")
+    git(trusted, "commit", "-qm", "trusted inputs")
+    candidate = tmp_path / "candidate"
+    shutil.copytree(trusted, candidate)
+    # Isolated Python must not import modules from the candidate working directory.
+    (candidate / "runpy.py").write_text(candidate_code)
+    (candidate / "pathlib.py").write_text(candidate_code)
     if change == "rename-into-site":
-        git(candidate, "mv", "proxy/src/control.rs", "website/control.rs")
+        (candidate / "proxy/src/control.rs").rename(candidate / "website/control.rs")
     elif change == "rename-out-of-site":
-        git(candidate, "mv", "website/index.html", "proxy/src/control.html")
-    elif change not in ("empty", "missing-base", "incomplete-history"):
+        (candidate / "website/index.html").rename(candidate / "proxy/src/website.rs")
+    elif change == "deleted-source":
+        (candidate / "proxy/src/control.rs").unlink()
+    elif change == "deleted-input":
+        (candidate / "proxy/Cargo.toml").unlink()
+    elif change == "symlink":
+        (candidate / "proxy/src/control.rs").unlink()
+        (candidate / "proxy/src/control.rs").symlink_to(trusted / "proxy/src/control.rs")
+    elif change == "incomplete-source":
+        shutil.rmtree(candidate / "cli")
+    elif change == "missing-checker":
+        (trusted / "tools/assurance/check.py").unlink()
+    elif change == "missing-snapshot":
+        (trusted / "tools/assurance/accepted.json").unlink()
+    elif change in ("broken-checker", "missing-helper"):
+        text = "raise RuntimeError('unavailable trusted checker')\n" if change == "broken-checker" else ""
+        for root in (trusted, candidate):
+            (root / "tools/assurance/check.py").write_text(text)
+    elif change == "candidate-checker":
+        (candidate / "tools/assurance/check.py").write_text(candidate_code)
+    elif change not in ("empty", "wrong-base", "wrong-head"):
         paths = {"both-sites": ["website/index.html", "site/post.md"],
+                 "many-sites": [f"website/{index}.html" for index in range(350)],
+                 "new-source": ["proxy/src/new.rs"],
                  "mixed": ["website/index.html", "proxy/src/control.rs"]}.get(change, [change])
         for path in paths:
             target = candidate / path
@@ -102,17 +135,24 @@ def test_assurance_uses_trusted_complete_diff_before_preparing_analysis(tmp_path
             target.write_text("changed\n")
     git(candidate, "add", ".")
     git(candidate, "commit", "--allow-empty", "-qm", "candidate")
-    if change == "missing-base":
-        base = "0" * 40
-    elif change == "incomplete-history":
-        base = "f" * 40
+    verify = next(step for step in steps if step.get("name") == "Verify both revisions and trusted controls")
+    verified = subprocess.run(["bash", "-e", "-c", verify["run"]], cwd=tmp_path,
+                              env=dict(os.environ, BASH_ENV=os.devnull,
+                                       EXPECTED_BASE="0" * 40 if change == "wrong-base" else git(trusted, "rev-parse", "HEAD"),
+                                       EXPECTED_HEAD="f" * 40 if change == "wrong-head" else git(candidate, "rev-parse", "HEAD")),
+                              capture_output=True, text=True, timeout=10)
+    if change in ("wrong-base", "wrong-head", "missing-checker", "missing-snapshot"):
+        assert verified.returncode != 0
+        return
+    assert verified.returncode == 0, verified.stderr
     output = tmp_path / "scope-output"
     result = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", scope["run"]],
                             cwd=candidate, capture_output=True, text=True, timeout=10,
-                            env=dict(os.environ, BASH_ENV=os.devnull, EXPECTED_BASE=base,
-                                     EXPECTED_HEAD=git(candidate, "rev-parse", "HEAD"), GITHUB_OUTPUT=str(output)))
+                            env=dict(os.environ, BASH_ENV=os.devnull, PYTHONPATH=str(candidate),
+                                     GITHUB_OUTPUT=str(output)))
     assert result.returncode == 0, result.stderr
     assert output.read_text() == f"analyze={str(analyze).lower()}\n"
+    assert not sentinel.exists(), "Candidate code must remain data only"
 
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
