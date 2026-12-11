@@ -78,9 +78,10 @@ def admitted_addon_steps(selected, event):
 
 
 def native_producers(native, event, selector_failed=False, *, recheck_result="skipped", recheck_reuse="",
-                     cancelled=False, action="synchronize"):
+                     cancelled=False, action="synchronize", rechecks=None):
     admitted = []
     jobs = yaml.safe_load((ROOT / ".github/workflows/proxy-rust.yml").read_text())["jobs"]
+    rechecks = dict.fromkeys(("recheck-ubuntu", "recheck-macos"), (recheck_result, recheck_reuse)) | (rechecks or {})
     for name, job in jobs.items():
         if name == "native-changes":
             continue
@@ -91,12 +92,15 @@ def native_producers(native, event, selector_failed=False, *, recheck_result="sk
         # Actions applies success() unless the condition contains a status
         # function. A skipped/failed optional recheck must not skip fallback.
         if not any(status in condition for status in ("cancelled()", "failure()")):
-            if cancelled or selector_failed or ("recheck-ubuntu" in dependencies and recheck_result != "success"):
+            if cancelled or selector_failed or any(
+                check in dependencies and result != "success" for check, (result, _) in rechecks.items()
+            ):
                 continue
         for key in jobs["native-changes"]["outputs"]:
             condition = condition.replace(f"needs.native-changes.outputs.{key}", repr(native.get(key, "")))
         condition = condition.replace("needs.native-changes.result", repr("failure" if selector_failed else "success"))
-        condition = condition.replace("needs.recheck-ubuntu.outputs.reuse_linux", repr(recheck_reuse))
+        for check, platform in (("recheck-ubuntu", "linux"), ("recheck-macos", "macos")):
+            condition = condition.replace(f"needs.{check}.outputs.reuse_{platform}", repr(rechecks[check][1]))
         condition = condition.replace("!cancelled()", repr(not cancelled)).replace("!failure()", repr(not selector_failed))
         condition = condition.replace("github.event_name", repr(event)).replace("github.event.action", repr(action))
         condition = condition.replace("!inputs.packages_only", "True")
@@ -117,14 +121,26 @@ def assert_no_native_producers(native, event, selector_failed=False):
     ("push", "success", "false", True),
     ("push", "success", "true", False),
 ])
-def test_ubuntu_validation_falls_back_after_a_missing_or_unsuccessful_recheck(
-    event, recheck_result, recheck_reuse, expected,
+@pytest.mark.parametrize("scope,job,queue", [("linux", "focused-pr", "ubuntu"), ("macos", "macos-pr", "macos")])
+def test_platform_validation_falls_back_after_a_missing_or_unsuccessful_recheck(
+    event, recheck_result, recheck_reuse, expected, scope, job, queue,
 ):
-    selected = {"linux": "true", "pending_ubuntu": "original-job"}
+    selected = {scope: "true", f"pending_{queue}": "original-job"}
     admitted = native_producers(selected, event, recheck_result=recheck_result, recheck_reuse=recheck_reuse)
-    assert ("focused-pr" in admitted) == expected
-    assert ("recheck-ubuntu" in admitted) == (event == "push")
+    assert (job in admitted) == expected
+    assert (f"recheck-{queue}" in admitted) == (event == "push")
     assert_no_native_producers(selected, event, selector_failed=True)
+
+
+@pytest.mark.parametrize("proved,other", [("macos", "ubuntu"), ("ubuntu", "macos")])
+@pytest.mark.parametrize("other_result", ["success", "failure", "cancelled", "skipped"])
+def test_platform_reuse_does_not_suppress_the_other_platform_fallback(proved, other, other_result):
+    selected = {"linux": "true", "macos": "true", "pending_ubuntu": "original-linux", "pending_macos": "original-mac"}
+    rechecks = {f"recheck-{proved}": ("success", "true"), f"recheck-{other}": (other_result, "")}
+    admitted = native_producers(selected, "push", rechecks=rechecks)
+    assert ("macos-pr" in admitted) == (proved != "macos")
+    assert ("focused-pr" in admitted) == (proved != "ubuntu")
+    assert {"recheck-ubuntu", "recheck-macos"} <= set(admitted)
 
 
 def test_ubuntu_validation_preserves_immediate_reuse_and_event_boundaries():
