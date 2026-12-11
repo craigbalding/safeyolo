@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Select the existing general CI checks from the complete candidate diff."""
+"""Select general CI checks or Python CodeQL analysis from the complete diff."""
 
 from __future__ import annotations
 
@@ -9,6 +9,15 @@ import subprocess
 from pathlib import Path
 
 CHECKS = ("cli", "addons", "lint", "site")
+STATIC_SITE_SUFFIXES = {".md", ".html", ".css", ".js", ".svg", ".png", ".jpg", ".jpeg", ".gif", ".ico", ".webp", ".woff", ".woff2"}
+
+
+def select_codeql(paths: list[str], event: str) -> bool:
+    """Only a complete static-site push can omit the duplicate Python scan."""
+    return event != "push" or not paths or any(
+        not path.startswith(("site/", "website/")) or Path(path).suffix not in STATIC_SITE_SUFFIXES
+        for path in paths
+    )
 
 
 def select(paths: list[str]) -> dict[str, bool]:
@@ -39,6 +48,7 @@ def main() -> None:
     parser.add_argument("--base", default="")
     parser.add_argument("--head", default="HEAD")
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--codeql", action="store_true", help="Select Python analysis for the CodeQL job")
     args = parser.parse_args()
     paths: list[str] = []
     reason = "full integration trigger or incomplete change data"
@@ -52,8 +62,8 @@ def main() -> None:
             paths = result.stdout.decode("utf-8", errors="surrogateescape").split("\0")[:-1]
             reason = "complete candidate diff" if paths else reason
         else:
-            print("Cannot read the complete diff; retain all general CI checks.")
-    result = select(paths)
+            print("Cannot read the complete diff; retain analysis and checks.")
+    result = {"analyze": select_codeql(paths, args.event)} if args.codeql else select(paths)
     with args.output.open("a", encoding="utf-8") as output:
         for name, enabled in result.items():
             output.write(f"{name}={str(enabled).lower()}\n")

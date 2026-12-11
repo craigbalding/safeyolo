@@ -28,9 +28,24 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: ${{ github.event_name == 'push' && '0' || '1' }}
+
+      - name: Select Python analysis
+        id: select
+        if: github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.before }}
+          EXPECTED_HEAD: ${{ github.sha }}
+        run: |
+          test -n "$EXPECTED_HEAD"
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          python3 scripts/select_ci_checks.py --codeql --event "$EVENT" --base "$BASE" --head "$EXPECTED_HEAD" --output "$GITHUB_OUTPUT"
 
       - name: Initialize CodeQL
         id: codeql-init
+        if: steps.select.outputs.analyze != 'false'
         uses: github/codeql-action/init@ff2f1c621b7f889edc0d3c761ac2e6a3f8cdb0dd # v4.37.7
         with:
           languages: python
@@ -39,11 +54,13 @@ jobs:
           config-file: ./.github/codeql/codeql-config.yml
 
       - name: Verify local and CI CodeQL versions match
+        if: steps.select.outputs.analyze != 'false'
         env:
           ACTUAL_CODEQL_VERSION: ${{ steps.codeql-init.outputs.codeql-version }}
         run: python3 scripts/check_codeql.py --verify-version "$ACTUAL_CODEQL_VERSION"
 
       - name: Perform CodeQL Analysis
+        if: steps.select.outputs.analyze != 'false'
         uses: github/codeql-action/analyze@ff2f1c621b7f889edc0d3c761ac2e6a3f8cdb0dd # v4.37.7
         with:
           category: "/language:python"

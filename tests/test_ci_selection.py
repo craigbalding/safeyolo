@@ -2,6 +2,7 @@
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -35,6 +36,161 @@ def run_general(root, base, event="pull_request"):
                              "--event", event, "--base", base, "--output", str(output)],
                             cwd=root, capture_output=True, text=True, check=True)
     return dict(line.split("=", 1) for line in output.read_text().splitlines()), result.stdout
+
+
+def run_codeql(root, base, event="push", expected_head=None, selector_source=None):
+    steps = yaml.safe_load((ROOT / ".github/workflows/codeql.yml").read_text())["jobs"]["analyze"]["steps"]
+    step = next(step for step in steps if step.get("id") == "select")
+    script = root / "scripts/select_ci_checks.py"
+    script.parent.mkdir(exist_ok=True)
+    if selector_source is None:
+        shutil.copyfile(ROOT / "scripts/select_ci_checks.py", script)
+    else:
+        script.write_text(selector_source)
+    output = root / ".git/codeql-selection"
+    output.unlink(missing_ok=True)
+    result = subprocess.run(
+        ["bash", "-e", "-c", step["run"]], cwd=root, capture_output=True, text=True,
+        env=dict(os.environ, BASE=base, EVENT=event, GITHUB_OUTPUT=str(output), BASH_ENV=os.devnull,
+                 EXPECTED_HEAD=git(root, "rev-parse", "HEAD") if expected_head is None else expected_head),
+    )
+    selected = dict(line.split("=", 1) for line in output.read_text().splitlines()) if output.exists() else {}
+    return result, selected
+
+
+@pytest.mark.parametrize("path,analyze", [
+    ("website/index.html", "false"),
+    ("site/dispatch/news.md", "false"),
+    ("website/assets/site.css", "false"),
+    ("website/assets/walkthrough.js", "false"),
+    ("website/assets/mark.svg", "false"),
+    ("website/assets/image.png", "false"),
+    ("website/assets/photo.jpg", "false"),
+    ("website/assets/font.woff2", "false"),
+    ("website/new.py", "true"),
+    ("site/new.py", "true"),
+    ("website/unknown.input", "true"),
+    ("site/_config.yml", "true"),
+    ("site/CNAME", "true"),
+    ("site/_sources/dispatch/news.json", "true"),
+    (".github/workflows/codeql.yml", "true"),
+    (".github/codeql/codeql-config.yml", "true"),
+    ("scripts/select_ci_checks.py", "true"),
+    ("cli/src/safeyolo/config.py", "true"),
+    ("docs/index.md", "true"),
+])
+def test_codeql_push_omits_only_known_static_site_inputs(history, path, analyze):
+    root, base = history
+    changed = root / path
+    changed.parent.mkdir(parents=True, exist_ok=True)
+    changed.write_text("candidate\n")
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "candidate")
+    result, selected = run_codeql(root, base)
+    assert result.returncode == 0, result.stderr
+    assert selected == {"analyze": analyze}
+
+
+@pytest.mark.parametrize("mixed", [False, True])
+def test_codeql_uses_all_paths_beyond_the_event_filter_limit(history, mixed):
+    root, base = history
+    for index in range(310):
+        (root / f"website/page-{index:03}.html").write_text("static\n")
+    if mixed:
+        (root / "website/last.py").write_text("print('Python input')\n")
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "large push")
+    result, selected = run_codeql(root, base)
+    assert result.returncode == 0, result.stderr
+    assert selected == {"analyze": str(mixed).lower()}
+    assert json.loads(result.stdout)["changed_paths"] == 310 + mixed
+
+
+@pytest.mark.parametrize("base", ["", "0" * 40, "unavailable", "HEAD"])
+def test_codeql_missing_or_empty_diff_keeps_analysis(history, base):
+    root, _ = history
+    result, selected = run_codeql(root, base)
+    assert result.returncode == 0, result.stderr
+    assert selected == {"analyze": "true"}
+
+
+@pytest.mark.parametrize("event", ["pull_request", "schedule"])
+def test_codeql_pr_and_schedule_keep_full_analysis(history, event):
+    root, base = history
+    (root / "website/index.html").write_text("copy change\n")
+    git(root, "commit", "-qam", "static update")
+    result, selected = run_codeql(root, base, event)
+    assert result.returncode == 0, result.stderr
+    assert selected == {"analyze": "true"}
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_codeql_moves_keep_the_nonstatic_side(history, reverse):
+    root, _ = history
+    if reverse:
+        (root / "website/index.py").write_text("Python source\n")
+        git(root, "add", ".")
+        git(root, "commit", "-qm", "source")
+    base = git(root, "rev-parse", "HEAD")
+    source, destination = ("website/index.py", "website/page.html") if reverse else (
+        "website/index.html", "website/index.py")
+    git(root, "mv", source, destination)
+    git(root, "commit", "-qm", "move across static boundary")
+    result, selected = run_codeql(root, base)
+    assert result.returncode == 0, result.stderr
+    assert selected == {"analyze": "true"}
+    assert json.loads(result.stdout)["changed_paths"] == 2
+
+
+def test_codeql_reads_the_full_push_before_the_last_static_commit(history):
+    root, base = history
+    (root / "website/source.py").write_text("Python source\n")
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "source")
+    (root / "website/index.html").write_text("static change\n")
+    git(root, "commit", "-qam", "copy")
+    result, selected = run_codeql(root, base)
+    assert result.returncode == 0, result.stderr
+    assert selected == {"analyze": "true"}
+    assert json.loads(result.stdout)["changed_paths"] == 2
+
+
+@pytest.mark.parametrize("failure", ["missing-head", "wrong-head", "selector"])
+def test_codeql_selection_failures_fail_the_workflow_step(history, failure):
+    root, base = history
+    arguments = ({"selector_source": "raise SystemExit(37)\n"} if failure == "selector" else
+                 {"expected_head": "" if failure == "missing-head" else "f" * 40})
+    result, selected = run_codeql(root, base, **arguments)
+    assert result.returncode == (37 if failure == "selector" else 1), result.stderr
+    assert selected == {}
+
+
+def test_codeql_workflow_keeps_protected_scans_and_existing_failure_semantics():
+    workflow = yaml.safe_load((ROOT / ".github/workflows/codeql.yml").read_text())
+    assert set(workflow[True]) == {"push", "pull_request", "schedule"}
+    assert workflow[True]["pull_request"] == {"branches": ["master", "main"]}
+    assert workflow[True]["push"] == {"branches": ["master", "main"]}
+    assert workflow[True]["schedule"] == [{"cron": "0 0 * * 0"}]
+    assert set(workflow["jobs"]) == {"analyze"}
+    job = workflow["jobs"]["analyze"]
+    assert job["name"] == "Analyze"
+    assert job["permissions"] == {"contents": "read", "security-events": "write"}
+    steps = job["steps"]
+    assert steps[0]["with"]["fetch-depth"] == "${{ github.event_name == 'push' && '0' || '1' }}"
+    assert steps[1]["if"] == (
+        "github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)")
+    assert all(not step.get("continue-on-error") for step in steps)
+    for step in steps[2:]:
+        assert step["if"] == "steps.select.outputs.analyze != 'false'"
+        # A skipped selector has no output on PRs and schedules, so both scan.
+        for selected, runs in (("false", False), ("true", True), ("", True)):
+            assert eval(step["if"].replace("steps.select.outputs.analyze", repr(selected))) == runs
+    assert steps[2]["with"] == {
+        "languages": "python", "tools": "linked", "queries": "security-and-quality",
+        "config-file": "./.github/codeql/codeql-config.yml",
+    }
+    assert steps[3]["run"] == 'python3 scripts/check_codeql.py --verify-version "$ACTUAL_CODEQL_VERSION"'
+    assert steps[4]["with"] == {"category": "/language:python"}
 
 
 def run_native(root, base, event="pull_request"):
