@@ -149,7 +149,7 @@ jobs:
 
       - name: Test native input selection and evidence
         if: needs.ci-changes.outputs.native_input_tests == 'true' && (github.event_name != 'schedule' && github.event_name != 'workflow_dispatch')
-        run: uv run --frozen pytest -q tests/test_ci_input_reuse.py tests/test_review_evidence.py --basetemp "$RUNNER_TEMP/quick-native-input"
+        run: uv run --frozen pytest -q tests/test_ci_input_reuse.py tests/test_review_evidence.py tests/test_native_validation_reuse.py --basetemp "$RUNNER_TEMP/quick-native-input"
 
       - name: Test changed CI selectors without a product build
         if: needs.ci-changes.outputs.selector_controls == 'true' && needs.ci-changes.outputs.addons != 'true'

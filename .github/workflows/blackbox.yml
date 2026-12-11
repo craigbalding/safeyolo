@@ -32,17 +32,41 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  claude-event:
-    name: Record trusted Claude invocation
+  merge-scope:
+    name: Check native merge smoke scope
     runs-on: ubuntu-24.04
     if: >-
       github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+      github.event_name == 'workflow_run' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_branch == github.event.repository.default_branch &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.path == '.github/workflows/proxy-rust.yml'
+    outputs:
+      publication_only: ${{ steps.scope.outputs.publication_only }}
+    steps:
+      - name: Read the completed native push scope
+        id: scope
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PUSH_RUN: ${{ github.event.workflow_run.id }}
+          PUSH_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          publication_only=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PUSH_RUN/attempts/$PUSH_ATTEMPT/jobs?per_page=100" \
+            --jq '[.jobs[] | select(.name == "Select affected native builds and tests" and .conclusion == "success")
+                  | (.steps // [])[] | select(.name == "Static publication needs no native smoke")]
+                  | length == 1 and .[0].conclusion == "success"')
+          printf 'publication_only=%s\n' "$publication_only" >> "$GITHUB_OUTPUT"
+
+  claude-event:
+    name: Record trusted Claude invocation
+    runs-on: ubuntu-24.04
+    needs: merge-scope
+    if: >-
+      !cancelled() && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
       (github.event_name != 'workflow_run' ||
-       (github.event.workflow_run.event == 'push' &&
-        github.event.workflow_run.conclusion == 'success' &&
-        github.event.workflow_run.head_branch == github.event.repository.default_branch &&
-        github.event.workflow_run.head_repository.full_name == github.repository &&
-        github.event.workflow_run.path == '.github/workflows/proxy-rust.yml'))
+       (needs.merge-scope.result == 'success' && needs.merge-scope.outputs.publication_only != 'true'))
     steps:
       - name: Write nonsecret event operands
         env:

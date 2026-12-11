@@ -312,8 +312,25 @@ Affected budget and direct MCP tests still run when shared code requires that
 wider build. They use its matching executables. Coord changes also retain the
 applicable macOS checks. Scheduled
 and manual integration runs keep the full contract coverage. A Linux guest
-Coord build can use `scripts/build_guest_command.sh --coord-only`; the default
-command still builds both guest executables.
+Coord build can use `scripts/build_guest_command.sh --coord-only`. Coord test-only
+edits keep the host wire and supervision tests without preparing musl or building
+guest Coord. Coord source and manifest edits retain that guest build. The guest
+recipe and standalone macOS build select the Coord package explicitly, so unrelated
+workspace default members do not enable extra features. Guest-command-only
+consumers use `--guest-only`; the default still builds both guest executables for
+installed packaging.
+
+A default-branch push can reuse completed native PR validation per platform.
+The complete comparison must pass selection. Reuse requires the same source tree,
+a same-repository merged PR and an exact trusted workflow attempt. The original
+selector log supplies that attempt's event base. The effective Git merge base and
+complete changed-file records must establish the same check scope as the push.
+Each reused Linux or macOS job must have passed every selected witness before
+merge. A pending or failed sibling job does not invalidate completed platform proof.
+Missing, pending, failed or mismatched evidence keeps ordinary validation. Reuse
+does not assign the PR artifacts a merge identity. Standalone executor archives,
+scoped input producers and exact-merge package production keep their existing
+selection and identity checks.
 
 A project reconciliation source edit runs the project and launch contracts
 with the affected host CLI and proxy. Project test-only edits reuse verified
