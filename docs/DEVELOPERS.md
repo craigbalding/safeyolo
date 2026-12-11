@@ -314,6 +314,14 @@ and manual integration runs keep the full contract coverage. A Linux guest
 Coord build can use `scripts/build_guest_command.sh --coord-only`; the default
 command still builds both guest executables.
 
+A project reconciliation source edit runs the project and launch contracts
+with the affected host CLI and proxy. Project test-only edits reuse verified
+matching host binaries. Both routes reuse a matching host and guest Coord pair
+for the source Factory fixture. When those inputs are unavailable, the job
+builds the missing host inputs and guest Coord only. These routes prepare no
+gVisor runtime, full guest command, host package or executor archive. Shared
+and mixed changes retain the wider selected builds and affected project tests.
+
 The installed CLI reads `config.toml` and `policy.toml` from its selected
 root. It selects that root's binaries, helper assets and process records.
 It does not generate `native.json`, select an old backend, install a wheel or

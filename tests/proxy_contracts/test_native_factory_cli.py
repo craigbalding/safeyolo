@@ -31,7 +31,7 @@ import tomlkit
 from tests.proxy_contracts.test_gateway_provider import _provider_run, _subordinate_bases
 from tests.proxy_contracts.test_native_coord_operator import POLICY as COORD_POLICY
 from tests.proxy_contracts.test_native_coord_operator import terminal
-from tests.proxy_contracts.test_native_policy_cli import native_instance
+from tests.proxy_contracts.test_native_policy_cli import GUEST_BINARIES, native_instance
 
 
 def contract(directory, *, mixed=True, claude=False):
@@ -82,8 +82,10 @@ def cli(instance, *arguments):
 
 
 @contextmanager
-def prepared(directory, nats_binary, *, source_fixture=False, claude=False, link_binaries=False):
-    with native_instance(directory, source=None, agent_api=True, source_fixture=source_fixture, link_binaries=link_binaries) as instance:
+def prepared(directory, nats_binary, *, source_fixture=False, claude=False, link_binaries=False,
+             guest_binaries=GUEST_BINARIES):
+    with native_instance(directory, source=None, agent_api=True, source_fixture=source_fixture,
+                         link_binaries=link_binaries, guest_binaries=guest_binaries) as instance:
         # Ordinary shell utilities are production prerequisites. No Python,
         # package import path or source-checkout helper is in the command PATH.
         tools = directory / "tools"

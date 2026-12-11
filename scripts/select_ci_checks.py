@@ -18,6 +18,11 @@ CODEQL_INPUTS = {
     "tests/test_codeql_selection.py",
     "tests/test_check_codeql.py",
 }
+PROJECT_CONTRACTS = {
+    "tests/proxy_contracts/test_native_project_cli.py",
+    "tests/proxy_contracts/test_project_reconciliation.py",
+    "tests/proxy_contracts/test_project_launch.py",
+}
 # The general workflow tests the Python CLI, packaging, addons and workflow
 # callers under these components. Native jobs retain their own build selection.
 GENERAL_TEST_PREFIXES = (
@@ -35,6 +40,10 @@ def select(paths: list[str]) -> dict[str, bool]:
     """Select known consumers and reject a path whose impact is unclassified."""
     selected = dict.fromkeys(CHECKS, False)
     for path in paths:
+        if path in PROJECT_CONTRACTS:
+            # The native workflow executes these journeys with matching inputs.
+            selected["lint"] = True
+            continue
         if path in CODEQL_INPUTS:
             selected["codeql_tests"] = True
             selected["lint"] = True

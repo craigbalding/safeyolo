@@ -3,7 +3,7 @@
 set -e
 
 full_selection() {
-  for check in rust guest macos linux executor policy_tests coord_tests; do echo "$check=true" >> "$GITHUB_OUTPUT"; done
+  for check in rust guest macos linux executor policy_tests coord_tests project_tests project_launch_tests; do echo "$check=true" >> "$GITHUB_OUTPUT"; done
 }
 fail_selection() {
   echo "Cannot select native checks: $*" >&2
@@ -23,9 +23,10 @@ if [ ! -s "$RUNNER_TEMP/changed-paths" ]; then exit 0; fi
 # cannot clear an unclassified input elsewhere in the same diff.
 while IFS= read -r path; do
   case "$path" in
-    .cargo/*|rust-toolchain|rust-toolchain.toml|proxy/rust-toolchain.toml|scripts/rust_build_identity.rs|scripts/cargo_with_space.sh|scripts/select_ci_checks.py|scripts/select_native_checks.sh|.github/workflows/ci.yml|.github/workflows/proxy-rust.yml|.github/workflows/guest-test-inputs.yml) ;;
+    .cargo/*|rust-toolchain|rust-toolchain.toml|proxy/rust-toolchain.toml|scripts/rust_build_identity.rs|scripts/cargo_with_space.sh|scripts/select_ci_checks.py|scripts/select_native_checks.sh|scripts/select_blackbox_artifacts.py|tools/review_evidence.py|.github/workflows/ci.yml|.github/workflows/proxy-rust.yml|.github/workflows/guest-test-inputs.yml) ;;
     .github/workflows/codeql.yml|.github/codeql/codeql-config.yml|.github/codeql/local-bundle.json|scripts/select_codeql_checks.py|scripts/check_codeql.py|tests/test_codeql_selection.py|tests/test_check_codeql.py) ;;
     proxy/*|host-executor/*|guest/command/*|jobs/*|vm/*|site/*|website/*|docs/*|README.md|SECURITY.md|AGENTS.md|LICENSE|cli/tests/*|tests/proxy_contracts/*|tests/blackbox/*|tests/reference/safeyolo/*|tests/test_*|cli/src/safeyolo/agent_context/skills/safeyolo/scripts/host-operation.py|scripts/build_host_executor.py|scripts/build_host_packages.py|scripts/build_hyperlight_jobs.py|scripts/build_guest_command.sh|scripts/install_native*|scripts/rust_cache_command.sh|scripts/prune_ci_cargo_cache.py|scripts/cargo_cache_source_times.py|.github/workflows/dispatch-publication.yml|.github/workflows/pages.yml) ;;
+    cli/src/safeyolo/agent_context/skills/safeyolo/references/graph/accept-safeyolo.yaml) ;;
     # These inputs belong to the Python checks and contain no native source.
     pyproject.toml|uv.lock|ruff.toml|.pre-commit-config.yaml) ;;
     *) fail_selection "unclassified native input '$path'; identify its consumers before retrying" ;;
@@ -34,12 +35,14 @@ done < "$RUNNER_TEMP/changed-paths"
 if [ -n "$path" ]; then fail_selection 'incomplete changed-path records'; fi
 policy_only=true
 coord_only=true
+project_only=true
+project_source=false
 storage_components_only=true
 storage_callers=false
 native_paths=false
 while IFS= read -r path; do
   case "$path" in
-    */Cargo.toml|*/Cargo.lock|.cargo/*|rust-toolchain*|proxy/rust-toolchain.toml|scripts/rust_build_identity.rs|scripts/cargo_with_space.sh|scripts/select_ci_checks.py|scripts/select_native_checks.sh|.github/workflows/ci.yml|.github/workflows/proxy-rust.yml|.github/workflows/guest-test-inputs.yml)
+    */Cargo.toml|*/Cargo.lock|.cargo/*|rust-toolchain*|proxy/rust-toolchain.toml|scripts/rust_build_identity.rs|scripts/cargo_with_space.sh|scripts/select_ci_checks.py|scripts/select_native_checks.sh|scripts/select_blackbox_artifacts.py|tools/review_evidence.py|.github/workflows/ci.yml|.github/workflows/proxy-rust.yml|.github/workflows/guest-test-inputs.yml)
       full_selection; exit 0 ;;
   esac
   # Site and CodeQL inputs have separate consumers. The general CI
@@ -59,6 +62,11 @@ while IFS= read -r path; do
     *) coord_only=false ;;
   esac
   case "$path" in
+    proxy/src/project/reconciliation.rs) project_source=true ;;
+    tests/proxy_contracts/test_native_project_cli.py|tests/proxy_contracts/test_project_reconciliation.py|tests/proxy_contracts/test_project_launch.py) ;;
+    *) project_only=false ;;
+  esac
+  case "$path" in
     proxy/src/flow_store/*|proxy/src/trace/*) storage_callers=true ;;
     proxy/component-tests/flow-store/*|proxy/component-tests/request-trace/*) ;;
     *) storage_components_only=false ;;
@@ -76,8 +84,23 @@ if grep -Eq '^(proxy/coord(-client)?/|cli/tests/test_coord_mcp_adapter.py$|tests
 elif [ "$?" -ne 1 ]; then
   echo 'ERROR: changed-path matcher failed' >&2; exit 2
 fi
+if grep -Eq '^(proxy/(src/project|project)/|tests/proxy_contracts/test_(native_project_cli|project_reconciliation).py$)' "$RUNNER_TEMP/changed-paths"; then
+  echo 'project_tests=true' >> "$GITHUB_OUTPUT"
+elif [ "$?" -ne 1 ]; then
+  echo 'ERROR: changed-path matcher failed' >&2; exit 2
+fi
+if grep -Eq '^(proxy/(src/project|project)/|tests/proxy_contracts/test_project_launch.py$)' "$RUNNER_TEMP/changed-paths"; then
+  echo 'project_launch_tests=true' >> "$GITHUB_OUTPUT"
+elif [ "$?" -ne 1 ]; then
+  echo 'ERROR: changed-path matcher failed' >&2; exit 2
+fi
 if [ "$policy_only" = true ]; then echo 'policy=true' >> "$GITHUB_OUTPUT"; exit 0; fi
 if [ "$coord_only" = true ]; then echo 'coord=true' >> "$GITHUB_OUTPUT"; exit 0; fi
+if [ "$project_only" = true ]; then
+  echo 'project=true' >> "$GITHUB_OUTPUT"
+  echo "project_source=$project_source" >> "$GITHUB_OUTPUT"
+  exit 0
+fi
 if [ "$storage_components_only" = true ]; then
   echo 'storage_components_only=true' >> "$GITHUB_OUTPUT"
   echo "storage_callers=$storage_callers" >> "$GITHUB_OUTPUT"
