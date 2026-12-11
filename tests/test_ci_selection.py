@@ -98,15 +98,81 @@ def assert_no_native_producers(native, event, selector_failed=False):
     assert native_producers(native, event, selector_failed) == []
 
 
+@pytest.mark.parametrize("workflow_name,job_name,event,path,consumer", [
+    ("dispatch-publication.yml", "validate", "pull_request", "website/index.html",
+     "Install the pinned Rust toolchain"),
+    ("pages.yml", "build", "push", "website/index.html", "Install the pinned Rust toolchain"),
+    ("cflite_pr.yml", "PR", "pull_request", "fuzz/sample_fuzzer.py", "Build Fuzzers (${{ matrix.sanitizer }})"),
+    ("gvisor-pin.yml", "verify", "pull_request", "scripts/check_gvisor_pin.py", "Print advisory and age findings"),
+])
+@pytest.mark.parametrize("case", ["known", "mixed-unknown", "missing-base"])
+def test_independent_path_conditions_require_complete_change(history, workflow_name, job_name, event,
+                                                             path, consumer, case):
+    root, base = history
+    changed = root / path
+    changed.parent.mkdir(parents=True, exist_ok=True)
+    changed.write_text("candidate\n")
+    if case == "mixed-unknown":
+        (root / "unexpected-build-input").write_text("unclassified\n")
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "workflow inputs")
+    script = root / "scripts/select_ci_checks.py"
+    script.parent.mkdir(exist_ok=True)
+    shutil.copyfile(ROOT / "scripts/select_ci_checks.py", script)
+
+    workflow = yaml.safe_load((ROOT / ".github/workflows" / workflow_name).read_text())
+    steps = workflow["jobs"][job_name]["steps"]
+    gate = next(step for step in steps if step.get("id") == "classify-change")
+    assert steps[1] == gate
+    assert steps.index(gate) < next(i for i, step in enumerate(steps) if step.get("name") == consumer)
+    assert not gate.get("continue-on-error")
+    if event == "push":
+        assert gate["if"] == "github.event_name == 'push'"
+    else:
+        assert "if" not in gate
+    result = subprocess.run(["bash", "-e", "-c", gate["run"]], cwd=root, capture_output=True, text=True,
+                            env=dict(os.environ, BASE="" if case == "missing-base" else base,
+                                     HEAD=git(root, "rev-parse", "HEAD"), BASH_ENV=os.devnull))
+    if case == "known":
+        assert result.returncode == 0, result.stderr
+    else:
+        assert result.returncode != 0
+        assert ("unclassified CI input" if case == "mixed-unknown" else "missing comparison base") in result.stderr
+
+
+def test_pages_recovers_exact_base_for_a_multi_commit_push(history):
+    root, base = history
+    scripts = root / "scripts"
+    scripts.mkdir()
+    shutil.copyfile(ROOT / "scripts/select_ci_checks.py", scripts / "select_ci_checks.py")
+    for number in range(3):
+        (root / "website/index.html").write_text(f"edit {number}\n")
+        git(root, "add", ".")
+        git(root, "commit", "-qm", "published edit")
+    runner = root / ".git/runner"
+    git(root, "clone", "--quiet", "--depth", "2", root.as_uri(), str(runner))
+    with pytest.raises(subprocess.CalledProcessError):
+        git(runner, "cat-file", "-e", f"{base}^{{commit}}")
+
+    workflow = yaml.safe_load((ROOT / ".github/workflows/pages.yml").read_text())
+    steps = workflow["jobs"]["build"]["steps"]
+    gate = next(step for step in steps if step.get("id") == "classify-change")
+    result = subprocess.run(["bash", "-e", "-c", gate["run"]], cwd=runner, capture_output=True, text=True,
+                            env=dict(os.environ, BASE=base, HEAD=git(runner, "rev-parse", "HEAD"),
+                                     BASH_ENV=os.devnull))
+    assert result.returncode == 0, result.stderr
+    assert git(runner, "rev-parse", "--is-shallow-repository") == "true"
+
+
 @pytest.mark.parametrize("event", ["push", "pull_request"])
 @pytest.mark.parametrize("paths,expected,producers", [
-    (["proxy/src/circuits/config.rs"], {"circuit_tests", "circuit_unit_tests", "policy"}, ["policy-control"]),
-    (["proxy/src/policy/circuit_settings.rs"], {"circuit_tests", "policy"}, ["policy-control"]),
+    (["proxy/src/circuits/config.rs"], {"circuit_tests", "circuit_unit_tests", "policy", "policy_source"}, ["policy-control"]),
+    (["proxy/src/policy/circuit_settings.rs"], {"circuit_tests", "policy", "policy_source"}, ["policy-control"]),
     (["tests/proxy_contracts/test_circuit_reload.py"], {"circuit_tests", "policy"}, ["policy-control"]),
     (["proxy/component-tests/circuits/config.rs"], {"circuit_unit_tests", "policy"}, ["policy-control"]),
     (["proxy/tests/circuit_nonfinite_source.json"], {"circuit_unit_tests", "policy"}, ["policy-control"]),
     (["proxy/src/circuits/config.rs", "proxy/src/policy/budgets.rs"],
-     {"circuit_tests", "circuit_unit_tests", "policy_tests", "policy"}, ["policy-control"]),
+     {"circuit_tests", "circuit_unit_tests", "policy_tests", "policy", "policy_source"}, ["policy-control"]),
     (["proxy/src/policy/circuit_settings.rs", "proxy/src/http.rs"],
      {"circuit_tests", "rust"}, ["focused-pr"]),
     (["tests/proxy_contracts/test_operator_circuits.py", "proxy/Cargo.lock"],
@@ -137,12 +203,23 @@ def test_circuit_inputs_use_affected_proxy_checks(history, paths, expected, prod
         assert {name for name, enabled in general.items() if enabled == "true"} == {"lint"}
         steps = yaml.safe_load((ROOT / ".github/workflows/proxy-rust.yml").read_text())["jobs"]["policy-control"]["steps"]
         build = next(step for step in steps if step.get("name") == "Build only the production proxy")
-        condition = build["if"]
+        condition = build["if"].replace("steps.policy_runtime.outputs.reused", "'false'")
         for flag in ("policy_tests", "circuit_tests"):
             condition = condition.replace(f"needs.native-changes.outputs.{flag}", repr(native.get(flag, "")))
-        assert eval(condition.replace("||", "or"), {"__builtins__": {}}, {}) == bool(
+        condition = condition.replace("&&", "and").replace("||", "or")
+        assert eval(condition, {"__builtins__": {}}, {}) == bool(
             {"policy_tests", "circuit_tests"} & expected
         )
+        for step in (step for step in steps if step.get("name") in (
+            "Restore Rust dependency cache", "Use the runner CPUs and warm incremental outputs",
+        )):
+            for reused in ("true", "false"):
+                condition = step["if"].replace("steps.policy_runtime.outputs.reused", repr(reused))
+                condition = condition.replace("needs.native-changes.outputs.circuit_unit_tests",
+                                              repr(native.get("circuit_unit_tests", "")))
+                assert eval(condition.replace("||", "or"), {"__builtins__": {}}, {}) == (
+                    reused != "true" or "circuit_unit_tests" in expected
+                )
 
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
@@ -178,7 +255,7 @@ def test_codeql_inputs_select_focused_checks_without_native_producers(history, p
 
 
 @pytest.mark.parametrize("paths,expected", [
-    (["proxy/src/policy/budgets.rs"], {"policy_tests": "true", "policy": "true"}),
+    (["proxy/src/policy/budgets.rs"], {"policy_tests": "true", "policy": "true", "policy_source": "true"}),
     (["tests/proxy_contracts/test_agent_api_budgets.py"], {"policy_tests": "true", "policy": "true"}),
     (["tests/proxy_contracts/test_connect_budgets.py"], {"policy_tests": "true", "policy": "true"}),
     (["tests/proxy_contracts/test_operator_budgets.py"], {"policy_tests": "true", "policy": "true"}),
@@ -200,11 +277,13 @@ def test_codeql_inputs_select_focused_checks_without_native_producers(history, p
     (["proxy/Cargo.lock"], dict.fromkeys(("rust", "guest", "macos", "linux", "policy_tests", "coord_tests", "project_tests", "project_launch_tests"), "true")),
     (["unclassified-build-input"], None),
     (["scripts/select_ci_checks.py"], {}),
-    (["scripts/select_native_checks.sh", "proxy/src/policy/budgets.rs"], {"policy_tests": "true", "policy": "true"}),
+    (["scripts/select_native_checks.sh", "proxy/src/policy/budgets.rs"],
+     {"policy_tests": "true", "policy": "true", "policy_source": "true"}),
     ([".github/workflows/unknown.yml"], None),
     (["scripts/unknown_checker.py"], None),
     (["tests/codeql/unknown.py"], None),
-    (["scripts/select_codeql_checks.py", "proxy/src/policy/budgets.rs"], {"policy_tests": "true", "policy": "true"}),
+    (["scripts/select_codeql_checks.py", "proxy/src/policy/budgets.rs"],
+     {"policy_tests": "true", "policy": "true", "policy_source": "true"}),
     ([".github/workflows/codeql.yml", "proxy/src/http.rs"], {"rust": "true"}),
     (["tests/test_codeql_selection.py", "host-executor/src/main.rs"], {"rust": "true", "macos": "true", "executor": "true"}),
     (["host-executor/Cargo.lock"], dict.fromkeys(("rust", "guest", "macos", "linux", "executor", "policy_tests", "coord_tests", "project_tests", "project_launch_tests"), "true")),
@@ -515,8 +594,9 @@ def test_general_only_inputs_pass_both_callers_and_required_guards(history, path
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
 @pytest.mark.parametrize("general_path,native_path,expected", [
-    ("install.sh", "proxy/src/policy/budgets.rs", {"policy_tests": "true", "policy": "true"}),
-    (".github/workflows/ci.yml", "proxy/src/policy/budgets.rs", {"policy_tests": "true", "policy": "true"}),
+    ("install.sh", "proxy/src/policy/budgets.rs", {"policy_tests": "true", "policy": "true", "policy_source": "true"}),
+    (".github/workflows/ci.yml", "proxy/src/policy/budgets.rs",
+     {"policy_tests": "true", "policy": "true", "policy_source": "true"}),
     ("scripts/check_doc_constants.py", "proxy/coord-client/src/coord_tools.rs", {"coord_tests": "true", "coord": "true", "coord_source": "true"}),
     ("config/policy.yaml", "proxy/src/http.rs", {"rust": "true"}),
     ("config/policy.yaml", "scripts/gvisor/host-uds-paths.patch", {"rust": "true"}),
@@ -568,16 +648,24 @@ def test_validation_reuse_inputs_select_their_consumers(history, event, path):
     target.write_text("candidate\n")
     git(root, "add", ".")
     git(root, "commit", "-qm", "validation reuse input")
-    native = run_native(root, base, event)
-    if path.startswith("tools/"):
-        assert native == dict.fromkeys(("rust", "guest", "macos", "linux", "policy_tests", "coord_tests",
-                                       "project_tests", "project_launch_tests"), "true")
-    else:
-        assert native == {}
+    assert run_native(root, base, event) == {}
     assert run_general(root, base, event)[0] == {
         "cli": "false", "addons": "false", "lint": "true", "site": "false",
         "codeql_tests": "false", "native_input_tests": "true",
     }
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request"])
+def test_reuse_tool_edit_keeps_a_mixed_budget_change_focused(history, event):
+    root, base = history
+    for path in ("tools/reuse_native_validation.py", "proxy/src/policy/budgets.rs"):
+        target = root / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("candidate\n")
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "validation reuse tool and budget input")
+    assert run_native(root, base, event) == {"policy": "true", "policy_tests": "true", "policy_source": "true"}
+    assert run_general(root, base, event)[0]["native_input_tests"] == "true"
 
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
@@ -663,7 +751,7 @@ def test_classified_mixed_changes_use_both_focused_consumers(history):
     git(root, "commit", "-qm", "classified mixed input")
     assert run_general(root, base)[0] == {
         "cli": "false", "addons": "false", "lint": "true", "site": "true", "codeql_tests": "true", "native_input_tests": "false"}
-    assert run_native(root, base) == {"policy_tests": "true", "policy": "true"}
+    assert run_native(root, base) == {"policy_tests": "true", "policy": "true", "policy_source": "true"}
 
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
@@ -737,7 +825,7 @@ def test_separate_check_inputs_preserve_focused_native_consumers(history, event,
     assert selected == {"cli": "false", "addons": "false", "lint": "true", "site": "false", "codeql_tests": "false", "native_input_tests": "false"}
     native = run_native(root, base, event)
     if with_budget:
-        assert native == {"policy": "true", "policy_tests": "true"}
+        assert native == {"policy": "true", "policy_tests": "true", "policy_source": "true"}
         assert native_producers(native, event) == ["policy-control"]
     else:
         assert native == {}

@@ -30,6 +30,7 @@ INPUT_RECEIPT = "native-input.json"
 INPUT_PRODUCER_JOB_NAMES = {
     HOST_WORKFLOW: {
         "focused-pr": ("Native platform validation (Ubuntu)",),
+        "policy-control": ("Affected proxy control contracts",),
         "project-contracts": ("Project contracts",),
         "coord-client": ("Coord client contracts (ubuntu-latest)", "Coord client contracts (macos-latest)"),
     },
@@ -219,6 +220,8 @@ def download_artifact(artifact: dict, directory: Path, names: list[str], *, lega
 def native_input_files(kind: str) -> list[str]:
     if kind == "coord":
         return ["safeyolo-coord"]
+    if kind == "policy-proxy":
+        return ["safeyolo-proxy"]
     if kind == "proxy":
         return ["safeyolo", "safeyolo-proxy"]
     if kind == "host":
@@ -687,17 +690,19 @@ def main() -> int:
     parser.add_argument("--host-run", type=int, help="Exact trusted default-branch producer run, instead of newest build")
     parser.add_argument("--guest-index", help="Exact staged index, instead of newest completed compatible staging")
     parser.add_argument("--download-guest-archive", action="store_true", help="Also retain the exact platform archive for offline hardware execution")
-    parser.add_argument("--native-input", choices=("host", "guest", "guest-oci-verifier", "coord", "proxy"), help="Reuse exact-source CI executables instead of selecting installed blackbox inputs")
+    parser.add_argument("--native-input", choices=("host", "guest", "guest-oci-verifier", "coord", "proxy", "policy-proxy"), help="Reuse exact-source CI executables instead of selecting installed blackbox inputs")
     parser.add_argument("--save-native-input", action="store_true", help="Record freshly built CI input bytes")
     parser.add_argument("--revision", help="Exact source required for CI input reuse")
     parser.add_argument("--profile", choices=("production", "debug"), default="production")
     parser.add_argument("--branch", help="Repository default branch for CI input reuse")
     parser.add_argument("--require-successful-run", action="store_true", help="Require whole-run success for inputs used in retained production packages")
-    parser.add_argument("--matching-runtime", action="store_true", help="Reuse source-equivalent host or Coord inputs for tests; never for packages")
+    parser.add_argument("--matching-runtime", action="store_true", help="Reuse source-equivalent executables for tests; never for packages")
     parser.add_argument("--with-guest-coord", action="store_true", help="Require a qualified Linux guest Coord from the reused host Coord source")
     args = parser.parse_args()
-    if args.matching_runtime and (args.native_input not in {"host", "coord", "proxy"} or args.save_native_input):
-        parser.error("--matching-runtime requires host, proxy or Coord test input reuse")
+    if args.matching_runtime and (args.native_input not in {"host", "coord", "proxy", "policy-proxy"} or args.save_native_input):
+        parser.error("--matching-runtime requires a host, proxy or Coord test input")
+    if args.native_input == "policy-proxy" and not (args.matching_runtime or args.save_native_input):
+        parser.error("policy-proxy is a source-equivalent test input")
     if args.with_guest_coord and not (args.native_input == "coord" and args.matching_runtime):
         parser.error("--with-guest-coord requires --native-input coord --matching-runtime")
     try:

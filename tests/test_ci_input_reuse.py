@@ -710,3 +710,88 @@ def test_project_test_edit_reuses_runtime_or_builds_only_its_host_callers(inputs
     binaries = ["--bin", "safeyolo", "--bin", "safeyolo-proxy"]
     assert arguments == ["build", "--release", "--locked", "--manifest-path", "proxy/Cargo.toml",
                          *binaries, "--message-format=json"]
+
+
+@pytest.mark.parametrize("availability", ["match", "empty", "failed-parent", "pull-request", "changed-budget"])
+@pytest.mark.parametrize("input_template", ["host"], indirect=True)
+@pytest.mark.parametrize("contract", ["budget", "circuit"])
+def test_policy_runtime_reuses_only_the_qualified_proxy(inputs, availability, contract):
+    data = inputs
+    workflow = yaml.safe_load((ROOT / ".github/workflows/proxy-rust.yml").read_text())
+    steps = workflow["jobs"]["policy-control"]["steps"]
+    record = next(step for step in steps if step.get("id") == "policy_receipt")
+    assert record["if"] == (
+        "github.event_name == 'push' && github.ref_name == github.event.repository.default_branch && "
+        "steps.policy_build.outcome == 'success'"
+    )
+    producer = dict(data["environment"], GITHUB_JOB="policy-control",
+                    GITHUB_WORKFLOW_REF=f"{selection.REPOSITORY}/{selection.HOST_WORKFLOW}@refs/heads/master")
+    built = data["source"] / "proxy/target/release"
+    built.mkdir(parents=True)
+    (built / "safeyolo-proxy").write_bytes(data["payload"]["safeyolo-proxy"])
+    result = run("bash", "-eo", "pipefail", "-c", record["run"], cwd=data["source"], env=producer)
+    assert result.returncode == 0, result.stderr
+    upload = next(step for step in steps if step.get("with", {}).get("name") ==
+                  "linux-policy-proxy-amd64-production")
+    assert upload["if"] == "steps.policy_receipt.outcome == 'success'"
+    data["payload"] = {Path(path).name: (data["source"] / path).read_bytes()
+                       for path in upload["with"]["path"].splitlines()}
+    assert set(data["payload"]) == {"safeyolo-proxy", selection.INPUT_RECEIPT}
+    data["receipt"] = json.loads(data["payload"][selection.INPUT_RECEIPT])
+    shutil.rmtree(built)
+    name = "linux-policy-proxy-amd64-production"
+    data["artifact"]["name"] = name
+    data["routes"][f"repos/{selection.REPOSITORY}/actions/artifacts?name={name}&per_page=100"] = [
+        {"artifacts": [] if availability == "empty" else [data["artifact"]]},
+    ]
+    data["producer"].update(path=selection.HOST_WORKFLOW, event="push")
+    data["job"]["name"] = "Affected proxy control contracts"
+    assert data["receipt"]["kind"] == "policy-proxy"
+    assert data["receipt"]["platform"] == "linux-amd64"
+    assert set(data["receipt"]["files"]) == {"safeyolo-proxy"}
+    if availability == "failed-parent":
+        data["producer"]["conclusion"] = "failure"
+    if availability == "pull-request":
+        data["producer"]["event"] = "pull_request"
+    path = ("proxy/src/policy/budgets.rs" if availability == "changed-budget" else
+            "tests/proxy_contracts/test_agent_api_budgets.py" if contract == "budget" else
+            "tests/proxy_contracts/test_circuit_reload.py")
+    changed = data["source"] / path
+    changed.parent.mkdir(parents=True, exist_ok=True)
+    changed.write_text("candidate input\n")
+    for arguments in (("git", "add", "."), ("git", "-c", "user.name=Fixture",
+                      "-c", "user.email=fixture@example.test", "commit", "-qm", "candidate")):
+        assert run(*arguments, cwd=data["source"]).returncode == 0
+    data["environment"]["SAFEYOLO_BUILD_REVISION"] = run("git", "rev-parse", "HEAD", cwd=data["source"]).stdout.strip()
+    data["prepare"]()
+    reuse = next(step for step in steps if step.get("id") == "policy_runtime")
+    result = run("bash", "-eo", "pipefail", "-c", reuse["run"], cwd=data["source"], env=data["environment"])
+    assert result.returncode == 0, result.stderr
+    selected = availability == "match"
+    assert Path(data["environment"]["GITHUB_OUTPUT"]).read_text() == f"reused={str(selected).lower()}\n"
+    assert ("/artifacts/1/zip" in Path(data["environment"]["API_CALLS"]).read_text()) == selected
+    if selected:
+        stage = next(step for step in steps if step.get("name") == "Stage the verified production proxy")
+        result = run("bash", "-eo", "pipefail", "-c", stage["run"], cwd=data["source"], env=data["environment"])
+        assert result.returncode == 0, result.stderr
+        staged = data["source"] / "proxy/target/release"
+        assert [path.name for path in staged.iterdir()] == ["safeyolo-proxy"]
+        assert (staged / "safeyolo-proxy").read_bytes() == data["payload"]["safeyolo-proxy"]
+    build = next(step for step in steps if step.get("id") == "policy_build")
+    condition = build["if"].replace("steps.policy_runtime.outputs.reused", f"'{str(selected).lower()}'")
+    condition = condition.replace("needs.native-changes.outputs.policy_tests", repr(str(contract == "budget").lower()))
+    condition = condition.replace("needs.native-changes.outputs.circuit_tests", repr(str(contract == "circuit").lower()))
+    stub = data["source"] / "scripts/cargo_with_space.sh"
+    stub.write_text('#!/bin/bash\nprintf "%s\\n" "$@" > "$RUNNER_TEMP/compiler-args"\n')
+    stub.chmod(0o755)
+    result = run("bash", "-eo", "pipefail", "-c", f'if [[ {condition} ]]; then\n{build["run"]}\nfi',
+                 cwd=data["source"], env=data["environment"])
+    assert result.returncode == 0, result.stderr
+    compiler_args = Path(data["environment"]["RUNNER_TEMP"]) / "compiler-args"
+    if selected:
+        assert not compiler_args.exists()
+    else:
+        assert compiler_args.read_text().splitlines() == [
+            "build", "--release", "--locked", "--manifest-path", "proxy/Cargo.toml",
+            "--bin", "safeyolo-proxy", "--message-format=json",
+        ]

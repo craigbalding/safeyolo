@@ -1243,7 +1243,7 @@ def test_platform_changes_add_relevant_macos_checks_without_full_contract_matrix
     assert "needs" not in jobs["native-changes"]
     assert set(jobs["native-changes"]["outputs"]) == {
         "rust", "linux", "macos", "guest", "executor", "storage_components_only", "storage_callers", "policy",
-        "coord", "coord_source", "policy_tests", "circuit_tests", "circuit_unit_tests", "coord_tests", "project",
+        "coord", "coord_source", "policy_tests", "policy_source", "circuit_tests", "circuit_unit_tests", "coord_tests", "project",
         "project_source", "project_tests", "project_launch_tests",
         "reuse_linux", "reuse_macos",
     }

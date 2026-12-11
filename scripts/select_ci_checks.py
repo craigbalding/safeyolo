@@ -137,7 +137,6 @@ NATIVE_FILES = {
     "scripts/probe_runsc_nofollow.py", "scripts/qualify_runsc_host_uds.sh", "scripts/qualify_runsc_nofollow.sh",
     "scripts/gvisor/portforward.patch", "scripts/gvisor/host-uds-paths.patch",
     "scripts/native_package.sh", "scripts/build_host_packages.sh",
-    "tools/reuse_native_validation.py",
     ".github/workflows/proxy-rust.yml",
     ".github/workflows/guest-test-inputs.yml",
 }
