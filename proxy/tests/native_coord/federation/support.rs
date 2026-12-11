@@ -104,7 +104,7 @@ pub(super) fn proposal(owner: &str, source: Option<&str>) -> Value {
 }
 
 fn inspect(owner: &str, id: &str) -> Value {
-    json!({"operation_id":id,"grant":"incident","instance_id":owner,"target_id":ALICE,"expected_run":null,"operation":{"action":"inspect"}})
+    json!({"purpose":"Inspect target support state","operation_id":id,"grant":"incident","instance_id":owner,"target_id":ALICE,"expected_run":null,"operation":{"action":"inspect"}})
 }
 
 pub(super) fn hash(value: &str) -> String {

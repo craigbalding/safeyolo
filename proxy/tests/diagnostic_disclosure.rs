@@ -879,7 +879,7 @@ async fn live_disclosure_rechecks_restarts_expiry_replacement_and_read_only_scop
         .status,
         403
     );
-    assert_eq!(f.agent("helper","POST","/support/operations",Some(json!({"operation_id":"no-admin","grant":id,"target_id":WORKER_ID,"expected_run":null,"operation":{"action":"inspect"}}))).await.status,403);
+    assert_eq!(f.agent("helper","POST","/support/operations",Some(json!({"operation_id":"no-admin","grant":id,"purpose":"Inspect diagnostic target","target_id":WORKER_ID,"expected_run":null,"operation":{"action":"inspect"}}))).await.status,403);
     let invalid=query(&f,json!({"operation_id":"invalid","grant":id,"filter":{"request_id":"req-00000000000000000000000000000000"}})).await;
     assert_eq!(invalid.status, 400);
     let unsupported = query(

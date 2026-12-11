@@ -87,7 +87,7 @@ async fn verify(
     match client
         .call(
             "support_operation",
-            &json!({"operation_id":id,"grant":grant_name,"instance_id":grants["instance_id"],
+            &json!({"purpose":"Inspect target support state","operation_id":id,"grant":grant_name,"instance_id":grants["instance_id"],
         "target_id":target["agent_id"],"expected_run":null,"operation":{"action":"inspect"}}),
         )
         .await

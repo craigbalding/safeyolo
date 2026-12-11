@@ -142,7 +142,7 @@ where
             Err(_) => {
                 return Ok(response(
                     400,
-                    json!({"error":"supply operation_id, grant, target_id, optional instance_id, expected_run and a typed operation only; caller identity is transport-bound"}),
+                    json!({"error":"supply operation_id, grant, target_id, optional instance_id, expected_run, purpose and a typed operation only; caller identity is transport-bound"}),
                 ));
             }
         };

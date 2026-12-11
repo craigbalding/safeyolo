@@ -399,7 +399,7 @@ async fn grant(fixture: &Fixture, mut input: Value) -> Value {
 }
 
 fn inspect(id: &str) -> Value {
-    json!({"operation_id":id,"grant":"incident","target_id":WORKER_ID,"expected_run":null,"operation":{"action":"inspect"}})
+    json!({"purpose":"Inspect target support state","operation_id":id,"grant":"incident","target_id":WORKER_ID,"expected_run":null,"operation":{"action":"inspect"}})
 }
 
 #[tokio::test]
@@ -609,6 +609,24 @@ async fn standing_inspection_is_target_scoped_and_receipts_never_replay() {
     assert_eq!(discovered.json()["grants"].as_array().unwrap().len(), 1);
     // This fixture has no Coord room, NATS client or participating target.
     let input = inspect("diagnose-1");
+    let purpose = input["purpose"].clone();
+    let mut missing_purpose = input.clone();
+    missing_purpose.as_object_mut().unwrap().remove("purpose");
+    let invalid = f
+        .agent(
+            "helper",
+            "POST",
+            "/support/operations",
+            Some(missing_purpose),
+        )
+        .await;
+    assert_eq!(invalid.status, 400);
+    assert!(
+        invalid.json()["error"]
+            .as_str()
+            .unwrap()
+            .contains("purpose")
+    );
     let first = f
         .agent("helper", "POST", "/support/operations", Some(input.clone()))
         .await;
@@ -796,6 +814,10 @@ async fn standing_inspection_is_target_scoped_and_receipts_never_replay() {
         );
         assert_eq!(selected[0]["details"]["initiator"]["agent_id"], HELPER_ID);
         assert_eq!(selected[0]["details"]["target_id"], WORKER_ID);
+        assert_eq!(selected[0]["details"]["agent_stated_purpose"], purpose);
+        if phase == "started" {
+            assert_eq!(selected[0]["severity"], "low");
+        }
         assert_eq!(
             selected[0]["details"]["grant_revision"],
             applied["revision"]
