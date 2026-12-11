@@ -163,6 +163,13 @@ def test_ubuntu_validation_preserves_immediate_reuse_and_event_boundaries():
 def test_independent_path_conditions_require_complete_change(history, workflow_name, job_name, event,
                                                              path, consumer, case):
     root, base = history
+    script = root / "scripts/select_ci_checks.py"
+    if event == "pull_request":
+        script.parent.mkdir()
+        shutil.copyfile(ROOT / "scripts/select_ci_checks.py", script)
+        git(root, "add", "scripts/select_ci_checks.py")
+        git(root, "commit", "-qm", "trusted classifier")
+        base = git(root, "rev-parse", "HEAD")
     changed = root / path
     changed.parent.mkdir(parents=True, exist_ok=True)
     changed.write_text("candidate\n")
@@ -170,9 +177,9 @@ def test_independent_path_conditions_require_complete_change(history, workflow_n
         (root / "unexpected-build-input").write_text("unclassified\n")
     git(root, "add", ".")
     git(root, "commit", "-qm", "workflow inputs")
-    script = root / "scripts/select_ci_checks.py"
-    script.parent.mkdir(exist_ok=True)
-    shutil.copyfile(ROOT / "scripts/select_ci_checks.py", script)
+    if event == "push":
+        script.parent.mkdir()
+        shutil.copyfile(ROOT / "scripts/select_ci_checks.py", script)
 
     workflow = yaml.safe_load((ROOT / ".github/workflows" / workflow_name).read_text())
     steps = workflow["jobs"][job_name]["steps"]
@@ -192,6 +199,53 @@ def test_independent_path_conditions_require_complete_change(history, workflow_n
     else:
         assert result.returncode != 0
         assert ("unclassified CI input" if case == "mixed-unknown" else "missing comparison base") in result.stderr
+
+
+@pytest.mark.parametrize("workflow_name,job_name,step_id,next_step", [
+    ("ci.yml", "ci-changes", "classify-trusted", "Select affected checks"),
+    ("proxy-rust.yml", "native-changes", "classify-trusted", "Select relevant native and platform checks"),
+    ("dispatch-publication.yml", "validate", "classify-change", "Install the pinned Rust toolchain"),
+    ("cflite_pr.yml", "PR", "classify-change", "Build Fuzzers (${{ matrix.sanitizer }})"),
+    ("gvisor-pin.yml", "verify", "classify-change", "Print advisory and age findings"),
+])
+def test_pr_candidate_cannot_classify_own_unknown_input(history, workflow_name, job_name, step_id, next_step):
+    root, _ = history
+    script = root / "scripts/select_ci_checks.py"
+    script.parent.mkdir()
+    original = (ROOT / "scripts/select_ci_checks.py").read_text()
+    script.write_text(original)
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "trusted classifier")
+    base = git(root, "rev-parse", "HEAD")
+    workflow = yaml.safe_load((ROOT / ".github/workflows" / workflow_name).read_text())
+    steps = workflow["jobs"][job_name]["steps"]
+    gate = next(step for step in steps if step.get("id") == step_id)
+    assert steps[steps.index(gate) + 1]["name"] == next_step
+    assert not gate.get("continue-on-error")
+    unknown = ".github/workflows/unclassified-ci-input.yml"
+    (root / "website/index.html").write_text("ordinary selected change\n")
+    git(root, "commit", "-qam", "known website change")
+
+    def check_gate(run):
+        return subprocess.run(["bash", "-e", "-c", run], cwd=root, capture_output=True, text=True,
+                              env=dict(os.environ, BASE=base, HEAD=git(root, "rev-parse", "HEAD"),
+                                       BASH_ENV=os.devnull))
+
+    passed = check_gate(gate["run"])
+    assert passed.returncode == 0, passed.stderr
+    script.write_text(original.replace("NATIVE_INPUT_TESTS = {", f"NATIVE_INPUT_TESTS = {{\n    {unknown!r},", 1))
+    added = root / unknown
+    added.parent.mkdir(parents=True)
+    added.write_text("unclassified by the base\n")
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "candidate classifier accepts its own input")
+    head_admission = check_gate(
+        'python3 scripts/select_ci_checks.py --event pull_request --base "$BASE" --head "$HEAD" --output /dev/null'
+    )
+    assert head_admission.returncode == 0, head_admission.stderr
+    failed = check_gate(gate["run"])
+    assert failed.returncode != 0
+    assert f"unclassified CI input {unknown!r}" in failed.stderr
 
 
 def test_pages_recovers_exact_base_for_a_multi_commit_push(history):

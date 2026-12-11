@@ -35,6 +35,17 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
+      - name: Require trusted PR path classification
+        id: classify-trusted
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -o pipefail
+          git show "$BASE:scripts/select_ci_checks.py" |
+            python3 -I - --event pull_request --base "$BASE" --head "$HEAD" --output /dev/null
+
       - name: Select affected checks
         id: select
         env:
