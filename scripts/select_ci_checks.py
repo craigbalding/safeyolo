@@ -12,6 +12,7 @@ GENERAL_CHECKS = ("cli", "addons", "lint", "site", "codeql_tests")
 CHECKS = (*GENERAL_CHECKS, "native_input_tests")
 NATIVE_INPUT_TESTS = {
     ".github/workflows/host-executor.yml",
+    ".github/workflows/proxy-rust.yml",
     "scripts/select_ci_checks.py",
     "scripts/select_native_checks.sh",
     "tools/reuse_native_validation.py",
@@ -192,7 +193,8 @@ def select(paths: list[str]) -> dict[str, bool]:
             "README.md", "SECURITY.md", "AGENTS.md", "CLAUDE.md", "tests/README.md",
         ) or path in AGENT_INSTRUCTION_INPUTS:
             selected["lint"] = True
-        elif path == "proxy/coord/Cargo.toml" or (path.startswith("proxy/") and path.endswith(".rs")):
+        elif (path == "proxy/coord/Cargo.toml" or (path.startswith("proxy/") and path.endswith(".rs"))
+              or path.startswith("jobs/hyperlight-host/")):
             # Native jobs own compiled contracts and core-control proof. The
             # retained general Python suites still run on schedule and dispatch.
             selected["lint"] = True

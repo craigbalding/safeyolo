@@ -205,9 +205,9 @@ jobs:
           options=()
           directory=debug
           if [[ "$SAFEYOLO_BUILD_PROFILE" == production ]]; then options+=(--release); directory=release; fi
-          scripts/cargo_with_space.sh build --manifest-path proxy/Cargo.toml --locked --example verify_guest_oci "${options[@]}"
+          scripts/cargo_with_space.sh build --manifest-path proxy/Cargo.toml --locked --package safeyolo-guest-archive --example verify_guest_oci_archive "${options[@]}"
           mkdir -p "$RUNNER_TEMP/guest-oci-verifier"
-          install -m 0755 "proxy/target/$directory/examples/verify_guest_oci" "$RUNNER_TEMP/guest-oci-verifier/verify_guest_oci"
+          install -m 0755 "proxy/target/$directory/examples/verify_guest_oci_archive" "$RUNNER_TEMP/guest-oci-verifier/verify_guest_oci"
           source scripts/native_package.sh
           python3 scripts/select_blackbox_artifacts.py --native-input guest-oci-verifier --save-native-input \
             --platform "$(host_platform)" --profile "$SAFEYOLO_BUILD_PROFILE" --revision "$SAFEYOLO_BUILD_REVISION" \

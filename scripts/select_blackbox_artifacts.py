@@ -217,6 +217,69 @@ def download_artifact(artifact: dict, directory: Path, names: list[str], *, lega
     return True
 
 
+RUNSC_BUILD_INPUTS = (
+    "scripts/acquire_runsc.sh", "scripts/build_runsc.sh", "scripts/native_package.sh",
+    "scripts/gvisor/portforward.patch", "scripts/gvisor/host-uds-paths.patch",
+)
+
+
+def reuse_runsc(directory: Path, branch: str) -> bool:
+    """Supply verified gVisor bytes from a passing default-branch build."""
+    name = "runsc-linux-amd64"
+    artifacts = gh(f"actions/artifacts?name={name}&per_page=30")["artifacts"]
+    for artifact in artifacts:
+        recorded = artifact["workflow_run"]
+        if artifact["name"] != name or artifact["expired"] or recorded["head_branch"] != branch:
+            continue
+        source = recorded["head_sha"]
+        if re.fullmatch(r"[a-f0-9]{40}", source) is None:
+            continue
+        run = gh(f"actions/runs/{recorded['id']}")
+        if (run["head_repository"]["full_name"] != REPOSITORY or run["head_sha"] != source
+                or run["head_branch"] != branch or run["path"] != HOST_WORKFLOW or run["event"] != "push"
+                or run["status"] != "completed" or run["conclusion"] != "success"):
+            continue
+        comparison = subprocess.run(
+            ["git", "-C", str(ROOT), "diff", "--quiet", source, "HEAD", "--", *RUNSC_BUILD_INPUTS],
+            capture_output=True, check=False,
+        )
+        if comparison.returncode != 0:
+            continue
+        producer = {"repository": REPOSITORY, "workflow": HOST_WORKFLOW, "run_id": run["id"],
+                    "run_attempt": run["run_attempt"], "job_name": "Native platform validation (Ubuntu)"}
+        job = verify_producer(producer, source, HOST_WORKFLOW, branch, require_success=False, runtime_only=True)
+        if job is None:
+            continue
+        expected = {"Retain the complete patched gVisor runtime", "Qualify the packaged patched gVisor runtime"}
+        witnesses = [step for step in job["steps"] if step["name"] in expected]
+        if (len(witnesses) != len(expected) or {step["name"] for step in witnesses} != expected
+                or any(step["conclusion"] != "success" for step in witnesses)
+                or not utc(job["started_at"]) <= utc(artifact["created_at"]) <= utc(job["completed_at"])):
+            continue
+        files = capture("bash", "-c", 'source "$1"; runsc_files', "--", str(ROOT / "scripts/native_package.sh"))
+        names = files.decode().splitlines()
+        with tempfile.TemporaryDirectory(prefix="runsc-input-", dir=directory.parent) as tmp:
+            staging = Path(tmp) / "runtime"
+            (staging / "gvisor-bin").mkdir(parents=True)
+            download_artifact(artifact, staging, [*names, "SHA256SUMS"])
+            (staging / "host.zip").unlink()
+            checksums = []
+            for name in names:
+                executable = staging / name
+                with executable.open("rb") as stream:
+                    checksum = hashlib.file_digest(stream, "sha256").hexdigest()
+                checksums.append(f"{checksum}  {name}")
+                executable.chmod(0o755)
+            if sorted((staging / "SHA256SUMS").read_text().splitlines()) != sorted(checksums):
+                raise ValueError("gVisor runtime member checksums differ")
+            if directory.exists() or directory.is_symlink():
+                raise ValueError("gVisor reuse destination already exists")
+            staging.rename(directory)
+        print(f"Reused pinned gVisor artifact {artifact['id']} from run {run['id']} at {source}")
+        return True
+    return False
+
+
 def native_input_files(kind: str) -> list[str]:
     if kind == "coord":
         return ["safeyolo-coord"]
@@ -691,6 +754,7 @@ def main() -> int:
     parser.add_argument("--guest-index", help="Exact staged index, instead of newest completed compatible staging")
     parser.add_argument("--download-guest-archive", action="store_true", help="Also retain the exact platform archive for offline hardware execution")
     parser.add_argument("--native-input", choices=("host", "guest", "guest-oci-verifier", "coord", "proxy", "policy-proxy"), help="Reuse exact-source CI executables instead of selecting installed blackbox inputs")
+    parser.add_argument("--reuse-runsc", action="store_true", help="Reuse a matching Linux AMD64 test runtime")
     parser.add_argument("--save-native-input", action="store_true", help="Record freshly built CI input bytes")
     parser.add_argument("--revision", help="Exact source required for CI input reuse")
     parser.add_argument("--profile", choices=("production", "debug"), default="production")
@@ -705,7 +769,14 @@ def main() -> int:
         parser.error("policy-proxy is a source-equivalent test input")
     if args.with_guest_coord and not (args.native_input == "coord" and args.matching_runtime):
         parser.error("--with-guest-coord requires --native-input coord --matching-runtime")
+    if args.reuse_runsc and (args.platform != "linux-amd64" or not args.branch or args.native_input):
+        parser.error("--reuse-runsc requires the Linux AMD64 platform and a default branch")
     try:
+        if args.reuse_runsc:
+            reused = reuse_runsc(args.output, args.branch)
+            with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
+                output.write(f"reused={str(reused).lower()}\n")
+            return 0
         if args.native_input:
             identity = native_input_identity(args.native_input, args.platform, args.profile, args.revision)
             if args.save_native_input:

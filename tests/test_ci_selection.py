@@ -219,6 +219,33 @@ def test_pages_recovers_exact_base_for_a_multi_commit_push(history):
 
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
+@pytest.mark.parametrize("paths, expected", [
+    (["jobs/hyperlight-host/src/main.rs"], ["hyperlight-adapter"]),
+    (["jobs/hyperlight-host/Cargo.lock"], ["hyperlight-adapter"]),
+    (["jobs/hyperlight-host/vendor/hyperlight-host/src/lib.rs", "site/index.md"], ["hyperlight-adapter"]),
+    (["proxy/src/jobs/hyperlight.rs"], ["hyperlight-adapter", "focused-pr", "macos-pr"]),
+    (["proxy/src/http.rs"], ["focused-pr"]),
+    (["jobs/hyperlight-host/src/main.rs", "proxy/src/http.rs"], ["hyperlight-adapter", "focused-pr"]),
+    (["jobs/hyperlight-host/src/main.rs", "proxy/src/policy/budgets.rs"], ["policy-control", "hyperlight-adapter"]),
+])
+def test_hyperlight_uses_its_own_adapter_proof(history, paths, expected, event):
+    root, base = history
+    for path in paths:
+        changed = root / path
+        changed.parent.mkdir(parents=True, exist_ok=True)
+        changed.write_text("candidate\n")
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "change inputs")
+    native = run_native(root, base, event)
+    assert native_producers(native, event) == expected
+    assert "policy_only_merge" not in native
+    if expected == ["hyperlight-adapter"]:
+        general, _ = run_general(root, base, event)
+        assert general["lint"] == "true"
+        assert general["cli"] == general["addons"] == "false"
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request"])
 @pytest.mark.parametrize("paths,expected,producers", [
     (["proxy/src/circuits/config.rs"], {"circuit_tests", "circuit_unit_tests", "policy", "policy_source"}, ["policy-control"]),
     (["proxy/src/policy/circuit_settings.rs"], {"circuit_tests", "policy", "policy_source"}, ["policy-control"]),
@@ -610,7 +637,7 @@ def test_unknown_comparison_or_scope_fails_selectors_and_required_checks(history
 
 @pytest.mark.parametrize("path", [
     "proxy/Cargo.lock", "guest/command/Cargo.toml", "proxy/tests/fixtures/host_execution/package.json",
-    ".github/workflows/proxy-rust.yml", "scripts/build_host_packages.py", "pyproject.toml", "uv.lock",
+    "scripts/build_host_packages.py", "pyproject.toml", "uv.lock",
 ])
 def test_known_shared_and_component_inputs_keep_their_general_consumers(history, path):
     root, base = history
@@ -677,9 +704,9 @@ def test_general_only_inputs_pass_both_callers_and_required_guards(history, path
     ("config/policy.yaml", "proxy/src/http.rs", {"rust": "true"}),
     ("config/policy.yaml", "scripts/gvisor/host-uds-paths.patch", {"rust": "true"}),
     ("scripts/check_doc_constants.py", "scripts/build_runsc.sh", {"rust": "true"}),
-    ("config/policy.yaml", "scripts/build_host_packages.sh", {"rust": "true", "macos": "true"}),
+    ("config/policy.yaml", "scripts/build_host_packages.sh", {"hyperlight": "true", "rust": "true", "macos": "true"}),
     ("scripts/check_doc_constants.py", "scripts/native_package.sh",
-     dict.fromkeys(("rust", "guest", "macos", "linux", "executor", "policy_tests", "coord_tests", "project_tests", "project_launch_tests"), "true")),
+     dict.fromkeys(("hyperlight", "rust", "guest", "macos", "linux", "executor", "policy_tests", "coord_tests", "project_tests", "project_launch_tests"), "true")),
     ("scripts/check_doc_constants.py", "proxy/Cargo.lock",
      dict.fromkeys(("rust", "guest", "macos", "linux", "policy_tests", "coord_tests", "project_tests", "project_launch_tests"), "true")),
     ("config/policy.yaml", "tools/review_evidence.py", {}),
@@ -780,6 +807,8 @@ def test_native_input_helpers_keep_their_focused_assurance(history, path, event,
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
 @pytest.mark.parametrize("path,selected", [
+    (".github/workflows/host-executor.yml", "true"),
+    (".github/workflows/proxy-rust.yml", "true"),
     ("scripts/select_ci_checks.py", "true"),
     ("scripts/select_native_checks.sh", "true"),
     ("tests/test_ci_selection.py", "true"),
@@ -801,7 +830,14 @@ def test_required_selector_tests_follow_the_git_diff(history, event, path, selec
     subprocess.run(["bash", "-e", "-c", step["run"]], cwd=root, env=env, check=True)
     assert output.read_text() == f"changed={selected}\n"
     assert "steps.selector-controls.outputs.changed == 'true'" in jobs["ci-changes"]["outputs"]["native_input_tests"]
-    assert run_native(root, base, event) == {}
+    native = run_native(root, base, event)
+    if path == ".github/workflows/host-executor.yml":
+        assert native == {"executor": "true"}
+    elif path == ".github/workflows/proxy-rust.yml":
+        assert native["rust"] == native["linux"] == native["macos"] == "true"
+        assert "executor" not in native
+    else:
+        assert native == {}
     if selected == "true":
         selected_checks, _ = run_general(root, base, event)
         assert {name for name, enabled in selected_checks.items() if enabled == "true"} == {"lint", "native_input_tests"}
@@ -810,6 +846,9 @@ def test_required_selector_tests_follow_the_git_diff(history, event, path, selec
         assert "needs.ci-changes.outputs.addons != 'true'" in controls["if"]
         assert "tests/test_ci_selection.py" in controls["run"]
         assert "tests/test_proxy_rust_ci_events.py" in controls["run"]
+        assert "tests/test_workflow_action_pins.py" in controls["run"]
+        assert "test_native_merge_smoke_scope_uses_complete_git_diff" in controls["run"]
+        assert "test_workflow_consumers_validate_prepared_native_inputs" in controls["run"]
         selected_checks["selector_controls"] = selected
         assert controls["name"] in admitted_addon_steps(selected_checks, event)
         mixed_steps = admitted_addon_steps(dict(selected_checks, addons="true"), event)

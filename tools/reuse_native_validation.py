@@ -21,7 +21,7 @@ WITNESSES = {
     "linux": {
         "": ("Test workflow, fixture, deletion, and blackbox runner boundaries",),
         "rust": (
-            "Check Rust formatting and lint", "Check the Hyperlight host adapter",
+            "Check Rust formatting and lint",
             "Qualify the packaged patched gVisor runtime", "Verify production proxy diagnostics",
             "Test Python-compatible JSON component", "Test native human CLI contracts",
             "Test current native Coord fixture boundaries", "Test installed native policy commands",
@@ -39,7 +39,7 @@ WITNESSES = {
     },
     "macos": {
         "": ("Verify the native socket relay", "Test current CLI platform boundaries"),
-        "rust": ("Test changed native platform boundaries", "Compile the Hyperlight host adapter on macOS"),
+        "rust": ("Test changed native platform boundaries",),
         "coord_tests": ("Test affected Coord and direct MCP contracts on macOS",),
     },
 }

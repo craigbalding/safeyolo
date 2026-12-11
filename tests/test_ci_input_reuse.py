@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import os
 import shlex
@@ -711,7 +712,6 @@ def test_project_test_edit_reuses_runtime_or_builds_only_its_host_callers(inputs
     assert arguments == ["build", "--release", "--locked", "--manifest-path", "proxy/Cargo.toml",
                          *binaries, "--message-format=json"]
 
-
 @pytest.mark.parametrize("availability", ["match", "empty", "failed-parent", "pull-request", "changed-budget"])
 @pytest.mark.parametrize("input_template", ["host"], indirect=True)
 @pytest.mark.parametrize("contract", ["budget", "circuit"])
@@ -795,3 +795,84 @@ def test_policy_runtime_reuses_only_the_qualified_proxy(inputs, availability, co
             "build", "--release", "--locked", "--manifest-path", "proxy/Cargo.toml",
             "--bin", "safeyolo-proxy", "--message-format=json",
         ]
+
+
+@pytest.mark.parametrize("input_template", ["host"], indirect=True)
+@pytest.mark.parametrize("kind", [
+    "match", "empty", "expired", "api", "changed-recipe", "pull-request",
+    "failed-run", "missing-qualification", "bad-member",
+])
+def test_runsc_reuse_reads_only_unchanged_trusted_default_branch_outputs(inputs, kind):
+    data = inputs
+    source = data["source"]
+    environment = data["environment"]
+    payload_names = subprocess.check_output(
+        ["bash", "-c", "source scripts/native_package.sh; runsc_files"], cwd=source, text=True,
+    ).splitlines()
+    payload = {name: name.encode() for name in payload_names}
+    sums = "".join(f"{hashlib.sha256(value).hexdigest()}  {name}\n" for name, value in payload.items())
+    if kind == "bad-member":
+        payload["runsc"] = b"changed runtime"
+    archive = Path(environment["RUNNER_TEMP"]) / "runsc.zip"
+    with zipfile.ZipFile(archive, "w") as bundle:
+        for name, value in payload.items():
+            bundle.writestr(name, value)
+        bundle.writestr("SHA256SUMS", sums)
+    artifact = {**data["artifact"], "name": "runsc-linux-amd64", "digest": "sha256:" + packages.sha256(archive)}
+    if kind == "expired":
+        artifact["expired"] = True
+    if kind == "api":
+        environment["API_FAILURE"] = "true"
+    producer = {**data["producer"], "path": selection.HOST_WORKFLOW, "event": "push"}
+    job = {**data["job"], "name": "Native platform validation (Ubuntu)",
+           "steps": [{"name": "Retain the complete patched gVisor runtime", "conclusion": "success"},
+                     {"name": "Qualify the packaged patched gVisor runtime", "conclusion": "success"}]}
+    if kind == "pull-request":
+        producer["event"] = "pull_request"
+    if kind == "failed-run":
+        producer["conclusion"] = "failure"
+    if kind == "missing-qualification":
+        job["steps"] = job["steps"][:1]
+    if kind == "changed-recipe":
+        recipe = source / "scripts/native_package.sh"
+        recipe.write_text(recipe.read_text() + "\n# Changed runtime recipe.\n")
+        for arguments in (("git", "add", "."), ("git", "-c", "user.name=Fixture",
+                          "-c", "user.email=fixture@example.test", "commit", "-qm", "changed runtime recipe")):
+            assert run(*arguments, cwd=source).returncode == 0
+    data["routes"].update({
+        f"repos/{selection.REPOSITORY}/actions/artifacts?name=runsc-linux-amd64&per_page=30": {
+            "artifacts": [] if kind == "empty" else [artifact],
+        },
+        f"repos/{selection.REPOSITORY}/actions/runs/10": producer,
+        f"repos/{selection.REPOSITORY}/actions/runs/10/attempts/1": producer,
+        f"repos/{selection.REPOSITORY}/actions/runs/10/attempts/1/jobs?per_page=100": [{"jobs": [job]}],
+    })
+    Path(environment["API_ROUTES"]).write_text(json.dumps(data["routes"]))
+    environment["ARTIFACT_ZIP"] = str(archive)
+    native = yaml.safe_load((ROOT / ".github/workflows/proxy-rust.yml").read_text())["jobs"]["focused-pr"]
+    step = next(step for step in native["steps"] if step.get("id") == "runsc_retained")
+    assert step["continue-on-error"] is True
+    output = Path(environment["RUNNER_TEMP"]) / "retained-gvisor"
+    result = run("bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", step["run"],
+                 cwd=source, env=environment)
+    reused = kind == "match"
+    outputs = Path(environment["GITHUB_OUTPUT"])
+    if kind in {"bad-member", "api"}:
+        assert result.returncode == 2 and not outputs.exists()
+        if kind == "bad-member":
+            assert "member checksums differ" in result.stderr
+    else:
+        assert result.returncode == 0, result.stderr
+        assert outputs.read_text() == f"reused={str(reused).lower()}\n"
+    assert ("/artifacts/1/zip" in Path(environment["API_CALLS"]).read_text()) == (kind in {"match", "bad-member"})
+    assert output.exists() == reused
+    dependencies = next(step for step in native["steps"] if step.get("name") == "Install patched runtime build dependencies")
+    condition = dependencies["if"].replace("needs.native-changes.outputs.rust", "'true'")
+    condition = condition.replace("steps.runsc_cache.outputs.cache-hit", "'false'")
+    condition = condition.replace("steps.runsc_retained.outputs.reused", shlex.quote(str(reused).lower() if outputs.exists() else ""))
+    # continue-on-error keeps the source fallback eligible after a refused donor.
+    admitted = run("bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", f"[[ {condition} ]]")
+    assert (admitted.returncode == 0) == (not reused)
+    if reused:
+        assert all((output / name).read_bytes() == value and os.access(output / name, os.X_OK)
+                   for name, value in payload.items())

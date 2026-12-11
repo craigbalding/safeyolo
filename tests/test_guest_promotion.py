@@ -164,6 +164,62 @@ def test_promotion_only_moves_tag_after_gates_and_content(tmp_path, monkeypatch)
     assert len(state["writes"]) == 1
 
 
+@pytest.mark.parametrize("case,decision", [
+    ("paused", "held"), ("under-age", "held"), ("already-selected", "unchanged"),
+    ("missing-smoke", "held"), ("failed-smoke", "held"), ("newer-channel", "held"),
+    ("eligible", "eligible"),
+])
+def test_promotion_check_needs_a_verifier_only_for_a_live_eligible_candidate(tmp_path, monkeypatch, capsys, case, decision):
+    value, state, args = promotion_fixture(tmp_path, monkeypatch)
+    if case == "paused":
+        monkeypatch.setattr(release, "paused", lambda: True)
+    elif case == "under-age":
+        value["staged_at"] = (NOW - timedelta(seconds=172799)).isoformat()
+    elif case == "already-selected":
+        state["index"] = value["index"]["digest"]
+    elif case == "missing-smoke":
+        monkeypatch.setattr(release, "records", lambda *args: [])
+    elif case == "failed-smoke":
+        proof = evidence(value)
+        proof.append({**proof[0], "result": "failed", "finished_at": NOW.isoformat()})
+        monkeypatch.setattr(release, "records", lambda *args: proof)
+    elif case == "newer-channel":
+        current = candidate(0, "e")
+        monkeypatch.setattr(release.selection, "staged_guest_candidates", lambda *args: ([(value, {}), (current, {})], []))
+    monkeypatch.setattr(sys, "argv", ["guest_release.py", "promote", "--check-only", "--verifier", str(args.verifier),
+                                     "--work-directory", str(tmp_path)])
+    release.main()
+    result = json.loads(capsys.readouterr().out)
+    assert result["decision"] == decision and result["check_only"] is True
+    assert not state["verified"] and not state["writes"] and not state["receipts"]
+
+
+def test_promotion_rechecks_smoke_after_an_eligible_preparation(tmp_path, monkeypatch):
+    _, state, args = promotion_fixture(tmp_path, monkeypatch)
+    assert release.promote(args, check_only=True)["decision"] == "eligible"
+    monkeypatch.setattr(release, "records", lambda *args: [])
+    with pytest.raises(release.PromotionFailure, match="missing successful installed guest smoke"):
+        release.promote(args)
+    assert not state["verified"] and not state["writes"]
+    assert [row["decision"] for row in state["receipts"]] == ["held"]
+
+
+def test_promotion_before_verifier_preparation_holds_without_transferring_archives(tmp_path, monkeypatch):
+    verify_content = release.verify_content
+    value, state, args = promotion_fixture(tmp_path, monkeypatch)
+    monkeypatch.setattr(release, "verify_content", verify_content)
+    def refuse_transfer(*args, **kwargs):
+        pytest.fail("a transfer was attempted before preparing a verifier")
+    monkeypatch.setattr(release.subprocess, "run", refuse_transfer)
+    monkeypatch.setattr(release, "records", lambda *args: [])
+    assert release.promote(args, check_only=True)["decision"] == "held"
+    monkeypatch.setattr(release, "records", lambda *args: evidence(value))
+    with pytest.raises(release.PromotionFailure, match="guest OCI verifier is unavailable before archive transfer"):
+        release.promote(args)
+    assert not state["writes"]
+    assert [row["decision"] for row in state["receipts"]] == ["held"]
+
+
 @pytest.mark.parametrize("failure", ["missing-smoke", "bad-content", "concurrent", "paused", "late-older"])
 def test_holds_preserve_existing_channel(tmp_path, monkeypatch, failure):
     value, state, args = promotion_fixture(tmp_path, monkeypatch)
@@ -276,6 +332,18 @@ def test_workflow_has_independent_utc_activities_and_no_normal_bypass():
     assert '"compat-$compatibility"' not in source
     assert "T00:00:00Z" not in source
     assert "sleep" not in (root / ".github/workflows/guest-oci.yml").read_text()
+    steps = workflow["jobs"]["promote"]["steps"]
+    check = next(step for step in steps if step.get("id") == "eligibility")
+    build = next(step for step in steps if step.get("name") == "Build the shared native OCI verifier")
+    publish = next(step for step in steps if step.get("name") == "Verify and promote a staged guest")
+    assert steps.index(check) < steps.index(build) < steps.index(publish)
+    assert "--check-only" in check["run"] and "--check-only" not in publish["run"]
+    assert "if" not in publish
+    assert build["if"] == "steps.eligibility.outputs.prepare_verifier == 'true'"
+    assert not {"GH_TOKEN", "GITHUB_TOKEN"} & workflow["jobs"]["promote"].get("env", {}).keys()
+    assert not {"GH_TOKEN", "GITHUB_TOKEN"} & build["env"].keys()
+    assert steps[0]["with"]["persist-credentials"] is False
+    assert all("oras login" not in step.get("run", "") for step in steps[:steps.index(build)])
 
 
 def test_complete_promotion_rejects_172799_without_a_tag_write(tmp_path, monkeypatch):
@@ -330,6 +398,16 @@ def test_override_promotes_exact_digest_and_retains_approval(override_fixture, m
     assert promoted == result
     assert release.promote(args)["decision"] == "unchanged"
     assert len(state["writes"]) == 1
+
+
+def test_override_check_keeps_operator_authority_without_writing_a_noop_receipt(override_fixture, monkeypatch):
+    value, state, args, permissions = override_fixture
+    state["index"] = value["index"]["digest"]
+    assert release.promote(args, check_only=True)["decision"] == "unchanged"
+    assert not state["receipts"] and not state["writes"] and not state["verified"]
+    permissions["operator"] = "read"
+    with pytest.raises(ValueError, match="requires repository write"):
+        release.promote(args, check_only=True)
 
 
 @pytest.mark.parametrize(("failure", "message"), [
