@@ -850,6 +850,7 @@ jobs:
         if: needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.project_tests == 'true'
         env:
           SAFEYOLO_NATIVE_ARTIFACTS: ${{ github.workspace }}/proxy/target/release
+          SAFEYOLO_NATIVE_CLI: ${{ github.workspace }}/proxy/target/release/safeyolo
           SAFEYOLO_RUST_PROXY: ${{ github.workspace }}/proxy/target/release/safeyolo-proxy
         run: uv run --frozen pytest -q tests/proxy_contracts/test_native_project_cli.py tests/proxy_contracts/test_project_reconciliation.py --proxy-backend rust --basetemp "$RUNNER_TEMP/affected-project"
 
@@ -857,6 +858,7 @@ jobs:
         if: needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.project_launch_tests == 'true'
         env:
           SAFEYOLO_NATIVE_ARTIFACTS: ${{ github.workspace }}/proxy/target/release
+          SAFEYOLO_NATIVE_CLI: ${{ github.workspace }}/proxy/target/release/safeyolo
           SAFEYOLO_RUST_PROXY: ${{ github.workspace }}/proxy/target/release/safeyolo-proxy
         run: uv run --frozen pytest -q tests/proxy_contracts/test_project_launch.py --proxy-backend rust --basetemp "$RUNNER_TEMP/affected-project-launch"
 

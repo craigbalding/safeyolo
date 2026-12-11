@@ -318,6 +318,12 @@ def verify_native_input(directory: Path, identity: dict, branch: str, *, require
     return True
 
 
+def is_raw_native_push_archive(run: dict, kind: str) -> bool:
+    # The broad Linux push job uploads raw host/guest files without receipts.
+    # Scoped runtime producers publish their qualified artifacts under their own names.
+    return run["path"] == HOST_WORKFLOW and run["event"] == "push" and kind in {"host", "guest"}
+
+
 def reuse_guest_coord(directory: Path, identity: dict, branch: str) -> bool:
     """Select qualified guest Coord bytes from the chosen host Coord's source."""
     name = f"linux-guest-{identity['platform'].rsplit('-', 1)[1]}-{identity['profile']}"
@@ -327,6 +333,8 @@ def reuse_guest_coord(directory: Path, identity: dict, branch: str) -> bool:
                  and artifact["workflow_run"]["head_branch"] == branch]
     for artifact in sorted(artifacts, key=lambda item: (utc(item["created_at"]), item["id"]), reverse=True):
         run = gh(f"actions/runs/{artifact['workflow_run']['id']}")
+        if is_raw_native_push_archive(run, "guest"):
+            continue
         if (run["path"] not in INPUT_WORKFLOWS or run["event"] not in {"schedule", "workflow_dispatch", "push"}
                 or run["head_repository"]["full_name"] != REPOSITORY
                 or run["status"] != "completed" or run["conclusion"] != "success"):
@@ -373,6 +381,8 @@ def reuse_native_input(directory: Path, identity: dict, branch: str, *, require_
             continue
         artifact_name = artifact["name"]
         artifact_kind = artifact_names[artifact_name]
+        if runtime_only and is_raw_native_push_archive(run, artifact_kind):
+            continue
         selected_identity = {**identity, "source_revision": source, "kind": artifact_kind}
         if artifact["expired"] or (require_successful_run and (run["status"] != "completed" or run["conclusion"] != "success")):
             if runtime_only:

@@ -62,6 +62,20 @@ def run_native(root, base, event="pull_request"):
     return dict(line.split("=", 1) for line in output.read_text().splitlines()) if output.exists() else {}
 
 
+def admitted_addon_steps(selected, event):
+    steps = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]["test-addons"]["steps"]
+    admitted = []
+    for step in steps[1:]:
+        condition = step["if"]
+        for key, value in selected.items():
+            condition = condition.replace(f"needs.ci-changes.outputs.{key}", repr(value))
+        condition = condition.replace("github.event_name", repr(event)).replace("runner.os", "'Linux'")
+        if eval(condition.replace("&&", "and").replace("||", "or"), {"__builtins__": {}}, {}):
+            admitted.append(step.get("name", "checkout"))
+            assert "cargo" not in step.get("run", "")
+    return admitted
+
+
 def native_producers(native, event, selector_failed=False):
     admitted = []
     jobs = yaml.safe_load((ROOT / ".github/workflows/proxy-rust.yml").read_text())["jobs"]
@@ -106,19 +120,10 @@ def test_codeql_inputs_select_focused_checks_without_native_producers(history, p
     assert native == {}
     assert_no_native_producers(native, event)
     selected, _ = run_general(root, base, event)
-    assert selected == {"cli": "false", "addons": "false", "lint": "true", "site": "false", "codeql_tests": "true"}
+    assert selected == {"cli": "false", "addons": "false", "lint": "true", "site": "false", "codeql_tests": "true", "native_input_tests": "false"}
     workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
     steps = workflow["jobs"]["test-addons"]["steps"]
-    admitted = []
-    for step in steps[1:]:
-        condition = step["if"]
-        for key, value in selected.items():
-            condition = condition.replace(f"needs.ci-changes.outputs.{key}", repr(value))
-        condition = condition.replace("github.event_name", repr(event)).replace("runner.os", "'Linux'")
-        if eval(condition.replace("&&", "and").replace("||", "or"), {"__builtins__": {}}, {}):
-            admitted.append(step.get("name", "checkout"))
-            assert "cargo" not in step.get("run", "")
-    assert admitted == ["checkout", "Install uv", "Set up Python ${{ matrix.python-version }}",
+    assert admitted_addon_steps(selected, event) == ["checkout", "Install uv", "Set up Python ${{ matrix.python-version }}",
                         "Install dependencies", "Test CodeQL selection and tooling"]
     focus = next(step for step in steps if step.get("name") == "Test CodeQL selection and tooling")
     assert "tests/test_codeql_selection.py tests/test_check_codeql.py" in focus["run"]
@@ -258,7 +263,7 @@ def test_site_only_keeps_required_contexts_without_product_setup(history, event)
     (root / "website/index.html").write_text("candidate\n")
     git(root, "commit", "-qam", "site")
     selected, _ = run_general(root, base, event)
-    assert selected == {"cli": "false", "addons": "false", "lint": "false", "site": "true", "codeql_tests": "false"}
+    assert selected == {"cli": "false", "addons": "false", "lint": "false", "site": "true", "codeql_tests": "false", "native_input_tests": "false"}
     workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
     for key in ("test-cli", "test-addons", "lint"):
         job = workflow["jobs"][key]
@@ -282,8 +287,8 @@ def test_pr_diff_excludes_upstream_only_executor_edit_but_push_retains_it(histor
     git(root, "commit", "-qm", "upstream")
     upstream = git(root, "rev-parse", "HEAD")
     git(root, "checkout", "-q", "--detach", candidate)
-    assert run_general(root, upstream)[0] == {"cli":"false","addons":"false","lint":"false","site":"true","codeql_tests":"false"}
-    assert set(run_general(root, upstream, "push")[0].values()) == {"true"}
+    assert run_general(root, upstream)[0] == {"cli":"false","addons":"false","lint":"false","site":"true","codeql_tests":"false","native_input_tests":"false"}
+    assert_complete_general_selection(run_general(root, upstream, "push")[0])
 
 
 def test_rename_retains_both_old_and_new_consumers(history):
@@ -291,7 +296,7 @@ def test_rename_retains_both_old_and_new_consumers(history):
     (root / "host-executor").mkdir()
     git(root, "mv", "website/index.html", "host-executor/source.rs")
     git(root, "commit", "-qm", "move across components")
-    assert set(run_general(root, base)[0].values()) == {"true"}
+    assert_complete_general_selection(run_general(root, base)[0])
 
 
 @pytest.mark.parametrize("event", ["schedule", "workflow_dispatch"])
@@ -356,7 +361,7 @@ def test_unknown_comparison_or_scope_fails_selectors_and_required_checks(history
         for selected in ("", "true"):
             result = subprocess.run(["bash", "-e", "-c", step["run"]], capture_output=True, text=True,
                                     env=dict(os.environ, SELECTION="failure", SELECTED=selected,
-                                             CODEQL_TESTS_SELECTED=selected, BASH_ENV=os.devnull))
+                                             CODEQL_TESTS_SELECTED=selected, NATIVE_INPUT_TESTS_SELECTED="false", BASH_ENV=os.devnull))
             assert result.returncode == 1, (lane, result.stderr)
 
 
@@ -372,7 +377,7 @@ def test_known_shared_and_component_inputs_keep_their_general_consumers(history,
     git(root, "add", ".")
     git(root, "commit", "-qm", "known component input")
     selected, _ = run_general(root, base)
-    assert set(selected.values()) == {"true"}
+    assert_complete_general_selection(selected)
 
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
@@ -393,14 +398,15 @@ def test_general_only_inputs_pass_both_callers_and_required_guards(history, path
     assert native == {}
     assert_no_native_producers(native, event)
     selected, _ = run_general(root, base, event)
-    assert set(selected.values()) == {"true"}
+    assert_complete_general_selection(selected)
+    assert "Test native input selection and evidence" not in admitted_addon_steps(selected, event)
     jobs = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]
     for lane in ("lint", "test-cli", "test-addons"):
         guard = jobs[lane]["steps"][0]
         subprocess.run(["bash", "-e", "-c", guard["run"]], check=True,
                        capture_output=True, text=True,
                        env=dict(os.environ, SELECTION="success", SELECTED="true",
-                                CODEQL_TESTS_SELECTED="true", BASH_ENV=os.devnull))
+                                CODEQL_TESTS_SELECTED="true", NATIVE_INPUT_TESTS_SELECTED="false", BASH_ENV=os.devnull))
 
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
@@ -415,10 +421,8 @@ def test_general_only_inputs_pass_both_callers_and_required_guards(history, path
      dict.fromkeys(("rust", "guest", "macos", "linux", "executor", "policy_tests", "coord_tests", "project_tests", "project_launch_tests"), "true")),
     ("scripts/check_doc_constants.py", "proxy/Cargo.lock",
      dict.fromkeys(("rust", "guest", "macos", "linux", "executor", "policy_tests", "coord_tests", "project_tests", "project_launch_tests"), "true")),
-    ("config/policy.yaml", "tools/review_evidence.py",
-     dict.fromkeys(("rust", "guest", "macos", "linux", "executor", "policy_tests", "coord_tests", "project_tests", "project_launch_tests"), "true")),
-    ("config/policy.yaml", "scripts/select_blackbox_artifacts.py",
-     dict.fromkeys(("rust", "guest", "macos", "linux", "executor", "policy_tests", "coord_tests", "project_tests", "project_launch_tests"), "true")),
+    ("config/policy.yaml", "tools/review_evidence.py", {}),
+    ("config/policy.yaml", "scripts/select_blackbox_artifacts.py", {}),
 ])
 def test_general_and_native_inputs_keep_the_union_of_their_consumers(history, general_path, native_path, expected, event):
     root, base = history
@@ -429,7 +433,59 @@ def test_general_and_native_inputs_keep_the_union_of_their_consumers(history, ge
     git(root, "add", ".")
     git(root, "commit", "-qm", "mixed consumers")
     assert run_native(root, base, event) == expected
-    assert set(run_general(root, base, event)[0].values()) == {"true"}
+    assert_complete_general_selection(
+        run_general(root, base, event)[0],
+        native_input_tests="true" if native_path in NATIVE_INPUT_TEST_PATHS else "false",
+    )
+
+
+NATIVE_INPUT_TEST_PATHS = (
+    "scripts/select_blackbox_artifacts.py",
+    "tools/review_evidence.py",
+    "tests/test_ci_input_reuse.py",
+    "tests/test_review_evidence.py",
+)
+
+
+def assert_complete_general_selection(selected, *, native_input_tests="false"):
+    assert selected == {
+        "cli": "true", "addons": "true", "lint": "true", "site": "true",
+        "codeql_tests": "true", "native_input_tests": native_input_tests,
+    }
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request"])
+@pytest.mark.parametrize("path", NATIVE_INPUT_TEST_PATHS)
+@pytest.mark.parametrize("with_project", [False, True])
+def test_native_input_helpers_keep_their_focused_assurance(history, path, event, with_project):
+    root, base = history
+    paths = (path, "proxy/src/project/reconciliation.rs") if with_project else (path,)
+    for changed_path in paths:
+        changed = root / changed_path
+        changed.parent.mkdir(parents=True, exist_ok=True)
+        changed.write_text("candidate\n")
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "native input helper")
+    native = run_native(root, base, event)
+    if with_project:
+        assert native == {"project": "true", "project_source": "true",
+                          "project_tests": "true", "project_launch_tests": "true"}
+        assert native_producers(native, event) == ["project-contracts"]
+    else:
+        assert native == {}
+        assert_no_native_producers(native, event)
+    selected, _ = run_general(root, base, event)
+    assert selected == {
+        "cli": "false", "addons": "false", "lint": "true", "site": "false",
+        "codeql_tests": "false", "native_input_tests": "true",
+    }
+    assert admitted_addon_steps(selected, event) == [
+        "checkout", "Install uv", "Set up Python ${{ matrix.python-version }}",
+        "Install dependencies", "Test native input selection and evidence",
+    ]
+    steps = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]["test-addons"]["steps"]
+    focus = next(step for step in steps if step.get("name") == "Test native input selection and evidence")
+    assert "tests/test_ci_input_reuse.py tests/test_review_evidence.py" in focus["run"]
 
 
 def test_classified_mixed_changes_use_both_focused_consumers(history):
@@ -441,7 +497,7 @@ def test_classified_mixed_changes_use_both_focused_consumers(history):
     git(root, "add", ".")
     git(root, "commit", "-qm", "classified mixed input")
     assert run_general(root, base)[0] == {
-        "cli": "false", "addons": "false", "lint": "true", "site": "true", "codeql_tests": "true"}
+        "cli": "false", "addons": "false", "lint": "true", "site": "true", "codeql_tests": "true", "native_input_tests": "false"}
     assert run_native(root, base) == {"policy_tests": "true", "policy": "true"}
 
 
@@ -475,7 +531,7 @@ def test_separate_check_inputs_preserve_focused_native_consumers(history, event,
     git(root, "add", ".")
     git(root, "commit", "-qm", "owned separate check input")
     selected, _ = run_general(root, base, event)
-    assert selected == {"cli": "false", "addons": "false", "lint": "true", "site": "false", "codeql_tests": "false"}
+    assert selected == {"cli": "false", "addons": "false", "lint": "true", "site": "false", "codeql_tests": "false", "native_input_tests": "false"}
     native = run_native(root, base, event)
     if with_budget:
         assert native == {"policy": "true", "policy_tests": "true"}
@@ -528,7 +584,7 @@ def test_native_matcher_failure_fails_the_general_selector_and_required_guards(h
         result = subprocess.run(["bash", "-e", "-c", jobs[lane]["steps"][0]["run"]],
                                 capture_output=True, text=True,
                                 env=dict(os.environ, SELECTION="failure", SELECTED="",
-                                         CODEQL_TESTS_SELECTED="", BASH_ENV=os.devnull))
+                                         CODEQL_TESTS_SELECTED="", NATIVE_INPUT_TESTS_SELECTED="false", BASH_ENV=os.devnull))
         assert result.returncode == 1, lane
 
 
@@ -541,18 +597,23 @@ def test_required_gate_reports_selection_failure(lane, selection, selected, exit
     workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
     step = workflow["jobs"][lane]["steps"][0]
     result = subprocess.run(["bash", "--noprofile", "--norc", "-e", "-c", step["run"]],
-                            env=dict(os.environ, SELECTION=selection, SELECTED=selected, CODEQL_TESTS_SELECTED=selected),
+                            env=dict(os.environ, SELECTION=selection, SELECTED=selected, CODEQL_TESTS_SELECTED=selected,
+                                     NATIVE_INPUT_TESTS_SELECTED="false"),
                             capture_output=True, text=True)
     assert result.returncode == exit_code, result.stderr
 
 
-@pytest.mark.parametrize("addons,codeql,exit_code", [("false", "true", 0), ("false", "", 1),
-                                                  ("true", "invalid", 1), ("", "true", 1)])
-def test_required_addons_gate_checks_both_selection_outputs(addons, codeql, exit_code):
+@pytest.mark.parametrize("addons,codeql,native_inputs,exit_code", [
+    ("false", "true", "false", 0), ("false", "false", "true", 0),
+    ("false", "", "false", 1), ("true", "invalid", "false", 1),
+    ("", "true", "true", 1), ("false", "false", "", 1),
+])
+def test_required_addons_gate_checks_all_selection_outputs(addons, codeql, native_inputs, exit_code):
     workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
     step = workflow["jobs"]["test-addons"]["steps"][0]
     result = subprocess.run(["bash", "-e", "-c", step["run"]], capture_output=True, text=True,
                             env=dict(os.environ, SELECTION="success", SELECTED=addons, CODEQL_TESTS_SELECTED=codeql,
+                                     NATIVE_INPUT_TESTS_SELECTED=native_inputs,
                                      BASH_ENV=os.devnull))
     assert result.returncode == exit_code, result.stderr
 
@@ -649,7 +710,7 @@ def test_project_changes_select_only_the_required_project_producer(history, even
                         **dict.fromkeys(tests, "true")}
     assert native_producers(selected, event) == ["project-contracts"]
     assert run_general(root, base, event)[0] == {
-        "cli": "false", "addons": "false", "lint": "true", "site": "false", "codeql_tests": "false"}
+        "cli": "false", "addons": "false", "lint": "true", "site": "false", "codeql_tests": "false", "native_input_tests": "false"}
     steps = yaml.safe_load((ROOT / ".github/workflows/proxy-rust.yml").read_text())["jobs"]["project-contracts"]["steps"]
     commands = "\n".join(step.get("run", "") for step in steps)
     assert "--bin safeyolo --bin safeyolo-proxy" in commands

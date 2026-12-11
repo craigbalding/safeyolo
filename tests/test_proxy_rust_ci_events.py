@@ -1678,6 +1678,41 @@ sys.exit(int(os.environ[group.upper() + "_STATUS"]))
     assert {"tests/test_host_packages.py", "tests/test_public_installer.py",
             "tests/test_blackbox_harness.py", "tests/test_proxy_rust_ci_events.py",
             "tests/test_native_runtime_dependency.py"} <= set(selections)
+    assert not {"tests/test_ci_input_reuse.py", "tests/test_review_evidence.py"} & set(selections)
+
+
+@pytest.mark.parametrize("step_name", [
+    "Test affected project contracts after a shared build",
+    "Test affected project launch contracts after a shared build",
+])
+def test_shared_project_callers_supply_the_matching_native_cli(tmp_path, step_name):
+    from tests.test_host_packages import executable
+
+    step = next(step for step in rust_workflow()["jobs"]["focused-pr"]["steps"]
+                if step.get("name") == step_name)
+    revision = "a" * 40
+    native = tmp_path / "proxy/target/release"
+    native.mkdir(parents=True)
+    for name in ("safeyolo", "safeyolo-proxy"):
+        executable(native / name, f"{name} 0.1.0 commit={revision} profile=production")
+    commands = tmp_path / "commands"
+    commands.mkdir()
+    uv = commands / "uv"
+    # Exercise the real test fixture's selection and source check under the
+    # environment of the published caller, before pytest starts its journeys.
+    uv.write_text(f"#!{sys.executable}\nimport os, sys\nfrom pathlib import Path\n"
+                  f"sys.path.insert(0, {str(WORKFLOW.parents[2])!r})\n"
+                  "from tests.blackbox.native_credentials import native_cli\n"
+                  f"native_cli(proxy=Path(os.environ['SAFEYOLO_RUST_PROXY']), revision={revision!r})\n")
+    uv.chmod(0o755)
+    environment = {key: value for key, value in os.environ.items() if key != "SAFEYOLO_NATIVE_CLI"}
+    environment.update({key: value.replace("${{ github.workspace }}", str(tmp_path))
+                        for key, value in step["env"].items()})
+    environment.update(PATH=str(commands) + os.pathsep + os.environ["PATH"],
+                       BASH_ENV=os.devnull, RUNNER_TEMP=str(tmp_path))
+    result = subprocess.run(["bash", "-e", "-c", step["run"]], cwd=tmp_path,
+                            capture_output=True, text=True, timeout=10, env=environment)
+    assert result.returncode == 0, result.stderr
 
 
 @pytest.mark.parametrize("failure", ["none", "mirror", "update", "install", "target"])

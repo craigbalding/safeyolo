@@ -520,8 +520,57 @@ def test_fresh_candidate_tests_reuse_only_matching_runtime_inputs(inputs, kind, 
 
 
 @pytest.mark.parametrize("input_template", ["host"], indirect=True)
+@pytest.mark.parametrize("kind,availability", [
+    ("coord", "raw-host"), ("proxy", "raw-host"),
+    ("coord", "raw-host-then-scheduled"), ("proxy", "raw-host-then-scheduled"),
+    ("proxy", "dedicated-push"),
+])
+def test_matching_runtime_skips_raw_pushes_and_keeps_qualified_producers(inputs, kind, availability):
+    data = inputs
+    prefix = f"repos/{selection.REPOSITORY}"
+    host_name = data["artifact"]["name"]
+    selected_name = host_name.replace("-host-", f"-{kind}-")
+    data["routes"][f"{prefix}/actions/artifacts?name={selected_name}&per_page=100"] = [{"artifacts": []}]
+    if availability == "dedicated-push":
+        data["artifact"]["name"] = selected_name
+        data["routes"][f"{prefix}/actions/artifacts?name={host_name}&per_page=100"] = [{"artifacts": []}]
+        data["routes"][f"{prefix}/actions/artifacts?name={selected_name}&per_page=100"] = [{"artifacts": [data["artifact"]]}]
+        data["producer"].update(path=selection.HOST_WORKFLOW, event="push")
+        data["job"]["name"] = "Project contracts"
+        data["receipt"].update(kind=kind)
+        data["receipt"]["producer"].update(workflow=selection.HOST_WORKFLOW, job_key="project-contracts")
+        data["receipt"]["files"] = {name: digest for name, digest in data["receipt"]["files"].items()
+                                    if name in selection.native_input_files(kind)}
+        data["payload"] = {name: content for name, content in data["payload"].items()
+                           if name in selection.native_input_files(kind)}
+    else:
+        raw = {**data["artifact"], "id": 2,
+               "workflow_run": {**data["artifact"]["workflow_run"], "id": 20}}
+        data["routes"][f"{prefix}/actions/runs/20"] = {
+            **data["producer"], "id": 20, "path": selection.HOST_WORKFLOW, "event": "push"}
+        data["routes"][f"{prefix}/actions/artifacts?name={host_name}&per_page=100"] = [
+            {"artifacts": [raw, data["artifact"]] if availability.endswith("scheduled") else [raw]}]
+    data["prepare"]()
+    result = run(sys.executable, "scripts/select_blackbox_artifacts.py", "--native-input", kind,
+                 "--matching-runtime", "--require-successful-run", "--platform", data["environment"]["INPUT_PLATFORM"],
+                 "--revision", data["environment"]["SAFEYOLO_BUILD_REVISION"], "--branch", "master",
+                 "--output", str(data["directory"]), cwd=data["source"], env=data["environment"])
+    assert result.returncode == 0, result.stderr
+    reused = availability != "raw-host"
+    assert Path(data["environment"]["GITHUB_OUTPUT"]).read_text() == f"reused={str(reused).lower()}\n"
+    calls = Path(data["environment"]["API_CALLS"]).read_text()
+    assert "/artifacts/2/zip" not in calls
+    assert ("/artifacts/1/zip" in calls) == reused
+    if reused:
+        assert {path.name for path in data["directory"].iterdir()} == {*selection.native_input_files(kind), selection.INPUT_RECEIPT}
+        assert (data["directory"] / selection.INPUT_RECEIPT).read_bytes() == data["payload"][selection.INPUT_RECEIPT]
+    else:
+        assert not data["directory"].exists()
+
+
+@pytest.mark.parametrize("input_template", ["host"], indirect=True)
 @pytest.mark.parametrize("case", ["match", "guest-command-lock", "guest-recipe", "missing", "source", "failed-parent",
-                                  "failed-job", "settings", "checksum", "legacy"])
+                                  "failed-job", "settings", "checksum", "legacy", "raw-push", "raw-push-then-scheduled"])
 def test_project_caller_reuses_a_qualified_same_source_coord_pair(inputs, case):
     data = inputs
     guest = data["source"] / "guest/command/target/release"
@@ -573,6 +622,12 @@ def test_project_caller_reuses_a_qualified_same_source_coord_pair(inputs, case):
         f"repos/{selection.REPOSITORY}/actions/runs/20/attempts/1": producer,
         f"repos/{selection.REPOSITORY}/actions/runs/20/attempts/1/jobs?per_page=100": [{"jobs": [job]}],
     })
+    if case.startswith("raw-push"):
+        raw = {**artifact, "id": 3, "workflow_run": {**artifact["workflow_run"], "id": 30}}
+        data["routes"][f"repos/{selection.REPOSITORY}/actions/runs/30"] = {
+            **producer, "id": 30, "path": selection.HOST_WORKFLOW, "event": "push"}
+        data["routes"][f"repos/{selection.REPOSITORY}/actions/artifacts?name={artifact['name']}&per_page=100"] = [
+            {"artifacts": [raw, artifact] if case.endswith("scheduled") else [raw]}]
     data["prepare"]()
     shutil.rmtree(guest)
     step = next(step for step in yaml.safe_load((ROOT / ".github/workflows/proxy-rust.yml").read_text())["jobs"]["project-contracts"]["steps"]
@@ -584,8 +639,12 @@ def test_project_caller_reuses_a_qualified_same_source_coord_pair(inputs, case):
         assert not Path(environment["GITHUB_OUTPUT"]).exists()
     else:
         assert result.returncode == 0, result.stderr
-        reused = case in {"match", "guest-command-lock"}
+        reused = case in {"match", "guest-command-lock", "raw-push-then-scheduled"}
         assert Path(environment["GITHUB_OUTPUT"]).read_text() == f"reused={str(reused).lower()}\n"
+        if case.startswith("raw-push"):
+            calls = Path(environment["API_CALLS"]).read_text()
+            assert "/artifacts/3/zip" not in calls
+            assert ("/artifacts/2/zip" in calls) == reused
         steps = yaml.safe_load((ROOT / ".github/workflows/proxy-rust.yml").read_text())["jobs"]["project-contracts"]["steps"]
         stage = next(step for step in steps if step.get("name") == "Stage the matching project runtime inputs")
         staged = run("bash", "-eo", "pipefail", "-c", stage["run"], cwd=data["source"],

@@ -8,7 +8,14 @@ import json
 import subprocess
 from pathlib import Path
 
-CHECKS = ("cli", "addons", "lint", "site", "codeql_tests")
+GENERAL_CHECKS = ("cli", "addons", "lint", "site", "codeql_tests")
+CHECKS = (*GENERAL_CHECKS, "native_input_tests")
+NATIVE_INPUT_TESTS = {
+    "scripts/select_blackbox_artifacts.py",
+    "tools/review_evidence.py",
+    "tests/test_ci_input_reuse.py",
+    "tests/test_review_evidence.py",
+}
 CLUSTERFUZZLITE_INPUTS = {
     ".clusterfuzzlite/Dockerfile", ".clusterfuzzlite/build.sh",
     ".clusterfuzzlite/project.yaml", ".clusterfuzzlite/pyproject.toml", ".clusterfuzzlite/uv.lock",
@@ -81,7 +88,7 @@ GENERAL_TEST_FILES = {
     "scripts/publish_guest_by_digest.sh", "scripts/publish_guest_oci.sh",
     "scripts/render_skill_graph.py", "scripts/retire_cargo_target.py",
     "scripts/run_claude_blackbox.py", "scripts/safeyolo_herdr.py",
-    "scripts/select_blackbox_artifacts.py", "scripts/site_reference.py", "scripts/tmux_runtime.sh",
+    "scripts/site_reference.py", "scripts/tmux_runtime.sh",
     "scripts/upload_guest_profile_layout.sh", "scripts/validate_rust_dependencies.py",
     "scripts/verify_guest_profile.py", "scripts/watch_backlog_factory.sh",
 }
@@ -113,7 +120,6 @@ NATIVE_FILES = {
     "scripts/rust_build_identity.rs", "scripts/cargo_with_space.sh", "scripts/rust_cache_command.sh",
     "scripts/prune_ci_cargo_cache.py", "scripts/cargo_cache_source_times.py",
     "scripts/select_ci_checks.py", "scripts/select_native_checks.sh",
-    "scripts/select_blackbox_artifacts.py", "tools/review_evidence.py",
     "scripts/acquire_runsc.sh", "scripts/build_runsc.sh", "scripts/check_runsc_sentry.py",
     "scripts/probe_runsc_nofollow.py", "scripts/qualify_runsc_host_uds.sh", "scripts/qualify_runsc_nofollow.sh",
     "scripts/gvisor/portforward.patch", "scripts/gvisor/host-uds-paths.patch",
@@ -154,6 +160,10 @@ def select(paths: list[str]) -> dict[str, bool]:
             # checks. General lint must not request unrelated Rust producers.
             selected["lint"] = True
             continue
+        if path in NATIVE_INPUT_TESTS:
+            selected["native_input_tests"] = True
+            selected["lint"] = True
+            continue
         if path in CODEQL_INPUTS:
             selected["codeql_tests"] = True
             selected["lint"] = True
@@ -174,7 +184,7 @@ def select(paths: list[str]) -> dict[str, bool]:
         elif is_native_input(path) or is_general_test_input(path):
             # Keep checking later paths: known shared coverage cannot clear an
             # unclassified path in the same complete diff.
-            selected.update(dict.fromkeys(CHECKS, True))
+            selected.update(dict.fromkeys(GENERAL_CHECKS, True))
         else:
             raise ValueError(f"unclassified CI input {path!r}; identify its consumers before retrying")
     return selected

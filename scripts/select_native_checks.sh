@@ -27,7 +27,7 @@ storage_components_only=true
 storage_callers=false
 while IFS= read -r path; do
   case "$path" in
-    */Cargo.toml|*/Cargo.lock|.cargo/*|rust-toolchain*|proxy/rust-toolchain.toml|scripts/rust_build_identity.rs|scripts/cargo_with_space.sh|scripts/native_package.sh|scripts/select_ci_checks.py|scripts/select_native_checks.sh|scripts/select_blackbox_artifacts.py|tools/review_evidence.py|.github/workflows/ci.yml|.github/workflows/proxy-rust.yml|.github/workflows/guest-test-inputs.yml)
+    */Cargo.toml|*/Cargo.lock|.cargo/*|rust-toolchain*|proxy/rust-toolchain.toml|scripts/rust_build_identity.rs|scripts/cargo_with_space.sh|scripts/native_package.sh|scripts/select_ci_checks.py|scripts/select_native_checks.sh|.github/workflows/ci.yml|.github/workflows/proxy-rust.yml|.github/workflows/guest-test-inputs.yml)
       full_selection; exit 0 ;;
   esac
   case "$path" in
