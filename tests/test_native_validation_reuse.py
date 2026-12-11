@@ -282,6 +282,49 @@ def test_each_platform_requires_its_selected_witnesses(push, platform, case):
     assert push["run"]()[0] == {f"reuse_{platform}": "false", f"reuse_{other}": "true"}
 
 
+@pytest.mark.parametrize("defect", [
+    None, "missing-platform", "pending", "late", "wrong-attempt", "failed-job", "duplicate-job",
+    "missing-witness", "skipped-witness", "failed-witness", "late-witness", "duplicate-witness",
+])
+def test_hyperlight_reuses_both_completed_pr_witnesses(push, defect):
+    push["environment"]["NATIVE_SELECTION"] = json.dumps({"hyperlight": "true"})
+    for job_id, name in enumerate(reuse.HYPERLIGHT_JOBS, start=80):
+        push["jobs"].append({
+            "id": job_id, "name": name, "run_attempt": 2,
+            "status": "completed", "conclusion": "success", "completed_at": "2026-12-11T00:02:00Z",
+            "steps": [{"name": reuse.HYPERLIGHT_WITNESS, "conclusion": "success",
+                       "completed_at": "2026-12-11T00:01:00Z"}],
+        })
+    job = push["jobs"][-1]
+    if defect == "missing-platform":
+        push["jobs"].pop()
+    elif defect == "pending":
+        job.update(status="in_progress", conclusion=None)
+    elif defect == "late":
+        job["completed_at"] = "2026-12-11T00:04:00Z"
+    elif defect == "wrong-attempt":
+        job["run_attempt"] = 1
+    elif defect == "failed-job":
+        job["conclusion"] = "failure"
+    elif defect == "duplicate-job":
+        push["jobs"].append(dict(job))
+    elif defect == "missing-witness":
+        job["steps"].clear()
+    elif defect == "skipped-witness":
+        job["steps"][0]["conclusion"] = "skipped"
+    elif defect == "failed-witness":
+        job["steps"][0]["conclusion"] = "failure"
+    elif defect == "late-witness":
+        job["steps"][0]["completed_at"] = "2026-12-11T00:04:00Z"
+    elif defect == "duplicate-witness":
+        job["steps"].append(dict(job["steps"][0]))
+    selected, result = push["run"]()
+    assert (selected.get("reuse_hyperlight") == "true") == (defect is None)
+    assert selected["reuse_linux"] == selected["reuse_macos"] == "false"
+    assert not any(key.startswith("pending_") for key in selected)
+    assert not result.stderr
+
+
 def test_reuse_wiring_keeps_producers_and_unknown_diff_refusal():
     jobs = WORKFLOW["jobs"]
     selector = jobs["native-changes"]
@@ -292,12 +335,15 @@ def test_reuse_wiring_keeps_producers_and_unknown_diff_refusal():
     assert reuse_step["if"] == (
         "github.event_name == 'push' && "
         "(steps.changes.outputs.rust == 'true' || steps.changes.outputs.guest == 'true' || "
-        "steps.changes.outputs.linux == 'true' || steps.changes.outputs.macos == 'true')"
+        "steps.changes.outputs.linux == 'true' || steps.changes.outputs.macos == 'true' || "
+        "steps.changes.outputs.hyperlight == 'true')"
     )
     assert not reuse_step.get("continue-on-error")
     assert reuse_step["env"]["NATIVE_SELECTION"] == "${{ toJSON(steps.changes.outputs) }}"
     assert "reuse_linux != 'true'" in jobs["focused-pr"]["if"]
     assert "reuse_macos != 'true'" in jobs["macos-pr"]["if"]
+    assert "reuse_hyperlight != 'true'" in jobs["hyperlight-adapter"]["if"]
+    assert not any("upload-artifact" in step.get("uses", "") for step in jobs["hyperlight-adapter"]["steps"])
     for key in (
         "host-executor",
         "policy-control",
@@ -331,7 +377,10 @@ def test_lookup_time_or_tool_failure_keeps_normal_validation(tmp_path, lookup_ex
                             capture_output=True, text=True, timeout=5)
     assert result.returncode == 0, result.stderr
     if lookup_exit:
-        assert output.read_text() == "reuse_linux=false\nreuse_macos=false\n"
+        expected = "reuse_linux=false\nreuse_macos=false\n"
+        if job == "native-changes":
+            expected += "reuse_hyperlight=false\n"
+        assert output.read_text() == expected
     else:
         assert not output.exists()
 

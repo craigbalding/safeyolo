@@ -1505,6 +1505,14 @@ def test_linux_build_environment_uses_runner_cpus_and_incremental_compilation(tm
     ("tests/test_proxy_rust_ci_events.py", {}, "available"),
     ("tests/test_blackbox_harness.py", {}, "available"),
     ("guest/command/src/main.rs", {"guest": "true"}, "available"),
+    ("proxy/examples/verify_guest_oci.rs", {"guest_verifier": "true"}, "available"),
+    (("proxy/examples/verify_guest_oci.rs", "proxy/src/policy/budgets.rs"),
+     {"guest_verifier": "true", "policy": "true", "policy_source": "true", "policy_tests": "true"}, "available"),
+    ("proxy/src/host_execution/gateway/tests.rs", {"gateway_tests": "true"}, "available"),
+    (("proxy/src/host_execution/gateway/tests.rs", "proxy/src/host_execution/gateway/task_action_tests.rs"),
+     {"gateway_tests": "true"}, "available"),
+    (("proxy/src/host_execution/gateway/tests.rs", "proxy/src/host_execution/gateway.rs"),
+     {"rust": "true"}, "available"),
     ("proxy/src/host_platform.rs", {}, "missing"),
     ("proxy/src/host_platform.rs", {}, "failing"),
 ], ids=["linux-only", "mac-only", "shared-native", "boot-component", "private-boot-tests", "flow-component", "private-trace-tests", "component-with-caller", "shared-executor",
@@ -1512,6 +1520,7 @@ def test_linux_build_environment_uses_runner_cpus_and_incremental_compilation(tm
         "docs-only", "dispatch-content", "dispatch-workflow",
         "executor-workflow", "native-profile-workflow", "shared-profile-workflow", "python-profile-workflow", "rust-cache-command", "incremental-cache-pruning", "cargo-source-times",
         "cargo-wrapper-only", "coord-fixture-only", "workflow-controls-only", "blackbox-only", "guest-only",
+        "guest-archive-verifier", "verifier-and-budget", "gateway-tests", "gateway-suite", "gateway-mixed",
         "missing-grep", "failing-grep"])
 def test_pr_change_selection_runs_the_matching_platform_checks(tmp_path, path, expected, matcher):
     def git(*args):
@@ -1609,6 +1618,38 @@ def test_pr_change_selection_runs_the_matching_platform_checks(tmp_path, path, e
                                    capture_output=True, text=True, env=dict(os.environ, BASH_ENV=os.devnull))
         selected = expected.get("rust") == "true" or "if" not in prerequisite
         assert admission.returncode == (0 if selected else 1), (name, condition, admission.stderr)
+
+
+def test_guest_verifier_job_uses_its_standalone_manifest():
+    job = rust_workflow()["jobs"]["guest-archive-verifier"]
+    build = next(step for step in job["steps"] if step.get("name") == "Build and test the guest archive verifier")
+    commands = [shlex.split(line) for line in build["run"].splitlines() if "cargo_with_space.sh" in line]
+    assert [tokens[1] for tokens in commands] == ["build", "test"]
+    for tokens in commands:
+        manifest = tokens[tokens.index("--manifest-path") + 1]
+        assert Path(build["working-directory"]) / manifest == Path("proxy/src/guest_acquisition/Cargo.toml")
+        assert "--release" in tokens and "--locked" in tokens
+    assert commands[0][-2:] == ["--example", "verify_guest_oci_archive"]
+    assert commands[1][-1] == "--lib"
+
+
+@pytest.mark.parametrize("count, cargo_exit, expected", [(25, 0, 0), (0, 0, 1), (25, 2, 2)])
+def test_gateway_fixture_check_requires_passing_tests(tmp_path, count, cargo_exit, expected):
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    subprocess.run(["git", "-C", str(tmp_path), "-c", "user.name=CI fixture", "-c", "user.email=ci@example.invalid",
+                    "commit", "-qm", "base", "--allow-empty"], check=True)
+    checkout = subprocess.check_output(["git", "-C", str(tmp_path), "rev-parse", "HEAD"], text=True).strip()
+    proxy = tmp_path / "proxy"
+    proxy.mkdir()
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    cargo = scripts / "cargo_with_space.sh"
+    cargo.write_text(f"#!/bin/sh\nprintf '%s\\n' 'test result: ok. {count} passed; 0 failed;'\nexit {cargo_exit}\n")
+    cargo.chmod(0o755)
+    check = next(step for step in rust_workflow()["jobs"]["gateway-tests"]["steps"] if step.get("run"))
+    completed = subprocess.run(["bash", "-e", "-c", check["run"]], cwd=proxy, capture_output=True, text=True,
+                               env=os.environ | {"SAFEYOLO_BUILD_REVISION": checkout, "RUNNER_TEMP": str(tmp_path)})
+    assert completed.returncode == expected, completed.stderr
 
 
 def test_pr_change_selection_keeps_both_paths_of_a_renamed_executor_input(tmp_path):

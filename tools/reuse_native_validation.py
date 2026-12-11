@@ -15,7 +15,7 @@ if not __package__:
 
 from scripts.select_blackbox_artifacts import HOST_WORKFLOW, REPOSITORY, capture, gh, pages, utc
 
-# These are the affected proof steps in the two validation jobs. Artifact
+# These are the affected proof steps in the platform validation jobs. Artifact
 # producers, including the executor and scoped input jobs, are never reused.
 WITNESSES = {
     "linux": {
@@ -45,6 +45,11 @@ WITNESSES = {
 }
 JOB_NAMES = {"linux": "Native platform validation (Ubuntu)", "macos": "Relevant macOS platform checks"}
 PENDING_OUTPUTS = {"linux": "pending_ubuntu", "macos": "pending_macos"}
+HYPERLIGHT_JOBS = (
+    "Hyperlight host adapter contracts (ubuntu-latest)",
+    "Hyperlight host adapter contracts (macos-latest)",
+)
+HYPERLIGHT_WITNESS = "Check the Hyperlight host adapter"
 
 
 def required_witnesses(selection: dict, platform: str) -> set[str]:
@@ -52,12 +57,14 @@ def required_witnesses(selection: dict, platform: str) -> set[str]:
             if all(selection.get(flag) == "true" for flag in flags.split()) for name in names}
 
 
-def successful_job(jobs: list[dict], name: str, witnesses: set[str], merged_at: str) -> bool:
+def successful_job(jobs: list[dict], name: str, witnesses: set[str], merged_at: str,
+                   *, attempt: int | None = None) -> bool:
     selected = [job for job in jobs if job["name"] == name]
     if len(selected) != 1:
         return False
     job = selected[0]
     if (job["status"] != "completed" or job["conclusion"] != "success"
+            or (attempt is not None and job.get("run_attempt") != attempt)
             or utc(job["completed_at"]) > utc(merged_at)):
         return False
     for witness in witnesses:
@@ -137,7 +144,8 @@ def pre_merge_job(jobs: list[dict], platform: str, merged_at: str, attempt: int)
 
 
 def selected_platforms(selection: dict) -> set[str]:
-    return {platform for platform, flags in (("linux", ("rust", "guest", "linux")), ("macos", ("macos",)))
+    flags_by_platform = {"linux": ("rust", "guest", "linux"), "macos": ("macos",), "hyperlight": ("hyperlight",)}
+    return {platform for platform, flags in flags_by_platform.items()
             if any(selection.get(flag) == "true" for flag in flags)}
 
 
@@ -156,7 +164,14 @@ def platform_validation(jobs: list[dict], selection: dict, merged_at: str, run: 
     link = f"https://github.com/{REPOSITORY}/actions/runs/{run['id']}/attempts/{run['run_attempt']}"
     result = {}
     pending = {}
-    for platform in sorted(platforms):
+    # The two Hyperlight jobs have no artifact consumer. Require both completed
+    # witnesses from this attempt before omitting the post-merge matrix.
+    if "hyperlight" in platforms and all(
+        successful_job(jobs, name, {HYPERLIGHT_WITNESS}, merged_at, attempt=run["run_attempt"])
+        for name in HYPERLIGHT_JOBS
+    ):
+        result["hyperlight"] = link
+    for platform in sorted(platforms - {"hyperlight"}):
         job = pre_merge_job(jobs, platform, merged_at, run["run_attempt"])
         cutoff = job.get("completed_at") if job else None
         if successful_job(jobs, JOB_NAMES[platform], required_witnesses(selection, platform),
@@ -243,6 +258,8 @@ def main() -> None:
     with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
         for platform in JOB_NAMES:
             output.write(f"reuse_{platform}={str(platform in result).lower()}\n")
+        if "hyperlight" in result:
+            output.write("reuse_hyperlight=true\n")
         for platform, job in pending.items():
             output.write(f"{PENDING_OUTPUTS[platform]}={json.dumps(job, separators=(',', ':'))}\n")
     print(json.dumps({"reused_validation": result, "pending_validation": pending}, sort_keys=True))
