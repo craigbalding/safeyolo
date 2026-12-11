@@ -44,7 +44,7 @@ jobs:
           if [[ -n "${BASE//0/}" ]] && ! git cat-file -e "${BASE}^{commit}" 2>/dev/null; then
             git fetch --no-tags --depth=1 origin "$BASE" || echo "Cannot fetch the before revision; retain Python analysis."
           fi
-          python3 scripts/select_ci_checks.py --codeql --event "$EVENT" --base "$BASE" --head "$EXPECTED_HEAD" --output "$GITHUB_OUTPUT"
+          python3 scripts/select_codeql_checks.py --event "$EVENT" --base "$BASE" --head "$EXPECTED_HEAD" --output "$GITHUB_OUTPUT"
 
       - name: Initialize CodeQL
         id: codeql-init

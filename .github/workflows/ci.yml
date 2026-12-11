@@ -27,6 +27,7 @@ jobs:
       addons: ${{ steps.select.outputs.addons }}
       lint: ${{ steps.select.outputs.lint }}
       site: ${{ steps.select.outputs.site }}
+      codeql_tests: ${{ steps.select.outputs.codeql_tests }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -78,27 +79,30 @@ jobs:
         env:
           SELECTION: ${{ needs.ci-changes.result }}
           SELECTED: ${{ needs.ci-changes.outputs.addons }}
+          CODEQL_TESTS_SELECTED: ${{ needs.ci-changes.outputs.codeql_tests }}
         run: |
           test "$SELECTION" = success
-          case "$SELECTED" in
-            true) echo "Selected this check and its existing proof" ;;
-            false) echo "No inputs for this check changed; affected proof runs in the selected workflows" ;;
-            *) echo "Invalid CI selection" >&2; exit 1 ;;
-          esac
+          for selected in "$SELECTED" "$CODEQL_TESTS_SELECTED"; do
+            case "$selected" in
+              true) echo "Selected this check and its existing proof" ;;
+              false) echo "No inputs for this check changed; affected proof runs in the selected workflows" ;;
+              *) echo "Invalid CI selection" >&2; exit 1 ;;
+            esac
+          done
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: needs.ci-changes.outputs.addons == 'true'
+        if: needs.ci-changes.outputs.addons == 'true' || needs.ci-changes.outputs.codeql_tests == 'true'
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
       - name: Install uv
-        if: needs.ci-changes.outputs.addons == 'true'
+        if: needs.ci-changes.outputs.addons == 'true' || needs.ci-changes.outputs.codeql_tests == 'true'
         uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
         with:
           version: "0.9.24"
           prune-cache: true
 
       - name: Set up Python ${{ matrix.python-version }}
-        if: needs.ci-changes.outputs.addons == 'true'
+        if: needs.ci-changes.outputs.addons == 'true' || needs.ci-changes.outputs.codeql_tests == 'true'
         run: uv python install ${{ matrix.python-version }}
 
       - name: Install Mac package, archive and coding-client fixture dependencies
@@ -110,8 +114,12 @@ jobs:
             "$(brew --prefix coreutils)/libexec/gnubin" >> "$GITHUB_PATH"
 
       - name: Install dependencies
-        if: needs.ci-changes.outputs.addons == 'true'
+        if: needs.ci-changes.outputs.addons == 'true' || needs.ci-changes.outputs.codeql_tests == 'true'
         run: uv sync --frozen --group dev
+
+      - name: Test CodeQL selection and tooling
+        if: needs.ci-changes.outputs.codeql_tests == 'true' && (github.event_name != 'schedule' && github.event_name != 'workflow_dispatch')
+        run: uv run --frozen pytest -q tests/test_codeql_selection.py tests/test_check_codeql.py --basetemp "$RUNNER_TEMP/quick-codeql" --durations=20
 
       - name: Quick runner and workflow checks
         if: needs.ci-changes.outputs.addons == 'true' && (github.event_name != 'schedule' && github.event_name != 'workflow_dispatch')
