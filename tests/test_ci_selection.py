@@ -321,6 +321,9 @@ def test_native_routing_keeps_component_and_shared_consumers(history, paths, exp
 @pytest.mark.parametrize("paths,expected", [
     (["proxy/src/policy/budgets.rs", "proxy/coord-client/src/coord_tools.rs"],
      {"policy_tests": "true", "coord_tests": "true", "coord_source": "true", "coord": "true"}),
+    (["proxy/src/policy/budgets.rs", "proxy/coord-client/src/coord_tools.rs", "proxy/component-tests/request-trace/tests.rs"],
+     {"policy_tests": "true", "coord_tests": "true", "coord_source": "true", "coord": "true",
+      "storage_components_only": "true", "storage_callers": "false"}),
     (["proxy/src/policy/budgets.rs", "cli/tests/test_coord_mcp_adapter.py"],
      {"policy_tests": "true", "coord_tests": "true", "coord": "true"}),
     (["proxy/src/policy/budgets.rs", "proxy/component-tests/request-trace/tests.rs"],
@@ -505,9 +508,10 @@ def test_site_only_keeps_required_contexts_without_product_setup(history, event)
     "tests/proxy_contracts/test_connect_budgets.py",
     "tests/proxy_contracts/test_operator_budgets.py",
     "tests/proxy_contracts/test_agent_api_status.py",
+    "cli/tests/test_coord_mcp_adapter.py",
 ])
 @pytest.mark.parametrize("additional", [None, "cli/tests/test_cli.py", "unclassified-input"])
-def test_native_policy_tests_keep_their_owner_without_losing_mixed_general_checks(history, event, path, additional):
+def test_native_contract_tests_keep_their_owner_without_losing_mixed_general_checks(history, event, path, additional):
     root, base = history
     for changed in [path, *([additional] if additional else [])]:
         target = root / changed
@@ -520,7 +524,16 @@ def test_native_policy_tests_keep_their_owner_without_losing_mixed_general_check
         assert set(general.values()) == {"true"}
     else:
         assert general == {"cli": "false", "addons": "false", "lint": "true", "site": "false", "package_tests": "false"}
-    assert run_native(root, base, event)["policy_tests"] == "true"
+    selected = run_native(root, base, event)
+    assert selected["coord_tests" if path.startswith("cli/") else "policy_tests"] == "true"
+    if path.startswith("cli/") and not additional:
+        budget = root / "proxy/src/policy/budgets.rs"
+        budget.parent.mkdir(parents=True)
+        budget.write_text("changed budget\n")
+        git(root, "add", "proxy/src/policy/budgets.rs")
+        git(root, "commit", "-qm", "MCP and budget changes")
+        assert run_general(root, base, event)[0] == general
+        assert run_native(root, base, event) == {"policy_tests": "true", "coord_tests": "true", "coord": "true"}
 
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])

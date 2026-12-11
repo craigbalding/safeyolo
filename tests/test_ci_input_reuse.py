@@ -745,7 +745,8 @@ def test_executor_reuse_requires_the_same_inputs_and_passed_exact_platform_check
 
 
 @pytest.mark.parametrize("input_template", ["host"], indirect=True)
-def test_coord_consumer_downloads_only_the_coord_archive(inputs):
+@pytest.mark.parametrize("case", ["match", "source", "missing", "failed-parent", "checksum"])
+def test_coord_consumer_downloads_only_compatible_coord_and_builds_the_missing_host_inputs(inputs, case):
     data = inputs
     name = data["artifact"]["name"].replace("-host-", "-coord-")
     host_endpoint = f"repos/{selection.REPOSITORY}/actions/artifacts?name={data['artifact']['name']}&per_page=100"
@@ -755,14 +756,50 @@ def test_coord_consumer_downloads_only_the_coord_archive(inputs):
     data["receipt"]["kind"] = "coord"
     data["receipt"]["files"] = {"safeyolo-coord": data["receipt"]["files"]["safeyolo-coord"]}
     data["payload"] = {"safeyolo-coord": data["payload"]["safeyolo-coord"]}
+    if case == "missing":
+        data["routes"][f"repos/{selection.REPOSITORY}/actions/artifacts?name={name}&per_page=100"] = [{"artifacts": []}]
+    elif case == "failed-parent":
+        data["producer"]["conclusion"] = "failure"
+    elif case == "checksum":
+        data["payload"]["safeyolo-coord"] += b"changed bytes"
+    paths = ["proxy/src/policy/budgets.rs", "cli/tests/test_coord_mcp_adapter.py"]
+    if case == "source":
+        paths.append("proxy/coord-client/src/lib.rs")
+    for path in paths:
+        changed = data["source"] / path
+        changed.parent.mkdir(parents=True, exist_ok=True)
+        changed.write_text("changed source\n")
+    for arguments in (("git", "add", "."), ("git", "-c", "user.name=Fixture",
+                      "-c", "user.email=fixture@example.test", "commit", "-qm", "mixed Coord consumer")):
+        committed = run(*arguments, cwd=data["source"])
+        assert committed.returncode == 0, committed.stderr
+    data["environment"]["SAFEYOLO_BUILD_REVISION"] = run("git", "rev-parse", "HEAD", cwd=data["source"]).stdout.strip()
     data["prepare"]()
-    result = run(sys.executable, "scripts/select_blackbox_artifacts.py", "--native-input", "coord",
-                 "--matching-runtime", "--require-successful-run", "--platform", data["environment"]["INPUT_PLATFORM"],
-                 "--revision", data["receipt"]["source_revision"], "--branch", "master", "--output", str(data["directory"]),
-                 cwd=data["source"], env=data["environment"])
+    job = yaml.safe_load((ROOT / ".github/workflows/proxy-rust.yml").read_text())["jobs"]["coord-client"]
+    step = next(step for step in job["steps"] if step.get("id") == "reuse_coord_binary")
+    assert step["if"] == "needs.native-changes.outputs.coord_source != 'true' && steps.reuse_coord_host.outputs.reused != 'true'"
+    result = run("bash", "-eo", "pipefail", "-c", step["run"], cwd=data["source"], env=data["environment"])
+    if case == "checksum":
+        assert result.returncode != 0 and "checksums differ" in result.stderr
+        assert not data["directory"].exists()
+        return
     assert result.returncode == 0, result.stderr
-    assert Path(data["environment"]["GITHUB_OUTPUT"]).read_text() == "reused=true\n"
-    assert {path.name for path in data["directory"].iterdir()} == {"safeyolo-coord", selection.INPUT_RECEIPT}
+    reused = case == "match"
+    assert Path(data["environment"]["GITHUB_OUTPUT"]).read_text() == f"reused={str(reused).lower()}\n"
+    assert data["directory"].exists() == reused
+    if reused:
+        assert {path.name for path in data["directory"].iterdir()} == {"safeyolo-coord"}
+        assert (data["directory"] / "safeyolo-coord").read_bytes() == data["payload"]["safeyolo-coord"]
+    build = next(step for step in job["steps"] if step.get("name") == "Build Coord and its affected host API callers")
+    stub = data["source"] / "scripts/cargo_with_space.sh"
+    stub.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$RUNNER_TEMP/compiler-args"\n')
+    stub.chmod(0o755)
+    result = run("bash", "-eo", "pipefail", "-c", build["run"], cwd=data["source"],
+                 env=dict(data["environment"], REUSE_COORD=str(reused).lower()))
+    assert result.returncode == 0, result.stderr
+    args = (Path(data["environment"]["RUNNER_TEMP"]) / "compiler-args").read_text().splitlines()
+    assert args.count("safeyolo-coord") == (not reused)
+    assert args.count("safeyolo") == args.count("safeyolo-proxy") == 1
 
 
 @pytest.mark.parametrize("input_template", ["host"], indirect=True)

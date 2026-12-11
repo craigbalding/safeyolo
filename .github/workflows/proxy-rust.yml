@@ -421,20 +421,20 @@ jobs:
           direct_source=false
           coord_source=false
           policy_only=true
-          coord_only=true
-          storage_components_only=true
+          focused_only=true
+          storage_inputs=false
           storage_callers=false
           independent_manifest_changed=false
           native_paths=false
           policy_tests=false
+          coord_tests=false
           while IFS= read -r path; do
             case "$path" in
               proxy/*Cargo.toml|proxy/*Cargo.lock|guest/*Cargo.toml|guest/*Cargo.lock|jobs/*Cargo.toml|jobs/*Cargo.lock)
                 independent_manifest_changed=true
                 direct_only=false
                 policy_only=false
-                coord_only=false
-                storage_components_only=false ;;
+                focused_only=false ;;
               */Cargo.toml|*/Cargo.lock|.cargo/*|rust-toolchain*|proxy/rust-toolchain.toml|scripts/rust_build_identity.rs|scripts/cargo_with_space.sh|.github/workflows/ci.yml|.github/workflows/proxy-rust.yml|.github/workflows/guest-test-inputs.yml)
                 full_selection; exit 0 ;;
             esac
@@ -464,13 +464,9 @@ jobs:
             case "$path" in
               proxy/coord-client/*|proxy/coord/*|proxy/supervisor-report/*|cli/tests/test_coord_mcp_adapter.py) ;;
               proxy/src/policy/budgets.rs|tests/proxy_contracts/test_agent_api_budgets.py|tests/proxy_contracts/test_connect_budgets.py|tests/proxy_contracts/test_operator_budgets.py|tests/proxy_contracts/test_agent_api_status.py) ;;
-              *) coord_only=false ;;
-            esac
-            case "$path" in
-              proxy/src/flow_store/*|proxy/src/trace/*) storage_callers=true ;;
-              proxy/component-tests/flow-store/*|proxy/component-tests/request-trace/*) ;;
-              proxy/src/policy/budgets.rs|tests/proxy_contracts/test_agent_api_budgets.py|tests/proxy_contracts/test_connect_budgets.py|tests/proxy_contracts/test_operator_budgets.py|tests/proxy_contracts/test_agent_api_status.py) ;;
-              *) storage_components_only=false ;;
+              proxy/src/flow_store/*|proxy/src/trace/*) storage_inputs=true; storage_callers=true ;;
+              proxy/component-tests/flow-store/*|proxy/component-tests/request-trace/*) storage_inputs=true ;;
+              *) focused_only=false ;;
             esac
           done < "$RUNNER_TEMP/changed-paths"
           if [ ! -s "$RUNNER_TEMP/changed-paths" ]; then full_selection; exit 0; fi
@@ -483,6 +479,7 @@ jobs:
             echo 'ERROR: changed-path matcher failed' >&2; exit 2
           fi
           if grep -Eq '^(proxy/(coord(-client)?|supervisor-report)/|cli/tests/test_coord_mcp_adapter.py$)' "$RUNNER_TEMP/changed-paths"; then
+            coord_tests=true
             echo 'coord_tests=true' >> "$GITHUB_OUTPUT"
           elif [ "$?" -ne 1 ]; then
             echo 'ERROR: changed-path matcher failed' >&2; exit 2
@@ -502,15 +499,17 @@ jobs:
           if [ "$coord_source" = true ] && [ "$independent_manifest_changed" = false ]; then echo "coord_source=true" >> "$GITHUB_OUTPUT"; fi
           # Coord's host producer also supplies the matching proxy for budgets.
           # Storage components can run beside the existing policy producer.
-          if [ "$policy_only" = true ] || { [ "$storage_components_only" = true ] && [ "$policy_tests" = true ]; }; then
-            echo 'policy=true' >> "$GITHUB_OUTPUT"
-            if grep -Fxq 'proxy/src/policy/budgets.rs' "$RUNNER_TEMP/changed-paths"; then echo 'policy_source=true' >> "$GITHUB_OUTPUT"; fi
-            if [ "$policy_only" = true ]; then exit 0; fi
-          fi
-          if [ "$coord_only" = true ]; then echo 'coord=true' >> "$GITHUB_OUTPUT"; exit 0; fi
-          if [ "$storage_components_only" = true ]; then
-            echo 'storage_components_only=true' >> "$GITHUB_OUTPUT"
-            echo "storage_callers=$storage_callers" >> "$GITHUB_OUTPUT"
+          if [ "$focused_only" = true ]; then
+            if [ "$coord_tests" = true ]; then
+              echo 'coord=true' >> "$GITHUB_OUTPUT"
+            elif [ "$policy_tests" = true ]; then
+              echo 'policy=true' >> "$GITHUB_OUTPUT"
+              if grep -Fxq 'proxy/src/policy/budgets.rs' "$RUNNER_TEMP/changed-paths"; then echo 'policy_source=true' >> "$GITHUB_OUTPUT"; fi
+            fi
+            if [ "$storage_inputs" = true ]; then
+              echo 'storage_components_only=true' >> "$GITHUB_OUTPUT"
+              echo "storage_callers=$storage_callers" >> "$GITHUB_OUTPUT"
+            fi
             exit 0
           fi
           # Shared build inputs and unclassified paths retain integration proof.
@@ -879,6 +878,21 @@ jobs:
         python3 scripts/select_blackbox_artifacts.py --native-input host --matching-runtime --require-successful-run \
           --platform "$(host_platform)" --profile production --revision "$SAFEYOLO_BUILD_REVISION" \
           --branch "$DEFAULT_BRANCH" --output proxy/target/release
+    - name: Reuse the unchanged standalone Coord when host inputs differ
+      id: reuse_coord_binary
+      if: needs.native-changes.outputs.coord_source != 'true' && steps.reuse_coord_host.outputs.reused != 'true'
+      env:
+        GH_TOKEN: ${{ github.token }}
+        DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+      run: |
+        source scripts/native_package.sh
+        python3 scripts/select_blackbox_artifacts.py --native-input coord --matching-runtime --require-successful-run \
+          --platform "$(host_platform)" --profile production --revision "$SAFEYOLO_BUILD_REVISION" \
+          --branch "$DEFAULT_BRANCH" --output "$RUNNER_TEMP/coord-input"
+        if [ -f "$RUNNER_TEMP/coord-input/safeyolo-coord" ]; then
+          mkdir -p proxy/target/release
+          install -m 0755 "$RUNNER_TEMP/coord-input/safeyolo-coord" proxy/target/release/safeyolo-coord
+        fi
     - name: Restore Rust dependency cache
       if: needs.native-changes.outputs.coord_source == 'true' || steps.reuse_coord_host.outputs.reused != 'true'
       uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
@@ -908,8 +922,12 @@ jobs:
         --lib
     - name: Build Coord and its affected host API callers
       if: needs.native-changes.outputs.coord_source == 'true' || steps.reuse_coord_host.outputs.reused != 'true'
+      env:
+        REUSE_COORD: ${{ steps.reuse_coord_binary.outputs.reused }}
       run: |
-        scripts/cargo_with_space.sh build --release --locked --manifest-path proxy/Cargo.toml --bin safeyolo-coord --bin safeyolo --bin safeyolo-proxy --message-format=json > "$RUNNER_TEMP/coord-build.json"
+        binaries=(--bin safeyolo --bin safeyolo-proxy)
+        if [ "${REUSE_COORD:-false}" != true ]; then binaries=(--bin safeyolo-coord "${binaries[@]}"); fi
+        scripts/cargo_with_space.sh build --release --locked --manifest-path proxy/Cargo.toml "${binaries[@]}" --message-format=json > "$RUNNER_TEMP/coord-build.json"
         jq -sc '[.[] | select(.reason == "compiler-artifact" and (.package_id | startswith("path+"))) | {kind: .target.kind, name: .target.name, fresh}] | {total: length, targets: .[:64]}' "$RUNNER_TEMP/coord-build.json"
     - name: Test native MCP input, output and refusal contracts
       env:
