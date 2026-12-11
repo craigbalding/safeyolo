@@ -143,7 +143,7 @@ impl Client {
         let spec = tools()
             .into_iter()
             .find(|tool| tool["name"] == name)
-            .ok_or("unknown Coord tool")?;
+            .ok_or("unknown Coord tool (routing diagnostic)")?;
         validate_arguments(args, &spec["inputSchema"])?;
         let mut scoped = self.clone();
         let mut arguments = args.clone();
