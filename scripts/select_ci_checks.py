@@ -11,6 +11,7 @@ from pathlib import Path
 GENERAL_CHECKS = ("cli", "addons", "lint", "site", "codeql_tests")
 CHECKS = (*GENERAL_CHECKS, "native_input_tests")
 NATIVE_INPUT_TESTS = {
+    ".github/workflows/host-executor.yml",
     "scripts/select_ci_checks.py",
     "scripts/select_native_checks.sh",
     "tools/reuse_native_validation.py",
@@ -139,6 +140,7 @@ NATIVE_FILES = {
     "scripts/native_package.sh", "scripts/build_host_packages.sh",
     ".github/workflows/proxy-rust.yml",
     ".github/workflows/guest-test-inputs.yml",
+    ".github/workflows/host-executor.yml",
 }
 
 
