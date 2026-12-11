@@ -451,6 +451,34 @@ def test_truncated_diff_records_fail_the_actual_general_selector_step(history, m
     assert_no_native_producers({}, "pull_request", selector_failed=True)
 
 
+@pytest.mark.parametrize("event", ["push", "pull_request"])
+def test_native_matcher_failure_fails_the_general_selector_and_required_guards(history, monkeypatch, event):
+    root, base = history
+    changed = root / "proxy/src/http.rs"
+    changed.parent.mkdir(parents=True)
+    changed.write_text("candidate\n")
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "native input")
+    commands = root / "commands"
+    commands.mkdir()
+    matcher = commands / "grep"
+    matcher.write_text("#!/bin/sh\nexit 2\n")
+    matcher.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{commands}:{os.environ['PATH']}")
+    with pytest.raises(subprocess.CalledProcessError) as failed:
+        run_general(root, base, event)
+    assert failed.value.returncode == 2
+    assert "changed-path matcher failed" in failed.value.stderr
+    assert not (root / ".git/selection").exists()
+    jobs = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]
+    for lane in ("lint", "test-cli", "test-addons"):
+        result = subprocess.run(["bash", "-e", "-c", jobs[lane]["steps"][0]["run"]],
+                                capture_output=True, text=True,
+                                env=dict(os.environ, SELECTION="failure", SELECTED="",
+                                         CODEQL_TESTS_SELECTED="", BASH_ENV=os.devnull))
+        assert result.returncode == 1, lane
+
+
 @pytest.mark.parametrize("lane", ["test-cli", "test-addons", "lint"])
 @pytest.mark.parametrize("selection,selected,exit_code", [("failure", "false", 1),
                                                         ("success", "", 1),

@@ -15,7 +15,7 @@ fi
 # Share complete-diff validation and explicit ownership with general CI.
 # No producer output is written until every changed path is classified.
 if ! python3 scripts/select_ci_checks.py --event "$EVENT" --base "$BASE" --head HEAD \
-    --output /dev/null --native-paths "$RUNNER_TEMP/changed-paths"; then
+    --output /dev/null --native-paths "$RUNNER_TEMP/changed-paths" > /dev/null; then
   fail_selection 'cannot determine complete, classified native inputs'
 fi
 if [ ! -s "$RUNNER_TEMP/changed-paths" ]; then exit 0; fi
