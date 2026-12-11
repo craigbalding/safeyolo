@@ -18,12 +18,21 @@ CODEQL_INPUTS = {
     "tests/test_codeql_selection.py",
     "tests/test_check_codeql.py",
 }
+# The general workflow tests the Python CLI, packaging, addons and workflow
+# callers under these components. Native jobs retain their own build selection.
+GENERAL_TEST_PREFIXES = (
+    ".github/", ".cargo/", "cli/", "config/", "contrib/", "examples/", "guest/",
+    "host-executor/", "jobs/", "proxy/", "scripts/", "tests/", "tools/", "vm/",
+)
+GENERAL_TEST_FILES = {
+    ".gitignore", ".pre-commit-config.yaml", "LICENSE", "install.sh",
+    "pyproject.toml", "uv.lock", "ruff.toml", "repo-map.toml", "renovate.json",
+    "rust-toolchain", "rust-toolchain.toml",
+}
 
 
 def select(paths: list[str]) -> dict[str, bool]:
-    """Unknown and shared inputs keep all checks; site publication owns site proof."""
-    if not paths:
-        return dict.fromkeys(CHECKS, True)
+    """Select known consumers and reject a path whose impact is unclassified."""
     selected = dict.fromkeys(CHECKS, False)
     for path in paths:
         if path in CODEQL_INPUTS:
@@ -41,8 +50,12 @@ def select(paths: list[str]) -> dict[str, bool]:
             # Native jobs own compiled contracts and core-control proof. The
             # retained general Python suites still run on schedule and dispatch.
             selected["lint"] = True
+        elif path.startswith(GENERAL_TEST_PREFIXES) or path in GENERAL_TEST_FILES:
+            # Keep checking later paths: known shared coverage cannot clear an
+            # unclassified path in the same complete diff.
+            selected.update(dict.fromkeys(CHECKS, True))
         else:
-            return dict.fromkeys(CHECKS, True)
+            raise ValueError(f"unclassified CI input {path!r}; identify its consumers before retrying")
     return selected
 
 
@@ -54,19 +67,31 @@ def main() -> None:
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     paths: list[str] = []
-    reason = "full integration trigger or incomplete change data"
-    if args.event in ("push", "pull_request") and args.base and set(args.base) != {"0"}:
+    if args.event in ("schedule", "workflow_dispatch"):
+        result = dict.fromkeys(CHECKS, True)
+        reason = "explicit full integration trigger"
+    elif args.event in ("push", "pull_request"):
+        if not args.base or set(args.base) == {"0"}:
+            parser.exit(1, "Cannot select CI checks: missing comparison base for a change-triggered run.\n")
         revisions = [f"{args.base}...{args.head}"] if args.event == "pull_request" else [args.base, args.head]
-        result = subprocess.run(
+        comparison = subprocess.run(
             ["git", "diff", "--no-renames", "--name-only", "-z", *revisions],
             capture_output=True, check=False,
         )
-        if result.returncode == 0:
-            paths = result.stdout.decode("utf-8", errors="surrogateescape").split("\0")[:-1]
-            reason = "complete candidate diff" if paths else reason
-        else:
-            print("Cannot read the complete diff; retain all checks.")
-    result = select(paths)
+        if comparison.returncode != 0:
+            detail = comparison.stderr.decode("utf-8", errors="replace").strip()[:1000]
+            parser.exit(1, f"Cannot select CI checks: cannot read the complete candidate diff "
+                          f"from {args.base!r} to {args.head!r}: {detail}\n")
+        if comparison.stdout and not comparison.stdout.endswith(b"\0"):
+            parser.exit(1, "Cannot select CI checks: incomplete changed-path records.\n")
+        paths = comparison.stdout.decode("utf-8", errors="surrogateescape").split("\0")[:-1]
+        try:
+            result = select(paths)
+        except ValueError as error:
+            parser.exit(1, f"Cannot select CI checks: {error}.\n")
+        reason = "complete candidate diff"
+    else:
+        parser.exit(1, f"Cannot select CI checks: unsupported event {args.event!r}.\n")
     with args.output.open("a", encoding="utf-8") as output:
         for name, enabled in result.items():
             output.write(f"{name}={str(enabled).lower()}\n")

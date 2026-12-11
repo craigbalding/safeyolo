@@ -149,7 +149,11 @@ def test_native_routing_keeps_component_and_shared_consumers(history, paths, exp
     git(root, "commit", "-qm", "candidate")
     assert run_native(root, base) == expected
     if with_website:
-        assert run_general(root, base)[0]["site"] == "true"
+        if "unclassified-build-input" in paths:
+            with pytest.raises(subprocess.CalledProcessError, match="non-zero exit status 1"):
+                run_general(root, base)
+        else:
+            assert run_general(root, base)[0]["site"] == "true"
 
 
 def test_shared_general_selector_remains_a_native_pr_input():
@@ -266,11 +270,104 @@ def test_rename_retains_both_old_and_new_consumers(history):
     assert set(run_general(root, base)[0].values()) == {"true"}
 
 
-@pytest.mark.parametrize("base,event", [("", "push"), ("0" * 40, "push"),
-                                       ("missing", "pull_request"), ("HEAD", "schedule")])
-def test_missing_or_integration_change_data_keeps_full_coverage(history, base, event):
+@pytest.mark.parametrize("event", ["schedule", "workflow_dispatch"])
+def test_explicit_integration_triggers_keep_full_coverage(history, event):
     root, _ = history
-    assert set(run_general(root, base, event)[0].values()) == {"true"}
+    assert set(run_general(root, "", event)[0].values()) == {"true"}
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request"])
+@pytest.mark.parametrize("case", ["missing-base", "zero-base", "unreadable-diff", "unclassified",
+                                  "shared-before-unknown", "unknown-before-shared"])
+def test_unknown_comparison_or_scope_fails_required_checks_despite_native_success(history, event, case):
+    root, base = history
+    paths = ["website/index.html"]
+    if case in ("unclassified", "shared-before-unknown", "unknown-before-shared"):
+        paths.append("0-unclassified-input" if case == "unknown-before-shared" else "zz-unclassified-input")
+    if case in ("shared-before-unknown", "unknown-before-shared"):
+        paths.append("proxy/Cargo.lock")
+    for path in paths:
+        changed = root / path
+        changed.parent.mkdir(parents=True, exist_ok=True)
+        changed.write_text("candidate\n")
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "candidate")
+    base = {"missing-base": "", "zero-base": "0" * 40, "unreadable-diff": "missing"}.get(case, base)
+    with pytest.raises(subprocess.CalledProcessError) as failed:
+        run_general(root, base, event)
+    assert failed.value.returncode == 1
+    reason = ("missing comparison base" if case in ("missing-base", "zero-base") else
+              "complete candidate diff" if case == "unreadable-diff" else "unclassified CI input")
+    assert reason in failed.value.stderr
+    assert not (root / ".git/selection").exists()
+    # Native coverage may pass. It supplies no replacement for a required
+    # general check whose actual comparison or classification failed.
+    assert set(run_native(root, base, event).values()) == {"true"}
+    workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
+    for lane in ("lint", "test-cli", "test-addons"):
+        job = workflow["jobs"][lane]
+        condition = job["if"].removeprefix("${{ ").removesuffix(" }}")
+        condition = condition.replace("!cancelled()", "True").replace("needs.ci-changes.result", "'failure'")
+        for key in workflow["jobs"]["ci-changes"]["outputs"]:
+            condition = condition.replace(f"needs.ci-changes.outputs.{key}", "''")
+        assert eval(condition.replace("&&", "and").replace("||", "or"), {"__builtins__": {}}, {}), lane
+        step = job["steps"][0]
+        assert step["env"]["SELECTION"] == "${{ needs.ci-changes.result }}"
+        result = subprocess.run(["bash", "-e", "-c", step["run"]], capture_output=True, text=True,
+                                env=dict(os.environ, SELECTION="failure", SELECTED="",
+                                         CODEQL_TESTS_SELECTED="", BASH_ENV=os.devnull))
+        assert result.returncode == 1, (lane, result.stderr)
+
+
+@pytest.mark.parametrize("path", [
+    "proxy/Cargo.lock", "guest/command/Cargo.toml", "proxy/tests/fixtures/host_execution/package.json",
+    ".github/workflows/proxy-rust.yml", "cli/src/safeyolo/config.py", "scripts/build_host_packages.py",
+    "tests/fixtures/policy.toml", "pyproject.toml", "uv.lock",
+])
+def test_known_shared_and_component_inputs_keep_their_general_consumers(history, path):
+    root, base = history
+    changed = root / path
+    changed.parent.mkdir(parents=True, exist_ok=True)
+    changed.write_text("candidate\n")
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "known component input")
+    selected, _ = run_general(root, base)
+    assert set(selected.values()) == {"true"}
+
+
+def test_classified_mixed_changes_use_both_focused_consumers(history):
+    root, base = history
+    for path in ("proxy/src/policy/budgets.rs", "scripts/select_codeql_checks.py", "website/index.html"):
+        changed = root / path
+        changed.parent.mkdir(parents=True, exist_ok=True)
+        changed.write_text("candidate\n")
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "classified mixed input")
+    assert run_general(root, base)[0] == {
+        "cli": "false", "addons": "false", "lint": "true", "site": "true", "codeql_tests": "true"}
+    assert run_native(root, base) == {"policy_tests": "true", "policy": "true"}
+
+
+def test_complete_empty_comparison_is_not_an_unknown_change(history):
+    root, base = history
+    selected, output = run_general(root, base)
+    assert set(selected.values()) == {"false"}
+    assert json.loads(output)["reason"] == "complete candidate diff"
+
+
+def test_truncated_diff_records_fail_the_actual_general_selector_step(history, monkeypatch):
+    root, base = history
+    commands = root / "commands"
+    commands.mkdir()
+    wrapper = commands / "git"
+    executable = shutil.which("git")
+    wrapper.write_text(f'#!/bin/sh\nif [ "$1" = diff ]; then printf "proxy/Cargo.lock"; else exec {executable} "$@"; fi\n')
+    wrapper.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{commands}:{os.environ['PATH']}")
+    with pytest.raises(subprocess.CalledProcessError) as failed:
+        run_general(root, base)
+    assert "incomplete changed-path records" in failed.value.stderr
+    assert not (root / ".git/selection").exists()
 
 
 @pytest.mark.parametrize("lane", ["test-cli", "test-addons", "lint"])

@@ -1253,6 +1253,15 @@ describe the supported operator commands and the evidence each one provides.
 
 ## Testing
 
+For push and pull-request CI, the general selector must read the complete Git
+comparison and classify every changed path. Known component and shared inputs
+retain their checks. CodeQL-only inputs run the focused CodeQL tests and lint
+without native build or packaging selection. If comparison or classification
+fails, the selector reports the reason. The existing required `Lint`, `Test CLI`
+and `Test Addons (Python 3.12)` checks then fail through their selection guards.
+A passing native job cannot clear that failure. Scheduled and manual integration
+runs remain explicit full selections.
+
 **Run tests:**
 ```bash
 uv sync --group dev
