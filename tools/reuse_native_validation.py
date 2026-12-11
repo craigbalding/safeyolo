@@ -44,6 +44,7 @@ WITNESSES = {
     },
 }
 JOB_NAMES = {"linux": "Native platform validation (Ubuntu)", "macos": "Relevant macOS platform checks"}
+PENDING_OUTPUTS = {"linux": "pending_ubuntu", "macos": "pending_macos"}
 
 
 def required_witnesses(selection: dict, platform: str) -> set[str]:
@@ -127,66 +128,77 @@ def same_comparison(context: dict, pr: dict, jobs: list[dict]) -> bool:
     return capture(*arguments, effective_base, pr["head"]["sha"]) == capture(*arguments, context["base"], context["head"])
 
 
-def pre_merge_ubuntu(jobs: list[dict], merged_at: str, attempt: int) -> dict | None:
-    ubuntu = [job for job in jobs if job["name"] == JOB_NAMES["linux"]]
-    if len(ubuntu) != 1 or ubuntu[0].get("run_attempt") != attempt or not ubuntu[0].get("started_at"):
+def pre_merge_job(jobs: list[dict], platform: str, merged_at: str, attempt: int) -> dict | None:
+    matching = [job for job in jobs if job["name"] == JOB_NAMES[platform]]
+    if len(matching) != 1 or matching[0].get("run_attempt") != attempt or not matching[0].get("started_at"):
         return None
-    return ubuntu[0] if utc(ubuntu[0]["started_at"]) <= utc(merged_at) else None
+    job = matching[0]
+    return job if utc(job["started_at"]) <= utc(merged_at) else None
 
 
-def platform_validation(
-    jobs: list[dict], selection: dict, merged_at: str, run: dict, deferred_ubuntu: dict | None,
-) -> tuple[dict[str, str], dict | None]:
-    platforms = {platform for platform, flags in (("linux", ("rust", "guest", "linux")), ("macos", ("macos",)))
-                 if any(selection.get(flag) == "true" for flag in flags)}
+def selected_platforms(selection: dict) -> set[str]:
+    return {platform for platform, flags in (("linux", ("rust", "guest", "linux")), ("macos", ("macos",)))
+            if any(selection.get(flag) == "true" for flag in flags)}
+
+
+def deferred_result(jobs: list[dict], selection: dict, merged_at: str, run: dict,
+                    platform: str, deferred: dict) -> bool:
+    # Only the named execution already running before merge can supply proof.
+    job = pre_merge_job(jobs, platform, merged_at, run["run_attempt"])
+    return bool(job and job["id"] == deferred["job"] and job["started_at"] == deferred["started_at"]
+                and job.get("completed_at") and successful_job(
+                    jobs, JOB_NAMES[platform], required_witnesses(selection, platform), job["completed_at"]
+                ))
+
+
+def platform_validation(jobs: list[dict], selection: dict, merged_at: str, run: dict,
+                        platforms: set[str]) -> tuple[dict[str, str], dict[str, dict]]:
     link = f"https://github.com/{REPOSITORY}/actions/runs/{run['id']}/attempts/{run['run_attempt']}"
-    ubuntu = pre_merge_ubuntu(jobs, merged_at, run["run_attempt"]) if "linux" in platforms else None
-    if deferred_ubuntu is not None:
-        # The queued job can use only the execution already running when the
-        # original selector checked, never a later job or attempt.
-        if (ubuntu and ubuntu["id"] == deferred_ubuntu["job"] and
-                ubuntu["started_at"] == deferred_ubuntu["started_at"] and
-                ubuntu.get("completed_at") and successful_job(
-                    jobs, JOB_NAMES["linux"], required_witnesses(selection, "linux"), ubuntu["completed_at"]
-                )):
-            return {"linux": link}, None
-        return {}, None
-    cutoffs = dict.fromkeys(platforms, merged_at)
-    if ubuntu and ubuntu.get("completed_at"):
-        cutoffs["linux"] = ubuntu["completed_at"]
-    result = {platform: link for platform in platforms
-              if successful_job(jobs, JOB_NAMES[platform], required_witnesses(selection, platform), cutoffs[platform])}
-    pending = None
-    if ubuntu and ubuntu["status"] == "in_progress":
-        pending = {"head": run["head_sha"], "id": run["id"], "run_attempt": run["run_attempt"],
-                   "job": ubuntu["id"], "started_at": ubuntu["started_at"]}
+    result = {}
+    pending = {}
+    for platform in sorted(platforms):
+        job = pre_merge_job(jobs, platform, merged_at, run["run_attempt"])
+        cutoff = job.get("completed_at") if job else None
+        if successful_job(jobs, JOB_NAMES[platform], required_witnesses(selection, platform),
+                          cutoff or merged_at):
+            result[platform] = link
+        elif job and job["status"] == "in_progress":
+            pending[platform] = {"head": run["head_sha"], "id": run["id"], "run_attempt": run["run_attempt"],
+                                 "job": job["id"], "started_at": job["started_at"]}
     return result, pending
 
 
 def reusable_validation(
-    context: dict, selection: dict, deferred_ubuntu: dict | None = None,
-) -> tuple[dict[str, str], dict | None]:
-    if (context["repository"] != REPOSITORY
-            or not any(selection.get(flag) == "true" for flag in ("rust", "guest", "linux", "macos"))
+    context: dict, selection: dict, deferred: dict | None = None, deferred_platform: str | None = None,
+) -> tuple[dict[str, str], dict[str, dict]]:
+    platforms = selected_platforms(selection)
+    if (context["repository"] != REPOSITORY or not platforms
             or capture("git", "rev-parse", "HEAD").decode().strip() != context["head"]):
-        return {}, None
+        return {}, {}
     push = gh(f"actions/runs/{context['run_id']}/attempts/{context['attempt']}")
     if (push["event"] != "push" or push["head_sha"] != context["head"]
             or push["path"] != HOST_WORKFLOW or push["head_branch"] != context["branch"]
             or push["head_repository"]["full_name"] != REPOSITORY
             or push["run_attempt"] != int(context["attempt"])):
-        return {}, None
+        return {}, {}
     pr = matching_pull_request(context)
-    if pr is None or (deferred_ubuntu is not None and (
-            not any(selection.get(flag) == "true" for flag in ("rust", "guest", "linux"))
-            or deferred_ubuntu["head"] != pr["head"]["sha"])):
-        return {}, None
-    if deferred_ubuntu is not None:
-        candidates = [deferred_ubuntu]
+    if pr is None:
+        return {}, {}
+    if deferred_platform is not None:
+        if deferred is None or deferred_platform not in platforms or deferred["head"] != pr["head"]["sha"]:
+            return {}, {}
+        candidates = [deferred]
     else:
         runs = gh(f"actions/workflows/proxy-rust.yml/runs?event=pull_request&head_sha={pr['head']['sha']}&per_page=10")
         candidates = runs["workflow_runs"][:10]
-    pending = None
+    return reuse_matching_attempts(context, selection, push, pr, candidates, platforms, deferred_platform)
+
+
+def reuse_matching_attempts(context: dict, selection: dict, push: dict, pr: dict,
+                            candidates: list[dict], platforms: set[str],
+                            deferred_platform: str | None) -> tuple[dict[str, str], dict[str, dict]]:
+    result = {}
+    pending = {}
     for candidate in candidates:
         run = gh(f"actions/runs/{candidate['id']}/attempts/{candidate['run_attempt']}")
         if (run["event"] != "pull_request" or run["path"] != HOST_WORKFLOW
@@ -197,11 +209,20 @@ def reusable_validation(
         jobs = pages(f"actions/runs/{run['id']}/attempts/{run['run_attempt']}/jobs?per_page=100", "jobs")
         if not same_comparison(context, pr, jobs):
             continue
-        result, current_pending = platform_validation(jobs, selection, pr["merged_at"], run, deferred_ubuntu)
-        pending = pending or current_pending
-        if result:
-            return result, None if "linux" in result else pending
-    return {}, pending
+        if deferred_platform is not None:
+            if deferred_result(jobs, selection, pr["merged_at"], run, deferred_platform, candidate):
+                link = f"https://github.com/{REPOSITORY}/actions/runs/{run['id']}/attempts/{run['run_attempt']}"
+                return {deferred_platform: link}, {}
+            return {}, {}
+        proved, waiting = platform_validation(jobs, selection, pr["merged_at"], run, platforms - result.keys())
+        result.update(proved)
+        for platform in proved:
+            pending.pop(platform, None)
+        for platform, job in waiting.items():
+            pending.setdefault(platform, job)
+        if platforms <= result.keys() | pending.keys():
+            break
+    return result, pending
 
 
 def main() -> None:
@@ -209,20 +230,22 @@ def main() -> None:
                "base": os.environ["BASE"], "branch": os.environ["DEFAULT_BRANCH"],
                "run_id": os.environ["GITHUB_RUN_ID"], "attempt": os.environ["GITHUB_RUN_ATTEMPT"]}
     try:
-        pending = os.environ.get("DEFERRED_UBUNTU")
-        result, pending = reusable_validation(context, json.loads(os.environ["NATIVE_SELECTION"]),
-                                              json.loads(pending) if pending else None)
+        deferred = os.environ.get("DEFERRED_VALIDATION")
+        result, pending = reusable_validation(
+            context, json.loads(os.environ["NATIVE_SELECTION"]), json.loads(deferred) if deferred else None,
+            os.environ.get("DEFERRED_PLATFORM"),
+        )
     except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as error:
         # Unavailable or incomplete proof cannot omit validation. The complete
         # diff selector already ran and its failures cannot reach this step.
         print(f"Completed PR validation unavailable; retain normal validation: {error}", file=sys.stderr)
-        result, pending = {}, None
+        result, pending = {}, {}
     with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
         for platform in JOB_NAMES:
             output.write(f"reuse_{platform}={str(platform in result).lower()}\n")
-        if pending:
-            output.write(f"pending_ubuntu={json.dumps(pending, separators=(',', ':'))}\n")
-    print(json.dumps({"reused_validation": result, "pending_ubuntu": pending}, sort_keys=True))
+        for platform, job in pending.items():
+            output.write(f"{PENDING_OUTPUTS[platform]}={json.dumps(job, separators=(',', ':'))}\n")
+    print(json.dumps({"reused_validation": result, "pending_validation": pending}, sort_keys=True))
 
 
 if __name__ == "__main__":

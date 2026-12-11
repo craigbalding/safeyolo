@@ -15,6 +15,7 @@ import pytest
 import yaml
 
 from scripts import diagnose_ci_apt
+from tools.assurance.blackbox_changes import referenced_helpers
 
 WORKFLOW = Path(__file__).resolve().parents[1] / ".github" / "workflows" / "proxy-rust.yml"
 
@@ -24,6 +25,11 @@ MAC_TEST_CONFIG = "${{ matrix.os == 'macos-latest' && '--config profile.release.
 
 def rust_workflow() -> dict:
     return yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+
+
+def test_native_workflow_can_be_read_by_the_trusted_assurance_checker():
+    helpers = referenced_helpers(WORKFLOW.read_text(encoding="utf-8"), ".github/workflows/proxy-rust.yml")
+    assert "tools/reuse_native_validation.py" in helpers
 
 
 def incremental_session(crate, name, *, locked=True):
@@ -1238,15 +1244,17 @@ def test_rust_cache_command_preserves_metadata_arguments_environment_and_failure
 def test_platform_changes_add_relevant_macos_checks_without_full_contract_matrix():
     jobs = rust_workflow()["jobs"]
     job = jobs["macos-pr"]
-    assert job["needs"] == "native-changes"
-    assert job["if"] == "needs.native-changes.outputs.macos == 'true' && needs.native-changes.outputs.reuse_macos != 'true'"
+    assert job["needs"] == ["native-changes", "recheck-macos"]
+    assert "needs.native-changes.outputs.macos == 'true'" in job["if"]
+    assert "needs.native-changes.outputs.reuse_macos != 'true'" in job["if"]
+    assert "needs.recheck-macos.outputs.reuse_macos != 'true'" in job["if"]
     assert "needs" not in jobs["native-changes"]
     assert set(jobs["native-changes"]["outputs"]) == {
         "rust", "linux", "macos", "guest", "executor", "storage_components_only", "storage_callers", "policy",
         "coord", "coord_source", "policy_tests", "policy_source", "circuit_tests", "circuit_unit_tests",
         "coord_tests", "project",
         "project_source", "project_tests", "project_launch_tests",
-        "reuse_linux", "reuse_macos", "pending_ubuntu",
+        "reuse_linux", "reuse_macos", "pending_ubuntu", "pending_macos",
     }
     assert not any("download-artifact@" in step.get("uses", "") for step in job["steps"])
     assert job["runs-on"] == "macos-latest"

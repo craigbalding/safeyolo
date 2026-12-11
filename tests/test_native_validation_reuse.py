@@ -318,7 +318,7 @@ def test_reuse_wiring_keeps_producers_and_unknown_diff_refusal():
 
 
 @pytest.mark.parametrize("lookup_exit", [0, 124, 17])
-@pytest.mark.parametrize("job", ["native-changes", "recheck-ubuntu"])
+@pytest.mark.parametrize("job", ["native-changes", "recheck-ubuntu", "recheck-macos"])
 def test_lookup_time_or_tool_failure_keeps_normal_validation(tmp_path, lookup_exit, job):
     step = next(step for step in WORKFLOW["jobs"][job]["steps"] if step.get("id") == "pr-validation")
     timeout = tmp_path / "timeout"
@@ -331,7 +331,7 @@ def test_lookup_time_or_tool_failure_keeps_normal_validation(tmp_path, lookup_ex
                             capture_output=True, text=True, timeout=5)
     assert result.returncode == 0, result.stderr
     if lookup_exit:
-        assert output.read_text() == "reuse_linux=false\n" + ("reuse_macos=false\n" if job == "native-changes" else "")
+        assert output.read_text() == "reuse_linux=false\nreuse_macos=false\n"
     else:
         assert not output.exists()
 
@@ -351,72 +351,117 @@ def test_completed_platform_does_not_wait_for_whole_workflow(push, overall):
     assert push["run"]()[0] == {"reuse_linux": "false", "reuse_macos": "true"}
 
 
-@pytest.mark.parametrize("final", [
-    "passed", "failed", "cancelled", "missing-witness", "missing-job", "pending", "api-failure",
-    "wrong-job", "new-start", "wrong-attempt",
-])
-def test_queued_recheck_accepts_only_the_original_passed_ubuntu_job(push, final):
-    ubuntu = next(job for job in push["jobs"] if job["name"] == reuse.JOB_NAMES["linux"])
-    ubuntu.update(status="in_progress", conclusion=None, completed_at=None, run_attempt=2,
+@pytest.mark.parametrize("platform,queue_lane", [("linux", "ubuntu"), ("macos", "macos")])
+@pytest.mark.parametrize("final", ["passed", "failed", "cancelled", "missing-witness", "missing-job", "pending", "api-failure", "wrong-job", "new-start", "wrong-attempt"])
+def test_queued_recheck_accepts_only_the_original_passed_platform_job(push, platform, queue_lane, final):
+    target = next(job for job in push["jobs"] if job["name"] == reuse.JOB_NAMES[platform])
+    other = "macos" if platform == "linux" else "linux"
+    target.update(status="in_progress", conclusion=None, completed_at=None, run_attempt=2,
                   started_at="2026-12-11T00:01:00Z")
     values, _ = push["run"]()
-    assert values.pop("reuse_macos") == "true"
-    assert values.pop("reuse_linux") == "false"
-    assert json.loads(values["pending_ubuntu"]) == {
-        "head": push["pr_head"], "id": 20, "run_attempt": 2, "job": ubuntu["id"], "started_at": ubuntu["started_at"],
+    assert values.pop(f"reuse_{other}") == "true"
+    assert values.pop(f"reuse_{platform}") == "false"
+    deferred = values.pop(f"pending_{queue_lane}")
+    assert not values
+    assert json.loads(deferred) == {
+        "head": push["pr_head"], "id": 20, "run_attempt": 2, "job": target["id"], "started_at": target["started_at"],
     }
 
-    push["environment"]["DEFERRED_UBUNTU"] = values["pending_ubuntu"]
-    ubuntu.update(status="completed", conclusion="success", completed_at="2026-12-11T00:08:00Z")
-    for step in ubuntu["steps"]:
+    push["environment"].update(DEFERRED_VALIDATION=deferred, DEFERRED_PLATFORM=platform)
+    target.update(status="completed", conclusion="success", completed_at="2026-12-11T00:08:00Z")
+    for step in target["steps"]:
         step["completed_at"] = "2026-12-11T00:07:00Z"
     if final in ("failed", "cancelled"):
-        ubuntu["conclusion"] = "failure" if final == "failed" else final
+        target["conclusion"] = "failure" if final == "failed" else final
     elif final == "missing-witness":
-        required = next(step for step in ubuntu["steps"] if step["name"] == "Test native human CLI contracts")
+        required = next(step for step in target["steps"] if step["name"] in reuse.required_witnesses(FLAGS, platform))
         required["conclusion"] = "skipped"
     elif final == "missing-job":
-        push["jobs"].remove(ubuntu)
+        push["jobs"].remove(target)
     elif final == "pending":
-        ubuntu.update(status="in_progress", conclusion=None, completed_at=None)
+        target.update(status="in_progress", conclusion=None, completed_at=None)
     elif final == "api-failure":
         push["environment"]["API_FAILURE"] = "true"
     elif final == "wrong-job":
-        ubuntu["id"] += 1
+        target["id"] += 1
     elif final == "new-start":
-        ubuntu["started_at"] = "2026-12-11T00:04:00Z"
+        target["started_at"] = "2026-12-11T00:04:00Z"
     elif final == "wrong-attempt":
         push["prior"]["run_attempt"] += 1
     result, _ = push["run"]()
-    assert result == {"reuse_linux": "true" if final == "passed" else "false", "reuse_macos": "false"}
+    assert result == {f"reuse_{platform}": "true" if final == "passed" else "false", f"reuse_{other}": "false"}
 
 
+@pytest.mark.parametrize("platform", ["linux", "macos"])
 @pytest.mark.parametrize("started_at,attempt,expected", [
     ("2026-12-11T00:01:00Z", 2, "true"),
     ("2026-12-11T00:04:00Z", 2, "false"),
     ("2026-12-11T00:01:00Z", 3, "false"),
 ])
-def test_available_post_merge_result_requires_an_original_started_job(push, started_at, attempt, expected):
-    ubuntu = next(job for job in push["jobs"] if job["name"] == reuse.JOB_NAMES["linux"])
-    ubuntu.update(started_at=started_at, run_attempt=attempt, completed_at="2026-12-11T00:07:00Z")
-    assert push["run"]()[0] == {"reuse_linux": expected, "reuse_macos": "true"}
+def test_available_post_merge_result_requires_an_original_started_job(push, platform, started_at, attempt, expected):
+    target = next(job for job in push["jobs"] if job["name"] == reuse.JOB_NAMES[platform])
+    other = "macos" if platform == "linux" else "linux"
+    target.update(started_at=started_at, run_attempt=attempt, completed_at="2026-12-11T00:07:00Z")
+    assert push["run"]()[0] == {f"reuse_{platform}": expected, f"reuse_{other}": "true"}
 
 
-def test_ubuntu_recheck_only_waits_behind_the_original_platform_job():
+def test_pending_platforms_record_original_attempts_independently(push):
+    ids = {}
+    for platform, queue_lane in (("linux", "ubuntu"), ("macos", "macos")):
+        target = next(job for job in push["jobs"] if job["name"] == reuse.JOB_NAMES[platform])
+        target.update(status="in_progress", conclusion=None, completed_at=None, run_attempt=2,
+                      started_at="2026-12-11T00:01:00Z")
+        ids[f"pending_{queue_lane}"] = target["id"]
+    result, _ = push["run"]()
+    assert {key: json.loads(result[key])["job"] for key in ids} == ids
+    assert result["reuse_linux"] == result["reuse_macos"] == "false"
+
+
+@pytest.mark.parametrize("platform,queue_lane,other_queue", [("macos", "macos", "ubuntu"), ("linux", "ubuntu", "macos")])
+def test_platform_finishes_and_rechecks_while_its_sibling_is_still_running(push, platform, queue_lane, other_queue):
+    push["prior"].update(status="in_progress", conclusion=None)
+    for job in push["jobs"][1:]:
+        job.update(status="in_progress", conclusion=None, completed_at=None, run_attempt=2,
+                   started_at="2026-12-11T00:01:00Z")
+    queued, _ = push["run"]()
+    target = next(job for job in push["jobs"] if job["name"] == reuse.JOB_NAMES[platform])
+    target.update(status="completed", conclusion="success", completed_at="2026-12-11T00:08:00Z")
+    for step in target["steps"]:
+        step["completed_at"] = "2026-12-11T00:07:00Z"
+    ready, _ = push["run"]()
+    assert ready[f"reuse_{platform}"] == "true"
+    assert f"pending_{queue_lane}" not in ready
+    assert ready[f"pending_{other_queue}"] == queued[f"pending_{other_queue}"]
+
+    push["environment"].update(DEFERRED_PLATFORM=platform, DEFERRED_VALIDATION=queued[f"pending_{queue_lane}"])
+    Path(push["environment"]["API_CALLS"]).unlink()
+    confirmed, _ = push["run"]()
+    assert confirmed == {f"reuse_{key}": str(key == platform).lower() for key in reuse.JOB_NAMES}
+    calls = Path(push["environment"]["API_CALLS"]).read_text()
+    assert "actions/runs/20/attempts/2/jobs?per_page=100" in calls
+    assert "actions/workflows/" not in calls
+
+
+@pytest.mark.parametrize("job_key,platform,queue_lane", [("focused-pr", "linux", "ubuntu"), ("macos-pr", "macos", "macos")])
+def test_platform_recheck_only_waits_behind_the_original_platform_job(job_key, platform, queue_lane):
     jobs = WORKFLOW["jobs"]
-    platform = jobs["focused-pr"]
-    recheck = jobs["recheck-ubuntu"]
-    assert platform["concurrency"] == {
-        "group": "safeyolo-native-ubuntu-${{ github.event.pull_request.head.sha || github.sha }}", "queue": "max",
+    target = jobs[job_key]
+    check = f"recheck-{queue_lane}"
+    pending = f"pending_{queue_lane}"
+    recheck = jobs[check]
+    assert target["concurrency"] == {
+        "group": "safeyolo-native-" + queue_lane + "-${{ github.event.pull_request.head.sha || github.sha }}", "queue": "max",
     }
     assert recheck["concurrency"] == {
-        "group": "safeyolo-native-ubuntu-${{ fromJSON(needs.native-changes.outputs.pending_ubuntu || '{}').head }}", "queue": "max",
+        "group": "safeyolo-native-" + queue_lane + "-${{ fromJSON(needs.native-changes.outputs." + pending + " || '{}').head }}",
+        "queue": "max",
     }
-    assert recheck["if"] == "github.event_name == 'push' && needs.native-changes.outputs.pending_ubuntu != ''"
-    assert platform["needs"] == ["native-changes", "recheck-ubuntu"]
-    assert "needs.native-changes.result == 'success'" in platform["if"]
-    assert "needs.recheck-ubuntu.outputs.reuse_linux != 'true'" in platform["if"]
-    assert "actions" in recheck["permissions"] and recheck["permissions"]["actions"] == "read"
+    assert recheck["if"] == f"github.event_name == 'push' && needs.native-changes.outputs.{pending} != ''"
+    assert target["needs"] == ["native-changes", check]
+    assert "needs.native-changes.result == 'success'" in target["if"]
+    assert f"needs.{check}.outputs.reuse_{platform} != 'true'" in target["if"]
+    assert recheck["permissions"]["actions"] == "read"
+    assert recheck["env"]["DEFERRED_PLATFORM"] == platform
 
 
 def test_original_selector_base_and_effective_merge_base_establish_scope(push):
