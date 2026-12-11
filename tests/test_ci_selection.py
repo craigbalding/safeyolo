@@ -361,7 +361,7 @@ def test_known_shared_and_component_inputs_keep_their_general_consumers(history,
 @pytest.mark.parametrize("event", ["push", "pull_request"])
 @pytest.mark.parametrize("path", [
     "install.sh", "scripts/check_doc_constants.py", "config/policy.yaml",
-    "cli/src/safeyolo/config.py", "scripts/native_package.sh", "tools/review_evidence.py",
+    "cli/src/safeyolo/config.py", "scripts/check_doc_links.py", "tools/review_evidence.py",
     "tests/conftest.py", ".github/workflows/blackbox-changes.yml",
     "contrib/HOST_SCRIPT_GUIDE.md", "examples/coord/assess.py", "guest/resolve_inputs.py",
 ])
@@ -391,6 +391,11 @@ def test_general_only_inputs_pass_both_callers_and_required_guards(history, path
     ("install.sh", "proxy/src/policy/budgets.rs", {"policy_tests": "true", "policy": "true"}),
     ("scripts/check_doc_constants.py", "proxy/coord-client/src/coord_tools.rs", {"coord_tests": "true", "coord": "true"}),
     ("config/policy.yaml", "proxy/src/http.rs", {"rust": "true"}),
+    ("config/policy.yaml", "scripts/gvisor/host-uds-paths.patch", {"rust": "true"}),
+    ("scripts/check_doc_constants.py", "scripts/build_runsc.sh", {"rust": "true"}),
+    ("config/policy.yaml", "scripts/build_host_packages.sh", {"rust": "true", "macos": "true"}),
+    ("scripts/check_doc_constants.py", "scripts/native_package.sh",
+     dict.fromkeys(("rust", "guest", "macos", "linux", "executor", "policy_tests", "coord_tests"), "true")),
     ("scripts/check_doc_constants.py", "proxy/Cargo.lock",
      dict.fromkeys(("rust", "guest", "macos", "linux", "executor", "policy_tests", "coord_tests"), "true")),
 ])

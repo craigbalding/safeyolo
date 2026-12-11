@@ -31,22 +31,20 @@ GENERAL_TEST_FILES = {
     ".github/CODEOWNERS", ".github/pull_request_template.md",
     "tests/__init__.py", "tests/conftest.py", "tests/assurance.toml",
     "scripts/_doc_config.py", "scripts/accept_herdr_native.py",
-    "scripts/acquire_runsc.sh", "scripts/assemble_site.sh", "scripts/audit_doc_coverage.py",
-    "scripts/build_host_packages.sh", "scripts/build_runsc.sh",
+    "scripts/assemble_site.sh", "scripts/audit_doc_coverage.py",
     "scripts/check_agent_token_argv.py", "scripts/check_blackbox_cadence.py",
     "scripts/check_doc_cli_flags.py", "scripts/check_doc_constants.py",
     "scripts/check_doc_forbidden.py", "scripts/check_doc_links.py",
-    "scripts/check_gvisor_pin.py", "scripts/check_runsc_sentry.py",
+    "scripts/check_gvisor_pin.py",
     "scripts/check_scope.py", "scripts/check_skill_markers.py",
     "scripts/check_test_assurance.py", "scripts/check_website_claims.py",
     "scripts/claude_access_binding.sh", "scripts/claude_blackbox_events.py",
     "scripts/codex_deepseek_review.sh", "scripts/diagnose_ci_apt.py",
     "scripts/doc_allowlist.toml", "scripts/doc_constants.toml", "scripts/doc_forbidden.toml",
     "scripts/guest_release.py", "scripts/install_host_package.sh", "scripts/install_oras.sh",
-    "scripts/native_package.sh", "scripts/no-docker-host.sh", "scripts/prepare_claude_access.py",
-    "scripts/prepare_guest_transport_fixture.py", "scripts/probe_runsc_nofollow.py",
+    "scripts/no-docker-host.sh", "scripts/prepare_claude_access.py",
+    "scripts/prepare_guest_transport_fixture.py",
     "scripts/publish_guest_by_digest.sh", "scripts/publish_guest_oci.sh",
-    "scripts/qualify_runsc_host_uds.sh", "scripts/qualify_runsc_nofollow.sh",
     "scripts/render_skill_graph.py", "scripts/retire_cargo_target.py",
     "scripts/run_claude_blackbox.py", "scripts/safeyolo_herdr.py",
     "scripts/select_blackbox_artifacts.py", "scripts/site_reference.py", "scripts/tmux_runtime.sh",
@@ -81,6 +79,10 @@ NATIVE_FILES = {
     "scripts/rust_build_identity.rs", "scripts/cargo_with_space.sh", "scripts/rust_cache_command.sh",
     "scripts/prune_ci_cargo_cache.py", "scripts/cargo_cache_source_times.py",
     "scripts/select_ci_checks.py", "scripts/select_native_checks.sh",
+    "scripts/acquire_runsc.sh", "scripts/build_runsc.sh", "scripts/check_runsc_sentry.py",
+    "scripts/probe_runsc_nofollow.py", "scripts/qualify_runsc_host_uds.sh", "scripts/qualify_runsc_nofollow.sh",
+    "scripts/gvisor/portforward.patch", "scripts/gvisor/host-uds-paths.patch",
+    "scripts/native_package.sh", "scripts/build_host_packages.sh",
     ".github/workflows/ci.yml", ".github/workflows/proxy-rust.yml",
     ".github/workflows/guest-test-inputs.yml",
 }
@@ -100,7 +102,7 @@ def is_general_test_input(path: str) -> bool:
         or (name.parent == Path("tests") and name.name.startswith("test_") and name.suffix == ".py")
         or (name.parent == Path(".github/workflows") and name.suffix == ".yml"
             and name.stem in GENERAL_WORKFLOWS)
-        or path.startswith(("tests/blackbox/", "scripts/gvisor/", "scripts/devstack_storage/"))
+        or path.startswith(("tests/blackbox/", "scripts/devstack_storage/"))
     )
 
 

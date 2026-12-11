@@ -25,7 +25,7 @@ storage_components_only=true
 storage_callers=false
 while IFS= read -r path; do
   case "$path" in
-    */Cargo.toml|*/Cargo.lock|.cargo/*|rust-toolchain*|proxy/rust-toolchain.toml|scripts/rust_build_identity.rs|scripts/cargo_with_space.sh|scripts/select_ci_checks.py|scripts/select_native_checks.sh|.github/workflows/ci.yml|.github/workflows/proxy-rust.yml|.github/workflows/guest-test-inputs.yml)
+    */Cargo.toml|*/Cargo.lock|.cargo/*|rust-toolchain*|proxy/rust-toolchain.toml|scripts/rust_build_identity.rs|scripts/cargo_with_space.sh|scripts/native_package.sh|scripts/select_ci_checks.py|scripts/select_native_checks.sh|.github/workflows/ci.yml|.github/workflows/proxy-rust.yml|.github/workflows/guest-test-inputs.yml)
       full_selection; exit 0 ;;
   esac
   case "$path" in
@@ -67,7 +67,7 @@ elif [ "$?" -ne 1 ]; then
   echo 'ERROR: changed-path matcher failed' >&2
   exit 2
 fi
-if grep -Eq '^(tests/blackbox/(installed_guest_proxy_relay\.py|fixtures/relay_h2_client\.go)$|proxy/|host-executor/|jobs/|scripts/build_hyperlight_jobs\.py$|tests/proxy_contracts/|tests/test_proxy_rust_coord_fixture\.py$|scripts/((cargo_with_space|rust_cache_command)\.sh|prune_ci_cargo_cache\.py|cargo_cache_source_times\.py)$|\.github/workflows/(proxy-rust|guest-test-inputs|ci)\.yml$)' "$RUNNER_TEMP/changed-paths"; then
+if grep -Eq '^(tests/blackbox/(installed_guest_proxy_relay\.py|fixtures/relay_h2_client\.go)$|proxy/|host-executor/|jobs/|scripts/build_hyperlight_jobs\.py$|tests/proxy_contracts/|tests/test_proxy_rust_coord_fixture\.py$|scripts/((cargo_with_space|rust_cache_command|build_host_packages)\.sh|prune_ci_cargo_cache\.py|cargo_cache_source_times\.py|(acquire_runsc|build_runsc|qualify_runsc_host_uds|qualify_runsc_nofollow)\.sh|(check_runsc_sentry|probe_runsc_nofollow)\.py)$|scripts/gvisor/(portforward|host-uds-paths)\.patch$|\.github/workflows/(proxy-rust|guest-test-inputs|ci)\.yml$)' "$RUNNER_TEMP/changed-paths"; then
   echo 'rust=true' >> "$GITHUB_OUTPUT"
 elif [ "$?" -ne 1 ]; then
   echo 'ERROR: changed-path matcher failed' >&2
@@ -79,7 +79,7 @@ elif [ "$?" -ne 1 ]; then
   echo 'ERROR: changed-path matcher failed' >&2
   exit 2
 fi
-if grep -Eq '^(proxy/coord(-client)?/|cli/tests/test_coord_mcp_adapter.py$|tests/proxy_contracts/test_work_timeline.py$|host-executor/|jobs/|scripts/(rust_cache_command\.sh|prune_ci_cargo_cache\.py|cargo_cache_source_times\.py)$|\.github/workflows/(proxy-rust|guest-test-inputs|ci)\.yml$|vm/|proxy/src/(jobs|host_platform|host_boot/|desktop_|provider_stream)|tests/reference/safeyolo/(vm|runtime_identity|platform/(darwin|__init__))|cli/tests/test_vm_(control|diagnostics))' "$RUNNER_TEMP/changed-paths"; then
+if grep -Eq '^(proxy/coord(-client)?/|cli/tests/test_coord_mcp_adapter.py$|tests/proxy_contracts/test_work_timeline.py$|host-executor/|jobs/|scripts/((rust_cache_command|build_host_packages)\.sh|prune_ci_cargo_cache\.py|cargo_cache_source_times\.py)$|\.github/workflows/(proxy-rust|guest-test-inputs|ci)\.yml$|vm/|proxy/src/(jobs|host_platform|host_boot/|desktop_|provider_stream)|tests/reference/safeyolo/(vm|runtime_identity|platform/(darwin|__init__))|cli/tests/test_vm_(control|diagnostics))' "$RUNNER_TEMP/changed-paths"; then
   echo 'macos=true' >> "$GITHUB_OUTPUT"
 elif [ "$?" -ne 1 ]; then
   echo 'ERROR: changed-path matcher failed' >&2
