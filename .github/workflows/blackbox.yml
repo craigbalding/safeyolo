@@ -53,10 +53,13 @@ jobs:
           PUSH_RUN: ${{ github.event.workflow_run.id }}
           PUSH_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
         run: |
-          publication_only=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PUSH_RUN/attempts/$PUSH_ATTEMPT/jobs?per_page=100" \
+          if ! publication_only=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PUSH_RUN/attempts/$PUSH_ATTEMPT/jobs?per_page=100" \
             --jq '[.jobs[] | select(.name == "Select affected native builds and tests" and .conclusion == "success")
                   | (.steps // [])[] | select(.name == "Static publication needs no native smoke")]
-                  | length == 1 and .[0].conclusion == "success"')
+                  | length == 1 and .[0].conclusion == "success"'); then
+            echo 'Cannot verify publication-only scope. Keep native merge smoke.' >&2
+            publication_only=false
+          fi
           printf 'publication_only=%s\n' "$publication_only" >> "$GITHUB_OUTPUT"
 
   claude-event:

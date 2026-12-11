@@ -419,7 +419,7 @@ def test_native_merge_smoke_scope_uses_complete_publication_diff(tmp_path, paths
 
 @pytest.mark.parametrize(("selector", "marker", "expected"), [
     ("success", "success", "true"), ("success", "skipped", "false"),
-    ("success", None, "false"), ("failure", "success", "false"),
+    ("success", None, "false"), ("failure", "success", "false"), (None, None, "false"),
 ])
 def test_blackbox_checks_attested_native_push_for_publication_skip(tmp_path, selector, marker, expected):
     workflow = yaml.safe_load((ROOT / ".github/workflows/blackbox.yml").read_text())
@@ -441,14 +441,18 @@ set -eu
 test "$1" = api
 test "$2" = 'repos/craigbalding/safeyolo/actions/runs/15/attempts/2/jobs?per_page=100'
 test "$3" = --jq
+if test "$FIXTURE_LOOKUP_FAILURE" = true; then exit 1; fi
 exec jq -r "$4" "$FIXTURE_JOBS"
 ''')
     github.chmod(0o755)
     output = tmp_path / "scope-output"
     env = os.environ | {"PATH": f"{tmp_path}:{os.environ['PATH']}", "FIXTURE_JOBS": str(response),
+                        "FIXTURE_LOOKUP_FAILURE": str(selector is None).lower(),
                         "GITHUB_OUTPUT": str(output), "GITHUB_REPOSITORY": "craigbalding/safeyolo",
                         "PUSH_RUN": "15", "PUSH_ATTEMPT": "2"}
     result = subprocess.run(["bash", "-e", "-c", witness["run"]], env=env,
                             capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stderr
     assert output.read_text() == f"publication_only={expected}\n"
+    if selector is None:
+        assert "Keep native merge smoke" in result.stderr

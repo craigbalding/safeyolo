@@ -123,6 +123,12 @@ from pathlib import Path
 endpoint = sys.argv[-1].removeprefix("repos/craigbalding/safeyolo/")
 with open(os.environ["API_CALLS"], "a") as calls: calls.write(endpoint + "\\n")
 if os.environ.get("API_FAILURE"): raise SystemExit(37)
+supports_escapes = os.environ.get("GH_LOG_ESCAPES") == "true"
+if endpoint == "--help":
+    print("--allow-escape-sequences" if supports_escapes else "GitHub API options")
+    raise SystemExit(0)
+if endpoint.endswith("/logs") and ("--allow-escape-sequences" in sys.argv) != supports_escapes:
+    raise SystemExit(2)
 value = json.loads(Path(os.environ["API_ROUTES"]).read_text())[endpoint]
 print(value if isinstance(value, str) else json.dumps(value))
 """
@@ -179,7 +185,9 @@ print(value if isinstance(value, str) else json.dumps(value))
     }
 
 
-def test_same_parent_tree_reuses_exact_completed_attempt_without_actions_pr_field(push):
+@pytest.mark.parametrize("supports_escapes", ["false", "true"])
+def test_same_parent_tree_reuses_exact_completed_attempt_without_actions_pr_field(push, supports_escapes):
+    push["environment"]["GH_LOG_ESCAPES"] = supports_escapes
     selected, result = push["run"]()
     assert selected == {"reuse_linux": "true", "reuse_macos": "true"}
     assert "/actions/runs/20/attempts/2" in result.stdout
@@ -206,6 +214,7 @@ def test_same_parent_tree_reuses_exact_completed_attempt_without_actions_pr_fiel
         "api-failure",
         "comparison",
         "missing-logs",
+        "unrelated-log-group",
         "selector",
     ],
 )
@@ -241,6 +250,9 @@ def test_unproved_validation_keeps_normal_jobs(push, case):
         push["routes"]["actions/jobs/40/logs"] = push["routes"]["actions/jobs/40/logs"].replace(push["base"], push["pr_head"])
     elif case == "missing-logs":
         push["routes"]["actions/jobs/40/logs"] = "BASE: " + push["base"]
+    elif case == "unrelated-log-group":
+        push["routes"]["actions/jobs/40/logs"] = push["routes"]["actions/jobs/40/logs"].replace(
+            "Run bash scripts/select_native_checks.sh", "Run an unrelated command")
     elif case == "selector":
         push["jobs"][0]["conclusion"] = "failure"
     assert push["run"]()[0] == {"reuse_linux": "false", "reuse_macos": "false"}

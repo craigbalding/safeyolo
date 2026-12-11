@@ -87,13 +87,17 @@ def selector_base(logs: str) -> str:
     # Read the Actions-written environment header before the command starts.
     # Product output after endgroup cannot supply comparison authority.
     logs = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", logs).replace("\r\n", "\n")
-    groups = re.findall(r"##\[group\]Run [^\n]+\n(.*?)##\[endgroup\]", logs, re.S)
-    headers = [(re.findall(r"^.*?\sBASE: ([0-9a-f]{40})\s*$", group, re.M),
-                re.findall(r"^.*?\sEVENT: (\w+)\s*$", group, re.M)) for group in groups]
-    selected = [(bases[0], events[0]) for bases, events in headers if len(bases) == len(events) == 1]
-    if len(selected) != 1 or selected[0][1] != "pull_request":
+    groups = re.findall(
+        r"^[^\n]*##\[group\]Run bash scripts/select_native_checks\.sh[ \t]*\n"
+        r"(.*?)^[^\n]*##\[endgroup\][ \t]*$", logs, re.M | re.S,
+    )
+    if len(groups) != 1:
         raise ValueError("original selector event base is unavailable")
-    return selected[0][0]
+    bases = re.findall(r"^.*?\sBASE: ([0-9a-f]{40})\s*$", groups[0], re.M)
+    events = re.findall(r"^.*?\sEVENT: (\w+)\s*$", groups[0], re.M)
+    if len(bases) != 1 or events != ["pull_request"]:
+        raise ValueError("original selector event base is unavailable")
+    return bases[0]
 
 
 def same_comparison(context: dict, pr: dict, jobs: list[dict]) -> bool:
@@ -101,7 +105,12 @@ def same_comparison(context: dict, pr: dict, jobs: list[dict]) -> bool:
     selectors = [job for job in jobs if successful_job([job], job["name"], witnesses, pr["merged_at"])]
     if len(selectors) != 1:
         return False
-    logs = capture("gh", "api", "--allow-escape-sequences", f"repos/{REPOSITORY}/actions/jobs/{selectors[0]['id']}/logs").decode("utf-8")
+    log_options = ()
+    # Captured log bytes never reach the terminal. Newer gh versions require
+    # this flag for ANSI-bearing responses, while older versions reject it.
+    if b"--allow-escape-sequences" in capture("gh", "api", "--help"):
+        log_options = ("--allow-escape-sequences",)
+    logs = capture("gh", "api", *log_options, f"repos/{REPOSITORY}/actions/jobs/{selectors[0]['id']}/logs").decode("utf-8")
     original_base = selector_base(logs)
     revisions = (original_base, pr["head"]["sha"])
     missing = [revision for revision in revisions
