@@ -20,6 +20,27 @@ NATIVE_CONTRACT_TESTS = (
 
 CHECKS = ("cli", "addons", "lint", "site")
 ASSURANCE_CHECKER_PATHS = ("tools/assurance/check.py", "tools/assurance/test_check.py")
+STATIC_SITE_SUFFIXES = {".md", ".html", ".css", ".js", ".svg", ".png", ".jpg", ".jpeg", ".gif", ".ico", ".webp", ".woff", ".woff2"}
+
+
+def select_codeql(diff: bytes, event: str) -> bool:
+    """Only a complete push of regular static-site files can omit Python analysis."""
+    changes = diff.split(b"\0")
+    if event != "push" or not diff or changes[-1] or len(changes) % 2 != 1:
+        return True
+    for header, raw_path in zip(changes[:-1:2], changes[1::2]):
+        fields = header.split()
+        if len(fields) != 5 or not fields[0].startswith(b":"):
+            return True
+        modes = (fields[0][1:], fields[1])
+        if modes == (b"000000", b"000000") or any(
+            mode not in (b"000000", b"100644", b"100755") for mode in modes
+        ):
+            return True
+        path = raw_path.decode("utf-8", errors="surrogateescape")
+        if not path.startswith(("site/", "website/")) or Path(path).suffix not in STATIC_SITE_SUFFIXES:
+            return True
+    return False
 
 
 def git_file(revision: str, path: str) -> bytes:
@@ -127,19 +148,22 @@ def select(paths: list[str], base: str, head: str) -> dict[str, bool]:
     return selected
 
 
-def changed_paths(event: str, base: str, head: str) -> tuple[list[str], str]:
+def changed_paths(event: str, base: str, head: str, *, codeql: bool = False) -> tuple[list[str], str, bytes]:
     paths: list[str] = []
+    diff = b""
     reason = "full integration trigger or incomplete change data"
     if event in ("push", "pull_request") and base and set(base) != {"0"}:
         revisions = [f"{base}...{head}"] if event == "pull_request" else [base, head]
-        result = subprocess.run(["git", "diff", "--no-renames", "--name-only", "-z", *revisions],
+        result = subprocess.run(["git", "diff", "--no-renames", "--raw" if codeql else "--name-only", "-z", *revisions],
                                 capture_output=True, check=False)
         if result.returncode == 0:
-            paths = result.stdout.decode("utf-8", errors="surrogateescape").split("\0")[:-1]
+            diff = result.stdout
+            records = diff.decode("utf-8", errors="surrogateescape").split("\0")[:-1]
+            paths = records[1::2] if codeql else records
             reason = "complete candidate diff" if paths else reason
         else:
-            print("Cannot read the complete diff; retain all general CI checks.")
-    return paths, reason
+            print("Cannot read the complete diff; retain analysis and checks.")
+    return paths, reason, diff
 
 
 def main() -> None:
@@ -148,6 +172,7 @@ def main() -> None:
     parser.add_argument("--base", default="")
     parser.add_argument("--head", default="HEAD")
     parser.add_argument("--output", type=Path)
+    parser.add_argument("--codeql", action="store_true", help="Select Python analysis for the CodeQL job")
     parser.add_argument("--native-paths", type=Path,
                         help="Refine the native workflow's complete changed-path file")
     parser.add_argument("--workflow-comparison-only", action="store_true",
@@ -163,8 +188,10 @@ def main() -> None:
         return
     if args.output is None:
         parser.error("--output is required for general CI selection")
-    paths, reason = changed_paths(args.event, args.base, args.head)
-    if args.workflow_comparison_only:
+    paths, reason, diff = changed_paths(args.event, args.base, args.head, codeql=args.codeql)
+    if args.codeql:
+        result = {"analyze": select_codeql(diff, args.event)}
+    elif args.workflow_comparison_only:
         result = {"yaml": ".github/workflows/ci.yml" in paths}
     else:
         base = args.base
