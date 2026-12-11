@@ -1273,8 +1273,8 @@ def test_platform_changes_add_relevant_macos_checks_without_full_contract_matrix
         "rust", "linux", "macos", "guest", "executor", "hyperlight", "storage_components_only", "storage_callers", "policy",
         "coord", "coord_source", "policy_tests", "policy_source", "circuit_tests", "circuit_unit_tests",
         "coord_tests", "project",
-        "project_source", "project_tests", "project_launch_tests",
-        "reuse_linux", "reuse_macos", "pending_ubuntu", "pending_macos",
+        "project_source", "project_tests", "project_launch_tests", "guest_verifier", "gateway_tests",
+        "reuse_linux", "reuse_macos", "reuse_hyperlight", "pending_ubuntu", "pending_macos",
     }
     assert not any("download-artifact@" in step.get("uses", "") for step in job["steps"])
     assert job["runs-on"] == "macos-latest"
