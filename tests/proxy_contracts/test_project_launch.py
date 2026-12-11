@@ -523,7 +523,9 @@ def test_factory_launch_retains_room_brief_review_and_explicit_start_boundary(tm
     from tests.proxy_contracts.test_native_factory_cli import prepared, roles
     from tests.proxy_contracts.test_native_project_cli import manifest
 
-    with prepared(tmp_path, _binary_cache, source_fixture=True, link_binaries=True) as (instance, _):
+    with prepared(tmp_path, _binary_cache, source_fixture=True, link_binaries=True,
+                  guest_binaries=("safeyolo-coord",)) as (instance, _):
+        assert not (instance.root / "assets/guest/safeyolo-guest").exists()
         paused = tmp_path / "paused.json"
         paused.write_text('{"mode":"on_demand","paused":true}')
         names = ("fixture-relay", "fixture-forge", "fixture-lens")

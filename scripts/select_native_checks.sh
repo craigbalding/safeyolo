@@ -3,7 +3,7 @@
 set -e
 
 full_selection() {
-  for check in rust guest macos linux executor policy_tests coord_tests; do echo "$check=true" >> "$GITHUB_OUTPUT"; done
+  for check in rust guest macos linux executor policy_tests coord_tests project_tests project_launch_tests; do echo "$check=true" >> "$GITHUB_OUTPUT"; done
 }
 fail_selection() {
   echo "Cannot select native checks: $*" >&2
@@ -21,11 +21,13 @@ fi
 if [ ! -s "$RUNNER_TEMP/changed-paths" ]; then exit 0; fi
 policy_only=true
 coord_only=true
+project_only=true
+project_source=false
 storage_components_only=true
 storage_callers=false
 while IFS= read -r path; do
   case "$path" in
-    */Cargo.toml|*/Cargo.lock|.cargo/*|rust-toolchain*|proxy/rust-toolchain.toml|scripts/rust_build_identity.rs|scripts/cargo_with_space.sh|scripts/native_package.sh|scripts/select_ci_checks.py|scripts/select_native_checks.sh|.github/workflows/ci.yml|.github/workflows/proxy-rust.yml|.github/workflows/guest-test-inputs.yml)
+    */Cargo.toml|*/Cargo.lock|.cargo/*|rust-toolchain*|proxy/rust-toolchain.toml|scripts/rust_build_identity.rs|scripts/cargo_with_space.sh|scripts/native_package.sh|scripts/select_ci_checks.py|scripts/select_native_checks.sh|scripts/select_blackbox_artifacts.py|tools/review_evidence.py|.github/workflows/ci.yml|.github/workflows/proxy-rust.yml|.github/workflows/guest-test-inputs.yml)
       full_selection; exit 0 ;;
   esac
   case "$path" in
@@ -35,6 +37,11 @@ while IFS= read -r path; do
   case "$path" in
     proxy/coord-client/*|proxy/coord/*|cli/tests/test_coord_mcp_adapter.py|tests/proxy_contracts/test_work_timeline.py) ;;
     *) coord_only=false ;;
+  esac
+  case "$path" in
+    proxy/src/project/reconciliation.rs) project_source=true ;;
+    tests/proxy_contracts/test_native_project_cli.py|tests/proxy_contracts/test_project_reconciliation.py|tests/proxy_contracts/test_project_launch.py) ;;
+    *) project_only=false ;;
   esac
   case "$path" in
     proxy/src/flow_store/*|proxy/src/trace/*) storage_callers=true ;;
@@ -53,8 +60,23 @@ if grep -Eq '^(proxy/coord(-client)?/|cli/tests/test_coord_mcp_adapter.py$|tests
 elif [ "$?" -ne 1 ]; then
   echo 'ERROR: changed-path matcher failed' >&2; exit 2
 fi
+if grep -Eq '^(proxy/(src/project|project)/|tests/proxy_contracts/test_(native_project_cli|project_reconciliation).py$)' "$RUNNER_TEMP/changed-paths"; then
+  echo 'project_tests=true' >> "$GITHUB_OUTPUT"
+elif [ "$?" -ne 1 ]; then
+  echo 'ERROR: changed-path matcher failed' >&2; exit 2
+fi
+if grep -Eq '^(proxy/(src/project|project)/|tests/proxy_contracts/test_project_launch.py$)' "$RUNNER_TEMP/changed-paths"; then
+  echo 'project_launch_tests=true' >> "$GITHUB_OUTPUT"
+elif [ "$?" -ne 1 ]; then
+  echo 'ERROR: changed-path matcher failed' >&2; exit 2
+fi
 if [ "$policy_only" = true ]; then echo 'policy=true' >> "$GITHUB_OUTPUT"; exit 0; fi
 if [ "$coord_only" = true ]; then echo 'coord=true' >> "$GITHUB_OUTPUT"; exit 0; fi
+if [ "$project_only" = true ]; then
+  echo 'project=true' >> "$GITHUB_OUTPUT"
+  echo "project_source=$project_source" >> "$GITHUB_OUTPUT"
+  exit 0
+fi
 if [ "$storage_components_only" = true ]; then
   echo 'storage_components_only=true' >> "$GITHUB_OUTPUT"
   echo "storage_callers=$storage_callers" >> "$GITHUB_OUTPUT"

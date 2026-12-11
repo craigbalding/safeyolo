@@ -305,14 +305,32 @@ Cargo compiles every binary in a package for an integration target. An explicit
 An isolated `proxy/src/policy/budgets.rs` edit builds only `safeyolo-proxy`
 and runs the Agent API and CONNECT budget contracts. A Coord client edit runs
 the client library tests and the matching wire journeys. Website content adds
-its site check without changing the affected native route. Shared build inputs,
-mixed native changes and unknown paths retain the wider selected checks.
+its site check without changing the affected native route. Shared build inputs
+and mixed native changes retain the wider selected checks. Unknown paths fail
+selection through the existing required CI checks.
 Affected budget and direct MCP tests still run when shared code requires that
 wider build. They use its matching executables. Coord changes also retain the
 applicable macOS checks. Scheduled
 and manual integration runs keep the full contract coverage. A Linux guest
 Coord build can use `scripts/build_guest_command.sh --coord-only`; the default
 command still builds both guest executables.
+
+A project reconciliation source edit runs the project and launch contracts
+with the affected host CLI and proxy. Project test-only edits reuse verified
+matching host binaries. Both routes reuse a matching host and guest Coord pair
+for the source Factory fixture. When those inputs are unavailable, the job
+builds the missing host inputs and guest Coord only. These routes prepare no
+gVisor runtime, full guest command, host package or executor archive. Shared
+and mixed changes retain the wider selected builds and affected project tests.
+
+The shared classifier also recognizes the explicit ClusterFuzzLite build inputs
+and direct `fuzz/*_fuzzer.py` targets. The existing fuzz workflows own their
+runtime checks. Command Centre's listed Swift sources, tests and app assets
+belong to `command-centre/macos/test.sh` and `build-app.sh` on macOS. The listed
+`tests/nested-linux/` drivers retain their documented installed acceptance lanes.
+General CI runs lint for these inputs without unrelated Rust production. This
+selection does not establish their runtime qualification. Unlisted inputs still
+fail selection, including unknown files inside these directories.
 
 The installed CLI reads `config.toml` and `policy.toml` from its selected
 root. It selects that root's binaries, helper assets and process records.

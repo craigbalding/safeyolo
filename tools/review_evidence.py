@@ -42,12 +42,16 @@ def documentation(name: str) -> bool:
             and ("/" not in name or (name.startswith("docs/") and name != "docs/AGENTS.md")))
 
 
-def source_tree(repository: Path, commit: str, *, tests: bool) -> str:
+def source_tree(repository: Path, commit: str, *, tests: bool, paths: tuple[str, ...] = (), ignore_component_tests: bool = False) -> str:
     """Keep embedded unit tests and every build script in the build identity."""
     entries = git(repository, "ls-tree", "-rz", "--full-tree", revision(commit)).split(b"\0")
     selected = []
     for entry in filter(None, entries):
         name = entry.split(b"\t", 1)[1].decode()
+        if paths and not any(name == path or name.startswith(path + "/") for path in paths):
+            continue
+        if ignore_component_tests and name.startswith("proxy/component-tests/"):
+            continue
         if documentation(name):
             continue
         if not tests and name.startswith(("tests/", "cli/tests/", "proxy/tests/", "vm/Tests/")):

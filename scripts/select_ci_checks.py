@@ -9,6 +9,35 @@ import subprocess
 from pathlib import Path
 
 CHECKS = ("cli", "addons", "lint", "site", "codeql_tests")
+CLUSTERFUZZLITE_INPUTS = {
+    ".clusterfuzzlite/Dockerfile", ".clusterfuzzlite/build.sh",
+    ".clusterfuzzlite/project.yaml", ".clusterfuzzlite/pyproject.toml", ".clusterfuzzlite/uv.lock",
+}
+# These are the inputs of the existing Swift test and app build scripts.
+# An unlisted file does not acquire an owner merely by sharing their directory.
+COMMAND_CENTRE_INPUTS = {
+    "command-centre/macos/Info.plist", "command-centre/macos/build-app.sh", "command-centre/macos/test.sh",
+    "command-centre/macos/Resources/AppIcon.svg", "command-centre/macos/Resources/MenuBarTemplate.svg",
+    "command-centre/macos/Resources/README.md",
+    "command-centre/macos/Sources/App.swift", "command-centre/macos/Sources/Client.swift",
+    "command-centre/macos/Sources/Connection.swift", "command-centre/macos/Sources/Controller.swift",
+    "command-centre/macos/Sources/Credentials.swift", "command-centre/macos/Sources/Diagnostics.swift",
+    "command-centre/macos/Sources/Models.swift", "command-centre/macos/Sources/SecurityNotifications.swift",
+    "command-centre/macos/Sources/UI.swift", "command-centre/macos/Tests/ConnectionTests.swift",
+    "command-centre/macos/Tests/CredentialStartupTests.swift", "command-centre/macos/Tests/KeychainProbe.swift",
+    "command-centre/macos/Tests/ModelTests.swift", "command-centre/macos/Tests/OperatorContextTests.swift",
+    "command-centre/macos/Tests/SupportTests.swift",
+}
+NESTED_LINUX_INPUTS = {
+    "tests/nested-linux/acceptance.sh", "tests/nested-linux/flow_probe.py",
+    "tests/nested-linux/mcp_probe.py", "tests/nested-linux/live_mount_backend_proof.py",
+    "tests/nested-linux/launcher_acceptance.py", "tests/nested-linux/operator_coord_acceptance.py",
+}
+AGENT_INSTRUCTION_INPUTS = {
+    f"{client}/skills/{skill}"
+    for client in (".agents", ".claude")
+    for skill in ("human-acceptance", "operator-ux", "readme-usability", "safeyolo-commission")
+}
 CODEQL_INPUTS = {
     ".github/workflows/codeql.yml",
     ".github/codeql/codeql-config.yml",
@@ -17,6 +46,11 @@ CODEQL_INPUTS = {
     "scripts/check_codeql.py",
     "tests/test_codeql_selection.py",
     "tests/test_check_codeql.py",
+}
+PROJECT_CONTRACTS = {
+    "tests/proxy_contracts/test_native_project_cli.py",
+    "tests/proxy_contracts/test_project_reconciliation.py",
+    "tests/proxy_contracts/test_project_launch.py",
 }
 # The general workflow tests the Python CLI, packaging, addons and workflow
 # callers under these components. Native jobs retain their own build selection.
@@ -79,6 +113,7 @@ NATIVE_FILES = {
     "scripts/rust_build_identity.rs", "scripts/cargo_with_space.sh", "scripts/rust_cache_command.sh",
     "scripts/prune_ci_cargo_cache.py", "scripts/cargo_cache_source_times.py",
     "scripts/select_ci_checks.py", "scripts/select_native_checks.sh",
+    "scripts/select_blackbox_artifacts.py", "tools/review_evidence.py",
     "scripts/acquire_runsc.sh", "scripts/build_runsc.sh", "scripts/check_runsc_sentry.py",
     "scripts/probe_runsc_nofollow.py", "scripts/qualify_runsc_host_uds.sh", "scripts/qualify_runsc_nofollow.sh",
     "scripts/gvisor/portforward.patch", "scripts/gvisor/host-uds-paths.patch",
@@ -112,6 +147,13 @@ def select(paths: list[str]) -> dict[str, bool]:
     for path in paths:
         if "\n" in path or "\r" in path:
             raise ValueError(f"unclassified CI input {path!r}; changed-path records require one line per path")
+        if path in PROJECT_CONTRACTS or path in CLUSTERFUZZLITE_INPUTS or (
+            path.endswith("_fuzzer.py") and Path(path).parent == Path("fuzz")
+        ) or path in COMMAND_CENTRE_INPUTS or path in NESTED_LINUX_INPUTS:
+            # Separate workflows and documented acceptance lanes own runtime
+            # checks. General lint must not request unrelated Rust producers.
+            selected["lint"] = True
+            continue
         if path in CODEQL_INPUTS:
             selected["codeql_tests"] = True
             selected["lint"] = True
@@ -121,7 +163,9 @@ def select(paths: list[str]) -> dict[str, bool]:
             continue
         if path.startswith("site/"):
             continue
-        if path.startswith("docs/") or path in ("README.md", "SECURITY.md", "AGENTS.md"):
+        if path.startswith("docs/") or path in (
+            "README.md", "SECURITY.md", "AGENTS.md", "CLAUDE.md", "tests/README.md",
+        ) or path in AGENT_INSTRUCTION_INPUTS:
             selected["lint"] = True
         elif path.startswith("proxy/") and path.endswith(".rs"):
             # Native jobs own compiled contracts and core-control proof. The

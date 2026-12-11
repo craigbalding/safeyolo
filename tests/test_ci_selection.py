@@ -62,7 +62,8 @@ def run_native(root, base, event="pull_request"):
     return dict(line.split("=", 1) for line in output.read_text().splitlines()) if output.exists() else {}
 
 
-def assert_no_native_producers(native, event, selector_failed=False):
+def native_producers(native, event, selector_failed=False):
+    admitted = []
     jobs = yaml.safe_load((ROOT / ".github/workflows/proxy-rust.yml").read_text())["jobs"]
     for name, job in jobs.items():
         if name == "native-changes":
@@ -73,7 +74,13 @@ def assert_no_native_producers(native, event, selector_failed=False):
         condition = condition.replace("!cancelled()", "True").replace("!failure()", repr(not selector_failed))
         condition = condition.replace("github.event_name", repr(event)).replace("github.event.action", "'synchronize'")
         condition = condition.replace("!inputs.packages_only", "True")
-        assert not eval(condition.replace("&&", "and").replace("||", "or"), {"__builtins__": {}}, {}), name
+        if eval(condition.replace("&&", "and").replace("||", "or"), {"__builtins__": {}}, {}):
+            admitted.append(name)
+    return admitted
+
+
+def assert_no_native_producers(native, event, selector_failed=False):
+    assert native_producers(native, event, selector_failed) == []
 
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
@@ -132,12 +139,12 @@ def test_codeql_inputs_select_focused_checks_without_native_producers(history, p
     (["website/index.html"], {}),
     (["proxy/src/policy/budgets.rs", "proxy/src/http.rs"], {"rust": "true", "policy_tests": "true"}),
     (["proxy/coord-client/src/coord_tools.rs", "proxy/src/http.rs"], {"rust": "true", "coord_tests": "true", "macos": "true"}),
-    (["proxy/src/flow_store/Cargo.toml"], dict.fromkeys(("rust", "guest", "macos", "linux", "executor", "policy_tests", "coord_tests"), "true")),
-    (["proxy/coord/Cargo.toml"], dict.fromkeys(("rust", "guest", "macos", "linux", "executor", "policy_tests", "coord_tests"), "true")),
+    (["proxy/src/flow_store/Cargo.toml"], dict.fromkeys(("rust", "guest", "macos", "linux", "executor", "policy_tests", "coord_tests", "project_tests", "project_launch_tests"), "true")),
+    (["proxy/coord/Cargo.toml"], dict.fromkeys(("rust", "guest", "macos", "linux", "executor", "policy_tests", "coord_tests", "project_tests", "project_launch_tests"), "true")),
     (["site/index.md"], {}),
-    (["proxy/Cargo.lock"], dict.fromkeys(("rust", "guest", "macos", "linux", "executor", "policy_tests", "coord_tests"), "true")),
+    (["proxy/Cargo.lock"], dict.fromkeys(("rust", "guest", "macos", "linux", "executor", "policy_tests", "coord_tests", "project_tests", "project_launch_tests"), "true")),
     (["unclassified-build-input"], None),
-    (["scripts/select_ci_checks.py"], dict.fromkeys(("rust", "guest", "macos", "linux", "executor", "policy_tests", "coord_tests"), "true")),
+    (["scripts/select_ci_checks.py"], dict.fromkeys(("rust", "guest", "macos", "linux", "executor", "policy_tests", "coord_tests", "project_tests", "project_launch_tests"), "true")),
     ([".github/workflows/unknown.yml"], None),
     (["scripts/unknown_checker.py"], None),
     (["tests/codeql/unknown.py"], None),
@@ -295,7 +302,8 @@ def test_explicit_integration_triggers_keep_full_coverage(history, event):
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
 @pytest.mark.parametrize("case", ["missing-base", "zero-base", "unreadable-diff", "unclassified", "unclassified-script",
-                                  "shared-before-unknown", "unknown-before-shared", "unclassified-manifest"])
+                                  "shared-before-unknown", "unknown-before-shared", "unclassified-manifest",
+                                  "fuzz-helper", "fuzz-config", "command-centre-input", "agent-skill", "nested-input"])
 def test_unknown_comparison_or_scope_fails_selectors_and_required_checks(history, event, case):
     root, base = history
     paths = ["website/index.html"]
@@ -307,6 +315,15 @@ def test_unknown_comparison_or_scope_fails_selectors_and_required_checks(history
         paths.append("unknown-component/Cargo.toml")
     if case == "unclassified-script":
         paths.append("scripts/unknown_checker.py")
+    unknown_owned_directory = {
+        "fuzz-helper": "fuzz/unclassified.py",
+        "fuzz-config": ".clusterfuzzlite/local-secret-override.yaml",
+        "command-centre-input": "command-centre/macos/Sources/Unclassified.swift",
+        "agent-skill": ".agents/skills/unclassified",
+        "nested-input": "tests/nested-linux/unclassified.py",
+    }
+    if case in unknown_owned_directory:
+        paths.extend(["fuzz/utils_fuzzer.py", unknown_owned_directory[case]])
     for path in paths:
         changed = root / path
         changed.parent.mkdir(parents=True, exist_ok=True)
@@ -361,7 +378,7 @@ def test_known_shared_and_component_inputs_keep_their_general_consumers(history,
 @pytest.mark.parametrize("event", ["push", "pull_request"])
 @pytest.mark.parametrize("path", [
     "install.sh", "scripts/check_doc_constants.py", "config/policy.yaml",
-    "cli/src/safeyolo/config.py", "scripts/check_doc_links.py", "tools/review_evidence.py",
+    "cli/src/safeyolo/config.py", "scripts/check_doc_links.py",
     "tests/conftest.py", ".github/workflows/blackbox-changes.yml",
     "contrib/HOST_SCRIPT_GUIDE.md", "examples/coord/assess.py", "guest/resolve_inputs.py",
 ])
@@ -395,9 +412,13 @@ def test_general_only_inputs_pass_both_callers_and_required_guards(history, path
     ("scripts/check_doc_constants.py", "scripts/build_runsc.sh", {"rust": "true"}),
     ("config/policy.yaml", "scripts/build_host_packages.sh", {"rust": "true", "macos": "true"}),
     ("scripts/check_doc_constants.py", "scripts/native_package.sh",
-     dict.fromkeys(("rust", "guest", "macos", "linux", "executor", "policy_tests", "coord_tests"), "true")),
+     dict.fromkeys(("rust", "guest", "macos", "linux", "executor", "policy_tests", "coord_tests", "project_tests", "project_launch_tests"), "true")),
     ("scripts/check_doc_constants.py", "proxy/Cargo.lock",
-     dict.fromkeys(("rust", "guest", "macos", "linux", "executor", "policy_tests", "coord_tests"), "true")),
+     dict.fromkeys(("rust", "guest", "macos", "linux", "executor", "policy_tests", "coord_tests", "project_tests", "project_launch_tests"), "true")),
+    ("config/policy.yaml", "tools/review_evidence.py",
+     dict.fromkeys(("rust", "guest", "macos", "linux", "executor", "policy_tests", "coord_tests", "project_tests", "project_launch_tests"), "true")),
+    ("config/policy.yaml", "scripts/select_blackbox_artifacts.py",
+     dict.fromkeys(("rust", "guest", "macos", "linux", "executor", "policy_tests", "coord_tests", "project_tests", "project_launch_tests"), "true")),
 ])
 def test_general_and_native_inputs_keep_the_union_of_their_consumers(history, general_path, native_path, expected, event):
     root, base = history
@@ -430,6 +451,38 @@ def test_complete_empty_comparison_is_not_an_unknown_change(history):
     assert set(selected.values()) == {"false"}
     assert json.loads(output)["reason"] == "complete candidate diff"
     assert run_native(root, base) == {}
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request"])
+@pytest.mark.parametrize("path", [
+    ".clusterfuzzlite/Dockerfile", ".clusterfuzzlite/build.sh", ".clusterfuzzlite/project.yaml",
+    ".clusterfuzzlite/pyproject.toml", ".clusterfuzzlite/uv.lock",
+    "fuzz/credential_guard_fuzzer.py", "fuzz/pattern_scanner_fuzzer.py", "fuzz/utils_fuzzer.py",
+    "fuzz/new_fixture_fuzzer.py", "command-centre/macos/Sources/UI.swift",
+    "command-centre/macos/Tests/ConnectionTests.swift", "command-centre/macos/Resources/AppIcon.svg",
+    "command-centre/macos/test.sh", "CLAUDE.md", "tests/README.md",
+    ".agents/skills/operator-ux", ".claude/skills/human-acceptance",
+    "tests/nested-linux/acceptance.sh", "tests/nested-linux/operator_coord_acceptance.py",
+])
+@pytest.mark.parametrize("with_budget", [False, True])
+def test_separate_check_inputs_preserve_focused_native_consumers(history, event, path, with_budget):
+    root, base = history
+    paths = [path, "proxy/src/policy/budgets.rs"] if with_budget else [path]
+    for changed_path in paths:
+        changed = root / changed_path
+        changed.parent.mkdir(parents=True, exist_ok=True)
+        changed.write_text("candidate\n")
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "owned separate check input")
+    selected, _ = run_general(root, base, event)
+    assert selected == {"cli": "false", "addons": "false", "lint": "true", "site": "false", "codeql_tests": "false"}
+    native = run_native(root, base, event)
+    if with_budget:
+        assert native == {"policy": "true", "policy_tests": "true"}
+        assert native_producers(native, event) == ["policy-control"]
+    else:
+        assert native == {}
+        assert_no_native_producers(native, event)
 
 
 def test_truncated_diff_records_fail_the_actual_general_selector_step(history, monkeypatch):
@@ -575,3 +628,58 @@ if sys.argv[1] == "test":
     assert result.returncode == (29 if failure == "component" or failure == "caller" and caller_change else 0)
     assert not any("build_guest_command" in step.get("run", "") or "build_host_packages" in step.get("run", "")
                    for step in job["steps"])
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request"])
+@pytest.mark.parametrize("path,tests,source", [
+    ("proxy/src/project/reconciliation.rs", {"project_tests", "project_launch_tests"}, True),
+    ("tests/proxy_contracts/test_project_reconciliation.py", {"project_tests"}, False),
+    ("tests/proxy_contracts/test_native_project_cli.py", {"project_tests"}, False),
+    ("tests/proxy_contracts/test_project_launch.py", {"project_launch_tests"}, False),
+])
+def test_project_changes_select_only_the_required_project_producer(history, event, path, tests, source):
+    root, base = history
+    changed = root / path
+    changed.parent.mkdir(parents=True, exist_ok=True)
+    changed.write_text("candidate\n")
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "project contract change")
+    selected = run_native(root, base, event)
+    assert selected == {"project": "true", "project_source": str(source).lower(),
+                        **dict.fromkeys(tests, "true")}
+    assert native_producers(selected, event) == ["project-contracts"]
+    assert run_general(root, base, event)[0] == {
+        "cli": "false", "addons": "false", "lint": "true", "site": "false", "codeql_tests": "false"}
+    steps = yaml.safe_load((ROOT / ".github/workflows/proxy-rust.yml").read_text())["jobs"]["project-contracts"]["steps"]
+    commands = "\n".join(step.get("run", "") for step in steps)
+    assert "--bin safeyolo --bin safeyolo-proxy" in commands
+    assert "build_guest_command.sh --coord-only" in commands
+    assert "--with-guest-coord" in commands
+    assert "acquire_runsc" not in commands and "build_host_packages" not in commands
+    assert "build_host_executor" not in commands
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request"])
+@pytest.mark.parametrize("other", ["proxy/Cargo.lock", "proxy/src/http.rs"])
+def test_project_launch_witness_remains_after_shared_or_mixed_builds(history, event, other):
+    root, base = history
+    for path in (other, "tests/proxy_contracts/test_project_launch.py"):
+        changed = root / path
+        changed.parent.mkdir(parents=True, exist_ok=True)
+        changed.write_text("candidate\n")
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "shared project launch change")
+    selected = run_native(root, base, event)
+    assert selected["rust"] == selected["project_launch_tests"] == "true"
+    admitted = native_producers(selected, event)
+    assert "focused-pr" in admitted and "project-contracts" not in admitted
+    if other.endswith("Cargo.lock"):
+        assert "host-executor" in admitted and "macos-pr" in admitted
+    else:
+        assert "host-executor" not in admitted
+    steps = yaml.safe_load((ROOT / ".github/workflows/proxy-rust.yml").read_text())["jobs"]["focused-pr"]["steps"]
+    build = next(step for step in steps if step.get("id") == "linux_host_inputs")
+    launch = next(step for step in steps if step.get("name") == "Test affected project launch contracts after a shared build")
+    assert steps.index(build) < steps.index(launch)
+    assert "tests/proxy_contracts/test_project_launch.py" in launch["run"]
+    assert " build " not in launch["run"]

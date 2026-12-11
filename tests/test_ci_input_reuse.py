@@ -34,11 +34,13 @@ def input_template(tmp_path_factory, request):
     tmp_path = tmp_path_factory.mktemp(f"native-input-{request.param}")
     source = tmp_path / "source"
     (source / "scripts").mkdir(parents=True)
-    for name in ("select_blackbox_artifacts.py", "build_host_packages.py", "native_package.sh"):
+    for name in ("select_blackbox_artifacts.py", "build_host_packages.py", "native_package.sh", "build_guest_command.sh"):
         shutil.copy2(ROOT / "scripts" / name, source / "scripts" / name)
     for tree in ("proxy", "guest/command"):
         (source / tree).mkdir(parents=True)
         shutil.copy2(ROOT / tree / "Cargo.lock", source / tree / "Cargo.lock")
+    (source / "tools").mkdir()
+    shutil.copy2(ROOT / "tools/review_evidence.py", source / "tools/review_evidence.py")
     (source / ".gitignore").write_text("__pycache__/\nproxy/target/\nguest/command/target/\n")
     for command in (("git", "init", "-q"), ("git", "add", "."),
                     ("git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test",
@@ -59,7 +61,8 @@ def input_template(tmp_path_factory, request):
         "with open(os.environ['API_CALLS'], 'a') as calls: calls.write(endpoint + '\\n')\n"
         "if os.environ.get('API_FAILURE') == 'true': raise SystemExit(37)\n"
         "if endpoint.endswith('/zip'):\n"
-        "    sys.stdout.buffer.write(pathlib.Path(os.environ['ARTIFACT_ZIP']).read_bytes())\n"
+        "    archive = json.loads(os.environ.get('ARTIFACT_ZIPS', '{}')).get(endpoint, os.environ['ARTIFACT_ZIP'])\n"
+        "    sys.stdout.buffer.write(pathlib.Path(archive).read_bytes())\n"
         "else:\n"
         "    print(json.dumps(json.loads(pathlib.Path(os.environ['API_ROUTES']).read_text())[endpoint]))\n",
     )
@@ -109,7 +112,8 @@ def input_template(tmp_path_factory, request):
     arch = environment["INPUT_PLATFORM"].split("-")[1]
     name = f"linux-{kind}-{arch}-production"
     run_record = {"id": 10, "head_sha": revision, "head_branch": "master", "path": ".github/workflows/ci.yml",
-                  "event": "schedule", "run_attempt": 1, "status": "completed", "conclusion": "success"}
+                  "event": "schedule", "run_attempt": 1, "status": "completed", "conclusion": "success",
+                  "head_repository": {"full_name": selection.REPOSITORY}}
     job = {"id": 100, "name": f"guest-inputs ({arch}) / build", "runner_name": "producer",
            "status": "completed", "conclusion": "success",
            "started_at": "2026-01-01T00:00:00Z", "completed_at": "2027-01-01T00:00:00Z"}
@@ -463,3 +467,187 @@ def test_guest_producer_zip_members_allow_reuse_or_legacy_build(inputs, tmp_path
         assert result.returncode != 0, result.stdout
         assert not outputs.exists()
         assert not data["directory"].exists()
+
+
+@pytest.mark.parametrize("input_template", ["host"], indirect=True)
+@pytest.mark.parametrize("kind,path,allowed", [
+    ("proxy", "tests/proxy_contracts/test_circuit_reload.py", True),
+    ("proxy", "proxy/component-tests/circuits/config.rs", True),
+    ("proxy", "proxy/src/circuits/config.rs", False),
+    ("proxy", "docs/AGENTS.md", False),
+    ("coord", "proxy/coord-timeline/src/monitor.css", False),
+    ("coord", "proxy/coord-timeline/src/schema.sql", False),
+    ("coord", "proxy/src/policy/budgets.rs", True),
+    ("coord", "host-executor/src/server.rs", True),
+    ("coord", "proxy/coord-client/src/lib.rs", False),
+    ("coord", "proxy/operator-cli.json", False),
+    ("coord", "proxy/vendor/hyper/src/lib.rs", False),
+    ("coord", "proxy/data/inspection/names.txt", False),
+    ("coord", "scripts/build_guest_command.sh", True),
+])
+def test_fresh_candidate_tests_reuse_only_matching_runtime_inputs(inputs, kind, path, allowed):
+    data = inputs
+    changed = data["source"] / path
+    changed.parent.mkdir(parents=True, exist_ok=True)
+    changed.write_text("candidate input\n")
+    for arguments in (("git", "add", "."), ("git", "-c", "user.name=Fixture",
+                      "-c", "user.email=fixture@example.test", "commit", "-qm", "candidate")):
+        result = run(*arguments, cwd=data["source"])
+        assert result.returncode == 0, result.stderr
+    candidate = run("git", "rev-parse", "HEAD", cwd=data["source"]).stdout.strip()
+    data["environment"]["SAFEYOLO_BUILD_REVISION"] = candidate
+    if kind == "proxy":
+        name = data["artifact"]["name"].replace("-host-", "-proxy-")
+        data["routes"][f"repos/{selection.REPOSITORY}/actions/artifacts?name={name}&per_page=100"] = [{"artifacts": []}]
+    elif kind == "coord":
+        name = data["artifact"]["name"].replace("-host-", "-coord-")
+        data["routes"][f"repos/{selection.REPOSITORY}/actions/artifacts?name={name}&per_page=100"] = [{"artifacts": []}]
+    data["prepare"]()
+    result = run(sys.executable, "scripts/select_blackbox_artifacts.py", "--native-input", kind,
+                 "--matching-runtime", "--require-successful-run", "--platform", data["environment"]["INPUT_PLATFORM"],
+                 "--revision", candidate, "--branch", "master", "--output", str(data["directory"]),
+                 cwd=data["source"], env=data["environment"])
+    assert result.returncode == 0, result.stderr
+    assert Path(data["environment"]["GITHUB_OUTPUT"]).read_text() == f"reused={str(allowed).lower()}\n"
+    if allowed:
+        assert {p.name for p in data["directory"].iterdir()} == {*selection.native_input_files(kind), selection.INPUT_RECEIPT}
+        assert candidate in result.stdout and data["receipt"]["source_revision"] in result.stdout
+        for name in selection.native_input_files(kind):
+            assert os.access(data["directory"] / name, os.X_OK)
+    else:
+        assert not data["directory"].exists()
+
+
+
+@pytest.mark.parametrize("input_template", ["host"], indirect=True)
+@pytest.mark.parametrize("case", ["match", "guest-command-lock", "guest-recipe", "missing", "source", "failed-parent",
+                                  "failed-job", "settings", "checksum", "legacy"])
+def test_project_caller_reuses_a_qualified_same_source_coord_pair(inputs, case):
+    data = inputs
+    guest = data["source"] / "guest/command/target/release"
+    environment = data["environment"]
+    saved = run(sys.executable, "scripts/select_blackbox_artifacts.py", "--native-input", "guest",
+                "--save-native-input", "--platform", environment["INPUT_PLATFORM"],
+                "--revision", environment["SAFEYOLO_BUILD_REVISION"], "--output", str(guest),
+                cwd=data["source"], env=dict(environment, GITHUB_RUN_ID="20"))
+    assert saved.returncode == 0, saved.stderr
+    receipt = json.loads((guest / selection.INPUT_RECEIPT).read_bytes())
+    payload = {name: (guest / name).read_bytes() for name in selection.native_input_files("guest")}
+    if case == "guest-recipe":
+        recipe = data["source"] / "scripts/build_guest_command.sh"
+        recipe.write_text(recipe.read_text().replace("--bin safeyolo-coord", "--bin safeyolo-coord --config profile.release.opt-level=1"))
+        for arguments in (("git", "add", "."), ("git", "-c", "user.name=Fixture",
+                          "-c", "user.email=fixture@example.test", "commit", "-qm", "guest Coord recipe")):
+            committed = run(*arguments, cwd=data["source"])
+            assert committed.returncode == 0, committed.stderr
+        environment["SAFEYOLO_BUILD_REVISION"] = run("git", "rev-parse", "HEAD", cwd=data["source"]).stdout.strip()
+    if case == "guest-command-lock":
+        receipt["settings"]["guest_cargo_lock_sha256"] = "0" * 64
+    elif case == "settings":
+        receipt["settings"]["guest_target"] = "wrong-target"
+    elif case == "checksum":
+        payload["safeyolo-coord"] += b"changed guest bytes"
+    if case != "legacy":
+        payload[selection.INPUT_RECEIPT] = json.dumps(receipt).encode()
+    archive_path = Path(environment["RUNNER_TEMP"]) / "guest.zip"
+    with zipfile.ZipFile(archive_path, "w") as archive:
+        for name, content in payload.items():
+            archive.writestr(name, content)
+    environment["ARTIFACT_ZIPS"] = json.dumps({f"repos/{selection.REPOSITORY}/actions/artifacts/2/zip": str(archive_path)})
+    artifact = {**data["artifact"], "id": 2, "name": data["artifact"]["name"].replace("-host-", "-guest-"),
+                "digest": "sha256:" + packages.sha256(archive_path),
+                "workflow_run": {**data["artifact"]["workflow_run"], "id": 20}}
+    if case == "source":
+        artifact["workflow_run"]["head_sha"] = "b" * 40
+    producer = {**data["producer"], "id": 20}
+    job = {**data["job"], "id": 200}
+    if case == "failed-parent":
+        producer["conclusion"] = "failure"
+    elif case == "failed-job":
+        job["conclusion"] = "failure"
+    coord_name = data["artifact"]["name"].replace("-host-", "-coord-")
+    data["routes"].update({
+        f"repos/{selection.REPOSITORY}/actions/artifacts?name={coord_name}&per_page=100": [{"artifacts": []}],
+        f"repos/{selection.REPOSITORY}/actions/artifacts?name={artifact['name']}&per_page=100": [{"artifacts": [] if case == "missing" else [artifact]}],
+        f"repos/{selection.REPOSITORY}/actions/runs/20": producer,
+        f"repos/{selection.REPOSITORY}/actions/runs/20/attempts/1": producer,
+        f"repos/{selection.REPOSITORY}/actions/runs/20/attempts/1/jobs?per_page=100": [{"jobs": [job]}],
+    })
+    data["prepare"]()
+    shutil.rmtree(guest)
+    step = next(step for step in yaml.safe_load((ROOT / ".github/workflows/proxy-rust.yml").read_text())["jobs"]["project-contracts"]["steps"]
+                if step.get("id") == "reuse_coord")
+    result = run("bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", step["run"],
+                 cwd=data["source"], env=dict(environment, PROJECT="true"))
+    if case == "checksum":
+        assert result.returncode != 0 and "checksums differ" in result.stderr
+        assert not Path(environment["GITHUB_OUTPUT"]).exists()
+    else:
+        assert result.returncode == 0, result.stderr
+        reused = case in {"match", "guest-command-lock"}
+        assert Path(environment["GITHUB_OUTPUT"]).read_text() == f"reused={str(reused).lower()}\n"
+        steps = yaml.safe_load((ROOT / ".github/workflows/proxy-rust.yml").read_text())["jobs"]["project-contracts"]["steps"]
+        stage = next(step for step in steps if step.get("name") == "Stage the matching project runtime inputs")
+        staged = run("bash", "-eo", "pipefail", "-c", stage["run"], cwd=data["source"],
+                     env=dict(environment, REUSE_PROJECT="false", REUSE_COORD=str(reused).lower()))
+        assert staged.returncode == 0, staged.stderr
+        assert guest.exists() == reused
+        if reused:
+            assert {path.name for path in guest.iterdir()} == {"safeyolo-coord" + suffix for suffix in ("", ".version", ".sha256")}
+            for path in guest.iterdir():
+                assert path.read_bytes() == payload[path.name]
+            assert (data["directory"] / "safeyolo-coord").read_bytes() == data["payload"]["safeyolo-coord"]
+        else:
+            assert not (data["directory"] / "safeyolo-coord").exists()
+
+
+
+@pytest.mark.parametrize("availability", ["match", "empty", "failed-parent", "pull-request", "changed-runtime", "changed-budget"])
+@pytest.mark.parametrize("input_template", ["host"], indirect=True)
+def test_project_test_edit_reuses_runtime_or_builds_only_its_host_callers(inputs, availability):
+    data = inputs
+    proxy_name = data["artifact"]["name"].replace("-host-", "-proxy-")
+    data["routes"][f"repos/{selection.REPOSITORY}/actions/artifacts?name={proxy_name}&per_page=100"] = [{"artifacts": []}]
+    if availability == "empty":
+        for page in data["routes"].values():
+            if isinstance(page, list) and page and "artifacts" in page[0]:
+                page[0]["artifacts"] = []
+    elif availability == "failed-parent":
+        data["producer"].update(conclusion="failure")
+    elif availability == "pull-request":
+        data["producer"].update(event="pull_request")
+    elif availability in ("changed-runtime", "changed-budget"):
+        changed = data["source"] / ("proxy/src/http.rs" if availability == "changed-runtime" else "proxy/src/policy/budgets.rs")
+        changed.parent.mkdir(parents=True, exist_ok=True)
+        changed.write_text("changed runtime\n")
+        for arguments in (("git", "add", "."), ("git", "-c", "user.name=Fixture",
+                          "-c", "user.email=fixture@example.test", "commit", "-qm", "new runtime")):
+            assert run(*arguments, cwd=data["source"]).returncode == 0
+        data["environment"]["SAFEYOLO_BUILD_REVISION"] = run("git", "rev-parse", "HEAD", cwd=data["source"]).stdout.strip()
+    data["prepare"]()
+    jobs = yaml.safe_load((ROOT / ".github/workflows/proxy-rust.yml").read_text())["jobs"]
+    steps = jobs["project-contracts"]["steps"]
+    reuse_id = "reuse_project"
+    reuse = next(step for step in steps if step.get("id") == reuse_id)
+    result = run("bash", "-eo", "pipefail", "-c", reuse["run"], cwd=data["source"], env=data["environment"])
+    assert result.returncode == 0, result.stderr
+    reused = str(availability == "match").lower()
+    assert Path(data["environment"]["GITHUB_OUTPUT"]).read_text() == f"reused={reused}\n"
+    assert ("/artifacts/1/zip" in Path(data["environment"]["API_CALLS"]).read_text()) == (availability == "match")
+    build = next(step for step in steps if step.get("name") == "Build only the affected host API and CLI")
+    condition = build["if"].replace("needs.native-changes.outputs.project_source", "'false'")
+    condition = condition.replace(f"steps.{reuse_id}.outputs.reused", f"'{reused}'")
+    stub = data["source"] / "scripts/cargo_with_space.sh"
+    stub.write_text('#!/bin/bash\nprintf "%s\\n" "$@" > "$RUNNER_TEMP/compiler-args"\n')
+    stub.chmod(0o755)
+    result = run("bash", "-eo", "pipefail", "-c", f'if [[ {condition} ]]; then\n{build["run"]}\nfi',
+                 cwd=data["source"], env=data["environment"])
+    assert result.returncode == 0, result.stderr
+    compiler_args = Path(data["environment"]["RUNNER_TEMP"]) / "compiler-args"
+    if availability == "match":
+        assert not compiler_args.exists()
+        return
+    arguments = compiler_args.read_text().splitlines()
+    binaries = ["--bin", "safeyolo", "--bin", "safeyolo-proxy"]
+    assert arguments == ["build", "--release", "--locked", "--manifest-path", "proxy/Cargo.toml",
+                         *binaries, "--message-format=json"]
