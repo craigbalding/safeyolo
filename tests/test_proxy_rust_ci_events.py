@@ -15,6 +15,7 @@ import pytest
 import yaml
 
 from scripts import diagnose_ci_apt
+from tools.assurance.blackbox_changes import referenced_helpers
 
 WORKFLOW = Path(__file__).resolve().parents[1] / ".github" / "workflows" / "proxy-rust.yml"
 
@@ -24,6 +25,11 @@ MAC_TEST_CONFIG = "${{ matrix.os == 'macos-latest' && '--config profile.release.
 
 def rust_workflow() -> dict:
     return yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+
+
+def test_native_workflow_can_be_read_by_the_trusted_assurance_checker():
+    helpers = referenced_helpers(WORKFLOW.read_text(encoding="utf-8"), ".github/workflows/proxy-rust.yml")
+    assert "tools/reuse_native_validation.py" in helpers
 
 
 def incremental_session(crate, name, *, locked=True):

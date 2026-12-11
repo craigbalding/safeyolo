@@ -366,7 +366,7 @@ jobs:
     env:
       DEFERRED_PLATFORM: linux
       DEFERRED_VALIDATION: ${{ needs.native-changes.outputs.pending_ubuntu }}
-    steps: &recheck-native-steps
+    steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
@@ -401,7 +401,22 @@ jobs:
     env:
       DEFERRED_PLATFORM: macos
       DEFERRED_VALIDATION: ${{ needs.native-changes.outputs.pending_macos }}
-    steps: *recheck-native-steps
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Verify the original native validation attempt
+        id: pr-validation
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BASE: ${{ github.event.before }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          NATIVE_SELECTION: ${{ toJSON(needs.native-changes.outputs) }}
+        run: |
+          if ! timeout 60s python3 tools/reuse_native_validation.py; then
+            echo 'Queued PR validation unavailable. Run normal platform validation.'
+            printf 'reuse_linux=false\nreuse_macos=false\n' >> "$GITHUB_OUTPUT"
+          fi
 
   policy-control:
     name: Affected proxy control contracts
