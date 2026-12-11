@@ -42,7 +42,7 @@ jobs:
           test -n "$EXPECTED_HEAD"
           test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
           if [[ -n "${BASE//0/}" ]] && ! git cat-file -e "${BASE}^{commit}" 2>/dev/null; then
-            git fetch --no-tags --depth=1 origin "$BASE" || echo "Cannot fetch the before revision; retain Python analysis."
+            git fetch --no-tags --depth=1 origin "$BASE" || { echo "Cannot fetch the before revision; blocking selection." >&2; exit 1; }
           fi
           python3 scripts/select_codeql_checks.py --event "$EVENT" --base "$BASE" --head "$EXPECTED_HEAD" --output "$GITHUB_OUTPUT"
 

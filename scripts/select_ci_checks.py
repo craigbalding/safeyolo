@@ -177,7 +177,7 @@ def select(paths: list[str]) -> dict[str, bool]:
             "README.md", "SECURITY.md", "AGENTS.md", "CLAUDE.md", "tests/README.md",
         ) or path in AGENT_INSTRUCTION_INPUTS:
             selected["lint"] = True
-        elif path.startswith("proxy/") and path.endswith(".rs"):
+        elif path == "proxy/coord/Cargo.toml" or (path.startswith("proxy/") and path.endswith(".rs")):
             # Native jobs own compiled contracts and core-control proof. The
             # retained general Python suites still run on schedule and dispatch.
             selected["lint"] = True
