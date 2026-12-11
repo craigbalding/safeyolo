@@ -49,9 +49,10 @@ def run_general(root, base, event="pull_request"):
 def run_native(root, base, event="pull_request"):
     output = root / ".git/native-selection"
     output.unlink(missing_ok=True)
-    script = root / "scripts/select_native_checks.sh"
-    script.parent.mkdir(exist_ok=True)
-    shutil.copyfile(ROOT / "scripts/select_native_checks.sh", script)
+    for name in ("select_native_checks.sh", "select_ci_checks.py"):
+        script = root / "scripts" / name
+        script.parent.mkdir(exist_ok=True)
+        shutil.copyfile(ROOT / "scripts" / name, script)
     jobs = yaml.safe_load((ROOT / ".github/workflows/proxy-rust.yml").read_text())["jobs"]
     step = next(step for step in jobs["native-changes"]["steps"] if step.get("id") == "changes")
     subprocess.run(["bash", "-e", "-c", step["run"]], cwd=root, check=True,
@@ -159,7 +160,7 @@ def test_native_routing_keeps_component_and_shared_consumers(history, paths, exp
     if expected is None:
         with pytest.raises(subprocess.CalledProcessError) as failed:
             run_native(root, base)
-        assert "unclassified native input" in failed.value.stderr
+        assert "unclassified CI input" in failed.value.stderr
         with pytest.raises(subprocess.CalledProcessError):
             run_general(root, base)
         return
@@ -293,7 +294,7 @@ def test_explicit_integration_triggers_keep_full_coverage(history, event):
 
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
-@pytest.mark.parametrize("case", ["missing-base", "zero-base", "unreadable-diff", "unclassified",
+@pytest.mark.parametrize("case", ["missing-base", "zero-base", "unreadable-diff", "unclassified", "unclassified-script",
                                   "shared-before-unknown", "unknown-before-shared", "unclassified-manifest"])
 def test_unknown_comparison_or_scope_fails_selectors_and_required_checks(history, event, case):
     root, base = history
@@ -304,6 +305,8 @@ def test_unknown_comparison_or_scope_fails_selectors_and_required_checks(history
         paths.append("proxy/Cargo.lock")
     if case == "unclassified-manifest":
         paths.append("unknown-component/Cargo.toml")
+    if case == "unclassified-script":
+        paths.append("scripts/unknown_checker.py")
     for path in paths:
         changed = root / path
         changed.parent.mkdir(parents=True, exist_ok=True)
@@ -353,6 +356,54 @@ def test_known_shared_and_component_inputs_keep_their_general_consumers(history,
     git(root, "commit", "-qm", "known component input")
     selected, _ = run_general(root, base)
     assert set(selected.values()) == {"true"}
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request"])
+@pytest.mark.parametrize("path", [
+    "install.sh", "scripts/check_doc_constants.py", "config/policy.yaml",
+    "cli/src/safeyolo/config.py", "scripts/native_package.sh", "tools/review_evidence.py",
+    "tests/conftest.py", ".github/workflows/blackbox-changes.yml",
+    "contrib/HOST_SCRIPT_GUIDE.md", "examples/coord/assess.py", "guest/resolve_inputs.py",
+])
+def test_general_only_inputs_pass_both_callers_and_required_guards(history, path, event):
+    root, base = history
+    changed = root / path
+    changed.parent.mkdir(parents=True, exist_ok=True)
+    changed.write_text("candidate\n")
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "general consumer")
+    native = run_native(root, base, event)
+    assert native == {}
+    assert_no_native_producers(native, event)
+    selected, _ = run_general(root, base, event)
+    assert set(selected.values()) == {"true"}
+    jobs = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]
+    for lane in ("lint", "test-cli", "test-addons"):
+        guard = jobs[lane]["steps"][0]
+        subprocess.run(["bash", "-e", "-c", guard["run"]], check=True,
+                       capture_output=True, text=True,
+                       env=dict(os.environ, SELECTION="success", SELECTED="true",
+                                CODEQL_TESTS_SELECTED="true", BASH_ENV=os.devnull))
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request"])
+@pytest.mark.parametrize("general_path,native_path,expected", [
+    ("install.sh", "proxy/src/policy/budgets.rs", {"policy_tests": "true", "policy": "true"}),
+    ("scripts/check_doc_constants.py", "proxy/coord-client/src/coord_tools.rs", {"coord_tests": "true", "coord": "true"}),
+    ("config/policy.yaml", "proxy/src/http.rs", {"rust": "true"}),
+    ("scripts/check_doc_constants.py", "proxy/Cargo.lock",
+     dict.fromkeys(("rust", "guest", "macos", "linux", "executor", "policy_tests", "coord_tests"), "true")),
+])
+def test_general_and_native_inputs_keep_the_union_of_their_consumers(history, general_path, native_path, expected, event):
+    root, base = history
+    for path in (general_path, native_path):
+        changed = root / path
+        changed.parent.mkdir(parents=True, exist_ok=True)
+        changed.write_text("candidate\n")
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "mixed consumers")
+    assert run_native(root, base, event) == expected
+    assert set(run_general(root, base, event)[0].values()) == {"true"}
 
 
 def test_classified_mixed_changes_use_both_focused_consumers(history):

@@ -1498,7 +1498,7 @@ def test_pr_change_selection_runs_the_matching_platform_checks(tmp_path, path, e
     output = tmp_path / "outputs"
     commands = tmp_path / "commands"
     commands.mkdir()
-    for name in ("bash", "git", "grep"):
+    for name in ("bash", "git", "grep", "python3"):
         executable = shutil.which(name)
         assert executable is not None, f"required hosted-runner command is unavailable: {name}"
         (commands / name).symlink_to(executable)
@@ -1510,9 +1510,10 @@ def test_pr_change_selection_runs_the_matching_platform_checks(tmp_path, path, e
             (commands / "grep").chmod(0o755)
     jobs = rust_workflow()["jobs"]
     steps = jobs["focused-pr"]["steps"]
-    selector = tmp_path / "scripts/select_native_checks.sh"
-    selector.parent.mkdir(exist_ok=True)
-    shutil.copyfile(WORKFLOW.parents[2] / "scripts/select_native_checks.sh", selector)
+    for name in ("select_native_checks.sh", "select_ci_checks.py"):
+        selector = tmp_path / "scripts" / name
+        selector.parent.mkdir(exist_ok=True)
+        shutil.copyfile(WORKFLOW.parents[2] / "scripts" / name, selector)
     step = next(step for step in jobs["native-changes"]["steps"] if step.get("id") == "changes")
     verify = next(step for step in jobs["native-changes"]["steps"] if step.get("name") == "Verify the exact pull-request head")
     for expected_head, code in [(git("rev-parse", "HEAD"), 0), (base, 1), ("", 1)]:
@@ -1592,16 +1593,17 @@ def test_pr_change_selection_keeps_both_paths_of_a_renamed_executor_input(tmp_pa
     git("-c", "user.name=Runner test", "-c", "user.email=runner@example.invalid",
         "commit", "-qm", "move executor input")
     assert git("diff", "--name-status", base, "HEAD").startswith("R100\t")
-    selector = tmp_path / "scripts/select_native_checks.sh"
-    selector.parent.mkdir(exist_ok=True)
-    shutil.copyfile(WORKFLOW.parents[2] / "scripts/select_native_checks.sh", selector)
+    for name in ("select_native_checks.sh", "select_ci_checks.py"):
+        selector = tmp_path / "scripts" / name
+        selector.parent.mkdir(exist_ok=True)
+        shutil.copyfile(WORKFLOW.parents[2] / "scripts" / name, selector)
     step = next(step for step in rust_workflow()["jobs"]["native-changes"]["steps"]
                 if step.get("id") == "changes")
     output = tmp_path / "outputs"
     result = subprocess.run(["bash", "-e", "-c", step["run"]], cwd=tmp_path,
                             capture_output=True, text=True,
                             env=dict(os.environ, BASE=base, RUNNER_TEMP=str(tmp_path),
-                                     GITHUB_OUTPUT=str(output), BASH_ENV=os.devnull))
+                                     GITHUB_OUTPUT=str(output), BASH_ENV=os.devnull, EVENT="pull_request"))
     assert result.returncode == 0, result.stderr
     assert dict(line.split("=", 1) for line in output.read_text().splitlines()) == {
         "executor": "true", "rust": "true", "macos": "true",

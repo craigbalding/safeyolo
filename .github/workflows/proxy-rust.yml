@@ -17,6 +17,10 @@ on:
         type: choice
         default: all
         options: [all, amd64, arm64]
+      debug_runtimes:
+        description: Retain diagnostic development runtimes from the full manual run
+        type: boolean
+        default: false
   pull_request:
     types: [opened, reopened, synchronize, ready_for_review]
     paths:
@@ -1022,19 +1026,6 @@ jobs:
           ../scripts/cargo_with_space.sh test --release --locked -p safeyolo-proxy --test native_configuration --test native_boot
           ../scripts/cargo_with_space.sh test --release --locked --test command_centre_lifecycle
 
-      - name: Build and save master debug release runtimes
-        if: github.event_name == 'push' && github.ref == 'refs/heads/master' && needs.native-changes.outputs.rust == 'true'
-        run: |
-          scripts/cargo_with_space.sh build --manifest-path proxy/Cargo.toml --locked --bin safeyolo-proxy
-          uv run --frozen python scripts/build_host_packages.py save-debug --output "$RUNNER_TEMP/host-debug"
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
-        if: github.event_name == 'push' && github.ref == 'refs/heads/master' && needs.native-changes.outputs.rust == 'true'
-        with:
-          name: host-debug-linux-amd64
-          path: ${{ runner.temp }}/host-debug
-          retention-days: 7
-          if-no-files-found: ignore
-
       - name: Prune superseded Linux incremental sessions
         if: ${{ !cancelled() && steps.linux_rust_cache.outcome == 'success' && steps.linux_rust_cache.outputs.cache-hit != 'true' }}
         run: |
@@ -1419,6 +1410,21 @@ jobs:
             tests/test_blackbox_harness.py::test_lifecycle_owner_prepares_pinned_nats_on_independent_ports
           uv run --frozen pytest -q tests/proxy_contracts --proxy-backend rust
 
+      - name: Build explicitly selected diagnostic runtimes
+        if: github.event_name == 'workflow_dispatch' && inputs.debug_runtimes
+        run: |
+          scripts/cargo_with_space.sh build --manifest-path proxy/Cargo.toml --locked --bin safeyolo-proxy
+          if [[ "$RUNNER_OS" == macOS ]]; then make -C vm PROFILE=development build; fi
+          uv run --frozen python scripts/build_host_packages.py save-debug --output "$RUNNER_TEMP/host-debug"
+      - name: Retain explicitly selected diagnostic runtimes
+        if: github.event_name == 'workflow_dispatch' && inputs.debug_runtimes
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: host-debug-${{ runner.os == 'macOS' && 'darwin-arm64' || 'linux-amd64' }}
+          path: ${{ runner.temp }}/host-debug
+          retention-days: 7
+          if-no-files-found: error
+
       - name: Prune superseded macOS incremental sessions
         if: ${{ !cancelled() && steps.macos_rust_cache.outcome == 'success' && steps.macos_rust_cache.outputs.cache-hit != 'true' }}
         run: |
@@ -1522,20 +1528,6 @@ jobs:
           scripts/cargo_with_space.sh fmt --manifest-path jobs/hyperlight-host/Cargo.toml -- --check
           scripts/cargo_with_space.sh clippy --locked --all-targets --manifest-path jobs/hyperlight-host/Cargo.toml -- -D warnings
           scripts/cargo_with_space.sh test --locked --manifest-path jobs/hyperlight-host/Cargo.toml
-      - name: Build and save master debug release runtimes
-        if: github.event_name == 'push' && github.ref == 'refs/heads/master' && needs.native-changes.outputs.rust == 'true'
-        run: |
-          scripts/cargo_with_space.sh build --manifest-path proxy/Cargo.toml --locked --bin safeyolo-proxy
-          make -C vm PROFILE=development build
-          uv run --frozen python scripts/build_host_packages.py save-debug --output "$RUNNER_TEMP/host-debug"
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
-        if: github.event_name == 'push' && github.ref == 'refs/heads/master' && needs.native-changes.outputs.rust == 'true'
-        with:
-          name: host-debug-darwin-arm64
-          path: ${{ runner.temp }}/host-debug
-          retention-days: 7
-          if-no-files-found: ignore
-
       - name: Prune superseded macOS incremental sessions
         if: ${{ !cancelled() && steps.macos_rust_cache.outcome == 'success' && steps.macos_rust_cache.outputs.cache-hit != 'true' }}
         run: |

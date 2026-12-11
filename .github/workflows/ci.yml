@@ -41,9 +41,6 @@ jobs:
           EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           test -n "$EXPECTED_HEAD" && test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
-          if [[ "$EVENT" == push || "$EVENT" == pull_request ]]; then
-            GITHUB_OUTPUT=/dev/null bash scripts/select_native_checks.sh
-          fi
           python3 scripts/select_ci_checks.py --event "$EVENT" --base "$BASE" --head "$EXPECTED_HEAD" --output "$GITHUB_OUTPUT"
 
   guest-inputs:
