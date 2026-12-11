@@ -180,7 +180,7 @@ async fn current_permissions_readiness_and_undisclosed_targets_remain_distinct()
     );
     grant(&fixture, false).await;
     let mut request = json!({"definition_version":capabilities::discover()["definition_version"],"request":{
-        "operation_id":"observation-only","grant":"incident","target_id":WORKER_ID,"expected_run":null,
+        "purpose":"Inspect target support state","operation_id":"observation-only","grant":"incident","target_id":WORKER_ID,"expected_run":null,
         "operation":{"action":"guest_command","command":"touch must-not-execute","timeout_seconds":1}}});
     let read = fixture
         .agent(

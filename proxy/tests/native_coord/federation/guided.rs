@@ -239,7 +239,7 @@ async fn guided_support_and_approval_selection_keep_distinct_authority() {
     assert!(grant.get("factory_directions").is_none());
     #[cfg(target_os = "linux")]
     {
-        let inspected = client(&root, "bob", false).call("support_operation", &json!({"operation_id":"guided-inspection","grant":"incident","target_id":ALICE,"expected_run":null,"operation":{"action":"inspect"}})).await.unwrap();
+        let inspected = client(&root, "bob", false).call("support_operation", &json!({"purpose":"Inspect target support state","operation_id":"guided-inspection","grant":"incident","target_id":ALICE,"expected_run":null,"operation":{"action":"inspect"}})).await.unwrap();
         assert_eq!(inspected["operation_id"], "guided-inspection");
         assert_eq!(inspected["grant_expires_at"], grant["expires_at"]);
     }
@@ -605,7 +605,7 @@ async fn guided_verification_recovers_original_receipts_without_repeating_operat
     assert_eq!(unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX) }, 0);
     let remote = client(&a, "bob", true);
     let lost = tokio::spawn(async move {
-        remote.call("support_operation",&json!({"operation_id":"lost-original","grant":"incident","instance_id":b_id,"target_id":ALICE,"expected_run":null,"operation":{"action":"inspect"}})).await
+        remote.call("support_operation",&json!({"purpose":"Inspect target support state","operation_id":"lost-original","grant":"incident","instance_id":b_id,"target_id":ALICE,"expected_run":null,"operation":{"action":"inspect"}})).await
     });
     stage0::until(|| {
         fs::read_dir(b.join("data/support-operations"))

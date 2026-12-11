@@ -437,10 +437,20 @@ pub(crate) async fn submit(
     state: &RuntimeState,
     writer: &Arc<audit::Writer>,
     run: &Caller,
-    input: Request,
+    mut input: Request,
 ) -> Result<Value, Error> {
     if !valid_operation_id(&input.operation_id) {
         return Err(super::refuse(400, "invalid support operation_id"));
+    }
+    input.purpose = input.purpose.trim().to_owned();
+    if input.purpose.is_empty()
+        || input.purpose.chars().count() > 500
+        || input.purpose.chars().any(char::is_control)
+    {
+        return Err(super::refuse(
+            400,
+            "supply an agent-stated purpose for this operation (1–500 characters on one line)",
+        ));
     }
     input.operation.validate()?;
     let owner = state
@@ -468,7 +478,11 @@ fn event(run: &Caller, receipt: &Value, phase: &str) -> audit::Event {
     let mut event = audit::Event::new(
         format!("agent.support_operation_{phase}"),
         audit::Kind::Agent,
-        audit::Severity::High,
+        if phase == "started" {
+            audit::Severity::Low
+        } else {
+            audit::Severity::High
+        },
         format!("Delegated support operation {phase}"),
     );
     event.agent = Some(
@@ -481,6 +495,7 @@ fn event(run: &Caller, receipt: &Value, phase: &str) -> audit::Event {
         "target_id":receipt["target_id"],"target_run":receipt["target_run"],
         "grant":receipt["grant"],"grant_revision":receipt["grant_revision"],"target_binding":receipt.get("target_binding").cloned().unwrap_or(json!("authorized")),
         "operation_id":receipt["operation_id"],"action":receipt["action"],
+        "agent_stated_purpose":receipt["agent_stated_purpose"],
         "lifecycle_operation":receipt["lifecycle_operation"],"state":receipt["state"],"result_state":receipt["result"]["state"],
         "exit_code":receipt["result"]["exit_code"],"transport_exit_code":receipt["result"]["transport_exit_code"],
         "transport_signal":receipt["result"]["transport_signal"],"resulting_run":receipt["resulting_run"],
@@ -620,6 +635,7 @@ async fn execute(
     }
     let mut receipt = json!({"operation_id":input.operation_id,"request_digest":digest,
         "permission":permission,"instance_id":grant.instance_id,"initiator":run,
+        "agent_stated_purpose":input.purpose,
         "target_id":target.id,"target_name":target.name,"target_run":null,"grant":input.grant,"grant_revision":grant.revision(),"grant_expires_at":grant.expires_at,
         "action":input.operation.name(),"recorded_action":recorded_action,"lifecycle_operation":match &input.operation { Action::Lifecycle { operation } => json!(operation), _ => Value::Null },"state":"queued","completion_verified":false,
         "requested_at":time::OffsetDateTime::now_utc().unix_timestamp()});

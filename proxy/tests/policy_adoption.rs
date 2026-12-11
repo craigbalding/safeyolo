@@ -206,7 +206,7 @@ async fn commissioning_configuration_uses_exact_policy_adoption_without_peer_adm
             "POST",
             "/support/operations",
             Some(json!({
-        "operation_id":operation(),"grant":"not-granted","target_id":HELPER_ID,
+        "purpose":"Inspect target support state","operation_id":operation(),"grant":"not-granted","target_id":HELPER_ID,
         "expected_run":null,"operation":{"action":"inspect"}})),
         )
         .await;

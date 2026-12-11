@@ -280,7 +280,7 @@ independent=true
     let alice = client(&b, "alice", false);
     let carol = client(&b, "carol", false);
     let factory_action = |id: &str, action: Value| {
-        json!({"operation_id":id,"grant":"incident","instance_id":b_id,
+        json!({"purpose":"Inspect target support state","operation_id":id,"grant":"incident","instance_id":b_id,
         "target_id":ALICE,"expected_run":generation,"operation":action})
     };
     let direction = json!({"action":"factory_direction","factory":"selected","snapshot_id":snapshot,"kind":"DIRECTION","text":"Progress the original assigned task and preserve independent review."});

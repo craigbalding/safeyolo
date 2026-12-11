@@ -118,6 +118,7 @@ def run(args):
 
     def operation(action, *, expected=None, target_id=None):
         return {"operation_id": uuid.uuid4().hex, "grant": grant_name,
+                "purpose": "Exercise the granted support operation",
                 "target_id": target_id or target["agent_id"], "expected_run": expected,
                 "operation": action}
 
