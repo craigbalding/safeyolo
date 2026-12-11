@@ -390,7 +390,7 @@ impl Store {
         self.claim_attention(id, &format!("reviewer:{reviewer}"), policy)
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "linux"))]
     pub(crate) fn list(&self) -> Result<Vec<Record>> {
         let connection = self.connect()?;
         let mut statement = connection
