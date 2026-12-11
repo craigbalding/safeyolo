@@ -71,17 +71,17 @@ def run_native(root, base, event="pull_request"):
     (["proxy/src/project/reconciliation.rs"], {"project_tests": "true", "direct": "true", "direct_source": "true"}),
     (["tests/proxy_contracts/test_native_project_cli.py"], {"project_tests": "true", "direct": "true", "direct_source": "false"}),
     (["proxy/src/dispatch/site.rs"], {"site_component": "true", "direct": "true", "direct_source": "false"}),
-    (["guest/command/Cargo.lock"], dict.fromkeys(("rust", "guest", "macos", "linux", "policy_tests", "coord_tests", "circuits_tests", "timeline_tests", "project_tests"), "true")),
+    (["guest/command/Cargo.lock"], dict.fromkeys(("rust", "guest", "macos", "linux", "policy_tests", "coord_tests", "circuits_tests", "timeline_tests", "project_tests", "operator_tests"), "true")),
     (["proxy/component-tests/circuits/config.rs"], {"circuit_unit_tests":"true", "direct":"true", "direct_source":"false"}),
     (["proxy/component-tests/supervisor-report.rs"], {"report_unit_tests":"true", "direct":"true", "direct_source":"false"}),
     (["website/index.html"], {}),
     (["proxy/src/policy/budgets.rs", "proxy/src/http.rs"], {"rust": "true", "policy_tests": "true"}),
     (["proxy/coord-client/src/coord_tools.rs", "proxy/src/http.rs"], {"rust": "true", "coord_tests": "true", "macos": "true", "coord_source": "true"}),
-    (["proxy/src/flow_store/Cargo.toml"], dict.fromkeys(("rust", "guest", "macos", "linux", "policy_tests", "coord_tests", "circuits_tests", "timeline_tests", "project_tests"), "true")),
-    (["proxy/coord/Cargo.toml"], dict.fromkeys(("rust", "guest", "macos", "linux", "policy_tests", "coord_tests", "circuits_tests", "timeline_tests", "project_tests"), "true")),
+    (["proxy/src/flow_store/Cargo.toml"], dict.fromkeys(("rust", "guest", "macos", "linux", "policy_tests", "coord_tests", "circuits_tests", "timeline_tests", "project_tests", "operator_tests"), "true")),
+    (["proxy/coord/Cargo.toml"], dict.fromkeys(("rust", "guest", "macos", "linux", "policy_tests", "coord_tests", "circuits_tests", "timeline_tests", "project_tests", "operator_tests"), "true")),
     (["site/index.md"], {}),
-    (["proxy/Cargo.lock"], dict.fromkeys(("rust", "guest", "macos", "linux", "policy_tests", "coord_tests", "circuits_tests", "timeline_tests", "project_tests"), "true")),
-    (["unclassified-build-input"], dict.fromkeys(("rust", "guest", "macos", "linux", "executor", "policy_tests", "coord_tests", "circuits_tests", "timeline_tests", "project_tests"), "true")),
+    (["proxy/Cargo.lock"], dict.fromkeys(("rust", "guest", "macos", "linux", "policy_tests", "coord_tests", "circuits_tests", "timeline_tests", "project_tests", "operator_tests"), "true")),
+    (["unclassified-build-input"], dict.fromkeys(("rust", "guest", "macos", "linux", "executor", "policy_tests", "coord_tests", "circuits_tests", "timeline_tests", "project_tests", "operator_tests"), "true")),
 ])
 @pytest.mark.parametrize("with_website", [False, True])
 def test_native_routing_keeps_component_and_shared_consumers(history, paths, expected, with_website):
@@ -126,7 +126,7 @@ def test_native_pr_diff_excludes_upstream_and_rename_keeps_both_consumers(histor
 def test_native_incomplete_change_data_keeps_full_coverage(history, base):
     root, _ = history
     assert run_native(root, base) == dict.fromkeys(
-        ("rust", "guest", "macos", "linux", "executor", "policy_tests", "coord_tests", "circuits_tests", "timeline_tests", "project_tests"), "true")
+        ("rust", "guest", "macos", "linux", "executor", "policy_tests", "coord_tests", "circuits_tests", "timeline_tests", "project_tests", "operator_tests"), "true")
 
 
 @pytest.mark.parametrize("event", ["pull_request", "push"])
@@ -148,9 +148,9 @@ def test_native_incomplete_change_data_keeps_full_coverage(history, base):
     (["proxy/src/policy/budgets.rs", "README.md", "SECURITY.md", "AGENTS.md"],
      {"policy_tests": "true", "policy": "true", "policy_source": "true"}),
     (["proxy/Cargo.lock", "docs/DEVELOPERS.md"], dict.fromkeys(
-        ("rust", "guest", "macos", "linux", "policy_tests", "coord_tests", "circuits_tests", "timeline_tests", "project_tests"), "true")),
+        ("rust", "guest", "macos", "linux", "policy_tests", "coord_tests", "circuits_tests", "timeline_tests", "project_tests", "operator_tests"), "true")),
     (["unclassified-build-input", "docs/DEVELOPERS.md"], dict.fromkeys(
-        ("rust", "guest", "macos", "linux", "executor", "policy_tests", "coord_tests", "circuits_tests", "timeline_tests", "project_tests"), "true")),
+        ("rust", "guest", "macos", "linux", "executor", "policy_tests", "coord_tests", "circuits_tests", "timeline_tests", "project_tests", "operator_tests"), "true")),
 ])
 def test_documentation_preserves_focused_native_consumers_and_packaged_guide(history, event, paths, expected):
     root, base = history
