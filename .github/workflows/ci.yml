@@ -28,7 +28,8 @@ jobs:
       lint: ${{ steps.select.outputs.lint }}
       site: ${{ steps.select.outputs.site }}
       codeql_tests: ${{ steps.select.outputs.codeql_tests }}
-      native_input_tests: ${{ steps.select.outputs.native_input_tests }}
+      native_input_tests: ${{ steps.select.outputs.native_input_tests == 'true' || steps.selector-controls.outputs.changed == 'true' }}
+      selector_controls: ${{ steps.selector-controls.outputs.changed }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -46,6 +47,26 @@ jobs:
             GITHUB_OUTPUT=/dev/null bash scripts/select_native_checks.sh
           fi
           python3 scripts/select_ci_checks.py --event "$EVENT" --base "$BASE" --head "$EXPECTED_HEAD" --output "$GITHUB_OUTPUT"
+      - name: Require contract tests when a selector changes
+        id: selector-controls
+        if: github.event_name == 'push' || github.event_name == 'pull_request'
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          comparison=("$BASE" "$EXPECTED_HEAD")
+          if [[ "$EVENT" == pull_request ]]; then comparison=("$BASE...$EXPECTED_HEAD"); fi
+          if git diff --quiet --no-ext-diff --no-textconv "${comparison[@]}" -- \
+            scripts/select_ci_checks.py scripts/select_native_checks.sh \
+            tests/test_ci_selection.py tests/test_proxy_rust_ci_events.py; then
+            echo 'changed=false' >> "$GITHUB_OUTPUT"
+          elif [[ "$?" == 1 ]]; then
+            echo 'changed=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'Cannot compare the selector control inputs.' >&2
+            exit 1
+          fi
 
   guest-inputs:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
@@ -129,6 +150,10 @@ jobs:
       - name: Test native input selection and evidence
         if: needs.ci-changes.outputs.native_input_tests == 'true' && (github.event_name != 'schedule' && github.event_name != 'workflow_dispatch')
         run: uv run --frozen pytest -q tests/test_ci_input_reuse.py tests/test_review_evidence.py --basetemp "$RUNNER_TEMP/quick-native-input"
+
+      - name: Test changed CI selectors without a product build
+        if: needs.ci-changes.outputs.selector_controls == 'true' && needs.ci-changes.outputs.addons != 'true'
+        run: uv run --frozen pytest -q tests/test_ci_selection.py tests/test_proxy_rust_ci_events.py --basetemp "$RUNNER_TEMP/quick-selectors"
 
       - name: Quick runner and workflow checks
         if: needs.ci-changes.outputs.addons == 'true' && (github.event_name != 'schedule' && github.event_name != 'workflow_dispatch')

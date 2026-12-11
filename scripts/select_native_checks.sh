@@ -3,7 +3,7 @@
 set -e
 
 full_selection() {
-  for check in rust guest macos linux executor policy_tests coord_tests project_tests project_launch_tests; do echo "$check=true" >> "$GITHUB_OUTPUT"; done
+  for check in rust guest macos linux policy_tests coord_tests project_tests project_launch_tests; do echo "$check=true" >> "$GITHUB_OUTPUT"; done
 }
 fail_selection() {
   echo "Cannot select native checks: $*" >&2
@@ -19,6 +19,13 @@ if ! python3 scripts/select_ci_checks.py --event "$EVENT" --base "$BASE" --head 
   fail_selection 'cannot determine complete, classified native inputs'
 fi
 if [ ! -s "$RUNNER_TEMP/changed-paths" ]; then exit 0; fi
+# Include the archive's embedded files and its shared build helpers.
+if grep -Eq '^(host-executor/|proxy/tests/fixtures/host_execution/|scripts/(build_host_executor\.py|build_host_packages\.py|native_package\.sh|rust_build_identity\.rs|cargo_with_space\.sh|rust_cache_command\.sh|prune_ci_cargo_cache\.py|cargo_cache_source_times\.py)$|proxy/rust-toolchain\.toml$|cli/src/safeyolo/agent_context/skills/safeyolo/scripts/host-operation\.py$|docs/host-operations\.md$|tests/test_host_executor_archive\.py$|LICENSE$|\.cargo/|rust-toolchain(\.toml)?$|\.github/workflows/proxy-rust\.yml$)' "$RUNNER_TEMP/changed-paths"; then
+  echo 'executor=true' >> "$GITHUB_OUTPUT"
+elif [ "$?" -ne 1 ]; then
+  echo 'ERROR: changed-path matcher failed' >&2
+  exit 2
+fi
 policy_only=true
 coord_only=true
 project_only=true
@@ -28,7 +35,7 @@ storage_callers=false
 while IFS= read -r path; do
   case "$path" in
     proxy/coord/Cargo.toml) ;;
-    */Cargo.toml|*/Cargo.lock|.cargo/*|rust-toolchain*|proxy/rust-toolchain.toml|scripts/rust_build_identity.rs|scripts/cargo_with_space.sh|scripts/native_package.sh|scripts/select_ci_checks.py|scripts/select_native_checks.sh|.github/workflows/ci.yml|.github/workflows/proxy-rust.yml|.github/workflows/guest-test-inputs.yml)
+    */Cargo.toml|*/Cargo.lock|.cargo/*|rust-toolchain*|proxy/rust-toolchain.toml|scripts/rust_build_identity.rs|scripts/cargo_with_space.sh|scripts/native_package.sh|.github/workflows/ci.yml|.github/workflows/proxy-rust.yml|.github/workflows/guest-test-inputs.yml)
       full_selection; exit 0 ;;
   esac
   case "$path" in
@@ -82,13 +89,6 @@ if [ "$storage_components_only" = true ]; then
   echo 'storage_components_only=true' >> "$GITHUB_OUTPUT"
   echo "storage_callers=$storage_callers" >> "$GITHUB_OUTPUT"
   exit 0
-fi
-# Include the archive's embedded files and its shared build helpers.
-if grep -Eq '^(host-executor/|proxy/tests/fixtures/host_execution/|scripts/(build_host_executor\.py|build_host_packages\.py|rust_build_identity\.rs|cargo_with_space\.sh|rust_cache_command\.sh|prune_ci_cargo_cache\.py|cargo_cache_source_times\.py)$|proxy/rust-toolchain\.toml$|cli/src/safeyolo/agent_context/skills/safeyolo/scripts/host-operation\.py$|docs/host-operations\.md$|tests/test_host_executor_archive\.py$|LICENSE$|\.cargo/|rust-toolchain(\.toml)?$|\.github/workflows/(proxy-rust|guest-test-inputs|ci)\.yml$)' "$RUNNER_TEMP/changed-paths"; then
-  echo 'executor=true' >> "$GITHUB_OUTPUT"
-elif [ "$?" -ne 1 ]; then
-  echo 'ERROR: changed-path matcher failed' >&2
-  exit 2
 fi
 if grep -Eq '^(tests/blackbox/(installed_guest_proxy_relay\.py|fixtures/relay_h2_client\.go)$|proxy/|host-executor/|jobs/|scripts/build_hyperlight_jobs\.py$|tests/proxy_contracts/|tests/test_proxy_rust_coord_fixture\.py$|scripts/((cargo_with_space|rust_cache_command|build_host_packages)\.sh|prune_ci_cargo_cache\.py|cargo_cache_source_times\.py|(acquire_runsc|build_runsc|qualify_runsc_host_uds|qualify_runsc_nofollow)\.sh|(check_runsc_sentry|probe_runsc_nofollow)\.py)$|scripts/gvisor/(portforward|host-uds-paths)\.patch$|\.github/workflows/(proxy-rust|guest-test-inputs|ci)\.yml$)' "$RUNNER_TEMP/changed-paths"; then
   echo 'rust=true' >> "$GITHUB_OUTPUT"
