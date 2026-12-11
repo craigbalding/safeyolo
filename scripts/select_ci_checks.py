@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Select general CI checks or Python CodeQL analysis from the complete diff."""
+"""Select general CI checks from the complete diff."""
 
 from __future__ import annotations
 
@@ -8,49 +8,185 @@ import json
 import subprocess
 from pathlib import Path
 
-CHECKS = ("cli", "addons", "lint", "site")
-STATIC_SITE_SUFFIXES = {".md", ".html", ".css", ".js", ".svg", ".png", ".jpg", ".jpeg", ".gif", ".ico", ".webp", ".woff", ".woff2"}
+GENERAL_CHECKS = ("cli", "addons", "lint", "site", "codeql_tests")
+CHECKS = (*GENERAL_CHECKS, "native_input_tests")
+NATIVE_INPUT_TESTS = {
+    "scripts/select_blackbox_artifacts.py",
+    "tools/review_evidence.py",
+    "tests/test_ci_input_reuse.py",
+    "tests/test_review_evidence.py",
+}
+CLUSTERFUZZLITE_INPUTS = {
+    ".clusterfuzzlite/Dockerfile", ".clusterfuzzlite/build.sh",
+    ".clusterfuzzlite/project.yaml", ".clusterfuzzlite/pyproject.toml", ".clusterfuzzlite/uv.lock",
+}
+# These are the inputs of the existing Swift test and app build scripts.
+# An unlisted file does not acquire an owner merely by sharing their directory.
+COMMAND_CENTRE_INPUTS = {
+    "command-centre/macos/Info.plist", "command-centre/macos/build-app.sh", "command-centre/macos/test.sh",
+    "command-centre/macos/Resources/AppIcon.svg", "command-centre/macos/Resources/MenuBarTemplate.svg",
+    "command-centre/macos/Resources/README.md",
+    "command-centre/macos/Sources/App.swift", "command-centre/macos/Sources/Client.swift",
+    "command-centre/macos/Sources/Connection.swift", "command-centre/macos/Sources/Controller.swift",
+    "command-centre/macos/Sources/Credentials.swift", "command-centre/macos/Sources/Diagnostics.swift",
+    "command-centre/macos/Sources/Models.swift", "command-centre/macos/Sources/SecurityNotifications.swift",
+    "command-centre/macos/Sources/UI.swift", "command-centre/macos/Tests/ConnectionTests.swift",
+    "command-centre/macos/Tests/CredentialStartupTests.swift", "command-centre/macos/Tests/KeychainProbe.swift",
+    "command-centre/macos/Tests/ModelTests.swift", "command-centre/macos/Tests/OperatorContextTests.swift",
+    "command-centre/macos/Tests/SupportTests.swift",
+}
+NESTED_LINUX_INPUTS = {
+    "tests/nested-linux/acceptance.sh", "tests/nested-linux/flow_probe.py",
+    "tests/nested-linux/mcp_probe.py", "tests/nested-linux/live_mount_backend_proof.py",
+    "tests/nested-linux/launcher_acceptance.py", "tests/nested-linux/operator_coord_acceptance.py",
+}
+AGENT_INSTRUCTION_INPUTS = {
+    f"{client}/skills/{skill}"
+    for client in (".agents", ".claude")
+    for skill in ("human-acceptance", "operator-ux", "readme-usability", "safeyolo-commission")
+}
+CODEQL_INPUTS = {
+    ".github/workflows/codeql.yml",
+    ".github/codeql/codeql-config.yml",
+    ".github/codeql/local-bundle.json",
+    "scripts/select_codeql_checks.py",
+    "scripts/check_codeql.py",
+    "tests/test_codeql_selection.py",
+    "tests/test_check_codeql.py",
+}
+PROJECT_CONTRACTS = {
+    "tests/proxy_contracts/test_native_project_cli.py",
+    "tests/proxy_contracts/test_project_reconciliation.py",
+    "tests/proxy_contracts/test_project_launch.py",
+}
+# The general workflow tests the Python CLI, packaging, addons and workflow
+# callers under these components. Native jobs retain their own build selection.
+GENERAL_TEST_PREFIXES = (
+    "cli/", "config/", "contrib/", "examples/", "guest/", "tools/",
+    ".github/ISSUE_TEMPLATE/", "tests/fixtures/", "tests/reference/",
+    "tests/legacy_coord/", "tests/legacy_dispatch/",
+)
+GENERAL_TEST_FILES = {
+    ".gitignore", ".pre-commit-config.yaml", "install.sh",
+    "pyproject.toml", "uv.lock", "ruff.toml", "repo-map.toml", "renovate.json",
+    ".github/CODEOWNERS", ".github/pull_request_template.md",
+    "tests/__init__.py", "tests/conftest.py", "tests/assurance.toml",
+    "scripts/_doc_config.py", "scripts/accept_herdr_native.py",
+    "scripts/assemble_site.sh", "scripts/audit_doc_coverage.py",
+    "scripts/check_agent_token_argv.py", "scripts/check_blackbox_cadence.py",
+    "scripts/check_doc_cli_flags.py", "scripts/check_doc_constants.py",
+    "scripts/check_doc_forbidden.py", "scripts/check_doc_links.py",
+    "scripts/check_gvisor_pin.py",
+    "scripts/check_scope.py", "scripts/check_skill_markers.py",
+    "scripts/check_test_assurance.py", "scripts/check_website_claims.py",
+    "scripts/claude_access_binding.sh", "scripts/claude_blackbox_events.py",
+    "scripts/codex_deepseek_review.sh", "scripts/diagnose_ci_apt.py",
+    "scripts/doc_allowlist.toml", "scripts/doc_constants.toml", "scripts/doc_forbidden.toml",
+    "scripts/guest_release.py", "scripts/install_host_package.sh", "scripts/install_oras.sh",
+    "scripts/no-docker-host.sh", "scripts/prepare_claude_access.py",
+    "scripts/prepare_guest_transport_fixture.py",
+    "scripts/publish_guest_by_digest.sh", "scripts/publish_guest_oci.sh",
+    "scripts/render_skill_graph.py", "scripts/retire_cargo_target.py",
+    "scripts/run_claude_blackbox.py", "scripts/safeyolo_herdr.py",
+    "scripts/site_reference.py", "scripts/tmux_runtime.sh",
+    "scripts/upload_guest_profile_layout.sh", "scripts/validate_rust_dependencies.py",
+    "scripts/verify_guest_profile.py", "scripts/watch_backlog_factory.sh",
+}
+# These workflow controls have general lint, packaging or workflow-test consumers.
+GENERAL_WORKFLOWS = {
+    "assurance-map-checksum", "blackbox-changes", "blackbox", "cflite_batch", "cflite_pr",
+    "dispatch-publication", "guest-oci", "gvisor-pin", "installed-arm64", "pages",
+    "proxy-assurance", "scorecard",
+}
+# Only these inputs reach the native selector's build and contract consumers.
+# General-only inputs must not disable focused routing in a mixed change.
+NATIVE_PREFIXES = (
+    ".cargo/", "proxy/", "host-executor/", "guest/command/", "jobs/", "vm/",
+    "tests/proxy_contracts/", "tests/reference/safeyolo/vm",
+    "tests/reference/safeyolo/runtime_identity", "tests/reference/safeyolo/platform/",
+    "cli/src/safeyolo/guest-", "cli/src/safeyolo/agent_command_supervisor",
+    "cli/tests/test_vm_control", "cli/tests/test_vm_diagnostics",
+    "cli/tests/test_agent_command_supervisor", "cli/tests/test_guest_command_observation",
+    "cli/tests/test_vm_recovery_recipe",
+)
+NATIVE_FILES = {
+    "rust-toolchain", "rust-toolchain.toml", "LICENSE", "docs/host-operations.md",
+    "cli/src/safeyolo/vm.py", "cli/tests/test_coord_mcp_adapter.py",
+    "cli/src/safeyolo/agent_context/skills/safeyolo/scripts/host-operation.py",
+    "tests/blackbox/installed_guest_proxy_relay.py", "tests/blackbox/fixtures/relay_h2_client.go",
+    "tests/test_host_executor_archive.py", "tests/test_proxy_rust_coord_fixture.py",
+    "scripts/build_host_executor.py", "scripts/build_host_packages.py",
+    "scripts/build_hyperlight_jobs.py", "scripts/build_guest_command.sh", "scripts/install_native.sh",
+    "scripts/rust_build_identity.rs", "scripts/cargo_with_space.sh", "scripts/rust_cache_command.sh",
+    "scripts/prune_ci_cargo_cache.py", "scripts/cargo_cache_source_times.py",
+    "scripts/select_ci_checks.py", "scripts/select_native_checks.sh",
+    "scripts/acquire_runsc.sh", "scripts/build_runsc.sh", "scripts/check_runsc_sentry.py",
+    "scripts/probe_runsc_nofollow.py", "scripts/qualify_runsc_host_uds.sh", "scripts/qualify_runsc_nofollow.sh",
+    "scripts/gvisor/portforward.patch", "scripts/gvisor/host-uds-paths.patch",
+    "scripts/native_package.sh", "scripts/build_host_packages.sh",
+    ".github/workflows/ci.yml", ".github/workflows/proxy-rust.yml",
+    ".github/workflows/guest-test-inputs.yml",
+}
 
 
-def select_codeql(diff: bytes, event: str) -> bool:
-    """Only a complete push of regular static-site files can omit Python analysis."""
-    changes = diff.split(b"\0")
-    if event != "push" or not diff or changes[-1] or len(changes) % 2 != 1:
-        return True
-    for header, raw_path in zip(changes[:-1:2], changes[1::2]):
-        fields = header.split()
-        if len(fields) != 5 or not fields[0].startswith(b":"):
-            return True
-        modes = (fields[0][1:], fields[1])
-        if modes == (b"000000", b"000000") or any(
-            mode not in (b"000000", b"100644", b"100755") for mode in modes
-        ):
-            return True
-        path = raw_path.decode("utf-8", errors="surrogateescape")
-        if not path.startswith(("site/", "website/")) or Path(path).suffix not in STATIC_SITE_SUFFIXES:
-            return True
-    return False
+def is_native_input(path: str) -> bool:
+    """Identify inputs to the existing native builds and contracts."""
+    return path in NATIVE_FILES or path.startswith(NATIVE_PREFIXES)
+
+
+def is_general_test_input(path: str) -> bool:
+    """Identify the general test, packaging, lint and workflow consumers."""
+    name = Path(path)
+    return (
+        path in GENERAL_TEST_FILES
+        or path.startswith(GENERAL_TEST_PREFIXES)
+        or (name.parent == Path("tests") and name.name.startswith("test_") and name.suffix == ".py")
+        or (name.parent == Path(".github/workflows") and name.suffix == ".yml"
+            and name.stem in GENERAL_WORKFLOWS)
+        or path.startswith(("tests/blackbox/", "scripts/devstack_storage/"))
+    )
 
 
 def select(paths: list[str]) -> dict[str, bool]:
-    """Unknown and shared inputs keep all checks; site publication owns site proof."""
-    if not paths:
-        return dict.fromkeys(CHECKS, True)
+    """Select known consumers and reject a path whose impact is unclassified."""
     selected = dict.fromkeys(CHECKS, False)
     for path in paths:
+        if "\n" in path or "\r" in path:
+            raise ValueError(f"unclassified CI input {path!r}; changed-path records require one line per path")
+        if path in PROJECT_CONTRACTS or path in CLUSTERFUZZLITE_INPUTS or (
+            path.endswith("_fuzzer.py") and Path(path).parent == Path("fuzz")
+        ) or path in COMMAND_CENTRE_INPUTS or path in NESTED_LINUX_INPUTS:
+            # Separate workflows and documented acceptance lanes own runtime
+            # checks. General lint must not request unrelated Rust producers.
+            selected["lint"] = True
+            continue
+        if path in NATIVE_INPUT_TESTS:
+            selected["native_input_tests"] = True
+            selected["lint"] = True
+            continue
+        if path in CODEQL_INPUTS:
+            selected["codeql_tests"] = True
+            selected["lint"] = True
+            continue
         if path.startswith("website/"):
             selected["site"] = True
             continue
         if path.startswith("site/"):
             continue
-        if path.startswith("docs/") or path in ("README.md", "SECURITY.md", "AGENTS.md"):
+        if path.startswith("docs/") or path in (
+            "README.md", "SECURITY.md", "AGENTS.md", "CLAUDE.md", "tests/README.md",
+        ) or path in AGENT_INSTRUCTION_INPUTS:
             selected["lint"] = True
         elif path.startswith("proxy/") and path.endswith(".rs"):
             # Native jobs own compiled contracts and core-control proof. The
             # retained general Python suites still run on schedule and dispatch.
             selected["lint"] = True
+        elif is_native_input(path) or is_general_test_input(path):
+            # Keep checking later paths: known shared coverage cannot clear an
+            # unclassified path in the same complete diff.
+            selected.update(dict.fromkeys(GENERAL_CHECKS, True))
         else:
-            return dict.fromkeys(CHECKS, True)
+            raise ValueError(f"unclassified CI input {path!r}; identify its consumers before retrying")
     return selected
 
 
@@ -60,25 +196,38 @@ def main() -> None:
     parser.add_argument("--base", default="")
     parser.add_argument("--head", default="HEAD")
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--codeql", action="store_true", help="Select Python analysis for the CodeQL job")
+    parser.add_argument("--native-paths", type=Path,
+                        help="Write only classified native inputs for the native selector")
     args = parser.parse_args()
     paths: list[str] = []
-    diff = b""
-    reason = "full integration trigger or incomplete change data"
-    if args.event in ("push", "pull_request") and args.base and set(args.base) != {"0"}:
+    if args.event in ("schedule", "workflow_dispatch"):
+        result = dict.fromkeys(CHECKS, True)
+        reason = "explicit full integration trigger"
+    elif args.event in ("push", "pull_request"):
+        if not args.base or set(args.base) == {"0"}:
+            parser.exit(1, "Cannot select CI checks: missing comparison base for a change-triggered run.\n")
         revisions = [f"{args.base}...{args.head}"] if args.event == "pull_request" else [args.base, args.head]
-        result = subprocess.run(
-            ["git", "diff", "--no-renames", "--raw" if args.codeql else "--name-only", "-z", *revisions],
+        comparison = subprocess.run(
+            ["git", "diff", "--no-renames", "--name-only", "-z", *revisions],
             capture_output=True, check=False,
         )
-        if result.returncode == 0:
-            diff = result.stdout
-            records = diff.decode("utf-8", errors="surrogateescape").split("\0")[:-1]
-            paths = records[1::2] if args.codeql else records
-            reason = "complete candidate diff" if paths else reason
-        else:
-            print("Cannot read the complete diff; retain analysis and checks.")
-    result = {"analyze": select_codeql(diff, args.event)} if args.codeql else select(paths)
+        if comparison.returncode != 0:
+            detail = comparison.stderr.decode("utf-8", errors="replace").strip()[:1000]
+            parser.exit(1, f"Cannot select CI checks: cannot read the complete candidate diff "
+                          f"from {args.base!r} to {args.head!r}: {detail}\n")
+        if comparison.stdout and not comparison.stdout.endswith(b"\0"):
+            parser.exit(1, "Cannot select CI checks: incomplete changed-path records.\n")
+        paths = comparison.stdout.decode("utf-8", errors="surrogateescape").split("\0")[:-1]
+        try:
+            result = select(paths)
+        except ValueError as error:
+            parser.exit(1, f"Cannot select CI checks: {error}.\n")
+        reason = "complete candidate diff"
+    else:
+        parser.exit(1, f"Cannot select CI checks: unsupported event {args.event!r}.\n")
+    if args.native_paths:
+        args.native_paths.write_text("".join(f"{path}\n" for path in paths if is_native_input(path)),
+                                     encoding="utf-8", errors="surrogateescape")
     with args.output.open("a", encoding="utf-8") as output:
         for name, enabled in result.items():
             output.write(f"{name}={str(enabled).lower()}\n")

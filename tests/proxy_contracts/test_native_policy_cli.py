@@ -398,7 +398,7 @@ class NativeInstance:
 @contextmanager
 def native_instance(directory, source=DENY, *, services=False, parent_proxy=None, agent_api=False,
                     capture=False, extra_config="", platform_assets=None, agent_addresses=None, service_sources=None,
-                    source_fixture=False, link_binaries=False, guest_assets=True):
+                    source_fixture=False, link_binaries=False, guest_assets=True, guest_binaries=GUEST_BINARIES):
     artifacts, guest_artifacts, profile = native_inputs()
     root = directory / "installed"
     installation_started = time.monotonic()
@@ -444,7 +444,7 @@ def native_instance(directory, source=DENY, *, services=False, parent_proxy=None
             shutil.copy2(REPO / "repo-map.toml", assets / "repo-map.toml")
             if guest_assets:
                 (assets / "guest").mkdir()
-                for binary in GUEST_BINARIES:
+                for binary in guest_binaries:
                     for suffix in ("", ".version", ".sha256"):
                         stage_binary(guest_artifacts / (binary + suffix), assets / "guest" / (binary + suffix))
                 for asset in ("guest-init", "guest-init-static", "guest-init-per-run",

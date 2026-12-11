@@ -67,6 +67,10 @@ on:
       - "scripts/rust_cache_command.sh"
       - "scripts/prune_ci_cargo_cache.py"
       - "scripts/cargo_cache_source_times.py"
+      - "scripts/select_ci_checks.py"
+      - "scripts/select_native_checks.sh"
+      - "scripts/select_blackbox_artifacts.py"
+      - "tools/review_evidence.py"
   push:
     branches: [master, main]
 
@@ -261,7 +265,7 @@ jobs:
       retain_packages: true
 
   native-changes:
-    name: Select native checks
+    name: Select affected native builds and tests
     if: >-
       github.event_name == 'push' ||
       (github.event_name == 'pull_request' && github.event.action != 'ready_for_review')
@@ -274,6 +278,10 @@ jobs:
       executor: ${{ steps.changes.outputs.executor }}
       policy: ${{ steps.changes.outputs.policy }}
       coord: ${{ steps.changes.outputs.coord }}
+      project: ${{ steps.changes.outputs.project }}
+      project_source: ${{ steps.changes.outputs.project_source }}
+      project_tests: ${{ steps.changes.outputs.project_tests }}
+      project_launch_tests: ${{ steps.changes.outputs.project_launch_tests }}
       policy_tests: ${{ steps.changes.outputs.policy_tests }}
       coord_tests: ${{ steps.changes.outputs.coord_tests }}
       storage_components_only: ${{ steps.changes.outputs.storage_components_only }}
@@ -294,108 +302,7 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           EVENT: ${{ github.event_name }}
-        run: |
-          full_selection() {
-            for check in rust guest macos linux executor policy_tests coord_tests; do echo "$check=true" >> "$GITHUB_OUTPUT"; done
-          }
-          if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
-            full_selection
-            exit 0
-          fi
-          revisions=("$BASE" HEAD)
-          if [ "$EVENT" = pull_request ]; then revisions=("$BASE...HEAD"); fi
-          # --no-renames retains both old and new consumers for a moved file.
-          if ! git diff --no-renames --name-only "${revisions[@]}" > "$RUNNER_TEMP/changed-paths"; then
-            full_selection
-            exit 0
-          fi
-          policy_only=true
-          coord_only=true
-          storage_components_only=true
-          storage_callers=false
-          native_paths=false
-          while IFS= read -r path; do
-            case "$path" in
-              */Cargo.toml|*/Cargo.lock|.cargo/*|rust-toolchain*|proxy/rust-toolchain.toml|scripts/rust_build_identity.rs|scripts/cargo_with_space.sh|.github/workflows/ci.yml|.github/workflows/proxy-rust.yml|.github/workflows/guest-test-inputs.yml)
-                full_selection; exit 0 ;;
-            esac
-            # These paths have dedicated site workflows and no native consumer.
-            case "$path" in
-              website/*|site/*) continue ;;
-            esac
-            native_paths=true
-            case "$path" in
-              proxy/src/policy/budgets.rs|tests/proxy_contracts/test_agent_api_budgets.py|tests/proxy_contracts/test_connect_budgets.py|tests/proxy_contracts/test_operator_budgets.py) ;;
-              *) policy_only=false ;;
-            esac
-            case "$path" in
-              proxy/coord-client/*|proxy/coord/*|cli/tests/test_coord_mcp_adapter.py|tests/proxy_contracts/test_work_timeline.py) ;;
-              *) coord_only=false ;;
-            esac
-            case "$path" in
-              proxy/src/flow_store/*|proxy/src/trace/*) storage_callers=true ;;
-              proxy/component-tests/flow-store/*|proxy/component-tests/request-trace/*) ;;
-              *) storage_components_only=false ;;
-            esac
-          done < "$RUNNER_TEMP/changed-paths"
-          if [ ! -s "$RUNNER_TEMP/changed-paths" ]; then full_selection; exit 0; fi
-          if [ "$native_paths" = false ]; then exit 0; fi
-          # A shared edit can broaden compilation without removing affected tests.
-          if grep -Eq '^(proxy/src/policy/budgets.rs$|tests/proxy_contracts/test_(agent_api_budgets|connect_budgets|operator_budgets).py$)' "$RUNNER_TEMP/changed-paths"; then
-            echo 'policy_tests=true' >> "$GITHUB_OUTPUT"
-          elif [ "$?" -ne 1 ]; then
-            echo 'ERROR: changed-path matcher failed' >&2; exit 2
-          fi
-          if grep -Eq '^(proxy/coord(-client)?/|cli/tests/test_coord_mcp_adapter.py$|tests/proxy_contracts/test_work_timeline.py$)' "$RUNNER_TEMP/changed-paths"; then
-            echo 'coord_tests=true' >> "$GITHUB_OUTPUT"
-          elif [ "$?" -ne 1 ]; then
-            echo 'ERROR: changed-path matcher failed' >&2; exit 2
-          fi
-          if [ "$policy_only" = true ]; then echo 'policy=true' >> "$GITHUB_OUTPUT"; exit 0; fi
-          if [ "$coord_only" = true ]; then echo 'coord=true' >> "$GITHUB_OUTPUT"; exit 0; fi
-          if [ "$storage_components_only" = true ]; then
-            echo 'storage_components_only=true' >> "$GITHUB_OUTPUT"
-            echo "storage_callers=$storage_callers" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          # Shared build inputs and unclassified paths retain integration proof.
-          while IFS= read -r path; do
-            case "$path" in
-              proxy/*|host-executor/*|guest/command/*|jobs/*|vm/*|site/*|website/*|docs/*|README.md|SECURITY.md|AGENTS.md|LICENSE|cli/tests/*|tests/proxy_contracts/*|tests/blackbox/*|tests/reference/safeyolo/*|tests/test_*|cli/src/safeyolo/agent_context/skills/safeyolo/scripts/host-operation.py|scripts/build_host_executor.py|scripts/build_host_packages.py|scripts/build_hyperlight_jobs.py|scripts/build_guest_command.sh|scripts/install_native*|scripts/rust_cache_command.sh|scripts/prune_ci_cargo_cache.py|scripts/cargo_cache_source_times.py|.github/workflows/dispatch-publication.yml|.github/workflows/pages.yml) ;;
-              *) full_selection; exit 0 ;;
-            esac
-          done < "$RUNNER_TEMP/changed-paths"
-          # Include the archive's embedded files and its shared build helpers.
-          if grep -Eq '^(host-executor/|proxy/tests/fixtures/host_execution/|scripts/(build_host_executor\.py|build_host_packages\.py|rust_build_identity\.rs|cargo_with_space\.sh|rust_cache_command\.sh|prune_ci_cargo_cache\.py|cargo_cache_source_times\.py)$|proxy/rust-toolchain\.toml$|cli/src/safeyolo/agent_context/skills/safeyolo/scripts/host-operation\.py$|docs/host-operations\.md$|tests/test_host_executor_archive\.py$|LICENSE$|\.cargo/|rust-toolchain(\.toml)?$|\.github/workflows/(proxy-rust|guest-test-inputs|ci)\.yml$)' "$RUNNER_TEMP/changed-paths"; then
-            echo 'executor=true' >> "$GITHUB_OUTPUT"
-          elif [ "$?" -ne 1 ]; then
-            echo 'ERROR: changed-path matcher failed' >&2
-            exit 2
-          fi
-          if grep -Eq '^(tests/blackbox/(installed_guest_proxy_relay\.py|fixtures/relay_h2_client\.go)$|proxy/|host-executor/|jobs/|scripts/build_hyperlight_jobs\.py$|tests/proxy_contracts/|tests/test_proxy_rust_coord_fixture\.py$|scripts/((cargo_with_space|rust_cache_command)\.sh|prune_ci_cargo_cache\.py|cargo_cache_source_times\.py)$|\.github/workflows/(proxy-rust|guest-test-inputs|ci)\.yml$)' "$RUNNER_TEMP/changed-paths"; then
-            echo 'rust=true' >> "$GITHUB_OUTPUT"
-          elif [ "$?" -ne 1 ]; then
-            echo 'ERROR: changed-path matcher failed' >&2
-            exit 2
-          fi
-          if grep -Eq '^(tests/blackbox/(installed_guest_proxy_relay\.py|fixtures/relay_h2_client\.go)$|guest/command/|proxy/src/(guest_commands|host_lifecycle)|scripts/(build_guest_command|install_native)|cli/src/safeyolo/(guest-|vm\.py|agent_command_supervisor)|cli/tests/test_(agent_command_supervisor|guest_command_observation|vm_recovery_recipe))' "$RUNNER_TEMP/changed-paths"; then
-            echo 'guest=true' >> "$GITHUB_OUTPUT"
-          elif [ "$?" -ne 1 ]; then
-            echo 'ERROR: changed-path matcher failed' >&2
-            exit 2
-          fi
-          if grep -Eq '^(proxy/coord(-client)?/|cli/tests/test_coord_mcp_adapter.py$|tests/proxy_contracts/test_work_timeline.py$|host-executor/|jobs/|scripts/(rust_cache_command\.sh|prune_ci_cargo_cache\.py|cargo_cache_source_times\.py)$|\.github/workflows/(proxy-rust|guest-test-inputs|ci)\.yml$|vm/|proxy/src/(jobs|host_platform|host_boot/|desktop_|provider_stream)|tests/reference/safeyolo/(vm|runtime_identity|platform/(darwin|__init__))|cli/tests/test_vm_(control|diagnostics))' "$RUNNER_TEMP/changed-paths"; then
-            echo 'macos=true' >> "$GITHUB_OUTPUT"
-          elif [ "$?" -ne 1 ]; then
-            echo 'ERROR: changed-path matcher failed' >&2
-            exit 2
-          fi
-          if grep -Eq '^(proxy/src/(host_platform|host_boot/|desktop_|provider_stream)|tests/reference/safeyolo/(vm|runtime_identity|platform/(linux|__init__)))' "$RUNNER_TEMP/changed-paths"; then
-            echo 'linux=true' >> "$GITHUB_OUTPUT"
-          elif [ "$?" -ne 1 ]; then
-            echo 'ERROR: changed-path matcher failed' >&2
-            exit 2
-          fi
+        run: bash scripts/select_native_checks.sh
 
   policy-control:
     name: Policy budget contracts
@@ -576,6 +483,133 @@ jobs:
           scripts/cargo_with_space.sh test --locked --manifest-path proxy/Cargo.toml -p safeyolo-proxy
           --test agent_api_flows --test agent_api_flow_details --test agent_api_trace
           --test network_trace --test flow_lookup_installed
+
+  project-contracts:
+    name: Project contracts
+    needs: native-changes
+    if: needs.native-changes.outputs.project == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+    env:
+      SAFEYOLO_BUILD_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+      GH_TOKEN: ${{ github.token }}
+      DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+      SAFEYOLO_NATIVE_CLI: ${{ github.workspace }}/proxy/target/release/safeyolo
+      SAFEYOLO_RUST_PROXY: ${{ github.workspace }}/proxy/target/release/safeyolo-proxy
+      SAFEYOLO_NATIVE_ARTIFACTS: ${{ github.workspace }}/proxy/target/release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+      - name: Install the pinned Rust toolchain
+        working-directory: proxy
+        run: |
+          rustup show active-toolchain
+          printf 'RUSTUP_TOOLCHAIN=%s\n' "$(rustup show active-toolchain | awk '{print $1}')" >> "$GITHUB_ENV"
+      - name: Install uv
+        uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
+        with:
+          version: "0.12.8"
+          prune-cache: true
+      - name: Install the candidate contract tests
+        run: uv sync --frozen --group dev --python 3.12
+      - name: Reuse matching runtime inputs for candidate tests
+        id: reuse_project
+        if: needs.native-changes.outputs.project_source != 'true'
+        run: |
+          source scripts/native_package.sh
+          python3 scripts/select_blackbox_artifacts.py --native-input proxy --matching-runtime --require-successful-run \
+            --platform "$(host_platform)" --profile production --revision "$SAFEYOLO_BUILD_REVISION" \
+            --branch "$DEFAULT_BRANCH" --output "$RUNNER_TEMP/project-input"
+      - name: Reuse the unchanged host and guest Coord pair
+        id: reuse_coord
+        run: |
+          source scripts/native_package.sh
+          python3 scripts/select_blackbox_artifacts.py --native-input coord --matching-runtime --require-successful-run \
+            --with-guest-coord --platform "$(host_platform)" --profile production --revision "$SAFEYOLO_BUILD_REVISION" \
+            --branch "$DEFAULT_BRANCH" --output "$RUNNER_TEMP/coord-input"
+      - name: Restore the affected host outputs
+        if: needs.native-changes.outputs.project_source == 'true' || steps.reuse_project.outputs.reused != 'true' || steps.reuse_coord.outputs.reused != 'true'
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          cmd-format: bash "${{ github.workspace }}/scripts/rust_cache_command.sh" {0}
+          workspaces: proxy -> target
+          shared-key: production-project-contracts
+          cache-bin: false
+      - name: Stage the matching project runtime inputs
+        env:
+          REUSE_PROJECT: ${{ steps.reuse_project.outputs.reused }}
+          REUSE_COORD: ${{ steps.reuse_coord.outputs.reused }}
+        run: |
+          mkdir -p proxy/target/release
+          if [ "$REUSE_PROJECT" = true ]; then
+            for binary in safeyolo safeyolo-proxy; do
+              install -m 0755 "$RUNNER_TEMP/project-input/$binary" "proxy/target/release/$binary"
+            done
+          fi
+          if [ "$REUSE_COORD" = true ]; then
+            install -m 0755 "$RUNNER_TEMP/coord-input/safeyolo-coord" proxy/target/release/safeyolo-coord
+            mkdir -p guest/command/target/release
+            for suffix in '' .version .sha256; do
+              cp "$RUNNER_TEMP/coord-input/guest/safeyolo-coord$suffix" "guest/command/target/release/safeyolo-coord$suffix"
+            done
+          fi
+      - name: Build only the affected host API and CLI
+        if: needs.native-changes.outputs.project_source == 'true' || steps.reuse_project.outputs.reused != 'true'
+        run: |
+          scripts/cargo_with_space.sh build --release --locked --manifest-path proxy/Cargo.toml \
+            --bin safeyolo --bin safeyolo-proxy --message-format=json > "$RUNNER_TEMP/project-build.jsonl"
+          jq -Rsc '[split("\n")[] | fromjson? | select(.reason == "compiler-artifact" and (.package_id | startswith("path+"))) | {kind: .target.kind, name: .target.name, fresh}]' "$RUNNER_TEMP/project-build.jsonl"
+      - name: Build only the missing host Coord
+        if: steps.reuse_coord.outputs.reused != 'true'
+        run: scripts/cargo_with_space.sh build --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-coord --bin safeyolo-coord
+      - name: Prepare the missing Linux guest Coord target
+        if: steps.reuse_coord.outputs.reused != 'true'
+        run: |
+          sudo -n apt-get update -qq
+          sudo -n apt-get install -y -qq --no-install-recommends musl-tools
+          rustup target add "$(uname -m)-unknown-linux-musl"
+      - name: Build only the missing guest Coord
+        if: steps.reuse_coord.outputs.reused != 'true'
+        run: |
+          scripts/build_guest_command.sh --coord-only > "$RUNNER_TEMP/project-guest-coord-build.jsonl"
+          jq -Rsc '[split("\n")[] | fromjson? | select(.reason == "compiler-artifact" and (.package_id | startswith("path+"))) | {kind: .target.kind, name: .target.name, fresh}]' "$RUNNER_TEMP/project-guest-coord-build.jsonl"
+      - name: Prepare the pinned NATS test binary
+        env:
+          SAFEYOLO_NATS_TEST_INSTANCE: quick-inputs
+          SAFEYOLO_COORD_DATA_DIR: ${{ runner.temp }}/nats-inputs
+        run: |
+          PYTHONPATH=tests/reference uv run --frozen python - <<'PYTHON'
+          import os
+          from safeyolo.coord.nats_runtime import ensure_binary
+          with open(os.environ['GITHUB_ENV'], 'a') as environment:
+              environment.write(f'SAFEYOLO_COORD_NATS_BINARY={ensure_binary()}\n')
+          PYTHON
+      - name: Test affected project contracts
+        if: needs.native-changes.outputs.project_tests == 'true'
+        run: uv run --frozen pytest -q tests/proxy_contracts/test_native_project_cli.py tests/proxy_contracts/test_project_reconciliation.py --proxy-backend rust --basetemp "$RUNNER_TEMP/project-contracts"
+      - name: Test affected project launch contracts
+        if: needs.native-changes.outputs.project_launch_tests == 'true'
+        run: uv run --frozen pytest -q tests/proxy_contracts/test_project_launch.py --proxy-backend rust --basetemp "$RUNNER_TEMP/project-launch"
+      - name: Retain the new host API inputs for future test-only changes
+        if: github.event_name == 'push' && needs.native-changes.outputs.project_source == 'true'
+        run: |
+          python3 scripts/select_blackbox_artifacts.py --native-input proxy --save-native-input \
+            --platform linux-amd64 --profile production --revision "$SAFEYOLO_BUILD_REVISION" --output proxy/target/release
+      - name: Upload the new host API inputs
+        if: github.event_name == 'push' && needs.native-changes.outputs.project_source == 'true'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: linux-proxy-amd64-production
+          path: |
+            proxy/target/release/safeyolo
+            proxy/target/release/safeyolo-proxy
+            proxy/target/release/native-input.json
+          retention-days: 7
+          if-no-files-found: error
 
   focused-pr:
     name: Native platform validation (Ubuntu)
@@ -811,6 +845,22 @@ jobs:
               scripts/cargo_with_space.sh build --release --manifest-path proxy/Cargo.toml --locked --bin safeyolo --bin safeyolo-coord --bin safeyolo-proxy
               cp proxy/target/release/safeyolo "$RUNNER_TEMP/review-evidence/safeyolo"
             '
+
+      - name: Test affected project contracts after a shared build
+        if: needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.project_tests == 'true'
+        env:
+          SAFEYOLO_NATIVE_ARTIFACTS: ${{ github.workspace }}/proxy/target/release
+          SAFEYOLO_NATIVE_CLI: ${{ github.workspace }}/proxy/target/release/safeyolo
+          SAFEYOLO_RUST_PROXY: ${{ github.workspace }}/proxy/target/release/safeyolo-proxy
+        run: uv run --frozen pytest -q tests/proxy_contracts/test_native_project_cli.py tests/proxy_contracts/test_project_reconciliation.py --proxy-backend rust --basetemp "$RUNNER_TEMP/affected-project"
+
+      - name: Test affected project launch contracts after a shared build
+        if: needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.project_launch_tests == 'true'
+        env:
+          SAFEYOLO_NATIVE_ARTIFACTS: ${{ github.workspace }}/proxy/target/release
+          SAFEYOLO_NATIVE_CLI: ${{ github.workspace }}/proxy/target/release/safeyolo
+          SAFEYOLO_RUST_PROXY: ${{ github.workspace }}/proxy/target/release/safeyolo-proxy
+        run: uv run --frozen pytest -q tests/proxy_contracts/test_project_launch.py --proxy-backend rust --basetemp "$RUNNER_TEMP/affected-project-launch"
 
       - name: Test affected budget API and CONNECT contracts with the built proxy
         if: needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.policy_tests == 'true'
