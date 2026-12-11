@@ -560,7 +560,7 @@ def assert_complete_general_selection(selected, *, native_input_tests="false"):
 
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
-@pytest.mark.parametrize("path", ["scripts/reuse_native_validation.py", "tests/test_native_validation_reuse.py"])
+@pytest.mark.parametrize("path", ["tools/reuse_native_validation.py", "tests/test_native_validation_reuse.py"])
 def test_validation_reuse_inputs_select_their_consumers(history, event, path):
     root, base = history
     target = root / path
@@ -569,7 +569,7 @@ def test_validation_reuse_inputs_select_their_consumers(history, event, path):
     git(root, "add", ".")
     git(root, "commit", "-qm", "validation reuse input")
     native = run_native(root, base, event)
-    if path.startswith("scripts/"):
+    if path.startswith("tools/"):
         assert native == dict.fromkeys(("rust", "guest", "macos", "linux", "policy_tests", "coord_tests",
                                        "project_tests", "project_launch_tests"), "true")
     else:

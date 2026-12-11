@@ -13,7 +13,7 @@ CHECKS = (*GENERAL_CHECKS, "native_input_tests")
 NATIVE_INPUT_TESTS = {
     "scripts/select_ci_checks.py",
     "scripts/select_native_checks.sh",
-    "scripts/reuse_native_validation.py",
+    "tools/reuse_native_validation.py",
     "tests/test_native_validation_reuse.py",
     "tests/test_ci_selection.py",
     "tests/test_proxy_rust_ci_events.py",
@@ -137,7 +137,7 @@ NATIVE_FILES = {
     "scripts/probe_runsc_nofollow.py", "scripts/qualify_runsc_host_uds.sh", "scripts/qualify_runsc_nofollow.sh",
     "scripts/gvisor/portforward.patch", "scripts/gvisor/host-uds-paths.patch",
     "scripts/native_package.sh", "scripts/build_host_packages.sh",
-    "scripts/reuse_native_validation.py",
+    "tools/reuse_native_validation.py",
     ".github/workflows/proxy-rust.yml",
     ".github/workflows/guest-test-inputs.yml",
 }

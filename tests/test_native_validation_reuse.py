@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from scripts import reuse_native_validation as reuse
+from tools import reuse_native_validation as reuse
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = yaml.safe_load((ROOT / ".github/workflows/proxy-rust.yml").read_text())
@@ -36,8 +36,9 @@ FLAGS = dict.fromkeys(
 def push(tmp_path):
     source = tmp_path / "source"
     (source / "scripts").mkdir(parents=True)
-    for name in ("reuse_native_validation.py", "select_blackbox_artifacts.py"):
-        shutil.copyfile(ROOT / "scripts" / name, source / "scripts" / name)
+    (source / "tools").mkdir()
+    shutil.copyfile(ROOT / "tools/reuse_native_validation.py", source / "tools/reuse_native_validation.py")
+    shutil.copyfile(ROOT / "scripts/select_blackbox_artifacts.py", source / "scripts/select_blackbox_artifacts.py")
 
     def git(*args):
         return subprocess.check_output(["git", *args], cwd=source, text=True).strip()
@@ -144,7 +145,7 @@ print(value if isinstance(value, str) else json.dumps(value))
     def run():
         Path(environment["API_ROUTES"]).write_text(json.dumps(routes))
         result = subprocess.run(
-            [sys.executable, "scripts/reuse_native_validation.py"],
+            [sys.executable, "tools/reuse_native_validation.py"],
             cwd=source,
             env=environment,
             capture_output=True,

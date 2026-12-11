@@ -69,7 +69,7 @@ on:
       - "scripts/cargo_cache_source_times.py"
       - "scripts/select_ci_checks.py"
       - "scripts/select_native_checks.sh"
-      - "scripts/reuse_native_validation.py"
+      - "tools/reuse_native_validation.py"
       - "scripts/select_blackbox_artifacts.py"
       - "tools/review_evidence.py"
   push:
@@ -334,7 +334,7 @@ jobs:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           NATIVE_SELECTION: ${{ toJSON(steps.changes.outputs) }}
         run: |
-          if ! timeout 60s python3 scripts/reuse_native_validation.py; then
+          if ! timeout 60s python3 tools/reuse_native_validation.py; then
             echo 'PR validation lookup did not finish; retain normal validation.'
             printf 'reuse_linux=false\nreuse_macos=false\n' >> "$GITHUB_OUTPUT"
           fi

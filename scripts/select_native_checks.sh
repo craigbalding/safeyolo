@@ -55,7 +55,7 @@ storage_callers=false
 while IFS= read -r path; do
   case "$path" in
     proxy/coord/Cargo.toml) ;;
-    */Cargo.toml|*/Cargo.lock|.cargo/*|rust-toolchain*|proxy/rust-toolchain.toml|scripts/rust_build_identity.rs|scripts/cargo_with_space.sh|scripts/native_package.sh|scripts/reuse_native_validation.py|.github/workflows/proxy-rust.yml|.github/workflows/guest-test-inputs.yml)
+    */Cargo.toml|*/Cargo.lock|.cargo/*|rust-toolchain*|proxy/rust-toolchain.toml|scripts/rust_build_identity.rs|scripts/cargo_with_space.sh|scripts/native_package.sh|tools/reuse_native_validation.py|.github/workflows/proxy-rust.yml|.github/workflows/guest-test-inputs.yml)
       full_selection; exit 0 ;;
   esac
   if [[ "$path" =~ ^($policy_paths|$circuit_paths|$circuit_unit_paths) ]]; then

@@ -10,11 +10,10 @@ import subprocess
 import sys
 from pathlib import Path
 
-if __package__:
-    from .select_blackbox_artifacts import HOST_WORKFLOW, REPOSITORY, capture, gh, pages, utc
-else:
-    from select_blackbox_artifacts import HOST_WORKFLOW, REPOSITORY, capture, gh, pages, utc
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from scripts.select_blackbox_artifacts import HOST_WORKFLOW, REPOSITORY, capture, gh, pages, utc
 
 # These are the affected proof steps in the two validation jobs. Artifact
 # producers, including the executor and scoped input jobs, are never reused.
