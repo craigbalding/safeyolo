@@ -12,12 +12,24 @@ CHECKS = ("cli", "addons", "lint", "site")
 STATIC_SITE_SUFFIXES = {".md", ".html", ".css", ".js", ".svg", ".png", ".jpg", ".jpeg", ".gif", ".ico", ".webp", ".woff", ".woff2"}
 
 
-def select_codeql(paths: list[str], event: str) -> bool:
-    """Only a complete static-site push can omit the duplicate Python scan."""
-    return event != "push" or not paths or any(
-        not path.startswith(("site/", "website/")) or Path(path).suffix not in STATIC_SITE_SUFFIXES
-        for path in paths
-    )
+def select_codeql(diff: bytes, event: str) -> bool:
+    """Only a complete push of regular static-site files can omit Python analysis."""
+    changes = diff.split(b"\0")
+    if event != "push" or not diff or changes[-1] or len(changes) % 2 != 1:
+        return True
+    for header, raw_path in zip(changes[:-1:2], changes[1::2]):
+        fields = header.split()
+        if len(fields) != 5 or not fields[0].startswith(b":"):
+            return True
+        modes = (fields[0][1:], fields[1])
+        if modes == (b"000000", b"000000") or any(
+            mode not in (b"000000", b"100644", b"100755") for mode in modes
+        ):
+            return True
+        path = raw_path.decode("utf-8", errors="surrogateescape")
+        if not path.startswith(("site/", "website/")) or Path(path).suffix not in STATIC_SITE_SUFFIXES:
+            return True
+    return False
 
 
 def select(paths: list[str]) -> dict[str, bool]:
@@ -51,19 +63,22 @@ def main() -> None:
     parser.add_argument("--codeql", action="store_true", help="Select Python analysis for the CodeQL job")
     args = parser.parse_args()
     paths: list[str] = []
+    diff = b""
     reason = "full integration trigger or incomplete change data"
     if args.event in ("push", "pull_request") and args.base and set(args.base) != {"0"}:
         revisions = [f"{args.base}...{args.head}"] if args.event == "pull_request" else [args.base, args.head]
         result = subprocess.run(
-            ["git", "diff", "--no-renames", "--name-only", "-z", *revisions],
+            ["git", "diff", "--no-renames", "--raw" if args.codeql else "--name-only", "-z", *revisions],
             capture_output=True, check=False,
         )
         if result.returncode == 0:
-            paths = result.stdout.decode("utf-8", errors="surrogateescape").split("\0")[:-1]
+            diff = result.stdout
+            records = diff.decode("utf-8", errors="surrogateescape").split("\0")[:-1]
+            paths = records[1::2] if args.codeql else records
             reason = "complete candidate diff" if paths else reason
         else:
             print("Cannot read the complete diff; retain analysis and checks.")
-    result = {"analyze": select_codeql(paths, args.event)} if args.codeql else select(paths)
+    result = {"analyze": select_codeql(diff, args.event)} if args.codeql else select(paths)
     with args.output.open("a", encoding="utf-8") as output:
         for name, enabled in result.items():
             output.write(f"{name}={str(enabled).lower()}\n")

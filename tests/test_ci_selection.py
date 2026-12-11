@@ -89,6 +89,86 @@ def test_codeql_push_omits_only_known_static_site_inputs(history, path, analyze)
     result, selected = run_codeql(root, base)
     assert result.returncode == 0, result.stderr
     assert selected == {"analyze": analyze}
+    assert "Cannot fetch" not in result.stdout
+
+
+@pytest.mark.parametrize("before,after,analyze", [
+    ("regular", "missing", "false"),
+    ("missing", "regular", "false"),
+    ("regular", "executable", "false"),
+    ("regular", "symlink", "true"),
+    ("symlink", "regular", "true"),
+    ("missing", "symlink", "true"),
+    ("symlink", "missing", "true"),
+    ("missing", "gitlink", "true"),
+    ("gitlink", "missing", "true"),
+    ("regular", "gitlink", "true"),
+    ("gitlink", "regular", "true"),
+])
+def test_codeql_static_names_require_regular_files_on_each_present_side(history, before, after, analyze):
+    root, initial = history
+    target = root / "website/index.html"
+    for index, kind in enumerate((before, after)):
+        target.unlink(missing_ok=True)
+        if kind == "missing":
+            git(root, "rm", "--cached", "--ignore-unmatch", "website/index.html")
+        elif kind == "gitlink":
+            git(root, "update-index", "--add", "--cacheinfo", f"160000,{initial},website/index.html")
+        else:
+            if kind == "symlink":
+                target.symlink_to("source.py")
+            else:
+                target.write_text(f"static entry {index}\n")
+                target.chmod(0o755 if kind == "executable" else 0o644)
+            git(root, "add", "website/index.html")
+        git(root, "commit", "-qm", f"entry {index}")
+        if index == 0:
+            base = git(root, "rev-parse", "HEAD")
+    result, selected = run_codeql(root, base)
+    assert result.returncode == 0, result.stderr
+    assert selected == {"analyze": analyze}
+
+
+@pytest.mark.parametrize("multi_commit,mixed", [(False, False), (True, False), (True, True)])
+def test_codeql_fetches_only_the_missing_exact_before_tip(history, multi_commit, mixed):
+    root, base = history
+    if multi_commit:
+        earlier = root / ("website/earlier.py" if mixed else "website/earlier.html")
+        earlier.write_text("earlier change\n")
+        git(root, "add", ".")
+        git(root, "commit", "-qm", "earlier commit")
+    (root / "website/index.html").write_text("last static commit\n")
+    git(root, "commit", "-qam", "head")
+    checkout = root / "shallow-checkout"
+    git(root, "clone", "--quiet", "--depth=1", root.as_uri(), str(checkout))
+    assert git(checkout, "rev-parse", "--is-shallow-repository") == "true"
+    assert subprocess.run(["git", "cat-file", "-e", f"{base}^{{commit}}"], cwd=checkout,
+                          capture_output=True).returncode != 0
+    result, selected = run_codeql(checkout, base)
+    assert result.returncode == 0, result.stderr
+    assert selected == {"analyze": str(mixed).lower()}
+    assert git(checkout, "rev-parse", "--is-shallow-repository") == "true"
+    assert git(checkout, "cat-file", "--batch-all-objects", "--batch-check=%(objecttype)").splitlines().count("commit") == 2
+    command = ["git", "diff", "--no-renames", "--raw", "--no-abbrev", "-z", base, "HEAD"]
+    assert subprocess.check_output(command, cwd=checkout) == subprocess.check_output(command, cwd=root)
+
+
+@pytest.mark.parametrize("unreadable_origin", [False, True])
+def test_codeql_failed_exact_tip_fetch_keeps_analysis(history, unreadable_origin):
+    root, base = history
+    (root / "website/index.html").write_text("static update\n")
+    git(root, "commit", "-qam", "head")
+    checkout = root / "shallow-checkout"
+    git(root, "clone", "--quiet", "--depth=1", root.as_uri(), str(checkout))
+    if unreadable_origin:
+        git(checkout, "remote", "set-url", "origin", str(root / "unavailable-origin"))
+    else:
+        base = "f" * 40
+    result, selected = run_codeql(checkout, base)
+    assert result.returncode == 0, result.stderr
+    assert "Cannot fetch the before revision" in result.stdout
+    assert selected == {"analyze": "true"}
+    assert git(checkout, "cat-file", "--batch-all-objects", "--batch-check=%(objecttype)").splitlines().count("commit") == 1
 
 
 @pytest.mark.parametrize("mixed", [False, True])
@@ -176,7 +256,7 @@ def test_codeql_workflow_keeps_protected_scans_and_existing_failure_semantics():
     assert job["name"] == "Analyze"
     assert job["permissions"] == {"contents": "read", "security-events": "write"}
     steps = job["steps"]
-    assert steps[0]["with"]["fetch-depth"] == "${{ github.event_name == 'push' && '0' || '1' }}"
+    assert steps[0]["with"]["fetch-depth"] == 1
     assert steps[1]["if"] == (
         "github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)")
     assert all(not step.get("continue-on-error") for step in steps)
