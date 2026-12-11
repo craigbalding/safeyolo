@@ -20,6 +20,28 @@ if ! projection=$(python3 scripts/select_ci_checks.py --event "$EVENT" --base "$
   fail_selection 'cannot determine complete, classified native inputs'
 fi
 if [ ! -s "$native_paths" ]; then exit 0; fi
+# These files are reachable only through the Linux gateway's cfg(test) module.
+if gateway_tests=$(grep -Ec '^proxy/src/host_execution/gateway/(tests|task_action_tests)[.]rs$' "$native_paths"); then
+  if python3 -c 'import json, sys; sys.exit(json.load(sys.stdin)["changed_paths"] != int(sys.argv[1]))' \
+    "$gateway_tests" <<< "$projection"; then
+    echo 'gateway_tests=true' >> "$GITHUB_OUTPUT"
+    exit 0
+  fi
+elif [ "$?" -ne 1 ]; then
+  echo 'ERROR: changed-path matcher failed' >&2; exit 2
+fi
+# This example verifies local OCI archives. It is not part of an installed guest.
+guest_verifier=false
+if grep -Fxq 'proxy/examples/verify_guest_oci.rs' "$native_paths"; then
+  echo 'guest_verifier=true' >> "$GITHUB_OUTPUT"
+  guest_verifier=true
+  if [ "$EVENT" = push ] &&
+    python3 -c 'import json, sys; sys.exit(json.load(sys.stdin)["changed_paths"] != 1)' <<< "$projection"; then
+    echo 'guest_verifier_only_merge=true' >> "$GITHUB_OUTPUT"
+  fi
+elif [ "$?" -ne 1 ]; then
+  echo 'ERROR: changed-path matcher failed' >&2; exit 2
+fi
 # The adapter owns a standalone Cargo graph. Check both platform backends
 # when its source, job protocol, bundle recipe or shared build inputs change.
 hyperlight_inputs='^(jobs/|proxy/src/(jobs([.]rs$|/)|host_package[.]rs$)|'
@@ -34,9 +56,9 @@ elif [ "$?" -ne 1 ]; then
   echo 'ERROR: changed-path matcher failed' >&2
   exit 2
 fi
-# The separate adapter proof covers these files. Route any other changes
-# on their own inputs, and keep installed bundle smoke when the adapter changed.
-if grep -Ev '^jobs/hyperlight-host/' "$native_paths" > "$RUNNER_TEMP/native-callers"; then
+# The adapter and verifier each have their own checks. Route the other
+# changes through their existing native consumers.
+if grep -Ev '^jobs/hyperlight-host/|^proxy/examples/verify_guest_oci[.]rs$' "$native_paths" > "$RUNNER_TEMP/native-callers"; then
   native_paths="$RUNNER_TEMP/native-callers"
 elif [ "$?" -eq 1 ]; then
   exit 0
@@ -137,7 +159,8 @@ if [ "$focused_controls" = true ]; then
   if [ "$coord_source" = true ]; then echo 'coord_source=true' >> "$GITHUB_OUTPUT"; fi
   # A non-native caller or workflow can need the installed merge smoke even
   # when the native projection selects only the focused policy job.
-  if [ "$EVENT" = push ] && [ "$policy_selected" = true ] && [ "$coord_selected" = false ] && [ "$hyperlight" = false ] &&
+  if [ "$EVENT" = push ] && [ "$policy_selected" = true ] && [ "$coord_selected" = false ] &&
+    [ "$hyperlight" = false ] && [ "$guest_verifier" = false ] &&
     python3 -c 'import json, sys; scope = json.load(sys.stdin); sys.exit(scope["changed_paths"] != scope["native_paths"])' <<< "$projection"; then
     echo 'policy_only_merge=true' >> "$GITHUB_OUTPUT"
   fi

@@ -382,6 +382,12 @@ def test_literal_workflow_event_emission(tmp_path, kind):
     (["website/index.html", "proxy/src/policy/budgets.rs"], False, False),
     ([".github/workflows/blackbox.yml", "proxy/src/policy/budgets.rs"], False, False),
     (["proxy/coord/Cargo.toml", "proxy/src/policy/budgets.rs"], False, False),
+    (["proxy/examples/verify_guest_oci.rs"], False, False),
+    (["proxy/examples/verify_guest_oci.rs", "proxy/src/policy/budgets.rs"], False, False),
+    (["proxy/examples/verify_guest_oci.rs", "unclassified.py"], None, None),
+    (["proxy/src/host_execution/gateway/tests.rs"], False, False),
+    (["proxy/src/host_execution/gateway/tests.rs", "proxy/src/host_execution/gateway.rs"], False, False),
+    (["proxy/src/host_execution/gateway/task_action_tests.rs", "unclassified.py"], None, None),
     (["website/index.html", "unclassified.py"], None, None),
 ])
 def test_native_merge_smoke_scope_uses_complete_git_diff(tmp_path, paths, publication_only, policy_only):
@@ -430,9 +436,11 @@ def test_native_merge_smoke_scope_uses_complete_git_diff(tmp_path, paths, public
     assert result.returncode == 0, result.stderr
     flags = output.read_text().splitlines() if output.exists() else []
     assert ("policy_only_merge=true" in flags) == policy_only
+    assert ("guest_verifier_only_merge=true" in flags) == (paths == ["proxy/examples/verify_guest_oci.rs"])
+    assert ("gateway_tests=true" in flags) == (paths == ["proxy/src/host_execution/gateway/tests.rs"])
 
 
-@pytest.mark.parametrize(("selector", "marker", "policy", "checks", "expected"), [
+@pytest.mark.parametrize(("selector", "marker", "consumer", "checks", "expected"), [
     ("success", "static", None, [], "true"),
     ("success", "skipped", None, [], "false"),
     ("success", None, None, [], "false"),
@@ -445,8 +453,19 @@ def test_native_merge_smoke_scope_uses_complete_git_diff(tmp_path, paths, public
     ("success", "policy", "success", ["success", "failure", "skipped"], "false"),
     ("success", "policy", "success", ["success", "skipped", "skipped"], "true"),
     ("success", "policy", "success", ["skipped", "success", "success"], "true"),
+    ("success", "verifier", None, [], "false"),
+    ("success", "verifier", "success", [], "false"),
+    ("success", "verifier", "success", ["success"], "false"),
+    ("success", "verifier", "success", ["failure", "success"], "false"),
+    ("success", "verifier", "success", ["success", "failure"], "false"),
+    ("success", "verifier", "failure", ["success", "success"], "false"),
+    ("success", "verifier", "success", ["success", "success"], "true"),
+    ("success", "gateway", None, [], "false"),
+    ("success", "gateway", "success", ["skipped"], "false"),
+    ("success", "gateway", "failure", ["success"], "false"),
+    ("success", "gateway", "success", ["success"], "true"),
 ])
-def test_blackbox_checks_attested_native_push_before_skipping(tmp_path, selector, marker, policy, checks, expected):
+def test_blackbox_checks_attested_native_push_before_skipping(tmp_path, selector, marker, consumer, checks, expected):
     workflow = yaml.safe_load((ROOT / ".github/workflows/blackbox.yml").read_text())
     jobs = workflow["jobs"]
     witness = jobs["merge-scope"]["steps"][0]
@@ -456,16 +475,25 @@ def test_blackbox_checks_attested_native_push_before_skipping(tmp_path, selector
     assert "github.event_name != 'workflow_run'" in notification["if"]
     assert "needs.merge-scope.result == 'success'" in notification["if"]
     assert "needs.merge-scope.outputs.skip_merge_smoke != 'true'" in notification["if"]
-    step = {"name": "Focused policy needs no installed merge smoke" if marker == "policy"
-            else "Static publication needs no native smoke",
+    markers = {"policy": "Focused policy needs no installed merge smoke",
+               "verifier": "Guest verifier changes need no installed merge smoke",
+               "gateway": "Gateway fixture changes need no installed merge smoke"}
+    step = {"name": markers.get(marker, "Static publication needs no native smoke"),
             "conclusion": "skipped" if marker == "skipped" else "success"}
     job_rows = [{"name": "Select affected native builds and tests",
                  "conclusion": selector, "steps": [step] if marker else []}]
-    if policy:
+    if consumer and marker == "policy":
         names = ["Test budget enforcement and Agent API boundaries", "Test the affected circuit implementation",
                  "Test circuit enforcement, reload and recovery against the built proxy"]
-        job_rows.append({"name": "Affected proxy control contracts", "conclusion": policy,
+        job_rows.append({"name": "Affected proxy control contracts", "conclusion": consumer,
                          "steps": [{"name": name, "conclusion": status} for name, status in zip(names, checks)]})
+    if consumer and marker == "verifier":
+        names = ["Build and test the guest archive verifier", "Check OCI layout verification and extraction"]
+        job_rows.append({"name": "Guest archive verifier contracts", "conclusion": consumer,
+                         "steps": [{"name": name, "conclusion": status} for name, status in zip(names, checks)]})
+    if consumer and marker == "gateway":
+        job_rows.append({"name": "Linux host gateway tests", "conclusion": consumer,
+                         "steps": [{"name": "Test the Linux host gateway", "conclusion": status} for status in checks]})
     response = tmp_path / "jobs.json"
     response.write_text(json.dumps({"jobs": job_rows}))
     github = tmp_path / "gh"

@@ -167,6 +167,8 @@ jobs:
       guest: ${{ steps.changes.outputs.guest }}
       executor: ${{ steps.changes.outputs.executor }}
       hyperlight: ${{ steps.changes.outputs.hyperlight }}
+      guest_verifier: ${{ steps.changes.outputs.guest_verifier }}
+      gateway_tests: ${{ steps.changes.outputs.gateway_tests }}
       policy: ${{ steps.changes.outputs.policy }}
       policy_source: ${{ steps.changes.outputs.policy_source }}
       coord: ${{ steps.changes.outputs.coord }}
@@ -183,6 +185,7 @@ jobs:
       storage_callers: ${{ steps.changes.outputs.storage_callers }}
       reuse_linux: ${{ steps.pr-validation.outputs.reuse_linux }}
       reuse_macos: ${{ steps.pr-validation.outputs.reuse_macos }}
+      reuse_hyperlight: ${{ steps.pr-validation.outputs.reuse_hyperlight }}
       pending_ubuntu: ${{ steps.pr-validation.outputs.pending_ubuntu }}
       pending_macos: ${{ steps.pr-validation.outputs.pending_macos }}
     steps:
@@ -229,12 +232,21 @@ jobs:
         if: steps.changes.outputs.policy_only_merge == 'true'
         run: echo 'The complete push selects only the focused policy contracts.'
 
+      - name: Guest verifier changes need no installed merge smoke
+        if: steps.changes.outputs.guest_verifier_only_merge == 'true'
+        run: echo 'The complete push changes only the standalone guest archive verifier.'
+
+      - name: Gateway fixture changes need no installed merge smoke
+        if: github.event_name == 'push' && steps.changes.outputs.gateway_tests == 'true'
+        run: echo 'The complete push changes only the Linux host gateway tests.'
+
       - name: Reuse completed equivalent PR validation
         id: pr-validation
         if: >-
           github.event_name == 'push' &&
           (steps.changes.outputs.rust == 'true' || steps.changes.outputs.guest == 'true' ||
-          steps.changes.outputs.linux == 'true' || steps.changes.outputs.macos == 'true')
+          steps.changes.outputs.linux == 'true' || steps.changes.outputs.macos == 'true' ||
+          steps.changes.outputs.hyperlight == 'true')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           BASE: ${{ github.event.before }}
@@ -243,7 +255,7 @@ jobs:
         run: |
           if ! timeout 60s python3 tools/reuse_native_validation.py; then
             echo 'PR validation lookup did not finish; retain normal validation.'
-            printf 'reuse_linux=false\nreuse_macos=false\n' >> "$GITHUB_OUTPUT"
+            printf 'reuse_linux=false\nreuse_macos=false\nreuse_hyperlight=false\n' >> "$GITHUB_OUTPUT"
           fi
 
   recheck-ubuntu:
@@ -315,6 +327,65 @@ jobs:
             echo 'Queued PR validation unavailable. Run normal platform validation.'
             printf 'reuse_linux=false\nreuse_macos=false\n' >> "$GITHUB_OUTPUT"
           fi
+
+  guest-archive-verifier:
+    name: Guest archive verifier contracts
+    needs: native-changes
+    if: needs.native-changes.outputs.guest_verifier == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      SAFEYOLO_BUILD_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Build and test the guest archive verifier
+        working-directory: proxy
+        run: |
+          test "$(git rev-parse HEAD)" = "$SAFEYOLO_BUILD_REVISION"
+          ../scripts/cargo_with_space.sh build --manifest-path src/guest_acquisition/Cargo.toml --release --locked --example verify_guest_oci_archive
+          ../scripts/cargo_with_space.sh test --manifest-path src/guest_acquisition/Cargo.toml --release --locked --lib
+      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
+        with:
+          version: "0.12.8"
+          prune-cache: true
+      - name: Check OCI layout verification and extraction
+        env:
+          SAFEYOLO_GUEST_OCI_VERIFIER: ${{ github.workspace }}/proxy/target/release/examples/verify_guest_oci_archive
+        run: |
+          command -v sudo
+          command -v zstd
+          test -x "$SAFEYOLO_GUEST_OCI_VERIFIER"
+          uv run --python 3.12 --frozen --group dev pytest -q --basetemp "$RUNNER_TEMP/guest-archive-verifier" \
+            tests/test_installed_arm64_workflow.py::test_logical_index_native_verification_and_actual_extraction
+
+  gateway-tests:
+    name: Linux host gateway tests
+    needs: native-changes
+    if: needs.native-changes.outputs.gateway_tests == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      SAFEYOLO_BUILD_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Test the Linux host gateway
+        working-directory: proxy
+        run: |
+          set -o pipefail
+          test "$(git rev-parse HEAD)" = "$SAFEYOLO_BUILD_REVISION"
+          ../scripts/cargo_with_space.sh test --locked -p safeyolo-proxy --lib host_execution::gateway::tests -- --test-threads=2 \
+            | tee "$RUNNER_TEMP/gateway-tests.txt"
+          grep -Eq '^test result: ok[.] [1-9][0-9]* passed; 0 failed;' "$RUNNER_TEMP/gateway-tests.txt"
 
   policy-control:
     name: Affected proxy control contracts
@@ -709,7 +780,7 @@ jobs:
   hyperlight-adapter:
     name: Hyperlight host adapter contracts (${{ matrix.os }})
     needs: native-changes
-    if: needs.native-changes.outputs.hyperlight == 'true'
+    if: needs.native-changes.outputs.hyperlight == 'true' && needs.native-changes.outputs.reuse_hyperlight != 'true'
     strategy:
       fail-fast: false
       matrix:

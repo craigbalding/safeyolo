@@ -58,11 +58,20 @@ jobs:
                     [(.steps // [])[] | select(.name == $name)] | length == 1 and .[0].conclusion == "success";
                   [.jobs[] | select(.name == "Select affected native builds and tests")] as $selector |
                   [.jobs[] | select(.name == "Affected proxy control contracts")] as $policy |
+                  [.jobs[] | select(.name == "Guest archive verifier contracts")] as $verifier |
+                  [.jobs[] | select(.name == "Linux host gateway tests")] as $gateway |
                   ["Test budget enforcement and Agent API boundaries", "Test the affected circuit implementation",
                    "Test circuit enforcement, reload and recovery against the built proxy"] as $names |
                   [($policy[0].steps // [])[] | select(.name as $name | $names | index($name))] as $checks |
                   ($selector | length == 1) and $selector[0].conclusion == "success" and
                   ($selector[0] | passed_step("Static publication needs no native smoke") or
+                   (passed_step("Gateway fixture changes need no installed merge smoke") and
+                    ($gateway | length == 1) and $gateway[0].conclusion == "success" and
+                    ($gateway[0] | passed_step("Test the Linux host gateway"))) or
+                   (passed_step("Guest verifier changes need no installed merge smoke") and
+                    ($verifier | length == 1) and $verifier[0].conclusion == "success" and
+                    ($verifier[0] | passed_step("Build and test the guest archive verifier") and
+                     passed_step("Check OCI layout verification and extraction"))) or
                    (passed_step("Focused policy needs no installed merge smoke") and
                     ($policy | length == 1) and $policy[0].conclusion == "success" and
                     ($checks | length == 3 and (map(.name) | unique | length == 3) and

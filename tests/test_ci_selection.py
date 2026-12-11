@@ -96,7 +96,7 @@ def native_producers(native, event, selector_failed=False, *, recheck_result="sk
                 check in dependencies and result != "success" for check, (result, _) in rechecks.items()
             ):
                 continue
-        for key in jobs["native-changes"]["outputs"]:
+        for key in sorted(jobs["native-changes"]["outputs"], key=len, reverse=True):
             condition = condition.replace(f"needs.native-changes.outputs.{key}", repr(native.get(key, "")))
         condition = condition.replace("needs.native-changes.result", repr("failure" if selector_failed else "success"))
         for check, platform in (("recheck-ubuntu", "linux"), ("recheck-macos", "macos")):
@@ -297,6 +297,31 @@ def test_hyperlight_uses_its_own_adapter_proof(history, paths, expected, event):
         general, _ = run_general(root, base, event)
         assert general["lint"] == "true"
         assert general["cli"] == general["addons"] == "false"
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request"])
+@pytest.mark.parametrize("paths, expected", [
+    (["proxy/examples/verify_guest_oci.rs"], ["guest-archive-verifier"]),
+    (["proxy/examples/verify_guest_oci.rs", "proxy/src/policy/budgets.rs"],
+     ["guest-archive-verifier", "policy-control"]),
+    (["proxy/src/host_execution/gateway/tests.rs"], ["gateway-tests"]),
+    (["proxy/src/host_execution/gateway/tests.rs", "proxy/src/host_execution/gateway/task_action_tests.rs"],
+     ["gateway-tests"]),
+    (["proxy/src/host_execution/gateway/tests.rs", "proxy/src/host_execution/gateway.rs"], ["focused-pr"]),
+    (["proxy/examples/verify_guest_oci.rs", "proxy/src/host_execution/gateway/tests.rs"],
+     ["guest-archive-verifier", "focused-pr"]),
+])
+def test_verifier_and_gateway_fixtures_select_their_required_jobs(history, paths, expected, event):
+    root, base = history
+    for path in paths:
+        changed = root / path
+        changed.parent.mkdir(parents=True, exist_ok=True)
+        changed.write_text("candidate\n")
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "change focused inputs")
+    native = run_native(root, base, event)
+    assert native_producers(native, event) == expected
+    assert_no_native_producers(native, event, selector_failed=True)
 
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
