@@ -106,7 +106,7 @@ GENERAL_TEST_FILES = {
 }
 # These workflow controls have general lint, packaging or workflow-test consumers.
 GENERAL_WORKFLOWS = {
-    "assurance-map-checksum", "blackbox-changes", "blackbox", "cflite_batch", "cflite_pr",
+    "assurance-map-checksum", "blackbox-changes", "blackbox", "cflite_batch", "cflite_pr", "ci",
     "dispatch-publication", "guest-oci", "gvisor-pin", "installed-arm64", "pages",
     "proxy-assurance", "scorecard",
 }
@@ -135,7 +135,7 @@ NATIVE_FILES = {
     "scripts/probe_runsc_nofollow.py", "scripts/qualify_runsc_host_uds.sh", "scripts/qualify_runsc_nofollow.sh",
     "scripts/gvisor/portforward.patch", "scripts/gvisor/host-uds-paths.patch",
     "scripts/native_package.sh", "scripts/build_host_packages.sh",
-    ".github/workflows/ci.yml", ".github/workflows/proxy-rust.yml",
+    ".github/workflows/proxy-rust.yml",
     ".github/workflows/guest-test-inputs.yml",
 }
 

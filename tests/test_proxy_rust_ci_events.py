@@ -1464,7 +1464,7 @@ def test_linux_build_environment_uses_runner_cpus_and_incremental_compilation(tm
     (".github/workflows/pages.yml", {}, "available"),
     (".github/workflows/proxy-rust.yml", dict.fromkeys(("rust", "guest", "macos", "linux", "executor", "policy_tests", "coord_tests", "project_tests", "project_launch_tests"), "true"), "available"),
     (".github/workflows/guest-test-inputs.yml", dict.fromkeys(("rust", "guest", "macos", "linux", "policy_tests", "coord_tests", "project_tests", "project_launch_tests"), "true"), "available"),
-    (".github/workflows/ci.yml", dict.fromkeys(("rust", "guest", "macos", "linux", "policy_tests", "coord_tests", "project_tests", "project_launch_tests"), "true"), "available"),
+    (".github/workflows/ci.yml", {}, "available"),
     ("scripts/rust_cache_command.sh", {"rust": "true", "macos": "true", "executor": "true"}, "available"),
     ("scripts/prune_ci_cargo_cache.py", {"rust": "true", "macos": "true", "executor": "true"}, "available"),
     ("scripts/cargo_cache_source_times.py", {"rust": "true", "macos": "true", "executor": "true"}, "available"),

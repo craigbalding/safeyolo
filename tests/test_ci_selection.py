@@ -378,7 +378,7 @@ def test_explicit_integration_triggers_keep_full_coverage(history, event):
 @pytest.mark.parametrize("event", ["push", "pull_request"])
 @pytest.mark.parametrize("case", ["missing-base", "zero-base", "unreadable-diff", "unclassified", "unclassified-script",
                                   "shared-before-unknown", "unknown-before-shared", "unclassified-manifest",
-                                  "fuzz-helper", "fuzz-config", "command-centre-input", "agent-skill", "nested-input"])
+                                  "general-ci-unknown", "fuzz-helper", "fuzz-config", "command-centre-input", "agent-skill", "nested-input"])
 def test_unknown_comparison_or_scope_fails_selectors_and_required_checks(history, event, case):
     root, base = history
     paths = ["website/index.html"]
@@ -390,6 +390,8 @@ def test_unknown_comparison_or_scope_fails_selectors_and_required_checks(history
         paths.append("unknown-component/Cargo.toml")
     if case == "unclassified-script":
         paths.append("scripts/unknown_checker.py")
+    if case == "general-ci-unknown":
+        paths.extend([".github/workflows/ci.yml", "unclassified-build-input"])
     unknown_owned_directory = {
         "fuzz-helper": "fuzz/unclassified.py",
         "fuzz-config": ".clusterfuzzlite/local-secret-override.yaml",
@@ -454,7 +456,7 @@ def test_known_shared_and_component_inputs_keep_their_general_consumers(history,
 @pytest.mark.parametrize("path", [
     "install.sh", "scripts/check_doc_constants.py", "config/policy.yaml",
     "cli/src/safeyolo/config.py", "scripts/check_doc_links.py",
-    "tests/conftest.py", ".github/workflows/blackbox-changes.yml",
+    "tests/conftest.py", ".github/workflows/blackbox-changes.yml", ".github/workflows/ci.yml",
     "contrib/HOST_SCRIPT_GUIDE.md", "examples/coord/assess.py", "guest/resolve_inputs.py",
 ])
 def test_general_only_inputs_pass_both_callers_and_required_guards(history, path, event):
@@ -482,6 +484,7 @@ def test_general_only_inputs_pass_both_callers_and_required_guards(history, path
 @pytest.mark.parametrize("event", ["push", "pull_request"])
 @pytest.mark.parametrize("general_path,native_path,expected", [
     ("install.sh", "proxy/src/policy/budgets.rs", {"policy_tests": "true", "policy": "true"}),
+    (".github/workflows/ci.yml", "proxy/src/policy/budgets.rs", {"policy_tests": "true", "policy": "true"}),
     ("scripts/check_doc_constants.py", "proxy/coord-client/src/coord_tools.rs", {"coord_tests": "true", "coord": "true"}),
     ("config/policy.yaml", "proxy/src/http.rs", {"rust": "true"}),
     ("config/policy.yaml", "scripts/gvisor/host-uds-paths.patch", {"rust": "true"}),
