@@ -288,7 +288,11 @@ def test_reuse_wiring_keeps_producers_and_unknown_diff_refusal():
     reuse_step = next(step for step in steps if step.get("id") == "pr-validation")
     comparison = next(step for step in steps if step.get("id") == "changes")
     assert steps.index(comparison) < steps.index(reuse_step)
-    assert reuse_step["if"] == "github.event_name == 'push'"
+    assert reuse_step["if"] == (
+        "github.event_name == 'push' && "
+        "(steps.changes.outputs.rust == 'true' || steps.changes.outputs.guest == 'true' || "
+        "steps.changes.outputs.linux == 'true' || steps.changes.outputs.macos == 'true')"
+    )
     assert not reuse_step.get("continue-on-error")
     assert reuse_step["env"]["NATIVE_SELECTION"] == "${{ toJSON(steps.changes.outputs) }}"
     assert "reuse_linux != 'true'" in jobs["focused-pr"]["if"]

@@ -137,7 +137,6 @@ NATIVE_FILES = {
     "scripts/probe_runsc_nofollow.py", "scripts/qualify_runsc_host_uds.sh", "scripts/qualify_runsc_nofollow.sh",
     "scripts/gvisor/portforward.patch", "scripts/gvisor/host-uds-paths.patch",
     "scripts/native_package.sh", "scripts/build_host_packages.sh",
-    "tools/reuse_native_validation.py",
     ".github/workflows/proxy-rust.yml",
     ".github/workflows/guest-test-inputs.yml",
 }
@@ -239,13 +238,15 @@ def main() -> None:
         reason = "complete candidate diff"
     else:
         parser.exit(1, f"Cannot select CI checks: unsupported event {args.event!r}.\n")
+    native_paths = [path for path in paths if is_native_input(path)]
     if args.native_paths:
-        args.native_paths.write_text("".join(f"{path}\n" for path in paths if is_native_input(path)),
+        args.native_paths.write_text("".join(f"{path}\n" for path in native_paths),
                                      encoding="utf-8", errors="surrogateescape")
     with args.output.open("a", encoding="utf-8") as output:
         for name, enabled in result.items():
             output.write(f"{name}={str(enabled).lower()}\n")
-    print(json.dumps({"reason": reason, "changed_paths": len(paths), "checks": result}, sort_keys=True))
+    print(json.dumps({"reason": reason, "changed_paths": len(paths),
+                      "native_paths": len(native_paths), "checks": result}, sort_keys=True))
 
 
 if __name__ == "__main__":

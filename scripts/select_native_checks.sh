@@ -14,8 +14,8 @@ if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; t
 fi
 # Share complete-diff validation and explicit ownership with general CI.
 # No producer output is written until every changed path is classified.
-if ! python3 scripts/select_ci_checks.py --event "$EVENT" --base "$BASE" --head HEAD \
-    --output /dev/null --native-paths "$RUNNER_TEMP/changed-paths" > /dev/null; then
+if ! projection=$(python3 scripts/select_ci_checks.py --event "$EVENT" --base "$BASE" --head HEAD \
+    --output /dev/null --native-paths "$RUNNER_TEMP/changed-paths"); then
   fail_selection 'cannot determine complete, classified native inputs'
 fi
 if [ ! -s "$RUNNER_TEMP/changed-paths" ]; then exit 0; fi
@@ -46,6 +46,7 @@ coord_source_paths='proxy/coord(-client)?/'
 coord_paths="$coord_source_paths|cli/tests/test_coord_mcp_adapter\.py$|tests/proxy_contracts/test_work_timeline\.py$"
 focused_controls=true
 policy_selected=false
+policy_source=false
 coord_selected=false
 coord_source=false
 project_only=true
@@ -55,7 +56,7 @@ storage_callers=false
 while IFS= read -r path; do
   case "$path" in
     proxy/coord/Cargo.toml) ;;
-    */Cargo.toml|*/Cargo.lock|.cargo/*|rust-toolchain*|proxy/rust-toolchain.toml|scripts/rust_build_identity.rs|scripts/cargo_with_space.sh|scripts/native_package.sh|tools/reuse_native_validation.py|.github/workflows/proxy-rust.yml|.github/workflows/guest-test-inputs.yml)
+    */Cargo.toml|*/Cargo.lock|.cargo/*|rust-toolchain*|proxy/rust-toolchain.toml|scripts/rust_build_identity.rs|scripts/cargo_with_space.sh|scripts/native_package.sh|.github/workflows/proxy-rust.yml|.github/workflows/guest-test-inputs.yml)
       full_selection; exit 0 ;;
   esac
   if [[ "$path" =~ ^($policy_paths|$circuit_paths|$circuit_unit_paths) ]]; then
@@ -66,6 +67,9 @@ while IFS= read -r path; do
   else
     focused_controls=false
   fi
+  case "$path" in
+    proxy/src/policy/budgets.rs|proxy/src/policy/circuit_settings.rs|proxy/src/circuits/*) policy_source=true ;;
+  esac
   case "$path" in
     proxy/src/project/reconciliation.rs) project_source=true ;;
     tests/proxy_contracts/test_native_project_cli.py|tests/proxy_contracts/test_project_reconciliation.py|tests/proxy_contracts/test_project_launch.py) ;;
@@ -100,8 +104,17 @@ elif [ "$?" -ne 1 ]; then
 fi
 if [ "$focused_controls" = true ]; then
   if [ "$policy_selected" = true ]; then echo 'policy=true' >> "$GITHUB_OUTPUT"; fi
+  if [ "$policy_source" = true ] && [ "$coord_selected" = false ]; then
+    echo 'policy_source=true' >> "$GITHUB_OUTPUT"
+  fi
   if [ "$coord_selected" = true ]; then echo 'coord=true' >> "$GITHUB_OUTPUT"; fi
   if [ "$coord_source" = true ]; then echo 'coord_source=true' >> "$GITHUB_OUTPUT"; fi
+  # A non-native caller or workflow can need the installed merge smoke even
+  # when the native projection selects only the focused policy job.
+  if [ "$EVENT" = push ] && [ "$policy_selected" = true ] && [ "$coord_selected" = false ] &&
+    python3 -c 'import json, sys; scope = json.load(sys.stdin); sys.exit(scope["changed_paths"] != scope["native_paths"])' <<< "$projection"; then
+    echo 'policy_only_merge=true' >> "$GITHUB_OUTPUT"
+  fi
   exit 0
 fi
 if [ "$project_only" = true ]; then

@@ -69,7 +69,6 @@ on:
       - "scripts/cargo_cache_source_times.py"
       - "scripts/select_ci_checks.py"
       - "scripts/select_native_checks.sh"
-      - "tools/reuse_native_validation.py"
       - "scripts/select_blackbox_artifacts.py"
       - "tools/review_evidence.py"
   push:
@@ -282,6 +281,7 @@ jobs:
       guest: ${{ steps.changes.outputs.guest }}
       executor: ${{ steps.changes.outputs.executor }}
       policy: ${{ steps.changes.outputs.policy }}
+      policy_source: ${{ steps.changes.outputs.policy_source }}
       coord: ${{ steps.changes.outputs.coord }}
       coord_source: ${{ steps.changes.outputs.coord_source }}
       project: ${{ steps.changes.outputs.project }}
@@ -325,9 +325,16 @@ jobs:
         if: steps.merge-smoke-scope.outputs.analyze == 'false'
         run: echo 'The complete push changes only static publication files.'
 
+      - name: Focused policy needs no installed merge smoke
+        if: steps.changes.outputs.policy_only_merge == 'true'
+        run: echo 'The complete push selects only the focused policy contracts.'
+
       - name: Reuse completed equivalent PR validation
         id: pr-validation
-        if: github.event_name == 'push'
+        if: >-
+          github.event_name == 'push' &&
+          (steps.changes.outputs.rust == 'true' || steps.changes.outputs.guest == 'true' ||
+          steps.changes.outputs.linux == 'true' || steps.changes.outputs.macos == 'true')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           BASE: ${{ github.event.before }}
@@ -345,6 +352,9 @@ jobs:
     if: needs.native-changes.outputs.policy == 'true' && needs.native-changes.outputs.coord != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
     env:
       SAFEYOLO_BUILD_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
     steps:
@@ -357,7 +367,20 @@ jobs:
       run: |
         rustup show active-toolchain
         printf 'RUSTUP_TOOLCHAIN=%s\n' "$(rustup show active-toolchain | awk '{print $1}')" >> "$GITHUB_ENV"
+    - name: Locate a verified proxy for policy test-only changes
+      id: policy_runtime
+      if: >-
+        needs.native-changes.outputs.policy_source != 'true' &&
+        (needs.native-changes.outputs.policy_tests == 'true' || needs.native-changes.outputs.circuit_tests == 'true')
+      env:
+        GH_TOKEN: ${{ github.token }}
+        DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+      run: |
+        python3 scripts/select_blackbox_artifacts.py --native-input policy-proxy --matching-runtime \
+          --platform linux-amd64 --profile production --revision "$SAFEYOLO_BUILD_REVISION" \
+          --branch "$DEFAULT_BRANCH" --output "$RUNNER_TEMP/policy-input"
     - name: Restore Rust dependency cache
+      if: steps.policy_runtime.outputs.reused != 'true' || needs.native-changes.outputs.circuit_unit_tests == 'true'
       uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
       with:
         cmd-format: bash "${{ github.workspace }}/scripts/rust_cache_command.sh" {0}
@@ -367,6 +390,7 @@ jobs:
         cache-bin: false
         cache-on-failure: true
     - name: Use the runner CPUs and warm incremental outputs
+      if: steps.policy_runtime.outputs.reused != 'true' || needs.native-changes.outputs.circuit_unit_tests == 'true'
       run: |
         if [[ "$RUNNER_OS" == macOS ]]; then cpus=$(sysctl -n hw.logicalcpu); else cpus=$(nproc); fi
         printf 'CARGO_BUILD_JOBS=%s\nCARGO_INCREMENTAL=1\n' "${CARGO_BUILD_JOBS:-$cpus}" >> "$GITHUB_ENV"
@@ -381,8 +405,14 @@ jobs:
       run: |
         uv python install 3.12
         uv sync --frozen --group dev --python 3.12
+    - name: Stage the verified production proxy
+      if: steps.policy_runtime.outputs.reused == 'true'
+      run: install -D -m 0755 "$RUNNER_TEMP/policy-input/safeyolo-proxy" proxy/target/release/safeyolo-proxy
     - name: Build only the production proxy
-      if: needs.native-changes.outputs.policy_tests == 'true' || needs.native-changes.outputs.circuit_tests == 'true'
+      id: policy_build
+      if: >-
+        steps.policy_runtime.outputs.reused != 'true' &&
+        (needs.native-changes.outputs.policy_tests == 'true' || needs.native-changes.outputs.circuit_tests == 'true')
       run: |
         scripts/cargo_with_space.sh build --release --locked --manifest-path proxy/Cargo.toml --bin safeyolo-proxy --message-format=json > "$RUNNER_TEMP/policy-build.json"
         jq -sc '[.[] | select(.reason == "compiler-artifact" and (.package_id | startswith("path+"))) | {kind: .target.kind, name: .target.name, fresh}] | {total: length, targets: .[:64]}' "$RUNNER_TEMP/policy-build.json"
@@ -405,6 +435,25 @@ jobs:
           tests/proxy_contracts/test_circuit_failure_recovery.py \
           tests/proxy_contracts/test_circuit_reload.py \
           tests/proxy_contracts/test_operator_circuits.py
+    - name: Record the new policy test proxy
+      id: policy_receipt
+      if: >-
+        github.event_name == 'push' && github.ref_name == github.event.repository.default_branch &&
+        steps.policy_build.outcome == 'success'
+      run: |
+        python3 scripts/select_blackbox_artifacts.py --native-input policy-proxy --save-native-input \
+          --platform linux-amd64 --profile production --revision "$SAFEYOLO_BUILD_REVISION" \
+          --output proxy/target/release
+    - name: Retain the verified policy test proxy
+      if: steps.policy_receipt.outcome == 'success'
+      uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+      with:
+        name: linux-policy-proxy-amd64-production
+        path: |
+          proxy/target/release/safeyolo-proxy
+          proxy/target/release/native-input.json
+        retention-days: 7
+        if-no-files-found: error
   coord-client:
     name: Coord client contracts (${{ matrix.os }})
     needs: native-changes

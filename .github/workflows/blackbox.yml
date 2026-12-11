@@ -44,7 +44,7 @@ jobs:
       github.event.workflow_run.head_repository.full_name == github.repository &&
       github.event.workflow_run.path == '.github/workflows/proxy-rust.yml'
     outputs:
-      publication_only: ${{ steps.scope.outputs.publication_only }}
+      skip_merge_smoke: ${{ steps.scope.outputs.skip_merge_smoke }}
     steps:
       - name: Read the completed native push scope
         id: scope
@@ -53,14 +53,25 @@ jobs:
           PUSH_RUN: ${{ github.event.workflow_run.id }}
           PUSH_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
         run: |
-          if ! publication_only=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PUSH_RUN/attempts/$PUSH_ATTEMPT/jobs?per_page=100" \
-            --jq '[.jobs[] | select(.name == "Select affected native builds and tests" and .conclusion == "success")
-                  | (.steps // [])[] | select(.name == "Static publication needs no native smoke")]
-                  | length == 1 and .[0].conclusion == "success"'); then
-            echo 'Cannot verify publication-only scope. Keep native merge smoke.' >&2
-            publication_only=false
+          if ! skip_merge_smoke=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PUSH_RUN/attempts/$PUSH_ATTEMPT/jobs?per_page=100" \
+            --jq 'def passed_step($name):
+                    [(.steps // [])[] | select(.name == $name)] | length == 1 and .[0].conclusion == "success";
+                  [.jobs[] | select(.name == "Select affected native builds and tests")] as $selector |
+                  [.jobs[] | select(.name == "Affected proxy control contracts")] as $policy |
+                  ["Test budget enforcement and Agent API boundaries", "Test the affected circuit implementation",
+                   "Test circuit enforcement, reload and recovery against the built proxy"] as $names |
+                  [($policy[0].steps // [])[] | select(.name as $name | $names | index($name))] as $checks |
+                  ($selector | length == 1) and $selector[0].conclusion == "success" and
+                  ($selector[0] | passed_step("Static publication needs no native smoke") or
+                   (passed_step("Focused policy needs no installed merge smoke") and
+                    ($policy | length == 1) and $policy[0].conclusion == "success" and
+                    ($checks | length == 3 and (map(.name) | unique | length == 3) and
+                     all(.[]; .conclusion == "success" or .conclusion == "skipped") and
+                     any(.[]; .conclusion == "success"))))'); then
+            echo 'Cannot verify merge scope. Keep native merge smoke.' >&2
+            skip_merge_smoke=false
           fi
-          printf 'publication_only=%s\n' "$publication_only" >> "$GITHUB_OUTPUT"
+          printf 'skip_merge_smoke=%s\n' "$skip_merge_smoke" >> "$GITHUB_OUTPUT"
 
   claude-event:
     name: Record trusted Claude invocation
@@ -69,7 +80,7 @@ jobs:
     if: >-
       !cancelled() && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
       (github.event_name != 'workflow_run' ||
-       (needs.merge-scope.result == 'success' && needs.merge-scope.outputs.publication_only != 'true'))
+       (needs.merge-scope.result == 'success' && needs.merge-scope.outputs.skip_merge_smoke != 'true'))
     steps:
       - name: Write nonsecret event operands
         env:
