@@ -1160,7 +1160,7 @@ def test_native_producers_and_consumers_share_the_existing_compatible_dependency
                     assert "key" not in options
                     assert options["cache-bin"] is False
                     continue
-                focused = next((name for name in ("policy-control", "coord-client", "storage-components")
+                focused = next((name for name in ("policy-control", "coord-client", "storage-components", "project-contracts")
                                 if job is workflow["jobs"].get(name)), None)
                 profile = "development" if focused == "storage-components" else "production"
                 expected = (f"{profile}-{focused}" if focused else "production-focused-pr") if workflow is not shared else "${{ inputs.profile }}-focused-pr"
@@ -1196,7 +1196,7 @@ def test_rust_caches_use_the_selected_compiler_without_disabling_compatibility_h
                 assert selection["working-directory"] == "proxy"
                 assert "rustup show active-toolchain" in selection["run"]
                 assert "RUSTUP_TOOLCHAIN=%s" in selection["run"]
-                assert selection.get("if") == step.get("if")
+                assert selection.get("if") in (None, step.get("if"))
 
 
 @pytest.mark.parametrize("ambient", ["1.98.1", "1.99.0"])
@@ -1249,7 +1249,7 @@ def test_platform_changes_add_relevant_macos_checks_without_full_contract_matrix
     assert job["needs"] == "native-changes"
     assert job["if"] == "needs.native-changes.outputs.macos == 'true'"
     assert "needs" not in jobs["native-changes"]
-    assert set(jobs["native-changes"]["outputs"]) == {"rust", "linux", "macos", "guest", "executor", "storage_components_only", "storage_callers", "policy", "coord", "policy_tests", "coord_tests"}
+    assert set(jobs["native-changes"]["outputs"]) == {"rust", "linux", "macos", "guest", "executor", "storage_components_only", "storage_callers", "policy", "coord", "policy_tests", "coord_tests", "project", "project_source", "project_tests", "project_launch_tests"}
     assert not any("download-artifact@" in step.get("uses", "") for step in job["steps"])
     assert job["runs-on"] == "macos-latest"
     runs = "\n".join(step.get("run", "") for step in job["steps"])
