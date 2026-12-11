@@ -1257,7 +1257,10 @@ For push and pull-request CI, the general selector must read the complete Git
 comparison and classify every changed path. Known component and shared inputs
 retain their checks. CodeQL-only inputs run the focused CodeQL tests and lint
 without native build or packaging selection. If comparison or classification
-fails, the selector reports the reason. The existing required `Lint`, `Test CLI`
+fails, the selector reports the reason. The general workflow also validates
+native impact with the same shell selector as the native workflow. That selector
+classifies every path before it sets any producer output.
+The existing required `Lint`, `Test CLI`
 and `Test Addons (Python 3.12)` checks then fail through their selection guards.
 A passing native job cannot clear that failure. Scheduled and manual integration
 runs remain explicit full selections.
