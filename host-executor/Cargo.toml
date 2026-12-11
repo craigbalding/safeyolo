@@ -12,6 +12,7 @@ path = "tests/windows_native.rs"
 harness = false
 
 [dependencies]
+safeyolo-agent-run = { path = "run-identity", features = ["schema"] }
 base64 = "0.23"
 ring = "0.17"
 rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] }

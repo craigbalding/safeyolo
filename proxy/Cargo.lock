@@ -2614,6 +2614,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
 
 [[package]]
+name = "safeyolo-agent-run"
+version = "0.1.0"
+dependencies = [
+ "schemars",
+ "serde",
+]
+
+[[package]]
 name = "safeyolo-audit-log"
 version = "0.1.0"
 dependencies = [
@@ -2621,7 +2629,7 @@ dependencies = [
  "libc",
  "num-bigint 0.4.8",
  "regex",
- "safeyolo-host-executor",
+ "safeyolo-agent-run",
  "safeyolo-python-json",
  "serde",
  "serde_json",
@@ -2789,6 +2797,7 @@ dependencies = [
  "ring",
  "rusqlite",
  "rustls",
+ "safeyolo-agent-run",
  "schemars",
  "serde",
  "serde_json",

@@ -1249,7 +1249,11 @@ def test_platform_changes_add_relevant_macos_checks_without_full_contract_matrix
     assert job["needs"] == "native-changes"
     assert job["if"] == "needs.native-changes.outputs.macos == 'true'"
     assert "needs" not in jobs["native-changes"]
-    assert set(jobs["native-changes"]["outputs"]) == {"rust", "linux", "macos", "guest", "executor", "storage_components_only", "storage_callers", "policy", "coord", "policy_tests", "coord_tests", "project", "project_source", "project_tests", "project_launch_tests"}
+    assert set(jobs["native-changes"]["outputs"]) == {
+        "rust", "linux", "macos", "guest", "executor", "storage_components_only", "storage_callers", "policy",
+        "coord", "policy_tests", "circuit_tests", "circuit_unit_tests", "coord_tests", "project",
+        "project_source", "project_tests", "project_launch_tests",
+    }
     assert not any("download-artifact@" in step.get("uses", "") for step in job["steps"])
     assert job["runs-on"] == "macos-latest"
     runs = "\n".join(step.get("run", "") for step in job["steps"])

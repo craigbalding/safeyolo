@@ -11,6 +11,7 @@ from tests.proxy_contracts.harness import read_events
 from tests.proxy_contracts.harness import request as send_request
 from tests.proxy_contracts.test_circuit_completion import circuits
 from tests.proxy_contracts.test_native_network_policy import ALLOW, policy_proxy
+from tests.proxy_contracts.test_operator_circuits import wait_for_request_outcome
 
 FAILING_HOST = "failure.invalid"
 HEALTHY_HOST = "healthy.invalid"
@@ -99,9 +100,10 @@ def test_parent_failure_opens_only_its_host_and_half_open_probe_recovers(proxy_b
                     proxy.paths[agent], target,
                     headers={"X-Fixture-Canary": "circuit-failure-recovery"},
                 )
+                assert status == expected, (target, status, body)
+                identifier = wait_for_request_outcome(proxy, headers)
                 after = (parent.accepts, len(parent.requests), len(parent.request_heads),
                          len(proxy.events("traffic.egress")))
-                assert status == expected, (target, status, body)
                 assert after == tuple(value + int(forwarded) for value in before)
                 if forwarded:
                     assert parent.requests[-1] == {"target": target, "host": host, "status": expected}
@@ -115,9 +117,6 @@ def test_parent_failure_opens_only_its_host_and_half_open_probe_recovers(proxy_b
                     blocked = json.loads(body)
                     assert blocked["domain"] == host and blocked["circuit_state"] == "open"
                     assert normalized["retry-after"] == str(blocked["retry_after_seconds"])
-                identifier = next(value for key, value in headers.items()
-                                  if key.lower() == "x-safeyolo-request-id")
-                assert identifier.startswith("req-")
                 observations.append({
                     "agent": agent, "target": target, "status": status, "headers": headers,
                     "body_hex": body.hex(), "request_id": identifier,

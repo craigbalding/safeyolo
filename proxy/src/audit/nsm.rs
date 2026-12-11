@@ -367,7 +367,7 @@ pub(super) fn validate(record: &Value) -> Result<()> {
         return Err(invalid());
     }
     if let Some(run) = details.remove("sandbox_run").filter(|run| !run.is_null()) {
-        let run: safeyolo_host_executor::AgentRun = decode(run)?;
+        let run: safeyolo_agent_run::AgentRun = decode(run)?;
         if !required(&[&run.agent, &run.agent_id])
             || record["agent"] != run.agent
             || run.run_id.len() != 32

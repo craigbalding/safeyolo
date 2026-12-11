@@ -26,8 +26,26 @@ elif [ "$?" -ne 1 ]; then
   echo 'ERROR: changed-path matcher failed' >&2
   exit 2
 fi
-policy_only=true
-coord_only=true
+# Circuit witnesses also run when a known shared change selects the full build.
+circuit_paths='proxy/src/circuits/|proxy/src/policy/circuit_settings\.rs$|tests/proxy_contracts/test_(circuit_(bypass|completion|failure_recovery|reload)|operator_circuits)\.py$'
+circuit_unit_paths='proxy/src/circuits/|proxy/component-tests/circuits/|proxy/tests/circuit_nonfinite_source\.json$'
+if grep -Eq "^($circuit_paths)" "$RUNNER_TEMP/changed-paths"; then
+  echo 'circuit_tests=true' >> "$GITHUB_OUTPUT"
+elif [ "$?" -ne 1 ]; then
+  echo 'ERROR: changed-path matcher failed' >&2
+  exit 2
+fi
+if grep -Eq "^($circuit_unit_paths)" "$RUNNER_TEMP/changed-paths"; then
+  echo 'circuit_unit_tests=true' >> "$GITHUB_OUTPUT"
+elif [ "$?" -ne 1 ]; then
+  echo 'ERROR: changed-path matcher failed' >&2
+  exit 2
+fi
+policy_paths='proxy/src/policy/budgets\.rs$|tests/proxy_contracts/test_(agent_api_budgets|connect_budgets|operator_budgets)\.py$'
+coord_paths='proxy/coord(-client)?/|cli/tests/test_coord_mcp_adapter\.py$|tests/proxy_contracts/test_work_timeline\.py$'
+focused_controls=true
+policy_selected=false
+coord_selected=false
 project_only=true
 project_source=false
 storage_components_only=true
@@ -38,14 +56,13 @@ while IFS= read -r path; do
     */Cargo.toml|*/Cargo.lock|.cargo/*|rust-toolchain*|proxy/rust-toolchain.toml|scripts/rust_build_identity.rs|scripts/cargo_with_space.sh|scripts/native_package.sh|.github/workflows/ci.yml|.github/workflows/proxy-rust.yml|.github/workflows/guest-test-inputs.yml)
       full_selection; exit 0 ;;
   esac
-  case "$path" in
-    proxy/src/policy/budgets.rs|tests/proxy_contracts/test_agent_api_budgets.py|tests/proxy_contracts/test_connect_budgets.py|tests/proxy_contracts/test_operator_budgets.py) ;;
-    *) policy_only=false ;;
-  esac
-  case "$path" in
-    proxy/coord-client/*|proxy/coord/*|cli/tests/test_coord_mcp_adapter.py|tests/proxy_contracts/test_work_timeline.py) ;;
-    *) coord_only=false ;;
-  esac
+  if [[ "$path" =~ ^($policy_paths|$circuit_paths|$circuit_unit_paths) ]]; then
+    policy_selected=true
+  elif [[ "$path" =~ ^($coord_paths) ]]; then
+    coord_selected=true
+  else
+    focused_controls=false
+  fi
   case "$path" in
     proxy/src/project/reconciliation.rs) project_source=true ;;
     tests/proxy_contracts/test_native_project_cli.py|tests/proxy_contracts/test_project_reconciliation.py|tests/proxy_contracts/test_project_launch.py) ;;
@@ -58,12 +75,12 @@ while IFS= read -r path; do
   esac
 done < "$RUNNER_TEMP/changed-paths"
 # A shared edit can broaden compilation without removing affected tests.
-if grep -Eq '^(proxy/src/policy/budgets.rs$|tests/proxy_contracts/test_(agent_api_budgets|connect_budgets|operator_budgets).py$)' "$RUNNER_TEMP/changed-paths"; then
+if grep -Eq "^($policy_paths)" "$RUNNER_TEMP/changed-paths"; then
   echo 'policy_tests=true' >> "$GITHUB_OUTPUT"
 elif [ "$?" -ne 1 ]; then
   echo 'ERROR: changed-path matcher failed' >&2; exit 2
 fi
-if grep -Eq '^(proxy/coord(-client)?/|cli/tests/test_coord_mcp_adapter.py$|tests/proxy_contracts/test_work_timeline.py$)' "$RUNNER_TEMP/changed-paths"; then
+if grep -Eq "^($coord_paths)" "$RUNNER_TEMP/changed-paths"; then
   echo 'coord_tests=true' >> "$GITHUB_OUTPUT"
 elif [ "$?" -ne 1 ]; then
   echo 'ERROR: changed-path matcher failed' >&2; exit 2
@@ -78,8 +95,11 @@ if grep -Eq '^(proxy/(src/project|project)/|tests/proxy_contracts/test_project_l
 elif [ "$?" -ne 1 ]; then
   echo 'ERROR: changed-path matcher failed' >&2; exit 2
 fi
-if [ "$policy_only" = true ]; then echo 'policy=true' >> "$GITHUB_OUTPUT"; exit 0; fi
-if [ "$coord_only" = true ]; then echo 'coord=true' >> "$GITHUB_OUTPUT"; exit 0; fi
+if [ "$focused_controls" = true ]; then
+  if [ "$policy_selected" = true ]; then echo 'policy=true' >> "$GITHUB_OUTPUT"; fi
+  if [ "$coord_selected" = true ]; then echo 'coord=true' >> "$GITHUB_OUTPUT"; fi
+  exit 0
+fi
 if [ "$project_only" = true ]; then
   echo 'project=true' >> "$GITHUB_OUTPUT"
   echo "project_source=$project_source" >> "$GITHUB_OUTPUT"
