@@ -299,9 +299,11 @@ impl View {
             self.write(root, "tools/assurance/accepted.json", json.dumps(accepted))
         (self.candidate / original).unlink()
         self.write(self.candidate, moved, source)
+        self.write(self.candidate, "proxy/guest-oci/Cargo.toml", '[lib]\npath = "lib.rs"\n')
         report = self.report()
         self.assertEqual(report["status"], "drift")
         self.assertIn(moved, report["source_files_added"])
+        self.assertIn("proxy/guest-oci/Cargo.toml", report["input_changes"])
         operations = report["operations_moved"]
         self.assertEqual(len(operations), 2)
         self.assertTrue(all(item["from"]["path"] == original and item["to"]["path"] == moved

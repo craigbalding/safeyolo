@@ -42,6 +42,7 @@ INPUT_FILES = (
     "proxy/build.rs",
     "proxy/python-json/Cargo.toml",
     "proxy/records/Cargo.toml",
+    "proxy/guest-oci/Cargo.toml",
     "proxy/rust-toolchain.toml",
     "pyproject.toml",
     "uv.lock",
