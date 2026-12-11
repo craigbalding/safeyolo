@@ -37,9 +37,12 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
-        run: >-
-          python3 scripts/select_ci_checks.py --event pull_request
-          --base "$BASE" --head "$HEAD" --output /dev/null
+        run: |
+          set -o pipefail
+          git show "$BASE:scripts/select_ci_checks.py" |
+            python3 -I - --event pull_request --base "$BASE" --head "$HEAD" --output /dev/null
+          python3 scripts/select_ci_checks.py --event pull_request \
+            --base "$BASE" --head "$HEAD" --output /dev/null
       - name: Print advisory and age findings
         env:
           GH_TOKEN: ${{ github.token }}
