@@ -2165,11 +2165,21 @@ raise SystemExit(int(os.environ["BUILD_STATUS"]))
         ]
 
 
-@pytest.mark.parametrize("circuits", ["true", "false"])
+@pytest.mark.parametrize("job_name,circuits", [("consumer-contracts", "true"), ("consumer-contracts", "false"), ("coord-client", "false")])
 @pytest.mark.parametrize("failure", [0, 19])
-def test_mixed_budget_step_shares_host_inputs_and_preserves_failure(tmp_path, circuits, failure):
-    step = next(s for s in rust_workflow()["jobs"]["consumer-contracts"]["steps"]
-                if s.get("name") == "Test affected budget contracts on the same host inputs")
+def test_mixed_budget_step_shares_host_inputs_and_preserves_failure(tmp_path, job_name, circuits, failure):
+    job = rust_workflow()["jobs"][job_name]
+    name = ("Test affected budget contracts on the Coord host inputs" if job_name == "coord-client"
+            else "Test affected budget contracts on the same host inputs")
+    step = next(s for s in job["steps"] if s.get("name") == name)
+    if job_name == "coord-client":
+        producer = next(s for s in job["steps"] if s.get("name") == "Build Coord and its affected host API callers")
+        guest = next(s for s in job["steps"] if s.get("name") == "Build the changed guest Coord without a guest command")
+        assert job["steps"].index(producer) < job["steps"].index(step) < job["steps"].index(guest)
+        assert step["if"] == "runner.os == 'Linux' && needs.native-changes.outputs.policy_tests == 'true'"
+        assert step["env"]["SAFEYOLO_RUST_PROXY"].endswith("/proxy/target/release/safeyolo-proxy")
+        assert "--bin safeyolo-proxy" in producer["run"]
+        assert "build" not in step["run"]
     commands = tmp_path / "bin"
     commands.mkdir()
     uv = commands / "uv"

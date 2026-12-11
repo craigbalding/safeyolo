@@ -324,10 +324,15 @@ compile their test executables. Changes to the Python journeys use the selected
 matching executables without compiling Rust.
 
 An isolated `proxy/src/policy/budgets.rs` edit builds only `safeyolo-proxy`
-and runs the Agent API and CONNECT budget contracts. A Coord client edit runs
-the client library tests and the matching wire journeys. Website content adds
-its site check without changing the affected native route. Shared build inputs,
-mixed native changes and unknown paths retain the wider selected checks.
+and runs the Agent API and CONNECT budget contracts. An edit confined to the
+status contract uses this same policy job and its matching proxy reuse.
+A Coord client edit runs the client library tests and the matching wire journeys.
+If policy and Coord inputs change together, their Linux contracts use the same
+host producer. Changed Coord source keeps its separate guest Coord build.
+Policy changes combined with storage components or their private tests run both
+focused jobs without guest preparation. Website content adds its site check
+without changing the affected native route. Shared build inputs, other mixed
+native changes and unknown paths retain the wider selected checks.
 Affected budget and direct MCP tests still run when shared code requires that
 wider build. They use its matching executables. Coord changes also retain the
 applicable macOS checks. Scheduled

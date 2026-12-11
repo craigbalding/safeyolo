@@ -614,8 +614,8 @@ def test_guest_producer_zip_members_allow_reuse_or_legacy_build(inputs, tmp_path
         assert not data["directory"].exists()
 
 
-@pytest.mark.parametrize("availability", ["match", "empty", "failed-parent", "pull-request", "changed-runtime"])
-@pytest.mark.parametrize("lane", ["consumer-contracts", "policy-control"])
+@pytest.mark.parametrize("availability", ["match", "empty", "failed-parent", "pull-request", "changed-runtime", "changed-budget"])
+@pytest.mark.parametrize("lane", ["consumer-contracts", "policy-control", "coord-client"])
 @pytest.mark.parametrize("input_template", ["host"], indirect=True)
 def test_test_only_lane_reuses_a_qualified_runtime_or_builds_only_its_runtime(inputs, availability, lane):
     data = inputs
@@ -629,9 +629,9 @@ def test_test_only_lane_reuses_a_qualified_runtime_or_builds_only_its_runtime(in
         data["producer"].update(conclusion="failure")
     elif availability == "pull-request":
         data["producer"].update(event="pull_request")
-    elif availability == "changed-runtime":
-        changed = data["source"] / "proxy/src/http.rs"
-        changed.parent.mkdir(parents=True)
+    elif availability in ("changed-runtime", "changed-budget"):
+        changed = data["source"] / ("proxy/src/http.rs" if availability == "changed-runtime" else "proxy/src/policy/budgets.rs")
+        changed.parent.mkdir(parents=True, exist_ok=True)
         changed.write_text("changed runtime\n")
         for arguments in (("git", "add", "."), ("git", "-c", "user.name=Fixture",
                           "-c", "user.email=fixture@example.test", "commit", "-qm", "new runtime")):
@@ -640,16 +640,18 @@ def test_test_only_lane_reuses_a_qualified_runtime_or_builds_only_its_runtime(in
     data["prepare"]()
     jobs = yaml.safe_load((ROOT / ".github/workflows/proxy-rust.yml").read_text())["jobs"]
     steps = jobs[lane]["steps"]
-    reuse_id = "reuse_policy" if lane == "policy-control" else "reuse_direct"
+    reuse_id = {"policy-control": "reuse_policy", "consumer-contracts": "reuse_direct", "coord-client": "reuse_coord_host"}[lane]
     reuse = next(step for step in steps if step.get("id") == reuse_id)
     result = run("bash", "-eo", "pipefail", "-c", reuse["run"], cwd=data["source"], env=data["environment"])
     assert result.returncode == 0, result.stderr
     reused = str(availability == "match").lower()
     assert Path(data["environment"]["GITHUB_OUTPUT"]).read_text() == f"reused={reused}\n"
     assert ("/artifacts/1/zip" in Path(data["environment"]["API_CALLS"]).read_text()) == (availability == "match")
-    build_name = "Build only the production proxy" if lane == "policy-control" else "Build only the affected host API and CLI"
+    build_name = {"policy-control": "Build only the production proxy",
+                  "consumer-contracts": "Build only the affected host API and CLI",
+                  "coord-client": "Build Coord and its affected host API callers"}[lane]
     build = next(step for step in steps if step.get("name") == build_name)
-    source_flag = "policy_source" if lane == "policy-control" else "direct_source"
+    source_flag = {"policy-control": "policy_source", "consumer-contracts": "direct_source", "coord-client": "coord_source"}[lane]
     condition = build["if"].replace(f"needs.native-changes.outputs.{source_flag}", "'false'")
     condition = condition.replace(f"steps.{reuse_id}.outputs.reused", f"'{reused}'")
     if lane == "policy-control":
@@ -669,6 +671,8 @@ def test_test_only_lane_reuses_a_qualified_runtime_or_builds_only_its_runtime(in
         return
     arguments = compiler_args.read_text().splitlines()
     binaries = ["--bin", "safeyolo-proxy"] if lane == "policy-control" else ["--bin", "safeyolo", "--bin", "safeyolo-proxy"]
+    if lane == "coord-client":
+        binaries = ["--bin", "safeyolo-coord", *binaries]
     assert arguments == ["build", "--release", "--locked", "--manifest-path", "proxy/Cargo.toml",
                          *binaries, "--message-format=json"]
 

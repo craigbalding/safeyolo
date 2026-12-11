@@ -271,6 +271,7 @@ def test_actual_selector_callers_use_only_the_requested_reader(history, deployed
     (["tests/proxy_contracts/test_agent_api_budgets.py"], {"policy_tests": "true", "policy": "true"}),
     (["tests/proxy_contracts/test_connect_budgets.py"], {"policy_tests": "true", "policy": "true"}),
     (["tests/proxy_contracts/test_operator_budgets.py"], {"policy_tests": "true", "policy": "true"}),
+    (["tests/proxy_contracts/test_agent_api_status.py"], {"policy_tests": "true", "policy": "true"}),
     (["proxy/coord-client/src/coord_tools.rs"], {"coord_tests": "true", "coord": "true", "coord_source": "true"}),
     (["cli/tests/test_coord_mcp_adapter.py"], {"coord_tests": "true", "coord": "true"}),
     (["tests/proxy_contracts/test_work_timeline.py"], {"timeline_tests": "true", "direct": "true", "direct_source": "false"}),
@@ -314,6 +315,54 @@ def test_native_routing_keeps_component_and_shared_consumers(history, paths, exp
     assert run_native(root, base) == expected
     if with_website:
         assert run_general(root, base)[0]["site"] == "true"
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request"])
+@pytest.mark.parametrize("paths,expected", [
+    (["proxy/src/policy/budgets.rs", "proxy/coord-client/src/coord_tools.rs"],
+     {"policy_tests": "true", "coord_tests": "true", "coord_source": "true", "coord": "true"}),
+    (["proxy/src/policy/budgets.rs", "cli/tests/test_coord_mcp_adapter.py"],
+     {"policy_tests": "true", "coord_tests": "true", "coord": "true"}),
+    (["proxy/src/policy/budgets.rs", "proxy/component-tests/request-trace/tests.rs"],
+     {"policy_tests": "true", "policy": "true", "policy_source": "true",
+      "storage_components_only": "true", "storage_callers": "false"}),
+    (["proxy/src/policy/budgets.rs", "proxy/src/flow_store/query.rs"],
+     {"policy_tests": "true", "policy": "true", "policy_source": "true",
+      "storage_components_only": "true", "storage_callers": "true"}),
+    (["tests/proxy_contracts/test_agent_api_status.py"], {"policy_tests": "true", "policy": "true"}),
+    (["proxy/src/policy/budgets.rs", "tests/proxy_contracts/test_agent_api_status.py"],
+     {"policy_tests": "true", "policy": "true", "policy_source": "true"}),
+    (["tests/proxy_contracts/test_agent_api_status.py", "proxy/coord-client/src/coord_tools.rs"],
+     {"policy_tests": "true", "coord_tests": "true", "coord_source": "true", "coord": "true"}),
+    (["tests/proxy_contracts/test_agent_api_status.py", "proxy/component-tests/request-trace/tests.rs"],
+     {"policy_tests": "true", "policy": "true", "storage_components_only": "true", "storage_callers": "false"}),
+])
+def test_mixed_policy_changes_keep_their_focused_producers(history, event, paths, expected):
+    root, base = history
+    for path in paths:
+        target = root / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("candidate\n")
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "mixed policy consumers")
+    assert run_native(root, base, event) == expected
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request"])
+@pytest.mark.parametrize("additional", ["scripts/build_guest_command.sh", "guest/command/src/main.rs",
+                                         "proxy/Cargo.lock", ".github/workflows/proxy-rust.yml", "unclassified-input"])
+def test_mixed_policy_components_keep_genuine_guest_and_shared_qualification(history, event, additional):
+    root, base = history
+    for path in ["proxy/src/policy/budgets.rs", "proxy/coord-client/src/coord_tools.rs",
+                 "proxy/component-tests/request-trace/tests.rs", additional]:
+        target = root / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("candidate\n")
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "shared or guest input")
+    selected = run_native(root, base, event)
+    assert selected["rust"] == selected["guest"] == selected["policy_tests"] == selected["coord_tests"] == "true"
+    assert "policy" not in selected and "coord" not in selected and "storage_components_only" not in selected
 
 
 def test_native_pr_diff_excludes_upstream_and_rename_keeps_both_consumers(history):
@@ -455,16 +504,17 @@ def test_site_only_keeps_required_contexts_without_product_setup(history, event)
     "tests/proxy_contracts/test_agent_api_budgets.py",
     "tests/proxy_contracts/test_connect_budgets.py",
     "tests/proxy_contracts/test_operator_budgets.py",
+    "tests/proxy_contracts/test_agent_api_status.py",
 ])
 @pytest.mark.parametrize("additional", [None, "cli/tests/test_cli.py", "unclassified-input"])
-def test_native_budget_tests_keep_their_owner_without_losing_mixed_general_checks(history, event, path, additional):
+def test_native_policy_tests_keep_their_owner_without_losing_mixed_general_checks(history, event, path, additional):
     root, base = history
     for changed in [path, *([additional] if additional else [])]:
         target = root / changed
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text("candidate\n")
     git(root, "add", ".")
-    git(root, "commit", "-qm", "budget tests")
+    git(root, "commit", "-qm", "policy tests")
     general, _ = run_general(root, base, event)
     if additional:
         assert set(general.values()) == {"true"}

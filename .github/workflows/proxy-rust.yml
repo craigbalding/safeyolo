@@ -426,6 +426,7 @@ jobs:
           storage_callers=false
           independent_manifest_changed=false
           native_paths=false
+          policy_tests=false
           while IFS= read -r path; do
             case "$path" in
               proxy/*Cargo.toml|proxy/*Cargo.lock|guest/*Cargo.toml|guest/*Cargo.lock|jobs/*Cargo.toml|jobs/*Cargo.lock)
@@ -449,7 +450,7 @@ jobs:
               proxy/src/policy/budgets.rs) direct_source=true ;;
               proxy/src/operator_cli/*|proxy/operator-cli.json|proxy/operator_cli_codegen.rs) direct_source=true ;;
               tests/proxy_contracts/test_native_human_cli.py) ;;
-              tests/proxy_contracts/test_agent_api_budgets.py|tests/proxy_contracts/test_connect_budgets.py|tests/proxy_contracts/test_operator_budgets.py) ;;
+              tests/proxy_contracts/test_agent_api_budgets.py|tests/proxy_contracts/test_connect_budgets.py|tests/proxy_contracts/test_operator_budgets.py|tests/proxy_contracts/test_agent_api_status.py) ;;
               tests/proxy_contracts/test_circuit_bypass.py|tests/proxy_contracts/test_circuit_completion.py|tests/proxy_contracts/test_circuit_failure_recovery.py|tests/proxy_contracts/test_circuit_reload.py|tests/proxy_contracts/test_operator_circuits.py|tests/proxy_contracts/test_work_timeline.py|tests/proxy_contracts/test_native_project_cli.py|tests/proxy_contracts/test_project_reconciliation.py) ;;
               proxy/component-tests/circuits/*|proxy/component-tests/supervisor-report.rs|proxy/component-tests/operator-contract.rs) ;;
               proxy/src/dispatch/site.rs|proxy/src/dispatch/site_tool.rs) echo 'site_component=true' >> "$GITHUB_OUTPUT" ;;
@@ -457,23 +458,26 @@ jobs:
             esac
             case "$path" in proxy/coord-client/*|proxy/coord/*|proxy/supervisor-report/*) coord_source=true ;; esac
             case "$path" in
-              proxy/src/policy/budgets.rs|tests/proxy_contracts/test_agent_api_budgets.py|tests/proxy_contracts/test_connect_budgets.py|tests/proxy_contracts/test_operator_budgets.py) ;;
+              proxy/src/policy/budgets.rs|tests/proxy_contracts/test_agent_api_budgets.py|tests/proxy_contracts/test_connect_budgets.py|tests/proxy_contracts/test_operator_budgets.py|tests/proxy_contracts/test_agent_api_status.py) ;;
               *) policy_only=false ;;
             esac
             case "$path" in
               proxy/coord-client/*|proxy/coord/*|proxy/supervisor-report/*|cli/tests/test_coord_mcp_adapter.py) ;;
+              proxy/src/policy/budgets.rs|tests/proxy_contracts/test_agent_api_budgets.py|tests/proxy_contracts/test_connect_budgets.py|tests/proxy_contracts/test_operator_budgets.py|tests/proxy_contracts/test_agent_api_status.py) ;;
               *) coord_only=false ;;
             esac
             case "$path" in
               proxy/src/flow_store/*|proxy/src/trace/*) storage_callers=true ;;
               proxy/component-tests/flow-store/*|proxy/component-tests/request-trace/*) ;;
+              proxy/src/policy/budgets.rs|tests/proxy_contracts/test_agent_api_budgets.py|tests/proxy_contracts/test_connect_budgets.py|tests/proxy_contracts/test_operator_budgets.py|tests/proxy_contracts/test_agent_api_status.py) ;;
               *) storage_components_only=false ;;
             esac
           done < "$RUNNER_TEMP/changed-paths"
           if [ ! -s "$RUNNER_TEMP/changed-paths" ]; then full_selection; exit 0; fi
           if [ "$native_paths" = false ]; then exit 0; fi
           # A shared edit can broaden compilation without removing affected tests.
-          if grep -Eq '^(proxy/src/policy/budgets.rs$|tests/proxy_contracts/test_(agent_api_budgets|connect_budgets|operator_budgets).py$)' "$RUNNER_TEMP/changed-paths"; then
+          if grep -Eq '^(proxy/src/policy/budgets.rs$|tests/proxy_contracts/test_(agent_api_budgets|connect_budgets|operator_budgets|agent_api_status).py$)' "$RUNNER_TEMP/changed-paths"; then
+            policy_tests=true
             echo 'policy_tests=true' >> "$GITHUB_OUTPUT"
           elif [ "$?" -ne 1 ]; then
             echo 'ERROR: changed-path matcher failed' >&2; exit 2
@@ -496,10 +500,12 @@ jobs:
             exit 0
           fi
           if [ "$coord_source" = true ] && [ "$independent_manifest_changed" = false ]; then echo "coord_source=true" >> "$GITHUB_OUTPUT"; fi
-          if [ "$policy_only" = true ]; then
+          # Coord's host producer also supplies the matching proxy for budgets.
+          # Storage components can run beside the existing policy producer.
+          if [ "$policy_only" = true ] || { [ "$storage_components_only" = true ] && [ "$policy_tests" = true ]; }; then
             echo 'policy=true' >> "$GITHUB_OUTPUT"
             if grep -Fxq 'proxy/src/policy/budgets.rs' "$RUNNER_TEMP/changed-paths"; then echo 'policy_source=true' >> "$GITHUB_OUTPUT"; fi
-            exit 0
+            if [ "$policy_only" = true ]; then exit 0; fi
           fi
           if [ "$coord_only" = true ]; then echo 'coord=true' >> "$GITHUB_OUTPUT"; exit 0; fi
           if [ "$storage_components_only" = true ]; then
@@ -927,6 +933,12 @@ jobs:
         SAFEYOLO_NATIVE_CLI: ${{ github.workspace }}/proxy/target/release/safeyolo
         SAFEYOLO_RUST_PROXY: ${{ github.workspace }}/proxy/target/release/safeyolo-proxy
       run: uv run --frozen pytest -q tests/test_proxy_rust_coord_fixture.py --basetemp "$RUNNER_TEMP/coord-native-fixture"
+    - name: Test affected budget contracts on the Coord host inputs
+      if: runner.os == 'Linux' && needs.native-changes.outputs.policy_tests == 'true'
+      env:
+        SAFEYOLO_RUST_PROXY: ${{ github.workspace }}/proxy/target/release/safeyolo-proxy
+      run: uv run --frozen pytest -q tests/proxy_contracts/test_agent_api_budgets.py tests/proxy_contracts/test_connect_budgets.py tests/proxy_contracts/test_operator_budgets.py
+        tests/proxy_contracts/test_agent_api_status.py tests/proxy_contracts/test_operator_circuits.py --basetemp "$RUNNER_TEMP/policy-budget-contracts"
     - name: Prepare Linux guest and host supervision prerequisites
       if: runner.os == 'Linux'
       run: |-

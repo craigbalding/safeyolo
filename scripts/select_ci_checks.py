@@ -10,10 +10,11 @@ import subprocess
 import tomllib
 from pathlib import Path
 
-NATIVE_BUDGET_TESTS = (
+NATIVE_POLICY_TESTS = (
     "tests/proxy_contracts/test_agent_api_budgets.py",
     "tests/proxy_contracts/test_connect_budgets.py",
     "tests/proxy_contracts/test_operator_budgets.py",
+    "tests/proxy_contracts/test_agent_api_status.py",
 )
 
 CHECKS = ("cli", "addons", "lint", "site")
@@ -83,7 +84,7 @@ def needs_package_tests(paths: list[str], base: str, head: str) -> bool:
         if (path.startswith(("docs/", "website/", "site/"))
                 or path in ("README.md", "SECURITY.md", "AGENTS.md", "tests/test_ci_input_reuse.py",
                             "tests/test_ci_selection.py", "tests/test_proxy_rust_ci_events.py",
-                            "tests/test_workflow_action_pins.py", *NATIVE_BUDGET_TESTS)
+                            "tests/test_workflow_action_pins.py", *NATIVE_POLICY_TESTS)
                 or path.startswith("proxy/") and path.endswith(".rs")
                 or native_metadata_only(path, base, head)):
             continue
@@ -106,7 +107,7 @@ def select(paths: list[str]) -> dict[str, bool]:
             selected["addons"] = selected["lint"] = True
         elif path.startswith("docs/") or path in ("README.md", "SECURITY.md", "AGENTS.md"):
             selected["lint"] = True
-        elif (path.startswith("proxy/") and path.endswith(".rs")) or path in NATIVE_BUDGET_TESTS:
+        elif (path.startswith("proxy/") and path.endswith(".rs")) or path in NATIVE_POLICY_TESTS:
             # Native jobs own compiled contracts and core-control proof. The
             # retained general Python suites still run on schedule and dispatch.
             selected["lint"] = True
