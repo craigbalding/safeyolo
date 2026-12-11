@@ -545,7 +545,8 @@ def test_explicit_integration_triggers_keep_full_coverage(history, event):
 @pytest.mark.parametrize("event", ["push", "pull_request"])
 @pytest.mark.parametrize("case", ["missing-base", "zero-base", "unreadable-diff", "unclassified", "unclassified-script",
                                   "shared-before-unknown", "unknown-before-shared", "unclassified-manifest",
-                                  "general-ci-unknown", "fuzz-helper", "fuzz-config", "command-centre-input", "agent-skill", "nested-input"])
+                                  "general-ci-unknown", "executor-workflow-unknown", "fuzz-helper", "fuzz-config",
+                                  "command-centre-input", "agent-skill", "nested-input"])
 def test_unknown_comparison_or_scope_fails_selectors_and_required_checks(history, event, case):
     root, base = history
     paths = ["website/index.html"]
@@ -559,6 +560,9 @@ def test_unknown_comparison_or_scope_fails_selectors_and_required_checks(history
         paths.append("scripts/unknown_checker.py")
     if case == "general-ci-unknown":
         paths.extend([".github/workflows/ci.yml", "unclassified-build-input"])
+    if case == "executor-workflow-unknown":
+        paths.extend([".github/workflows/host-executor.yml", "proxy/src/policy/budgets.rs",
+                      ".github/workflows/unclassified-ci-fixture.yml"])
     unknown_owned_directory = {
         "fuzz-helper": "fuzz/unclassified.py",
         "fuzz-config": ".clusterfuzzlite/local-secret-override.yaml",
@@ -617,6 +621,21 @@ def test_known_shared_and_component_inputs_keep_their_general_consumers(history,
     git(root, "commit", "-qm", "known component input")
     selected, _ = run_general(root, base)
     assert_complete_general_selection(selected)
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request"])
+def test_executor_workflow_selects_only_its_native_input_controls(history, event):
+    root, base = history
+    changed = root / ".github/workflows/host-executor.yml"
+    changed.parent.mkdir(parents=True, exist_ok=True)
+    changed.write_text("candidate\n")
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "executor workflow input")
+    selected, _ = run_general(root, base, event)
+    assert selected == {
+        "cli": "false", "addons": "false", "lint": "true", "site": "false",
+        "codeql_tests": "false", "native_input_tests": "true",
+    }
 
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
