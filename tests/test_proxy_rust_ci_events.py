@@ -349,7 +349,7 @@ def test_focused_pr_job_covers_fast_positive_and_negative_boundaries() -> None:
         assert f"needs.native-changes.outputs.{changed} == 'true'" in job["if"]
     assert job["runs-on"] == "ubuntu-latest"
     assert "CARGO_BUILD_JOBS" not in job["env"]
-    assert job["needs"] == "native-changes"
+    assert job["needs"] == ["native-changes", "recheck-ubuntu"]
     checkout = job["steps"][0]
     assert checkout["with"]["ref"] == "${{ github.event.pull_request.head.sha || github.sha }}"
     classification = rust_workflow()["jobs"]["native-changes"]
@@ -1246,7 +1246,7 @@ def test_platform_changes_add_relevant_macos_checks_without_full_contract_matrix
         "coord", "coord_source", "policy_tests", "policy_source", "circuit_tests", "circuit_unit_tests",
         "coord_tests", "project",
         "project_source", "project_tests", "project_launch_tests",
-        "reuse_linux", "reuse_macos",
+        "reuse_linux", "reuse_macos", "pending_ubuntu",
     }
     assert not any("download-artifact@" in step.get("uses", "") for step in job["steps"])
     assert job["runs-on"] == "macos-latest"
