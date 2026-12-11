@@ -365,6 +365,10 @@ def test_focused_pr_job_covers_fast_positive_and_negative_boundaries() -> None:
     )
     native = steps["Test focused native boundaries"]
     assert native["if"] == "needs.native-changes.outputs.rust == 'true'"
+    desktop = steps["Test native desktop presentation and host entry"]["run"].split()
+    assert [desktop[index + 1] for index, word in enumerate(desktop) if word == "--test"] == [
+        "desktop_native", "native_host_cli", "native_human_cli",
+    ]
     assert steps["Check Rust formatting and lint"]["if"] == "needs.native-changes.outputs.rust == 'true'"
     assert steps["Install the pinned Rust toolchain"]["if"] == (
         "needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.guest == 'true'"
@@ -1065,8 +1069,7 @@ def test_overnight_harness_callers_receive_prepared_native_inputs(tmp_path, maco
     job = rust_workflow()["jobs"]["contracts"]
     steps = {step.get("name"): step for step in job["steps"]}
     native = steps["Test the Rust proxy"]
-    assert native["env"]["SAFEYOLO_NATIVE_CLI"] == "${{ github.workspace }}/proxy/target/release/safeyolo"
-    assert native["env"]["SAFEYOLO_RUST_PROXY"] == "${{ github.workspace }}/proxy/target/release/safeyolo-proxy"
+    assert {"SAFEYOLO_NATIVE_CLI", "SAFEYOLO_RUST_PROXY"}.isdisjoint(native["env"])
     consumer = steps["Run native proxy component contracts"]
     assert consumer["shell"] == "bash"
     assert "if" not in consumer
