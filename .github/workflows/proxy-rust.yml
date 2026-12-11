@@ -296,6 +296,7 @@ jobs:
       storage_callers: ${{ steps.changes.outputs.storage_callers }}
       reuse_linux: ${{ steps.pr-validation.outputs.reuse_linux }}
       reuse_macos: ${{ steps.pr-validation.outputs.reuse_macos }}
+      pending_ubuntu: ${{ steps.pr-validation.outputs.pending_ubuntu }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -344,6 +345,39 @@ jobs:
           if ! timeout 60s python3 tools/reuse_native_validation.py; then
             echo 'PR validation lookup did not finish; retain normal validation.'
             printf 'reuse_linux=false\nreuse_macos=false\n' >> "$GITHUB_OUTPUT"
+          fi
+
+  recheck-ubuntu:
+    name: Verify the queued Ubuntu result
+    needs: native-changes
+    if: github.event_name == 'push' && needs.native-changes.outputs.pending_ubuntu != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    concurrency:
+      group: safeyolo-native-ubuntu-${{ fromJSON(needs.native-changes.outputs.pending_ubuntu || '{}').head }}
+      queue: max
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      reuse_linux: ${{ steps.pr-validation.outputs.reuse_linux }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Verify the result of the original Ubuntu attempt
+        id: pr-validation
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BASE: ${{ github.event.before }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          NATIVE_SELECTION: ${{ toJSON(needs.native-changes.outputs) }}
+          DEFERRED_UBUNTU: ${{ needs.native-changes.outputs.pending_ubuntu }}
+        run: |
+          if ! timeout 60s python3 tools/reuse_native_validation.py; then
+            echo 'Queued PR validation unavailable. Run normal Ubuntu validation.'
+            printf 'reuse_linux=false\n' >> "$GITHUB_OUTPUT"
           fi
 
   policy-control:
@@ -738,13 +772,17 @@ jobs:
 
   focused-pr:
     name: Native platform validation (Ubuntu)
-    needs: native-changes
+    needs: [native-changes, recheck-ubuntu]
     if: >-
-      needs.native-changes.outputs.reuse_linux != 'true' &&
+      !cancelled() && needs.native-changes.result == 'success' &&
+      needs.native-changes.outputs.reuse_linux != 'true' && needs.recheck-ubuntu.outputs.reuse_linux != 'true' &&
       (needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.guest == 'true' || needs.native-changes.outputs.linux == 'true') &&
       (github.event_name == 'push' ||
       (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'))
     runs-on: ubuntu-latest
+    concurrency:
+      group: safeyolo-native-ubuntu-${{ github.event.pull_request.head.sha || github.sha }}
+      queue: max
     env:
       SAFEYOLO_BUILD_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
       SAFEYOLO_CARGO_SPACE_POLL_SECONDS: '1'

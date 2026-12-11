@@ -150,6 +150,7 @@ print(value if isinstance(value, str) else json.dumps(value))
 
     def run():
         Path(environment["API_ROUTES"]).write_text(json.dumps(routes))
+        Path(environment["GITHUB_OUTPUT"]).unlink(missing_ok=True)
         result = subprocess.run(
             [sys.executable, "tools/reuse_native_validation.py"],
             cwd=source,
@@ -317,8 +318,9 @@ def test_reuse_wiring_keeps_producers_and_unknown_diff_refusal():
 
 
 @pytest.mark.parametrize("lookup_exit", [0, 124, 17])
-def test_lookup_time_or_tool_failure_keeps_normal_validation(tmp_path, lookup_exit):
-    step = next(step for step in WORKFLOW["jobs"]["native-changes"]["steps"] if step.get("id") == "pr-validation")
+@pytest.mark.parametrize("job", ["native-changes", "recheck-ubuntu"])
+def test_lookup_time_or_tool_failure_keeps_normal_validation(tmp_path, lookup_exit, job):
+    step = next(step for step in WORKFLOW["jobs"][job]["steps"] if step.get("id") == "pr-validation")
     timeout = tmp_path / "timeout"
     timeout.write_text('#!/bin/sh\ntest "$1" = 60s || exit 99\nexit "$LOOKUP_EXIT"\n')
     timeout.chmod(0o755)
@@ -329,7 +331,7 @@ def test_lookup_time_or_tool_failure_keeps_normal_validation(tmp_path, lookup_ex
                             capture_output=True, text=True, timeout=5)
     assert result.returncode == 0, result.stderr
     if lookup_exit:
-        assert output.read_text() == "reuse_linux=false\nreuse_macos=false\n"
+        assert output.read_text() == "reuse_linux=false\n" + ("reuse_macos=false\n" if job == "native-changes" else "")
     else:
         assert not output.exists()
 
@@ -347,6 +349,74 @@ def test_completed_platform_does_not_wait_for_whole_workflow(push, overall):
         linux["completed_at"] = "2026-12-11T00:04:00Z"
         push["prior"].update(status="completed", conclusion="success")
     assert push["run"]()[0] == {"reuse_linux": "false", "reuse_macos": "true"}
+
+
+@pytest.mark.parametrize("final", [
+    "passed", "failed", "cancelled", "missing-witness", "missing-job", "pending", "api-failure",
+    "wrong-job", "new-start", "wrong-attempt",
+])
+def test_queued_recheck_accepts_only_the_original_passed_ubuntu_job(push, final):
+    ubuntu = next(job for job in push["jobs"] if job["name"] == reuse.JOB_NAMES["linux"])
+    ubuntu.update(status="in_progress", conclusion=None, completed_at=None, run_attempt=2,
+                  started_at="2026-12-11T00:01:00Z")
+    values, _ = push["run"]()
+    assert values.pop("reuse_macos") == "true"
+    assert values.pop("reuse_linux") == "false"
+    assert json.loads(values["pending_ubuntu"]) == {
+        "head": push["pr_head"], "id": 20, "run_attempt": 2, "job": ubuntu["id"], "started_at": ubuntu["started_at"],
+    }
+
+    push["environment"]["DEFERRED_UBUNTU"] = values["pending_ubuntu"]
+    ubuntu.update(status="completed", conclusion="success", completed_at="2026-12-11T00:08:00Z")
+    for step in ubuntu["steps"]:
+        step["completed_at"] = "2026-12-11T00:07:00Z"
+    if final in ("failed", "cancelled"):
+        ubuntu["conclusion"] = "failure" if final == "failed" else final
+    elif final == "missing-witness":
+        required = next(step for step in ubuntu["steps"] if step["name"] == "Test native human CLI contracts")
+        required["conclusion"] = "skipped"
+    elif final == "missing-job":
+        push["jobs"].remove(ubuntu)
+    elif final == "pending":
+        ubuntu.update(status="in_progress", conclusion=None, completed_at=None)
+    elif final == "api-failure":
+        push["environment"]["API_FAILURE"] = "true"
+    elif final == "wrong-job":
+        ubuntu["id"] += 1
+    elif final == "new-start":
+        ubuntu["started_at"] = "2026-12-11T00:04:00Z"
+    elif final == "wrong-attempt":
+        push["prior"]["run_attempt"] += 1
+    result, _ = push["run"]()
+    assert result == {"reuse_linux": "true" if final == "passed" else "false", "reuse_macos": "false"}
+
+
+@pytest.mark.parametrize("started_at,attempt,expected", [
+    ("2026-12-11T00:01:00Z", 2, "true"),
+    ("2026-12-11T00:04:00Z", 2, "false"),
+    ("2026-12-11T00:01:00Z", 3, "false"),
+])
+def test_available_post_merge_result_requires_an_original_started_job(push, started_at, attempt, expected):
+    ubuntu = next(job for job in push["jobs"] if job["name"] == reuse.JOB_NAMES["linux"])
+    ubuntu.update(started_at=started_at, run_attempt=attempt, completed_at="2026-12-11T00:07:00Z")
+    assert push["run"]()[0] == {"reuse_linux": expected, "reuse_macos": "true"}
+
+
+def test_ubuntu_recheck_only_waits_behind_the_original_platform_job():
+    jobs = WORKFLOW["jobs"]
+    platform = jobs["focused-pr"]
+    recheck = jobs["recheck-ubuntu"]
+    assert platform["concurrency"] == {
+        "group": "safeyolo-native-ubuntu-${{ github.event.pull_request.head.sha || github.sha }}", "queue": "max",
+    }
+    assert recheck["concurrency"] == {
+        "group": "safeyolo-native-ubuntu-${{ fromJSON(needs.native-changes.outputs.pending_ubuntu || '{}').head }}", "queue": "max",
+    }
+    assert recheck["if"] == "github.event_name == 'push' && needs.native-changes.outputs.pending_ubuntu != ''"
+    assert platform["needs"] == ["native-changes", "recheck-ubuntu"]
+    assert "needs.native-changes.result == 'success'" in platform["if"]
+    assert "needs.recheck-ubuntu.outputs.reuse_linux != 'true'" in platform["if"]
+    assert "actions" in recheck["permissions"] and recheck["permissions"]["actions"] == "read"
 
 
 def test_original_selector_base_and_effective_merge_base_establish_scope(push):

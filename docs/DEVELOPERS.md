@@ -325,9 +325,15 @@ The complete comparison must pass selection. Reuse requires the same source tree
 a same-repository merged PR and an exact trusted workflow attempt. The original
 selector log supplies that attempt's event base. The effective Git merge base and
 complete changed-file records must establish the same check scope as the push.
-Each reused Linux or macOS job must have passed every selected witness before
-merge. A pending or failed sibling job does not invalidate completed platform proof.
-Missing, pending, failed or mismatched evidence keeps ordinary validation. Reuse
+Each reused job must have passed every selected witness. macOS proof must finish
+before merge. An exact Ubuntu PR job that started before merge can finish after
+merge. If that job is still running, a read-only result check queues behind it
+through the same GitHub job concurrency group. The check verifies the original
+attempt, job ID and start time before reusing its successful result. If the
+original has already passed when selection runs, reuse needs no queued check.
+A pending or failed sibling job does not invalidate completed platform proof.
+Missing, inaccessible, incomplete, failed or mismatched proof keeps ordinary
+validation. Waiting for the original Ubuntu result can delay that fallback. Reuse
 does not assign the PR artifacts a merge identity. Standalone executor archives,
 scoped input producers and exact-merge package production keep their existing
 selection and identity checks.

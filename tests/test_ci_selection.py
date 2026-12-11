@@ -77,17 +77,28 @@ def admitted_addon_steps(selected, event):
     return admitted
 
 
-def native_producers(native, event, selector_failed=False):
+def native_producers(native, event, selector_failed=False, *, recheck_result="skipped", recheck_reuse="",
+                     cancelled=False, action="synchronize"):
     admitted = []
     jobs = yaml.safe_load((ROOT / ".github/workflows/proxy-rust.yml").read_text())["jobs"]
     for name, job in jobs.items():
         if name == "native-changes":
             continue
         condition = job["if"]
+        dependencies = job.get("needs", [])
+        if isinstance(dependencies, str):
+            dependencies = [dependencies]
+        # Actions applies success() unless the condition contains a status
+        # function. A skipped/failed optional recheck must not skip fallback.
+        if not any(status in condition for status in ("cancelled()", "failure()")):
+            if cancelled or selector_failed or ("recheck-ubuntu" in dependencies and recheck_result != "success"):
+                continue
         for key in jobs["native-changes"]["outputs"]:
             condition = condition.replace(f"needs.native-changes.outputs.{key}", repr(native.get(key, "")))
-        condition = condition.replace("!cancelled()", "True").replace("!failure()", repr(not selector_failed))
-        condition = condition.replace("github.event_name", repr(event)).replace("github.event.action", "'synchronize'")
+        condition = condition.replace("needs.native-changes.result", repr("failure" if selector_failed else "success"))
+        condition = condition.replace("needs.recheck-ubuntu.outputs.reuse_linux", repr(recheck_reuse))
+        condition = condition.replace("!cancelled()", repr(not cancelled)).replace("!failure()", repr(not selector_failed))
+        condition = condition.replace("github.event_name", repr(event)).replace("github.event.action", repr(action))
         condition = condition.replace("!inputs.packages_only", "True")
         if eval(condition.replace("&&", "and").replace("||", "or"), {"__builtins__": {}}, {}):
             admitted.append(name)
@@ -96,6 +107,33 @@ def native_producers(native, event, selector_failed=False):
 
 def assert_no_native_producers(native, event, selector_failed=False):
     assert native_producers(native, event, selector_failed) == []
+
+
+@pytest.mark.parametrize("event,recheck_result,recheck_reuse,expected", [
+    ("pull_request", "skipped", "", True),
+    ("push", "skipped", "", True),
+    ("push", "failure", "", True),
+    ("push", "cancelled", "", True),
+    ("push", "success", "false", True),
+    ("push", "success", "true", False),
+])
+def test_ubuntu_validation_falls_back_after_a_missing_or_unsuccessful_recheck(
+    event, recheck_result, recheck_reuse, expected,
+):
+    selected = {"linux": "true", "pending_ubuntu": "original-job"}
+    admitted = native_producers(selected, event, recheck_result=recheck_result, recheck_reuse=recheck_reuse)
+    assert ("focused-pr" in admitted) == expected
+    assert ("recheck-ubuntu" in admitted) == (event == "push")
+    assert_no_native_producers(selected, event, selector_failed=True)
+
+
+def test_ubuntu_validation_preserves_immediate_reuse_and_event_boundaries():
+    assert "focused-pr" in native_producers({"linux": "true"}, "push")
+    assert "recheck-ubuntu" not in native_producers({"linux": "true"}, "push")
+    assert "focused-pr" not in native_producers({"linux": "true", "reuse_linux": "true"}, "push")
+    assert "focused-pr" not in native_producers({"linux": "true"}, "push", cancelled=True)
+    assert "focused-pr" not in native_producers({"linux": "true"}, "pull_request", action="ready_for_review")
+    assert_no_native_producers({}, "push")
 
 
 @pytest.mark.parametrize("workflow_name,job_name,event,path,consumer", [
