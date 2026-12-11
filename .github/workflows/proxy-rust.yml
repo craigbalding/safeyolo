@@ -325,6 +325,10 @@ jobs:
         if: steps.merge-smoke-scope.outputs.analyze == 'false'
         run: echo 'The complete push changes only static publication files.'
 
+      - name: Focused policy needs no installed merge smoke
+        if: steps.changes.outputs.policy_only_merge == 'true'
+        run: echo 'The complete push selects only the focused policy contracts.'
+
       - name: Reuse completed equivalent PR validation
         id: pr-validation
         if: >-

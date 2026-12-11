@@ -196,6 +196,8 @@ def test_circuit_inputs_use_affected_proxy_checks(history, paths, expected, prod
         assert not (root / ".git/native-selection").exists()
         return
     native = run_native(root, base, event)
+    if event == "push" and producers == ["policy-control"]:
+        expected = expected | {"policy_only_merge"}
     assert native == dict.fromkeys(expected, "true")
     assert native_producers(native, event) == producers
     if producers == ["policy-control"]:
@@ -597,7 +599,8 @@ def test_general_only_inputs_pass_both_callers_and_required_guards(history, path
     ("install.sh", "proxy/src/policy/budgets.rs", {"policy_tests": "true", "policy": "true", "policy_source": "true"}),
     (".github/workflows/ci.yml", "proxy/src/policy/budgets.rs",
      {"policy_tests": "true", "policy": "true", "policy_source": "true"}),
-    ("scripts/check_doc_constants.py", "proxy/coord-client/src/coord_tools.rs", {"coord_tests": "true", "coord": "true", "coord_source": "true"}),
+    ("scripts/check_doc_constants.py", "proxy/coord-client/src/coord_tools.rs",
+     {"coord_tests": "true", "coord": "true", "coord_source": "true"}),
     ("config/policy.yaml", "proxy/src/http.rs", {"rust": "true"}),
     ("config/policy.yaml", "scripts/gvisor/host-uds-paths.patch", {"rust": "true"}),
     ("scripts/check_doc_constants.py", "scripts/build_runsc.sh", {"rust": "true"}),

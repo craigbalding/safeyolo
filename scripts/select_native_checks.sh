@@ -14,8 +14,8 @@ if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; t
 fi
 # Share complete-diff validation and explicit ownership with general CI.
 # No producer output is written until every changed path is classified.
-if ! python3 scripts/select_ci_checks.py --event "$EVENT" --base "$BASE" --head HEAD \
-    --output /dev/null --native-paths "$RUNNER_TEMP/changed-paths" > /dev/null; then
+if ! projection=$(python3 scripts/select_ci_checks.py --event "$EVENT" --base "$BASE" --head HEAD \
+    --output /dev/null --native-paths "$RUNNER_TEMP/changed-paths"); then
   fail_selection 'cannot determine complete, classified native inputs'
 fi
 if [ ! -s "$RUNNER_TEMP/changed-paths" ]; then exit 0; fi
@@ -109,6 +109,12 @@ if [ "$focused_controls" = true ]; then
   fi
   if [ "$coord_selected" = true ]; then echo 'coord=true' >> "$GITHUB_OUTPUT"; fi
   if [ "$coord_source" = true ]; then echo 'coord_source=true' >> "$GITHUB_OUTPUT"; fi
+  # A non-native caller or workflow can need the installed merge smoke even
+  # when the native projection selects only the focused policy job.
+  if [ "$EVENT" = push ] && [ "$policy_selected" = true ] && [ "$coord_selected" = false ] &&
+    python3 -c 'import json, sys; scope = json.load(sys.stdin); sys.exit(scope["changed_paths"] != scope["native_paths"])' <<< "$projection"; then
+    echo 'policy_only_merge=true' >> "$GITHUB_OUTPUT"
+  fi
   exit 0
 fi
 if [ "$project_only" = true ]; then

@@ -374,13 +374,17 @@ def test_literal_workflow_event_emission(tmp_path, kind):
     assert "pull_request" not in workflow[True]
 
 
-@pytest.mark.parametrize(("paths", "publication_only"), [
-    (["website/index.html"], True),
-    (["site/_sources/dispatch/2026-12-11.json", "site/dispatch/2026-12-11.md"], True),
-    (["website/index.html", "proxy/src/policy/budgets.rs"], False),
-    (["website/index.html", "unclassified.py"], None),
+@pytest.mark.parametrize(("paths", "publication_only", "policy_only"), [
+    (["website/index.html"], True, False),
+    (["site/_sources/dispatch/2026-12-11.json", "site/dispatch/2026-12-11.md"], True, False),
+    (["proxy/src/policy/budgets.rs"], False, True),
+    (["proxy/src/circuits/lib.rs", "proxy/src/policy/budgets.rs"], False, True),
+    (["website/index.html", "proxy/src/policy/budgets.rs"], False, False),
+    ([".github/workflows/blackbox.yml", "proxy/src/policy/budgets.rs"], False, False),
+    (["proxy/coord/Cargo.toml", "proxy/src/policy/budgets.rs"], False, False),
+    (["website/index.html", "unclassified.py"], None, None),
 ])
-def test_native_merge_smoke_scope_uses_complete_publication_diff(tmp_path, paths, publication_only):
+def test_native_merge_smoke_scope_uses_complete_git_diff(tmp_path, paths, publication_only, policy_only):
     def git(*args):
         return subprocess.check_output(["git", *args], cwd=tmp_path, text=True).strip()
 
@@ -397,7 +401,7 @@ def test_native_merge_smoke_scope_uses_complete_publication_diff(tmp_path, paths
     git("commit", "-qm", "candidate")
     scripts = tmp_path / "scripts"
     scripts.mkdir()
-    for name in ("select_ci_checks.py", "select_codeql_checks.py"):
+    for name in ("select_ci_checks.py", "select_codeql_checks.py", "select_native_checks.sh"):
         shutil.copyfile(ROOT / "scripts" / name, scripts / name)
     workflow = yaml.safe_load((ROOT / ".github/workflows/proxy-rust.yml").read_text())
     steps = workflow["jobs"]["native-changes"]["steps"]
@@ -415,13 +419,34 @@ def test_native_merge_smoke_scope_uses_complete_publication_diff(tmp_path, paths
         return
     assert result.returncode == 0, result.stderr
     assert output.read_text() == ("analyze=false\n" if publication_only else "analyze=true\n")
+    policy_marker = next(step for step in steps if step.get("name") == "Focused policy needs no installed merge smoke")
+    assert policy_marker["if"] == "steps.changes.outputs.policy_only_merge == 'true'"
+    native = next(step for step in steps if step.get("id") == "changes")
+    output.unlink()
+    result = subprocess.run(["bash", "-e", "-c", native["run"]], cwd=tmp_path,
+                            env=os.environ | {"BASE": base, "EVENT": "push", "RUNNER_TEMP": str(tmp_path),
+                                              "GITHUB_OUTPUT": str(output)},
+                            capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stderr
+    flags = output.read_text().splitlines() if output.exists() else []
+    assert ("policy_only_merge=true" in flags) == policy_only
 
 
-@pytest.mark.parametrize(("selector", "marker", "expected"), [
-    ("success", "success", "true"), ("success", "skipped", "false"),
-    ("success", None, "false"), ("failure", "success", "false"), (None, None, "false"),
+@pytest.mark.parametrize(("selector", "marker", "policy", "checks", "expected"), [
+    ("success", "static", None, [], "true"),
+    ("success", "skipped", None, [], "false"),
+    ("success", None, None, [], "false"),
+    ("failure", "static", None, [], "false"),
+    (None, None, None, [], "false"),
+    ("success", "policy", None, [], "false"),
+    ("success", "policy", "failure", ["success", "skipped", "skipped"], "false"),
+    ("success", "policy", "success", ["skipped", "skipped", "skipped"], "false"),
+    ("success", "policy", "success", ["success", "skipped"], "false"),
+    ("success", "policy", "success", ["success", "failure", "skipped"], "false"),
+    ("success", "policy", "success", ["success", "skipped", "skipped"], "true"),
+    ("success", "policy", "success", ["skipped", "success", "success"], "true"),
 ])
-def test_blackbox_checks_attested_native_push_for_publication_skip(tmp_path, selector, marker, expected):
+def test_blackbox_checks_attested_native_push_before_skipping(tmp_path, selector, marker, policy, checks, expected):
     workflow = yaml.safe_load((ROOT / ".github/workflows/blackbox.yml").read_text())
     jobs = workflow["jobs"]
     witness = jobs["merge-scope"]["steps"][0]
@@ -430,11 +455,19 @@ def test_blackbox_checks_attested_native_push_for_publication_skip(tmp_path, sel
     assert "!cancelled()" in notification["if"]
     assert "github.event_name != 'workflow_run'" in notification["if"]
     assert "needs.merge-scope.result == 'success'" in notification["if"]
-    assert "needs.merge-scope.outputs.publication_only != 'true'" in notification["if"]
-    step = {"name": "Static publication needs no native smoke", "conclusion": marker}
+    assert "needs.merge-scope.outputs.skip_merge_smoke != 'true'" in notification["if"]
+    step = {"name": "Focused policy needs no installed merge smoke" if marker == "policy"
+            else "Static publication needs no native smoke",
+            "conclusion": "skipped" if marker == "skipped" else "success"}
+    job_rows = [{"name": "Select affected native builds and tests",
+                 "conclusion": selector, "steps": [step] if marker else []}]
+    if policy:
+        names = ["Test budget enforcement and Agent API boundaries", "Test the affected circuit implementation",
+                 "Test circuit enforcement, reload and recovery against the built proxy"]
+        job_rows.append({"name": "Affected proxy control contracts", "conclusion": policy,
+                         "steps": [{"name": name, "conclusion": status} for name, status in zip(names, checks)]})
     response = tmp_path / "jobs.json"
-    response.write_text(json.dumps({"jobs": [{"name": "Select affected native builds and tests",
-                                             "conclusion": selector, "steps": [step] if marker else []}]}))
+    response.write_text(json.dumps({"jobs": job_rows}))
     github = tmp_path / "gh"
     github.write_text('''#!/bin/sh
 set -eu
@@ -453,6 +486,6 @@ exec jq -r "$4" "$FIXTURE_JOBS"
     result = subprocess.run(["bash", "-e", "-c", witness["run"]], env=env,
                             capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stderr
-    assert output.read_text() == f"publication_only={expected}\n"
+    assert output.read_text() == f"skip_merge_smoke={expected}\n"
     if selector is None:
         assert "Keep native merge smoke" in result.stderr
