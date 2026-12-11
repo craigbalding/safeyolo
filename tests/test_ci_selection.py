@@ -182,10 +182,10 @@ def test_codeql_inputs_select_focused_checks_without_native_producers(history, p
     (["tests/proxy_contracts/test_agent_api_budgets.py"], {"policy_tests": "true", "policy": "true"}),
     (["tests/proxy_contracts/test_connect_budgets.py"], {"policy_tests": "true", "policy": "true"}),
     (["tests/proxy_contracts/test_operator_budgets.py"], {"policy_tests": "true", "policy": "true"}),
-    (["proxy/coord-client/src/coord_tools.rs"], {"coord_tests": "true", "coord": "true"}),
+    (["proxy/coord-client/src/coord_tools.rs"], {"coord_tests": "true", "coord": "true", "coord_source": "true"}),
     (["cli/tests/test_coord_mcp_adapter.py"], {"coord_tests": "true", "coord": "true"}),
     (["tests/proxy_contracts/test_work_timeline.py"], {"coord_tests": "true", "coord": "true"}),
-    (["proxy/coord/src/main.rs", "proxy/coord-client/src/coord_tools.rs"], {"coord_tests": "true", "coord": "true"}),
+    (["proxy/coord/src/main.rs", "proxy/coord-client/src/coord_tools.rs"], {"coord_tests": "true", "coord": "true", "coord_source": "true"}),
     (["proxy/src/flow_store/query.rs"], {"storage_components_only": "true", "storage_callers": "true"}),
     (["proxy/src/trace/lib.rs"], {"storage_components_only": "true", "storage_callers": "true"}),
     (["proxy/component-tests/flow-store/flow_store.rs"], {"storage_components_only": "true", "storage_callers": "false"}),
@@ -193,8 +193,8 @@ def test_codeql_inputs_select_focused_checks_without_native_producers(history, p
     (["proxy/src/policy/budgets.rs", "proxy/src/http.rs"], {"rust": "true", "policy_tests": "true"}),
     (["proxy/coord-client/src/coord_tools.rs", "proxy/src/http.rs"], {"rust": "true", "coord_tests": "true", "macos": "true"}),
     (["proxy/src/flow_store/Cargo.toml"], dict.fromkeys(("rust", "guest", "macos", "linux", "policy_tests", "coord_tests", "project_tests", "project_launch_tests"), "true")),
-    (["proxy/coord/Cargo.toml"], {"coord_tests": "true", "coord": "true"}),
-    (["proxy/coord/Cargo.toml", "proxy/coord/src/main.rs"], {"coord_tests": "true", "coord": "true"}),
+    (["proxy/coord/Cargo.toml"], {"coord_tests": "true", "coord": "true", "coord_source": "true"}),
+    (["proxy/coord/Cargo.toml", "proxy/coord/src/main.rs"], {"coord_tests": "true", "coord": "true", "coord_source": "true"}),
     (["proxy/coord/Cargo.toml", "proxy/Cargo.lock"], dict.fromkeys(("rust", "guest", "macos", "linux", "policy_tests", "coord_tests", "project_tests", "project_launch_tests"), "true")),
     (["site/index.md"], {}),
     (["proxy/Cargo.lock"], dict.fromkeys(("rust", "guest", "macos", "linux", "policy_tests", "coord_tests", "project_tests", "project_launch_tests"), "true")),
@@ -248,7 +248,39 @@ def test_standalone_coord_manifest_selects_lint_and_focused_coord(history, event
         "cli": "false", "addons": "false", "lint": "true", "site": str(with_website).lower(),
         "codeql_tests": "false", "native_input_tests": "false",
     }
-    assert run_native(root, base, event) == {"coord_tests": "true", "coord": "true"}
+    assert run_native(root, base, event) == {"coord_tests": "true", "coord": "true", "coord_source": "true"}
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request"])
+@pytest.mark.parametrize(("paths", "guest_source_changed"), [
+    (["cli/tests/test_coord_mcp_adapter.py"], False),
+    (["tests/proxy_contracts/test_work_timeline.py", "proxy/src/policy/budgets.rs"], False),
+    (["proxy/coord/src/main.rs"], True),
+    (["proxy/coord-client/src/coord_tools.rs"], True),
+])
+def test_focused_coord_compiles_guest_only_for_source_inputs(history, paths, guest_source_changed, event):
+    root, base = history
+    for path in paths:
+        changed = root / path
+        changed.parent.mkdir(parents=True, exist_ok=True)
+        changed.write_text("candidate\n")
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "Coord input")
+    selected = run_native(root, base, event)
+    assert native_producers(selected, event) == ["coord-client"]
+    job = yaml.safe_load((ROOT / ".github/workflows/proxy-rust.yml").read_text())["jobs"]["coord-client"]
+    steps = {step.get("name"): step for step in job["steps"]}
+    host_setup = steps["Prepare Linux host supervision prerequisites"]
+    assert host_setup["if"] == "runner.os == 'Linux'"
+    assert "uidmap" in host_setup["run"] and "musl" not in host_setup["run"]
+    assert steps["Test real MCP, work authority and host supervision without Rust test compilation"]["if"] == "runner.os == 'Linux'"
+    guest = steps["Build the changed guest Coord without a guest command"]
+    expected_guard = "needs.native-changes.outputs.coord_source == 'true'"
+    assert guest["if"] == f"runner.os == 'Linux' && {expected_guard}"
+    assert (selected.get("coord_source") == "true") == guest_source_changed
+    guest_setup = steps["Prepare the Linux guest Coord toolchain"]
+    assert guest_setup["if"] == guest["if"]
+    assert "musl-tools" in guest_setup["run"] and "build_guest_command.sh --coord-only" in guest["run"]
 
 
 def test_shared_general_selector_remains_a_native_pr_input():
@@ -275,7 +307,7 @@ def test_native_pr_diff_excludes_upstream_and_rename_keeps_both_consumers(histor
     git(root, "mv", "website/index.html", "proxy/coord-client/src/moved.rs")
     git(root, "commit", "-qm", "rename across boundaries")
     # Both sides of the move retain their real consumers: site and Coord.
-    assert run_native(root, candidate) == {"coord_tests": "true", "coord": "true"}
+    assert run_native(root, candidate) == {"coord_tests": "true", "coord": "true", "coord_source": "true"}
     assert run_general(root, candidate)[0]["site"] == "true"
 
 
@@ -485,7 +517,7 @@ def test_general_only_inputs_pass_both_callers_and_required_guards(history, path
 @pytest.mark.parametrize("general_path,native_path,expected", [
     ("install.sh", "proxy/src/policy/budgets.rs", {"policy_tests": "true", "policy": "true"}),
     (".github/workflows/ci.yml", "proxy/src/policy/budgets.rs", {"policy_tests": "true", "policy": "true"}),
-    ("scripts/check_doc_constants.py", "proxy/coord-client/src/coord_tools.rs", {"coord_tests": "true", "coord": "true"}),
+    ("scripts/check_doc_constants.py", "proxy/coord-client/src/coord_tools.rs", {"coord_tests": "true", "coord": "true", "coord_source": "true"}),
     ("config/policy.yaml", "proxy/src/http.rs", {"rust": "true"}),
     ("config/policy.yaml", "scripts/gvisor/host-uds-paths.patch", {"rust": "true"}),
     ("scripts/check_doc_constants.py", "scripts/build_runsc.sh", {"rust": "true"}),
@@ -524,6 +556,27 @@ def assert_complete_general_selection(selected, *, native_input_tests="false"):
     assert selected == {
         "cli": "true", "addons": "true", "lint": "true", "site": "true",
         "codeql_tests": "true", "native_input_tests": native_input_tests,
+    }
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request"])
+@pytest.mark.parametrize("path", ["tools/reuse_native_validation.py", "tests/test_native_validation_reuse.py"])
+def test_validation_reuse_inputs_select_their_consumers(history, event, path):
+    root, base = history
+    target = root / path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text("candidate\n")
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "validation reuse input")
+    native = run_native(root, base, event)
+    if path.startswith("tools/"):
+        assert native == dict.fromkeys(("rust", "guest", "macos", "linux", "policy_tests", "coord_tests",
+                                       "project_tests", "project_launch_tests"), "true")
+    else:
+        assert native == {}
+    assert run_general(root, base, event)[0] == {
+        "cli": "false", "addons": "false", "lint": "true", "site": "false",
+        "codeql_tests": "false", "native_input_tests": "true",
     }
 
 
@@ -628,7 +681,7 @@ def test_mixed_policy_and_coord_share_the_proxy_build(history, event, policy_inp
     git(root, "add", ".")
     git(root, "commit", "-qm", "mixed policy control and Coord change")
     native = run_native(root, base, event)
-    assert native == dict.fromkeys({"policy", "coord", "coord_tests"} | policy_checks, "true")
+    assert native == dict.fromkeys({"policy", "coord", "coord_source", "coord_tests"} | policy_checks, "true")
     assert native_producers(native, event) == ["coord-client"]
     general, _ = run_general(root, base, event)
     assert {name for name, enabled in general.items() if enabled == "true"} == {"lint"}

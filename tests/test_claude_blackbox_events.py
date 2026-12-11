@@ -372,3 +372,87 @@ def test_literal_workflow_event_emission(tmp_path, kind):
     assert workflow["jobs"]["systrap"]["if"] == "github.event_name != 'workflow_run'"
     assert workflow["jobs"]["macos-package"]["if"] == "github.event_name != 'workflow_run'"
     assert "pull_request" not in workflow[True]
+
+
+@pytest.mark.parametrize(("paths", "publication_only"), [
+    (["website/index.html"], True),
+    (["site/_sources/dispatch/2026-12-11.json", "site/dispatch/2026-12-11.md"], True),
+    (["website/index.html", "proxy/src/policy/budgets.rs"], False),
+    (["website/index.html", "unclassified.py"], None),
+])
+def test_native_merge_smoke_scope_uses_complete_publication_diff(tmp_path, paths, publication_only):
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=tmp_path, text=True).strip()
+
+    git("init", "-q")
+    git("config", "user.name", "CI fixture")
+    git("config", "user.email", "fixture@example.invalid")
+    git("commit", "--allow-empty", "-qm", "base")
+    base = git("rev-parse", "HEAD")
+    for path in paths:
+        changed = tmp_path / path
+        changed.parent.mkdir(parents=True, exist_ok=True)
+        changed.write_text("Candidate.\n")
+    git("add", ".")
+    git("commit", "-qm", "candidate")
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    for name in ("select_ci_checks.py", "select_codeql_checks.py"):
+        shutil.copyfile(ROOT / "scripts" / name, scripts / name)
+    workflow = yaml.safe_load((ROOT / ".github/workflows/proxy-rust.yml").read_text())
+    steps = workflow["jobs"]["native-changes"]["steps"]
+    scope = next(step for step in steps if step.get("id") == "merge-smoke-scope")
+    marker = next(step for step in steps if step.get("name") == "Static publication needs no native smoke")
+    assert scope["if"] == "github.event_name == 'push'"
+    assert marker["if"] == "steps.merge-smoke-scope.outputs.analyze == 'false'"
+    output = tmp_path / ".git/scope-output"
+    result = subprocess.run(["bash", "-e", "-c", scope["run"]], cwd=tmp_path,
+                            env=os.environ | {"BASE": base, "GITHUB_OUTPUT": str(output)},
+                            capture_output=True, text=True, timeout=30)
+    if publication_only is None:
+        assert result.returncode == 1 and "unclassified" in result.stderr
+        assert not output.exists()
+        return
+    assert result.returncode == 0, result.stderr
+    assert output.read_text() == ("analyze=false\n" if publication_only else "analyze=true\n")
+
+
+@pytest.mark.parametrize(("selector", "marker", "expected"), [
+    ("success", "success", "true"), ("success", "skipped", "false"),
+    ("success", None, "false"), ("failure", "success", "false"), (None, None, "false"),
+])
+def test_blackbox_checks_attested_native_push_for_publication_skip(tmp_path, selector, marker, expected):
+    workflow = yaml.safe_load((ROOT / ".github/workflows/blackbox.yml").read_text())
+    jobs = workflow["jobs"]
+    witness = jobs["merge-scope"]["steps"][0]
+    notification = jobs["claude-event"]
+    assert notification["needs"] == "merge-scope"
+    assert "!cancelled()" in notification["if"]
+    assert "github.event_name != 'workflow_run'" in notification["if"]
+    assert "needs.merge-scope.result == 'success'" in notification["if"]
+    assert "needs.merge-scope.outputs.publication_only != 'true'" in notification["if"]
+    step = {"name": "Static publication needs no native smoke", "conclusion": marker}
+    response = tmp_path / "jobs.json"
+    response.write_text(json.dumps({"jobs": [{"name": "Select affected native builds and tests",
+                                             "conclusion": selector, "steps": [step] if marker else []}]}))
+    github = tmp_path / "gh"
+    github.write_text('''#!/bin/sh
+set -eu
+test "$1" = api
+test "$2" = 'repos/craigbalding/safeyolo/actions/runs/15/attempts/2/jobs?per_page=100'
+test "$3" = --jq
+if test "$FIXTURE_LOOKUP_FAILURE" = true; then exit 1; fi
+exec jq -r "$4" "$FIXTURE_JOBS"
+''')
+    github.chmod(0o755)
+    output = tmp_path / "scope-output"
+    env = os.environ | {"PATH": f"{tmp_path}:{os.environ['PATH']}", "FIXTURE_JOBS": str(response),
+                        "FIXTURE_LOOKUP_FAILURE": str(selector is None).lower(),
+                        "GITHUB_OUTPUT": str(output), "GITHUB_REPOSITORY": "craigbalding/safeyolo",
+                        "PUSH_RUN": "15", "PUSH_ATTEMPT": "2"}
+    result = subprocess.run(["bash", "-e", "-c", witness["run"]], env=env,
+                            capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stderr
+    assert output.read_text() == f"publication_only={expected}\n"
+    if selector is None:
+        assert "Keep native merge smoke" in result.stderr

@@ -42,10 +42,12 @@ elif [ "$?" -ne 1 ]; then
   exit 2
 fi
 policy_paths='proxy/src/policy/budgets\.rs$|tests/proxy_contracts/test_(agent_api_budgets|connect_budgets|operator_budgets)\.py$'
-coord_paths='proxy/coord(-client)?/|cli/tests/test_coord_mcp_adapter\.py$|tests/proxy_contracts/test_work_timeline\.py$'
+coord_source_paths='proxy/coord(-client)?/'
+coord_paths="$coord_source_paths|cli/tests/test_coord_mcp_adapter\.py$|tests/proxy_contracts/test_work_timeline\.py$"
 focused_controls=true
 policy_selected=false
 coord_selected=false
+coord_source=false
 project_only=true
 project_source=false
 storage_components_only=true
@@ -53,13 +55,14 @@ storage_callers=false
 while IFS= read -r path; do
   case "$path" in
     proxy/coord/Cargo.toml) ;;
-    */Cargo.toml|*/Cargo.lock|.cargo/*|rust-toolchain*|proxy/rust-toolchain.toml|scripts/rust_build_identity.rs|scripts/cargo_with_space.sh|scripts/native_package.sh|.github/workflows/proxy-rust.yml|.github/workflows/guest-test-inputs.yml)
+    */Cargo.toml|*/Cargo.lock|.cargo/*|rust-toolchain*|proxy/rust-toolchain.toml|scripts/rust_build_identity.rs|scripts/cargo_with_space.sh|scripts/native_package.sh|tools/reuse_native_validation.py|.github/workflows/proxy-rust.yml|.github/workflows/guest-test-inputs.yml)
       full_selection; exit 0 ;;
   esac
   if [[ "$path" =~ ^($policy_paths|$circuit_paths|$circuit_unit_paths) ]]; then
     policy_selected=true
   elif [[ "$path" =~ ^($coord_paths) ]]; then
     coord_selected=true
+    if [[ "$path" =~ ^$coord_source_paths ]]; then coord_source=true; fi
   else
     focused_controls=false
   fi
@@ -98,6 +101,7 @@ fi
 if [ "$focused_controls" = true ]; then
   if [ "$policy_selected" = true ]; then echo 'policy=true' >> "$GITHUB_OUTPUT"; fi
   if [ "$coord_selected" = true ]; then echo 'coord=true' >> "$GITHUB_OUTPUT"; fi
+  if [ "$coord_source" = true ]; then echo 'coord_source=true' >> "$GITHUB_OUTPUT"; fi
   exit 0
 fi
 if [ "$project_only" = true ]; then

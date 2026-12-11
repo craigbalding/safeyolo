@@ -450,7 +450,7 @@ def test_linux_input_retention_requires_successful_producers_after_test_failure(
         "--bin safeyolo --bin safeyolo-coord --bin safeyolo-proxy"
     ) in host_build["run"]
     assert "pytest" not in host_build["run"]
-    assert guest_build["run"] == "scripts/build_guest_command.sh"
+    assert guest_build["env"]["REQUIRE_HOST_BUNDLE"] == "${{ needs.native-changes.outputs.rust }}"
     assert guest_build["env"]["SAFEYOLO_BUILD_PROFILE"] == "production"
     for artifact in ("linux-host-amd64-production", "linux-guest-amd64-production"):
         upload = next(step for step in job["steps"] if step.get("with", {}).get("name") == artifact)
@@ -572,7 +572,7 @@ def run_installed_group_controls(tmp_path, failure, retained_reports=None):
     visibility demonstration. Those bytes remain original evidence, not a new test run.
     """
     steps = rust_workflow()["jobs"]["focused-pr"]["steps"]
-    build = next(step for step in steps if step.get("id") == "installed_test_inputs")
+    build = next(step for step in steps if step.get("id") == "linux_host_inputs")
     tests = next(step for step in steps if step.get("name") == "Test installed native policy commands")
     assert steps.index(build) < steps.index(tests)
     diagnostics = next(step for step in steps if step.get("name") == "Retain runtime preparation and installed policy diagnostics")
@@ -587,12 +587,6 @@ def run_installed_group_controls(tmp_path, failure, retained_reports=None):
     assert "strategy" not in rust_workflow()["jobs"]["focused-pr"]
     commands = tmp_path / "commands"
     commands.mkdir()
-    scripts = tmp_path / "scripts"
-    scripts.mkdir()
-    build_calls = tmp_path / "build-calls"
-    cargo = scripts / "cargo_with_space.sh"
-    cargo.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$FIXTURE_BUILD_CALLS"\nexit ' + ("29" if failure == "build" else "0") + '\n')
-    cargo.chmod(0o755)
     uv = commands / "uv"
     uv.write_text(f'#!{sys.executable}\n' + '''import json, os, shutil, sys
 from pathlib import Path
@@ -617,22 +611,22 @@ sys.exit(23 if os.environ["FIXTURE_FAILURE"] == group else 0)
     calls = tmp_path / "uv-calls"
     environment = dict(os.environ, PATH=f"{commands}:{os.environ['PATH']}",
                        BASH_ENV=os.devnull, RUNNER_TEMP=str(tmp_path),
-                       FIXTURE_BUILD_CALLS=str(build_calls), FIXTURE_UV_CALLS=str(calls),
+                       FIXTURE_UV_CALLS=str(calls),
                        FIXTURE_FAILURE=failure or "", FIXTURE_RETAINED_REPORTS=str(retained_reports or ""),
                        SAFEYOLO_BUILD_REVISION="c77128a96b7e70cebbafd0eb3a2c63380a461363",
                        GITHUB_SERVER_URL="https://github.com", GITHUB_REPOSITORY="craigbalding/safeyolo",
                        GITHUB_RUN_ID="47519667490", GITHUB_RUN_ATTEMPT="1",
                        GITHUB_STEP_SUMMARY=str(tmp_path / "summary.md"))
     environment.pop("SAFEYOLO_NATIVE_BUNDLE", None)
-    outcomes = {}
-    failed = failure == "preparation"
+    outcomes = {"linux_host_inputs": "failure" if failure == "build" else "skipped" if failure == "preparation" else "success"}
+    failed = failure in ("preparation", "build")
     artifacts = tmp_path / "artifacts"
     early_factory = None
-    for step in steps[steps.index(build):steps.index(diagnostics)]:
+    for step in steps[steps.index(tests):steps.index(diagnostics)]:
         assert not step.get("continue-on-error")
         condition = step["if"]
         if step.get("id", "").startswith("installed_") and step is not build:
-            assert condition == "!cancelled() && steps.installed_test_inputs.outcome == 'success'"
+            assert condition == "!cancelled() && steps.linux_host_inputs.outcome == 'success'"
         # Actions adds success() only when there is no explicit status function.
         admitted = not failed or "cancelled()" in condition or "always()" in condition
         condition = condition.replace("!cancelled()", shlex.quote(str(failure != "cancelled")) + " == 'True'")
@@ -682,11 +676,9 @@ sys.exit(23 if os.environ["FIXTURE_FAILURE"] == group else 0)
         if "id" in step:
             outcomes[step["id"]] = "success" if status == 0 else "failure"
         failed = failed or status != 0
-        assert status == (29 if step is build and failure == "build" else
-                          23 if step.get("id") == f"installed_{failure}" else 0), stderr
+        assert status == (23 if step.get("id") == f"installed_{failure}" else 0), stderr
     assert failed == (failure not in (None, "cancelled"))
-    actual_builds = build_calls.read_text().splitlines() if build_calls.exists() else []
-    assert actual_builds == [build["run"].removeprefix("scripts/cargo_with_space.sh ")] * (failure != "preparation")
+    assert sum("--bin safeyolo --bin safeyolo-coord --bin safeyolo-proxy" in step.get("run", "") for step in steps) == 1
     selected = failure not in ("preparation", "build", "cancelled")
     executed = [json.loads(line) for line in calls.read_text().splitlines()] if calls.exists() else []
     assert len(executed) == (3 if selected else 0)
@@ -1247,12 +1239,13 @@ def test_platform_changes_add_relevant_macos_checks_without_full_contract_matrix
     jobs = rust_workflow()["jobs"]
     job = jobs["macos-pr"]
     assert job["needs"] == "native-changes"
-    assert job["if"] == "needs.native-changes.outputs.macos == 'true'"
+    assert job["if"] == "needs.native-changes.outputs.macos == 'true' && needs.native-changes.outputs.reuse_macos != 'true'"
     assert "needs" not in jobs["native-changes"]
     assert set(jobs["native-changes"]["outputs"]) == {
         "rust", "linux", "macos", "guest", "executor", "storage_components_only", "storage_callers", "policy",
-        "coord", "policy_tests", "circuit_tests", "circuit_unit_tests", "coord_tests", "project",
+        "coord", "coord_source", "policy_tests", "circuit_tests", "circuit_unit_tests", "coord_tests", "project",
         "project_source", "project_tests", "project_launch_tests",
+        "reuse_linux", "reuse_macos",
     }
     assert not any("download-artifact@" in step.get("uses", "") for step in job["steps"])
     assert job["runs-on"] == "macos-latest"
@@ -1555,7 +1548,7 @@ def test_pr_change_selection_runs_the_matching_platform_checks(tmp_path, path, e
         )
     if matcher != "available" or expected.get("guest"):
         return
-    installed = next(step for step in steps if step.get("id") == "installed_test_inputs")
+    installed = next(step for step in steps if step.get("id") == "linux_host_inputs")
     for name in (
         "Install the pinned Rust toolchain", "Restore Rust dependency cache", "Install Linux guest build tools",
         "Build the native guest command artifact", "Build Linux production inputs",
