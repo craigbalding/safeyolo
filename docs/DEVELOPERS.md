@@ -335,6 +335,33 @@ and manual integration runs keep the full contract coverage. A Linux guest
 Coord build can use `scripts/build_guest_command.sh --coord-only`; the default
 command still builds both guest executables.
 
+A map-digest update in `tools/assurance/accepted.json` keeps the affected native
+route only when the digest matches the proposed map and all other snapshot
+fields are unchanged. The trusted checksum and independent blackbox checks
+still run. Changes confined to general CI job admission keep CLI and Addons checks
+without rebuilding unchanged native producers. Artifact receivers, validation
+commands, shared settings and unknown workflow changes keep their proof.
+Budget and digest selection use the Python standard library. Each selector
+prepares a frozen, hash-checked PyYAML-only environment when `ci.yml` changes.
+If that setup fails, comparison keeps broader checks. Neither selector
+installs the development dependency group for selection.
+Quick Addons checks run receipt, workflow and cutover-ledger controls first.
+The native job also checks current ledger paths before expensive preparation,
+using its existing Python environment. Each job runs the ledger check once. Host package and
+public installer fixtures run when package inputs or consumers change.
+The Hyperlight adapter follows its own source, shared tools and protocol
+consumers; full integration runs retain its checks.
+
+Ubuntu native checks reclaim the Android SDK only below 35 GiB of free space.
+This allows the 20 GiB Cargo reserve plus the largest sampled build growth,
+rounded to 15 GiB. Cargo still checks its reserve during compilation.
+Patched gVisor caches also bind the runner system, C compiler and linker.
+The complete runtime checks and packaged qualification remain required.
+To retain diagnostic development runtimes, select `debug_runtimes` in a full
+manual native contract run with `packages_only` disabled. The existing debug
+recipe checks source, platform, helper and digests before upload. Ordinary
+pushes and scheduled runs do not build these diagnostic copies.
+
 The installed CLI reads `config.toml` and `policy.toml` from its selected
 root. It selects that root's binaries, helper assets and process records.
 It does not generate `native.json`, select an old backend, install a wheel or
@@ -1373,9 +1400,11 @@ path refusal and cleanup checks. They require tmux. The source-only check in
 `tests/test_native_runtime_dependency.py` also needs no Rust compilation.
 On macOS, the Lab case also consumes the matching Linux guest Coord artifact
 from `SAFEYOLO_GUEST_ARTIFACTS`, or `guest/command/target/release` by default.
-Required quick Python checks run the package-fixture group beside the workflow
-group, with separate temporary roots. The job waits for both groups and fails
-if either group fails. The required job name and test selection remain in place.
+Required quick Python checks run affected receipt and workflow controls first.
+When package inputs or consumers change, the package-fixture group runs beside
+the remaining workflow checks, with separate temporary roots. The job waits
+for both selected groups and fails if either group fails. Scheduled and manual
+runs retain the full suites and the required job name stays the same.
 
 **Test credential detection:**
 ```bash

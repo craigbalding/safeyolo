@@ -18,13 +18,16 @@ host_uds_input=$(file_sha256 "$script_dir/gvisor/host-uds-paths.patch")
 # Keep one bounded component while binding every patch and the build recipe.
 runtime_input=$(printf '%s\n' "$portforward_input" "$host_uds_input" "$build_input" | sha256sum)
 runtime_input=${runtime_input%% *}
-cache=${XDG_CACHE_HOME:-$HOME/.cache}/safeyolo/gvisor/release-20261109.0-safeyolo.1/$runtime_input/$platform
 selected=${SAFEYOLO_RUNSC_ARTIFACTS:-}
 stage=
 cleanup_runsc() { [[ -z $stage ]] || rm -rf -- "$stage"; }
 trap cleanup_runsc EXIT
 
 if [[ -z $selected ]]; then
+  build_environment=$(runsc_build_environment)
+  runtime_input=$(printf '%s\n' "$runtime_input" "$build_environment" | sha256sum)
+  runtime_input=${runtime_input%% *}
+  cache=${XDG_CACHE_HOME:-$HOME/.cache}/safeyolo/gvisor/release-20261109.0-safeyolo.1/$runtime_input/$platform
   mkdir -p "$cache"
   selected=$cache/runtime
   if [[ ! -d $selected ]]; then

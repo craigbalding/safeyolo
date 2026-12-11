@@ -200,6 +200,40 @@ def test_runsc_acquisition_reuses_its_build_and_refuses_corrupt_cached_companion
     assert len(components) == 4 and all(len(path.name) == 64 for path in components)
 
 
+@pytest.mark.parametrize("changed", ["compiler", "system", "flags"])
+def test_runsc_cache_reuses_only_the_matching_build_environment(tmp_path, monkeypatch, runsc_build_inputs, prepared_runsc, changed):
+    scripts, tools, build_calls, cache = runsc_build_inputs
+    (tools / "cc").write_text('#!/bin/sh\nprintf "%s\\n" "$FIXTURE_COMPILER"\n')
+    (tools / "cat").write_text(
+        '#!/bin/sh\nif [ "$1" = /etc/os-release ]; then printf "%s\\n" "$FIXTURE_SYSTEM"; '
+        'else exec /bin/cat "$@"; fi\n'
+    )
+    for name in ("cc", "cat"):
+        (tools / name).chmod(0o755)
+    monkeypatch.setenv("FIXTURE_COMPILER", "gcc 13.3")
+    monkeypatch.setenv("FIXTURE_SYSTEM", "Ubuntu 24.04")
+    for name in ("first", "same"):
+        result = run("bash", str(scripts / "acquire_runsc.sh"), str(tmp_path / name))
+        assert result.returncode == 0, result.stderr
+    assert build_calls.read_text().splitlines() == ["build"]
+    key, value = {"compiler": ("FIXTURE_COMPILER", "gcc 15.2"),
+                  "system": ("FIXTURE_SYSTEM", "Ubuntu 26.04"),
+                  "flags": ("CFLAGS", "-different-build-flags")}[changed]
+    monkeypatch.setenv(key, value)
+    result = run("bash", str(scripts / "acquire_runsc.sh"), str(tmp_path / "different"))
+    assert result.returncode == 0, result.stderr
+    assert build_calls.read_text().splitlines() == ["build", "build"]
+    assert len(list(cache.glob("**/runtime"))) == 2
+    (tools / "cc").write_text("#!/bin/sh\nexit 23\n")
+    result = run("bash", str(scripts / "acquire_runsc.sh"), str(tmp_path / "unavailable-compiler"))
+    assert result.returncode == 23 and not (tmp_path / "unavailable-compiler").exists()
+    # Explicit, verified runtime inputs do not need a local build toolchain.
+    monkeypatch.setenv("SAFEYOLO_RUNSC_ARTIFACTS", str(prepared_runsc))
+    result = run("bash", str(scripts / "acquire_runsc.sh"), str(tmp_path / "supplied"))
+    assert result.returncode == 0, result.stderr
+    assert build_calls.read_text().splitlines() == ["build", "build"]
+
+
 @pytest.mark.parametrize("failure", ["http", "reset"])
 @pytest.mark.parametrize("outcome", ["transient", "exhausted", "checksum"])
 def test_bazel_acquisition_retries_download_failures_before_building(

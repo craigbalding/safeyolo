@@ -19,6 +19,10 @@ on:
         type: choice
         default: all
         options: [all, amd64, arm64]
+      debug_runtimes:
+        description: Retain diagnostic development runtimes from the full manual run
+        type: boolean
+        default: false
   pull_request:
     types: [opened, reopened, synchronize, ready_for_review]
     paths:
@@ -28,6 +32,12 @@ on:
       - "host-executor/**"
       - "scripts/build_host_executor.py"
       - "scripts/build_host_packages.py"
+      - "scripts/select_ci_checks.py"
+      - "scripts/native_package.sh"
+      - "scripts/acquire_runsc.sh"
+      - "scripts/build_runsc.sh"
+      - "scripts/gvisor/**"
+      - "tools/assurance/**"
       - "scripts/rust_build_identity.rs"
       - "cli/src/safeyolo/agent_context/skills/safeyolo/scripts/host-operation.py"
       - "docs/host-operations.md"
@@ -319,6 +329,7 @@ jobs:
       report_unit_tests: ${{ steps.changes.outputs.report_unit_tests }}
       operator_tests: ${{ steps.changes.outputs.operator_tests }}
       operator_unit_tests: ${{ steps.changes.outputs.operator_unit_tests }}
+      hyperlight_adapter: ${{ steps.changes.outputs.hyperlight_adapter }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -330,14 +341,56 @@ jobs:
           EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha || github.sha }}
         run: test -n "$EXPECTED_HEAD" && test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
 
+      - name: Identify workflow comparison inputs
+        id: comparison_inputs
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          EVENT: ${{ github.event_name }}
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha || github.sha }}
+        run: |
+          python3 -S scripts/select_ci_checks.py --event "$EVENT" --base "$BASE" --head "$EXPECTED_HEAD" \
+            --workflow-comparison-only --output "$GITHUB_OUTPUT"
+
+      - name: Install uv only for workflow comparison
+        id: workflow_uv
+        if: steps.comparison_inputs.outputs.yaml == 'true'
+        continue-on-error: true
+        uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
+        with:
+          version: "0.12.8"
+          prune-cache: true
+      - name: Prepare the pinned workflow reader
+        id: workflow_reader
+        if: steps.comparison_inputs.outputs.yaml == 'true' && steps.workflow_uv.outcome == 'success'
+        continue-on-error: true
+        run: |
+          uv export --frozen --only-group dev --no-emit-workspace --format requirements-txt \
+            --output-file "$RUNNER_TEMP/workflow-reader-constraints.txt" > /dev/null
+          uv venv --python 3.12 "$RUNNER_TEMP/workflow-reader"
+          "$RUNNER_TEMP/workflow-reader/bin/python" - "$RUNNER_TEMP/workflow-reader-constraints.txt" <<'PYTHON'
+          import subprocess
+          import sys
+          import tomllib
+          from pathlib import Path
+
+          lock = tomllib.loads(Path("uv.lock").read_text())
+          package = next(package for package in lock["package"] if package["name"] == "pyyaml")
+          subprocess.run(["uv", "pip", "install", "--python", sys.executable, "--require-hashes", "--no-deps",
+                          "--constraint", sys.argv[1], f"pyyaml=={package['version']}"], check=True)
+          PYTHON
+          printf 'python=%s/workflow-reader/bin/python\n' "$RUNNER_TEMP" >> "$GITHUB_OUTPUT"
+
       - name: Select relevant native and platform checks
         id: changes
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           EVENT: ${{ github.event_name }}
+          WORKFLOW_PYTHON: ${{ steps.workflow_reader.outputs.python }}
         run: |
+          reader=(python3 -S)
+          if [[ -n "${WORKFLOW_PYTHON:-}" ]]; then reader=("$WORKFLOW_PYTHON"); fi
           full_selection() {
-            for check in rust guest macos linux policy_tests coord_tests circuits_tests timeline_tests project_tests operator_tests; do echo "$check=true" >> "$GITHUB_OUTPUT"; done
+            for check in rust guest macos linux policy_tests coord_tests circuits_tests timeline_tests project_tests operator_tests hyperlight_adapter; do echo "$check=true" >> "$GITHUB_OUTPUT"; done
             if [ "${1:-true}" = true ]; then echo "executor=true" >> "$GITHUB_OUTPUT"; fi
           }
           if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
@@ -350,6 +403,19 @@ jobs:
           if ! git diff --no-renames --name-only "${revisions[@]}" > "$RUNNER_TEMP/changed-paths"; then
             full_selection
             exit 0
+          fi
+          if [ ! -s "$RUNNER_TEMP/changed-paths" ]; then full_selection; exit 0; fi
+          # An admission edit is not a new binary producer. Keep all other
+          # snapshot fields, shared workflow settings and producer jobs.
+          if grep -Eq '^(tools/assurance/accepted.json|\.github/workflows/ci.yml)$' "$RUNNER_TEMP/changed-paths"; then
+            if ! "${reader[@]}" "$GITHUB_WORKSPACE/scripts/select_ci_checks.py" --event "$EVENT" --base "$BASE" \
+              --native-paths "$RUNNER_TEMP/changed-paths"; then
+              full_selection; exit 0
+            fi
+          fi
+          if [ ! -s "$RUNNER_TEMP/changed-paths" ]; then exit 0; fi
+          if grep -Eq '^(jobs/|proxy/src/jobs/|scripts/build_hyperlight_jobs.py$)' "$RUNNER_TEMP/changed-paths"; then
+            echo 'hyperlight_adapter=true' >> "$GITHUB_OUTPUT"
           fi
           direct_only=true
           direct_source=false
@@ -972,14 +1038,6 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha || github.sha }}
           fetch-depth: 0
 
-      - name: Free unused Android SDK space for native checks
-        if: needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.guest == 'true'
-        run: |
-          df -Pk .
-          # This job uses Rust, Python, Node and musl, but no Android tools.
-          sudo -n rm -rf -- /usr/local/lib/android
-          df -Pk .
-
       - name: Install uv
         uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
         with:
@@ -990,6 +1048,28 @@ jobs:
         run: |
           uv python install 3.12
           uv sync --frozen --group dev --python 3.12
+
+      - name: Check current cutover evidence paths before native preparation
+        run: uv run --frozen pytest -q tests/test_proxy_cutover_deletion_map.py
+
+      - name: Free unused Android SDK space for native checks
+        if: needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.guest == 'true'
+        run: |
+          df -Pk .
+          capacity=$(df -Pk .)
+          available=$(printf '%s\n' "$capacity" | awk 'NR == 2 {print $4}')
+          case "$available" in
+            ''|*[!0-9]*) echo 'Cannot read runner disk capacity' >&2; exit 1 ;;
+          esac
+          cleanup_threshold_gib=35
+          # Keep the 20 GiB Cargo reserve plus 15 GiB for sampled build growth.
+          # Cargo still checks its reserve throughout compilation.
+          if [ "$available" -lt "$((cleanup_threshold_gib * 1024 * 1024))" ]; then
+            sudo -n rm -rf -- /usr/local/lib/android
+            df -Pk .
+          else
+            printf 'Runner has at least %s GiB free; keep the unused Android SDK.\n' "$cleanup_threshold_gib"
+          fi
 
       - name: Install preview test system dependency
         run: |
@@ -1039,13 +1119,22 @@ jobs:
           test "$("$RUNNER_TEMP/codex-execpolicy/node_modules/.bin/codex" --version)" = 'codex-cli 0.159.1'
           printf '%s\n' "$RUNNER_TEMP/codex-execpolicy/node_modules/.bin" >> "$GITHUB_PATH"
 
+      - name: Identify the patched runtime build environment
+        id: runsc_environment
+        if: needs.native-changes.outputs.rust == 'true'
+        run: |
+          export PATH="/usr/bin:$PATH"
+          source scripts/native_package.sh
+          fingerprint=$(runsc_build_environment)
+          printf 'fingerprint=%s\n' "$fingerprint" >> "$GITHUB_OUTPUT"
+
       - name: Restore the verified patched gVisor runtime
         id: runsc_cache
         if: needs.native-changes.outputs.rust == 'true'
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ${{ runner.temp }}/runsc-cache/safeyolo/gvisor/release-20261109.0-safeyolo.1/*/linux-amd64/runtime
-          key: runsc-runtime-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/acquire_runsc.sh', 'scripts/build_runsc.sh', 'scripts/native_package.sh', 'scripts/gvisor/portforward.patch', 'scripts/gvisor/host-uds-paths.patch') }}
+          key: runsc-runtime-${{ runner.os }}-${{ runner.arch }}-${{ steps.runsc_environment.outputs.fingerprint }}-${{ hashFiles('scripts/acquire_runsc.sh', 'scripts/build_runsc.sh', 'scripts/native_package.sh', 'scripts/gvisor/portforward.patch', 'scripts/gvisor/host-uds-paths.patch') }}
 
       - name: Install patched runtime build dependencies
         if: needs.native-changes.outputs.rust == 'true' && steps.runsc_cache.outputs.cache-hit != 'true'
@@ -1151,7 +1240,7 @@ jobs:
           ../scripts/cargo_with_space.sh clippy --release --locked --all-targets -- -D warnings
 
       - name: Check the Hyperlight host adapter
-        if: needs.native-changes.outputs.rust == 'true'
+        if: needs.native-changes.outputs.hyperlight_adapter == 'true'
         run: |
           scripts/cargo_with_space.sh fmt --manifest-path jobs/hyperlight-host/Cargo.toml -- --check
           scripts/cargo_with_space.sh clippy --locked --all-targets --manifest-path jobs/hyperlight-host/Cargo.toml -- -D warnings
@@ -1370,8 +1459,7 @@ jobs:
             cli/tests/test_sockets.py \
             tests/proxy_contracts/test_readiness.py \
             tests/test_cargo_cache_source_times.py \
-            tests/test_linux_share_mount_observations.py \
-            tests/test_proxy_cutover_deletion_map.py
+            tests/test_linux_share_mount_observations.py
 
       - name: Test current native Coord fixture boundaries
         if: needs.native-changes.outputs.rust == 'true'
@@ -1544,18 +1632,6 @@ jobs:
           ../scripts/cargo_with_space.sh test --release --locked -p safeyolo-proxy --test native_configuration --test native_boot
           ../scripts/cargo_with_space.sh test --release --locked --test command_centre_lifecycle
 
-      - name: Build and save master debug release runtimes
-        if: github.event_name == 'push' && github.ref == 'refs/heads/master' && needs.native-changes.outputs.rust == 'true'
-        run: |
-          scripts/cargo_with_space.sh build --manifest-path proxy/Cargo.toml --locked --bin safeyolo-proxy
-          uv run --frozen python scripts/build_host_packages.py save-debug --output "$RUNNER_TEMP/host-debug"
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
-        if: github.event_name == 'push' && github.ref == 'refs/heads/master' && needs.native-changes.outputs.rust == 'true'
-        with:
-          name: host-debug-linux-amd64
-          path: ${{ runner.temp }}/host-debug
-          retention-days: 7
-          if-no-files-found: ignore
 
       - name: Retain the standalone Coord runtime input
         if: github.event_name == 'push' && needs.native-changes.outputs.rust == 'true'
@@ -1968,6 +2044,21 @@ jobs:
             tests/test_blackbox_harness.py::test_lifecycle_owner_prepares_pinned_nats_on_independent_ports
           uv run --frozen pytest -q tests/proxy_contracts --proxy-backend rust
 
+      - name: Build explicitly selected diagnostic runtimes
+        if: github.event_name == 'workflow_dispatch' && inputs.debug_runtimes
+        run: |
+          scripts/cargo_with_space.sh build --manifest-path proxy/Cargo.toml --locked --bin safeyolo-proxy
+          if [[ "$RUNNER_OS" == macOS ]]; then make -C vm PROFILE=development build; fi
+          uv run --frozen python scripts/build_host_packages.py save-debug --output "$RUNNER_TEMP/host-debug"
+      - name: Retain explicitly selected diagnostic runtimes
+        if: github.event_name == 'workflow_dispatch' && inputs.debug_runtimes
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: host-debug-${{ runner.os == 'macOS' && 'darwin-arm64' || 'linux-amd64' }}
+          path: ${{ runner.temp }}/host-debug
+          retention-days: 7
+          if-no-files-found: error
+
       - name: Prune superseded macOS incremental sessions
         if: ${{ !cancelled() && steps.macos_rust_cache.outcome == 'success' && steps.macos_rust_cache.outputs.cache-hit != 'true' }}
         run: |
@@ -2070,24 +2161,11 @@ jobs:
           scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-coord-client --lib
           uv run --frozen pytest -q cli/tests/test_coord_mcp_adapter.py --basetemp "$RUNNER_TEMP/coord-client-contracts"
       - name: Compile the Hyperlight host adapter on macOS
-        if: needs.native-changes.outputs.rust == 'true'
+        if: needs.native-changes.outputs.hyperlight_adapter == 'true'
         run: |
           scripts/cargo_with_space.sh fmt --manifest-path jobs/hyperlight-host/Cargo.toml -- --check
           scripts/cargo_with_space.sh clippy --locked --all-targets --manifest-path jobs/hyperlight-host/Cargo.toml -- -D warnings
           scripts/cargo_with_space.sh test --locked --manifest-path jobs/hyperlight-host/Cargo.toml
-      - name: Build and save master debug release runtimes
-        if: github.event_name == 'push' && github.ref == 'refs/heads/master' && needs.native-changes.outputs.rust == 'true'
-        run: |
-          scripts/cargo_with_space.sh build --manifest-path proxy/Cargo.toml --locked --bin safeyolo-proxy
-          make -C vm PROFILE=development build
-          uv run --frozen python scripts/build_host_packages.py save-debug --output "$RUNNER_TEMP/host-debug"
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
-        if: github.event_name == 'push' && github.ref == 'refs/heads/master' && needs.native-changes.outputs.rust == 'true'
-        with:
-          name: host-debug-darwin-arm64
-          path: ${{ runner.temp }}/host-debug
-          retention-days: 7
-          if-no-files-found: ignore
 
       - name: Prune superseded macOS incremental sessions
         if: ${{ !cancelled() && steps.macos_rust_cache.outcome == 'success' && steps.macos_rust_cache.outputs.cache-hit != 'true' }}
