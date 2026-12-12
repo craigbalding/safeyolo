@@ -51,6 +51,108 @@ COORD_INPUT_PATHS = (
 )
 
 
+# At their verified guards and positions, these commands leave produced bytes unchanged.
+# Unknown commands or execution settings remain in producer comparison.
+POLICY_TEST_CONSUMERS = {
+    'Select the verified executable identity': {
+        "if": "(steps.proof.outputs.reused != 'true' || env.PUBLISH_RUNTIME == 'true') && (env.PROCESS_TESTS == 'true')",
+        "run": (
+            'identity=$(proxy/target/release/safeyolo --version)\n'
+            'printf \'%s\\n\' "$identity"\n'
+            'revision=$(printf \'%s\\n\' "$identity" | sed -n \'s/.*commit=\\([0-9a-f]\\{40\\}\\).*/\\1/p\')\n'
+            'test -n "$revision"\n'
+            'printf \'SAFEYOLO_BUILD_REVISION=%s\\n\' "$revision" >> "$GITHUB_ENV"\n'
+        ),
+    },
+    'Install Linux process test prerequisites': {
+        "if": "(steps.proof.outputs.reused != 'true' || env.PUBLISH_RUNTIME == 'true') && (env.PROCESS_TESTS == 'true')",
+        "run": (
+            'sudo -n apt-get update -qq\n'
+            'sudo -n apt-get install -y -qq --no-install-recommends tmux uidmap\n'
+        ),
+    },
+    'Prepare the pinned NATS test binary': {
+        "if": "(steps.proof.outputs.reused != 'true' || env.PUBLISH_RUNTIME == 'true') && (env.PROCESS_TESTS == 'true' && (env.HOST_TESTS == 'true' || env.HOST_JOURNEY_TESTS == 'true'))",
+        "env": {
+            'SAFEYOLO_NATS_TEST_INSTANCE': 'native-process',
+            'SAFEYOLO_COORD_DATA_DIR': '${{ runner.temp }}/nats-inputs',
+        },
+        "run": (
+            "PYTHONPATH=tests/reference uv run --frozen python - <<'PYTHON'\n"
+            'import os\n'
+            'from safeyolo.coord.nats_runtime import ensure_binary\n'
+            "with open(os.environ['GITHUB_ENV'], 'a') as environment:\n"
+            "    environment.write(f'SAFEYOLO_COORD_NATS_BINARY={ensure_binary()}\\n')\n"
+            'PYTHON\n'
+        ),
+    },
+    'Run changed public CLI and host assertions': {
+        "if": "steps.proof.outputs.reused != 'true' && (env.PROCESS_TESTS == 'true')",
+        "run": (
+            'tests=()\n'
+            'if [ "$CLI_TESTS" = true ]; then\n'
+            '  tests+=(tests/proxy_contracts/test_native_human_cli.py tests/proxy_contracts/test_native_help.py)\n'
+            'fi\n'
+            'if [ "$HOST_TESTS" = true ]; then tests+=(tests/proxy_contracts/test_native_host_cli.py); fi\n'
+            'if [ "$HOST_JOURNEY_TESTS" = true ]; then tests+=(tests/proxy_contracts/test_native_host_journeys.py); fi\n'
+            'if [ "$DESKTOP_TESTS" = true ] && [ "$RUNNER_OS" = Linux ]; then\n'
+            '  tests+=(tests/proxy_contracts/test_native_desktop_approvals.py)\n'
+            'fi\n'
+            'if [ "${#tests[@]}" -eq 0 ]; then exit 0; fi\n'
+            "TIMEFORMAT='native-process candidate-execution seconds=%R'\n"
+            'time uv run --frozen pytest -v "${tests[@]}" --basetemp "$RUNNER_TEMP/native-process" \\\n'
+            '  --junitxml "$RUNNER_TEMP/native-process.xml" -o junit_logging=system-out\n'
+        ),
+    },
+    'Test the affected policy implementation': {
+        "if": "steps.proof.outputs.reused != 'true' && (needs.native-changes.outputs.policy_unit_tests == 'true')",
+        "run": (
+            'scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/src/policy/Cargo.toml'
+        ),
+    },
+    'Test the affected circuit implementation': {
+        "if": "steps.proof.outputs.reused != 'true' && (needs.native-changes.outputs.circuit_unit_tests == 'true')",
+        "run": (
+            'scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/src/circuits/Cargo.toml'
+        ),
+    },
+    'Test budget enforcement and Agent API boundaries': {
+        "if": "steps.proof.outputs.reused != 'true' && (needs.native-changes.outputs.policy_tests == 'true')",
+        "env": {
+            'SAFEYOLO_RUST_PROXY': '${{ github.workspace }}/proxy/target/release/safeyolo-proxy',
+        },
+        "run": (
+            'uv run --frozen pytest -q tests/proxy_contracts/test_agent_api_budgets.py tests/proxy_contracts/test_connect_budgets.py tests/proxy_contracts/test_operator_budgets.py --basetemp "$RUNNER_TEMP/policy-budget-contracts"'
+        ),
+    },
+    'Test native policy matching and gateway boundaries': {
+        "if": "steps.proof.outputs.reused != 'true' && (needs.native-changes.outputs.policy_matching_tests == 'true' && needs.native-changes.outputs.project != 'true')",
+        "env": {
+            'SAFEYOLO_RUST_PROXY': '${{ github.workspace }}/proxy/target/release/safeyolo-proxy',
+            'SAFEYOLO_NATIVE_CLI': '${{ github.workspace }}/proxy/target/release/safeyolo',
+            'SAFEYOLO_NATIVE_ARTIFACTS': '${{ github.workspace }}/proxy/target/release',
+        },
+        "run": (
+            'uv run --frozen pytest -q --proxy-backend rust tests/proxy_contracts/test_native_network_policy.py tests/proxy_contracts/test_gateway_scope.py tests/proxy_contracts/test_native_policy_cli.py::test_candidate_evaluation_reports_actions_without_destination_contact --basetemp "$RUNNER_TEMP/policy-matching-contracts"'
+        ),
+    },
+    'Test circuit enforcement, reload and recovery against the built proxy': {
+        "if": "steps.proof.outputs.reused != 'true' && (needs.native-changes.outputs.circuit_tests == 'true')",
+        "env": {
+            'SAFEYOLO_RUST_PROXY': '${{ github.workspace }}/proxy/target/release/safeyolo-proxy',
+        },
+        "run": (
+            'uv run --frozen pytest -q --proxy-backend rust --basetemp "$RUNNER_TEMP/circuit-contracts" \\\n'
+            '  tests/proxy_contracts/test_circuit_bypass.py \\\n'
+            '  tests/proxy_contracts/test_circuit_completion.py \\\n'
+            '  tests/proxy_contracts/test_circuit_failure_recovery.py \\\n'
+            '  tests/proxy_contracts/test_circuit_reload.py \\\n'
+            '  tests/proxy_contracts/test_operator_circuits.py\n'
+        ),
+    },
+}
+
+
 def same_runtime_source(producer: str, candidate: str, kind: str, *, with_guest_coord: bool = False) -> bool:
     # Share the review tool's treatment of test-only and documentation inputs.
     if str(ROOT) not in sys.path:
@@ -90,11 +192,11 @@ def same_producer_recipe(producer: str, candidate: str, producer_record: dict) -
             caller = definition["jobs"].get("guest-inputs")
             if caller is None or caller.get("uses") != "./.github/workflows/guest-test-inputs.yml":
                 return False
-            caller = native_job_recipe(definition, "guest-inputs")
+            caller = native_job_recipe(definition, "guest-inputs", include_tests=True)
             definition = read_native_workflow(revision, ".github/workflows/guest-test-inputs.yml")
-            recipes.append((caller, native_job_recipe(definition, key)))
+            recipes.append((caller, native_job_recipe(definition, key, include_tests=True)))
         else:
-            recipes.append(native_job_recipe(definition, key))
+            recipes.append(native_job_recipe(definition, key, include_tests=True))
     if recipes[0] == recipes[1]:
         return True
     if workflow != HOST_WORKFLOW or key != "policy-control":
@@ -151,53 +253,146 @@ def policy_production_recipe(recipe: dict, flags: dict[str, bool]) -> dict | Non
         binaries += ["--bin", "safeyolo"]
     if coord in prefix and flags["PROCESS_TESTS"] and flags["HOST_JOURNEY_TESTS"]:
         binaries += ["-p", "safeyolo-coord", "--bin", "safeyolo-coord", "-p", "safeyolo-proxy"]
-    consumer_steps = {
-        "Check equivalent successful proof", "Locate verified host executables for policy test-only changes",
-        "Stage the verified host executables", "Select the verified executable identity",
-        "Install Linux process test prerequisites", "Prepare the pinned NATS test binary",
-        "Run changed public CLI and host assertions", "Record the new policy test proxy",
-        "Retain the verified policy test proxy", "Retain the verified policy CLI and proxy",
-    }
     normalized = {key: value for key, value in job.items() if key not in {"steps", "concurrency", "env"}}
     consumer_environment = {
-        "PROCESS_TESTS", "CLI_TESTS", "HOST_TESTS", "HOST_JOURNEY_TESTS", "DESKTOP_TESTS", "GH_TOKEN", "DEFAULT_BRANCH",
-        "SAFEYOLO_NATIVE_CLI", "SAFEYOLO_RUST_PROXY", "SAFEYOLO_NATIVE_ARTIFACTS", "SAFEYOLO_BUILD_PROFILE",
-        "PUBLISH_RUNTIME",
+        **{name: "${{ needs.native-changes.outputs." + output + " }}" for name, output in (
+            ("PROCESS_TESTS", "shared_linux_process"), ("CLI_TESTS", "cli_tests"), ("HOST_TESTS", "host_tests"),
+            ("HOST_JOURNEY_TESTS", "host_journey_tests"), ("DESKTOP_TESTS", "desktop_tests"),
+        )},
+        "GH_TOKEN": "${{ github.token }}", "DEFAULT_BRANCH": "${{ github.event.repository.default_branch }}",
+        "SAFEYOLO_NATIVE_CLI": "${{ github.workspace }}/proxy/target/release/safeyolo",
+        "SAFEYOLO_RUST_PROXY": "${{ github.workspace }}/proxy/target/release/safeyolo-proxy",
+        "SAFEYOLO_NATIVE_ARTIFACTS": "${{ github.workspace }}/proxy/target/release", "SAFEYOLO_BUILD_PROFILE": "production",
+        "PUBLISH_RUNTIME": "${{ github.event_name == 'push' && (needs.native-changes.outputs.policy_tests == 'true' || "
+                           "needs.native-changes.outputs.circuit_tests == 'true' || needs.native-changes.outputs.policy_matching_tests == 'true') }}",
     }
-    normalized["env"] = {key: value for key, value in job.get("env", {}).items() if key not in consumer_environment}
+    normalized["env"] = {key: value for key, value in job.get("env", {}).items()
+                         if not isinstance(value, str) or " ".join(value.split()) != consumer_environment.get(key)}
     normalized["steps"] = []
-    before_build = True
-    for step in job["steps"]:
-        if step is build:
-            before_build = False
-        if step.get("name") in consumer_steps:
-            if before_build and not known_policy_preparation(step):
-                return None
+    build_index = job["steps"].index(build)
+    summary_command = ('jq -sc \'[.[] | select(.reason == "compiler-artifact" and (.package_id | startswith("path+"))) | '
+                       '{kind: .target.kind, name: .target.name, fresh}] | {total: length, targets: .[:64]}\' "$RUNNER_TEMP/policy-build.json"\n')
+    unknown_output_command = script[len(prefix):] != summary_command
+    for index, step in enumerate(job["steps"]):
+        if known_policy_consumer(step, index=index, job=job, build_index=build_index):
             continue
-        selected = {key: value for key, value in step.items() if key != "if"}
+        selected = dict(step)
+        position = index - build_index
+        if index == 0 and step.get("uses", "").startswith("actions/checkout@"):
+            position = "checkout"
+        condition = policy_production_condition(step, flags, before_build=index <= build_index)
+        selected.pop("if", None)
+        if condition != "":
+            selected["if"] = condition
         if step is build:
             # Keep post-build commands and all non-selection settings exact.
             selected = selected | {"run": command.replace('"${binaries[@]}"', " ".join(binaries)) + script[len(prefix):]}
-            selected["env"] = {key: value for key, value in selected.get("env", {}).items() if key != "POLICY_MATCHING"}
-        normalized["steps"].append(selected)
+        if step.get("id") == "policy_receipt":
+            receipt = step.get("run", "")
+            for selection, enabled in ((old_cli, flags["POLICY_MATCHING"]), (new_cli, flags["POLICY_MATCHING"] or flags["PROCESS_TESTS"])):
+                receipt_prefix = 'kind=policy-proxy\n' + selection.replace('binaries+=(--bin safeyolo)', 'kind=proxy')
+                if receipt.startswith(receipt_prefix):
+                    selected["run"] = f"kind={'proxy' if enabled else 'policy-proxy'}\n" + receipt[len(receipt_prefix):]
+                    break
+            record_command = ('python3 scripts/select_blackbox_artifacts.py --native-input "$kind" --save-native-input \\\n'
+                              '  --platform linux-amd64 --profile production --revision "$SAFEYOLO_BUILD_REVISION" \\\n'
+                              '  --output proxy/target/release\n')
+            if index > build_index and selected.get("run") in (
+                'kind=proxy\n' + record_command, 'kind=policy-proxy\n' + record_command,
+            ):
+                position = "receipt-after-build"
+        if (step.get("uses") == "actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f"
+                and index > next((position for position, item in enumerate(job["steps"]) if item.get("id") == "policy_receipt"), len(job["steps"]))):
+            position = "upload-after-receipt"
+        if step is build or step.get("id") == "policy_receipt":
+            selected["env"] = {key: value for key, value in selected.get("env", {}).items()
+                               if key != "POLICY_MATCHING" or value != "${{ needs.native-changes.outputs.policy_matching_tests }}"}
+        if isinstance(position, int) and position > 0:
+            unknown_output_command = True
+        normalized["steps"].append((position, selected))
+    if unknown_output_command:
+        # Unknown processing can read settings beyond the resolved Cargo arguments.
+        return None
     return {"workflow": recipe["workflow"], "job": normalized}
 
 
-def known_policy_preparation(step: dict) -> bool:
-    """Keep the known lookup and staging commands separate from compiler inputs."""
+def policy_production_condition(step: dict, flags: dict[str, bool], *, before_build: bool) -> str | bool | None:
+    """Normalize maintained proof and artifact guards; retain unknown conditions."""
+    condition = policy_proof_condition(step.get("if", "")) if before_build else step.get("if", "")
+    if not isinstance(condition, str):
+        return condition
+    # Only the maintained artifact selection guards depend on resolved flags.
+    receipt_ok = "steps.policy_receipt.outcome == 'success' && "
+    matching = "needs.native-changes.outputs.policy_matching_tests"
+    for selection, enabled in ((matching + " == 'true'", flags["POLICY_MATCHING"]),
+                               (f"({matching} == 'true' || env.PROCESS_TESTS == 'true')", flags["POLICY_MATCHING"] or flags["PROCESS_TESTS"]),
+                               (matching + " != 'true'", not flags["POLICY_MATCHING"]),
+                               (matching + " != 'true' && env.PROCESS_TESTS != 'true'", not flags["POLICY_MATCHING"] and not flags["PROCESS_TESTS"])):
+        if step.get("uses", "").startswith("actions/upload-artifact@") and condition == receipt_ok + selection:
+            condition = receipt_ok + str(enabled).lower()
+            break
+    return condition
+
+
+def policy_proof_condition(condition: str | bool | None, *, test_consumer: bool = False) -> str | bool | None:
+    """Remove only maintained proof guards at a verified execution boundary."""
+    if not isinstance(condition, str):
+        return condition
+    guards = ("(steps.proof.outputs.reused != 'true' || env.PUBLISH_RUNTIME == 'true')",)
+    if test_consumer:
+        guards += ("steps.proof.outputs.reused != 'true'",)
+    for guard in guards:
+        if condition == guard:
+            return ""
+        if condition.startswith(guard + " && (") and condition.endswith(")"):
+            return condition[len(guard + " && ("):-1]
+    return condition
+
+
+def known_policy_consumer(step: dict, *, index: int, job: dict, build_index: int) -> bool:
+    """Verify consumer commands, settings, guards and their production boundary."""
     from scripts.select_ci_checks import PROOF_LOOKUP_COMMAND
 
     name, script = step.get("name"), step.get("run")
+    settings = {key: value for key, value in step.items() if key not in {"name", "if", "run"}}
+    positions = {item.get("id"): position for position, item in enumerate(job["steps"]) if item.get("id")}
+    condition = policy_proof_condition(step.get("if", ""), test_consumer=True)
+    checks = " || ".join(f"needs.native-changes.outputs.{key} == 'true'"
+                         for key in ("policy_tests", "circuit_tests", "policy_matching_tests"))
+    policy_matching = {"POLICY_MATCHING": "${{ needs.native-changes.outputs.policy_matching_tests }}"}
     if name == "Check equivalent successful proof":
-        return script == PROOF_LOOKUP_COMMAND
+        return index < positions.get("policy_runtime", -1) < build_index and condition == "" and script == PROOF_LOOKUP_COMMAND and settings == {"id": "proof", "env": {
+            "REUSE": "${{ needs.native-changes.outputs.reuse_policy }}",
+            "DEFERRED_VALIDATION": "${{ needs.native-changes.outputs.pending_policy }}", "VALIDATION_JOB": "policy",
+            "BASE": "${{ github.event.pull_request.base.sha || github.event.before }}",
+            "EXPECTED_HEAD": "${{ github.event.pull_request.head.sha || github.sha }}",
+            "EVENT": "${{ github.event_name }}", "NATIVE_SELECTION": "${{ toJSON(needs.native-changes.outputs) }}",
+        }}
     if name == "Stage the verified host executables":
+        build_condition = policy_proof_condition(job["steps"][build_index].get("if", ""))
+        if not (positions.get("policy_runtime", -1) < index < build_index
+                and condition == "steps.policy_runtime.outputs.reused == 'true'"
+                and build_condition == f"steps.policy_runtime.outputs.reused != 'true' && ({checks})"):
+            return False
         proxy = 'install -D -m 0755 "$RUNNER_TEMP/policy-input/safeyolo-proxy" proxy/target/release/safeyolo-proxy\n'
         cli = ('; then\n  install -D -m 0755 "$RUNNER_TEMP/policy-input/safeyolo" proxy/target/release/safeyolo\nfi\n')
         coord = ('if [ "$PROCESS_TESTS" = true ] && [ "$HOST_JOURNEY_TESTS" = true ]; then\n'
                  '  install -D -m 0755 "$RUNNER_TEMP/policy-input/safeyolo-coord" proxy/target/release/safeyolo-coord\nfi\n')
-        return script in (proxy + 'if [ "$POLICY_MATCHING" = true ]' + cli,
-                          proxy + 'if [ "$POLICY_MATCHING" = true ] || [ "$PROCESS_TESTS" = true ]' + cli + coord)
+        return settings == {"env": policy_matching} and script in (
+            proxy + 'if [ "$POLICY_MATCHING" = true ]' + cli,
+            proxy + 'if [ "$POLICY_MATCHING" = true ] || [ "$PROCESS_TESTS" = true ]' + cli + coord)
+    if name in POLICY_TEST_CONSUMERS:
+        expected = POLICY_TEST_CONSUMERS[name]
+        before_build = name in {"Test the affected policy implementation", "Test the affected circuit implementation"}
+        expected_position = index < build_index if before_build else build_index < index < positions.get("policy_receipt", -1)
+        return (expected_position and condition == policy_proof_condition(expected["if"], test_consumer=True)
+                and {key: value for key, value in step.items() if key not in {"name", "if"}} ==
+                {key: value for key, value in expected.items() if key != "if"})
     if name != "Locate verified host executables for policy test-only changes":
+        return False
+    if index >= build_index or condition not in {
+        f"needs.native-changes.outputs.policy_source != 'true' && ({checks})", f"({checks})",
+    }:
         return False
     choose = 'kind=policy-proxy\nif [ "$POLICY_MATCHING" = true ]; then kind=proxy; fi\n'
     command = 'python3 scripts/select_blackbox_artifacts.py --native-input "$kind" --matching-runtime \\\n'
@@ -206,8 +401,10 @@ def known_policy_preparation(step: dict) -> bool:
     qualification = ('qualification=()\nif [ "$PROCESS_TESTS" = true ]; then\n  kind=proxy\n'
                      '  if [ "$HOST_JOURNEY_TESTS" = true ]; then kind=host; fi\n'
                      '  qualification+=(--require-successful-run)\nfi\n')
-    return script in (choose + command + arguments,
-                      choose + qualification + command + '  "${qualification[@]}" \\\n' + arguments)
+    return settings == {"id": "policy_runtime", "env": {
+        "GH_TOKEN": "${{ github.token }}", "DEFAULT_BRANCH": "${{ github.event.repository.default_branch }}", **policy_matching,
+    }} and script in (choose + command + arguments,
+                       choose + qualification + command + '  "${qualification[@]}" \\\n' + arguments)
 
 
 

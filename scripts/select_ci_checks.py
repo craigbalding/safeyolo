@@ -175,14 +175,14 @@ NATIVE_FILES = {
 }
 
 
-def native_job_recipe(workflow: dict, job_key: str) -> dict:
-    """Keep build setup and commands separate from fresh consumer assertions."""
+def native_job_recipe(workflow: dict, job_key: str, *, include_tests: bool = False) -> dict:
+    """Separate assertions for routing; retain every command for artifact qualification."""
     job = workflow["jobs"][job_key]
     recipe = {key: value for key, value in job.items()
               if key not in {"name", "needs", "if", "outputs", "permissions", "timeout-minutes", "steps"}}
     recipe["steps"] = []
     for step in job.get("steps", []):
-        if step.get("name", "").startswith("Test ") or step.get("name") == "Validate native workflow contracts before build preparation":
+        if not include_tests and (step.get("name", "").startswith("Test ") or step.get("name") == "Validate native workflow contracts before build preparation"):
             continue
         if step.get("name") in {"Install the candidate contract tests", "Install the candidate process tests"}:
             # Selecting the prepared test interpreter does not change Rust outputs.

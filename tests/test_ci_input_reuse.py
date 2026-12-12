@@ -843,7 +843,10 @@ def test_project_test_edit_reuses_runtime_or_builds_only_its_host_callers(inputs
                          *binaries, "--message-format=json"]
 
 @pytest.mark.parametrize("availability", ["match", "empty", "failed-parent", "pull-request", "changed-budget",
-                                        "consumer-change", "command-change", "missing-build-header", "unknown-preparation"])
+                                        "consumer-change", "command-change", "missing-build-header", "unknown-preparation",
+                                        "receipt-command", "receipt-environment", "receipt-guard", "upload-input",
+                                        "consumer-command", "consumer-environment", "job-environment", "build-environment",
+                                        "test-command", "stage-guard", "stage-after-build", "identity-before-build", "consumer-guard"])
 @pytest.mark.parametrize("input_template", ["host"], indirect=True)
 @pytest.mark.parametrize("contract", ["budget", "circuit", "matching"])
 @pytest.mark.parametrize("proof_reused", [False, True])
@@ -903,18 +906,59 @@ def test_policy_runtime_reuses_only_the_qualified_proxy(inputs, availability, co
     changed = data["source"] / path
     changed.parent.mkdir(parents=True, exist_ok=True)
     changed.write_text("candidate input\n")
-    if availability in {"consumer-change", "command-change", "missing-build-header", "unknown-preparation"}:
+    recipe_changes = {"consumer-change", "command-change", "missing-build-header", "unknown-preparation",
+                      "receipt-command", "receipt-environment", "receipt-guard", "upload-input",
+                      "consumer-command", "consumer-environment", "job-environment", "build-environment", "test-command",
+                      "stage-guard", "stage-after-build", "identity-before-build", "consumer-guard"}
+    if availability in recipe_changes:
         workflow_path = data["source"] / selection.HOST_WORKFLOW
         candidate_workflow = yaml.safe_load(workflow_path.read_text())
         candidate_steps = candidate_workflow["jobs"]["policy-control"]["steps"]
         setup = next(step for step in candidate_steps if step.get("name") == "Prepare the pinned NATS test binary")
-        setup["run"] += "echo 'changed consumer setup'\n"
+        # A known consumer can change its selection without changing produced bytes.
+        proof_guard = "(steps.proof.outputs.reused != 'true' || env.PUBLISH_RUNTIME == 'true') && ("
+        setup["if"] = setup["if"][len(proof_guard):-1]
+        if availability == "consumer-guard":
+            setup["if"] = "false"
+        if availability.startswith("stage-"):
+            stage = next(step for step in candidate_steps if step.get("name") == "Stage the verified host executables")
+            if availability == "stage-guard":
+                stage["if"] = "true"
+            else:
+                candidate_steps.remove(stage)
+                candidate_steps.insert(next(i for i, step in enumerate(candidate_steps) if step.get("id") == "policy_build") + 1, stage)
+        if availability == "identity-before-build":
+            identity = next(step for step in candidate_steps if step.get("name") == "Select the verified executable identity")
+            candidate_steps.remove(identity)
+            candidate_steps.insert(next(i for i, step in enumerate(candidate_steps) if step.get("id") == "policy_build"), identity)
         if availability == "unknown-preparation":
             stage = next(step for step in candidate_steps if step.get("name") == "Stage the verified host executables")
             stage["run"] += "exit 1\n"
         if availability == "command-change":
             build = next(step for step in candidate_steps if step.get("id") == "policy_build")
             build["run"] = build["run"].replace("--release", "--profile unqualified")
+        if availability.startswith("receipt-"):
+            receipt_step = next(step for step in candidate_steps if step.get("id") == "policy_receipt")
+            if availability == "receipt-command":
+                receipt_step["run"] = "printf '\\npostprocess-v2\\n' >> proxy/target/release/safeyolo-proxy\n" + receipt_step["run"]
+            elif availability == "receipt-environment":
+                receipt_step["env"]["POLICY_MATCHING"] = "false"
+            else:
+                receipt_step["if"] = False
+        if availability == "upload-input":
+            retained = next(step for step in candidate_steps if step.get("name") == upload["name"])
+            retained["with"]["path"] += "proxy/target/release/unknown-input\n"
+        if availability == "consumer-command":
+            setup["run"] += "printf '\\npostprocess-v2\\n' >> proxy/target/release/safeyolo-proxy\n"
+        if availability == "consumer-environment":
+            setup["env"]["PATH"] = "${{ runner.temp }}/unknown-tools"
+        if availability == "job-environment":
+            candidate_workflow["jobs"]["policy-control"]["env"]["SAFEYOLO_BUILD_PROFILE"] = "unqualified"
+        if availability == "build-environment":
+            next(step for step in candidate_steps if step.get("id") == "policy_build")["env"]["POLICY_MATCHING"] = "false"
+        if availability == "test-command":
+            assertion = next(step for step in candidate_steps if step.get("name") == "Test budget enforcement and Agent API boundaries")
+            assertion["run"] += "printf '\\npostprocess-v2\\n' >> proxy/target/release/safeyolo-proxy\n"
         workflow_path.write_text(yaml.safe_dump(candidate_workflow))
         data["job"]["run_attempt"] = 1
         data["routes"]["repos/craigbalding/safeyolo/actions/jobs/100/logs"] = (
@@ -931,7 +975,7 @@ def test_policy_runtime_reuses_only_the_qualified_proxy(inputs, availability, co
     assert result.returncode == 0, result.stderr
     selected = availability in {"match", "consumer-change"}
     assert Path(data["environment"]["GITHUB_OUTPUT"]).read_text() == f"reused={str(selected).lower()}\n"
-    downloaded = availability in {"match", "consumer-change", "command-change", "missing-build-header", "unknown-preparation"}
+    downloaded = availability == "match" or availability in recipe_changes
     assert ("/artifacts/1/zip" in Path(data["environment"]["API_CALLS"]).read_text()) == downloaded
     if selected:
         stage = next(step for step in steps if step.get("name") == "Stage the verified host executables")
@@ -1118,16 +1162,31 @@ def test_policy_recipe_matches_the_actual_production_argument_blocks(tmp_path, o
 
     workflow = yaml.safe_load((ROOT / selection.HOST_WORKFLOW).read_text())
     before = copy.deepcopy(workflow)
-    old_build = next(step for step in before["jobs"]["policy-control"]["steps"] if step.get("id") == "policy_build")
+    old_job = before["jobs"]["policy-control"]
+    old_job["env"] = {"SAFEYOLO_BUILD_REVISION": old_job["env"]["SAFEYOLO_BUILD_REVISION"]}
+    old_job["steps"] = [step for step in old_job["steps"]
+                        if step.get("name") not in {
+                            "Select the verified executable identity", "Install Linux process test prerequisites",
+                            "Prepare the pinned NATS test binary", "Run changed public CLI and host assertions",
+                        } and step.get("id") != "proof"]
+    old_build = next(step for step in old_job["steps"] if step.get("id") == "policy_build")
     new_build = next(step for step in workflow["jobs"]["policy-control"]["steps"] if step.get("id") == "policy_build")
     old_build["run"] = old_build["run"].replace(
         'if [ "$POLICY_MATCHING" = true ] || [ "$PROCESS_TESTS" = true ];',
         'if [ "$POLICY_MATCHING" = true ];',
     ).replace('if [ "$PROCESS_TESTS" = true ] && [ "$HOST_JOURNEY_TESTS" = true ]; then\n'
               '  binaries+=(-p safeyolo-coord --bin safeyolo-coord -p safeyolo-proxy)\nfi\n', '')
+    old_receipt = next(step for step in old_job["steps"] if step.get("id") == "policy_receipt")
+    old_receipt["run"] = old_receipt["run"].replace(' || [ "$PROCESS_TESTS" = true ]', '')
+    for step in old_job["steps"]:
+        if step.get("name") == "Retain the verified policy test proxy":
+            step["if"] = step["if"].replace(" && env.PROCESS_TESTS != 'true'", '')
+        if step.get("name") == "Retain the verified policy CLI and proxy":
+            step["if"] = step["if"].replace("(needs.native-changes.outputs.policy_matching_tests == 'true' || env.PROCESS_TESTS == 'true')",
+                                          "needs.native-changes.outputs.policy_matching_tests == 'true'")
     flags = ({"POLICY_MATCHING": old_matching, "PROCESS_TESTS": False, "HOST_JOURNEY_TESTS": False},
              {"POLICY_MATCHING": new_matching, "PROCESS_TESTS": process, "HOST_JOURNEY_TESTS": journey})
-    recipes = [selection.policy_production_recipe(native_job_recipe(definition, "policy-control"), values)
+    recipes = [selection.policy_production_recipe(native_job_recipe(definition, "policy-control", include_tests=True), values)
                for definition, values in zip((before, workflow), flags, strict=True)]
     assert recipes[0] is not None and (recipes[0] == recipes[1]) == equivalent
     scripts = tmp_path / "scripts"
@@ -1149,7 +1208,7 @@ def test_effective_policy_recipe_keeps_compiler_and_unknown_inputs(changed):
     from scripts.select_ci_checks import native_job_recipe
 
     workflow = yaml.safe_load((ROOT / selection.HOST_WORKFLOW).read_text())
-    old = native_job_recipe(workflow, "policy-control")
+    old = native_job_recipe(workflow, "policy-control", include_tests=True)
     candidate = copy.deepcopy(workflow)
     job = candidate["jobs"]["policy-control"]
     if changed == "environment":
@@ -1163,4 +1222,4 @@ def test_effective_policy_recipe_keeps_compiler_and_unknown_inputs(changed):
         step["run"] += "exit 1\n"
     flags = {"POLICY_MATCHING": True, "PROCESS_TESTS": False, "HOST_JOURNEY_TESTS": False}
     assert selection.policy_production_recipe(old, flags) != selection.policy_production_recipe(
-        native_job_recipe(candidate, "policy-control"), flags)
+        native_job_recipe(candidate, "policy-control", include_tests=True), flags)
