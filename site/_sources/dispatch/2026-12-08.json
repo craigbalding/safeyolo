@@ -1,0 +1,56 @@
+{
+  "version": 1,
+  "period": {
+    "kind": "daily",
+    "start": "2026-12-08",
+    "end": "2026-12-08"
+  },
+  "definitions": {
+    "coord": "SafeYOLO’s channel for agent and operator coordination."
+  },
+  "sections": [
+    {
+      "kind": "shipped",
+      "items": [
+        {
+          "theme": "Determinism",
+          "title": "When CLI help became a command contract",
+          "body": "SafeYOLO’s Python CLI was right there to copy. Craig had tuned it through daily use. The Rust port brought mandatory long identifiers and awkward wording. Craig explicitly asked the agents to restore the Python behavior. He got a confident answer and kept finding missing behavior. He opted for determinism and approved 100 terminal transcripts for Forge to implement and Lens to check. Help was still split between a generated command list and strings hardcoded in Rust. Even the docs checker took syntax from those strings. An audit found 34 executable forms missing from the list. One of them, “safeyolo configure identity --help”, wrote the identity to a file called “--help”. SafeYOLO moved command registration, option parsing and dispatch into the contract that generates terminal help and the web reference. That put help for the identity command in front of the code that writes the file. Craig still couldn’t find the valid “coord brief” actions from the overview. The next pass audited 278 public commands.",
+          "attribution": "relay_synthesis",
+          "evidence": [
+            {
+              "kind": "issue",
+              "label": "CLI restoration and release record",
+              "url": "https://github.com/craigbalding/safeyolo/issues/1716"
+            },
+            {
+              "kind": "pr",
+              "label": "Approved terminal transcripts",
+              "url": "https://github.com/craigbalding/safeyolo/pull/1808"
+            },
+            {
+              "kind": "issue",
+              "label": "Audit of hardcoded help and unregistered commands",
+              "url": "https://github.com/craigbalding/safeyolo/issues/1851"
+            },
+            {
+              "kind": "pr",
+              "label": "Command contract for routing, options and help",
+              "url": "https://github.com/craigbalding/safeyolo/pull/1852"
+            },
+            {
+              "kind": "pr",
+              "label": "Help and discovery follow-up",
+              "url": "https://github.com/craigbalding/safeyolo/pull/1940"
+            },
+            {
+              "kind": "document",
+              "label": "Browse the generated HTML CLI documentation",
+              "url": "https://safeyolo.com/cli/"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
