@@ -1272,7 +1272,18 @@ def test_required_selector_tests_follow_the_git_diff(history, event, path, selec
     root, base = history
     changed = root / path
     changed.parent.mkdir(parents=True, exist_ok=True)
-    changed.write_text("candidate\n")
+    if path == ".github/workflows/proxy-rust.yml":
+        shutil.copyfile(ROOT / path, changed)
+        git(root, "add", ".")
+        git(root, "commit", "-qm", "native workflow comparison base")
+        base = git(root, "rev-parse", "HEAD")
+        workflow = yaml.safe_load(changed.read_text())
+        budget = next(step for step in workflow["jobs"]["policy-control"]["steps"]
+                      if step.get("name") == "Test budget enforcement and Agent API boundaries")
+        budget["run"] += " --maxfail=1"
+        changed.write_text(yaml.safe_dump(workflow))
+    else:
+        changed.write_text("candidate\n")
     git(root, "add", ".")
     git(root, "commit", "-qm", "selector control comparison")
     jobs = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]
@@ -1288,8 +1299,10 @@ def test_required_selector_tests_follow_the_git_diff(history, event, path, selec
     if path == ".github/workflows/host-executor.yml":
         assert native == {"executor": "true"}
     elif path == ".github/workflows/proxy-rust.yml":
-        assert native["rust"] == native["linux"] == native["macos"] == "true"
-        assert "executor" not in native
+        assert native == {
+            "policy": "true", "policy_tests": "true", "circuit_tests": "true",
+            "policy_matching_tests": "true", "policy_source": "false",
+        }
     elif path == ".github/workflows/native-validation-recheck.yml":
         assert native == ({"recheck_only_merge": "true"} if event == "push" else {})
         assert_no_native_producers(native, event)
