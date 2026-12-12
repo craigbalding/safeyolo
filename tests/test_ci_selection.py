@@ -443,6 +443,9 @@ def test_codeql_inputs_select_focused_checks_without_native_producers(history, p
     (["site/index.md"], {}),
     (["proxy/Cargo.lock"], dict.fromkeys(("rust", "guest", "macos", "linux", "policy_tests", "policy_unit_tests", "coord_tests", "project_tests", "project_launch_tests"), "true")),
     (["unclassified-build-input"], None),
+    (["tools/site/Cargo.lock", "tools/site/unclassified.rs"], None),
+    (["tools/site/Cargo.lock", "proxy/src/policy/budgets.rs"],
+     {"policy_tests": "true", "policy_unit_tests": "true", "policy": "true", "policy_source": "true"}),
     (["scripts/select_ci_checks.py"], {}),
     (["scripts/select_native_checks.sh", "proxy/src/policy/budgets.rs"],
      {"policy_tests": "true", "policy_unit_tests": "true", "policy": "true", "policy_source": "true"}),
@@ -606,10 +609,15 @@ def test_shared_native_build_keeps_direct_affected_checks(history, path, check):
 
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
-def test_site_only_keeps_required_contexts_without_product_setup(history, event):
+@pytest.mark.parametrize("path", ["website/index.html", "tools/site/.gitignore", "tools/site/Cargo.toml", "tools/site/Cargo.lock"])
+def test_site_only_keeps_required_contexts_without_product_setup(history, event, path):
     root, base = history
-    (root / "website/index.html").write_text("candidate\n")
-    git(root, "commit", "-qam", "site")
+    changed = root / path
+    changed.parent.mkdir(parents=True, exist_ok=True)
+    changed.write_text("candidate\n")
+    git(root, "add", path)
+    git(root, "commit", "-qm", "site")
+    assert_no_native_producers(run_native(root, base, event), event)
     selected, _ = run_general(root, base, event)
     assert selected == {"cli": "false", "addons": "false", "lint": "false", "site": "true", "codeql_tests": "false", "native_input_tests": "false"}
     workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())

@@ -399,13 +399,15 @@ effects and recovery steps. Put instructions for other actions on those
 actions’ records. Parent help lists public child paths. A bare group shows
 help when it has no command record of its own.
 
-The Pages and Dispatch publication workflows build only `safeyolo-site`, from
-`proxy/src/dispatch`. The tool shares the Dispatch validator, strict JSON and YAML
-decoder, and CLI reference renderer with the full CLI. It does not link the
-proxy, Coord or guest runtime. Normal product builds retain the inspection and
-operator-output components’ default features and tests. The workflows select
-changes to the tool, its component inputs, the command specification, Cargo
-inputs and the site.
+The Pages and Dispatch publication workflows build `safeyolo-site` with
+`tools/site/Cargo.toml` and its own locked dependencies. The tool shares its
+`proxy/src/dispatch/site_tool.rs` entry point with the Dispatch component's site
+binary. It shares the Dispatch validator, strict JSON and YAML decoder, and CLI
+reference renderer with the full CLI. It does not link the proxy, Coord or guest
+runtime. Normal product builds retain the inspection and operator-output
+components' default features and tests. The workflows select changes to the site, tool,
+command specification, site lockfile and relevant component source. Update the
+site lockfile when changing a dependency selected by the site tool.
 The site assembly step takes the generated reference HTML as its second
 argument and adds the site layout at `/cli/`. After Jekyll renders the site, the build runs
 `python3 scripts/site_reference.py agent-text ./_site` to generate Markdown page copies with

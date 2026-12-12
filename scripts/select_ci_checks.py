@@ -9,6 +9,7 @@ import subprocess
 from pathlib import Path
 
 GENERAL_CHECKS = ("cli", "addons", "lint", "site", "codeql_tests")
+SITE_TOOL_INPUTS = {"tools/site/.gitignore", "tools/site/Cargo.toml", "tools/site/Cargo.lock"}
 CHECKS = (*GENERAL_CHECKS, "native_input_tests")
 NATIVE_INPUT_TESTS = {
     ".github/workflows/blackbox.yml",
@@ -166,7 +167,7 @@ def is_general_test_input(path: str) -> bool:
     name = Path(path)
     return (
         path in GENERAL_TEST_FILES
-        or path.startswith(GENERAL_TEST_PREFIXES)
+        or (path.startswith(GENERAL_TEST_PREFIXES) and not path.startswith("tools/site/"))
         or (name.parent == Path("tests") and name.name.startswith("test_") and name.suffix == ".py")
         or (name.parent == Path(".github/workflows") and name.suffix == ".yml"
             and name.stem in GENERAL_WORKFLOWS)
@@ -195,7 +196,7 @@ def select(paths: list[str]) -> dict[str, bool]:
             selected["codeql_tests"] = True
             selected["lint"] = True
             continue
-        if path.startswith("website/"):
+        if path.startswith("website/") or path in SITE_TOOL_INPUTS:
             selected["site"] = True
             continue
         if path.startswith("site/"):
