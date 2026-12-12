@@ -66,6 +66,8 @@ WITNESSES = {
         "policy_matching_tests": ("Test native policy matching and gateway boundaries with project inputs",),
     },
     "general": {
+        # DOC: docs/DEVELOPERS.md
+        "quick_addons": ("Quick runner and workflow checks",),
         "native_input_tests": ("Test native input selection and evidence",),
         "selector_controls": ("Test changed CI selectors without a product build",),
     },

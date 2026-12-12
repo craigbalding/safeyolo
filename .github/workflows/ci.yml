@@ -28,7 +28,7 @@ jobs:
       pull-requests: read
     outputs:
       cli: ${{ steps.select.outputs.cli }}
-      addons: ${{ steps.select.outputs.addons }}
+      addons: ${{ steps.select.outputs.addons == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || steps.pr-validation.outputs.reuse_general != 'true') }}
       lint: ${{ steps.select.outputs.lint }}
       site: ${{ steps.select.outputs.site }}
       codeql_tests: ${{ steps.select.outputs.codeql_tests }}
@@ -123,7 +123,7 @@ jobs:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           VALIDATION_WORKFLOW: .github/workflows/ci.yml
           NATIVE_SELECTION: >-
-            {"general":"true","native_input_tests":"${{ steps.select.outputs.native_input_tests == 'true' || steps.selector-controls.outputs.changed == 'true' }}","selector_controls":"${{ steps.selector-controls.outputs.changed == 'true' && steps.select.outputs.addons != 'true' }}"}
+            {"general":"true","quick_addons":"${{ steps.select.outputs.addons == 'true' && (github.event_name == 'push' || github.event_name == 'pull_request') }}","native_input_tests":"${{ steps.select.outputs.native_input_tests == 'true' || steps.selector-controls.outputs.changed == 'true' }}","selector_controls":"${{ steps.selector-controls.outputs.changed == 'true' && steps.select.outputs.addons != 'true' }}"}
         run: |
           if ! timeout 60s python3 tools/reuse_native_validation.py; then
             echo 'Equivalent selector proof unavailable; retain the selected checks.'
