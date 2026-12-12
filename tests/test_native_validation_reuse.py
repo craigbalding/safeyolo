@@ -24,6 +24,7 @@ FLAGS = dict.fromkeys(
         "guest_command_tests",
         "linux",
         "macos",
+        "proxy_dependency_tests",
         "policy_unit_tests",
         "policy_tests",
         "policy_matching_tests",

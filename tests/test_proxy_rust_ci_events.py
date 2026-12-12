@@ -1403,7 +1403,8 @@ def test_platform_changes_add_relevant_macos_checks_without_full_contract_matrix
         "coord", "coord_source", "policy_tests", "policy_unit_tests", "policy_source", "policy_matching_tests", "circuit_tests", "circuit_unit_tests",
         "coord_tests", "project", "cli_tests", "host_tests", "host_journey_tests", "desktop_tests", "operator_cli_component_tests", "operator_cli_no_default_tests",
         "shared_linux_process",
-        "project_source", "project_tests", "project_launch_tests", "guest_verifier", "gateway_tests",
+        "project_source", "project_tests", "project_launch_tests", "project_coord_tests", "guest_verifier", "gateway_tests",
+        "proxy_dependency_tests",
         "reuse_linux", "reuse_macos", "reuse_hyperlight", "pending_ubuntu", "pending_macos",
         "reuse_policy", "reuse_project", "reuse_process_linux", "reuse_process_macos",
         "pending_policy", "pending_project", "pending_process_linux", "pending_process_macos",
@@ -1609,15 +1610,15 @@ def test_linux_build_environment_uses_runner_cpus_and_incremental_compilation(tm
     ("host-executor/src/package.rs", {"rust": "true", "macos": "true", "executor": "true"}, "available"),
     ("proxy/tests/fixtures/host_execution/package.json", {"rust": "true", "executor": "true"}, "available"),
     ("scripts/build_host_executor.py", {"executor": "true"}, "available"),
-    ("scripts/build_host_packages.py", {"executor": "true"}, "available"),
-    ("scripts/rust_build_identity.rs", dict.fromkeys(("rust", "guest", "guest_command_tests", "macos", "linux", "executor", "policy_tests", "policy_unit_tests", "coord_tests", "project_tests", "project_launch_tests"), "true"), "available"),
-    ("proxy/rust-toolchain.toml", dict.fromkeys(("hyperlight", "rust", "guest", "guest_command_tests", "macos", "linux", "executor", "policy_tests", "policy_unit_tests", "coord_tests", "project_tests", "project_launch_tests"), "true"), "available"),
+    ("scripts/build_host_packages.py", {}, "available"),
+    ("scripts/rust_build_identity.rs", dict.fromkeys(("rust", "guest", "guest_command_tests", "macos", "linux", "executor", "policy_tests", "policy_unit_tests", "coord_tests", "project_tests", "project_launch_tests", "project_coord_tests"), "true"), "available"),
+    ("proxy/rust-toolchain.toml", dict.fromkeys(("hyperlight", "rust", "guest", "guest_command_tests", "macos", "linux", "executor", "policy_tests", "policy_unit_tests", "coord_tests", "project_tests", "project_launch_tests", "project_coord_tests"), "true"), "available"),
     ("docs/host-operations.md", {"executor": "true"}, "available"),
     ("cli/src/safeyolo/agent_context/skills/safeyolo/scripts/host-operation.py", {"executor": "true"}, "available"),
     ("tests/test_host_executor_archive.py", {"executor": "true"}, "available"),
     ("LICENSE", {"executor": "true"}, "available"),
-    (".cargo/config.toml", dict.fromkeys(("hyperlight", "rust", "guest", "guest_command_tests", "macos", "linux", "executor", "policy_tests", "policy_unit_tests", "coord_tests", "project_tests", "project_launch_tests"), "true"), "available"),
-    ("rust-toolchain.toml", dict.fromkeys(("hyperlight", "rust", "guest", "guest_command_tests", "macos", "linux", "executor", "policy_tests", "policy_unit_tests", "coord_tests", "project_tests", "project_launch_tests"), "true"), "available"),
+    (".cargo/config.toml", dict.fromkeys(("hyperlight", "rust", "guest", "guest_command_tests", "macos", "linux", "executor", "policy_tests", "policy_unit_tests", "coord_tests", "project_tests", "project_launch_tests", "project_coord_tests"), "true"), "available"),
+    ("rust-toolchain.toml", dict.fromkeys(("hyperlight", "rust", "guest", "guest_command_tests", "macos", "linux", "executor", "policy_tests", "policy_unit_tests", "coord_tests", "project_tests", "project_launch_tests", "project_coord_tests"), "true"), "available"),
     ("tests/proxy_contracts/test_native_policy_cli.py", {"rust": "true"}, "available"),
     ("tests/proxy_contracts/test_native_human_cli.py", {"cli_tests": "true"}, "available"),
     ("tests/proxy_contracts/test_native_help.py", {"cli_tests": "true"}, "available"),
@@ -1630,13 +1631,13 @@ def test_linux_build_environment_uses_runner_cpus_and_incremental_compilation(tm
     ("site/index.md", {}, "available"),
     (".github/workflows/pages.yml", {}, "available"),
     (".github/workflows/host-executor.yml", {"executor": "true"}, "available"),
-    (".github/workflows/proxy-rust.yml", dict.fromkeys(("rust", "guest", "macos", "linux", "policy_tests", "policy_unit_tests", "coord_tests", "project_tests", "project_launch_tests"), "true"), "available"),
-    (".github/workflows/guest-test-inputs.yml", dict.fromkeys(("hyperlight", "rust", "guest", "macos", "linux", "policy_tests", "policy_unit_tests", "coord_tests", "project_tests", "project_launch_tests"), "true"), "available"),
+    (".github/workflows/proxy-rust.yml", dict.fromkeys(("rust", "guest", "macos", "linux", "policy_tests", "policy_unit_tests", "coord_tests", "project_tests", "project_launch_tests", "project_coord_tests"), "true"), "available"),
+    (".github/workflows/guest-test-inputs.yml", dict.fromkeys(("hyperlight", "rust", "guest", "macos", "linux", "policy_tests", "policy_unit_tests", "coord_tests", "project_tests", "project_launch_tests", "project_coord_tests"), "true"), "available"),
     (".github/workflows/ci.yml", {}, "available"),
     ("scripts/rust_cache_command.sh", {"rust": "true", "macos": "true", "executor": "true"}, "available"),
     ("scripts/prune_ci_cargo_cache.py", {"rust": "true", "macos": "true", "executor": "true"}, "available"),
     ("scripts/cargo_cache_source_times.py", {"rust": "true", "macos": "true", "executor": "true"}, "available"),
-    ("scripts/cargo_with_space.sh", dict.fromkeys(("hyperlight", "rust", "guest", "guest_command_tests", "macos", "linux", "executor", "policy_tests", "policy_unit_tests", "coord_tests", "project_tests", "project_launch_tests"), "true"), "available"),
+    ("scripts/cargo_with_space.sh", dict.fromkeys(("hyperlight", "rust", "guest", "guest_command_tests", "macos", "linux", "executor", "policy_tests", "policy_unit_tests", "coord_tests", "project_tests", "project_launch_tests", "project_coord_tests"), "true"), "available"),
     ("tests/test_proxy_rust_coord_fixture.py", {"rust": "true"}, "available"),
     ("tests/test_proxy_rust_ci_events.py", {}, "available"),
     ("tests/test_blackbox_harness.py", {}, "available"),
@@ -2162,6 +2163,7 @@ def test_executor_metadata_records_installed_packages_without_assuming_target_na
     ("policy-control", "Build only the required proxy and CLI", "journey"),
     ("policy-control", "Build only the required proxy and CLI", "desktop"),
     ("coord-client", "Build Coord and its affected host API callers", ""),
+    ("coord-client", "Build Coord and its affected host API callers", "caller-failure"),
     ("coord-client", "Build the changed guest Coord without a guest command", ""),
 ])
 @pytest.mark.parametrize("build_status", [0, 31])
@@ -2173,15 +2175,18 @@ def test_focused_cargo_summaries_keep_actual_targets_bounds_and_build_failures(t
     name = "build_guest_command.sh" if guest else "cargo_with_space.sh"
     build = scripts / name
     build.write_text(f"#!{sys.executable}\n" + '''import json, os, sys
-with open(os.environ["CALLS"], "w") as calls:
-    json.dump(sys.argv[1:], calls)
+from pathlib import Path
+calls = Path(os.environ["CALLS"])
+arguments = json.loads(calls.read_text()) if calls.exists() else []
+arguments.append(sys.argv[1:])
+calls.write_text(json.dumps(arguments))
 for index in range(70):
     print(json.dumps({"reason":"compiler-artifact", "package_id":"path+file:///fixture",
                       "target":{"kind":["bin"], "name":f"fixture-{index}"}, "fresh":index % 2 == 0}))
 print(json.dumps({"reason":"build-finished", "success":True}))
 if os.environ["GUEST"] == "true":
     print("guest/command/target/release/safeyolo-coord")
-raise SystemExit(int(os.environ["BUILD_STATUS"]))
+raise SystemExit(int(os.environ["BUILD_STATUS"]) if len(arguments) == int(os.environ["FAIL_AT"]) else 0)
 ''')
     build.chmod(0o755)
     calls = tmp_path / "calls.json"
@@ -2189,11 +2194,19 @@ raise SystemExit(int(os.environ["BUILD_STATUS"]))
                             capture_output=True, text=True,
                             env=dict(os.environ, RUNNER_TEMP=str(tmp_path), CALLS=str(calls),
                                      GUEST=str(guest).lower(), BUILD_STATUS=str(build_status), BASH_ENV=os.devnull,
+                                     FAIL_AT="2" if process_mode == "caller-failure" else "1",
                                      PROCESS_TESTS=str(bool(process_mode)).lower(),
                                      HOST_JOURNEY_TESTS=str(process_mode == "journey").lower()))
     assert result.returncode == build_status, result.stderr
-    arguments = json.loads(calls.read_text())
+    invocations = json.loads(calls.read_text())
+    arguments = invocations[-1]
     assert ("--coord-only" in arguments) == guest
+    separate_coord = job_name == "coord-client" and not guest
+    assert len(invocations) == (2 if separate_coord and (not build_status or process_mode == "caller-failure") else 1)
+    if separate_coord:
+        assert invocations[0][invocations[0].index("-p") + 1] == "safeyolo-coord"
+        if len(invocations) == 2:
+            assert invocations[1][invocations[1].index("-p") + 1] == "safeyolo-proxy"
     if job_name == "policy-control":
         binaries = [right for left, right in zip(arguments, arguments[1:]) if left == "--bin"]
         assert binaries == (["safeyolo-proxy"] + (["safeyolo"] if process_mode else []) +
@@ -2202,7 +2215,7 @@ raise SystemExit(int(os.environ["BUILD_STATUS"]))
         assert not result.stdout
     else:
         summary = json.loads(result.stdout)
-        assert summary["total"] == 70
+        assert summary["total"] == (140 if separate_coord else 70)
         assert len(summary["targets"]) == 64
         assert summary["targets"][:2] == [
             {"kind":["bin"], "name":"fixture-0", "fresh":True},
@@ -2300,11 +2313,10 @@ def test_shared_policy_runtime_reuse_keeps_process_qualification_and_staging(tmp
     assert "steps.policy_runtime.outputs.reused != 'true'" in build["if"]
     for reused in ("true", "false"):
         for proved in ("true", "false"):
-            for publish in ("true", "false"):
-                condition = stage["if"].replace("steps.policy_runtime.outputs.reused", repr(reused))
-                condition = condition.replace("steps.proof.outputs.reused", repr(proved)).replace("env.PUBLISH_RUNTIME", repr(publish))
-                admitted = subprocess.run(["bash", "-e", "-c", f"[[ {condition} ]]"], capture_output=True).returncode == 0
-                assert admitted == (reused == "true" and (proved != "true" or publish == "true"))
+            condition = stage["if"].replace("steps.policy_runtime.outputs.reused", repr(reused))
+            condition = condition.replace("steps.proof.outputs.reused", repr(proved))
+            admitted = subprocess.run(["bash", "-e", "-c", f"[[ {condition} ]]"], capture_output=True).returncode == 0
+            assert admitted == (reused == "true" and proved != "true")
     commands = tmp_path / "commands"
     commands.mkdir()
     python = commands / "python3"

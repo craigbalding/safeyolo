@@ -32,6 +32,7 @@ WITNESSES = {
         ),
         "guest": ("Test guest command staging and bounded native recovery",),
         "guest_command_tests": ("Check native guest command operations",),
+        "rust proxy_dependency_tests": ("Test the affected proxy library after a shared build",),
         "rust project_tests": (
             "Test affected project contracts after a shared build",
             "Test the affected project component after a shared build",
@@ -48,8 +49,10 @@ WITNESSES = {
         "": ("Verify the native socket relay", "Test current CLI platform boundaries"),
         "rust": ("Test changed native platform boundaries", "Test public native CLI and host process contracts on macOS"),
         "coord_tests": ("Test affected Coord and direct MCP contracts on macOS",),
+        "proxy_dependency_tests": ("Test the changed macOS proxy dependency closure",),
     },
     "policy": {
+        "proxy_dependency_tests": ("Test the affected proxy library",),
         "policy_unit_tests": ("Test the affected policy implementation",),
         "circuit_unit_tests": ("Test the affected circuit implementation",),
         "policy_tests": ("Test budget enforcement and Agent API boundaries",),
@@ -61,6 +64,7 @@ WITNESSES = {
     "process_macos": {"": ("Run changed public CLI and host assertions",)},
     "project": {
         "project_tests": ("Test affected project contracts",),
+        "project_coord_tests": ("Test affected Project reconciliation with guest Coord",),
         "project_source": ("Test the affected project component",),
         "project_launch_tests": ("Test affected project launch contracts",),
         "policy_matching_tests": ("Test native policy matching and gateway boundaries with project inputs",),
