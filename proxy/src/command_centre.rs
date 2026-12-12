@@ -4,10 +4,13 @@
 
 use std::{os::unix::fs::PermissionsExt, path::PathBuf};
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use tokio::sync::oneshot;
 
 use crate::Error;
+
+pub(crate) mod devices;
+pub(crate) mod push;
 
 #[derive(Clone)]
 pub(crate) struct Host {
@@ -24,6 +27,7 @@ struct Tailnet {
     admin_port: u16,
     events_port: u16,
     state_file: PathBuf,
+    allow_remote_admin_token: bool,
 }
 
 fn env_port(name: &str) -> Result<Option<u16>, Error> {
@@ -70,6 +74,7 @@ impl Host {
                     admin_port: centre.tailnet_admin_port,
                     events_port: centre.tailnet_events_port,
                     state_file: config.data_dir().join("command-centre-tailnet-status.json"),
+                    allow_remote_admin_token: centre.allow_remote_admin_token,
                 })
             }
             _ => return Err("command_centre.share must be local or tailnet".into()),
@@ -113,6 +118,7 @@ impl Host {
                     admin_port,
                     events_port,
                     state_file: env_path("SAFEYOLO_COMMAND_CENTRE_TAILNET_STATUS_FILE")?,
+                    allow_remote_admin_token: std::env::var("SAFEYOLO_COMMAND_CENTRE_ALLOW_REMOTE_ADMIN_TOKEN").as_deref() == Ok("1"),
                 })
             }
             None => None,
@@ -132,6 +138,39 @@ impl Host {
 
     pub(crate) fn events_port(&self) -> Option<u16> {
         self.events_port
+    }
+
+    pub(crate) fn accepts_events_admin_token(&self) -> bool {
+        self.tailnet.as_ref().is_none_or(|tailnet| tailnet.allow_remote_admin_token)
+    }
+
+    pub(crate) fn tailnet_profile(&self) -> Result<Value, Error> {
+        let tailnet = self
+            .tailnet
+            .as_ref()
+            .ok_or("This instance has no configured Commander Tailnet publication.")?;
+        let status: Value = serde_json::from_slice(&std::fs::read(&tailnet.state_file)?)?;
+        if status["state"] != "healthy"
+            || status["admin_port"].as_u64() != Some(u64::from(tailnet.admin_port))
+            || status["events_port"].as_u64() != Some(u64::from(tailnet.events_port))
+        {
+            return Err("The configured Commander Tailnet publication is unavailable.".into());
+        }
+        let admin_url = status["admin_url"]
+            .as_str()
+            .filter(|url| url.starts_with("https://"))
+            .ok_or("Published Commander Admin URL is unavailable.")?;
+        let events_url = status["events_url"]
+            .as_str()
+            .filter(|url| url.starts_with("wss://") && url.ends_with("/admin/events"))
+            .ok_or("Published Commander events URL is unavailable.")?;
+        Ok(json!({
+            "schema": "safeyolo.commander-profile/v1",
+            "transport": "tailnet",
+            "instance_id": self.instance_id()?,
+            "admin_url": admin_url,
+            "events_url": events_url,
+        }))
     }
 
     pub(crate) fn user(&self) -> Option<&str> {
@@ -201,7 +240,13 @@ impl Publication {
             return Ok(None);
         };
         let state_file = tailnet.state_file.clone();
-        let mut admin = match crate::tailnet::Session::start(admin_local, tailnet.admin_port).await
+        let admin_target = if tailnet.allow_remote_admin_token {
+            eprintln!("Commander Tailnet publication accepts the host Admin token. Remove command_centre.allow_remote_admin_token to require paired devices.");
+            admin_local
+        } else {
+            events_local
+        };
+        let mut admin = match crate::tailnet::Session::start(admin_target, tailnet.admin_port).await
         {
             Ok(admin) => admin,
             Err(error) => {

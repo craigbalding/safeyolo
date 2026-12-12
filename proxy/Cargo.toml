@@ -58,6 +58,7 @@ rand = "=0.10.2"
 regex = "1"
 rustyline = { version = "=18.0.1", default-features = false }
 ring = "0.17"
+qrcode = { version = "0.14", default-features = false }
 rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-native-certs = "0.8"
 rusqlite = { version = "=0.41.0", default-features = false, features = ["bundled"] }

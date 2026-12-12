@@ -388,28 +388,36 @@ fn response(id: &str, name: &str, preview: &Preview, code: String, reused: bool)
 }
 
 pub(crate) async fn expiring_access() -> Vec<crate::expiring_access::ExpiringAccess> {
-    let mut presentations = PRESENTATIONS.lock().await;
-    presentations
-        .values_mut()
-        .filter_map(|presentation| {
-            let item = presentation.preview.expiring_access()?;
-            presentation.preview.is_running().then_some(item)
-        })
-        .collect()
+    let mut items = {
+        let mut presentations = PRESENTATIONS.lock().await;
+        presentations.values_mut().filter_map(|p| p.preview.is_running().then(|| p.preview.expiring_access()).flatten()).collect::<Vec<_>>()
+    };
+    items.extend(web::expiring_access().await);
+    items
+}
+
+pub(crate) async fn open_existing(id: &str) -> Option<Value> {
+    {
+        let mut presentations = PRESENTATIONS.lock().await;
+        if let Some(presentation) = presentations.values_mut().find(|p| p.preview.expiring_access_id() == id) {
+            return presentation.preview.open_existing().await;
+        }
+    }
+    web::open_existing(id).await
 }
 
 pub(crate) async fn extend_expiring_access(
     request: &crate::expiring_access::Extend,
 ) -> Result<crate::expiring_access::Extension, &'static str> {
-    let mut presentations = PRESENTATIONS.lock().await;
-    let presentation = presentations
-        .values_mut()
-        .find(|presentation| presentation.preview.expiring_access_id() == request.id)
-        .ok_or("The preview ended or was replaced. Refresh expiring access.")?;
-    if !presentation.preview.is_running() {
-        return Err("The preview ended or was replaced. Refresh expiring access.");
+    {
+        let mut presentations = PRESENTATIONS.lock().await;
+        if let Some(presentation) = presentations.values_mut()
+            .find(|p| p.preview.expiring_access_id() == request.id)
+        {
+            return presentation.preview.extend_expiring_access(request);
+        }
     }
-    presentation.preview.extend_expiring_access(request)
+    web::extend_expiring_access(request).await
 }
 
 /// Recover operator presentation material without adding authority or replaying
