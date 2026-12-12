@@ -22,14 +22,18 @@ jobs:
   ci-changes:
     name: Select affected CLI, add-on and repository checks
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
     outputs:
       cli: ${{ steps.select.outputs.cli }}
       addons: ${{ steps.select.outputs.addons }}
       lint: ${{ steps.select.outputs.lint }}
       site: ${{ steps.select.outputs.site }}
       codeql_tests: ${{ steps.select.outputs.codeql_tests }}
-      native_input_tests: ${{ steps.select.outputs.native_input_tests == 'true' || steps.selector-controls.outputs.changed == 'true' }}
-      selector_controls: ${{ steps.selector-controls.outputs.changed }}
+      native_input_tests: ${{ (steps.select.outputs.native_input_tests == 'true' || steps.selector-controls.outputs.changed == 'true') && steps.pr-validation.outputs.reuse_general != 'true' }}
+      selector_controls: ${{ steps.selector-controls.outputs.changed == 'true' && steps.pr-validation.outputs.reuse_general != 'true' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -108,6 +112,24 @@ jobs:
             exit 1
           fi
 
+      - name: Reuse equivalent selector and evidence proof
+        id: pr-validation
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+          EVENT: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          VALIDATION_WORKFLOW: .github/workflows/ci.yml
+          NATIVE_SELECTION: >-
+            {"general":"true","native_input_tests":"${{ steps.select.outputs.native_input_tests == 'true' || steps.selector-controls.outputs.changed == 'true' }}","selector_controls":"${{ steps.selector-controls.outputs.changed == 'true' && steps.select.outputs.addons != 'true' }}"}
+        run: |
+          if ! timeout 60s python3 tools/reuse_native_validation.py; then
+            echo 'Equivalent selector proof unavailable; retain the selected checks.'
+            echo 'reuse_general=false' >> "$GITHUB_OUTPUT"
+          fi
+
   guest-inputs:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     permissions:
@@ -151,7 +173,7 @@ jobs:
           for selected in "$SELECTED" "$CODEQL_TESTS_SELECTED" "$NATIVE_INPUT_TESTS_SELECTED"; do
             case "$selected" in
               true) echo "Selected this check and its existing proof" ;;
-              false) echo "No inputs for this check changed; affected proof runs in the selected workflows" ;;
+              false) echo "This check needs no additional execution; affected proof is selected or reused above" ;;
               *) echo "Invalid CI selection" >&2; exit 1 ;;
             esac
           done

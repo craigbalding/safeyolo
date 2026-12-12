@@ -65,12 +65,14 @@ def input_template(tmp_path_factory, request):
         f"#!{sys.executable}\nimport json, os, pathlib, sys\n"
         "endpoint = sys.argv[-1]\n"
         "with open(os.environ['API_CALLS'], 'a') as calls: calls.write(endpoint + '\\n')\n"
+        "if endpoint == '--help': print('GitHub API options'); raise SystemExit(0)\n"
         "if os.environ.get('API_FAILURE') == 'true': raise SystemExit(37)\n"
         "if endpoint.endswith('/zip'):\n"
         "    archive = json.loads(os.environ.get('ARTIFACT_ZIPS', '{}')).get(endpoint, os.environ['ARTIFACT_ZIP'])\n"
         "    sys.stdout.buffer.write(pathlib.Path(archive).read_bytes())\n"
         "else:\n"
-        "    print(json.dumps(json.loads(pathlib.Path(os.environ['API_ROUTES']).read_text())[endpoint]))\n",
+        "    value = json.loads(pathlib.Path(os.environ['API_ROUTES']).read_text())[endpoint]\n"
+        "    print(value if isinstance(value, str) else json.dumps(value))\n",
     )
     gh.chmod(0o755)
     environment = dict(os.environ, BASH_ENV=os.devnull, PATH=f"{tools}:{os.environ['PATH']}",
@@ -606,6 +608,7 @@ def test_host_process_workflow_runs_candidate_assertions_without_cargo_or_builds
     build = steps["Build unmatched production process executables"]
     condition = build["if"].replace("steps.cli_input.outputs.reused", "'false'").replace(
         "steps.host_input.outputs.reused", repr(str(reused).lower()))
+    condition = condition.replace("steps.proof.outputs.reused", "'false'")
     required = run("bash", "-c", f"[[ {condition} ]]", cwd=source, env=environment).returncode == 0
     assert required != reused
     if required:
@@ -822,6 +825,7 @@ def test_project_test_edit_reuses_runtime_or_builds_only_its_host_callers(inputs
     assert ("/artifacts/1/zip" in Path(data["environment"]["API_CALLS"]).read_text()) == (availability == "match")
     build = next(step for step in steps if step.get("name") == "Build only the affected host API and CLI")
     condition = build["if"].replace("needs.native-changes.outputs.project_source", "'false'")
+    condition = condition.replace("steps.proof.outputs.reused", "'false'").replace("github.event_name", "'pull_request'")
     condition = condition.replace(f"steps.{reuse_id}.outputs.reused", f"'{reused}'")
     stub = data["source"] / "scripts/cargo_with_space.sh"
     stub.write_text('#!/bin/bash\nprintf "%s\\n" "$@" > "$RUNNER_TEMP/compiler-args"\n')
@@ -838,10 +842,15 @@ def test_project_test_edit_reuses_runtime_or_builds_only_its_host_callers(inputs
     assert arguments == ["build", "--release", "--locked", "--manifest-path", "proxy/Cargo.toml",
                          *binaries, "--message-format=json"]
 
-@pytest.mark.parametrize("availability", ["match", "empty", "failed-parent", "pull-request", "changed-budget"])
+@pytest.mark.parametrize("availability", ["match", "empty", "failed-parent", "pull-request", "changed-budget",
+                                        "consumer-change", "command-change", "missing-build-header", "unknown-preparation",
+                                        "receipt-command", "receipt-environment", "receipt-guard", "upload-input",
+                                        "consumer-command", "consumer-environment", "job-environment", "build-environment",
+                                        "test-command", "stage-guard", "stage-after-build", "identity-before-build", "consumer-guard"])
 @pytest.mark.parametrize("input_template", ["host"], indirect=True)
 @pytest.mark.parametrize("contract", ["budget", "circuit", "matching"])
-def test_policy_runtime_reuses_only_the_qualified_proxy(inputs, availability, contract):
+@pytest.mark.parametrize("proof_reused", [False, True])
+def test_policy_runtime_reuses_only_the_qualified_proxy(inputs, availability, contract, proof_reused):
     data = inputs
     workflow = yaml.safe_load((ROOT / ".github/workflows/proxy-rust.yml").read_text())
     steps = workflow["jobs"]["policy-control"]["steps"]
@@ -897,6 +906,65 @@ def test_policy_runtime_reuses_only_the_qualified_proxy(inputs, availability, co
     changed = data["source"] / path
     changed.parent.mkdir(parents=True, exist_ok=True)
     changed.write_text("candidate input\n")
+    recipe_changes = {"consumer-change", "command-change", "missing-build-header", "unknown-preparation",
+                      "receipt-command", "receipt-environment", "receipt-guard", "upload-input",
+                      "consumer-command", "consumer-environment", "job-environment", "build-environment", "test-command",
+                      "stage-guard", "stage-after-build", "identity-before-build", "consumer-guard"}
+    if availability in recipe_changes:
+        workflow_path = data["source"] / selection.HOST_WORKFLOW
+        candidate_workflow = yaml.safe_load(workflow_path.read_text())
+        candidate_steps = candidate_workflow["jobs"]["policy-control"]["steps"]
+        setup = next(step for step in candidate_steps if step.get("name") == "Prepare the pinned NATS test binary")
+        # A known consumer can change its selection without changing produced bytes.
+        proof_guard = "(steps.proof.outputs.reused != 'true' || env.PUBLISH_RUNTIME == 'true') && ("
+        setup["if"] = setup["if"][len(proof_guard):-1]
+        if availability == "consumer-guard":
+            setup["if"] = "false"
+        if availability.startswith("stage-"):
+            stage = next(step for step in candidate_steps if step.get("name") == "Stage the verified host executables")
+            if availability == "stage-guard":
+                stage["if"] = "true"
+            else:
+                candidate_steps.remove(stage)
+                candidate_steps.insert(next(i for i, step in enumerate(candidate_steps) if step.get("id") == "policy_build") + 1, stage)
+        if availability == "identity-before-build":
+            identity = next(step for step in candidate_steps if step.get("name") == "Select the verified executable identity")
+            candidate_steps.remove(identity)
+            candidate_steps.insert(next(i for i, step in enumerate(candidate_steps) if step.get("id") == "policy_build"), identity)
+        if availability == "unknown-preparation":
+            stage = next(step for step in candidate_steps if step.get("name") == "Stage the verified host executables")
+            stage["run"] += "exit 1\n"
+        if availability == "command-change":
+            build = next(step for step in candidate_steps if step.get("id") == "policy_build")
+            build["run"] = build["run"].replace("--release", "--profile unqualified")
+        if availability.startswith("receipt-"):
+            receipt_step = next(step for step in candidate_steps if step.get("id") == "policy_receipt")
+            if availability == "receipt-command":
+                receipt_step["run"] = "printf '\\npostprocess-v2\\n' >> proxy/target/release/safeyolo-proxy\n" + receipt_step["run"]
+            elif availability == "receipt-environment":
+                receipt_step["env"]["POLICY_MATCHING"] = "false"
+            else:
+                receipt_step["if"] = False
+        if availability == "upload-input":
+            retained = next(step for step in candidate_steps if step.get("name") == upload["name"])
+            retained["with"]["path"] += "proxy/target/release/unknown-input\n"
+        if availability == "consumer-command":
+            setup["run"] += "printf '\\npostprocess-v2\\n' >> proxy/target/release/safeyolo-proxy\n"
+        if availability == "consumer-environment":
+            setup["env"]["PATH"] = "${{ runner.temp }}/unknown-tools"
+        if availability == "job-environment":
+            candidate_workflow["jobs"]["policy-control"]["env"]["SAFEYOLO_BUILD_PROFILE"] = "unqualified"
+        if availability == "build-environment":
+            next(step for step in candidate_steps if step.get("id") == "policy_build")["env"]["POLICY_MATCHING"] = "false"
+        if availability == "test-command":
+            assertion = next(step for step in candidate_steps if step.get("name") == "Test budget enforcement and Agent API boundaries")
+            assertion["run"] += "printf '\\npostprocess-v2\\n' >> proxy/target/release/safeyolo-proxy\n"
+        workflow_path.write_text(yaml.safe_dump(candidate_workflow))
+        data["job"]["run_attempt"] = 1
+        data["routes"]["repos/craigbalding/safeyolo/actions/jobs/100/logs"] = (
+            '##[group]Run binaries=(--bin safeyolo-proxy)\n'
+            f'  POLICY_MATCHING: {str(matching).lower()}\n  PROCESS_TESTS: false\n  HOST_JOURNEY_TESTS: false\n##[endgroup]\n'
+            if availability != "missing-build-header" else "no build header")
     for arguments in (("git", "add", "."), ("git", "-c", "user.name=Fixture",
                       "-c", "user.email=fixture@example.test", "commit", "-qm", "candidate")):
         assert run(*arguments, cwd=data["source"]).returncode == 0
@@ -905,9 +973,10 @@ def test_policy_runtime_reuses_only_the_qualified_proxy(inputs, availability, co
     reuse = next(step for step in steps if step.get("id") == "policy_runtime")
     result = run("bash", "-eo", "pipefail", "-c", reuse["run"], cwd=data["source"], env=data["environment"])
     assert result.returncode == 0, result.stderr
-    selected = availability == "match"
+    selected = availability in {"match", "consumer-change"}
     assert Path(data["environment"]["GITHUB_OUTPUT"]).read_text() == f"reused={str(selected).lower()}\n"
-    assert ("/artifacts/1/zip" in Path(data["environment"]["API_CALLS"]).read_text()) == selected
+    downloaded = availability == "match" or availability in recipe_changes
+    assert ("/artifacts/1/zip" in Path(data["environment"]["API_CALLS"]).read_text()) == downloaded
     if selected:
         stage = next(step for step in steps if step.get("name") == "Stage the verified host executables")
         result = run("bash", "-eo", "pipefail", "-c", stage["run"], cwd=data["source"], env=data["environment"])
@@ -918,6 +987,8 @@ def test_policy_runtime_reuses_only_the_qualified_proxy(inputs, availability, co
             assert (staged / name).read_bytes() == data["payload"][name]
     build = next(step for step in steps if step.get("id") == "policy_build")
     condition = build["if"].replace("steps.policy_runtime.outputs.reused", f"'{str(selected).lower()}'")
+    condition = condition.replace("steps.proof.outputs.reused", repr(str(proof_reused).lower()))
+    condition = condition.replace("env.PUBLISH_RUNTIME", "'true'")
     condition = condition.replace("needs.native-changes.outputs.policy_tests", repr(str(contract == "budget").lower()))
     condition = condition.replace("needs.native-changes.outputs.circuit_tests", repr(str(contract == "circuit").lower()))
     condition = condition.replace("needs.native-changes.outputs.policy_matching_tests", repr(str(matching).lower()))
@@ -1079,3 +1150,76 @@ def test_policy_contracts_share_only_qualified_matching_proxy_bytes(inputs, alte
         assert os.access(data["directory"] / "safeyolo-proxy", os.X_OK)
     else:
         assert not data["directory"].exists()
+
+@pytest.mark.parametrize("old_matching,new_matching,process,journey,equivalent", [
+    (True, False, True, False, True),
+    (False, False, True, False, False),
+    (True, False, True, True, False),
+    (True, True, False, False, True),
+])
+def test_policy_recipe_matches_the_actual_production_argument_blocks(tmp_path, old_matching, new_matching, process, journey, equivalent):
+    from scripts.select_ci_checks import native_job_recipe
+
+    workflow = yaml.safe_load((ROOT / selection.HOST_WORKFLOW).read_text())
+    before = copy.deepcopy(workflow)
+    old_job = before["jobs"]["policy-control"]
+    old_job["env"] = {"SAFEYOLO_BUILD_REVISION": old_job["env"]["SAFEYOLO_BUILD_REVISION"]}
+    old_job["steps"] = [step for step in old_job["steps"]
+                        if step.get("name") not in {
+                            "Select the verified executable identity", "Install Linux process test prerequisites",
+                            "Prepare the pinned NATS test binary", "Run changed public CLI and host assertions",
+                        } and step.get("id") != "proof"]
+    old_build = next(step for step in old_job["steps"] if step.get("id") == "policy_build")
+    new_build = next(step for step in workflow["jobs"]["policy-control"]["steps"] if step.get("id") == "policy_build")
+    old_build["run"] = old_build["run"].replace(
+        'if [ "$POLICY_MATCHING" = true ] || [ "$PROCESS_TESTS" = true ];',
+        'if [ "$POLICY_MATCHING" = true ];',
+    ).replace('if [ "$PROCESS_TESTS" = true ] && [ "$HOST_JOURNEY_TESTS" = true ]; then\n'
+              '  binaries+=(-p safeyolo-coord --bin safeyolo-coord -p safeyolo-proxy)\nfi\n', '')
+    old_receipt = next(step for step in old_job["steps"] if step.get("id") == "policy_receipt")
+    old_receipt["run"] = old_receipt["run"].replace(' || [ "$PROCESS_TESTS" = true ]', '')
+    for step in old_job["steps"]:
+        if step.get("name") == "Retain the verified policy test proxy":
+            step["if"] = step["if"].replace(" && env.PROCESS_TESTS != 'true'", '')
+        if step.get("name") == "Retain the verified policy CLI and proxy":
+            step["if"] = step["if"].replace("(needs.native-changes.outputs.policy_matching_tests == 'true' || env.PROCESS_TESTS == 'true')",
+                                          "needs.native-changes.outputs.policy_matching_tests == 'true'")
+    flags = ({"POLICY_MATCHING": old_matching, "PROCESS_TESTS": False, "HOST_JOURNEY_TESTS": False},
+             {"POLICY_MATCHING": new_matching, "PROCESS_TESTS": process, "HOST_JOURNEY_TESTS": journey})
+    recipes = [selection.policy_production_recipe(native_job_recipe(definition, "policy-control", include_tests=True), values)
+               for definition, values in zip((before, workflow), flags, strict=True)]
+    assert recipes[0] is not None and (recipes[0] == recipes[1]) == equivalent
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    compiler = scripts / "cargo_with_space.sh"
+    compiler.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$RUNNER_TEMP/actual-build-args"\n')
+    compiler.chmod(0o755)
+    arguments = []
+    for build, values in zip((old_build, new_build), flags, strict=True):
+        result = run("bash", "-e", "-c", build["run"], cwd=tmp_path,
+                     env=os.environ | {key: str(value).lower() for key, value in values.items()} | {"RUNNER_TEMP": str(tmp_path)})
+        assert result.returncode == 0, result.stderr
+        arguments.append((tmp_path / "actual-build-args").read_text())
+    assert (arguments[0] == arguments[1]) == equivalent
+
+
+@pytest.mark.parametrize("changed", ["toolchain", "environment", "command", "unknown-step"])
+def test_effective_policy_recipe_keeps_compiler_and_unknown_inputs(changed):
+    from scripts.select_ci_checks import native_job_recipe
+
+    workflow = yaml.safe_load((ROOT / selection.HOST_WORKFLOW).read_text())
+    old = native_job_recipe(workflow, "policy-control", include_tests=True)
+    candidate = copy.deepcopy(workflow)
+    job = candidate["jobs"]["policy-control"]
+    if changed == "environment":
+        job.setdefault("env", {})["RUSTFLAGS"] = "--cfg unqualified"
+    elif changed == "unknown-step":
+        job["steps"].append({"name": "Change production outputs", "run": "exit 1"})
+    elif changed == "command":
+        next(step for step in job["steps"] if step.get("id") == "policy_build")["run"] += "exit 1\n"
+    else:
+        step = next(step for step in job["steps"] if step.get("name") == "Install the pinned Rust toolchain")
+        step["run"] += "exit 1\n"
+    flags = {"POLICY_MATCHING": True, "PROCESS_TESTS": False, "HOST_JOURNEY_TESTS": False}
+    assert selection.policy_production_recipe(old, flags) != selection.policy_production_recipe(
+        native_job_recipe(candidate, "policy-control", include_tests=True), flags)

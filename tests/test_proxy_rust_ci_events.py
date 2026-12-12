@@ -1282,7 +1282,10 @@ def test_rust_caches_use_the_selected_compiler_without_disabling_compatibility_h
                 assert selection["working-directory"] == "proxy"
                 assert "rustup show active-toolchain" in selection["run"]
                 assert "RUSTUP_TOOLCHAIN=%s" in selection["run"]
-                assert selection.get("if") in (None, step.get("if"))
+                compiler_condition, cache_condition = selection.get("if"), step.get("if")
+                assert compiler_condition in (None, cache_condition) or (
+                    isinstance(cache_condition, str) and cache_condition.startswith(f"{compiler_condition} && (")
+                )
 
 
 @pytest.mark.parametrize("ambient", ["1.98.1", "1.99.0"])
@@ -1398,6 +1401,8 @@ def test_platform_changes_add_relevant_macos_checks_without_full_contract_matrix
         "shared_linux_process",
         "project_source", "project_tests", "project_launch_tests", "guest_verifier", "gateway_tests",
         "reuse_linux", "reuse_macos", "reuse_hyperlight", "pending_ubuntu", "pending_macos",
+        "reuse_policy", "reuse_project", "reuse_process_linux", "reuse_process_macos",
+        "pending_policy", "pending_project", "pending_process_linux", "pending_process_macos",
     }
     assert not any("download-artifact@" in step.get("uses", "") for step in job["steps"])
     assert job["runs-on"] == "macos-latest"
@@ -2289,7 +2294,13 @@ def test_shared_policy_runtime_reuse_keeps_process_qualification_and_staging(tmp
     build = next(step for step in steps if step.get("id") == "policy_build")
     stage = next(step for step in steps if step.get("name") == "Stage the verified host executables")
     assert "steps.policy_runtime.outputs.reused != 'true'" in build["if"]
-    assert stage["if"] == "steps.policy_runtime.outputs.reused == 'true'"
+    for reused in ("true", "false"):
+        for proved in ("true", "false"):
+            for publish in ("true", "false"):
+                condition = stage["if"].replace("steps.policy_runtime.outputs.reused", repr(reused))
+                condition = condition.replace("steps.proof.outputs.reused", repr(proved)).replace("env.PUBLISH_RUNTIME", repr(publish))
+                admitted = subprocess.run(["bash", "-e", "-c", f"[[ {condition} ]]"], capture_output=True).returncode == 0
+                assert admitted == (reused == "true" and (proved != "true" or publish == "true"))
     commands = tmp_path / "commands"
     commands.mkdir()
     python = commands / "python3"

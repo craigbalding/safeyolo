@@ -512,6 +512,7 @@ def test_circuit_inputs_use_affected_proxy_checks(history, paths, expected, prod
         steps = yaml.safe_load((ROOT / ".github/workflows/proxy-rust.yml").read_text())["jobs"]["policy-control"]["steps"]
         build = next(step for step in steps if step.get("name") == "Build only the required proxy and CLI")
         condition = build["if"].replace("steps.policy_runtime.outputs.reused", "'false'")
+        condition = condition.replace("steps.proof.outputs.reused", "'false'").replace("github.event_name", repr(event))
         for flag in ("policy_tests", "circuit_tests", "policy_matching_tests"):
             condition = condition.replace(f"needs.native-changes.outputs.{flag}", repr(native.get(flag, "")))
         condition = condition.replace("&&", "and").replace("||", "or")
@@ -523,9 +524,10 @@ def test_circuit_inputs_use_affected_proxy_checks(history, paths, expected, prod
         )):
             for reused in ("true", "false"):
                 condition = step["if"].replace("steps.policy_runtime.outputs.reused", repr(reused))
+                condition = condition.replace("steps.proof.outputs.reused", "'false'").replace("github.event_name", repr(event))
                 for flag in ("circuit_unit_tests", "policy_unit_tests"):
                     condition = condition.replace(f"needs.native-changes.outputs.{flag}", repr(native.get(flag, "")))
-                assert eval(condition.replace("||", "or"), {"__builtins__": {}}, {}) == (
+                assert eval(condition.replace("||", "or").replace("&&", "and"), {"__builtins__": {}}, {}) == (
                     reused != "true" or bool({"circuit_unit_tests", "policy_unit_tests"} & expected)
                 )
 
@@ -755,6 +757,7 @@ def test_workflow_changes_exercise_consumers_and_preserve_build_boundaries(histo
                 if not step.get("name", "").startswith("Test "):
                     continue
                 condition = step.get("if", "True")
+                condition = condition.replace("steps.proof.outputs.reused", "'false'")
                 for flag in sorted(workflow["jobs"]["native-changes"]["outputs"], key=len, reverse=True):
                     condition = condition.replace(f"needs.native-changes.outputs.{flag}", repr(selected.get(flag, "")))
                 if eval(condition.replace("&&", "and").replace("||", "or"), {"__builtins__": {}}, {}):
