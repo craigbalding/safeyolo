@@ -922,6 +922,12 @@ def test_linux_input_callers_pin_the_supported_ubuntu_runtime_baseline(workflow_
     assert '--hyperlight-artifacts "$RUNNER_TEMP/hyperlight" --profile production' in package
 
 
+def test_coord_input_publisher_uses_the_documented_linux_baseline() -> None:
+    job = rust_workflow()["jobs"]["coord-client"]
+    assert job["strategy"]["matrix"]["os"] == ["ubuntu-24.04", "macos-latest"]
+    assert job["runs-on"] == "${{ matrix.os }}"
+
+
 def test_full_matrix_is_overnight_or_explicit_and_uses_the_exact_head() -> None:
     job = rust_workflow()["jobs"]["contracts"]
     assert " ".join(job["if"].split()) == (

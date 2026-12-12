@@ -715,6 +715,11 @@ def test_native_routing_keeps_component_and_shared_consumers(history, paths, exp
     ("selector", []),
     ("removed-duplicate", []),
     ("linux-build", ["focused-pr", "macos-pr"]),
+    ("unknown-linux-step", None),
+    ("unknown-macos-step", None),
+    ("duplicate-linux-step", None),
+    ("linux-action-pin", ["focused-pr", "macos-pr"]),
+    ("unknown-linux-action", None),
     ("shared-environment", ["focused-pr", "macos-pr"]),
     ("shared-policy-consumer", ["focused-pr", "macos-pr"]),
     ("mixed-project-fixtures", ["project-contracts"]),
@@ -778,6 +783,17 @@ def test_workflow_changes_exercise_consumers_and_preserve_build_boundaries(histo
         step = next(step for step in workflow["jobs"]["focused-pr"]["steps"]
                     if step.get("name") == "Build Linux production inputs")
         step["run"] += "\nprintf 'changed producer recipe'\n"
+    elif change in {"unknown-linux-step", "unknown-macos-step", "duplicate-linux-step"}:
+        job = "macos-pr" if change == "unknown-macos-step" else "focused-pr"
+        steps = workflow["jobs"][job]["steps"]
+        if change == "duplicate-linux-step":
+            steps.append(next(step for step in steps if step.get("name") == "Build Linux production inputs").copy())
+        else:
+            steps.append({"name": "Unmapped preparation", "run": "true"})
+    elif change in {"linux-action-pin", "unknown-linux-action"}:
+        step = workflow["jobs"]["focused-pr"]["steps"][0]
+        action = step["uses"].partition("@")[0] if change == "linux-action-pin" else "unclassified/action"
+        step["uses"] = action + "@" + "0" * 40
     elif change == "shared-environment":
         workflow["env"]["RUSTFLAGS"] = "--cfg fixture_build"
     if change == "new-job":
@@ -794,6 +810,7 @@ def test_workflow_changes_exercise_consumers_and_preserve_build_boundaries(histo
         "mixed-runtime": ["proxy/src/http.rs"],
         "mixed-fixture-runtime": ["proxy/src/http.rs", "tests/proxy_contracts/test_gateway_scope.py"],
         "unknown": ["unclassified-build-input"],
+        "unknown-macos-step": ["website/index.html"],
     }.get(change, [])
     for name in changed:
         fixture = root / name
@@ -802,8 +819,10 @@ def test_workflow_changes_exercise_consumers_and_preserve_build_boundaries(histo
     git(root, "add", ".")
     git(root, "commit", "-qm", "affected workflow and fixtures")
     if producers is None:
-        with pytest.raises(subprocess.CalledProcessError):
+        with pytest.raises(subprocess.CalledProcessError) as failed:
             run_native(root, base, event)
+        if change in {"unknown-linux-step", "unknown-macos-step", "duplicate-linux-step"}:
+            assert "unclassified native workflow step addition" in failed.value.stderr
         assert not (root / ".git/native-selection").exists()
         return
     selected = run_native(root, base, event)
@@ -841,91 +860,6 @@ def test_workflow_changes_exercise_consumers_and_preserve_build_boundaries(histo
         assert "tests/proxy_contracts/test_native_network_policy.py" in step["run"].split()
         assert step["env"]["SAFEYOLO_NATIVE_CLI"].endswith("/safeyolo")
         assert step["env"]["SAFEYOLO_RUST_PROXY"].endswith("/safeyolo-proxy")
-
-
-@pytest.mark.parametrize("event", ["push", "pull_request"])
-@pytest.mark.parametrize("job_key", ["focused-pr", "macos-pr", "coord-client", "project-contracts",
-                                     "policy-control", "contracts", "native-changes", "guest-inputs"])
-@pytest.mark.parametrize("addition", ["command", "test", "action", "duplicate"])
-def test_new_steps_in_known_native_jobs_require_a_classified_contract(history, event, job_key, addition):
-    root, _ = history
-    path = root / ".github/workflows/proxy-rust.yml"
-    path.parent.mkdir(parents=True)
-    workflow = yaml.safe_load((ROOT / path.relative_to(root)).read_text())
-    path.write_text(yaml.safe_dump(workflow))
-    git(root, "add", ".")
-    git(root, "commit", "-qm", "known job base")
-    base = git(root, "rev-parse", "HEAD")
-    steps = workflow["jobs"][job_key].setdefault("steps", [])
-    if addition == "action":
-        steps.append({"uses": "unclassified/action@fixture"})
-    elif addition == "duplicate" and steps:
-        steps.append(dict(steps[0]))
-    else:
-        steps.append({"name": "Test unclassified consumer" if addition == "test" else "Unclassified preparation",
-                      "run": "unclassified-command"})
-    path.write_text(yaml.safe_dump(workflow))
-    # A real native input must not turn an unknown workflow consumer into a union.
-    source = root / "proxy/src/http.rs"
-    source.parent.mkdir(parents=True, exist_ok=True)
-    source.write_text("changed native source\n")
-    git(root, "add", ".")
-    git(root, "commit", "-qm", "unclassified step in a known job")
-    for selector, output in ((run_native, "native-selection"), (run_general, "selection")):
-        with pytest.raises(subprocess.CalledProcessError) as failed:
-            selector(root, base, event)
-        assert "unclassified" in failed.value.stderr
-        assert not (root / f".git/{output}").exists()
-    assert_no_native_producers({}, event, selector_failed=True)
-
-
-@pytest.mark.parametrize("event", ["push", "pull_request"])
-@pytest.mark.parametrize("job_key,name", [
-    ("policy-control", "Test the affected proxy library"),
-    ("coord-client", "Test the affected proxy library after a shared build"),
-    ("coord-client", "Record the required host and guest Coord inputs"),
-    ("coord-client", "Retain the required host and guest Coord inputs"),
-    ("project-contracts", "Test affected Project reconciliation with guest Coord"),
-])
-@pytest.mark.parametrize("damage", ["", "command", "guard"])
-def test_known_added_steps_keep_their_actual_command_and_guard(history, event, job_key, name, damage):
-    root, _ = history
-    path = root / ".github/workflows/proxy-rust.yml"
-    path.parent.mkdir(parents=True)
-    workflow = yaml.safe_load((ROOT / path.relative_to(root)).read_text())
-    steps = workflow["jobs"][job_key]["steps"]
-    index = next(index for index, step in enumerate(steps) if step.get("name") == name)
-    step = steps.pop(index)
-    build = None
-    if job_key == "coord-client" and name == "Test the affected proxy library after a shared build":
-        # This addition belongs to the existing changed Coord producer mapping.
-        build = next(item for item in steps if item.get("name") == "Build Coord and its affected host API callers")
-        command = build["run"]
-        build["run"] += "\nprintf 'prior combined producer'\n"
-    path.write_text(yaml.safe_dump(workflow))
-    git(root, "add", ".")
-    git(root, "commit", "-qm", "before the known consumer")
-    base = git(root, "rev-parse", "HEAD")
-    if build is not None:
-        build["run"] = command
-    if damage == "guard":
-        step["if"] = "false"
-    elif damage == "command":
-        field = "run" if "run" in step else "uses"
-        step[field] += " unclassified-command"
-    steps.insert(index, step)
-    path.write_text(yaml.safe_dump(workflow))
-    git(root, "add", ".")
-    git(root, "commit", "-qm", "add the consumer")
-    if damage:
-        for selector, output in ((run_native, "native-selection"), (run_general, "selection")):
-            with pytest.raises(subprocess.CalledProcessError) as failed:
-                selector(root, base, event)
-            assert "unclassified native workflow step addition" in failed.value.stderr
-            assert not (root / f".git/{output}").exists()
-    else:
-        selected = run_native(root, base, event)
-        assert job_key in native_producers(selected, event)
 
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])

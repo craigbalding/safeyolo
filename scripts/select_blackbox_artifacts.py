@@ -34,7 +34,7 @@ INPUT_PRODUCER_JOB_NAMES = {
         "macos-pr": ("Relevant macOS platform checks",),
         "policy-control": ("Affected proxy control contracts",),
         "project-contracts": ("Project contracts",),
-        "coord-client": ("Coord client contracts (ubuntu-latest)", "Coord client contracts (macos-latest)"),
+        "coord-client": ("Coord client contracts (ubuntu-24.04)", "Coord client contracts (macos-latest)"),
     },
     ".github/workflows/ci.yml": {
         "guest-oci-verifier": ("Linux guest OCI verifier",),

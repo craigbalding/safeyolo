@@ -761,7 +761,7 @@ def test_project_caller_reuses_a_qualified_same_source_coord_pair(inputs, case):
     data["receipt"] = json.loads((pair / selection.INPUT_RECEIPT).read_bytes())
     data["payload"] = {name: (pair / name).read_bytes() for name in selection.native_input_files("coord-pair")}
     data["artifact"]["name"] = data["artifact"]["name"].replace("-host-", "-coord-")
-    data["job"]["name"] = "Coord client contracts (ubuntu-latest)"
+    data["job"]["name"] = "Coord client contracts (ubuntu-24.04)"
     data["routes"][f"repos/{selection.REPOSITORY}/actions/artifacts?name={data['artifact']['name']}&per_page=100"] = [
         {"artifacts": [] if case == "missing" else [data["artifact"]]}]
     if case in {"guest-recipe", "guest-command-lock", "source"}:
