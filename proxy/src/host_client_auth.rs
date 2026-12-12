@@ -271,7 +271,7 @@ async fn apply(agent: &host_agents::Agent, options: Options) -> Result<(), Error
             .ok_or("--authorize requires --credential NAME")?;
         let observed = binding(&current, client).await?;
         if observed["capability"] != "inference" || observed["credential"] != credential {
-            let mut result = admin(&format!("/admin/agents/{}/services",crate::coord_tools::segment(&current.name)),Method::POST,json!({"service":client,"capability":"inference","credential":credential,"allow_host_network":false})).await
+            let mut result = admin(&format!("/admin/agents/{}/services",crate::coord_tools::segment(&current.name)),Method::POST,json!({"service":client,"capability":"inference","credential":credential})).await
                 .map_err(|_|"configuration/import may be saved; service authorization did not report success. Inspect agent auth NAME --json before another authorization; do not infer a grant from import")?;
             crate::credentials::wipe_json(&mut result);
         }

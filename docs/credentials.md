@@ -11,11 +11,10 @@ authentication on the host.
 For Slack, obtain a token for the account you intend Alice to use. The example
 selects the installed `slack` service's `reader` capability: POST requests to
 `/api/conversations.list`, `/api/conversations.history`, and `/api/users.list`.
-Authorization below maps `slack.com` and explicitly permits host-wide network
-access to that host. Service authorization is scoped to Alice. The existing credential
-guard also checks the host-wide network permission after credential approval;
-`--allow-host-network` supplies that permission when needed. Credential policy
-still applies to the injected value.
+Authorization maps the Slack HTTPS endpoint and selects Alice’s capability.
+If Alice’s existing egress policy already permits that endpoint, omit
+`--allow-agent-egress`. The flag adds network permission for Alice at the
+selected endpoint. Credential policy and risky-route controls still apply.
 
 In a host terminal, inspect the running service definition, then add the token:
 
@@ -23,7 +22,7 @@ In a host terminal, inspect the running service definition, then add the token:
 "$HOME/.safeyolo/bin/safeyolo" --instance-dir "$HOME/.safeyolo" services show slack
 "$HOME/.safeyolo/bin/safeyolo" --instance-dir "$HOME/.safeyolo" credentials add slack-account
 "$HOME/.safeyolo/bin/safeyolo" --instance-dir "$HOME/.safeyolo" credentials list
-"$HOME/.safeyolo/bin/safeyolo" --instance-dir "$HOME/.safeyolo" services authorize alice slack --capability reader --credential slack-account --account operator --allow-host-network
+"$HOME/.safeyolo/bin/safeyolo" --instance-dir "$HOME/.safeyolo" services authorize alice slack --capability reader --credential slack-account --account operator --allow-agent-egress
 "$HOME/.safeyolo/bin/safeyolo" --instance-dir "$HOME/.safeyolo" services authorized alice
 ```
 
@@ -75,12 +74,14 @@ start it and run `credentials unlock` before using stored credentials.
 1Password secret values remain in 1Password; reference metadata uses the selected
 local store and the existing host provider resolves values after authorization.
 
-`services authorized` returns Alice's current `sgw_` credential, account,
-credential reference name, capability and compiled routes. An agent obtains its own token from the authenticated Agent API
-`GET /gateway/services`; identity comes from its trusted listener. It uses that
-token in the service's declared auth header. The proxy replaces the token with
-the host credential after applicable checks. Catalogue activation and proxy
-restart can mint new tokens; fetch the current token again after either change.
+`services authorized` shows Alice’s capability, endpoints, account and
+credential reference. An agent obtains its own `sgw_` token, when required,
+from the authenticated Agent API `GET /gateway/services`. The trusted listener
+identifies the agent. Send the token in the declared auth header of
+`credential: inject` endpoints. For a `credential: none` endpoint, omit the
+gateway token. SafeYOLO checks the agent, capability and network policy
+in both cases. Catalogue activation and proxy restart can mint new tokens.
+Fetch the current token after either change.
 
 An allowed request receives the service's response. Bob, another destination,
 and a method or path outside the capability cannot use Alice's token. An upstream
@@ -307,7 +308,7 @@ After restart, register the reference and authorize Alice:
 ```sh
 "$HOME/.safeyolo/bin/safeyolo" --instance-dir "$HOME/.safeyolo" credentials reference slack-external --provider onepassword --reference op://VAULT/ITEM/FIELD
 "$HOME/.safeyolo/bin/safeyolo" --instance-dir "$HOME/.safeyolo" credentials list
-"$HOME/.safeyolo/bin/safeyolo" --instance-dir "$HOME/.safeyolo" services authorize alice slack --capability reader --credential slack-external --account operator --allow-host-network
+"$HOME/.safeyolo/bin/safeyolo" --instance-dir "$HOME/.safeyolo" services authorize alice slack --capability reader --credential slack-external --account operator --allow-agent-egress
 "$HOME/.safeyolo/bin/safeyolo" --instance-dir "$HOME/.safeyolo" services authorized alice
 ```
 
@@ -335,7 +336,7 @@ already be a configured agent.
 
 ```sh
 "$HOME/.safeyolo/bin/safeyolo" --instance-dir "$HOME/.safeyolo" credentials reference github-pat --provider onepassword --reference op://VAULT/ITEM/FIELD
-"$HOME/.safeyolo/bin/safeyolo" --instance-dir "$HOME/.safeyolo" services authorize alice github-git --capability push --credential github-pat --allow-host-network
+"$HOME/.safeyolo/bin/safeyolo" --instance-dir "$HOME/.safeyolo" services authorize alice github-git --capability push --credential github-pat --allow-agent-egress
 ```
 
 The first credential write selects storage as described earlier. An existing

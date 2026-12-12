@@ -6,6 +6,7 @@ mod policy_events;
 mod policy_expiry;
 mod policy_watch;
 mod reload;
+mod wss;
 
 use super::*;
 use crate::{
@@ -445,6 +446,7 @@ fn select(
     policy.gateway().unwrap().select(GatewayRequest {
         identity: TrustedIdentity::Agent(agent),
         host,
+        origin: Some(&format!("https://{host}:443")),
         route_mode: RouteMode::CompiledPolicy(policy),
         request: ContractRequest {
             method,

@@ -161,13 +161,26 @@ pub(super) async fn authorize<B: Body<Data = Bytes>>(
             json!({"error":format!("service '{service}' is not loaded by the running gateway")}),
         ));
     };
-    if !definition.capabilities.contains_key(capability) {
+    let Some(cap) = definition.capabilities.get(capability) else {
         return Ok(response(
             StatusCode::NOT_FOUND,
             json!({"error":format!("capability '{capability}' is not loaded for service '{service}'")}),
         ));
+    };
+    let endpoints: std::collections::BTreeMap<_, _> = definition
+        .endpoints_for(cap)
+        .into_iter()
+        .map(|(name, endpoint)| (name.clone(), endpoint.clone()))
+        .collect();
+    if !definition.endpoints.is_empty() && fields.contains_key("host") {
+        return Ok(response(
+            StatusCode::BAD_REQUEST,
+            json!({
+                "error":"This service takes destinations from its endpoint definitions. Remove --host and select the capability with the intended endpoints."
+            }),
+        ));
     }
-    let credential = if definition.auth.is_some() {
+    let credential = if definition.requires_credential(cap) {
         if !fields.get("credential").is_some_and(truthy) {
             return Ok(response(
                 StatusCode::BAD_REQUEST,
@@ -180,6 +193,16 @@ pub(super) async fn authorize<B: Body<Data = Bytes>>(
     } else {
         ""
     };
+    if !definition.endpoints.is_empty()
+        && (state.is_none() || policy.and_then(Policy::native_controls).is_none())
+    {
+        return Ok(response(
+            StatusCode::CONFLICT,
+            json!({
+                "error":"Explicit service endpoints require the instance's native policy.toml."
+            }),
+        ));
+    }
     let Some(path) = policy_path else {
         return Ok(response(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -208,7 +231,11 @@ pub(super) async fn authorize<B: Body<Data = Bytes>>(
             .get("host")
             .map(|_| text("host"))
             .transpose()?
-            .unwrap_or(&definition.default_host)
+            .unwrap_or(if definition.endpoints.is_empty() {
+                &definition.default_host
+            } else {
+                ""
+            })
             .to_owned();
         let account = fields
             .get("account")
@@ -216,7 +243,7 @@ pub(super) async fn authorize<B: Body<Data = Bytes>>(
             .transpose()?
             .unwrap_or("agent")
             .to_owned();
-        let allow_host_network = match fields.get("allow_host_network") {
+        let allow_agent_egress = match fields.get("allow_agent_egress") {
             None => false,
             Some(Value::Bool(value)) => *value,
             _ => return Err(Error::ServiceRepresentation),
@@ -240,13 +267,25 @@ pub(super) async fn authorize<B: Body<Data = Bytes>>(
                     binding.remove("token");
                 }
                 document["agents"][authorization.agent.as_str()]["services"][authorization.service.as_str()]["account"] = toml_edit::value(&account);
+                for endpoint in endpoints.values() {
+                    let key = &endpoint.origin;
+                    crate::services::bind_service_origin(document, key, authorization.service.as_str())
+                        .map_err(|_| mutation_error())?;
+                    if allow_agent_egress {
+                        let uri: hyper::Uri = key.parse().map_err(|_| mutation_error())?;
+                        let destination = uri.authority().ok_or_else(mutation_error)?.as_str();
+                        document["agents"][authorization.agent.as_str()]["hosts"][destination]["egress"] = toml_edit::value("allow");
+                    }
+                }
                 if !host.is_empty() {
                     document["hosts"][&service_host]["service"] = toml_edit::value(authorization.service.as_str());
-                    if allow_host_network { document["hosts"][&host]["egress"] = toml_edit::value("allow"); }
-                } else if allow_host_network { return Err(mutation_error()); }
+                    if allow_agent_egress {
+                        document["agents"][authorization.agent.as_str()]["hosts"][&host]["egress"] = toml_edit::value("allow");
+                    }
+                } else if endpoints.is_empty() && allow_agent_egress { return Err(mutation_error()); }
                 Ok(())
             }).map_err(|_| Error::ServiceMutation)?;
-            let mut outcome = response(StatusCode::OK, json!({"status":"authorized","agent":authorization.agent.as_str(),"service":authorization.service.as_str(),"capability":authorization.capability.as_str(),"credential":authorization.credential.as_str(),"account":account,"host":host,"next":"Use services authorized for the minted credential. Contract binding and risky-route approval are separate steps."}));
+            let mut outcome = response(StatusCode::OK, json!({"status":"authorized","agent":authorization.agent.as_str(),"service":authorization.service.as_str(),"capability":authorization.capability.as_str(),"credential":authorization.credential.as_str(),"account":account,"host":host,"endpoints":endpoints,"next":"Use services authorized for the minted credential. Contract binding and risky-route approval are separate steps."}));
             outcome.audit = Some(Audit::ServiceAuthorized(authorization));
             let mut outcome = outcome.submit_audit(&writer, &client_ip, &target)?;
             outcome.audit = None;

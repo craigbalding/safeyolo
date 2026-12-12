@@ -5,8 +5,8 @@
 # Do not retain broader API network rules and claim repository confinement.
 # Replace download.example.test and /EXAMPLE-ARTIFACT-PATH with the selected
 # redirect host and path. Never put its signed query in this policy.
-[hosts."api.github.com"]
-service = "github"
+[service_endpoints]
+"https://api.github.com:443" = "github"
 
 [[hosts."api.github.com".rules]]
 action = "network:request"

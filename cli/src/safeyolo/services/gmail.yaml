@@ -1,7 +1,10 @@
-schema_version: 1
+schema_version: 2
 name: gmail
 description: "Gmail API — email read/send via Google OAuth2"
-default_host: gmail.googleapis.com
+endpoints:
+  api:
+    origin: https://gmail.googleapis.com
+    credential: inject
 
 auth:
   type: bearer
@@ -61,27 +64,33 @@ capabilities:
     description: "Create, update, and delete labels (no message content access)"
     scopes: ["gmail.labels"]
     routes:
-      - methods: [GET, POST, PUT, PATCH, DELETE]
+      - endpoint: api
+        methods: [GET, POST, PUT, PATCH, DELETE]
         path: "/gmail/v1/users/me/labels/**"
 
   search_headers:
     description: "Search message metadata (subject, from, date — no body access)"
     scopes: ["gmail.metadata"]
     routes:
-      - methods: [GET]
+      - endpoint: api
+        methods: [GET]
         path: "/gmail/v1/users/me/messages"
 
   read_messages:
     description: "Read-only access to messages and threads (no send, no modify)"
     scopes: ["gmail.readonly"]
     routes:
-      - methods: [GET]
+      - endpoint: api
+        methods: [GET]
         path: "/gmail/v1/users/me/messages"
-      - methods: [GET]
+      - endpoint: api
+        methods: [GET]
         path: "/gmail/v1/users/me/messages/*"
-      - methods: [GET]
+      - endpoint: api
+        methods: [GET]
         path: "/gmail/v1/users/me/threads"
-      - methods: [GET]
+      - endpoint: api
+        methods: [GET]
         path: "/gmail/v1/users/me/threads/*"
 
     contract:
@@ -155,16 +164,20 @@ capabilities:
     description: "Full read/write access to messages"
     scopes: ["gmail.modify"]
     routes:
-      - methods: [GET, POST]
+      - endpoint: api
+        methods: [GET, POST]
         path: "/gmail/v1/users/me/messages/**"
-      - methods: [GET]
+      - endpoint: api
+        methods: [GET]
         path: "/gmail/v1/users/me/threads/**"
-      - methods: [POST]
+      - endpoint: api
+        methods: [POST]
         path: "/gmail/v1/users/me/drafts/**"
 
   full_access:
     description: "Full access to all Gmail features"
     scopes: ["https://mail.google.com/"]
     routes:
-      - methods: [GET, POST, PUT, DELETE, PATCH]
+      - endpoint: api
+        methods: [GET, POST, PUT, DELETE, PATCH]
         path: "/gmail/v1/users/me/**"

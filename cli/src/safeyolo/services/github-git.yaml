@@ -1,7 +1,10 @@
-schema_version: 1
+schema_version: 2
 name: github-git
 description: GitHub Git HTTPS access with host-held credentials
-default_host: github.com
+endpoints:
+  api:
+    origin: https://github.com
+    credential: inject
 github_git: true
 
 auth:
@@ -14,14 +17,17 @@ capabilities:
   fetch:
     description: Clone and fetch GitHub repositories
     routes:
-      - methods: [POST]
+      - endpoint: api
+        methods: [POST]
         path: "/*/*.git/git-upload-pack"
   push:
     description: Clone, fetch, and push GitHub repositories
     routes:
-      - methods: [POST]
+      - endpoint: api
+        methods: [POST]
         path: "/*/*.git/git-upload-pack"
-      - methods: [POST]
+      - endpoint: api
+        methods: [POST]
         path: "/*/*.git/git-receive-pack"
 
 risky_routes:

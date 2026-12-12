@@ -2,7 +2,7 @@
 
 This reference describes service definitions accepted by the
 [current service loader](../proxy/src/services.rs). Service definitions use
-`schema_version: 1`. For host credential storage and service authorization, use
+`schema_version: 2` for explicit endpoints. For host credential storage and service authorization, use
 [credentials and service access](credentials.md). Audit events have an independent
 schema; their version number does not select the service format.
 
@@ -19,17 +19,21 @@ This example is a complete, loadable definition. Replace `example`,
 with an upstream API. Its `reader` capability permits only the listed route.
 
 ```yaml
-schema_version: 1
+schema_version: 2
 name: example
 description: "Example API"
-default_host: api.example.com
+endpoints:
+  api:
+    origin: https://api.example.com
+    credential: inject
 auth:
   type: bearer
 capabilities:
   reader:
     description: "List items"
     routes:
-      - methods: [GET]
+      - endpoint: api
+        methods: [GET]
         path: /v1/items
 ```
 
@@ -43,14 +47,54 @@ leaves the previous accepted catalogue active.
 
 Then follow [credential and service setup](credentials.md) to store the
 credential and authorize an existing agent for `reader`. Authorization selects
-the account and host mapping. Network permission and credential policy remain
+the account and the capability’s endpoint mappings. Network permission and credential policy remain
 separate. Loading YAML alone proves neither authorization nor an upstream API
 call. Fetch the agent's current gateway token after catalogue activation.
 
-The loader requires only `schema_version` and `name`. Omitting `capabilities`
-or its routes creates no implicit route permission. Omitting `auth` describes
-a credential-free service. An omitted `default_host` needs an explicit host
-when authorizing access.
+An endpoint declares an origin and a credential mode. Origins include the
+scheme, hostname and port. The loader normalizes omitted port numbers to
+443 for HTTPS and WSS, and 80 for HTTP and WS. Paths belong on routes.
+A WebSocket upgrade is evaluated as WS or WSS. For example, an HTTPS API
+can share a hostname with a WSS stream:
+
+```yaml
+endpoints:
+  api:
+    origin: https://api.example.com
+    credential: inject
+  stream:
+    origin: wss://api.example.com:8082
+    credential: none
+capabilities:
+  reader:
+    routes:
+      - {endpoint: api, methods: [GET], path: /v1/items}
+      - {endpoint: stream, methods: [GET], path: /stream}
+```
+
+The example requires a service-level `auth` block for `api`. Send the
+gateway token only to `api`. The proxy checks the agent identity and
+capability at `stream` and rejects gateway tokens presented there. Each
+policy origin can select one service. Distinct ports on the same hostname
+can select different services.
+
+`services authorize` records the selected origins in `policy.toml`. When
+editing policy directly, use the same normalized endpoint origins:
+
+```toml
+[service_endpoints]
+"https://api.example.com:443" = "example"
+"wss://api.example.com:8082" = "example"
+```
+
+For custom definitions using schema version 1 (including services whose
+endpoint is set at authorization time), the loader still accepts
+`default_host` and hostname mappings. For version 2, put the entire origin in
+`endpoints` and put the endpoint name on each capability route. Request
+contracts currently require a single-endpoint definition. Worker-run service
+approvals for explicit endpoints require the capability to select one
+credential-injecting endpoint. Persistent authorization can cover multiple
+endpoints.
 
 The optional `docker.endpoint` selects a fixed Docker Engine origin. Requests
 to that endpoint require gateway authorization, including requests without a
@@ -96,10 +140,13 @@ effects and matching rule identifiers can participate in existing risk-policy
 `enables` conditions. Missing annotations or rules do not establish safety.
 
 ```yaml
-schema_version: 1          # required — integer 1
+schema_version: 2          # required — integer 2 for explicit endpoints
 name: string              # required — service identifier
 description: string       # optional — human-readable summary
-default_host: string      # optional — defaults to ""
+endpoints:
+  endpoint_name:
+    origin: https://api.example.com
+    credential: inject    # inject or none
 github_git: bool          # default: false; GitHub smart-HTTP repository operations
 docker:                   # optional — fixed Docker Engine transport
   endpoint: https://docker.example.invalid:2376 # HTTP(S) origin, no credentials or path
@@ -139,7 +186,8 @@ capabilities:             # optional — defaults to {}
     description: string   # optional — displayed during discovery
     scopes: [string]      # optional — informational provider scope guidance
     routes:               # optional — defaults to []
-      - methods: [string] # required for each route; scalar also accepted
+      - endpoint: endpoint_name
+        methods: [string] # required for each route; scalar also accepted
         path: string      # required for each route — glob pattern
     contract: {}          # optional — see Capability Contracts
 effect_model: {}          # optional — see the service-authoring workflow
@@ -159,12 +207,9 @@ requests. Ref discovery retains a once grant; a successful pack response consume
 it. See [GitHub Git HTTPS access](credentials.md#github-git-https-access) for
 repository scope, helper setup and operator decisions.
 
-With `allow_http: false`, a selected authenticated Hypertext Transfer Protocol
-(HTTP) request is redirected to secure HTTP (HTTPS) without injecting the
-secret. Setting `allow_http: true` permits
-injection over HTTP. `refresh_on_401` is the retained field name: an expired
-OAuth credential is refreshed before delivery when configured, rather than by
-replaying a request after an upstream 401.
+An explicit HTTP or WS endpoint with `credential: inject` requires
+`allow_http: true`. `refresh_on_401` is the retained field name. When
+configured, SafeYOLO refreshes an expired OAuth credential before delivery.
 
 Methods are matched without case sensitivity. Route paths are case-sensitive.
 `*` spans `/`; it is not limited to one path segment. `/**` also covers the
@@ -449,10 +494,13 @@ also includes a `read_messages` request contract with declared response/state
 fields; inspect that definition before selecting a shipped capability.
 
 ```yaml
-schema_version: 1
+schema_version: 2
 name: gmail
 description: "Gmail API — email read/send via Google OAuth2"
-default_host: gmail.googleapis.com
+endpoints:
+  api:
+    origin: https://gmail.googleapis.com
+    credential: inject
 
 auth:
   type: bearer
@@ -512,32 +560,38 @@ capabilities:
     description: "Create, update, and delete labels (no message content access)"
     scopes: ["gmail.labels"]
     routes:
-      - methods: [GET, POST, PUT, PATCH, DELETE]
+      - endpoint: api
+        methods: [GET, POST, PUT, PATCH, DELETE]
         path: "/gmail/v1/users/me/labels/**"
 
   search_headers:
     description: "List messages; provider metadata scope limits content"
     scopes: ["gmail.metadata"]
     routes:
-      - methods: [GET]
+      - endpoint: api
+        methods: [GET]
         path: "/gmail/v1/users/me/messages"
 
   read_and_send:
     description: "Full read/write access to messages"
     scopes: ["gmail.modify"]
     routes:
-      - methods: [GET, POST]
+      - endpoint: api
+        methods: [GET, POST]
         path: "/gmail/v1/users/me/messages/**"
-      - methods: [GET]
+      - endpoint: api
+        methods: [GET]
         path: "/gmail/v1/users/me/threads/**"
-      - methods: [POST]
+      - endpoint: api
+        methods: [POST]
         path: "/gmail/v1/users/me/drafts/**"
 
   full_access:
     description: "Full access to all Gmail features"
     scopes: ["https://mail.google.com/"]
     routes:
-      - methods: [GET, POST, PUT, DELETE, PATCH]
+      - endpoint: api
+        methods: [GET, POST, PUT, DELETE, PATCH]
         path: "/gmail/v1/users/me/**"
 ```
 
@@ -561,10 +615,13 @@ different name so it does not replace that definition by name. Its broad
 capabilities need an explicit operator choice and suitable provider permissions.
 
 ```yaml
-schema_version: 1
+schema_version: 2
 name: github-example
 description: "GitHub API — repository and issue management"
-default_host: api.github.com
+endpoints:
+  api:
+    origin: https://api.github.com
+    credential: inject
 
 auth:
   type: bearer
@@ -618,36 +675,44 @@ capabilities:
   search_issues:
     description: "Search and read issues and comments"
     routes:
-      - methods: [GET]
+      - endpoint: api
+        methods: [GET]
         path: "/repos/*/issues/**"
-      - methods: [GET]
+      - endpoint: api
+        methods: [GET]
         path: "/search/issues"
 
   create_pr:
     description: "Create pull requests and access the Git data API"
     routes:
-      - methods: [GET]
+      - endpoint: api
+        methods: [GET]
         path: "/repos/*/pulls/**"
-      - methods: [POST]
+      - endpoint: api
+        methods: [POST]
         path: "/repos/*/pulls"
-      - methods: [GET, POST]
+      - endpoint: api
+        methods: [GET, POST]
         path: "/repos/*/git/**"
 
   manage_issues:
     description: "Create, update, close, and comment on issues"
     routes:
-      - methods: [GET, POST, PATCH]
+      - endpoint: api
+        methods: [GET, POST, PATCH]
         path: "/repos/*/issues/**"
 
   repo_read:
     description: "Read-only access to repository contents"
     routes:
-      - methods: [GET]
+      - endpoint: api
+        methods: [GET]
         path: "/repos/**"
 
   repo_full_access:
     description: "Full read/write access to repositories"
     routes:
-      - methods: [GET, POST, PUT, DELETE, PATCH]
+      - endpoint: api
+        methods: [GET, POST, PUT, DELETE, PATCH]
         path: "/repos/**"
 ```

@@ -1,7 +1,10 @@
-schema_version: 1
+schema_version: 2
 name: github
 description: "GitHub metadata and separately selected repository-scoped factory operations"
-default_host: api.github.com
+endpoints:
+  api:
+    origin: https://api.github.com
+    credential: inject
 
 auth:
   type: bearer
@@ -12,11 +15,14 @@ capabilities:
   read_checks:
     description: Read PR heads and Check Run receipts for one approved repository
     routes:
-      - methods: [GET]
+      - endpoint: api
+        methods: [GET]
         path: /repos/*/*/pulls/*
-      - methods: [GET]
+      - endpoint: api
+        methods: [GET]
         path: /repos/*/*/check-runs/*
-      - methods: [GET]
+      - endpoint: api
+        methods: [GET]
         path: /repos/*/*/commits/*/check-runs
     contract:
       template: github.read_checks.v1
@@ -63,9 +69,11 @@ capabilities:
   publish_checks:
     description: Publish one adopted check name in one approved repository
     routes:
-      - methods: [POST]
+      - endpoint: api
+        methods: [POST]
         path: /repos/*/*/check-runs
-      - methods: [PATCH]
+      - endpoint: api
+        methods: [PATCH]
         path: /repos/*/*/check-runs/*
     contract:
       template: github.publish_checks.v1
@@ -114,9 +122,11 @@ capabilities:
   read_work:
     description: "Read individual issues and pull requests; no GitHub writes"
     routes:
-      - methods: [GET]
+      - endpoint: api
+        methods: [GET]
         path: "/repos/*/*/issues/*"
-      - methods: [GET]
+      - endpoint: api
+        methods: [GET]
         path: "/repos/*/*/pulls/*"
 
   # These capabilities require separate explicit grants and repository bindings.
@@ -124,13 +134,16 @@ capabilities:
   read_actions:
     description: Read retained Actions evidence for one approved repository; no writes or reruns
     routes:
-    - methods:
+    - endpoint: api
+      methods:
       - GET
       path: /repos/*/*/actions/runs/*
-    - methods:
+    - endpoint: api
+      methods:
       - GET
       path: /repos/*/*/actions/jobs/*
-    - methods:
+    - endpoint: api
+      methods:
       - GET
       path: /repos/*/*/actions/artifacts/*
     contract:
@@ -333,7 +346,8 @@ capabilities:
   publish_candidate:
     description: Open a pull request for a pushed branch in one approved repository
     routes:
-    - methods:
+    - endpoint: api
+      methods:
       - POST
       path: /repos/*/*/pulls
     contract:
@@ -388,7 +402,8 @@ capabilities:
   record_evidence:
     description: Post an issue or pull-request evidence comment in one approved repository
     routes:
-    - methods:
+    - endpoint: api
+      methods:
       - POST
       path: /repos/*/*/issues/*/comments
     contract:
@@ -433,7 +448,8 @@ capabilities:
   integrate_candidate:
     description: Merge a pull request at the supplied accepted head in one approved repository
     routes:
-    - methods:
+    - endpoint: api
+      methods:
       - PUT
       path: /repos/*/*/pulls/*/merge
     contract:

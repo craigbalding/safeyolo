@@ -70,6 +70,7 @@ fn select_with_header(
     policy.gateway().unwrap().select(GatewayRequest {
         identity: agent,
         host: "z.invalid",
+        origin: Some("https://z.invalid:443"),
         route_mode: RouteMode::CompiledPolicy(policy),
         request: ContractRequest {
             method,
@@ -325,6 +326,7 @@ fn authored_gateway_policy_is_the_only_compiled_route_decision() {
             code(policy.gateway().unwrap().select(GatewayRequest {
                 identity: TrustedIdentity::Agent("alice"),
                 host: "z.invalid",
+                origin: Some("https://z.invalid:443"),
                 route_mode: RouteMode::LocalFallback,
                 request: ContractRequest {
                     method: "GET",
@@ -508,6 +510,7 @@ fn python_control_whitespace_is_contained_in_both_token_extraction_paths() {
                 let result = policy.gateway().unwrap().select(GatewayRequest {
                     identity: TrustedIdentity::Agent("alice"),
                     host: "z.invalid",
+                    origin: Some("https://z.invalid:443"),
                     route_mode: RouteMode::CompiledPolicy(policy),
                     request: ContractRequest {
                         method: "GET",
@@ -1166,6 +1169,7 @@ fn temporal_result(case: &Value) -> Value {
     let result = policy.gateway().unwrap().select(GatewayRequest {
         identity: TrustedIdentity::Agent("alice"),
         host: "z.invalid",
+        origin: Some("https://z.invalid:443"),
         route_mode: RouteMode::CompiledPolicy(&policy),
         request: ContractRequest {
             method: case["method"].as_str().unwrap(),
@@ -1394,6 +1398,7 @@ fn d44_accepted_reload_replaces_contract_scope_and_failed_reload_retains_it() {
         code(policy.gateway().unwrap().select(GatewayRequest {
             identity: TrustedIdentity::Agent("alice"),
             host: "z.invalid",
+            origin: Some("https://z.invalid:443"),
             route_mode: RouteMode::CompiledPolicy(policy),
             request: ContractRequest {
                 method: "POST",

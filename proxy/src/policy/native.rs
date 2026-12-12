@@ -693,6 +693,9 @@ impl Policy {
                 }
             }
         }
+        if !same(&["service_endpoints"]) {
+            return None;
+        }
         for document in [&previous.authored, authored] {
             for (host, config) in document["hosts"].as_object().unwrap_or(&empty) {
                 if config.get("service").is_some() && !same(&["hosts", host, "service"]) {

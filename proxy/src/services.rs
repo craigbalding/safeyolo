@@ -74,8 +74,74 @@ pub(crate) fn gateway_token_header(auth: Option<&AuthConfig>, token: &str) -> (S
     )
 }
 
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ServiceEndpoint {
+    pub origin: String,
+    pub credential: EndpointCredential,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EndpointCredential {
+    Inject,
+    None,
+}
+
+pub(crate) fn canonical_origin(value: &str) -> Result<String, Error> {
+    let uri: hyper::Uri = value.parse()?;
+    let scheme = uri
+        .scheme_str()
+        .ok_or("service endpoint requires a scheme")?;
+    let default_port = match scheme {
+        "https" | "wss" => 443,
+        "http" | "ws" => 80,
+        _ => return Err("unsupported service endpoint scheme".into()),
+    };
+    let authority = uri.authority().ok_or("service endpoint requires a host")?;
+    if authority.as_str().contains('@') || uri.path_and_query().is_some_and(|p| p.as_str() != "/") {
+        return Err(
+            "service endpoints require an origin without credentials, path or query".into(),
+        );
+    }
+    let port = crate::config::authority_port(authority, default_port)?;
+    if port == 0 {
+        return Err("invalid service endpoint port".into());
+    }
+    let host = uri
+        .host()
+        .ok_or("service endpoint requires a host")?
+        .to_ascii_lowercase();
+    Ok(format!("{scheme}://{host}:{port}"))
+}
+
+pub(crate) fn bind_service_origin(
+    document: &mut toml_edit::DocumentMut,
+    origin: &str,
+    service: &str,
+) -> Result<(), Error> {
+    let origin = canonical_origin(origin)?;
+    let existing = document
+        .get("service_endpoints")
+        .and_then(toml_edit::Item::as_table_like)
+        .and_then(|table| {
+            table
+                .iter()
+                .find(|(key, _)| canonical_origin(key).is_ok_and(|key| key == origin))
+        });
+    if let Some((_, value)) = existing {
+        if value.as_str() != Some(service) {
+            return Err("service origin is already assigned to another service".into());
+        }
+    } else {
+        document["service_endpoints"][&origin] = toml_edit::value(service);
+    }
+    Ok(())
+}
+
 #[derive(Clone, Debug)]
 pub struct CapabilityRoute {
+    pub endpoint: Option<String>,
     pub methods: Vec<String>,
     pub path: String,
 }
@@ -105,6 +171,7 @@ impl RiskyRoute {
 pub struct ServiceDefinition {
     pub name: String,
     pub default_host: String,
+    pub endpoints: BTreeMap<String, ServiceEndpoint>,
     pub github_git: bool,
     pub auth: Option<AuthConfig>,
     /// Fixed Docker Engine endpoint; every request to it requires the gateway.
@@ -117,6 +184,33 @@ pub struct ServiceDefinition {
     pub raw: Value,
 }
 impl ServiceDefinition {
+    pub(crate) fn endpoints_for(
+        &self,
+        capability: &Capability,
+    ) -> BTreeMap<&String, &ServiceEndpoint> {
+        if capability.contract.is_some() && self.endpoints.len() == 1 {
+            return self.endpoints.iter().collect();
+        }
+        capability
+            .routes
+            .iter()
+            .filter_map(|route| {
+                let name = route.endpoint.as_ref()?;
+                self.endpoints.get_key_value(name)
+            })
+            .collect()
+    }
+
+    pub(crate) fn requires_credential(&self, capability: &Capability) -> bool {
+        if self.endpoints.is_empty() {
+            self.auth.is_some()
+        } else {
+            self.endpoints_for(capability)
+                .values()
+                .any(|endpoint| endpoint.credential == EndpointCredential::Inject)
+        }
+    }
+
     pub(crate) fn capability_schema() -> Value {
         json!({"type": "object", "description": "Dynamic service syntax is uncharacterised; use the owning parser.", "x-scope": "Local service definition and its named capabilities", "x-lifetime": "Installed service revision and current policy/bindings", "x-effects": "Define accepted routes, contract operations, credentials and declared effects. Loading a definition grants no service access.", "x-dependencies": "Current service parser, registry, authorization, contracts, credentials and network policy; upstream readiness is separate", "x-gaps": "Dynamic service syntax is uncharacterised here. Configured definitions, hidden bindings and effects are not disclosed by generic discovery."})
     }
@@ -129,11 +223,38 @@ impl ServiceDefinition {
         let object = raw
             .as_object()
             .ok_or("service definition must be a mapping")?;
-        if object.get("schema_version") != Some(&Value::from(1)) {
-            return Err("Unsupported service schema_version (expected 1)".into());
+        let schema = object.get("schema_version").and_then(Value::as_u64);
+        if !matches!(schema, Some(1 | 2)) {
+            return Err("Unsupported service schema_version (expected 1 or 2)".into());
+        }
+        let mut endpoints: BTreeMap<String, ServiceEndpoint> = object
+            .get("endpoints")
+            .cloned()
+            .map(serde_json::from_value)
+            .transpose()?
+            .unwrap_or_default();
+        if schema == Some(2) && (endpoints.is_empty() || object.contains_key("default_host")) {
+            return Err(
+                "schema version 2 requires explicit service endpoints instead of default_host"
+                    .into(),
+            );
+        }
+        if schema == Some(1) && object.contains_key("endpoints") {
+            return Err("explicit service endpoints require schema version 2".into());
+        }
+        let mut origins = std::collections::BTreeSet::new();
+        for endpoint in endpoints.values_mut() {
+            endpoint.origin = canonical_origin(&endpoint.origin)?;
+            if !origins.insert(endpoint.origin.clone()) {
+                return Err("service endpoint origins must be distinct".into());
+            }
         }
         let name = required_string(object, "name")?;
-        let default_host = string(object, "default_host", "")?;
+        let mut default_host = string(object, "default_host", "")?;
+        if endpoints.len() == 1 {
+            let uri: hyper::Uri = endpoints.values().next().unwrap().origin.parse()?;
+            default_host = uri.host().unwrap_or_default().into();
+        }
         let github_git = object.get("github_git").map_or(Ok(false), |value| {
             value.as_bool().ok_or("github_git must be a boolean")
         })?;
@@ -148,6 +269,23 @@ impl ServiceDefinition {
             return Err(
                 "Basic authentication requires a nonempty username without colon or newlines"
                     .into(),
+            );
+        }
+        if endpoints
+            .values()
+            .any(|endpoint| endpoint.credential == EndpointCredential::Inject)
+            && auth.is_none()
+        {
+            return Err("a credential-injecting endpoint requires service authentication".into());
+        }
+        if endpoints.values().any(|endpoint| {
+            endpoint.credential == EndpointCredential::Inject
+                && !(endpoint.origin.starts_with("https://")
+                    || endpoint.origin.starts_with("wss://"))
+        }) && !auth.as_ref().is_some_and(|auth| auth.allow_http)
+        {
+            return Err(
+                "credential injection on an unencrypted endpoint requires allow_http".into(),
             );
         }
         let docker = object
@@ -165,7 +303,21 @@ impl ServiceDefinition {
                 let mut routes = Vec::new();
                 for route in array(cap.get("routes"))? {
                     let route = route.as_object().ok_or("route must be a mapping")?;
+                    let endpoint = route
+                        .get("endpoint")
+                        .map(|value| {
+                            value
+                                .as_str()
+                                .filter(|name| endpoints.contains_key(*name))
+                                .map(str::to_owned)
+                                .ok_or("route names an unknown service endpoint")
+                        })
+                        .transpose()?;
+                    if schema == Some(2) && endpoint.is_none() {
+                        return Err("schema version 2 routes must name a service endpoint".into());
+                    }
                     routes.push(CapabilityRoute {
+                        endpoint,
                         methods: methods(route.get("methods").ok_or("route methods required")?)?,
                         path: required_string(route, "path")?,
                     });
@@ -182,6 +334,11 @@ impl ServiceDefinition {
                     .transpose()?;
                 if let Some(contract) = &contract {
                     contract.validate()?;
+                    if endpoints.len() > 1 {
+                        return Err(
+                            "multi-endpoint capabilities cannot yet use a request contract".into(),
+                        );
+                    }
                 }
                 capabilities.insert(
                     name.clone(),
@@ -216,6 +373,7 @@ impl ServiceDefinition {
         let service = Self {
             name,
             default_host,
+            endpoints,
             github_git,
             auth,
             docker,
@@ -527,6 +685,7 @@ pub struct GatewaySnapshot {
 }
 #[derive(Clone, Copy, Default)]
 struct TokenTimestamps {
+    delegated: bool,
     token: bool,
     agent: bool,
     service: bool,
@@ -660,6 +819,7 @@ impl GatewaySnapshot {
                             .is_some()
                     };
                     snapshot.token_timestamps.push(TokenTimestamps {
+                        delegated: raw.contains_key("delegated"),
                         token: snapshot
                             .canonical_timestamps
                             .key_at(&["token_map", token])
@@ -792,6 +952,24 @@ impl GatewaySnapshot {
         let name = self.hosts.get(&host.to_lowercase())?;
         (self.registry.as_ref()?.services.contains_key(name) && self.agents.contains_key(name))
             .then_some(name.as_str())
+    }
+
+    pub(crate) fn provider_for_authority(&self, host: &str, port: u16) -> Option<&str> {
+        self.provider_for_host(host).or_else(|| {
+            self.canonical["origin_map"]
+                .as_object()?
+                .iter()
+                .find_map(|(origin, service)| {
+                    let uri: hyper::Uri = origin.parse().ok()?;
+                    let name = service.as_str()?;
+                    (uri.host()
+                        .is_some_and(|candidate| candidate.eq_ignore_ascii_case(host))
+                        && uri.port_u16() == Some(port)
+                        && self.agents.contains_key(name)
+                        && self.registry.as_ref()?.services.contains_key(name))
+                    .then_some(name)
+                })
+        })
     }
 
     pub(crate) fn provider_for_request(&self, request: &GatewayRequest<'_>) -> Option<&str> {
@@ -990,8 +1168,32 @@ impl GatewaySnapshot {
                 wipe_json(&mut services);
                 return Err(ServiceViewError::Type);
             }
+            let endpoints: BTreeMap<_, _> = self
+                .registry
+                .as_deref()
+                .and_then(|registry| registry.services.get(name))
+                .and_then(|definition| {
+                    let capability = definition.capabilities.get(binding.capability.as_str()?)?;
+                    Some(definition.endpoints_for(capability))
+                })
+                .unwrap_or_default();
+            if !endpoints.is_empty() {
+                service.insert("endpoints".into(), json!(endpoints));
+            }
+            let default = endpoints
+                .values()
+                .find(|endpoint| endpoint.credential == EndpointCredential::Inject)
+                .or_else(|| endpoints.values().next())
+                .and_then(|endpoint| endpoint.origin.parse::<hyper::Uri>().ok());
+            let host = default.as_ref().and_then(hyper::Uri::host).unwrap_or(host);
             service.insert("host".into(), host.into());
-            service.insert("token".into(), binding.token.expose_secret().into());
+            if endpoints.is_empty()
+                || endpoints
+                    .values()
+                    .any(|endpoint| endpoint.credential == EndpointCredential::Inject)
+            {
+                service.insert("token".into(), binding.token.expose_secret().into());
+            }
             service.insert("capability".into(), binding.capability.clone());
             service.insert("account".into(), binding.account.clone());
             let authorizations: Vec<_> = self.tokens.iter().filter(|binding| binding.agent == agent && binding.service == name)
@@ -1062,6 +1264,16 @@ impl GatewaySnapshot {
     // A grant can route only its own token. Selection below still checks its
     // current beneficiary/run and resources before using this request-local map.
     fn hosts_for_request(&self, request: &GatewayRequest<'_>) -> Cow<'_, HostMap> {
+        if let Some(service) = request
+            .origin
+            .and_then(|origin| self.canonical["origin_map"].get(origin))
+            .and_then(Value::as_str)
+        {
+            return Cow::Owned(HostMap::from([(
+                request.host.to_lowercase(),
+                service.to_owned(),
+            )]));
+        }
         if let Some(registry) = self.registry.as_deref() {
             for binding in &self.tokens {
                 let Some(encoded) =
@@ -1097,6 +1309,20 @@ impl GatewaySnapshot {
 
     pub fn select(&self, request: GatewayRequest<'_>) -> GatewayDecision {
         let hosts = self.hosts_for_request(&request);
+        if let Some(origin) = request.origin
+            && let Some(service) = self.canonical["origin_map"].get(origin)
+            && !service
+                .as_str()
+                .and_then(|name| self.registry.as_deref()?.services.get(name))
+                .is_some_and(|definition| {
+                    definition
+                        .endpoints
+                        .values()
+                        .any(|endpoint| endpoint.origin == origin)
+                })
+        {
+            return denied(503, "SERVICE_ENDPOINT_UNAVAILABLE");
+        }
         let issued = self
             .registry
             .as_deref()
@@ -1484,7 +1710,26 @@ fn compile_gateway_document(
             }
         }
     }
+    let mut origins = Map::new();
+    if let Some(configured) = document.get("service_endpoints") {
+        for (origin, service) in configured
+            .as_object()
+            .ok_or("service_endpoints must be a table")?
+        {
+            let origin = canonical_origin(origin)?;
+            if service.as_str().is_none_or(str::is_empty)
+                || origins.insert(origin, service.clone()).is_some()
+            {
+                return Err(
+                    "service endpoints require unique origins and nonempty service names".into(),
+                );
+            }
+        }
+    }
     let mut gateway = Map::new();
+    if !origins.is_empty() {
+        gateway.insert("origin_map".into(), Value::Object(origins));
+    }
     if document.contains_key("agents") || document.contains_key("services") || !hosts.is_empty() {
         let mut tokens = GatewayJson(Value::Object(Map::new()));
         let mut environment = GatewayJson(Value::Object(Map::new()));
@@ -1748,6 +1993,7 @@ pub enum RouteMode<'a> {
 pub struct GatewayRequest<'a> {
     pub identity: TrustedIdentity<'a>,
     pub host: &'a str,
+    pub origin: Option<&'a str>,
     pub request: ContractRequest<'a>,
     /// Explicitly select production compiled permissions or the existing local fallback.
     pub route_mode: RouteMode<'a>,
@@ -1956,6 +2202,43 @@ fn select_route_inner(
     timestamps: &[TokenTimestamps],
     request: GatewayRequest<'_>,
 ) -> GatewayDecision {
+    let service = hosts
+        .get(&request.host.to_lowercase())
+        .and_then(|name| registry.services.get(name));
+    if let Some(service) = service
+        && service.endpoints.values().any(|endpoint| {
+            Some(endpoint.origin.as_str()) == request.origin
+                && endpoint.credential == EndpointCredential::None
+        })
+    {
+        if request
+            .request
+            .headers
+            .iter()
+            .any(|(_, value)| has_gateway_token(&crate::credential_text::source_bytes(value)))
+        {
+            return denied(403, "TOKEN_NOT_ALLOWED_FOR_ENDPOINT");
+        }
+        let TrustedIdentity::Agent(agent) = request.identity else {
+            return denied(403, "AGENT_IDENTITY_REQUIRED");
+        };
+        let Some((index, binding)) = tokens.iter().enumerate().find(|(index, binding)| {
+            !timestamps.get(*index).is_some_and(|typed| typed.delegated)
+                && binding.agent == agent
+                && binding.service == service.name
+        }) else {
+            return denied(403, "SERVICE_NOT_AUTHORIZED");
+        };
+        return select_binding(
+            registry,
+            hosts,
+            binding,
+            bindings,
+            issues,
+            timestamps.get(index).copied().unwrap_or_default(),
+            request,
+        );
+    }
     let token = extract_token(registry, hosts, &request);
     let Some(token) = token else {
         return unresolved_token(request.request.headers);
@@ -2058,22 +2341,24 @@ fn select_binding(
     else {
         return denied(403, "CAPABILITY_NOT_FOUND");
     };
-    let auth_header = service
-        .auth
-        .as_ref()
-        .map_or("Authorization", |auth| auth.header.as_str());
-    let basic = basic_gateway_token(folded_header(request.request.headers, auth_header).as_bytes())
-        .is_some();
-    if basic
-        != service
-            .auth
-            .as_ref()
-            .is_some_and(|auth| auth.kind == "basic")
-    {
-        return denied(403, "INVALID_TOKEN");
-    }
     if hosts.get(&request.host.to_lowercase()).map(String::as_str) != binding.service.as_str() {
         return denied(403, "HOST_MISMATCH");
+    }
+    let endpoint = service
+        .endpoints
+        .iter()
+        .find(|(_, endpoint)| Some(endpoint.origin.as_str()) == request.origin);
+    if endpoint.is_none() && !service.endpoints.is_empty() {
+        return denied(403, "SERVICE_ENDPOINT_MISMATCH");
+    }
+    let auth = service.auth.as_ref().filter(|_| {
+        endpoint.is_none_or(|(_, endpoint)| endpoint.credential == EndpointCredential::Inject)
+    });
+    let auth_header = auth.map_or("Authorization", |auth| auth.header.as_str());
+    let basic = basic_gateway_token(folded_header(request.request.headers, auth_header).as_bytes())
+        .is_some();
+    if basic != auth.is_some_and(|auth| auth.kind == "basic") {
+        return denied(403, "INVALID_TOKEN");
     }
     let path = request.request.target.split('?').next().unwrap_or_default();
     // Route matching normalizes the path. Do not use that result to inject a
@@ -2101,6 +2386,16 @@ fn select_binding(
     };
     let method = git.as_ref().map_or(request.request.method, |_| "POST");
     let path = git.as_ref().map_or(path, |git| git.path.as_str());
+    if let Some((name, _)) = endpoint
+        && capability.contract.is_none()
+        && !capability.routes.iter().any(|route| {
+            route.endpoint.as_ref() == Some(name)
+                && method_matches(method, &route.methods)
+                && resource_matches(path, &route.path)
+        })
+    {
+        return denied(403, "ENDPOINT_ROUTE_DENIED");
+    }
     let permitted = match request.route_mode {
         RouteMode::CompiledPolicy(policy) => {
             let decision = policy.evaluate_gateway_request(crate::policy::GatewayRequest {
@@ -2175,7 +2470,6 @@ fn select_binding(
             }
         }
     }
-    let auth = service.auth.as_ref();
     let Some(vault_token) = binding.vault_token.as_str().filter(|_| !typed.vault_token) else {
         return incompatible(GatewayCompatibility::VaultReference);
     };
