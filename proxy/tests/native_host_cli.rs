@@ -1,5 +1,6 @@
 //! Native operator configuration and instance isolation at the installed CLI.
 
+#[cfg(target_os = "linux")]
 use serde_json::Value;
 #[cfg(target_os = "linux")]
 use std::os::unix::fs::PermissionsExt;
@@ -28,6 +29,7 @@ fn invoke(root: &Path, args: &[&str], json: bool) -> Output {
         .output()
         .unwrap()
 }
+#[cfg(target_os = "linux")]
 fn value(output: Output) -> Value {
     assert!(
         output.status.success(),
@@ -388,7 +390,9 @@ esac
     }
 }
 
+#[cfg(target_os = "linux")]
 struct StopOnDrop<'a>(&'a Path);
+#[cfg(target_os = "linux")]
 impl Drop for StopOnDrop<'_> {
     fn drop(&mut self) {
         let _ = Command::new(env!("CARGO_BIN_EXE_safeyolo"))
