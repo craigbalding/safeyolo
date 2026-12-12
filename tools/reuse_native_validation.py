@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Reuse completed PR test outcomes for an equivalent default-branch push."""
+"""Reuse successful proof for equivalent PR corrections and merge inputs."""
 
 from __future__ import annotations
 
@@ -9,11 +9,12 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from urllib.parse import quote
 
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from scripts.select_blackbox_artifacts import HOST_WORKFLOW, REPOSITORY, capture, gh, pages, utc
+from scripts.select_blackbox_artifacts import HOST_WORKFLOW, REPOSITORY, capture, gh, job_logs, pages, utc
 
 # These are the affected proof steps in the platform validation jobs. Artifact
 # producers, including the executor and scoped input jobs, are never reused.
@@ -48,9 +49,36 @@ WITNESSES = {
         "rust": ("Test changed native platform boundaries", "Test public native CLI and host process contracts on macOS"),
         "coord_tests": ("Test affected Coord and direct MCP contracts on macOS",),
     },
+    "policy": {
+        "policy_unit_tests": ("Test the affected policy implementation",),
+        "circuit_unit_tests": ("Test the affected circuit implementation",),
+        "policy_tests": ("Test budget enforcement and Agent API boundaries",),
+        "policy_matching_tests": ("Test native policy matching and gateway boundaries",),
+        "circuit_tests": ("Test circuit enforcement, reload and recovery against the built proxy",),
+        "shared_linux_process": ("Run changed public CLI and host assertions",),
+    },
+    "process_linux": {"": ("Run changed public CLI and host assertions",)},
+    "process_macos": {"": ("Run changed public CLI and host assertions",)},
+    "project": {
+        "project_tests": ("Test affected project contracts",),
+        "project_source": ("Test the affected project component",),
+        "project_launch_tests": ("Test affected project launch contracts",),
+        "policy_matching_tests": ("Test native policy matching and gateway boundaries with project inputs",),
+    },
+    "general": {
+        "native_input_tests": ("Test native input selection and evidence",),
+        "selector_controls": ("Test changed CI selectors without a product build",),
+    },
 }
-JOB_NAMES = {"linux": "Native platform validation (Ubuntu)", "macos": "Relevant macOS platform checks"}
-PENDING_OUTPUTS = {"linux": "pending_ubuntu", "macos": "pending_macos"}
+JOB_NAMES = {
+    "linux": "Native platform validation (Ubuntu)", "macos": "Relevant macOS platform checks",
+    "policy": "Affected proxy control contracts", "project": "Project contracts",
+    "process_linux": "Native CLI and host process contracts (ubuntu-latest)",
+    "process_macos": "Native CLI and host process contracts (macos-latest)",
+    "general": "Test Addons (Python 3.12)",
+}
+PENDING_OUTPUTS = {key: f"pending_{'ubuntu' if key == 'linux' else key}" for key in JOB_NAMES}
+GENERAL_WORKFLOW = ".github/workflows/ci.yml"
 HYPERLIGHT_JOBS = (
     "Hyperlight adapter / Hyperlight host adapter contracts (ubuntu-latest)",
     "Hyperlight adapter / Hyperlight host adapter contracts (macos-latest)",
@@ -59,8 +87,12 @@ HYPERLIGHT_WITNESS = "Check the Hyperlight host adapter"
 
 
 def required_witnesses(selection: dict, platform: str) -> set[str]:
-    return {name for flags, names in WITNESSES[platform].items()
-            if all(selection.get(flag) == "true" for flag in flags.split()) for name in names}
+    witnesses = {name for flags, names in WITNESSES[platform].items()
+                 if all(selection.get(flag) == "true" for flag in flags.split()) for name in names}
+    if platform == "policy" and selection.get("project") == "true":
+        # The existing Project job owns this step in a mixed selection.
+        witnesses.discard("Test native policy matching and gateway boundaries")
+    return witnesses
 
 
 def successful_job(jobs: list[dict], name: str, witnesses: set[str], merged_at: str,
@@ -97,51 +129,70 @@ def matching_pull_request(context: dict) -> dict | None:
     return matches[0]
 
 
-def selector_base(logs: str) -> str:
+def selector_base(logs: str, workflow: str = HOST_WORKFLOW, head: str | None = None) -> str:
     # Read the Actions-written environment header before the command starts.
     # Product output after endgroup cannot supply comparison authority.
     logs = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", logs).replace("\r\n", "\n")
-    groups = re.findall(
-        r"^[^\n]*##\[group\]Run bash scripts/select_native_checks\.sh[ \t]*\n"
-        r"(.*?)^[^\n]*##\[endgroup\][ \t]*$", logs, re.M | re.S,
-    )
+    groups = re.findall(r"^[^\n]*##\[group\]Run ([^\n]*)\n(.*?)^[^\n]*##\[endgroup\][ \t]*$", logs, re.M | re.S)
+    command = 'python3 scripts/select_ci_checks.py --event "$EVENT" --base "$BASE" --head "$EXPECTED_HEAD" --output "$GITHUB_OUTPUT"'
+    groups = [body for title, body in groups if (
+        title.strip() == "bash scripts/select_native_checks.sh" if workflow == HOST_WORKFLOW
+        else command in body
+    )]
     if len(groups) != 1:
         raise ValueError("original selector event base is unavailable")
     bases = re.findall(r"^.*?\sBASE: ([0-9a-f]{40})\s*$", groups[0], re.M)
     events = re.findall(r"^.*?\sEVENT: (\w+)\s*$", groups[0], re.M)
     if len(bases) != 1 or events != ["pull_request"]:
         raise ValueError("original selector event base is unavailable")
+    if workflow == GENERAL_WORKFLOW and re.findall(r"^.*?\sEXPECTED_HEAD: ([0-9a-f]{40})\s*$", groups[0], re.M) != [head]:
+        raise ValueError("original selector executed head differs")
     return bases[0]
 
 
-def same_comparison(context: dict, pr: dict, jobs: list[dict]) -> bool:
-    witnesses = {"Select relevant native and platform checks"}
-    selectors = [job for job in jobs if successful_job([job], job["name"], witnesses, pr["merged_at"])]
+def same_comparison(context: dict, jobs: list[dict], run: dict, cutoff: str) -> bool:
+    workflow = context.get("workflow", HOST_WORKFLOW)
+    witnesses = {"Select relevant native and platform checks" if workflow == HOST_WORKFLOW else "Select affected checks"}
+    selectors = [job for job in jobs if successful_job([job], job["name"], witnesses, cutoff, attempt=run["run_attempt"])]
     if len(selectors) != 1:
         return False
-    log_options = ()
-    # Captured log bytes never reach the terminal. Newer gh versions require
-    # this flag for ANSI-bearing responses, while older versions reject it.
-    if b"--allow-escape-sequences" in capture("gh", "api", "--help"):
-        log_options = ("--allow-escape-sequences",)
-    logs = capture("gh", "api", *log_options, f"repos/{REPOSITORY}/actions/jobs/{selectors[0]['id']}/logs").decode("utf-8")
-    original_base = selector_base(logs)
-    revisions = (original_base, pr["head"]["sha"])
+    original_base = selector_base(job_logs(selectors[0]["id"]), workflow, run["head_sha"])
+    revisions = (original_base, run["head_sha"])
     missing = [revision for revision in revisions
                if subprocess.run(["git", "cat-file", "-e", f"{revision}^{{commit}}"],
                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode]
     if missing:
         capture("git", "fetch", "--no-tags", "origin", *missing)
     effective_base = capture("git", "merge-base", *revisions).decode().strip()
-    if capture("git", "rev-parse", f"{pr['head']['sha']}^{{tree}}") != capture("git", "rev-parse", "HEAD^{tree}"):
+    if context.get("event", "push") == "pull_request":
+        return effective_base == capture("git", "merge-base", context["base"], context["head"]).decode().strip()
+    if capture("git", "rev-parse", f"{run['head_sha']}^{{tree}}") != capture("git", "rev-parse", "HEAD^{tree}"):
+        return False
+    if capture("git", "show", "-s", "--format=%P", context["head"]).decode().strip() != context["base"]:
         return False
     # Raw, unabridged records compare every changed path, mode and blob. Equal
     # final trees and complete diffs bind the actual PR and push check scope.
     arguments = ("git", "diff", "--raw", "--no-abbrev", "--no-renames", "-z")
-    return capture(*arguments, effective_base, pr["head"]["sha"]) == capture(*arguments, context["base"], context["head"])
+    return capture(*arguments, effective_base, run["head_sha"]) == capture(*arguments, context["base"], context["head"])
 
 
-def pre_merge_job(jobs: list[dict], platform: str, merged_at: str, attempt: int) -> dict | None:
+def same_proof_inputs(context: dict, run: dict, platform: str) -> bool:
+    if context.get("event", "push") != "pull_request":
+        return True
+    excluded = set()
+    if platform in {"policy", "project", "process_linux", "process_macos"}:
+        from scripts.select_ci_checks import NATIVE_INPUT_TESTS
+
+        # These focused jobs do not execute the CI selector/evidence suites.
+        # Broad jobs do execute those controls and must keep their fresh proof.
+        excluded = {path for path in NATIVE_INPUT_TESTS if path.startswith("tests/test_")} | {
+            GENERAL_WORKFLOW, "tools/reuse_native_validation.py",
+        }
+    changed = capture("git", "diff", "--name-only", "--no-renames", "-z", run["head_sha"], context["head"])
+    return all(path.decode() in excluded for path in changed.split(b"\0") if path)
+
+
+def job_started_before(jobs: list[dict], platform: str, merged_at: str, attempt: int) -> dict | None:
     matching = [job for job in jobs if job["name"] == JOB_NAMES[platform]]
     if len(matching) != 1 or matching[0].get("run_attempt") != attempt or not matching[0].get("started_at"):
         return None
@@ -149,24 +200,70 @@ def pre_merge_job(jobs: list[dict], platform: str, merged_at: str, attempt: int)
     return job if utc(job["started_at"]) <= utc(merged_at) else None
 
 
-def selected_platforms(selection: dict) -> set[str]:
+def selected_checks(selection: dict) -> set[str]:
+    if selection.get("general") == "true":
+        return {"general"} if any(selection.get(flag) == "true" for flag in WITNESSES["general"]) else set()
     flags_by_platform = {"linux": ("rust", "guest", "linux"), "macos": ("macos",), "hyperlight": ("hyperlight",)}
-    return {platform for platform, flags in flags_by_platform.items()
-            if any(selection.get(flag) == "true" for flag in flags)}
+    selected = {platform for platform, flags in flags_by_platform.items()
+                if any(selection.get(flag) == "true" for flag in flags)}
+    if selection.get("rust") != "true":
+        if selection.get("policy") == "true" and selection.get("coord") != "true":
+            selected.add("policy")
+        if selection.get("project") == "true":
+            selected.add("project")
+        process_flags = ("cli_tests", "host_tests", "host_journey_tests")
+        if any(selection.get(flag) == "true" for flag in (*process_flags, "desktop_tests")):
+            if selection.get("shared_linux_process") != "true":
+                selected.add("process_linux")
+            if any(selection.get(flag) == "true" for flag in process_flags):
+                selected.add("process_macos")
+    return selected
 
 
 def deferred_result(jobs: list[dict], selection: dict, merged_at: str, run: dict,
                     platform: str, deferred: dict) -> bool:
     # Only the named execution already running before merge can supply proof.
-    job = pre_merge_job(jobs, platform, merged_at, run["run_attempt"])
-    return bool(job and job["id"] == deferred["job"] and job["started_at"] == deferred["started_at"]
+    job = job_started_before(jobs, platform, merged_at, run["run_attempt"])
+    return bool(job and matching_witness_selection(jobs, selection, platform)
+                and job["id"] == deferred["job"] and job["started_at"] == deferred["started_at"]
                 and job.get("completed_at") and successful_job(
-                    jobs, JOB_NAMES[platform], required_witnesses(selection, platform), job["completed_at"]
+                    jobs, JOB_NAMES[platform], required_witnesses(selection, platform), job["completed_at"],
+                    attempt=run["run_attempt"],
                 ))
 
 
-def platform_validation(jobs: list[dict], selection: dict, merged_at: str, run: dict,
-                        platforms: set[str]) -> tuple[dict[str, str], dict[str, dict]]:
+def matching_witness_selection(jobs: list[dict], selection: dict, platform: str) -> bool:
+    if platform in {"linux", "macos"}:
+        return True
+    matching = [job for job in jobs if job["name"] == JOB_NAMES[platform]]
+    if len(matching) != 1:
+        return False
+    possible = {name for names in WITNESSES[platform].values() for name in names}
+    executed = {step["name"] for step in matching[0]["steps"]
+                if step["name"] in possible and step["conclusion"] == "success"}
+    return executed == required_witnesses(selection, platform)
+
+
+def matching_process_selection(jobs: list[dict], selection: dict, platform: str) -> bool:
+    if platform not in {"process_linux", "process_macos"} and not (
+        platform == "policy" and selection.get("shared_linux_process") == "true"
+    ):
+        return True
+    matching = [job for job in jobs if job["name"] == JOB_NAMES[platform]]
+    if len(matching) != 1:
+        return False
+    logs = job_logs(matching[0]["id"])
+    groups = re.findall(r"^[^\n]*##\[group\]Run [^\n]*\n(.*?)^[^\n]*##\[endgroup\][ \t]*$", logs, re.M | re.S)
+    groups = [body for body in groups if 'time uv run --frozen pytest -v "${tests[@]}"' in body]
+    if len(groups) != 1:
+        return False
+    return all([(value or "false") for value in re.findall(rf"^.*?\s{flag.upper()}: ?(true|false)?[ \t]*$", groups[0], re.M)]
+               == [selection.get(flag, "false") or "false"]
+               for flag in ("cli_tests", "host_tests", "host_journey_tests", "desktop_tests"))
+
+
+def validation_results(jobs: list[dict], selection: dict, merged_at: str, run: dict,
+                        platforms: set[str]) -> tuple[dict[str, dict], dict[str, dict]]:
     link = f"https://github.com/{REPOSITORY}/actions/runs/{run['id']}/attempts/{run['run_attempt']}"
     result = {}
     pending = {}
@@ -176,33 +273,49 @@ def platform_validation(jobs: list[dict], selection: dict, merged_at: str, run: 
         successful_job(jobs, name, {HYPERLIGHT_WITNESS}, merged_at, attempt=run["run_attempt"])
         for name in HYPERLIGHT_JOBS
     ):
-        result["hyperlight"] = link
+        result["hyperlight"] = {"run": link, "source_head": run["head_sha"]}
     for platform in sorted(platforms - {"hyperlight"}):
-        job = pre_merge_job(jobs, platform, merged_at, run["run_attempt"])
-        cutoff = job.get("completed_at") if job else None
-        if successful_job(jobs, JOB_NAMES[platform], required_witnesses(selection, platform),
-                          cutoff or merged_at):
-            result[platform] = link
-        elif job and job["status"] == "in_progress":
+        job = job_started_before(jobs, platform, merged_at, run["run_attempt"])
+        witnesses = required_witnesses(selection, platform)
+        if not witnesses:
+            continue
+        if job and job["status"] == "in_progress" and platform != "general":
+            # Running jobs need not expose their logs yet. Recheck the exact
+            # original job after its existing concurrency lane becomes free.
             pending[platform] = {"head": run["head_sha"], "id": run["id"], "run_attempt": run["run_attempt"],
                                  "job": job["id"], "started_at": job["started_at"]}
+            continue
+        cutoff = job.get("completed_at") if job and platform != "general" else None
+        if (successful_job(jobs, JOB_NAMES[platform], witnesses, cutoff or merged_at, attempt=run["run_attempt"])
+                and matching_witness_selection(jobs, selection, platform)
+                and matching_process_selection(jobs, selection, platform)):
+            result[platform] = {"run": link, "source_head": run["head_sha"]}
     return result, pending
 
 
 def reusable_validation(
     context: dict, selection: dict, deferred: dict | None = None, deferred_platform: str | None = None,
-) -> tuple[dict[str, str], dict[str, dict]]:
-    platforms = selected_platforms(selection)
+) -> tuple[dict[str, dict], dict[str, dict]]:
+    platforms = selected_checks(selection)
     if (context["repository"] != REPOSITORY or not platforms
             or capture("git", "rev-parse", "HEAD").decode().strip() != context["head"]):
         return {}, {}
-    push = gh(f"actions/runs/{context['run_id']}/attempts/{context['attempt']}")
-    if (push["event"] != "push" or push["head_sha"] != context["head"]
-            or push["path"] != HOST_WORKFLOW or push["head_branch"] != context["branch"]
-            or push["head_repository"]["full_name"] != REPOSITORY
-            or push["run_attempt"] != int(context["attempt"])):
+    current = gh(f"actions/runs/{context['run_id']}/attempts/{context['attempt']}")
+    event, workflow = context.get("event", "push"), context.get("workflow", HOST_WORKFLOW)
+    if (current["event"] != event or current["head_sha"] != context["head"]
+            or current["path"] != workflow or workflow not in {HOST_WORKFLOW, GENERAL_WORKFLOW}
+            or current["head_repository"]["full_name"] != REPOSITORY
+            or current["run_attempt"] != int(context["attempt"])):
         return {}, {}
-    pr = matching_pull_request(context)
+    if event == "pull_request":
+        pr = gh(f"pulls/{context['pr_number']}")
+        if (pr["head"]["sha"] != context["head"] or pr["base"]["ref"] != context["branch"]
+                or pr["head"]["repo"]["full_name"] != REPOSITORY or pr["base"]["repo"]["full_name"] != REPOSITORY):
+            return {}, {}
+    elif event == "push" and current["head_branch"] == context["branch"]:
+        pr = matching_pull_request(context)
+    else:
+        return {}, {}
     if pr is None:
         return {}, {}
     if deferred_platform is not None:
@@ -210,32 +323,41 @@ def reusable_validation(
             return {}, {}
         candidates = [deferred]
     else:
-        runs = gh(f"actions/workflows/proxy-rust.yml/runs?event=pull_request&head_sha={pr['head']['sha']}&per_page=10")
+        scope = (f"branch={quote(pr['head']['ref'], safe='')}" if event == "pull_request"
+                 else f"head_sha={pr['head']['sha']}")
+        runs = gh(f"actions/workflows/{workflow.rsplit('/', 1)[-1]}/runs?event=pull_request&{scope}&per_page=10")
         candidates = runs["workflow_runs"][:10]
-    return reuse_matching_attempts(context, selection, push, pr, candidates, platforms, deferred_platform)
+    return reuse_matching_attempts(context, selection, current, pr, candidates, platforms, deferred_platform)
 
 
-def reuse_matching_attempts(context: dict, selection: dict, push: dict, pr: dict,
+def reuse_matching_attempts(context: dict, selection: dict, current: dict, pr: dict,
                             candidates: list[dict], platforms: set[str],
-                            deferred_platform: str | None) -> tuple[dict[str, str], dict[str, dict]]:
+                            deferred_platform: str | None) -> tuple[dict[str, dict], dict[str, dict]]:
     result = {}
     pending = {}
+    event = context.get("event", "push")
+    cutoff = pr["merged_at"] if event == "push" else current["created_at"]
     for candidate in candidates:
+        if candidate["id"] == current["id"]:
+            continue
         run = gh(f"actions/runs/{candidate['id']}/attempts/{candidate['run_attempt']}")
-        if (run["event"] != "pull_request" or run["path"] != HOST_WORKFLOW
-                or run["workflow_id"] != push["workflow_id"] or run["head_sha"] != pr["head"]["sha"]
-                or run["head_repository"]["full_name"] != REPOSITORY
-                or run["run_attempt"] != candidate["run_attempt"] or run["id"] != candidate["id"]):
+        if not matching_attempt(current, run, candidate, pr):
             continue
         jobs = pages(f"actions/runs/{run['id']}/attempts/{run['run_attempt']}/jobs?per_page=100", "jobs")
-        if not same_comparison(context, pr, jobs):
+        if not same_comparison(context, jobs, run, cutoff):
             continue
         if deferred_platform is not None:
-            if deferred_result(jobs, selection, pr["merged_at"], run, deferred_platform, candidate):
+            if (matching_process_selection(jobs, selection, deferred_platform)
+                    and deferred_result(jobs, selection, cutoff, run, deferred_platform, candidate)):
                 link = f"https://github.com/{REPOSITORY}/actions/runs/{run['id']}/attempts/{run['run_attempt']}"
-                return {deferred_platform: link}, {}
+                return {deferred_platform: {"run": link, "source_head": run["head_sha"]}}, {}
             return {}, {}
-        proved, waiting = platform_validation(jobs, selection, pr["merged_at"], run, platforms - result.keys())
+        eligible = {platform for platform in platforms - result.keys() if same_proof_inputs(context, run, platform)}
+        proved, waiting = validation_results(jobs, selection, cutoff, run, eligible)
+        if event == "pull_request":
+            # A correction does not wait for an older head. Only an already
+            # successful job can replace its current proof.
+            waiting = {}
         result.update(proved)
         for platform in proved:
             pending.pop(platform, None)
@@ -246,14 +368,41 @@ def reuse_matching_attempts(context: dict, selection: dict, push: dict, pr: dict
     return result, pending
 
 
+def matching_attempt(current: dict, run: dict, candidate: dict, pr: dict) -> bool:
+    if (run["event"] != "pull_request" or run["path"] != current["path"]
+            or run["workflow_id"] != current["workflow_id"] or run["head_repository"]["full_name"] != REPOSITORY
+            or run["run_attempt"] != candidate["run_attempt"] or run["id"] != candidate["id"]):
+        return False
+    if current["event"] == "pull_request":
+        return (run["head_branch"] == pr["head"]["ref"]
+                and [item["number"] for item in run["pull_requests"]] == [pr["number"]])
+    return run["head_sha"] == pr["head"]["sha"]
+
+
 def main() -> None:
-    context = {"repository": os.environ["GITHUB_REPOSITORY"], "head": os.environ["GITHUB_SHA"],
+    if os.environ.get("VALIDATION_JOB") and not os.environ.get("DEFERRED_VALIDATION"):
+        # The selector already retained the exact attempt and source link.
+        with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
+            output.write(f"reused={str(os.environ.get('REUSE') == 'true').lower()}\n")
+        return
+    context = {"repository": os.environ["GITHUB_REPOSITORY"], "head": os.environ.get("EXPECTED_HEAD", os.environ["GITHUB_SHA"]),
                "base": os.environ["BASE"], "branch": os.environ["DEFAULT_BRANCH"],
-               "run_id": os.environ["GITHUB_RUN_ID"], "attempt": os.environ["GITHUB_RUN_ATTEMPT"]}
+               "run_id": os.environ["GITHUB_RUN_ID"], "attempt": os.environ["GITHUB_RUN_ATTEMPT"],
+               "event": os.environ.get("EVENT", "push"), "pr_number": os.environ.get("PR_NUMBER"),
+               "workflow": os.environ.get("VALIDATION_WORKFLOW", HOST_WORKFLOW)}
+    selection = {}
     try:
         deferred = os.environ.get("DEFERRED_VALIDATION")
+        selection = json.loads(os.environ["NATIVE_SELECTION"])
+        if "shared_linux_process" not in selection:
+            selection["shared_linux_process"] = str(
+                selection.get("rust") != "true" and selection.get("coord") != "true"
+                and selection.get("policy") == "true"
+                and any(selection.get(flag) == "true" for flag in ("policy_tests", "circuit_tests", "policy_matching_tests"))
+                and any(selection.get(flag) == "true" for flag in ("host_tests", "host_journey_tests", "desktop_tests"))
+            ).lower()
         result, pending = reusable_validation(
-            context, json.loads(os.environ["NATIVE_SELECTION"]), json.loads(deferred) if deferred else None,
+            context, selection, json.loads(deferred) if deferred else None,
             os.environ.get("DEFERRED_PLATFORM"),
         )
     except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as error:
@@ -262,13 +411,16 @@ def main() -> None:
         print(f"Completed PR validation unavailable; retain normal validation: {error}", file=sys.stderr)
         result, pending = {}, {}
     with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
-        for platform in JOB_NAMES:
+        for platform in sorted({"linux", "macos"} | (selected_checks(selection) - {"hyperlight"})):
             output.write(f"reuse_{platform}={str(platform in result).lower()}\n")
         if "hyperlight" in result:
             output.write("reuse_hyperlight=true\n")
         for platform, job in pending.items():
             output.write(f"{PENDING_OUTPUTS[platform]}={json.dumps(job, separators=(',', ':'))}\n")
-    print(json.dumps({"reused_validation": result, "pending_validation": pending}, sort_keys=True))
+        if os.environ.get("VALIDATION_JOB"):
+            output.write(f"reused={str(os.environ['VALIDATION_JOB'] in result).lower()}\n")
+    print(json.dumps({"candidate_head": context["head"], "event_base": context["base"],
+                      "reused_validation": result, "pending_validation": pending}, sort_keys=True))
 
 
 if __name__ == "__main__":

@@ -11,6 +11,10 @@ from pathlib import Path
 GENERAL_CHECKS = ("cli", "addons", "lint", "site", "codeql_tests")
 SITE_TOOL_INPUTS = {"tools/site/.gitignore", "tools/site/Cargo.toml", "tools/site/Cargo.lock"}
 CHECKS = (*GENERAL_CHECKS, "native_input_tests")
+PROOF_LOOKUP_COMMAND = ('export DEFERRED_PLATFORM="$VALIDATION_JOB"\n'
+                        'if ! timeout 60s python3 tools/reuse_native_validation.py; then\n'
+                        "  echo 'Queued proof unavailable; retain the selected checks.'\n"
+                        '  echo \'reused=false\' >> "$GITHUB_OUTPUT"\nfi\n')
 NATIVE_INPUT_TESTS = {
     ".github/workflows/blackbox.yml",
     "proxy/Cargo.lock",
@@ -190,6 +194,10 @@ def native_job_recipe(workflow: dict, job_key: str) -> dict:
 
 def process_consumer_checks(old: dict, new: dict) -> dict[str, bool] | None:
     """Recognize process setup and the Ubuntu sharing change without evaluating expressions."""
+    if process_proof_reuse_change(old, new):
+        # Required selector/evidence controls exercise reuse admission. The
+        # runtime recipe and assertions below the new guard are unchanged.
+        return {}
     old_settings = {name: value for name, value in old.items() if name != "steps"}
     new_settings = {name: value for name, value in new.items() if name != "steps"}
     old_steps, new_steps = old.get("steps", []), new.get("steps", [])
@@ -225,6 +233,51 @@ def process_consumer_checks(old: dict, new: dict) -> dict[str, bool] | None:
     return {"desktop_tests": True}
 
 
+def process_proof_reuse_change(old: dict, new: dict) -> bool:
+    """Recognize the proof guard without admitting other scheduling changes."""
+    outputs = "needs.native-changes.outputs"
+    pending = f"{outputs}[matrix.os == 'ubuntu-latest' && 'pending_process_linux' || 'pending_process_macos']"
+    expected_concurrency = {
+        "group": "safeyolo-process-${{ matrix.os }}-${{ fromJSON(" + pending + " || '{}').head || github.event.pull_request.head.sha || github.sha }}",
+        "queue": "max",
+    }
+    if (new.get("concurrency") != expected_concurrency or "concurrency" in old
+            or new.get("permissions") != old.get("permissions", {}) | {"pull-requests": "read"}):
+        return False
+    steps = new.get("steps", [])
+    proof = [step for step in steps if step.get("id") == "proof"]
+    expected = {
+        "name": "Check equivalent successful proof", "id": "proof",
+        "env": {
+            "REUSE": "${{ " + outputs + "[matrix.os == 'ubuntu-latest' && 'reuse_process_linux' || 'reuse_process_macos'] }}",
+            "DEFERRED_VALIDATION": "${{ " + pending + " }}",
+            "VALIDATION_JOB": "${{ matrix.os == 'ubuntu-latest' && 'process_linux' || 'process_macos' }}",
+            "BASE": "${{ github.event.pull_request.base.sha || github.event.before }}",
+            "EXPECTED_HEAD": "${{ github.event.pull_request.head.sha || github.sha }}",
+            "EVENT": "${{ github.event_name }}",
+            "NATIVE_SELECTION": "${{ toJSON(needs.native-changes.outputs) }}",
+        },
+        "run": PROOF_LOOKUP_COMMAND,
+    }
+    if proof != [expected] or steps[1:2] != proof:
+        return False
+    before = old.get("steps", [])
+    after = [step for step in steps if step.get("id") != "proof"]
+    if len(before) != len(after):
+        return False
+    for index, (left, right) in enumerate(zip(before, after, strict=True)):
+        condition = "steps.proof.outputs.reused != 'true'"
+        if "if" in left:
+            condition += f" && ({left['if']})"
+        if index and right.get("if") != condition:
+            return False
+        if left != ({key: value for key, value in right.items() if key != "if"} | ({"if": left["if"]} if "if" in left else {})):
+            return False
+    return {key: value for key, value in old.items() if key not in {"steps", "permissions"}} == {
+        key: value for key, value in new.items() if key not in {"steps", "concurrency", "permissions"}
+    }
+
+
 def native_consumer_checks(key: str, old: dict, new: dict, changed_recipe: bool) -> dict[str, bool] | None:
     """Map changed native jobs to their existing contract consumers."""
     if key == "native-changes":
@@ -237,8 +290,8 @@ def native_consumer_checks(key: str, old: dict, new: dict, changed_recipe: bool)
             flag: True for name, flag in (
                 ("Test the affected policy implementation", "policy_unit_tests"),
                 ("Test the affected circuit implementation", "circuit_unit_tests"),
-            ) if [step for step in old.get("steps", []) if step.get("name") == name] != [
-                step for step in new.get("steps", []) if step.get("name") == name
+            ) if [step_without_proof_guard(step) for step in old.get("steps", []) if step.get("name") == name] != [
+                step_without_proof_guard(step) for step in new.get("steps", []) if step.get("name") == name
             ]
         }
         return dict.fromkeys(("policy", "policy_tests", "circuit_tests", "policy_matching_tests"), True) | unit_changes | {
@@ -263,6 +316,14 @@ def native_consumer_checks(key: str, old: dict, new: dict, changed_recipe: bool)
             if changed_steps <= matching_steps | {"Validate native workflow contracts before build preparation"}:
                 return {"policy": True, "policy_matching_tests": True} if changed_steps & matching_steps else {}
     return None
+
+
+def step_without_proof_guard(step: dict) -> dict:
+    condition = step.get("if", "")
+    prefix = "steps.proof.outputs.reused != 'true' && ("
+    if isinstance(condition, str) and condition.startswith(prefix) and condition.endswith(")"):
+        return step | {"if": condition[len(prefix):-1]}
+    return step
 
 
 def read_native_workflow(revision: str, path: str) -> dict:

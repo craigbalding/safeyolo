@@ -95,7 +95,119 @@ def same_producer_recipe(producer: str, candidate: str, producer_record: dict) -
             recipes.append((caller, native_job_recipe(definition, key)))
         else:
             recipes.append(native_job_recipe(definition, key))
-    return recipes[0] == recipes[1]
+    if recipes[0] == recipes[1]:
+        return True
+    if workflow != HOST_WORKFLOW or key != "policy-control":
+        return False
+    return same_policy_production(recipes, producer_record)
+
+
+def same_policy_production(recipes: list[dict], producer_record: dict) -> bool:
+    # A policy job also prepares and tests consumers. Compare its effective
+    # production command separately, while retaining every unknown build step.
+    jobs = pages(f"actions/runs/{producer_record['run_id']}/attempts/{producer_record['run_attempt']}/jobs?per_page=100", "jobs")
+    matches = [job for job in jobs if job["name"] in INPUT_PRODUCER_JOB_NAMES[HOST_WORKFLOW]["policy-control"]
+               and job.get("run_attempt") == producer_record["run_attempt"]]
+    if len(matches) != 1:
+        return False
+    logs = job_logs(matches[0]["id"])
+    groups = re.findall(r"^[^\n]*##\[group\]Run binaries=\([^\n]*\n(.*?)^[^\n]*##\[endgroup\][ \t]*$", logs, re.M | re.S)
+    if len(groups) != 1:
+        return False
+    flags = {}
+    build = next((step for step in recipes[0]["job"]["steps"] if step.get("id") == "policy_build"), None)
+    if build is None:
+        return False
+    for name in ("POLICY_MATCHING", "PROCESS_TESTS", "HOST_JOURNEY_TESTS"):
+        values = re.findall(rf"^.*?\s{name}: ?(true|false)?[ \t]*$", groups[0], re.M)
+        if len(values) > 1 or (f"${name}" in build["run"] and not values):
+            return False
+        flags[name] = values[0] == "true" if values else False
+    current_flags = {name: os.environ.get(name) == "true" for name in flags}
+    resolved = [policy_production_recipe(recipe, values) for recipe, values in zip(recipes, (flags, current_flags), strict=True)]
+    return resolved[0] is not None and resolved[0] == resolved[1]
+
+
+def policy_production_recipe(recipe: dict, flags: dict[str, bool]) -> dict | None:
+    """Resolve the two maintained policy build blocks without running shell code."""
+    job = recipe["job"]
+    steps = [step for step in job["steps"] if step.get("id") == "policy_build"]
+    if len(steps) != 1:
+        return None
+    build = steps[0]
+    start = 'binaries=(--bin safeyolo-proxy)\n'
+    old_cli = 'if [ "$POLICY_MATCHING" = true ]; then binaries+=(--bin safeyolo); fi\n'
+    new_cli = 'if [ "$POLICY_MATCHING" = true ] || [ "$PROCESS_TESTS" = true ]; then binaries+=(--bin safeyolo); fi\n'
+    coord = ('if [ "$PROCESS_TESTS" = true ] && [ "$HOST_JOURNEY_TESTS" = true ]; then\n'
+             '  binaries+=(-p safeyolo-coord --bin safeyolo-coord -p safeyolo-proxy)\nfi\n')
+    command = 'scripts/cargo_with_space.sh build --release --locked --manifest-path proxy/Cargo.toml "${binaries[@]}" --message-format=json > "$RUNNER_TEMP/policy-build.json"\n'
+    script = build.get("run", "")
+    prefix = next((value for value in (start + old_cli + command, start + new_cli + coord + command)
+                   if script.startswith(value)), None)
+    if prefix is None:
+        return None
+    binaries = ["--bin", "safeyolo-proxy"]
+    if flags["POLICY_MATCHING"] or (new_cli in prefix and flags["PROCESS_TESTS"]):
+        binaries += ["--bin", "safeyolo"]
+    if coord in prefix and flags["PROCESS_TESTS"] and flags["HOST_JOURNEY_TESTS"]:
+        binaries += ["-p", "safeyolo-coord", "--bin", "safeyolo-coord", "-p", "safeyolo-proxy"]
+    consumer_steps = {
+        "Check equivalent successful proof", "Locate verified host executables for policy test-only changes",
+        "Stage the verified host executables", "Select the verified executable identity",
+        "Install Linux process test prerequisites", "Prepare the pinned NATS test binary",
+        "Run changed public CLI and host assertions", "Record the new policy test proxy",
+        "Retain the verified policy test proxy", "Retain the verified policy CLI and proxy",
+    }
+    normalized = {key: value for key, value in job.items() if key not in {"steps", "concurrency", "env"}}
+    consumer_environment = {
+        "PROCESS_TESTS", "CLI_TESTS", "HOST_TESTS", "HOST_JOURNEY_TESTS", "DESKTOP_TESTS", "GH_TOKEN", "DEFAULT_BRANCH",
+        "SAFEYOLO_NATIVE_CLI", "SAFEYOLO_RUST_PROXY", "SAFEYOLO_NATIVE_ARTIFACTS", "SAFEYOLO_BUILD_PROFILE",
+        "PUBLISH_RUNTIME",
+    }
+    normalized["env"] = {key: value for key, value in job.get("env", {}).items() if key not in consumer_environment}
+    normalized["steps"] = []
+    before_build = True
+    for step in job["steps"]:
+        if step is build:
+            before_build = False
+        if step.get("name") in consumer_steps:
+            if before_build and not known_policy_preparation(step):
+                return None
+            continue
+        selected = {key: value for key, value in step.items() if key != "if"}
+        if step is build:
+            # Keep post-build commands and all non-selection settings exact.
+            selected = selected | {"run": command.replace('"${binaries[@]}"', " ".join(binaries)) + script[len(prefix):]}
+            selected["env"] = {key: value for key, value in selected.get("env", {}).items() if key != "POLICY_MATCHING"}
+        normalized["steps"].append(selected)
+    return {"workflow": recipe["workflow"], "job": normalized}
+
+
+def known_policy_preparation(step: dict) -> bool:
+    """Keep the known lookup and staging commands separate from compiler inputs."""
+    from scripts.select_ci_checks import PROOF_LOOKUP_COMMAND
+
+    name, script = step.get("name"), step.get("run")
+    if name == "Check equivalent successful proof":
+        return script == PROOF_LOOKUP_COMMAND
+    if name == "Stage the verified host executables":
+        proxy = 'install -D -m 0755 "$RUNNER_TEMP/policy-input/safeyolo-proxy" proxy/target/release/safeyolo-proxy\n'
+        cli = ('; then\n  install -D -m 0755 "$RUNNER_TEMP/policy-input/safeyolo" proxy/target/release/safeyolo\nfi\n')
+        coord = ('if [ "$PROCESS_TESTS" = true ] && [ "$HOST_JOURNEY_TESTS" = true ]; then\n'
+                 '  install -D -m 0755 "$RUNNER_TEMP/policy-input/safeyolo-coord" proxy/target/release/safeyolo-coord\nfi\n')
+        return script in (proxy + 'if [ "$POLICY_MATCHING" = true ]' + cli,
+                          proxy + 'if [ "$POLICY_MATCHING" = true ] || [ "$PROCESS_TESTS" = true ]' + cli + coord)
+    if name != "Locate verified host executables for policy test-only changes":
+        return False
+    choose = 'kind=policy-proxy\nif [ "$POLICY_MATCHING" = true ]; then kind=proxy; fi\n'
+    command = 'python3 scripts/select_blackbox_artifacts.py --native-input "$kind" --matching-runtime \\\n'
+    arguments = ('  --platform linux-amd64 --profile production --revision "$SAFEYOLO_BUILD_REVISION" \\\n'
+                 '  --branch "$DEFAULT_BRANCH" --output "$RUNNER_TEMP/policy-input"\n')
+    qualification = ('qualification=()\nif [ "$PROCESS_TESTS" = true ]; then\n  kind=proxy\n'
+                     '  if [ "$HOST_JOURNEY_TESTS" = true ]; then kind=host; fi\n'
+                     '  qualification+=(--require-successful-run)\nfi\n')
+    return script in (choose + command + arguments,
+                      choose + qualification + command + '  "${qualification[@]}" \\\n' + arguments)
 
 
 
@@ -107,6 +219,13 @@ def capture(*arguments: str) -> bytes:
 def gh(endpoint: str) -> dict:
     path = f"repos/{REPOSITORY}" + (f"/{endpoint}" if endpoint else "")
     return json.loads(capture("gh", "api", path))
+
+
+def job_logs(job_id: int) -> str:
+    """Keep Actions log bytes private, including on gh versions that escape ANSI."""
+    options = ("--allow-escape-sequences",) if b"--allow-escape-sequences" in capture("gh", "api", "--help") else ()
+    logs = capture("gh", "api", *options, f"repos/{REPOSITORY}/actions/jobs/{job_id}/logs").decode("utf-8")
+    return re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", logs).replace("\r\n", "\n")
 
 
 def pages(endpoint: str, field: str) -> list[dict]:
