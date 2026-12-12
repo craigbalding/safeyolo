@@ -180,6 +180,23 @@ reasons for uncertain work. The release coordinator then selects work from
 live evidence. The coordinator can correct the map when a test or dependency
 changes. The original map is guidance, not a frozen schedule.
 
+### When to batch changes
+
+1. **Batch changes that can land together and share expensive work.** Look for
+   the same build inputs, test setup, or test suite. Check what the jobs
+   actually do, even if they have the same name.
+2. **Check what the combined diff triggers.** Keep changes separate if the
+   combined checks erase the savings or make the changes harder to review.
+3. **Batch changes that are ready.** Let urgent fixes land on their own. Keep a
+   ready change moving if the other change still needs work.
+4. **Review each change and verify the batch.** Use separate commits in one
+   pull request. Run the required checks for the combined diff on the candidate
+   that will merge.
+
+Use stacked pull requests when reviewers need to review dependent changes in
+order. Use one pull request when the changes can land together and share the
+same checks.
+
 ## Change an active plan safely
 
 Keep the factory working while changing planning metadata when its current
