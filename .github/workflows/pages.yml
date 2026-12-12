@@ -40,6 +40,20 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: "0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: ${{ github.event_name == 'push' && 2 || 1 }}
+      - name: Require a complete classified change
+        id: classify-change
+        if: github.event_name == 'push'
+        env:
+          BASE: ${{ github.event.before }}
+          HEAD: ${{ github.sha }}
+        run: |
+          if [[ -n "$BASE" ]] && ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            git fetch --no-tags --depth=1 origin "$BASE"
+          fi
+          python3 scripts/select_ci_checks.py --event push \
+            --base "$BASE" --head "$HEAD" --output /dev/null
       - name: Install the pinned Rust toolchain
         working-directory: proxy
         run: |

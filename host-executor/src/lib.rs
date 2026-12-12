@@ -26,15 +26,7 @@ mod workflow;
 
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
 
-#[derive(
-    schemars::JsonSchema, Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize,
-)]
-#[serde(deny_unknown_fields)]
-pub struct AgentRun {
-    pub agent: String,
-    pub agent_id: String,
-    pub run_id: String,
-}
+pub use safeyolo_agent_run::{AgentRun, AgentRunPolicy};
 
 #[derive(schemars::JsonSchema, Clone, Debug, serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
@@ -151,20 +143,5 @@ fn require(condition: bool, code: RefusalCode, message: &str) -> Result<(), Refu
             code,
             message: message.into(),
         })
-    }
-}
-
-/// The embedding host supplies current-run observations from its existing owner.
-pub trait AgentRunPolicy {
-    fn run_is_current(&self, run: &AgentRun) -> bool;
-}
-impl<T: AgentRunPolicy> AgentRunPolicy for std::sync::Arc<T> {
-    fn run_is_current(&self, run: &AgentRun) -> bool {
-        self.as_ref().run_is_current(run)
-    }
-}
-impl AgentRun {
-    pub fn current(&self, policy: &impl AgentRunPolicy) -> bool {
-        policy.run_is_current(self)
     }
 }

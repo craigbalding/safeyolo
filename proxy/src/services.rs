@@ -15,7 +15,6 @@ use std::sync::Arc;
 use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
-use unicode_normalization::UnicodeNormalization;
 use zeroize::Zeroizing;
 
 use crate::{
@@ -1731,140 +1730,8 @@ pub fn method_matches(method: &str, methods: &[String]) -> bool {
         .any(|allowed| allowed == "*" || allowed.eq_ignore_ascii_case(method))
 }
 
-/// Normalize request paths and preserve path case on both sides. Host/service
-/// prefixes are case-insensitive; '*' crosses '/'.
-pub fn resource_matches(resource: &str, pattern: &str) -> bool {
-    resource_matches_with_path(resource, pattern, true)
-}
-
-/// Gateway exceptions bind literal paths. A rule written for that literal path
-/// must participate alongside the existing normalized resource comparison.
-pub(crate) fn gateway_resource_matches(resource: &str, pattern: &str) -> bool {
-    resource_matches(resource, pattern) || resource_matches_with_path(resource, pattern, false)
-}
-
-fn resource_matches_with_path(resource: &str, pattern: &str, normalize: bool) -> bool {
-    let path = |value: &str| {
-        if normalize {
-            normalize_path(value)
-        } else {
-            value.to_owned()
-        }
-    };
-    let resource = if resource.starts_with('/') {
-        path(resource)
-    } else if let Some((prefix, suffix)) = resource.split_once('/') {
-        format!("{}{}", prefix.to_lowercase(), path(&format!("/{suffix}")))
-    } else {
-        resource.to_lowercase()
-    };
-    let pattern = if pattern.starts_with('/') {
-        pattern.to_owned()
-    } else if let Some((prefix, path)) = pattern.split_once('/') {
-        format!("{}/{path}", prefix.to_lowercase())
-    } else {
-        pattern.to_lowercase()
-    };
-    crate::policy::glob(&resource, &pattern.replace("**", "*"))
-        || (pattern.contains("**")
-            && resource == pattern.trim_end_matches('*').trim_end_matches('/'))
-}
-
-/// Normalize a request path. Invalid UTF-8 percent bytes remain escaped;
-/// query/fragment text is outside the path.
-pub fn normalize_path(path: &str) -> String {
-    let path: String = path.nfkc().collect();
-    if !path.starts_with('/') {
-        return "/".into();
-    }
-    let raw = path
-        .split(['?', '#'])
-        .next()
-        .unwrap_or_default()
-        .replace(['\r', '\n', '\t'], "");
-    // yarl resolves dot segments after decoding unreserved escapes, before %2F
-    // becomes a slash. Encoded separators therefore do not create dot segments.
-    let unreserved = decode_unreserved(&raw);
-    let mut segments = Vec::new();
-    for segment in unreserved.split('/') {
-        match segment {
-            "." => {}
-            ".." => {
-                segments.pop();
-            }
-            _ => segments.push(segment),
-        }
-    }
-    let normalized = decode_path(&segments.join("/"));
-    format!(
-        "/{}",
-        normalized
-            .split('/')
-            .filter(|part| !part.is_empty())
-            .collect::<Vec<_>>()
-            .join("/")
-    )
-}
-fn decode_unreserved(value: &str) -> String {
-    let bytes = value.as_bytes();
-    let mut result = Vec::new();
-    let mut index = 0;
-    while index < bytes.len() {
-        if let Some(decoded) = percent_byte(bytes, index)
-            && (decoded.is_ascii_alphanumeric() || b"-._~".contains(&decoded))
-        {
-            result.push(decoded);
-            index += 3;
-            continue;
-        }
-        result.push(bytes[index]);
-        index += 1;
-    }
-    String::from_utf8(result).expect("ASCII percent substitutions preserve UTF-8")
-}
-fn percent_byte(bytes: &[u8], index: usize) -> Option<u8> {
-    if bytes.get(index) != Some(&b'%') {
-        return None;
-    }
-    let high = (*bytes.get(index + 1)? as char).to_digit(16)?;
-    let low = (*bytes.get(index + 2)? as char).to_digit(16)?;
-    Some((high * 16 + low) as u8)
-}
-fn decode_path(value: &str) -> String {
-    let mut result = String::new();
-    let mut index = 0;
-    let bytes = value.as_bytes();
-    while index < bytes.len() {
-        if let Some(first) = percent_byte(bytes, index) {
-            let length = if first < 128 {
-                1
-            } else if first & 0xe0 == 0xc0 {
-                2
-            } else if first & 0xf0 == 0xe0 {
-                3
-            } else if first & 0xf8 == 0xf0 {
-                4
-            } else {
-                0
-            };
-            let encoded: Option<Vec<u8>> = (0..length)
-                .map(|offset| percent_byte(bytes, index + offset * 3))
-                .collect();
-            if length > 0
-                && let Some(encoded) = encoded
-                && let Ok(decoded) = std::str::from_utf8(&encoded)
-            {
-                result.push_str(decoded);
-                index += 3 * length;
-                continue;
-            }
-        }
-        let character = value[index..].chars().next().unwrap();
-        result.push(character);
-        index += character.len_utf8();
-    }
-    result
-}
+pub(crate) use safeyolo_policy::gateway_resource_matches;
+pub use safeyolo_policy::{normalize_path, resource_matches};
 
 #[derive(Clone, Copy)]
 pub enum TrustedIdentity<'a> {

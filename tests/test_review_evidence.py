@@ -123,8 +123,8 @@ def test_native_ci_records_a_fresh_build_after_restoring_cached_records(built, m
     monkeypatch.setenv("PATH", str(commands) + ":" + str(Path(shutil.which("cc")).parent) + ":/usr/bin:/bin")
     monkeypatch.setenv("RUNNER_TEMP", str(built.share))
     for name in (
-        "Build the native CLI for recovery and Dispatch checks",
-        "Validate the Dispatch publication tree",
+        "Build Linux production inputs",
+        "Record the native CLI contract witness",
     ):
         result = subprocess.run(["bash", "-e", "-c", steps[name]["run"]], cwd=repository,
                                 capture_output=True, text=True, timeout=30)

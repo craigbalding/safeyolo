@@ -556,6 +556,8 @@ def channel(compatibility: str) -> str | None:
 
 
 def verify_content(candidate: dict, verifier: Path, directory: Path) -> None:
+    if not verifier.is_file() or not os.access(verifier, os.X_OK):
+        raise ValueError("guest OCI verifier is unavailable before archive transfer")
     subprocess.run(["oras", "cp", "--to-oci-layout", f"{selection.GUEST_REPOSITORY}@{candidate['index']['digest']}",
                     str(directory)], check=True, timeout=1800)
     subprocess.run([str(verifier), str(directory), candidate["index"]["digest"], candidate["compatibility"]], check=True)
@@ -629,7 +631,7 @@ def write_channel(result: dict) -> None:
         raise ValueError("compatibility tag readback differs")
 
 
-def promote(args: argparse.Namespace) -> dict:
+def promote(args: argparse.Namespace, *, check_only: bool = False) -> dict:
     now = datetime.now(UTC)
     default_branch = branch()
     if paused():
@@ -659,7 +661,7 @@ def promote(args: argparse.Namespace) -> dict:
         result["override"] = override
     if old == candidate["index"]["digest"]:
         result.update(decision="unchanged", reason="candidate is already selected")
-        if override_requested:
+        if override_requested and not check_only:
             result["registry_readback"] = old
             attach_promotion_decision(candidate["index"], result)
         return result
@@ -670,6 +672,8 @@ def promote(args: argparse.Namespace) -> dict:
                 selection.utc(candidate["staged_at"]), candidate["index"]["digest"]):
             raise ValueError("current channel is a newer accepted selection")
         result["gates"] = gates(candidate, records(candidate["index"], SMOKE), default_branch)
+        if check_only:  # DOC: docs/guest-oci.md
+            return {**result, "decision": "eligible", "reason": "content verification is required; promotion will recheck eligibility"}
         with tempfile.TemporaryDirectory(prefix="safeyolo-promote-", dir=args.work_directory) as temporary:
             verify_content(candidate, args.verifier, Path(temporary) / "layout")
         result["differences"] = differences(current, candidate)
@@ -691,6 +695,8 @@ def promote(args: argparse.Namespace) -> dict:
                       reason=str(exc) if isinstance(exc, ValueError) else type(exc).__name__)
         if isinstance(exc, FailedSmoke):
             result["failed_smoke"] = exc.smoke
+        if check_only:
+            return result
         attach_promotion_decision(candidate["index"], result)
         raise PromotionFailure(result) from exc
     attach_promotion_decision(candidate["index"], result)
@@ -770,6 +776,8 @@ def main() -> None:
     promotion.add_argument("--override-index", help="exact staged index digest for the operator workflow dispatch")
     promotion.add_argument("--override-reason", help="operator reason for skipping the 48-hour wait")
     promotion.add_argument("--verifier", type=Path, required=True)
+    promotion.add_argument("--check-only", action="store_true",
+                           help="check current eligibility without content verification, receipt writes or channel changes")
     promotion.add_argument("--work-directory", type=Path, required=True)
     recovery = commands.add_parser("rollback", help="pause publication and restore a previously accepted guest")
     recovery.add_argument("--compatibility", default="v1")
@@ -790,7 +798,9 @@ def main() -> None:
         elif args.operation == "record-smoke":
             result = record_smoke(args)
         elif args.operation == "promote":
-            result = promote(args)
+            result = promote(args, check_only=args.check_only)
+            if args.check_only:
+                result["check_only"] = True
         elif args.operation == "rollback":
             result = rollback(args)
         elif args.promotion_job is not None:

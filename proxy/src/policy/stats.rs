@@ -1,6 +1,6 @@
 //! Engine statistics from the existing canonical policy and shared live state.
 
-use super::{Map, Ordering, Path, Policy, Value, fmt};
+use super::{Map, Path, Policy, Value, fmt};
 
 /// Reporting failures expose no policy paths or destination keys in diagnostics.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,19 +64,14 @@ impl Policy {
         );
         result.insert(
             "evaluations".into(),
-            Value::from(self.evaluations.load(Ordering::Relaxed)),
+            Value::from(self.evaluation.evaluations()),
         );
-        let budgets = self
-            .budgets
-            .lock()
-            .map_err(|_| EngineStatsError::Poisoned)?;
-        let mut budget_stats = Map::new();
-        budget_stats.insert("tracked_keys".into(), Value::from(budgets.len()));
-        budget_stats.insert(
-            "keys".into(),
-            Value::Array(budgets.keys().cloned().map(Value::String).collect()),
+        result.insert(
+            "budget_stats".into(),
+            self.evaluation
+                .tracker_stats()
+                .map_err(|_| EngineStatsError::Poisoned)?,
         );
-        result.insert("budget_stats".into(), Value::Object(budget_stats));
         Ok(Value::Object(result))
     }
 }
@@ -150,23 +145,11 @@ mod tests {
         let before = policy.engine_stats().unwrap();
         assert_eq!(before["budget_stats"]["tracked_keys"], 2);
         assert_eq!(before["evaluations"], 2);
-        // Clear the tracker directly to isolate statistics reporting from the
-        // management facade. The evaluation counter has a separate lifetime.
-        policy.budgets.lock().unwrap().clear();
+        // Reset the tracker through its owner. The evaluation counter has a
+        // separate lifetime.
+        policy.reset_budgets(None).unwrap();
         let after = policy.engine_stats().unwrap();
         assert_eq!(after["budget_stats"]["tracked_keys"], 0);
         assert_eq!(after["evaluations"], 2);
-    }
-
-    #[test]
-    fn poisoned_tracker_is_an_explicit_reporting_error() {
-        let policy = Policy::unconfigured();
-        let copy = policy.clone();
-        let result = std::panic::catch_unwind(move || {
-            let _locked = copy.budgets.lock().unwrap();
-            panic!("synthetic tracker owner failure");
-        });
-        assert!(result.is_err());
-        assert_eq!(policy.engine_stats(), Err(EngineStatsError::Poisoned));
     }
 }

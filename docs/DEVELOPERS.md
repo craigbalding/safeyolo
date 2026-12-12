@@ -302,17 +302,64 @@ tests also use `SAFEYOLO_COORD_TEST_BINARY` and check its source and profile.
 Cargo compiles every binary in a package for an integration target. An explicit
 `--test` filter alone does not isolate a production proxy build.
 
-An isolated `proxy/src/policy/budgets.rs` edit builds only `safeyolo-proxy`
-and runs the Agent API and CONNECT budget contracts. A Coord client edit runs
+An isolated `proxy/src/policy/budgets.rs` or `evaluation.rs` edit runs the
+policy component's private tests, builds only the production proxy, and runs
+the Agent API and CONNECT budget contracts. It does not compile the proxy's
+unit-test executable, Coord, the guest command or guest packages.
+A policy component test edit runs only that component's tests. Budget API,
+CONNECT and operator journey edits reuse a verified matching proxy when
+available; that route invokes no Cargo. Shared scalar and resource matchers
+retain the broader proxy qualification because schema and service callers
+also use them. A Coord client edit runs
 the client library tests and the matching wire journeys. Website content adds
-its site check without changing the affected native route. Shared build inputs,
-mixed native changes and unknown paths retain the wider selected checks.
+its site check without changing the affected native route. Shared build inputs
+and mixed native changes retain the wider selected checks. Unknown paths fail
+selection through the existing required CI checks.
 Affected budget and direct MCP tests still run when shared code requires that
 wider build. They use its matching executables. Coord changes also retain the
 applicable macOS checks. Scheduled
 and manual integration runs keep the full contract coverage. A Linux guest
-Coord build can use `scripts/build_guest_command.sh --coord-only`; the default
-command still builds both guest executables.
+Coord build can use `scripts/build_guest_command.sh --coord-only`. Coord test-only
+edits keep the host wire and supervision tests without preparing musl or building
+guest Coord. Coord source and manifest edits retain that guest build. The guest
+recipe and standalone macOS build select the Coord package explicitly, so unrelated
+workspace default members do not enable extra features. Guest-command-only
+consumers use `--guest-only`; the default still builds both guest executables for
+installed packaging.
+
+A default-branch push can reuse completed native PR validation per platform.
+The complete comparison must pass selection. Reuse requires the same source tree,
+a same-repository merged PR and an exact trusted workflow attempt. The original
+selector log supplies that attempt's event base. The effective Git merge base and
+complete changed-file records must establish the same check scope as the push.
+Each reused job must have passed every selected witness. An exact Ubuntu or
+macOS PR job that started before merge can finish after merge. If the job is
+still running, a read-only result check queues behind it through that platform's
+GitHub job concurrency group. The check verifies the original attempt, job ID
+and start time. If the original has already passed when selection runs, reuse
+needs no queued check. Each platform can use its own completed proof while the
+other still runs. Missing, inaccessible, incomplete, failed or mismatched proof
+keeps ordinary validation. Waiting for the original result can delay that
+fallback. Reuse does not assign the PR artifacts a merge identity. Standalone executor archives,
+scoped input producers and exact-merge package production keep their existing
+selection and identity checks.
+
+A project reconciliation source edit runs the project and launch contracts
+with the affected host CLI and proxy. Project test-only edits reuse verified
+matching host binaries. Both routes reuse a matching host and guest Coord pair
+for the source Factory fixture. When those inputs are unavailable, the job
+builds the missing host inputs and guest Coord only. These routes prepare no
+gVisor runtime, full guest command, host package or executor archive. Shared
+and mixed changes retain the wider selected builds and affected project tests.
+
+The shared classifier also recognizes the explicit ClusterFuzzLite build inputs
+and direct `fuzz/*_fuzzer.py` targets. The existing fuzz workflows own their
+runtime checks. Command Centre's listed Swift sources, tests and app assets
+belong to `command-centre/macos/test.sh` and `build-app.sh` on macOS. The listed
+`tests/nested-linux/` drivers retain their documented installed acceptance lanes.
+General CI runs lint for these inputs without unrelated Rust production. This
+selection does not establish their runtime qualification. Unlisted inputs still
+fail selection, including unknown files inside these directories.
 
 The installed CLI reads `config.toml` and `policy.toml` from its selected
 root. It selects that root's binaries, helper assets and process records.
@@ -408,6 +455,35 @@ After a production edit, check the shipping callers separately:
 SAFEYOLO_CARGO_SPACE_POLL_SECONDS=1 \
   scripts/cargo_with_space.sh check --locked --manifest-path proxy/Cargo.toml --bins
 ```
+
+### Focused policy and budget checks
+
+The `safeyolo-policy` crate owns rule matching, addon precedence and the shared
+budget counters. Its rules and counters remain private. The proxy composes
+policy loading, managed feeds, service routes and delegated run authority.
+From the repository root, use Rust 1.94.0 and a compatible Cargo target:
+
+```sh
+CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 \
+  scripts/cargo_with_space.sh test --locked --manifest-path proxy/src/policy/Cargo.toml
+```
+
+After a production edit, build the composed proxy and run the existing wire
+contracts. The following commands use a development binary. Set
+`CARGO_TARGET_DIR` to the compatible target before the build:
+
+```sh
+CARGO_PROFILE_DEV_DEBUG=0 \
+  scripts/cargo_with_space.sh build --locked --manifest-path proxy/Cargo.toml --bin safeyolo-proxy
+SAFEYOLO_RUST_PROXY="$CARGO_TARGET_DIR/debug/safeyolo-proxy" \
+  uv run --frozen pytest -q tests/proxy_contracts/test_agent_api_budgets.py \
+    tests/proxy_contracts/test_connect_budgets.py tests/proxy_contracts/test_operator_budgets.py
+```
+
+For a journey-only edit, run the second command with the existing matching
+proxy. No Rust build is needed. The retained Rust policy and budget integration
+targets cover the loader's canonical schema, task composition and state reuse.
+Shared interface changes retain their affected caller checks.
 
 ### Focused audit, circuit, archive and boot checks
 
@@ -1252,6 +1328,18 @@ The [host VM diagnostics](agent-debugging.md#inspect-a-macos-vm-helper-from-the-
 describe the supported operator commands and the evidence each one provides.
 
 ## Testing
+
+For push and pull-request CI, the general selector must read the complete Git
+comparison and classify every changed path. Known component and shared inputs
+retain their checks. CodeQL-only inputs run the focused CodeQL tests and lint
+without native build or packaging selection. If comparison or classification
+fails, the selector reports the reason. The general workflow also validates
+native impact with the same shell selector as the native workflow. That selector
+classifies every path before it sets any producer output.
+The existing required `Lint`, `Test CLI`
+and `Test Addons (Python 3.12)` checks then fail through their selection guards.
+A passing native job cannot clear that failure. Scheduled and manual integration
+runs remain explicit full selections.
 
 **Run tests:**
 ```bash

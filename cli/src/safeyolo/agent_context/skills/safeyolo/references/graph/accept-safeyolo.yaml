@@ -260,7 +260,7 @@ nodes:
         - path: proxy/src/host_boot/lib.rs
           sha256: a0abf85b94ce20e3cba110a500a8c05ef4e22ffada90daeb70f589fdfbce9862
         - path: proxy/src/audit/Cargo.toml
-          sha256: 2324b687af9a2f2c3c3cc091a6969173439a214f0280725d0c3bd650fb7dbc85
+          sha256: cda03b7d1df48cf07e9a0bd2f3a99b90a1760268087f3113f62e1b8b4425d34c
         - path: proxy/src/audit/lib.rs
           sha256: b67629e7e9f9ff432bc6f66cabfe6a58e7d43eb25d4afc2a9d45cf4f16b014a7
         - path: proxy/src/audit/file_lock.rs
@@ -278,9 +278,9 @@ nodes:
         - path: tests/blackbox/host/job_network.py
           sha256: 4bd279712e00d68e8addc0dd2a1321b8eb39decd94a1835c8de918d2a855d209
         - path: proxy/Cargo.toml
-          sha256: a8766319f7c6be2ed7db649d32defbbb36f506c89bb37a5c496877e018fa9504
+          sha256: bef26b552c2fb8efa99202f61015414dcbc7aef7c8da7965c39944ca1df26054
         - path: proxy/Cargo.lock
-          sha256: 288b67bfffbcab8a53d28a94c9d607ca68405b87e2b0449bf7624a93c173bf35
+          sha256: 9e12c31eece6ae14914db3949433bba504f847845ab11887f51ea5cc3f3ac913
         - path: proxy/src/lib.rs
           sha256: 765e7d6d4645edff33d004a90ee37e66f08cd926b16de0af4166e433f2338490
         - path: proxy/src/bin/safeyolo.rs
@@ -371,7 +371,7 @@ nodes:
         - path: proxy/src/host_boot/lib.rs
           sha256: a0abf85b94ce20e3cba110a500a8c05ef4e22ffada90daeb70f589fdfbce9862
         - path: proxy/src/audit/Cargo.toml
-          sha256: 2324b687af9a2f2c3c3cc091a6969173439a214f0280725d0c3bd650fb7dbc85
+          sha256: cda03b7d1df48cf07e9a0bd2f3a99b90a1760268087f3113f62e1b8b4425d34c
         - path: proxy/src/audit/lib.rs
           sha256: b67629e7e9f9ff432bc6f66cabfe6a58e7d43eb25d4afc2a9d45cf4f16b014a7
         - path: proxy/src/audit/file_lock.rs
@@ -387,9 +387,9 @@ nodes:
         - path: tests/blackbox/host/job_network.py
           sha256: 4bd279712e00d68e8addc0dd2a1321b8eb39decd94a1835c8de918d2a855d209
         - path: proxy/Cargo.toml
-          sha256: a8766319f7c6be2ed7db649d32defbbb36f506c89bb37a5c496877e018fa9504
+          sha256: bef26b552c2fb8efa99202f61015414dcbc7aef7c8da7965c39944ca1df26054
         - path: proxy/Cargo.lock
-          sha256: 288b67bfffbcab8a53d28a94c9d607ca68405b87e2b0449bf7624a93c173bf35
+          sha256: 9e12c31eece6ae14914db3949433bba504f847845ab11887f51ea5cc3f3ac913
         - path: proxy/src/lib.rs
           sha256: 765e7d6d4645edff33d004a90ee37e66f08cd926b16de0af4166e433f2338490
         - path: proxy/src/bin/safeyolo.rs
@@ -941,7 +941,7 @@ nodes:
         - path: cli/tests/test_agent_command_supervisor.py
           sha256: 241bf2aba99b2d5bb155773d239a9b15fe8a851306cf5b9297ae312e66f05fad
         - path: tests/proxy_contracts/test_native_factory_cli.py
-          sha256: 624a328454f35fd34fb963d77c0152c07d98895bee89f7ba689249e6929b5ca1
+          sha256: 7eece7b7092d28e2476edbea403713ae39c4e32559dfb571b9bd0514beb1f752
       setup: "Use the trusted base's locked Python test environment and warm native production artifacts. Set SAFEYOLO_GUEST_ARTIFACTS to the verified guest artifact directory. Source fixtures start no guest or model; the optional launch case requires a separately owned installed Ubuntu host."
       verify: "sha256sum cli/tests/test_codex_coord_supervisor.py cli/tests/test_agent_command_supervisor.py tests/proxy_contracts/test_native_factory_cli.py"
       run: "uv run pytest -q cli/tests/test_codex_coord_supervisor.py cli/tests/test_agent_command_supervisor.py tests/proxy_contracts/test_native_factory_cli.py"

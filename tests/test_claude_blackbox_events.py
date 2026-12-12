@@ -372,3 +372,151 @@ def test_literal_workflow_event_emission(tmp_path, kind):
     assert workflow["jobs"]["systrap"]["if"] == "github.event_name != 'workflow_run'"
     assert workflow["jobs"]["macos-package"]["if"] == "github.event_name != 'workflow_run'"
     assert "pull_request" not in workflow[True]
+
+
+@pytest.mark.parametrize(("paths", "publication_only", "policy_only"), [
+    (["website/index.html"], True, False),
+    (["site/_sources/dispatch/2026-12-11.json", "site/dispatch/2026-12-11.md"], True, False),
+    (["proxy/src/policy/budgets.rs"], False, True),
+    (["proxy/src/circuits/lib.rs", "proxy/src/policy/budgets.rs"], False, True),
+    (["website/index.html", "proxy/src/policy/budgets.rs"], False, False),
+    ([".github/workflows/blackbox.yml", "proxy/src/policy/budgets.rs"], False, False),
+    (["proxy/coord/Cargo.toml", "proxy/src/policy/budgets.rs"], False, False),
+    (["proxy/examples/verify_guest_oci.rs"], False, False),
+    (["proxy/examples/verify_guest_oci.rs", "proxy/src/policy/budgets.rs"], False, False),
+    (["proxy/examples/verify_guest_oci.rs", "unclassified.py"], None, None),
+    (["proxy/src/host_execution/gateway/tests.rs"], False, False),
+    (["proxy/src/host_execution/gateway/tests.rs", "proxy/src/host_execution/gateway.rs"], False, False),
+    (["proxy/src/host_execution/gateway/task_action_tests.rs", "unclassified.py"], None, None),
+    (["website/index.html", "unclassified.py"], None, None),
+])
+def test_native_merge_smoke_scope_uses_complete_git_diff(tmp_path, paths, publication_only, policy_only):
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=tmp_path, text=True).strip()
+
+    git("init", "-q")
+    git("config", "user.name", "CI fixture")
+    git("config", "user.email", "fixture@example.invalid")
+    git("commit", "--allow-empty", "-qm", "base")
+    base = git("rev-parse", "HEAD")
+    for path in paths:
+        changed = tmp_path / path
+        changed.parent.mkdir(parents=True, exist_ok=True)
+        changed.write_text("Candidate.\n")
+    git("add", ".")
+    git("commit", "-qm", "candidate")
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    for name in ("select_ci_checks.py", "select_codeql_checks.py", "select_native_checks.sh"):
+        shutil.copyfile(ROOT / "scripts" / name, scripts / name)
+    workflow = yaml.safe_load((ROOT / ".github/workflows/proxy-rust.yml").read_text())
+    steps = workflow["jobs"]["native-changes"]["steps"]
+    scope = next(step for step in steps if step.get("id") == "merge-smoke-scope")
+    marker = next(step for step in steps if step.get("name") == "Static publication needs no native smoke")
+    assert scope["if"] == "github.event_name == 'push'"
+    assert marker["if"] == "steps.merge-smoke-scope.outputs.analyze == 'false'"
+    output = tmp_path / ".git/scope-output"
+    result = subprocess.run(["bash", "-e", "-c", scope["run"]], cwd=tmp_path,
+                            env=os.environ | {"BASE": base, "GITHUB_OUTPUT": str(output)},
+                            capture_output=True, text=True, timeout=30)
+    if publication_only is None:
+        assert result.returncode == 1 and "unclassified" in result.stderr
+        assert not output.exists()
+        return
+    assert result.returncode == 0, result.stderr
+    assert output.read_text() == ("analyze=false\n" if publication_only else "analyze=true\n")
+    policy_marker = next(step for step in steps if step.get("name") == "Focused policy needs no installed merge smoke")
+    assert policy_marker["if"] == "steps.changes.outputs.policy_only_merge == 'true'"
+    native = next(step for step in steps if step.get("id") == "changes")
+    output.unlink()
+    result = subprocess.run(["bash", "-e", "-c", native["run"]], cwd=tmp_path,
+                            env=os.environ | {"BASE": base, "EVENT": "push", "RUNNER_TEMP": str(tmp_path),
+                                              "GITHUB_OUTPUT": str(output)},
+                            capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stderr
+    flags = output.read_text().splitlines() if output.exists() else []
+    assert ("policy_only_merge=true" in flags) == policy_only
+    assert ("guest_verifier_only_merge=true" in flags) == (paths == ["proxy/examples/verify_guest_oci.rs"])
+    assert ("gateway_tests=true" in flags) == (paths == ["proxy/src/host_execution/gateway/tests.rs"])
+
+
+@pytest.mark.parametrize(("selector", "marker", "consumer", "checks", "expected"), [
+    ("success", "static", None, [], "true"),
+    ("success", "skipped", None, [], "false"),
+    ("success", None, None, [], "false"),
+    ("failure", "static", None, [], "false"),
+    (None, None, None, [], "false"),
+    ("success", "policy", None, [], "false"),
+    ("success", "policy", "failure", ["success", "skipped", "skipped", "skipped"], "false"),
+    ("success", "policy", "success", ["skipped", "skipped", "skipped", "skipped"], "false"),
+    ("success", "policy", "success", ["success", "skipped", "skipped"], "false"),
+    ("success", "policy", "success", ["success", "failure", "skipped", "skipped"], "false"),
+    ("success", "policy", "success", ["success", "skipped", "skipped", "skipped"], "true"),
+    ("success", "policy", "success", ["skipped", "success", "success", "skipped"], "true"),
+    ("success", "policy", "success", ["skipped", "skipped", "skipped", "success"], "true"),
+    ("success", "policy", "success", ["skipped", "skipped", "skipped", "failure"], "false"),
+    ("success", "verifier", None, [], "false"),
+    ("success", "verifier", "success", [], "false"),
+    ("success", "verifier", "success", ["success"], "false"),
+    ("success", "verifier", "success", ["failure", "success"], "false"),
+    ("success", "verifier", "success", ["success", "failure"], "false"),
+    ("success", "verifier", "failure", ["success", "success"], "false"),
+    ("success", "verifier", "success", ["success", "success"], "true"),
+    ("success", "gateway", None, [], "false"),
+    ("success", "gateway", "success", ["skipped"], "false"),
+    ("success", "gateway", "failure", ["success"], "false"),
+    ("success", "gateway", "success", ["success"], "true"),
+])
+def test_blackbox_checks_attested_native_push_before_skipping(tmp_path, selector, marker, consumer, checks, expected):
+    workflow = yaml.safe_load((ROOT / ".github/workflows/blackbox.yml").read_text())
+    jobs = workflow["jobs"]
+    witness = jobs["merge-scope"]["steps"][0]
+    notification = jobs["claude-event"]
+    assert notification["needs"] == "merge-scope"
+    assert "!cancelled()" in notification["if"]
+    assert "github.event_name != 'workflow_run'" in notification["if"]
+    assert "needs.merge-scope.result == 'success'" in notification["if"]
+    assert "needs.merge-scope.outputs.skip_merge_smoke != 'true'" in notification["if"]
+    markers = {"policy": "Focused policy needs no installed merge smoke",
+               "verifier": "Guest verifier changes need no installed merge smoke",
+               "gateway": "Gateway fixture changes need no installed merge smoke"}
+    step = {"name": markers.get(marker, "Static publication needs no native smoke"),
+            "conclusion": "skipped" if marker == "skipped" else "success"}
+    job_rows = [{"name": "Select affected native builds and tests",
+                 "conclusion": selector, "steps": [step] if marker else []}]
+    if consumer and marker == "policy":
+        names = ["Test budget enforcement and Agent API boundaries", "Test the affected circuit implementation",
+                 "Test circuit enforcement, reload and recovery against the built proxy",
+                 "Test the affected policy implementation"]
+        job_rows.append({"name": "Affected proxy control contracts", "conclusion": consumer,
+                         "steps": [{"name": name, "conclusion": status} for name, status in zip(names, checks)]})
+    if consumer and marker == "verifier":
+        names = ["Build and test the guest archive verifier", "Check OCI layout verification and extraction"]
+        job_rows.append({"name": "Guest archive verifier contracts", "conclusion": consumer,
+                         "steps": [{"name": name, "conclusion": status} for name, status in zip(names, checks)]})
+    if consumer and marker == "gateway":
+        job_rows.append({"name": "Linux host gateway tests", "conclusion": consumer,
+                         "steps": [{"name": "Test the Linux host gateway", "conclusion": status} for status in checks]})
+    response = tmp_path / "jobs.json"
+    response.write_text(json.dumps({"jobs": job_rows}))
+    github = tmp_path / "gh"
+    github.write_text('''#!/bin/sh
+set -eu
+test "$1" = api
+test "$2" = 'repos/craigbalding/safeyolo/actions/runs/15/attempts/2/jobs?per_page=100'
+test "$3" = --jq
+if test "$FIXTURE_LOOKUP_FAILURE" = true; then exit 1; fi
+exec jq -r "$4" "$FIXTURE_JOBS"
+''')
+    github.chmod(0o755)
+    output = tmp_path / "scope-output"
+    env = os.environ | {"PATH": f"{tmp_path}:{os.environ['PATH']}", "FIXTURE_JOBS": str(response),
+                        "FIXTURE_LOOKUP_FAILURE": str(selector is None).lower(),
+                        "GITHUB_OUTPUT": str(output), "GITHUB_REPOSITORY": "craigbalding/safeyolo",
+                        "PUSH_RUN": "15", "PUSH_ATTEMPT": "2"}
+    result = subprocess.run(["bash", "-e", "-c", witness["run"]], env=env,
+                            capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stderr
+    assert output.read_text() == f"skip_merge_smoke={expected}\n"
+    if selector is None:
+        assert "Keep native merge smoke" in result.stderr

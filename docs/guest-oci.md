@@ -650,6 +650,10 @@ Package-only hosted macOS checks do not qualify as VZ guest proof. A qualifying
 result is reused; the same test need not run at both ends of quarantine.
 A missing or failed latest platform result holds promotion with a visible reason.
 No product rebuild, repackaging or OCI metadata rewrite occurs during promotion.
+The workflow checks current eligibility before building the native verifier.
+Held and unchanged selections skip that build. The check writes no receipt or
+channel tag. The promotion command rechecks live state and records its decision.
+The verifier build runs before registry login and without package-write credentials.
 
 Before moving `compat-v1`, the guard verifies every staged archive again,
 rechecks the current channel and pause state, rejects replacement of a newer
@@ -1041,14 +1045,15 @@ reads the index and every referenced child, config and archive from the layout;
 it writes no tags or installed state.
 
 ```sh
-cargo run --locked --manifest-path proxy/Cargo.toml --example verify_guest_oci -- \
+cargo run --locked --manifest-path proxy/Cargo.toml --package safeyolo-guest-archive \
+  --example verify_guest_oci_archive -- \
   /path/to/oci-layout sha256:<release-index-digest> v1
 ```
 
 Success prints each verified consumer platform, child digest, archive digest
 and size, then the index digest, guest version and compatibility. Invalid
 content produces a nonzero exit. Focused unit checks run with
-`cargo test --locked --manifest-path proxy/Cargo.toml --lib guest_oci::tests`.
+`cargo test --locked --manifest-path proxy/Cargo.toml --package safeyolo-guest-archive --lib guest_oci::tests`.
 These checks establish the source contract, not public GHCR transfer, archive
 extraction, installed startup or an unchanged-host G1/G2 update journey.
 

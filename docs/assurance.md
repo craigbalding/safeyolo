@@ -12,23 +12,24 @@ symbols. After parsing source, the checker resolves those symbols. It qualifies
 same-named Rust methods by their inherent implementation type and reports stale
 or duplicate symbols instead of silently dropping them.
 
-The [checked-in snapshot](../tools/assurance/accepted.json) binds the independently
-accepted map, workflow and acceptance-tool lock listed below. Only those three
-control hashes were corrected. The product source revision, extracted functions,
-operations and dependency/build input baseline remain unchanged. The map still
+The [checked-in snapshot](../tools/assurance/accepted.json) binds the trusted
+checker and the independently accepted map, workflow and acceptance-tool lock
+listed below. A control-pin correction keeps the product source revision,
+extracted functions, operations and dependency/build input baseline unchanged. The map still
 contains symbols for removed Python runtime files. The snapshot's
 `source_revision` identifies its extraction input; it does not track current
 master. These limits prevent treating the retained snapshot as current product
 acceptance. The checker continues to report source drift and stale symbols;
 they must not be waived by generating another snapshot.
 
-| Corrected control | Exact accepted input and independent acceptance |
+| Control | Bound source and review |
 | --- | --- |
+| Checker | [Rust source and build-input selector](../tools/assurance/check.py), including the moved guest OCI library and its Cargo manifest under [#1944](https://github.com/craigbalding/safeyolo/issues/1944) |
 | Map | [PR #1366 at ce6fbf06](https://github.com/craigbalding/safeyolo/pull/1366/commits/ce6fbf06bd47921b87f02637cd4c726937f7c851), [parser repair acceptance](https://github.com/craigbalding/safeyolo/issues/1365#issuecomment-6584281948); the preceding library inventory has [PR #1295 acceptance](https://github.com/craigbalding/safeyolo/issues/856#issuecomment-6497525151) |
 | Workflow | [PR #1078 at 4b0a6a0a](https://github.com/craigbalding/safeyolo/pull/1078/commits/4b0a6a0a76af168cb7036f5c2abb2acbd7164eb2), [artifact action acceptance](https://github.com/craigbalding/safeyolo/issues/1077#issuecomment-6216983788) |
 | Tool lock | [PR #1853 lockfile at 7607eb1a](https://github.com/craigbalding/safeyolo/blob/7607eb1a0865d8ddf9bf17f6bcc6ade4e15153b5/tools/acceptance/uv.lock), filelock 4.3.0 with [independent frozen-environment and cache/lock proof](https://github.com/craigbalding/safeyolo/pull/1853#issuecomment-7426375037); retains [PR #1703's wcmatch security repair](https://github.com/craigbalding/safeyolo/commit/1bc166a9b8001dffd2b365dc7637bcb3b10b43d0) and the [trusted PyYAML input from PR #1586](https://github.com/craigbalding/safeyolo/pull/1586) |
 
-Each corrected hash identifies the exact file bytes at its linked revision.
+Each control hash identifies the exact bytes of its bound file.
 This control-pin correction does not promote the product baseline. Wider
 [#837](https://github.com/craigbalding/safeyolo/issues/837)
 and [#838](https://github.com/craigbalding/safeyolo/issues/838) work remains deferred.
@@ -172,12 +173,15 @@ PR or issue review link gives Sylab a source for the health update.
 
 ## Current enforcement boundary
 
-[The PR workflow](../.github/workflows/proxy-assurance.yml) checks the exact
-candidate head with base-revision controls and publishes both reports.
-Candidate changes to the checker, rules, map, snapshot, Semgrep ignore file,
-acceptance-tool inputs, workflow files or assurance tests are proposed control
-changes. The job reads those controls from the base checkout. It never executes
-candidate source, dependencies or build scripts. It requests only
+[The PR workflow](../.github/workflows/proxy-assurance.yml) compares the exact
+base and candidate trees. A complete change to regular site publication files
+can skip proxy drift analysis. Classified changes that affect other inputs use
+the base-revision controls and publish both reports. An incomplete comparison
+or an unclassified input fails before analysis. Candidate changes to the
+checker, rules, map, snapshot, Semgrep ignore file, acceptance-tool inputs,
+workflow files or assurance tests are proposed control changes. The job reads
+those controls from the base checkout. It never executes candidate source,
+dependencies or build scripts. It requests only
 `contents: read` and no approval or release credentials.
 
 The workflow and [CODEOWNERS](../.github/CODEOWNERS) files alone do not enforce

@@ -41,6 +41,17 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
+      - name: Require a complete classified change
+        id: classify-change
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -o pipefail
+          git show "$BASE:scripts/select_ci_checks.py" |
+            python3 -I - --event pull_request --base "$BASE" --head "$HEAD" --output /dev/null
+          python3 scripts/select_ci_checks.py --event pull_request \
+            --base "$BASE" --head "$HEAD" --output /dev/null
       - name: Install the pinned Rust toolchain
         working-directory: proxy
         run: |
