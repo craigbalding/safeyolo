@@ -191,6 +191,7 @@ class P2Fixture:
         handler.end_headers()
         peer = Peer(handler.connection, client=False, compressed=False)
         observation = {"marker": marker, "tls": isinstance(handler.connection, ssl.SSLSocket)}
+        client_closed = False
         try:
             opcode, payload = peer.receive()
             observation["client"] = payload.decode() if opcode == 1 else None
@@ -200,10 +201,17 @@ class P2Fixture:
             close_opcode, _ = peer.receive()
             if close_opcode != 8:
                 raise ValueError("P2 WebSocket client did not close")
-            peer.close()
-            observation["status"] = "complete"
+            client_closed = True
         except (OSError, EOFError, UnicodeDecodeError, ValueError) as error:
             observation["status"] = f"failed: {error}"
         finally:
             with self.lock:
-                self.websockets.append(observation)
+                # A reader after the close reply must see its final result.
+                try:
+                    if client_closed:
+                        peer.close()
+                        observation["status"] = "complete"
+                except (OSError, EOFError, UnicodeDecodeError, ValueError) as error:
+                    observation["status"] = f"failed: {error}"
+                finally:
+                    self.websockets.append(observation)

@@ -35,6 +35,7 @@ from sinkhole_parent import Parent  # noqa: E402
 from tests.blackbox import installed_workloads  # noqa: E402
 from tests.blackbox.installed_workloads import owned_ssh, prepare_package, prepare_repository  # noqa: E402
 from tests.blackbox.isolation import installed_workloads as guest  # noqa: E402
+from tests.proxy_contracts.websocket_peer import Peer  # noqa: E402
 
 
 @pytest.fixture
@@ -289,6 +290,65 @@ def test_held_fixture_refuses_invalid_marker_and_unknown_release(tmp_path, kind)
     assert not fixture.streams and not fixture.held_http
     assert not release("invalid")
     assert not release(("p2-" if kind == "sse" else "p4-") + uuid.uuid4().hex)
+
+
+@pytest.mark.parametrize("fail_close", [False, True], ids=["complete", "failed-close"])
+def test_websocket_state_waits_for_close_reply_result(p2_origin, monkeypatch, fail_close):
+    """Pause after the real close reply to check concurrent state publication."""
+    fixture, _ = p2_origin
+    marker = "p2-" + uuid.uuid4().hex
+    replied = threading.Event()
+    resume = threading.Event()
+    attempts = queue.Queue()
+    observations = queue.Queue()
+    lock = fixture.lock
+
+    class ObservedLock:
+        def __enter__(self):
+            if threading.current_thread() is observer:
+                acquired = lock.acquire(blocking=False)
+                attempts.put(acquired)
+                if acquired:
+                    return self
+            lock.acquire()
+            return self
+
+        def __exit__(self, *_args):
+            lock.release()
+
+    def observe():
+        observations.put(fixture.state(marker))
+
+    observer = threading.Thread(target=observe)
+    fixture.lock = ObservedLock()
+    close = Peer.close
+
+    def pause_close(peer, *args, **options):
+        close(peer, *args, **options)
+        if not peer.client:
+            replied.set()
+            assert resume.wait(5), "close reply was not resumed"
+            if fail_close:
+                raise BrokenPipeError("close reply failed")
+
+    monkeypatch.setattr(Peer, "close", pause_close)
+    try:
+        assert guest.websocket(marker, "bbtest", tls=False) == {
+            "scheme": "ws", "client": f"client:{marker}", "server": f"server:{marker}",
+        }
+        assert replied.wait(5)
+        observer.start()
+        assert attempts.get(timeout=5) is False, "state read entered the close-to-result gap"
+        resume.set()
+        assert observations.get(timeout=5)["websockets"] == [{
+            "marker": marker, "tls": False, "client": f"client:{marker}",
+            "status": "failed: close reply failed" if fail_close else "complete",
+        }]
+    finally:
+        resume.set()
+        if observer.ident is not None:
+            observer.join(timeout=5)
+            assert not observer.is_alive()
 
 
 def test_wss_reaches_the_owned_tls_peer_through_connect(tmp_path, monkeypatch):
