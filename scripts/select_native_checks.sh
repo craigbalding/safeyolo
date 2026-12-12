@@ -3,7 +3,7 @@
 set -e
 
 full_selection() {
-  for check in rust guest macos linux policy_tests coord_tests project_tests project_launch_tests; do echo "$check=true" >> "$GITHUB_OUTPUT"; done
+  for check in rust guest macos linux policy_tests policy_unit_tests coord_tests project_tests project_launch_tests; do echo "$check=true" >> "$GITHUB_OUTPUT"; done
 }
 fail_selection() {
   echo "Cannot select native checks: $*" >&2
@@ -88,7 +88,8 @@ elif [ "$?" -ne 1 ]; then
   echo 'ERROR: changed-path matcher failed' >&2
   exit 2
 fi
-policy_paths='proxy/src/policy/budgets\.rs$|tests/proxy_contracts/test_(agent_api_budgets|connect_budgets|operator_budgets)\.py$'
+policy_paths='proxy/src/policy/(budgets|evaluation|error|matching|values)\.rs$|proxy/src/policy\.rs$|tests/proxy_contracts/test_(agent_api_budgets|connect_budgets|operator_budgets)\.py$'
+policy_unit_paths='proxy/src/policy/(budgets|evaluation|error|matching|values|tests)\.rs$'
 coord_source_paths='proxy/coord(-client)?/'
 coord_paths="$coord_source_paths|cli/tests/test_coord_mcp_adapter\.py$|tests/proxy_contracts/test_work_timeline\.py$"
 focused_controls=true
@@ -107,7 +108,7 @@ while IFS= read -r path; do
     */Cargo.toml|*/Cargo.lock|.cargo/*|rust-toolchain*|proxy/rust-toolchain.toml|scripts/rust_build_identity.rs|scripts/cargo_with_space.sh|scripts/native_package.sh|.github/workflows/proxy-rust.yml|.github/workflows/guest-test-inputs.yml)
       full_selection; exit 0 ;;
   esac
-  if [[ "$path" =~ ^($policy_paths|$circuit_paths|$circuit_unit_paths) ]]; then
+  if [[ "$path" =~ ^($policy_paths|$policy_unit_paths|$circuit_paths|$circuit_unit_paths) ]]; then
     policy_selected=true
   elif [[ "$path" =~ ^($coord_paths) ]]; then
     coord_selected=true
@@ -116,7 +117,10 @@ while IFS= read -r path; do
     focused_controls=false
   fi
   case "$path" in
-    proxy/src/policy/budgets.rs|proxy/src/policy/circuit_settings.rs|proxy/src/circuits/*) policy_source=true ;;
+    proxy/src/policy/error.rs|proxy/src/policy/matching.rs|proxy/src/policy/values.rs) focused_controls=false ;;
+  esac
+  case "$path" in
+    proxy/src/policy/budgets.rs|proxy/src/policy/evaluation.rs|proxy/src/policy/circuit_settings.rs|proxy/src/circuits/*) policy_source=true ;;
   esac
   case "$path" in
     proxy/src/project/reconciliation.rs) project_source=true ;;
@@ -130,6 +134,11 @@ while IFS= read -r path; do
   esac
 done < "$native_paths"
 # A shared edit can broaden compilation without removing affected tests.
+if grep -Eq "^($policy_unit_paths)" "$native_paths"; then
+  echo 'policy_unit_tests=true' >> "$GITHUB_OUTPUT"
+elif [ "$?" -ne 1 ]; then
+  echo 'ERROR: changed-path matcher failed' >&2; exit 2
+fi
 if grep -Eq "^($policy_paths)" "$native_paths"; then
   echo 'policy_tests=true' >> "$GITHUB_OUTPUT"
 elif [ "$?" -ne 1 ]; then

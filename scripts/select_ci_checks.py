@@ -12,6 +12,7 @@ GENERAL_CHECKS = ("cli", "addons", "lint", "site", "codeql_tests")
 CHECKS = (*GENERAL_CHECKS, "native_input_tests")
 NATIVE_INPUT_TESTS = {
     ".github/workflows/host-executor.yml",
+    ".github/workflows/native-validation-recheck.yml",
     ".github/workflows/proxy-rust.yml",
     "scripts/select_ci_checks.py",
     "scripts/select_native_checks.sh",

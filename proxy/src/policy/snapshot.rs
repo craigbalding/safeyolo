@@ -96,12 +96,11 @@ impl Policy {
             "/".to_owned(),
         )]);
         for rule in self
-            .rules
-            .iter()
-            .chain(&after.rules)
-            .filter(|rule| matches!(rule.action, super::Action::Network))
+            .evaluation
+            .network_conditions()
+            .chain(after.evaluation.network_conditions())
         {
-            let host = rule.resource.strip_suffix("/*").unwrap_or(&rule.resource);
+            let host = rule.resource.strip_suffix("/*").unwrap_or(rule.resource);
             let host = if host.contains(['*', '?', '[']) {
                 host.replace('*', "safeyolo-assessment")
                     .replace('?', "x")
@@ -109,11 +108,10 @@ impl Policy {
             } else {
                 host.to_owned()
             };
-            let ports = rule.condition.ports.clone().unwrap_or_else(|| vec![443]);
+            let ports = rule.ports.map(<[_]>::to_vec).unwrap_or_else(|| vec![443]);
             let methods = rule
-                .condition
                 .methods
-                .clone()
+                .map(<[_]>::to_vec)
                 .unwrap_or_else(|| vec!["GET".into()]);
             for port in ports {
                 for method in &methods {
@@ -124,9 +122,8 @@ impl Policy {
                         host.clone(),
                         port,
                         method.clone(),
-                        rule.condition
-                            .path_prefix
-                            .clone()
+                        rule.path_prefix
+                            .map(str::to_owned)
                             .unwrap_or_else(|| "/".into()),
                     ));
                 }

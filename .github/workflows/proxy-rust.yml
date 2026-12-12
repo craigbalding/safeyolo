@@ -178,6 +178,7 @@ jobs:
       project_tests: ${{ steps.changes.outputs.project_tests }}
       project_launch_tests: ${{ steps.changes.outputs.project_launch_tests }}
       policy_tests: ${{ steps.changes.outputs.policy_tests }}
+      policy_unit_tests: ${{ steps.changes.outputs.policy_unit_tests }}
       circuit_tests: ${{ steps.changes.outputs.circuit_tests }}
       circuit_unit_tests: ${{ steps.changes.outputs.circuit_unit_tests }}
       coord_tests: ${{ steps.changes.outputs.coord_tests }}
@@ -421,7 +422,7 @@ jobs:
           --platform linux-amd64 --profile production --revision "$SAFEYOLO_BUILD_REVISION" \
           --branch "$DEFAULT_BRANCH" --output "$RUNNER_TEMP/policy-input"
     - name: Restore Rust dependency cache
-      if: steps.policy_runtime.outputs.reused != 'true' || needs.native-changes.outputs.circuit_unit_tests == 'true'
+      if: steps.policy_runtime.outputs.reused != 'true' || needs.native-changes.outputs.circuit_unit_tests == 'true' || needs.native-changes.outputs.policy_unit_tests == 'true'
       uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
       with:
         cmd-format: bash "${{ github.workspace }}/scripts/rust_cache_command.sh" {0}
@@ -431,7 +432,7 @@ jobs:
         cache-bin: false
         cache-on-failure: true
     - name: Use the runner CPUs and warm incremental outputs
-      if: steps.policy_runtime.outputs.reused != 'true' || needs.native-changes.outputs.circuit_unit_tests == 'true'
+      if: steps.policy_runtime.outputs.reused != 'true' || needs.native-changes.outputs.circuit_unit_tests == 'true' || needs.native-changes.outputs.policy_unit_tests == 'true'
       run: |
         if [[ "$RUNNER_OS" == macOS ]]; then cpus=$(sysctl -n hw.logicalcpu); else cpus=$(nproc); fi
         printf 'CARGO_BUILD_JOBS=%s\nCARGO_INCREMENTAL=1\n' "${CARGO_BUILD_JOBS:-$cpus}" >> "$GITHUB_ENV"
@@ -457,6 +458,9 @@ jobs:
       run: |
         scripts/cargo_with_space.sh build --release --locked --manifest-path proxy/Cargo.toml --bin safeyolo-proxy --message-format=json > "$RUNNER_TEMP/policy-build.json"
         jq -sc '[.[] | select(.reason == "compiler-artifact" and (.package_id | startswith("path+"))) | {kind: .target.kind, name: .target.name, fresh}] | {total: length, targets: .[:64]}' "$RUNNER_TEMP/policy-build.json"
+    - name: Test the affected policy implementation
+      if: needs.native-changes.outputs.policy_unit_tests == 'true'
+      run: scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/src/policy/Cargo.toml
     - name: Test budget enforcement and Agent API boundaries
       if: needs.native-changes.outputs.policy_tests == 'true'
       env:
@@ -547,6 +551,9 @@ jobs:
       run: |
         scripts/cargo_with_space.sh build --release --locked --manifest-path proxy/Cargo.toml --bin safeyolo-coord --bin safeyolo --bin safeyolo-proxy --message-format=json > "$RUNNER_TEMP/coord-build.json"
         jq -sc '[.[] | select(.reason == "compiler-artifact" and (.package_id | startswith("path+"))) | {kind: .target.kind, name: .target.name, fresh}] | {total: length, targets: .[:64]}' "$RUNNER_TEMP/coord-build.json"
+    - name: Test the affected policy implementation alongside Coord
+      if: needs.native-changes.outputs.policy_unit_tests == 'true'
+      run: scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/src/policy/Cargo.toml
     - name: Test mixed budget changes against the shared proxy
       if: runner.os == 'Linux' && needs.native-changes.outputs.policy_tests == 'true'
       env:
@@ -845,6 +852,9 @@ jobs:
           uv python install 3.12
           uv sync --frozen --group dev --python 3.12
 
+      - name: Validate native workflow contracts before build preparation
+        run: uv run --frozen pytest -q tests/test_proxy_rust_ci_events.py
+
       - name: Install preview test system dependency
         run: |
           sudo apt-get update -qq
@@ -1074,6 +1084,10 @@ jobs:
           SAFEYOLO_RUST_PROXY: ${{ github.workspace }}/proxy/target/release/safeyolo-proxy
         run: uv run --frozen pytest -q tests/proxy_contracts/test_project_launch.py --proxy-backend rust --basetemp "$RUNNER_TEMP/affected-project-launch"
 
+      - name: Test the affected policy implementation after a shared build
+        if: needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.policy_unit_tests == 'true'
+        run: scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/src/policy/Cargo.toml
+
       - name: Test affected budget API and CONNECT contracts with the built proxy
         if: needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.policy_tests == 'true'
         env:
@@ -1224,7 +1238,6 @@ jobs:
             cli/tests/test_sockets.py \
             tests/test_blackbox_harness.py \
             tests/proxy_contracts/test_readiness.py \
-            tests/test_proxy_rust_ci_events.py \
             tests/test_cargo_cache_source_times.py \
             tests/test_linux_share_mount_observations.py \
             tests/test_proxy_cutover_deletion_map.py \

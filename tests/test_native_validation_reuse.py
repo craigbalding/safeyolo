@@ -22,6 +22,7 @@ FLAGS = dict.fromkeys(
         "guest",
         "linux",
         "macos",
+        "policy_unit_tests",
         "policy_tests",
         "coord_tests",
         "project_tests",
@@ -259,13 +260,17 @@ def test_unproved_validation_keeps_normal_jobs(push, case):
     assert push["run"]()[0] == {"reuse_linux": "false", "reuse_macos": "false"}
 
 
-@pytest.mark.parametrize("platform", ["linux", "macos"])
+@pytest.mark.parametrize(("platform", "witness_name"), [
+    ("linux", "Test workflow, fixture, deletion, and blackbox runner boundaries"),
+    ("linux", "Test the affected policy implementation after a shared build"),
+    ("macos", "Verify the native socket relay"),
+])
 @pytest.mark.parametrize(
-    "case", ["missing-step", "skipped-step", "failed-step", "late-step", "failed-job", "duplicate-job"]
+    "case", ["missing-step", "skipped-step", "failed-step", "late-step", "failed-job", "duplicate-job", "duplicate-step"]
 )
-def test_each_platform_requires_its_selected_witnesses(push, platform, case):
+def test_each_platform_requires_its_selected_witnesses(push, platform, witness_name, case):
     job = next(job for job in push["jobs"] if job["name"] == reuse.JOB_NAMES[platform])
-    witness = next(step for step in job["steps"] if step["name"] in reuse.required_witnesses(FLAGS, platform))
+    witness = next(step for step in job["steps"] if step["name"] == witness_name)
     if case == "missing-step":
         job["steps"].remove(witness)
     elif case == "skipped-step":
@@ -278,8 +283,19 @@ def test_each_platform_requires_its_selected_witnesses(push, platform, case):
         job["conclusion"] = "failure"
     elif case == "duplicate-job":
         push["jobs"].append(job)
+    elif case == "duplicate-step":
+        job["steps"].append(witness)
     other = "macos" if platform == "linux" else "linux"
     assert push["run"]()[0] == {f"reuse_{platform}": "false", f"reuse_{other}": "true"}
+
+
+@pytest.mark.parametrize("flag", ["rust", "policy_unit_tests"])
+def test_unselected_policy_witness_keeps_unrelated_validation_reuse(push, flag):
+    push["environment"]["NATIVE_SELECTION"] = json.dumps(FLAGS | {flag: "false"})
+    job = next(job for job in push["jobs"] if job["name"] == reuse.JOB_NAMES["linux"])
+    job["steps"] = [step for step in job["steps"]
+                    if step["name"] != "Test the affected policy implementation after a shared build"]
+    assert push["run"]()[0] == {"reuse_linux": "true", "reuse_macos": "true"}
 
 
 @pytest.mark.parametrize("defect", [

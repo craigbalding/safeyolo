@@ -447,12 +447,14 @@ def test_native_merge_smoke_scope_uses_complete_git_diff(tmp_path, paths, public
     ("failure", "static", None, [], "false"),
     (None, None, None, [], "false"),
     ("success", "policy", None, [], "false"),
-    ("success", "policy", "failure", ["success", "skipped", "skipped"], "false"),
-    ("success", "policy", "success", ["skipped", "skipped", "skipped"], "false"),
-    ("success", "policy", "success", ["success", "skipped"], "false"),
-    ("success", "policy", "success", ["success", "failure", "skipped"], "false"),
-    ("success", "policy", "success", ["success", "skipped", "skipped"], "true"),
-    ("success", "policy", "success", ["skipped", "success", "success"], "true"),
+    ("success", "policy", "failure", ["success", "skipped", "skipped", "skipped"], "false"),
+    ("success", "policy", "success", ["skipped", "skipped", "skipped", "skipped"], "false"),
+    ("success", "policy", "success", ["success", "skipped", "skipped"], "false"),
+    ("success", "policy", "success", ["success", "failure", "skipped", "skipped"], "false"),
+    ("success", "policy", "success", ["success", "skipped", "skipped", "skipped"], "true"),
+    ("success", "policy", "success", ["skipped", "success", "success", "skipped"], "true"),
+    ("success", "policy", "success", ["skipped", "skipped", "skipped", "success"], "true"),
+    ("success", "policy", "success", ["skipped", "skipped", "skipped", "failure"], "false"),
     ("success", "verifier", None, [], "false"),
     ("success", "verifier", "success", [], "false"),
     ("success", "verifier", "success", ["success"], "false"),
@@ -484,7 +486,8 @@ def test_blackbox_checks_attested_native_push_before_skipping(tmp_path, selector
                  "conclusion": selector, "steps": [step] if marker else []}]
     if consumer and marker == "policy":
         names = ["Test budget enforcement and Agent API boundaries", "Test the affected circuit implementation",
-                 "Test circuit enforcement, reload and recovery against the built proxy"]
+                 "Test circuit enforcement, reload and recovery against the built proxy",
+                 "Test the affected policy implementation"]
         job_rows.append({"name": "Affected proxy control contracts", "conclusion": consumer,
                          "steps": [{"name": name, "conclusion": status} for name, status in zip(names, checks)]})
     if consumer and marker == "verifier":

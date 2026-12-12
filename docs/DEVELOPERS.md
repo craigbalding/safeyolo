@@ -302,8 +302,15 @@ tests also use `SAFEYOLO_COORD_TEST_BINARY` and check its source and profile.
 Cargo compiles every binary in a package for an integration target. An explicit
 `--test` filter alone does not isolate a production proxy build.
 
-An isolated `proxy/src/policy/budgets.rs` edit builds only `safeyolo-proxy`
-and runs the Agent API and CONNECT budget contracts. A Coord client edit runs
+An isolated `proxy/src/policy/budgets.rs` or `evaluation.rs` edit runs the
+policy component's private tests, builds only the production proxy, and runs
+the Agent API and CONNECT budget contracts. It does not compile the proxy's
+unit-test executable, Coord, the guest command or guest packages.
+A policy component test edit runs only that component's tests. Budget API,
+CONNECT and operator journey edits reuse a verified matching proxy when
+available; that route invokes no Cargo. Shared scalar and resource matchers
+retain the broader proxy qualification because schema and service callers
+also use them. A Coord client edit runs
 the client library tests and the matching wire journeys. Website content adds
 its site check without changing the affected native route. Shared build inputs
 and mixed native changes retain the wider selected checks. Unknown paths fail
@@ -448,6 +455,35 @@ After a production edit, check the shipping callers separately:
 SAFEYOLO_CARGO_SPACE_POLL_SECONDS=1 \
   scripts/cargo_with_space.sh check --locked --manifest-path proxy/Cargo.toml --bins
 ```
+
+### Focused policy and budget checks
+
+The `safeyolo-policy` crate owns rule matching, addon precedence and the shared
+budget counters. Its rules and counters remain private. The proxy composes
+policy loading, managed feeds, service routes and delegated run authority.
+From the repository root, use Rust 1.94.0 and a compatible Cargo target:
+
+```sh
+CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 \
+  scripts/cargo_with_space.sh test --locked --manifest-path proxy/src/policy/Cargo.toml
+```
+
+After a production edit, build the composed proxy and run the existing wire
+contracts. The following commands use a development binary. Set
+`CARGO_TARGET_DIR` to the compatible target before the build:
+
+```sh
+CARGO_PROFILE_DEV_DEBUG=0 \
+  scripts/cargo_with_space.sh build --locked --manifest-path proxy/Cargo.toml --bin safeyolo-proxy
+SAFEYOLO_RUST_PROXY="$CARGO_TARGET_DIR/debug/safeyolo-proxy" \
+  uv run --frozen pytest -q tests/proxy_contracts/test_agent_api_budgets.py \
+    tests/proxy_contracts/test_connect_budgets.py tests/proxy_contracts/test_operator_budgets.py
+```
+
+For a journey-only edit, run the second command with the existing matching
+proxy. No Rust build is needed. The retained Rust policy and budget integration
+targets cover the loader's canonical schema, task composition and state reuse.
+Shared interface changes retain their affected caller checks.
 
 ### Focused audit, circuit, archive and boot checks
 

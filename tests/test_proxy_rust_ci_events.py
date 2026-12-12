@@ -27,6 +27,17 @@ def rust_workflow() -> dict:
     return yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
 
 
+def test_native_workflow_contracts_run_once_before_build_preparation():
+    steps = rust_workflow()["jobs"]["focused-pr"]["steps"]
+    selected = [step for step in steps if "tests/test_proxy_rust_ci_events.py" in step.get("run", "")]
+    assert len(selected) == 1
+    early = selected[0]
+    assert early["name"] == "Validate native workflow contracts before build preparation"
+    setup = next(step for step in steps if step.get("name") == "Install the native CLI test environment")
+    preparation = next(step for step in steps if step.get("name") == "Install preview test system dependency")
+    assert steps.index(setup) < steps.index(early) < steps.index(preparation)
+
+
 def executor_workflow() -> dict:
     return yaml.safe_load(WORKFLOW.with_name("host-executor.yml").read_text(encoding="utf-8"))
 
@@ -1271,7 +1282,7 @@ def test_platform_changes_add_relevant_macos_checks_without_full_contract_matrix
     assert "needs" not in jobs["native-changes"]
     assert set(jobs["native-changes"]["outputs"]) == {
         "rust", "linux", "macos", "guest", "executor", "hyperlight", "storage_components_only", "storage_callers", "policy",
-        "coord", "coord_source", "policy_tests", "policy_source", "circuit_tests", "circuit_unit_tests",
+        "coord", "coord_source", "policy_tests", "policy_unit_tests", "policy_source", "circuit_tests", "circuit_unit_tests",
         "coord_tests", "project",
         "project_source", "project_tests", "project_launch_tests", "guest_verifier", "gateway_tests",
         "reuse_linux", "reuse_macos", "reuse_hyperlight", "pending_ubuntu", "pending_macos",
@@ -1478,14 +1489,14 @@ def test_linux_build_environment_uses_runner_cpus_and_incremental_compilation(tm
     ("proxy/tests/fixtures/host_execution/package.json", {"rust": "true", "executor": "true"}, "available"),
     ("scripts/build_host_executor.py", {"executor": "true"}, "available"),
     ("scripts/build_host_packages.py", {"executor": "true"}, "available"),
-    ("scripts/rust_build_identity.rs", dict.fromkeys(("rust", "guest", "macos", "linux", "executor", "policy_tests", "coord_tests", "project_tests", "project_launch_tests"), "true"), "available"),
-    ("proxy/rust-toolchain.toml", dict.fromkeys(("hyperlight", "rust", "guest", "macos", "linux", "executor", "policy_tests", "coord_tests", "project_tests", "project_launch_tests"), "true"), "available"),
+    ("scripts/rust_build_identity.rs", dict.fromkeys(("rust", "guest", "macos", "linux", "executor", "policy_tests", "policy_unit_tests", "coord_tests", "project_tests", "project_launch_tests"), "true"), "available"),
+    ("proxy/rust-toolchain.toml", dict.fromkeys(("hyperlight", "rust", "guest", "macos", "linux", "executor", "policy_tests", "policy_unit_tests", "coord_tests", "project_tests", "project_launch_tests"), "true"), "available"),
     ("docs/host-operations.md", {"executor": "true"}, "available"),
     ("cli/src/safeyolo/agent_context/skills/safeyolo/scripts/host-operation.py", {"executor": "true"}, "available"),
     ("tests/test_host_executor_archive.py", {"executor": "true"}, "available"),
     ("LICENSE", {"executor": "true"}, "available"),
-    (".cargo/config.toml", dict.fromkeys(("hyperlight", "rust", "guest", "macos", "linux", "executor", "policy_tests", "coord_tests", "project_tests", "project_launch_tests"), "true"), "available"),
-    ("rust-toolchain.toml", dict.fromkeys(("hyperlight", "rust", "guest", "macos", "linux", "executor", "policy_tests", "coord_tests", "project_tests", "project_launch_tests"), "true"), "available"),
+    (".cargo/config.toml", dict.fromkeys(("hyperlight", "rust", "guest", "macos", "linux", "executor", "policy_tests", "policy_unit_tests", "coord_tests", "project_tests", "project_launch_tests"), "true"), "available"),
+    ("rust-toolchain.toml", dict.fromkeys(("hyperlight", "rust", "guest", "macos", "linux", "executor", "policy_tests", "policy_unit_tests", "coord_tests", "project_tests", "project_launch_tests"), "true"), "available"),
     ("tests/proxy_contracts/test_native_policy_cli.py", {"rust": "true"}, "available"),
     ("tests/proxy_contracts/test_native_human_cli.py", {"rust": "true"}, "available"),
     ("tests/proxy_contracts/test_first_agent_launch.py", {"rust": "true"}, "available"),
@@ -1494,20 +1505,20 @@ def test_linux_build_environment_uses_runner_cpus_and_incremental_compilation(tm
     ("site/index.md", {}, "available"),
     (".github/workflows/pages.yml", {}, "available"),
     (".github/workflows/host-executor.yml", {"executor": "true"}, "available"),
-    (".github/workflows/proxy-rust.yml", dict.fromkeys(("hyperlight", "rust", "guest", "macos", "linux", "policy_tests", "coord_tests", "project_tests", "project_launch_tests"), "true"), "available"),
-    (".github/workflows/guest-test-inputs.yml", dict.fromkeys(("hyperlight", "rust", "guest", "macos", "linux", "policy_tests", "coord_tests", "project_tests", "project_launch_tests"), "true"), "available"),
+    (".github/workflows/proxy-rust.yml", dict.fromkeys(("hyperlight", "rust", "guest", "macos", "linux", "policy_tests", "policy_unit_tests", "coord_tests", "project_tests", "project_launch_tests"), "true"), "available"),
+    (".github/workflows/guest-test-inputs.yml", dict.fromkeys(("hyperlight", "rust", "guest", "macos", "linux", "policy_tests", "policy_unit_tests", "coord_tests", "project_tests", "project_launch_tests"), "true"), "available"),
     (".github/workflows/ci.yml", {}, "available"),
     ("scripts/rust_cache_command.sh", {"rust": "true", "macos": "true", "executor": "true"}, "available"),
     ("scripts/prune_ci_cargo_cache.py", {"rust": "true", "macos": "true", "executor": "true"}, "available"),
     ("scripts/cargo_cache_source_times.py", {"rust": "true", "macos": "true", "executor": "true"}, "available"),
-    ("scripts/cargo_with_space.sh", dict.fromkeys(("hyperlight", "rust", "guest", "macos", "linux", "executor", "policy_tests", "coord_tests", "project_tests", "project_launch_tests"), "true"), "available"),
+    ("scripts/cargo_with_space.sh", dict.fromkeys(("hyperlight", "rust", "guest", "macos", "linux", "executor", "policy_tests", "policy_unit_tests", "coord_tests", "project_tests", "project_launch_tests"), "true"), "available"),
     ("tests/test_proxy_rust_coord_fixture.py", {"rust": "true"}, "available"),
     ("tests/test_proxy_rust_ci_events.py", {}, "available"),
     ("tests/test_blackbox_harness.py", {}, "available"),
     ("guest/command/src/main.rs", {"guest": "true"}, "available"),
     ("proxy/examples/verify_guest_oci.rs", {"guest_verifier": "true"}, "available"),
     (("proxy/examples/verify_guest_oci.rs", "proxy/src/policy/budgets.rs"),
-     {"guest_verifier": "true", "policy": "true", "policy_source": "true", "policy_tests": "true"}, "available"),
+     {"guest_verifier": "true", "policy": "true", "policy_source": "true", "policy_tests": "true", "policy_unit_tests": "true"}, "available"),
     ("proxy/src/host_execution/gateway/tests.rs", {"gateway_tests": "true"}, "available"),
     (("proxy/src/host_execution/gateway/tests.rs", "proxy/src/host_execution/gateway/task_action_tests.rs"),
      {"gateway_tests": "true"}, "available"),

@@ -252,8 +252,8 @@ impl Controls {
             .is_some_and(|number| {
                 number
                     .to_string()
-                    .parse::<super::BigInt>()
-                    .is_ok_and(|value| value > super::BigInt::from(0))
+                    .parse::<num_bigint::BigInt>()
+                    .is_ok_and(|value| value > num_bigint::BigInt::from(0))
             })
         {
             return Err(invalid(
@@ -636,8 +636,7 @@ impl Policy {
             now_ms,
             Some(self),
         )?;
-        replacement.budgets = self.budgets.clone();
-        replacement.evaluations = self.evaluations.clone();
+        replacement.evaluation.retain_state(&self.evaluation);
         replacement.task = self.task.clone();
         if let Some(native) = &self.native {
             replacement.set_identity_root(native.identity_root.clone());
@@ -709,8 +708,7 @@ impl Policy {
     }
 
     pub(crate) fn retain_runtime_state(&mut self, previous: &Self) {
-        self.budgets = previous.budgets.clone();
-        self.evaluations = previous.evaluations.clone();
+        self.evaluation.retain_state(&previous.evaluation);
         self.task = previous.task.clone();
         if let Some(native) = &previous.native {
             self.set_identity_root(native.identity_root.clone());
@@ -864,7 +862,9 @@ impl Policy {
             path,
             &mut sources,
         );
-        Some(json!({"effective":effective, "sources":sources, "permission_count":self.rules.len()}))
+        Some(
+            json!({"effective":effective, "sources":sources, "permission_count":self.evaluation.permission_count()}),
+        )
     }
 
     pub(crate) fn host_bindings(
@@ -988,7 +988,7 @@ fn validate_authoring(document: &Value) -> Result<()> {
             let agent = super::object(agent, &format!("agents.{name}"))?;
             reject_replaced_fields(agent, &format!("agents.{name}"))?;
             if let Some(egress) = agent.get("egress") {
-                super::egress_effect(egress)?;
+                safeyolo_policy::validate_egress_effect(egress)?;
             }
             validate_hosts(agent.get("hosts"), &format!("agents.{name}.hosts"))?;
             super::evidence::validate_reads(agent.get("evidence_reads"))?;
@@ -1007,7 +1007,7 @@ fn validate_hosts(hosts: Option<&Value>, path: &str) -> Result<()> {
             let fields = super::object(host, &format!("{path}.{name}"))?;
             reject_replaced_fields(fields, &format!("{path}.{name}"))?;
             if let Some(egress) = fields.get("egress") {
-                super::egress_effect(egress)?;
+                safeyolo_policy::validate_egress_effect(egress)?;
             }
         }
     }

@@ -1,6 +1,6 @@
 //! Report and reset the existing shared GCRA state.
 
-use super::{Action, BigInt, Context, Map, Policy, Value, fmt, split_destination};
+use super::{Action, BigInt, Context, Evaluation, Map, Value, fmt, split_destination};
 
 /// Reporting failures retain the source exception category without exposing keys.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -42,7 +42,7 @@ impl fmt::Display for BudgetResetError {
 
 impl std::error::Error for BudgetResetError {}
 
-impl Policy {
+impl Evaluation {
     /// Reset an exact tracker key, or all keys for an absent/falsy resource.
     /// Strings are neither parsed nor matched as patterns. Other truthy scalar
     /// values cannot equal the string keys created by request evaluation.
@@ -73,11 +73,8 @@ impl Policy {
         Ok(())
     }
 
-    pub(super) fn effective_network_budget(&self) -> Option<u64> {
-        match (
-            self.global_budget,
-            self.task.as_ref().and_then(|task| task.global_budget),
-        ) {
+    pub(super) fn effective_network_budget(&self, task: Option<&Self>) -> Option<u64> {
+        match (self.global_budget, task.and_then(|task| task.global_budget)) {
             (Some(baseline), Some(task)) => Some(baseline.min(task)),
             (baseline, task) => baseline.or(task),
         }
@@ -86,7 +83,12 @@ impl Policy {
     /// Report retained keys with the current rules and Python's empty context.
     /// Reads neither consume nor remove counters; old snapshots share the map.
     /// `now_ms` is epoch milliseconds, as in request evaluation.
-    pub fn budget_stats(&self, now_ms: f64) -> Result<Value, BudgetStatsError> {
+    pub fn budget_stats(
+        &self,
+        now_ms: f64,
+        task: Option<&Self>,
+        global_budgets: Value,
+    ) -> Result<Value, BudgetStatsError> {
         if !now_ms.is_finite() {
             return Err(BudgetStatsError::InvalidClock);
         }
@@ -110,7 +112,7 @@ impl Policy {
             let budget = if resource == "__global__" {
                 // Only the network path currently creates aggregate counters.
                 match action {
-                    Action::Network => self.effective_network_budget().map(BigInt::from),
+                    Action::Network => self.effective_network_budget(task).map(BigInt::from),
                     _ => None,
                 }
             } else {
@@ -125,8 +127,8 @@ impl Policy {
                     method: if connect { "CONNECT" } else { "GET" },
                     ..Default::default()
                 };
-                self.matching(action, &context, &format!("{host}/*"))
-                    .or_else(|| self.matching(action, &context, "*"))
+                self.matching(task, action, &context, &format!("{host}/*"))
+                    .or_else(|| self.matching(task, action, &context, "*"))
                     // The Python simple-permission stand-in has no budget.
                     .filter(|rule| !rule.simple())
                     .and_then(|rule| rule.reporting_budget.clone())
@@ -146,13 +148,7 @@ impl Policy {
         result.insert("budgets".into(), Value::Object(usage));
         // An unrelated Any-valued timestamp prevents /policy JSON rendering,
         // but the validated integer budget submap remains reportable.
-        result.insert(
-            "global_budgets".into(),
-            self.baseline
-                .as_ref()
-                .map(|baseline| baseline.value["budgets"].clone())
-                .unwrap_or_else(|| Value::Object(Map::new())),
-        );
+        result.insert("global_budgets".into(), global_budgets);
         Ok(Value::Object(result))
     }
 }
@@ -196,14 +192,13 @@ fn remaining(now_ms: f64, tat: f64, budget: &BigInt) -> Result<BigInt, BudgetSta
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::policy::{Effect, Format, NetworkRequest};
+    use crate::tests::evaluation;
+    use crate::{Effect, NetworkRequest};
 
     #[test]
     fn reset_keeps_other_timestamps_and_does_not_consult_reporting() {
-        let policy = Policy::parse_at(
+        let policy = evaluation(
             r#"{"budgets":{"network:request":1000},"permissions":[{"action":"network:request","resource":"*","effect":"budget","budget":1000}]}"#,
-            Format::Json,
-            1_000_000.,
         ).unwrap();
         for (host, now) in [("first.invalid", 1_000_000.), ("bad:port", 1_000_123.)] {
             assert_eq!(
@@ -225,7 +220,7 @@ mod tests {
             );
         }
         assert_eq!(
-            policy.budget_stats(1_000_123.),
+            policy.budget_stats(1_000_123., None, Value::Object(Map::new())),
             Err(BudgetStatsError::InvalidKey)
         );
         let before = policy.budgets.lock().unwrap().clone();
@@ -244,12 +239,17 @@ mod tests {
         policy
             .reset_budgets(Some(&Value::String("network:request:bad:port".into())))
             .unwrap();
-        assert_eq!(policy.budget_stats(1_000_123.).unwrap()["tracked_keys"], 1);
+        assert_eq!(
+            policy
+                .budget_stats(1_000_123., None, Value::Object(Map::new()))
+                .unwrap()["tracked_keys"],
+            1
+        );
     }
 
     #[test]
     fn invalid_resource_precedes_poisoned_lock_without_exposing_values() {
-        let policy = Policy::unconfigured();
+        let policy = Evaluation::new(None);
         let copy = policy.clone();
         assert!(
             std::panic::catch_unwind(move || {

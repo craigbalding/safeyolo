@@ -332,11 +332,11 @@ def test_verifier_and_gateway_fixtures_select_their_required_jobs(history, paths
     (["proxy/component-tests/circuits/config.rs"], {"circuit_unit_tests", "policy"}, ["policy-control"]),
     (["proxy/tests/circuit_nonfinite_source.json"], {"circuit_unit_tests", "policy"}, ["policy-control"]),
     (["proxy/src/circuits/config.rs", "proxy/src/policy/budgets.rs"],
-     {"circuit_tests", "circuit_unit_tests", "policy_tests", "policy", "policy_source"}, ["policy-control"]),
+     {"circuit_tests", "circuit_unit_tests", "policy_tests", "policy_unit_tests", "policy", "policy_source"}, ["policy-control"]),
     (["proxy/src/policy/circuit_settings.rs", "proxy/src/http.rs"],
      {"circuit_tests", "rust"}, ["focused-pr"]),
     (["tests/proxy_contracts/test_operator_circuits.py", "proxy/Cargo.lock"],
-     {"circuit_tests", "rust", "guest", "macos", "linux", "policy_tests", "coord_tests",
+     {"circuit_tests", "rust", "guest", "macos", "linux", "policy_tests", "policy_unit_tests", "coord_tests",
       "project_tests", "project_launch_tests"}, ["focused-pr", "macos-pr"]),
     (["proxy/src/circuits/config.rs", "unclassified-input"], None, []),
 ])
@@ -377,10 +377,10 @@ def test_circuit_inputs_use_affected_proxy_checks(history, paths, expected, prod
         )):
             for reused in ("true", "false"):
                 condition = step["if"].replace("steps.policy_runtime.outputs.reused", repr(reused))
-                condition = condition.replace("needs.native-changes.outputs.circuit_unit_tests",
-                                              repr(native.get("circuit_unit_tests", "")))
+                for flag in ("circuit_unit_tests", "policy_unit_tests"):
+                    condition = condition.replace(f"needs.native-changes.outputs.{flag}", repr(native.get(flag, "")))
                 assert eval(condition.replace("||", "or"), {"__builtins__": {}}, {}) == (
-                    reused != "true" or "circuit_unit_tests" in expected
+                    reused != "true" or bool({"circuit_unit_tests", "policy_unit_tests"} & expected)
                 )
 
 
@@ -417,7 +417,12 @@ def test_codeql_inputs_select_focused_checks_without_native_producers(history, p
 
 
 @pytest.mark.parametrize("paths,expected", [
-    (["proxy/src/policy/budgets.rs"], {"policy_tests": "true", "policy": "true", "policy_source": "true"}),
+    (["proxy/src/policy/budgets.rs"], {"policy_tests": "true", "policy_unit_tests": "true", "policy": "true", "policy_source": "true"}),
+    (["proxy/src/policy/evaluation.rs"], {"policy_tests": "true", "policy_unit_tests": "true", "policy": "true", "policy_source": "true"}),
+    (["proxy/src/policy/tests.rs"], {"policy_unit_tests": "true", "policy": "true"}),
+    (["proxy/src/policy/matching.rs"], {"policy_tests": "true", "policy_unit_tests": "true", "rust": "true"}),
+    (["proxy/src/policy/values.rs"], {"policy_tests": "true", "policy_unit_tests": "true", "rust": "true"}),
+    (["proxy/src/policy/error.rs"], {"policy_tests": "true", "policy_unit_tests": "true", "rust": "true"}),
     (["tests/proxy_contracts/test_agent_api_budgets.py"], {"policy_tests": "true", "policy": "true"}),
     (["tests/proxy_contracts/test_connect_budgets.py"], {"policy_tests": "true", "policy": "true"}),
     (["tests/proxy_contracts/test_operator_budgets.py"], {"policy_tests": "true", "policy": "true"}),
@@ -429,26 +434,26 @@ def test_codeql_inputs_select_focused_checks_without_native_producers(history, p
     (["proxy/src/trace/lib.rs"], {"storage_components_only": "true", "storage_callers": "true"}),
     (["proxy/component-tests/flow-store/flow_store.rs"], {"storage_components_only": "true", "storage_callers": "false"}),
     (["website/index.html"], {}),
-    (["proxy/src/policy/budgets.rs", "proxy/src/http.rs"], {"rust": "true", "policy_tests": "true"}),
+    (["proxy/src/policy/budgets.rs", "proxy/src/http.rs"], {"rust": "true", "policy_tests": "true", "policy_unit_tests": "true"}),
     (["proxy/coord-client/src/coord_tools.rs", "proxy/src/http.rs"], {"rust": "true", "coord_tests": "true", "macos": "true"}),
-    (["proxy/src/flow_store/Cargo.toml"], dict.fromkeys(("rust", "guest", "macos", "linux", "policy_tests", "coord_tests", "project_tests", "project_launch_tests"), "true")),
+    (["proxy/src/flow_store/Cargo.toml"], dict.fromkeys(("rust", "guest", "macos", "linux", "policy_tests", "policy_unit_tests", "coord_tests", "project_tests", "project_launch_tests"), "true")),
     (["proxy/coord/Cargo.toml"], {"coord_tests": "true", "coord": "true", "coord_source": "true"}),
     (["proxy/coord/Cargo.toml", "proxy/coord/src/main.rs"], {"coord_tests": "true", "coord": "true", "coord_source": "true"}),
-    (["proxy/coord/Cargo.toml", "proxy/Cargo.lock"], dict.fromkeys(("rust", "guest", "macos", "linux", "policy_tests", "coord_tests", "project_tests", "project_launch_tests"), "true")),
+    (["proxy/coord/Cargo.toml", "proxy/Cargo.lock"], dict.fromkeys(("rust", "guest", "macos", "linux", "policy_tests", "policy_unit_tests", "coord_tests", "project_tests", "project_launch_tests"), "true")),
     (["site/index.md"], {}),
-    (["proxy/Cargo.lock"], dict.fromkeys(("rust", "guest", "macos", "linux", "policy_tests", "coord_tests", "project_tests", "project_launch_tests"), "true")),
+    (["proxy/Cargo.lock"], dict.fromkeys(("rust", "guest", "macos", "linux", "policy_tests", "policy_unit_tests", "coord_tests", "project_tests", "project_launch_tests"), "true")),
     (["unclassified-build-input"], None),
     (["scripts/select_ci_checks.py"], {}),
     (["scripts/select_native_checks.sh", "proxy/src/policy/budgets.rs"],
-     {"policy_tests": "true", "policy": "true", "policy_source": "true"}),
+     {"policy_tests": "true", "policy_unit_tests": "true", "policy": "true", "policy_source": "true"}),
     ([".github/workflows/unknown.yml"], None),
     (["scripts/unknown_checker.py"], None),
     (["tests/codeql/unknown.py"], None),
     (["scripts/select_codeql_checks.py", "proxy/src/policy/budgets.rs"],
-     {"policy_tests": "true", "policy": "true", "policy_source": "true"}),
+     {"policy_tests": "true", "policy_unit_tests": "true", "policy": "true", "policy_source": "true"}),
     ([".github/workflows/codeql.yml", "proxy/src/http.rs"], {"rust": "true"}),
     (["tests/test_codeql_selection.py", "host-executor/src/main.rs"], {"rust": "true", "macos": "true", "executor": "true"}),
-    (["host-executor/Cargo.lock"], dict.fromkeys(("rust", "guest", "macos", "linux", "executor", "policy_tests", "coord_tests", "project_tests", "project_launch_tests"), "true")),
+    (["host-executor/Cargo.lock"], dict.fromkeys(("rust", "guest", "macos", "linux", "executor", "policy_tests", "policy_unit_tests", "coord_tests", "project_tests", "project_launch_tests"), "true")),
     ([".github/codeql/codeql-config.yml", "unclassified-build-input"], None),
 ])
 @pytest.mark.parametrize("with_website", [False, True])
@@ -775,9 +780,9 @@ def test_general_only_inputs_pass_both_callers_and_required_guards(history, path
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
 @pytest.mark.parametrize("general_path,native_path,expected", [
-    ("install.sh", "proxy/src/policy/budgets.rs", {"policy_tests": "true", "policy": "true", "policy_source": "true"}),
+    ("install.sh", "proxy/src/policy/budgets.rs", {"policy_tests": "true", "policy_unit_tests": "true", "policy": "true", "policy_source": "true"}),
     (".github/workflows/ci.yml", "proxy/src/policy/budgets.rs",
-     {"policy_tests": "true", "policy": "true", "policy_source": "true"}),
+     {"policy_tests": "true", "policy_unit_tests": "true", "policy": "true", "policy_source": "true"}),
     ("scripts/check_doc_constants.py", "proxy/coord-client/src/coord_tools.rs",
      {"coord_tests": "true", "coord": "true", "coord_source": "true"}),
     ("config/policy.yaml", "proxy/src/http.rs", {"rust": "true"}),
@@ -785,9 +790,9 @@ def test_general_only_inputs_pass_both_callers_and_required_guards(history, path
     ("scripts/check_doc_constants.py", "scripts/build_runsc.sh", {"rust": "true"}),
     ("config/policy.yaml", "scripts/build_host_packages.sh", {"hyperlight": "true", "rust": "true", "macos": "true"}),
     ("scripts/check_doc_constants.py", "scripts/native_package.sh",
-     dict.fromkeys(("hyperlight", "rust", "guest", "macos", "linux", "executor", "policy_tests", "coord_tests", "project_tests", "project_launch_tests"), "true")),
+     dict.fromkeys(("hyperlight", "rust", "guest", "macos", "linux", "executor", "policy_tests", "policy_unit_tests", "coord_tests", "project_tests", "project_launch_tests"), "true")),
     ("scripts/check_doc_constants.py", "proxy/Cargo.lock",
-     dict.fromkeys(("rust", "guest", "macos", "linux", "policy_tests", "coord_tests", "project_tests", "project_launch_tests"), "true")),
+     dict.fromkeys(("rust", "guest", "macos", "linux", "policy_tests", "policy_unit_tests", "coord_tests", "project_tests", "project_launch_tests"), "true")),
     ("config/policy.yaml", "tools/review_evidence.py", {}),
     ("config/policy.yaml", "scripts/select_blackbox_artifacts.py", {}),
 ])
@@ -846,7 +851,7 @@ def test_reuse_tool_edit_keeps_a_mixed_budget_change_focused(history, event):
         target.write_text("candidate\n")
     git(root, "add", ".")
     git(root, "commit", "-qm", "validation reuse tool and budget input")
-    assert run_native(root, base, event) == {"policy": "true", "policy_tests": "true", "policy_source": "true"}
+    assert run_native(root, base, event) == {"policy": "true", "policy_tests": "true", "policy_unit_tests": "true", "policy_source": "true"}
     assert run_general(root, base, event)[0]["native_input_tests"] == "true"
 
 
@@ -945,12 +950,12 @@ def test_classified_mixed_changes_use_both_focused_consumers(history):
     git(root, "commit", "-qm", "classified mixed input")
     assert run_general(root, base)[0] == {
         "cli": "false", "addons": "false", "lint": "true", "site": "true", "codeql_tests": "true", "native_input_tests": "false"}
-    assert run_native(root, base) == {"policy_tests": "true", "policy": "true", "policy_source": "true"}
+    assert run_native(root, base) == {"policy_tests": "true", "policy_unit_tests": "true", "policy": "true", "policy_source": "true"}
 
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
 @pytest.mark.parametrize("policy_input,policy_checks", [
-    ("proxy/src/policy/budgets.rs", {"policy_tests"}),
+    ("proxy/src/policy/budgets.rs", {"policy_tests", "policy_unit_tests"}),
     ("proxy/src/circuits/config.rs", {"circuit_tests", "circuit_unit_tests"}),
     ("proxy/component-tests/circuits/config.rs", {"circuit_unit_tests"}),
 ])
@@ -973,6 +978,7 @@ def test_mixed_policy_and_coord_share_the_proxy_build(history, event, policy_inp
     producer = next(i for i, step in enumerate(steps) if "--bin safeyolo-proxy" in step.get("run", ""))
     test_names = {
         "policy_tests": "Test mixed budget changes against the shared proxy",
+        "policy_unit_tests": "Test the affected policy implementation alongside Coord",
         "circuit_tests": "Test mixed circuit changes against the shared proxy",
         "circuit_unit_tests": "Test the affected circuit implementation alongside Coord",
     }
@@ -981,8 +987,9 @@ def test_mixed_policy_and_coord_share_the_proxy_build(history, event, policy_inp
     for flag, name in test_names.items():
         position, step = next((i, step) for i, step in enumerate(steps) if step.get("name") == name)
         assert position > producer
-        assert step["if"] == f"runner.os == 'Linux' && needs.native-changes.outputs.{flag} == 'true'"
-        if flag != "circuit_unit_tests":
+        platform = "" if flag == "policy_unit_tests" else "runner.os == 'Linux' && "
+        assert step["if"] == f"{platform}needs.native-changes.outputs.{flag} == 'true'"
+        if flag not in {"circuit_unit_tests", "policy_unit_tests"}:
             assert step["env"]["SAFEYOLO_RUST_PROXY"] == "${{ github.workspace }}/proxy/target/release/safeyolo-proxy"
 
 
@@ -1019,7 +1026,7 @@ def test_separate_check_inputs_preserve_focused_native_consumers(history, event,
     assert selected == {"cli": "false", "addons": "false", "lint": "true", "site": "false", "codeql_tests": "false", "native_input_tests": "false"}
     native = run_native(root, base, event)
     if with_budget:
-        assert native == {"policy": "true", "policy_tests": "true", "policy_source": "true"}
+        assert native == {"policy": "true", "policy_tests": "true", "policy_unit_tests": "true", "policy_source": "true"}
         assert native_producers(native, event) == ["policy-control"]
     else:
         assert native == {}
