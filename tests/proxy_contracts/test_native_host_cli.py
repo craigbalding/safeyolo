@@ -1306,6 +1306,7 @@ def test_dead_vz_handle_and_stale_socket_can_be_cleaned_without_signalling_a_liv
     shell.parent.mkdir(parents=True)
     with socket.socket(socket.AF_UNIX) as listener:
         listener.bind(str(shell))
+        listener.listen()
         assert cli(root, "agent", "cleanup", "marker").returncode
         assert socket_path.exists() and path.exists()
     assert value(cli(root, "agent", "cleanup", "marker"))["runtime_state"] == "stopped"

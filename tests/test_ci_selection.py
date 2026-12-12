@@ -630,6 +630,29 @@ def test_site_only_keeps_required_contexts_without_product_setup(history, event,
         assert all("needs.ci-changes.outputs." in step["if"] for step in steps[1:])
 
 
+@pytest.mark.parametrize("event", ["pull_request", "push"])
+@pytest.mark.parametrize(("filename", "job"), [
+    ("test_agent_api_budgets.py", "policy-control"),
+    ("test_connect_budgets.py", "policy-control"),
+    ("test_operator_budgets.py", "policy-control"),
+    ("test_native_help.py", "native-process-contracts"),
+    ("test_native_host_cli.py", "native-process-contracts"),
+    ("test_native_human_cli.py", "native-process-contracts"),
+])
+def test_focused_native_contract_does_not_run_general_product_suites(history, event, filename, job):
+    root, base = history
+    changed = root / "tests" / "proxy_contracts" / filename
+    changed.parent.mkdir(parents=True)
+    changed.write_text("candidate\n")
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "test-only change")
+
+    selected, _ = run_general(root, base, event)
+    assert {name for name, enabled in selected.items() if enabled == "true"} == {"lint"}
+    assert admitted_addon_steps(selected, event) == []
+    assert native_producers(run_native(root, base, event), event) == [job]
+
+
 def test_pr_diff_excludes_upstream_only_executor_edit_but_push_retains_it(history):
     root, base = history
     git(root, "checkout", "-qb", "website-pr")
@@ -664,7 +687,7 @@ def test_explicit_integration_triggers_keep_full_coverage(history, event):
 @pytest.mark.parametrize("event", ["push", "pull_request"])
 @pytest.mark.parametrize("case", ["missing-base", "zero-base", "unreadable-diff", "unclassified", "unclassified-script",
                                   "shared-before-unknown", "unknown-before-shared", "unclassified-manifest",
-                                  "general-ci-unknown", "executor-workflow-unknown", "fuzz-helper", "fuzz-config",
+                                  "general-ci-unknown", "executor-workflow-unknown", "native-contract-unknown", "fuzz-helper", "fuzz-config",
                                   "command-centre-input", "agent-skill", "nested-input"])
 def test_unknown_comparison_or_scope_fails_selectors_and_required_checks(history, event, case):
     root, base = history
@@ -682,6 +705,8 @@ def test_unknown_comparison_or_scope_fails_selectors_and_required_checks(history
     if case == "executor-workflow-unknown":
         paths.extend([".github/workflows/host-executor.yml", "proxy/src/policy/budgets.rs",
                       ".github/workflows/unclassified-ci-fixture.yml"])
+    if case == "native-contract-unknown":
+        paths.extend(["tests/proxy_contracts/test_native_host_cli.py", "unclassified-build-input"])
     unknown_owned_directory = {
         "fuzz-helper": "fuzz/unclassified.py",
         "fuzz-config": ".clusterfuzzlite/local-secret-override.yaml",
@@ -745,6 +770,7 @@ def test_known_shared_and_component_inputs_keep_their_general_consumers(history,
 @pytest.mark.parametrize("event", ["push", "pull_request"])
 @pytest.mark.parametrize("path", [
     ".github/workflows/host-executor.yml",
+    ".github/workflows/hyperlight-adapter.yml",
     ".github/workflows/blackbox.yml",
     "tests/test_claude_blackbox_events.py",
     "tests/blackbox/controls.toml",
@@ -798,6 +824,7 @@ def test_general_only_inputs_pass_both_callers_and_required_guards(history, path
 @pytest.mark.parametrize("event", ["push", "pull_request"])
 @pytest.mark.parametrize("general_path,native_path,expected", [
     ("install.sh", "proxy/src/policy/budgets.rs", {"policy_tests": "true", "policy_unit_tests": "true", "policy": "true", "policy_source": "true"}),
+    ("config/policy.yaml", "tests/proxy_contracts/test_native_human_cli.py", {"cli_tests": "true"}),
     (".github/workflows/ci.yml", "proxy/src/policy/budgets.rs",
      {"policy_tests": "true", "policy_unit_tests": "true", "policy": "true", "policy_source": "true"}),
     ("scripts/check_doc_constants.py", "proxy/coord-client/src/coord_tools.rs",

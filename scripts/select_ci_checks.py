@@ -21,6 +21,7 @@ NATIVE_INPUT_TESTS = {
     ".github/workflows/host-executor.yml",
     ".github/workflows/native-validation-recheck.yml",
     ".github/workflows/proxy-rust.yml",
+    ".github/workflows/hyperlight-adapter.yml",
     "scripts/select_ci_checks.py",
     "scripts/select_native_checks.sh",
     "tools/reuse_native_validation.py",
@@ -31,6 +32,14 @@ NATIVE_INPUT_TESTS = {
     "tools/review_evidence.py",
     "tests/test_ci_input_reuse.py",
     "tests/test_review_evidence.py",
+}
+FOCUSED_NATIVE_CONTRACTS = {
+    "tests/proxy_contracts/test_agent_api_budgets.py",
+    "tests/proxy_contracts/test_connect_budgets.py",
+    "tests/proxy_contracts/test_native_help.py",
+    "tests/proxy_contracts/test_native_host_cli.py",
+    "tests/proxy_contracts/test_native_human_cli.py",
+    "tests/proxy_contracts/test_operator_budgets.py",
 }
 CIRCUIT_CONTRACTS = {
     "proxy/tests/circuit_nonfinite_source.json",
@@ -152,6 +161,7 @@ NATIVE_FILES = {
     "scripts/gvisor/portforward.patch", "scripts/gvisor/host-uds-paths.patch",
     "scripts/native_package.sh", "scripts/build_host_packages.sh",
     ".github/workflows/proxy-rust.yml",
+    ".github/workflows/hyperlight-adapter.yml",
     ".github/workflows/guest-test-inputs.yml",
     ".github/workflows/host-executor.yml",
 }
@@ -181,7 +191,7 @@ def select(paths: list[str]) -> dict[str, bool]:
     for path in paths:
         if "\n" in path or "\r" in path:
             raise ValueError(f"unclassified CI input {path!r}; changed-path records require one line per path")
-        if path in PROJECT_CONTRACTS or path in CIRCUIT_CONTRACTS or path in CLUSTERFUZZLITE_INPUTS or (
+        if path in FOCUSED_NATIVE_CONTRACTS or path in PROJECT_CONTRACTS or path in CIRCUIT_CONTRACTS or path in CLUSTERFUZZLITE_INPUTS or (
             path.endswith("_fuzzer.py") and Path(path).parent == Path("fuzz")
         ) or path in COMMAND_CENTRE_INPUTS or path in NESTED_LINUX_INPUTS:
             # Separate workflows and documented acceptance lanes own runtime
