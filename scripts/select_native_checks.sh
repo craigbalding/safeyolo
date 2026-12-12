@@ -88,7 +88,7 @@ elif [ "$?" -ne 1 ]; then
   echo 'ERROR: changed-path matcher failed' >&2
   exit 2
 fi
-policy_paths='proxy/src/policy/(budgets|evaluation)\.rs$|proxy/src/policy\.rs$|tests/proxy_contracts/test_(agent_api_budgets|connect_budgets|operator_budgets)\.py$'
+policy_paths='proxy/src/policy/(budgets|evaluation|error|matching|values)\.rs$|proxy/src/policy\.rs$|tests/proxy_contracts/test_(agent_api_budgets|connect_budgets|operator_budgets)\.py$'
 policy_unit_paths='proxy/src/policy/(budgets|evaluation|error|matching|values|tests)\.rs$'
 coord_source_paths='proxy/coord(-client)?/'
 coord_paths="$coord_source_paths|cli/tests/test_coord_mcp_adapter\.py$|tests/proxy_contracts/test_work_timeline\.py$"

@@ -473,7 +473,8 @@ contracts. The following commands use a development binary. Set
 `CARGO_TARGET_DIR` to the compatible target before the build:
 
 ```sh
-scripts/cargo_with_space.sh build --locked --manifest-path proxy/Cargo.toml --bin safeyolo-proxy
+CARGO_PROFILE_DEV_DEBUG=0 \
+  scripts/cargo_with_space.sh build --locked --manifest-path proxy/Cargo.toml --bin safeyolo-proxy
 SAFEYOLO_RUST_PROXY="$CARGO_TARGET_DIR/debug/safeyolo-proxy" \
   uv run --frozen pytest -q tests/proxy_contracts/test_agent_api_budgets.py \
     tests/proxy_contracts/test_connect_budgets.py tests/proxy_contracts/test_operator_budgets.py
