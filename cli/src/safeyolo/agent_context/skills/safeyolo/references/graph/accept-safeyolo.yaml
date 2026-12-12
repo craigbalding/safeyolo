@@ -734,7 +734,7 @@ nodes:
         - path: proxy/src/coord_rooms/federation.rs
           sha256: b31ae297fa729774a7855868b216e270d4141711f7528123d549ff702c6e4528
         - path: proxy/src/coord_rooms/federation/tests.rs
-          sha256: 4571c76b42f2c8559a653fc73c947504bd054250ffadb02211a421bc4b555adc
+          sha256: b2d203a2a9ffb01ac29491cbe2b80e1533a6c51cd52106a7379c35df4dc54bba
         - path: proxy/src/coord_federation_schema.sql
           sha256: f584ae2f71bf5001e08c3a9398cf232236416f444cffab4b32c111881dd2ebc1
         - path: proxy/src/coord_rooms/membership.rs
