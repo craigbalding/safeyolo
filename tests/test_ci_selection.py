@@ -2086,10 +2086,55 @@ def test_embedded_shell_inputs_admit_their_compiled_contracts(history, event, pa
 
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
+@pytest.mark.parametrize("change", ["owned-paths", "unknown-path", "wildcard", "removed-path", "duplicate",
+                                    "event-types", "schedule", "dispatch"])
+def test_native_admission_additions_preserve_other_triggers(history, event, change):
+    root, _ = history
+    path = root / ".github/workflows/proxy-rust.yml"
+    path.parent.mkdir(parents=True)
+    workflow = yaml.safe_load((ROOT / path.relative_to(root)).read_text())
+    triggers = workflow.get("on", workflow.get(True))
+    embedded = {"install.sh", "contrib/codex-command.sh", "contrib/safeyolo-coord-mcp-launcher.sh", "scripts/native_package.sh"}
+    triggers["pull_request"]["paths"] = [item for item in triggers["pull_request"]["paths"] if item not in embedded]
+    path.write_text(yaml.safe_dump(workflow))
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "native admission base")
+    base = git(root, "rev-parse", "HEAD")
+    if change == "owned-paths":
+        triggers["pull_request"]["paths"].extend(sorted(embedded))
+    elif change == "unknown-path":
+        triggers["pull_request"]["paths"].append("proxy/Cargo.toml")
+    elif change == "wildcard":
+        triggers["pull_request"]["paths"].append("scripts/**")
+    elif change == "removed-path":
+        triggers["pull_request"]["paths"].pop()
+    elif change == "duplicate":
+        triggers["pull_request"]["paths"].extend(sorted(embedded) + ["install.sh"])
+    elif change == "event-types":
+        triggers["pull_request"]["types"] = ["opened"]
+    elif change == "schedule":
+        triggers["schedule"] = [{"cron": "0 12 * * *"}]
+    else:
+        triggers["workflow_dispatch"] = {"inputs": {"extra": {"type": "boolean"}}}
+    path.write_text(yaml.safe_dump(workflow))
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "native admission change")
+    if change == "owned-paths":
+        selected = run_native(root, base, event)
+        assert selected == {}
+        assert native_producers(selected, event) == []
+    else:
+        with pytest.raises(subprocess.CalledProcessError) as failed:
+            run_native(root, base, event)
+        assert "unclassified native workflow header" in failed.value.stderr
+        assert not (root / ".git/native-selection").exists()
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request"])
 @pytest.mark.parametrize("production_edit", [False, True])
 def test_private_proxy_tests_skip_production_preparation(history, event, production_edit):
     root, base = history
-    path = root / "proxy/unit-tests/approvals_pending.rs"
+    path = root / "proxy/tests/unit/approvals_pending.rs"
     path.parent.mkdir(parents=True)
     path.write_text("#[test] fn private_control() {}\n")
     if production_edit:

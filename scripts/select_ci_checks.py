@@ -149,7 +149,7 @@ GENERAL_WORKFLOWS = {
 # Only these inputs reach the native selector's build and contract consumers.
 # General-only inputs must not disable focused routing in a mixed change.
 NATIVE_PREFIXES = (
-    "proxy/src/", "proxy/component-tests/", "proxy/unit-tests/", "proxy/tests/", "proxy/examples/",
+    "proxy/src/", "proxy/component-tests/", "proxy/tests/", "proxy/examples/",
     "proxy/config/", "proxy/data/", "proxy/licenses/", "proxy/tools/", "proxy/vendor/",
     "proxy/coord/", "proxy/coord-client/", "proxy/coord-timeline/", "proxy/github-checks/",
     "proxy/project/", "proxy/python-json/", "proxy/records/",
@@ -374,7 +374,28 @@ def read_native_workflow(revision: str, path: str) -> dict:
         raise ValueError(f"malformed native workflow at {revision}: {path}") from error
     if not isinstance(workflow, dict) or not isinstance(workflow.get("jobs"), dict):
         raise ValueError(f"unclassified native workflow structure at {revision}: {path}")
+    if True in workflow and "on" not in workflow:
+        workflow["on"] = workflow.pop(True)
     return workflow
+
+
+def known_embedded_path_admissions(before: dict, after: dict) -> bool:
+    if not isinstance(before, dict) or not isinstance(after, dict):
+        return False
+    old_pr, new_pr = before.get("pull_request"), after.get("pull_request")
+    if not isinstance(old_pr, dict) or not isinstance(new_pr, dict):
+        return False
+    old_paths, new_paths = old_pr.get("paths"), new_pr.get("paths")
+    if not isinstance(old_paths, list) or not isinstance(new_paths, list):
+        return False
+    if not all(isinstance(path, str) for path in old_paths + new_paths):
+        return False
+    additions = set(new_paths) - set(old_paths)
+    if not additions or not additions <= EMBEDDED_PROXY_INPUTS | {"scripts/native_package.sh"}:
+        return False
+    if len(new_paths) != len(old_paths) + len(additions):
+        return False
+    return before == after | {"pull_request": new_pr | {"paths": [path for path in new_paths if path not in additions]}}
 
 
 def native_workflow_checks(base: str, head: str, event: str) -> dict[str, bool]:
@@ -388,6 +409,8 @@ def native_workflow_checks(base: str, head: str, event: str) -> dict[str, bool]:
     headers = [{key: value for key, value in workflow.items() if key != "jobs"} for workflow in workflows]
     changed_headers = {key for key in headers[0].keys() | headers[1].keys()
                        if headers[0].get(key) != headers[1].get(key)}
+    if "on" in changed_headers and known_embedded_path_admissions(headers[0].get("on"), headers[1].get("on")):
+        changed_headers.remove("on")
     if changed_headers - {"env", "defaults"}:
         raise ValueError(f"unclassified native workflow header changes: {sorted(map(str, changed_headers))}")
     shared = bool(changed_headers)

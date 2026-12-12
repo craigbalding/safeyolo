@@ -35,7 +35,7 @@ contract validation.
   Completed comparator receipts and their source references remain in
   [the historical state inventory](state-compatibility.md).
 - `tests/blackbox/` contains installed host and sandbox lane probes.
-- `proxy/unit-tests/` contains private proxy tests. Each owning module loads
+- `proxy/tests/unit/` contains private proxy tests. Each owning module loads
   its tests under `cfg(test)`. When a change is confined to this directory,
   CI runs the proxy library tests on Linux and macOS lint. This path prepares
   no guest or Coord executable.

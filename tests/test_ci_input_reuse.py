@@ -500,7 +500,7 @@ def test_guest_producer_zip_members_allow_reuse_or_legacy_build(inputs, tmp_path
     ("proxy", "cli/src/safeyolo/agent_context/skills/safeyolo/references/graph/accept-safeyolo.yaml", True),
     ("proxy", "scripts/native_package.sh", False),
     ("proxy", "scripts/rust_build_identity.rs", False),
-    ("proxy", "proxy/unit-tests/approvals_pending.rs", True),
+    ("proxy", "proxy/tests/unit/approvals_pending.rs", True),
     ("proxy", "scripts/cargo_with_space.sh", False),
     ("proxy", ".github/workflows/proxy-rust.yml", True),
     ("proxy", ".github/workflows/guest-test-inputs.yml", False),

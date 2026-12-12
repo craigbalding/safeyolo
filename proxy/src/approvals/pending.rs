@@ -1832,5 +1832,5 @@ pub(crate) fn resolve_as(
 }
 
 #[cfg(test)]
-#[path = "../../unit-tests/approvals_pending.rs"]
+#[path = "../../tests/unit/approvals_pending.rs"]
 mod tests;

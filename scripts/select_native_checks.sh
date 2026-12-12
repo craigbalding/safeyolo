@@ -103,9 +103,9 @@ elif [ "$?" -ne 1 ]; then
   echo 'ERROR: changed-path matcher failed' >&2; exit 2
 fi
 # The proxy crate declares these private modules only under cfg(test).
-if grep -Eq '^proxy/unit-tests/' "$native_paths"; then
+if grep -Eq '^proxy/tests/unit/' "$native_paths"; then
   printf '%s\n' 'policy=true' 'proxy_unit_tests=true' 'macos=true' >> "$GITHUB_OUTPUT"
-  if grep -Ev '^proxy/unit-tests/' "$native_paths" > "$RUNNER_TEMP/native-without-proxy-unit-tests"; then
+  if grep -Ev '^proxy/tests/unit/' "$native_paths" > "$RUNNER_TEMP/native-without-proxy-unit-tests"; then
     native_paths="$RUNNER_TEMP/native-without-proxy-unit-tests"
   elif [ "$?" -eq 1 ]; then
     exit 0

@@ -208,7 +208,7 @@ def test_missing_changed_or_unbound_evidence_blocks(built, damage):
         verify(built)
 
 
-@pytest.mark.parametrize("name", ["tests/test_contract.py", "proxy/unit-tests/approvals_pending.rs"])
+@pytest.mark.parametrize("name", ["tests/test_contract.py", "proxy/tests/unit/approvals_pending.rs"])
 def test_test_only_commit_reuses_runtime_but_requires_current_test_result(built, name):
     before = built.binary.stat().st_mtime_ns
     path = built.repository / name
@@ -236,7 +236,7 @@ def test_changed_production_or_embedded_inputs_cannot_reuse_old_binary(built, na
         verify(built, built.git("rev-parse", "HEAD"))
 
 
-@pytest.mark.parametrize("name", ["proxy/tests/contract.rs", "proxy/unit-tests/approvals_pending.rs"])
+@pytest.mark.parametrize("name", ["proxy/tests/contract.rs", "proxy/tests/unit/approvals_pending.rs"])
 def test_compiled_test_input_is_kept_when_recording_a_test_executable(built, name):
     data = json.loads(built.build.read_text())
     data["test_binary"] = True
