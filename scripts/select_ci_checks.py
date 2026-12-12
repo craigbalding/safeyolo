@@ -9,11 +9,19 @@ import subprocess
 from pathlib import Path
 
 GENERAL_CHECKS = ("cli", "addons", "lint", "site", "codeql_tests")
+SITE_TOOL_INPUTS = {"tools/site/.gitignore", "tools/site/Cargo.toml", "tools/site/Cargo.lock"}
 CHECKS = (*GENERAL_CHECKS, "native_input_tests")
 NATIVE_INPUT_TESTS = {
+    ".github/workflows/blackbox.yml",
+    "proxy/Cargo.lock",
+    "proxy/Cargo.toml",
+    "proxy/src/policy/Cargo.toml",
+    "tests/blackbox/controls.toml",
+    "tests/test_claude_blackbox_events.py",
     ".github/workflows/host-executor.yml",
     ".github/workflows/native-validation-recheck.yml",
     ".github/workflows/proxy-rust.yml",
+    ".github/workflows/hyperlight-adapter.yml",
     "scripts/select_ci_checks.py",
     "scripts/select_native_checks.sh",
     "tools/reuse_native_validation.py",
@@ -24,6 +32,14 @@ NATIVE_INPUT_TESTS = {
     "tools/review_evidence.py",
     "tests/test_ci_input_reuse.py",
     "tests/test_review_evidence.py",
+}
+FOCUSED_NATIVE_CONTRACTS = {
+    "tests/proxy_contracts/test_agent_api_budgets.py",
+    "tests/proxy_contracts/test_connect_budgets.py",
+    "tests/proxy_contracts/test_native_help.py",
+    "tests/proxy_contracts/test_native_host_cli.py",
+    "tests/proxy_contracts/test_native_human_cli.py",
+    "tests/proxy_contracts/test_operator_budgets.py",
 }
 CIRCUIT_CONTRACTS = {
     "proxy/tests/circuit_nonfinite_source.json",
@@ -61,6 +77,10 @@ AGENT_INSTRUCTION_INPUTS = {
     f"{client}/skills/{skill}"
     for client in (".agents", ".claude")
     for skill in ("human-acceptance", "operator-ux", "readme-usability", "safeyolo-commission")
+}
+ACCEPTANCE_GRAPH_INPUTS = {
+    "cli/src/safeyolo/agent_context/skills/safeyolo/references/graph/accept-safeyolo.yaml",
+    "cli/src/safeyolo/agent_context/skills/safeyolo/references/graph/accept-safeyolo.mmd",
 }
 CODEQL_INPUTS = {
     ".github/workflows/codeql.yml",
@@ -111,7 +131,7 @@ GENERAL_TEST_FILES = {
 }
 # These workflow controls have general lint, packaging or workflow-test consumers.
 GENERAL_WORKFLOWS = {
-    "assurance-map-checksum", "blackbox-changes", "blackbox", "cflite_batch", "cflite_pr", "ci",
+    "assurance-map-checksum", "blackbox-changes", "cflite_batch", "cflite_pr", "ci",
     "dispatch-publication", "guest-oci", "gvisor-pin", "installed-arm64", "pages",
     "proxy-assurance", "scorecard",
 }
@@ -141,6 +161,7 @@ NATIVE_FILES = {
     "scripts/gvisor/portforward.patch", "scripts/gvisor/host-uds-paths.patch",
     "scripts/native_package.sh", "scripts/build_host_packages.sh",
     ".github/workflows/proxy-rust.yml",
+    ".github/workflows/hyperlight-adapter.yml",
     ".github/workflows/guest-test-inputs.yml",
     ".github/workflows/host-executor.yml",
 }
@@ -156,7 +177,7 @@ def is_general_test_input(path: str) -> bool:
     name = Path(path)
     return (
         path in GENERAL_TEST_FILES
-        or path.startswith(GENERAL_TEST_PREFIXES)
+        or (path.startswith(GENERAL_TEST_PREFIXES) and not path.startswith("tools/site/"))
         or (name.parent == Path("tests") and name.name.startswith("test_") and name.suffix == ".py")
         or (name.parent == Path(".github/workflows") and name.suffix == ".yml"
             and name.stem in GENERAL_WORKFLOWS)
@@ -170,7 +191,7 @@ def select(paths: list[str]) -> dict[str, bool]:
     for path in paths:
         if "\n" in path or "\r" in path:
             raise ValueError(f"unclassified CI input {path!r}; changed-path records require one line per path")
-        if path in PROJECT_CONTRACTS or path in CIRCUIT_CONTRACTS or path in CLUSTERFUZZLITE_INPUTS or (
+        if path in FOCUSED_NATIVE_CONTRACTS or path in PROJECT_CONTRACTS or path in CIRCUIT_CONTRACTS or path in CLUSTERFUZZLITE_INPUTS or (
             path.endswith("_fuzzer.py") and Path(path).parent == Path("fuzz")
         ) or path in COMMAND_CENTRE_INPUTS or path in NESTED_LINUX_INPUTS:
             # Separate workflows and documented acceptance lanes own runtime
@@ -185,14 +206,14 @@ def select(paths: list[str]) -> dict[str, bool]:
             selected["codeql_tests"] = True
             selected["lint"] = True
             continue
-        if path.startswith("website/"):
+        if path.startswith("website/") or path in SITE_TOOL_INPUTS:
             selected["site"] = True
             continue
         if path.startswith("site/"):
             continue
         if path.startswith("docs/") or path in (
             "README.md", "SECURITY.md", "AGENTS.md", "CLAUDE.md", "tests/README.md",
-        ) or path in AGENT_INSTRUCTION_INPUTS:
+        ) or path in AGENT_INSTRUCTION_INPUTS or path in ACCEPTANCE_GRAPH_INPUTS:
             selected["lint"] = True
         elif (path == "proxy/coord/Cargo.toml" or (path.startswith("proxy/") and path.endswith(".rs"))
               or path.startswith("jobs/hyperlight-host/")):

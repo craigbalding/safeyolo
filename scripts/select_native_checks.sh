@@ -19,7 +19,27 @@ if ! projection=$(python3 scripts/select_ci_checks.py --event "$EVENT" --base "$
     --output /dev/null --native-paths "$native_paths"); then
   fail_selection 'cannot determine complete, classified native inputs'
 fi
-if [ ! -s "$native_paths" ]; then exit 0; fi
+if [ ! -s "$native_paths" ]; then
+  recheck_workflow=.github/workflows/native-validation-recheck.yml
+  if [ "$EVENT" = push ] && [ -f "$recheck_workflow" ]; then
+    changed=$(git diff --no-renames --name-only "$BASE" HEAD) || fail_selection 'cannot compare queued validation controls'
+    if [ "$changed" = "$recheck_workflow" ]; then echo 'recheck_only_merge=true' >> "$GITHUB_OUTPUT"; fi
+  fi
+  exit 0
+fi
+# Public process journeys consume qualified runtime executables. Their changed
+# assertions must run again; an old test result cannot qualify the candidate.
+process_only=true
+while IFS= read -r path; do
+  case "$path" in
+    tests/proxy_contracts/test_native_human_cli.py|tests/proxy_contracts/test_native_help.py)
+      echo 'cli_tests=true' >> "$GITHUB_OUTPUT" ;;
+    tests/proxy_contracts/test_native_host_cli.py)
+      echo 'host_tests=true' >> "$GITHUB_OUTPUT" ;;
+    *) process_only=false ;;
+  esac
+done < "$native_paths"
+if [ "$process_only" = true ]; then exit 0; fi
 # These files are reachable only through the Linux gateway's cfg(test) module.
 if gateway_tests=$(grep -Ec '^proxy/src/host_execution/gateway/(tests|task_action_tests)[.]rs$' "$native_paths"); then
   if python3 -c 'import json, sys; sys.exit(json.load(sys.stdin)["changed_paths"] != int(sys.argv[1]))' \

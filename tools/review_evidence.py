@@ -9,6 +9,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import stat
 import subprocess
 import sys
@@ -274,7 +275,7 @@ def archive_member(package: zipfile.ZipFile, name: str):
     return package.open(info)
 
 
-def verify_actions_test(record: dict, run_id: int, artifact: dict) -> None:
+def verify_actions_test(record: dict, run_id: int, artifact: dict, *, require_job_success: bool = False) -> None:
     producer = record["actions"]
     attempt = int(producer["GITHUB_RUN_ATTEMPT"])
     run = gh(f"actions/runs/{run_id}/attempts/{attempt}")
@@ -292,12 +293,24 @@ def verify_actions_test(record: dict, run_id: int, artifact: dict) -> None:
         page += 1
     if len(jobs) != 1:
         raise ValueError("the recorded Actions test job is missing or ambiguous")
+    if require_job_success and (jobs[0]["status"] != "completed" or jobs[0]["conclusion"] != "success"):
+        raise ValueError("the executable producer job has no successful result")
+    if require_job_success:
+        def instant(value):
+            return datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+        if not (instant(jobs[0]["started_at"]) <= instant(record["build"]["built_at"])
+                <= instant(record["finished_at"]) <= instant(artifact["created_at"])
+                <= instant(jobs[0]["completed_at"])):
+            raise ValueError("executable evidence is outside its producer attempt/job")
     steps = [step for step in jobs[0]["steps"] if step["name"] == producer["test_step"]]
     if len(steps) != 1 or steps[0]["conclusion"] != "success":
         raise ValueError("the recorded Actions test step has no successful result")
 
 
-def verify_hosted(repository: Path, head: str, run_id: int, artifact_id: int, scratch: Path) -> str:
+def verify_hosted(repository: Path, head: str, run_id: int, artifact_id: int, scratch: Path,
+                  *, stage_binary: Path | None = None, profile: str | None = None,
+                  target: str | None = None) -> str:
     artifact = gh(f"actions/artifacts/{artifact_id}")
     if artifact["expired"] or artifact["workflow_run"]["id"] != run_id:
         raise ValueError("Actions artifact is expired or belongs to another run")
@@ -320,7 +333,7 @@ def verify_hosted(repository: Path, head: str, run_id: int, artifact_id: int, sc
                 raise ValueError("evidence JSON exceeds 1 MiB")
             with archive_member(package, RECORD) as stream:
                 record = read_record(stream.read())
-            verify_actions_test(record, run_id, artifact)
+            verify_actions_test(record, run_id, artifact, require_job_success=stage_binary is not None)
 
             def archived_checksum(name):
                 with archive_member(package, name) as stream:
@@ -328,8 +341,67 @@ def verify_hosted(repository: Path, head: str, run_id: int, artifact_id: int, sc
 
             # The artifact and test are sufficient; unrelated matrix jobs need
             # not finish before reporting. No archive member is executed.
-            summary = verify_record(repository, head, record, archived_checksum)
+            verified_head = record["source_commit"] if stage_binary is not None else head
+            summary = verify_record(repository, verified_head, record, archived_checksum)
+            if stage_binary is not None:
+                build = record["build"]
+                if build["test_binary"]:
+                    raise ValueError("a compiled test executable cannot supply the runtime CLI")
+                if ((profile is not None and build["profile"] != profile)
+                        or (target is not None and build["target"] != target)):
+                    raise ValueError("executable profile or target differs from the consumer")
+                if source_tree(repository, head, tests=False) != build["inputs_sha256"]:
+                    raise ValueError("executable build inputs differ from the candidate")
+                # The caller owns this scratch path. Only the verified executable
+                # is copied, with no overwrite, extraction of scripts or execution.
+                with archive_member(package, record["build"]["binary"]["path"]) as binary:
+                    with stage_binary.open("xb") as staged:
+                        try:
+                            shutil.copyfileobj(binary, staged)
+                            os.fchmod(staged.fileno(), 0o700)
+                        except OSError:
+                            stage_binary.unlink()
+                            raise
+                summary = (f"Staged producer-qualified executable for candidate {head}; "
+                           f"build {build['source_commit']}, SHA-256 {build['binary']['sha256']}. "
+                           "Candidate tests must run again.")
             return f"{summary} Actions artifact {artifact_id}, archive {digest}."
+
+
+def stage_cli(args: argparse.Namespace) -> bool:
+    """Select an existing qualified CLI; absence keeps the ordinary build path."""
+    targets = {"linux-amd64": "x86_64-unknown-linux-gnu", "linux-arm64": "aarch64-unknown-linux-gnu",
+               "darwin-arm64": "aarch64-apple-darwin"}
+    name = f"review-evidence-{args.platform}"
+    page, artifacts = 1, []
+    while True:
+        rows = gh(f"actions/artifacts?name={name}&per_page=100&page={page}")["artifacts"]
+        artifacts.extend(item for item in rows if item["name"] == name and not item["expired"])
+        if len(rows) < 100:
+            break
+        page += 1
+    for artifact in sorted(artifacts, key=lambda item: item["id"], reverse=True):
+        run_id = artifact["workflow_run"]["id"]
+        run = gh(f"actions/runs/{run_id}")
+        source = revision(artifact["workflow_run"]["head_sha"])
+        if (run["path"] != ".github/workflows/proxy-rust.yml"
+                or run["head_repository"]["full_name"] != REPO or run["head_sha"] != source):
+            continue
+        if subprocess.run(["git", "-C", str(args.repository), "cat-file", "-e", f"{source}^{{commit}}"],
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False).returncode:
+            git(args.repository, "fetch", "--no-tags", "origin", source)
+        if source_tree(args.repository, source, tests=False) != source_tree(args.repository, args.head, tests=False):
+            continue
+        args.output.mkdir(parents=True, exist_ok=True)
+        try:
+            summary = verify_hosted(args.repository, args.head, run_id, artifact["id"], args.scratch,
+                                    stage_binary=args.output / "safeyolo", profile=args.profile, target=targets[args.platform])
+        except (ValueError, KeyError, TypeError, zipfile.BadZipFile) as error:
+            print(f"CLI artifact {artifact['id']} is ineligible: {error}", file=sys.stderr)
+            continue
+        print(summary)
+        return True
+    return False
 
 
 def verify_no_binary_decision(record: dict, head: str, reference: str) -> str:
@@ -397,6 +469,13 @@ def parser() -> argparse.ArgumentParser:
     verify.add_argument("--shared-root", type=Path, required=True, help="Lens's nonsecret shared evidence mount")
     verify.add_argument("--scratch", type=Path, required=True, help="existing disk-backed download scratch")
     verify.add_argument("--no-binary", help="trusted reviewer explanation for a change that needs no binary")
+    stage = modes.add_parser("stage-cli", help="stage a qualified source-matched CLI and rerun candidate tests")
+    stage.add_argument("--repository", type=Path, default=Path.cwd())
+    stage.add_argument("--head", required=True, type=revision)
+    stage.add_argument("--platform", required=True, choices=("linux-amd64", "linux-arm64", "darwin-arm64"))
+    stage.add_argument("--profile", default="production")
+    stage.add_argument("--scratch", type=Path, required=True)
+    stage.add_argument("--output", type=Path, required=True)
     return result
 
 
@@ -407,6 +486,11 @@ def main() -> int:
             return record_build(arguments)
         if arguments.mode == "test":
             return record_test(arguments)
+        if arguments.mode == "stage-cli":
+            reused = stage_cli(arguments)
+            with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
+                output.write(f"reused={str(reused).lower()}\n")
+            return 0
         try:
             passed, summary, reference = verify_pr(arguments)
         except (ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError, zipfile.BadZipFile) as error:

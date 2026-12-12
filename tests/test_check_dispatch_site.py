@@ -100,15 +100,18 @@ def test_publication_build_profile_matches_consumers_and_preserves_failures(
         "proxy/python-json/src/document.rs", "proxy/src/inspection/src/host_names.rs",
         "proxy/data/host_names/nameprep.json", "proxy/operator-cli.json",
         "proxy/operator_cli_codegen.rs", "proxy/src/operator_cli/build.rs",
-        "proxy/src/operator_cli/src/cli_spec.rs", "proxy/Cargo.toml",
-        "proxy/Cargo.lock", "proxy/rust-toolchain.toml",
+        "proxy/src/operator_cli/src/cli_spec.rs", "tools/site/Cargo.toml",
+        "tools/site/Cargo.lock", "proxy/rust-toolchain.toml",
     ):
         assert any(fnmatch.fnmatchcase(source, pattern) for pattern in paths), source
+    for unrelated in ("proxy/Cargo.toml", "proxy/Cargo.lock", "proxy/src/policy/budgets.rs"):
+        assert not any(fnmatch.fnmatchcase(unrelated, pattern) for pattern in paths), unrelated
     job = workflow["jobs"][job_name]
     steps = job["steps"]
     cache = next(step for step in steps if step.get("uses", "").startswith("Swatinem/rust-cache@"))
     assert cache["with"]["shared-key"] == "development-dispatch"
     assert "key" not in cache["with"]
+    assert cache["with"]["workspaces"] == "tools/site -> target"
     build = next(step for step in steps if step.get("name") == "Build the site validation and reference tool")
     assert steps.index(cache) < steps.index(build)
     environment = {**job.get("env", {}), **build.get("env", {})}
@@ -118,11 +121,11 @@ def test_publication_build_profile_matches_consumers_and_preserves_failures(
     assert arguments[arguments.index("--profile") + 1] == "dev"
     assert "--locked" in arguments
     assert arguments[arguments.index("--bin") + 1] == "safeyolo-site"
-    assert arguments[arguments.index("-p") + 1] == "safeyolo-dispatch"
+    assert arguments[arguments.index("--manifest-path") + 1] == "tools/site/Cargo.toml"
     consumers = [step for step in steps if "safeyolo-site check-site" in step.get("run", "")]
     assert consumers
     for consumer in consumers:
-        assert shlex.split(consumer["run"])[0] == "proxy/target/debug/safeyolo-site"
+        assert shlex.split(consumer["run"])[0] == "tools/site/target/debug/safeyolo-site"
         assert steps.index(build) < steps.index(consumer)
         assert not consumer.get("continue-on-error")
 
@@ -152,7 +155,7 @@ def test_site_workflow_consumers_propagate_tool_failures(
 ) -> None:
     workflow = yaml.safe_load((REPO_ROOT / ".github/workflows" / workflow_name).read_text())
     job = workflow["jobs"][job_name]
-    tool = tmp_path / "proxy/target/debug/safeyolo-site"
+    tool = tmp_path / "tools/site/target/debug/safeyolo-site"
     tool.parent.mkdir(parents=True)
     tool.write_text('#!/bin/bash\nset -eu\n'
                     'printf "%s\\n" "$*" >> "$TOOL_CALLS"\n'

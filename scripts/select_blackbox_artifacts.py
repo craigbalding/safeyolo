@@ -30,6 +30,7 @@ INPUT_RECEIPT = "native-input.json"
 INPUT_PRODUCER_JOB_NAMES = {
     HOST_WORKFLOW: {
         "focused-pr": ("Native platform validation (Ubuntu)",),
+        "macos-pr": ("Relevant macOS platform checks",),
         "policy-control": ("Affected proxy control contracts",),
         "project-contracts": ("Project contracts",),
         "coord-client": ("Coord client contracts (ubuntu-latest)", "Coord client contracts (macos-latest)"),
@@ -428,13 +429,19 @@ def reuse_native_input(directory: Path, identity: dict, branch: str, *, require_
     if runtime_only:
         require_successful_run = True
     platform, kind = identity["platform"], identity["kind"]
-    kinds = ("host", "proxy") if runtime_only and kind == "proxy" else (("coord", "host") if runtime_only and kind == "coord" else (kind,))
+    kinds = (
+        {
+            "coord": ("coord", "host"),
+            "policy-proxy": ("policy-proxy", "proxy", "host"),
+            "proxy": ("proxy", "host"),
+        }.get(kind, (kind,)) if runtime_only else (kind,)
+    )
     artifact_names = {f"{platform.split('-')[0]}-{item}-{platform.rsplit('-', 1)[1]}-{identity['profile']}": item for item in kinds}
     artifacts = [artifact for name in artifact_names
                  for artifact in pages(f"actions/artifacts?name={name}&per_page=100", "artifacts")
                  if artifact["name"] == name and artifact["workflow_run"]["head_branch"] == branch
                  and (runtime_only or artifact["workflow_run"]["head_sha"] == identity["source_revision"])]
-    for artifact in sorted(artifacts, key=lambda item: (runtime_only and artifact_names[item["name"]] == kind,
+    for artifact in sorted(artifacts, key=lambda item: (-kinds.index(artifact_names[item["name"]]),
                                                        utc(item["created_at"]), item["id"]), reverse=True):
         run = gh(f"actions/runs/{artifact['workflow_run']['id']}")
         allowed_events = {"schedule", "workflow_dispatch", "push"} if runtime_only else {"schedule", "workflow_dispatch"}

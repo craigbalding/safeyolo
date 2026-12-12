@@ -1,41 +1,10 @@
-//! Exercise the public discovery surface through the shipped executable, including paths
-//! discovered via the group hierarchy rather than only entries with a literal help page.
+//! Generated CLI rendering and parsing assertions retain access to cli_spec.
+
 use safeyolo_proxy::cli_spec::{self, COMMANDS};
 use std::{
     collections::{BTreeMap, BTreeSet},
     ffi::OsString,
-    fs,
-    path::{Path, PathBuf},
-    process::{Command, Output, Stdio},
 };
-
-fn invoke(root: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_safeyolo"))
-        .current_dir(root.parent().unwrap())
-        .env("HOME", root.parent().unwrap())
-        .env("TOKIO_WORKER_THREADS", "1")
-        .env(safeyolo_proxy::host_root::ENVIRONMENT, "1")
-        .arg("--instance-dir")
-        .arg(root)
-        .args(args)
-        .stdin(Stdio::null())
-        .output()
-        .unwrap()
-}
-
-fn files(path: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
-    let mut snapshot = BTreeMap::new();
-    for entry in fs::read_dir(path).unwrap() {
-        let path = entry.unwrap().path();
-        if path.is_dir() {
-            snapshot.insert(path.clone(), Vec::new());
-            snapshot.extend(files(&path));
-        } else {
-            snapshot.insert(path.clone(), fs::read(path).unwrap());
-        }
-    }
-    snapshot
-}
 
 #[test]
 fn rendered_examples_and_details_belong_to_their_own_actions() {
@@ -124,45 +93,7 @@ fn rendered_examples_and_details_belong_to_their_own_actions() {
 }
 
 #[test]
-fn options_and_unknown_actions_are_checked_without_an_instance() {
-    let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().join("absent");
-    for (args, reason) in [
-        (vec!["guest", "kernel-assets"], "exactly one"),
-        (
-            vec![
-                "guest",
-                "kernel-assets",
-                "--image-sha256",
-                "digest",
-                "--snapshot-metadata",
-                "file",
-            ],
-            "exactly one",
-        ),
-        (vec!["help", "upgrade", "unknown-action"], "upgrade"),
-        (vec!["agent", "watch", "work", "--json"], "--json"),
-        (
-            vec!["agent", "publish", "work", "--port", "8080"],
-            "--audience",
-        ),
-        (vec!["coord", "mattermost", "check", "--once"], "--once"),
-        (
-            vec!["traffic", "list", "--unattributed", "--agent", "work"],
-            "--unattributed",
-        ),
-        (vec!["job", "schedule", "surprise"], "job"),
-        (vec!["agent", "mounts", "surprise"], "agent"),
-        (vec!["agent", "diagnostics", "work", "dump"], "diagnostics"),
-        (vec!["traffic", "list", "--not-a-flag"], "--not-a-flag"),
-    ] {
-        let output = invoke(&root, &args);
-        assert_eq!(output.status.code(), Some(2), "{args:?}");
-        assert!(
-            String::from_utf8_lossy(&output.stderr).contains(reason),
-            "{args:?}"
-        );
-    }
+fn valid_options_parse_for_their_own_actions() {
     for line in [
         "guest kernel-assets --snapshot-metadata guest.json",
         "guest kernel-assets --image-sha256 digest",
@@ -186,29 +117,5 @@ fn options_and_unknown_actions_are_checked_without_an_instance() {
             .collect::<Vec<_>>();
         cmd.parse(&rest, false)
             .unwrap_or_else(|e| panic!("{line}: {e}"));
-    }
-    assert!(files(temp.path()).is_empty());
-}
-
-#[test]
-fn json_mode_precedes_or_follows_its_owner() {
-    let temp = tempfile::tempdir().unwrap();
-    for (name, args) in [
-        ("before", vec!["--json", "init"]),
-        ("after", vec!["init", "--json"]),
-    ] {
-        let root = temp.path().join(name);
-        let output = invoke(&root, &args);
-        assert!(output.status.success(), "{:?}", output.stderr);
-        let record: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-        assert_eq!(record["initialized"], true);
-        assert_eq!(
-            invoke(&root, &["cli", "spec", "--json"]).stdout,
-            cli_spec::source().as_bytes()
-        );
-        assert_eq!(
-            invoke(&root, &["--json", "cli", "spec"]).stdout,
-            cli_spec::source().as_bytes()
-        );
     }
 }

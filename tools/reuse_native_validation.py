@@ -40,7 +40,7 @@ WITNESSES = {
     },
     "macos": {
         "": ("Verify the native socket relay", "Test current CLI platform boundaries"),
-        "rust": ("Test changed native platform boundaries",),
+        "rust": ("Test changed native platform boundaries", "Test public native CLI and host process contracts on macOS"),
         "coord_tests": ("Test affected Coord and direct MCP contracts on macOS",),
     },
 }

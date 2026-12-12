@@ -399,13 +399,15 @@ effects and recovery steps. Put instructions for other actions on those
 actions’ records. Parent help lists public child paths. A bare group shows
 help when it has no command record of its own.
 
-The Pages and Dispatch publication workflows build only `safeyolo-site`, from
-`proxy/src/dispatch`. The tool shares the Dispatch validator, strict JSON and YAML
-decoder, and CLI reference renderer with the full CLI. It does not link the
-proxy, Coord or guest runtime. Normal product builds retain the inspection and
-operator-output components’ default features and tests. The workflows select
-changes to the tool, its component inputs, the command specification, Cargo
-inputs and the site.
+The Pages and Dispatch publication workflows build `safeyolo-site` with
+`tools/site/Cargo.toml` and its own locked dependencies. The tool shares its
+`proxy/src/dispatch/site_tool.rs` entry point with the Dispatch component's site
+binary. It shares the Dispatch validator, strict JSON and YAML decoder, and CLI
+reference renderer with the full CLI. It does not link the proxy, Coord or guest
+runtime. Normal product builds retain the inspection and operator-output
+components' default features and tests. The workflows select changes to the site, tool,
+command specification, site lockfile and relevant component source. Update the
+site lockfile when changing a dependency selected by the site tool.
 The site assembly step takes the generated reference HTML as its second
 argument and adds the site layout at `/cli/`. After Jekyll renders the site, the build runs
 `python3 scripts/site_reference.py agent-text ./_site` to generate Markdown page copies with
@@ -1362,14 +1364,27 @@ First select a directory containing
 After the Python test environment is prepared, run:
 
 ```bash
-uv run --frozen pytest -v tests/proxy_contracts/test_native_human_cli.py
+uv run --frozen pytest -v tests/proxy_contracts/test_native_human_cli.py tests/proxy_contracts/test_native_help.py
 ```
 
-The nineteen cases use temporary instances and require only the selected CLI.
-Editing these tests requires no Rust compilation. The Ubuntu focused workflow
-runs this group after building the CLI. Full Linux and macOS contract runs
-discover the same Python cases. Private vault assertions, runtime-owned checks
-and the remaining terminal/host journeys retain their Rust lanes.
+These cases use temporary instances and require only the selected CLI and tmux.
+Public host lifecycle, mount, ownership and terminal contracts also use the
+matching `safeyolo-proxy` executable. Select it with `SAFEYOLO_RUST_PROXY` and run
+`tests/proxy_contracts/test_native_host_cli.py`. On Linux, that group also needs a
+C compiler for its controlled runsc fixture, `uidmap`, and owned subordinate IDs.
+Proxy startup uses the pinned NATS test binary and isolated test ports.
+
+A change to only these Python suites selects the process contract job on Linux
+and macOS. It reuses qualified source-matched CLI or CLI/proxy inputs and runs
+the candidate assertions again, without Cargo. The source comparison includes
+the shipped tmux launch scripts. Build settings, platform, producer attempt,
+successful qualification, and archive and executable digests must match.
+An old passing test does not qualify changed assertions. If no eligible input
+exists, the job builds only the required production executables. Shared and mixed
+source changes keep the wider build and affected process tests. Full contract
+runs discover the same Python cases. Private vault assertions, rootfs staging
+and remapping, the foreground fixture and direct desktop checks retain their
+qualified Rust routes.
 
 For lab recovery, external-ingress reloads and ephemeral-instance cleanup,
 select matching `safeyolo`, `safeyolo-proxy` and `safeyolo-coord` binaries in

@@ -137,6 +137,17 @@ def test_option_scope_and_dependencies_reach_native_validation(tmp_path):
         result = discovery_command(root, "logs", flag, "unused")
         assert result.returncode == 2 and "Unknown option for logs" in result.stderr
     for args, reason in (
+        (("guest", "kernel-assets"), "exactly one"),
+        (("guest", "kernel-assets", "--image-sha256", "digest", "--snapshot-metadata", "file"), "exactly one"),
+        (("help", "upgrade", "unknown-action"), "upgrade"),
+        (("agent", "watch", "work", "--json"), "--json"),
+        (("agent", "publish", "work", "--port", "8080"), "--audience"),
+        (("coord", "mattermost", "check", "--once"), "--once"),
+        (("traffic", "list", "--unattributed", "--agent", "work"), "--unattributed"),
+        (("job", "schedule", "surprise"), "job"),
+        (("agent", "mounts", "surprise"), "agent"),
+        (("agent", "diagnostics", "work", "dump"), "diagnostics"),
+        (("traffic", "list", "--not-a-flag"), "--not-a-flag"),
         (("coord", "catch-up", "room", "--since", "2"), "--since requires --prompt"),
         (("coord", "catch-up", "room", "--evidence"), "--evidence requires --summary"),
         (("coord", "watch", "--jsonl", "-", "--once"), "--jsonl, --once"),
@@ -147,6 +158,7 @@ def test_option_scope_and_dependencies_reach_native_validation(tmp_path):
     ):
         result = discovery_command(root, *args)
         assert result.returncode == 2 and reason in result.stderr, (args, result)
+    assert not list(tmp_path.iterdir()), "Invalid options wrote state before validation"
     audit = tmp_path / "audit.jsonl"
     audit.write_text("")
     assert json.loads(discovery_cli(root, "logs", "list", "--file", str(audit), "--instance", "selected", "--runtime", "runtime", "--sandbox-run", "run", "--json"))

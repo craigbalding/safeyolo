@@ -6,11 +6,15 @@ rendering use the same commands on Linux and macOS.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import shlex
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -48,6 +52,126 @@ def discovery_cli(instance, *args):
     result = discovery_command(instance, *args)
     assert result.returncode == 0, (args, result.stderr)
     return result.stdout
+
+
+def test_first_use_secure_home_creation_preserves_unsafe_existing_paths(tmp_path):
+    project = tmp_path / "project"
+    project.mkdir()
+    script = tmp_path / "setup.sh"
+    script.write_text('#!/bin/sh\nset -eu\nprintf setup > "$SAFEYOLO_AGENT_HOME/kept"\n')
+    script.chmod(0o755)
+    for mask in ("0002", "0022", "0077"):
+        root = tmp_path / mask
+        discovery_cli(root, "init")
+        result = subprocess.run(
+            ["sh", "-c", 'umask "$1"; shift; exec "$@"', "home-test", mask,
+             str(selected_cli()), "--instance-dir", str(root), "agent", "create", "demo",
+             "--workspace", str(project), "--host-script", str(script)],
+            env=dict(os.environ, SAFEYOLO_DANGEROUSLY_ALLOW_ROOT="1"),
+            capture_output=True, text=True, timeout=30,
+        )
+        assert result.returncode == 0, result.stderr
+        home = root / "agents/demo/home"
+        assert home.stat().st_mode & 0o777 == 0o700
+        assert (home / "kept").read_bytes() == b"setup"
+        home.chmod(0o777)
+        refused = discovery_command(root, "agent", "configure", "demo", "--host-script", str(script))
+        assert refused.returncode
+        assert "unsafe agent-local path" in refused.stderr and "0777" in refused.stderr
+        assert home.stat().st_mode & 0o777 == 0o777
+
+
+def test_first_use_rename_retains_home_identity_configuration_and_collision_refusal(tmp_path):
+    import tomlkit
+
+    root, project = tmp_path / "instance", tmp_path / "demo"
+    project.mkdir()
+    discovery_cli(root, "init")
+    discovery_cli(root, "agent", "create", "demo-0123456789ab", "--workspace", str(project), "--memory", "512")
+    home = root / "agents/demo-0123456789ab/home"
+    home.mkdir()
+    (home / "session").write_bytes(b"retained session")
+    inode = home.stat().st_ino
+    policy = root / "policy.toml"
+    before = tomlkit.parse(policy.read_text())
+    assert "Renamed demo-0123456789ab to demo" in discovery_cli(root, "agent", "rename", "demo-0123456789ab", "demo")
+    after = tomlkit.parse(policy.read_text())
+    assert after["agents"]["demo"] == before["agents"]["demo-0123456789ab"]
+    renamed = root / "agents/demo/home"
+    assert renamed.stat().st_ino == inode and (renamed / "session").read_bytes() == b"retained session"
+    assert not home.exists()
+    saved = policy.read_bytes()
+    assert json.loads(discovery_cli(root, "agent", "rename", "demo-0123456789ab", "demo", "--json"))["already_completed"] is True
+    assert policy.read_bytes() == saved
+    receipt = json.loads((root / "data/agent-rename-demo.json").read_bytes())
+    operation = receipt["operation_id"]
+    receipt["completed"] = False
+    for name in ("demo", "demo-0123456789ab"):
+        (root / f"data/agent-rename-{name}.json").write_text(json.dumps(receipt))
+    interrupted = tomlkit.parse(saved.decode())
+    interrupted["agents"]["demo-0123456789ab"] = interrupted["agents"].pop("demo")
+    policy.write_text(tomlkit.dumps(interrupted))
+    for args in (("configure", "demo-0123456789ab", "--memory", "1024"), ("create", "demo", "--workspace", str(project))):
+        refused = discovery_command(root, "agent", *args)
+        assert refused.returncode and "rename is unfinished" in refused.stderr
+        assert not (root / "agents/demo-0123456789ab").exists()
+    resumed = json.loads(discovery_cli(root, "agent", "rename", "demo-0123456789ab", "demo", "--json"))
+    assert resumed["operation_id"] == operation
+    assert renamed.stat().st_ino == inode and (renamed / "session").read_bytes() == b"retained session"
+    discovery_cli(root, "agent", "create", "other", "--workspace", str(project))
+    saved = policy.read_bytes()
+    for name in ("other", "INVALID"):
+        assert discovery_command(root, "agent", "rename", "demo", name).returncode
+        assert policy.read_bytes() == saved and renamed.stat().st_ino == inode
+    listed = discovery_cli(root, "agent", "list")
+    assert "demo" in listed and "0123456789ab" not in listed
+    lab = root / "labs/demo/lab-state.json"
+    lab.parent.mkdir(parents=True)
+    lab.write_bytes(b"retained Lab intent")
+    refused = discovery_command(root, "agent", "rename", "demo", "another")
+    assert refused.returncode and "saved Lab binding" in refused.stderr
+    assert policy.read_bytes() == saved and lab.read_bytes() == b"retained Lab intent"
+    assert renamed.stat().st_ino == inode
+
+
+def test_first_use_terminal_launch_uses_readable_names_preserves_explicit_names_and_refuses_collisions(tmp_path):
+    from tests.proxy_contracts.test_native_coord_operator import terminal
+
+    root, project = tmp_path / "selected instance", tmp_path / "demo"
+    project.mkdir()
+    discovery_cli(root, "init")
+    script = root / "assets/contrib/claude-host-setup.sh"
+    script.parent.mkdir(parents=True)
+    script.write_text("#!/bin/sh\nexit 99\n")
+    script.chmod(0o755)
+    saved = (root / "policy.toml").read_bytes()
+    instance = SimpleNamespace(root=root, environment=dict(os.environ, SAFEYOLO_DANGEROUSLY_ALLOW_ROOT="1"))
+    for name, options in (("demo", ()), ("chosen", ("--name", "chosen"))):
+        args = ["agent", "launch", str(project), *options, "--harness", "claude", "--auth", "client"]
+        command = [str(selected_cli()), "--instance-dir", str(root), *args]
+        with terminal(instance, command=command) as (process, descriptor, until):
+            shown = until(b"Create agent and share workspace? [y/N]:")
+            assert f"Agent: {name}".encode() in shown and b"Shared read/write:" in shown
+            os.write(descriptor, b"n\r")
+            until(b"Launch cancelled. No agent was created.")
+            assert process.wait(timeout=5) == 0
+        assert (root / "policy.toml").read_bytes() == saved
+    other = tmp_path / "other demo"
+    other.mkdir()
+    discovery_cli(root, "agent", "create", "demo", "--workspace", str(other))
+    saved = (root / "policy.toml").read_bytes()
+    refused = discovery_command(root, "agent", "launch", str(project), "--harness", "claude", "--auth", "client")
+    assert refused.returncode and "--name demo-review" in refused.stderr
+    assert (root / "policy.toml").read_bytes() == saved
+
+
+def test_json_mode_precedes_or_follows_its_owner(tmp_path):
+    spec = (REPO / "proxy/operator-cli.json").read_text()
+    for name, args in (("before", ("--json", "init")), ("after", ("init", "--json"))):
+        root = tmp_path / name
+        assert json.loads(discovery_cli(root, *args))["initialized"] is True
+        assert discovery_cli(root, "cli", "spec", "--json") == spec
+        assert discovery_cli(root, "--json", "cli", "spec") == spec
 
 
 def test_factory_preview_has_human_results_and_explicit_full_contracts(tmp_path):
@@ -530,3 +654,78 @@ class TestCliDiscovery:
         assert (old / "policy.toml").read_bytes() == old_policy
         assert not (old / "data/proxy-process.json").exists()
         assert not (selected / "data/proxy-process.json").exists()
+
+
+def test_approved_transcripts_are_retained_and_help_creates_no_instance(tmp_path):
+    instance = tmp_path / "absent instance"
+    spec = json.loads((REPO / "proxy/operator-cli.json").read_text())
+    examples = spec["examples"]
+    assert len(examples) == 103
+    assert [example["id"] for example in examples[100:]] == [
+        "timeline-fixed-clock",
+        "factory-report-snapshot",
+        "timeline-event-identity",
+    ]
+    approved = hashlib.sha256()
+    for example in examples[:100]:
+        approved.update(example["transcript"].encode())
+    assert approved.hexdigest() == "4bc5277797ea6fa2d7794350b10f1d7d4f0510e8b627f7f2a9ef470ce1618265"
+    for command in spec["commands"]:
+        path = command["path"]
+        result = discovery_command(instance, *path.split(), "--help")
+        assert result.returncode == 0, (path, result.stderr)
+        assert not result.stderr, (path, result.stderr)
+        assert "\nUsage\n" in result.stdout, (path, result.stdout)
+        assert not instance.exists(), path
+    assert json.loads(discovery_cli(instance, "cli", "spec")) == spec
+
+
+def test_approved_empty_inventory_and_vault_do_not_infer_stored_credentials(tmp_path):
+    discovery_cli(tmp_path, "init")
+    command = f"{shlex.quote(str(selected_cli().resolve()))} --instance-dir {shlex.quote(str(tmp_path))}"
+    assert discovery_cli(tmp_path, "agent", "list") == (
+        f"No agents configured.\nFrom your project directory: {command} agent launch\n"
+    )
+    assert discovery_cli(tmp_path, "credentials", "list").startswith("No vault configured.")
+    assert not (tmp_path / "data/credentials.enc").exists()
+    assert discovery_cli(tmp_path, "credentials", "init", "--storage", "local") == (
+        "Vault ready. No credentials stored.\n"
+    )
+    assert discovery_cli(tmp_path, "credentials", "list").startswith("Vault is empty.")
+    result = discovery_command(tmp_path, "credentials", "add")
+    assert result.returncode == 2 and not result.stdout
+
+
+def test_first_use_installed_command_recovers_its_custom_instance():
+    binary = selected_cli().resolve()
+    with tempfile.TemporaryDirectory(dir=binary.parent) as scratch:
+        scratch = Path(scratch)
+        instance = scratch / "custom instance"
+        discovery_cli(instance, "init")
+        installed = instance / "bin/safeyolo"
+        installed.parent.mkdir()
+        os.link(binary, installed)
+        home = scratch / "empty operator home"
+        environment = dict(os.environ, HOME=str(home))
+        for key in ("SAFEYOLO_CONFIG_DIR", "SAFEYOLO_HOME", "SAFEYOLO_NATIVE_CONFIG_PATH"):
+            environment.pop(key, None)
+
+        def run(*args):
+            return subprocess.run(
+                [str(installed), *args], env=environment, text=True, capture_output=True, timeout=10,
+            )
+
+        result = run("credentials", "init", "--storage", "local")
+        assert result.returncode == 0, result.stderr
+        assert result.stdout == "Vault ready. No credentials stored.\n"
+        assert (instance / "data/credentials.enc").is_file()
+        assert not (home / ".safeyolo").exists()
+        identity = instance / "data/instance_id"
+        identity.unlink()
+        result = run("credentials", "list")
+        assert result.returncode == 0, result.stderr
+        identity.write_text("retained-instance\n")
+        (instance / "config.toml").unlink()
+        result = run("credentials", "list")
+        assert result.returncode != 0
+        assert str(instance) in result.stderr
