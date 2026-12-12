@@ -169,6 +169,13 @@ jobs:
       host_tests: ${{ steps.changes.outputs.host_tests }}
       host_journey_tests: ${{ steps.changes.outputs.host_journey_tests }}
       desktop_tests: ${{ steps.changes.outputs.desktop_tests }}
+      # Share the Ubuntu runner when process tests already need the CLI/proxy
+      # pair. CLI-only tests retain standalone CLI reuse beside policy tests.
+      shared_linux_process: >-
+        ${{ steps.changes.outputs.rust != 'true' && steps.changes.outputs.coord != 'true' &&
+            steps.changes.outputs.policy == 'true' &&
+            (steps.changes.outputs.policy_tests == 'true' || steps.changes.outputs.circuit_tests == 'true' || steps.changes.outputs.policy_matching_tests == 'true') &&
+            (steps.changes.outputs.host_tests == 'true' || steps.changes.outputs.host_journey_tests == 'true' || steps.changes.outputs.desktop_tests == 'true') }}
       guest: ${{ steps.changes.outputs.guest }}
       guest_command_tests: ${{ steps.changes.outputs.guest_command_tests }}
       executor: ${{ steps.changes.outputs.executor }}
@@ -424,7 +431,9 @@ jobs:
     if: >-
       needs.native-changes.outputs.rust != 'true' &&
       (needs.native-changes.outputs.cli_tests == 'true' || needs.native-changes.outputs.host_tests == 'true' ||
-       needs.native-changes.outputs.host_journey_tests == 'true' || needs.native-changes.outputs.desktop_tests == 'true')
+       needs.native-changes.outputs.host_journey_tests == 'true' || needs.native-changes.outputs.desktop_tests == 'true') &&
+      (needs.native-changes.outputs.shared_linux_process != 'true' || needs.native-changes.outputs.cli_tests == 'true' ||
+       needs.native-changes.outputs.host_tests == 'true' || needs.native-changes.outputs.host_journey_tests == 'true')
     runs-on: ${{ matrix.os }}
     permissions:
       contents: read
@@ -432,7 +441,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ needs.native-changes.outputs.desktop_tests == 'true' && needs.native-changes.outputs.cli_tests != 'true' && needs.native-changes.outputs.host_tests != 'true' && needs.native-changes.outputs.host_journey_tests != 'true' && fromJSON('["ubuntu-latest"]') || fromJSON('["ubuntu-latest", "macos-latest"]') }}
+        os: ${{ needs.native-changes.outputs.shared_linux_process == 'true' && fromJSON('["macos-latest"]') || needs.native-changes.outputs.desktop_tests == 'true' && needs.native-changes.outputs.cli_tests != 'true' && needs.native-changes.outputs.host_tests != 'true' && needs.native-changes.outputs.host_journey_tests != 'true' && fromJSON('["ubuntu-latest"]') || fromJSON('["ubuntu-latest", "macos-latest"]') }}
     timeout-minutes: 30
     env:
       SAFEYOLO_BUILD_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -517,7 +526,7 @@ jobs:
           if [ "$HOST_JOURNEY_TESTS" = true ]; then args+=(-p safeyolo-coord --bin safeyolo-coord -p safeyolo-proxy); fi
           scripts/cargo_with_space.sh build --release --locked --manifest-path proxy/Cargo.toml "${args[@]}"
       - name: Select the verified executable identity
-        run: |
+        run: &process_identity |
           identity=$(proxy/target/release/safeyolo --version)
           printf '%s\n' "$identity"
           revision=$(printf '%s\n' "$identity" | sed -n 's/.*commit=\([0-9a-f]\{40\}\).*/\1/p')
@@ -525,7 +534,7 @@ jobs:
           printf 'SAFEYOLO_BUILD_REVISION=%s\n' "$revision" >> "$GITHUB_ENV"
       - name: Install Linux process test prerequisites
         if: runner.os == 'Linux'
-        run: |
+        run: &linux_process_prerequisites |
           sudo -n apt-get update -qq
           sudo -n apt-get install -y -qq --no-install-recommends tmux uidmap
       - name: Install macOS process test prerequisites
@@ -536,7 +545,7 @@ jobs:
         env:
           SAFEYOLO_NATS_TEST_INSTANCE: native-process
           SAFEYOLO_COORD_DATA_DIR: ${{ runner.temp }}/nats-inputs
-        run: |
+        run: &process_nats |
           PYTHONPATH=tests/reference uv run --frozen python - <<'PYTHON'
           import os
           from safeyolo.coord.nats_runtime import ensure_binary
@@ -544,7 +553,7 @@ jobs:
               environment.write(f'SAFEYOLO_COORD_NATS_BINARY={ensure_binary()}\n')
           PYTHON
       - name: Run changed public CLI and host assertions
-        run: |
+        run: &process_assertions |
           tests=()
           if [ "$CLI_TESTS" = true ]; then
             tests+=(tests/proxy_contracts/test_native_human_cli.py tests/proxy_contracts/test_native_help.py)
@@ -570,6 +579,15 @@ jobs:
       actions: read
     env:
       SAFEYOLO_BUILD_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+      PROCESS_TESTS: ${{ needs.native-changes.outputs.shared_linux_process }}
+      CLI_TESTS: ${{ needs.native-changes.outputs.cli_tests }}
+      HOST_TESTS: ${{ needs.native-changes.outputs.host_tests }}
+      HOST_JOURNEY_TESTS: ${{ needs.native-changes.outputs.host_journey_tests }}
+      DESKTOP_TESTS: ${{ needs.native-changes.outputs.desktop_tests }}
+      SAFEYOLO_NATIVE_CLI: ${{ github.workspace }}/proxy/target/release/safeyolo
+      SAFEYOLO_RUST_PROXY: ${{ github.workspace }}/proxy/target/release/safeyolo-proxy
+      SAFEYOLO_NATIVE_ARTIFACTS: ${{ github.workspace }}/proxy/target/release
+      SAFEYOLO_BUILD_PROFILE: production
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
@@ -604,7 +622,14 @@ jobs:
       run: |
         kind=policy-proxy
         if [ "$POLICY_MATCHING" = true ]; then kind=proxy; fi
+        qualification=()
+        if [ "$PROCESS_TESTS" = true ]; then
+          kind=proxy
+          if [ "$HOST_JOURNEY_TESTS" = true ]; then kind=host; fi
+          qualification+=(--require-successful-run)
+        fi
         python3 scripts/select_blackbox_artifacts.py --native-input "$kind" --matching-runtime \
+          "${qualification[@]}" \
           --platform linux-amd64 --profile production --revision "$SAFEYOLO_BUILD_REVISION" \
           --branch "$DEFAULT_BRANCH" --output "$RUNNER_TEMP/policy-input"
     - name: Restore Rust dependency cache
@@ -634,8 +659,11 @@ jobs:
         POLICY_MATCHING: ${{ needs.native-changes.outputs.policy_matching_tests }}
       run: |
         install -D -m 0755 "$RUNNER_TEMP/policy-input/safeyolo-proxy" proxy/target/release/safeyolo-proxy
-        if [ "$POLICY_MATCHING" = true ]; then
+        if [ "$POLICY_MATCHING" = true ] || [ "$PROCESS_TESTS" = true ]; then
           install -D -m 0755 "$RUNNER_TEMP/policy-input/safeyolo" proxy/target/release/safeyolo
+        fi
+        if [ "$PROCESS_TESTS" = true ] && [ "$HOST_JOURNEY_TESTS" = true ]; then
+          install -D -m 0755 "$RUNNER_TEMP/policy-input/safeyolo-coord" proxy/target/release/safeyolo-coord
         fi
     - name: Build only the required proxy and CLI
       id: policy_build
@@ -646,9 +674,24 @@ jobs:
         POLICY_MATCHING: ${{ needs.native-changes.outputs.policy_matching_tests }}
       run: |
         binaries=(--bin safeyolo-proxy)
-        if [ "$POLICY_MATCHING" = true ]; then binaries+=(--bin safeyolo); fi
+        if [ "$POLICY_MATCHING" = true ] || [ "$PROCESS_TESTS" = true ]; then binaries+=(--bin safeyolo); fi
+        if [ "$PROCESS_TESTS" = true ] && [ "$HOST_JOURNEY_TESTS" = true ]; then
+          binaries+=(-p safeyolo-coord --bin safeyolo-coord -p safeyolo-proxy)
+        fi
         scripts/cargo_with_space.sh build --release --locked --manifest-path proxy/Cargo.toml "${binaries[@]}" --message-format=json > "$RUNNER_TEMP/policy-build.json"
         jq -sc '[.[] | select(.reason == "compiler-artifact" and (.package_id | startswith("path+"))) | {kind: .target.kind, name: .target.name, fresh}] | {total: length, targets: .[:64]}' "$RUNNER_TEMP/policy-build.json"
+    - name: Select the verified executable identity
+      if: env.PROCESS_TESTS == 'true'
+      run: *process_identity
+    - name: Install Linux process test prerequisites
+      if: env.PROCESS_TESTS == 'true'
+      run: *linux_process_prerequisites
+    - name: Prepare the pinned NATS test binary
+      if: env.PROCESS_TESTS == 'true' && (env.HOST_TESTS == 'true' || env.HOST_JOURNEY_TESTS == 'true')
+      env:
+        SAFEYOLO_NATS_TEST_INSTANCE: native-process
+        SAFEYOLO_COORD_DATA_DIR: ${{ runner.temp }}/nats-inputs
+      run: *process_nats
     - name: Test budget enforcement and Agent API boundaries
       if: needs.native-changes.outputs.policy_tests == 'true'
       env:
@@ -677,6 +720,9 @@ jobs:
           tests/proxy_contracts/test_circuit_failure_recovery.py \
           tests/proxy_contracts/test_circuit_reload.py \
           tests/proxy_contracts/test_operator_circuits.py
+    - name: Run changed public CLI and host assertions
+      if: env.PROCESS_TESTS == 'true'
+      run: *process_assertions
     - name: Record the new policy test proxy
       id: policy_receipt
       if: >-
@@ -686,12 +732,12 @@ jobs:
         POLICY_MATCHING: ${{ needs.native-changes.outputs.policy_matching_tests }}
       run: |
         kind=policy-proxy
-        if [ "$POLICY_MATCHING" = true ]; then kind=proxy; fi
+        if [ "$POLICY_MATCHING" = true ] || [ "$PROCESS_TESTS" = true ]; then kind=proxy; fi
         python3 scripts/select_blackbox_artifacts.py --native-input "$kind" --save-native-input \
           --platform linux-amd64 --profile production --revision "$SAFEYOLO_BUILD_REVISION" \
           --output proxy/target/release
     - name: Retain the verified policy test proxy
-      if: steps.policy_receipt.outcome == 'success' && needs.native-changes.outputs.policy_matching_tests != 'true'
+      if: steps.policy_receipt.outcome == 'success' && needs.native-changes.outputs.policy_matching_tests != 'true' && env.PROCESS_TESTS != 'true'
       uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
       with:
         name: linux-policy-proxy-amd64-production
@@ -701,7 +747,7 @@ jobs:
         retention-days: 7
         if-no-files-found: error
     - name: Retain the verified policy CLI and proxy
-      if: steps.policy_receipt.outcome == 'success' && needs.native-changes.outputs.policy_matching_tests == 'true'
+      if: steps.policy_receipt.outcome == 'success' && (needs.native-changes.outputs.policy_matching_tests == 'true' || env.PROCESS_TESTS == 'true')
       uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
       with:
         name: linux-proxy-amd64-production

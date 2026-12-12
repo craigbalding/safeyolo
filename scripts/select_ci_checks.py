@@ -188,21 +188,50 @@ def native_job_recipe(workflow: dict, job_key: str) -> dict:
     return {"workflow": {key: value for key, value in workflow.items() if key != "jobs"}, "job": recipe}
 
 
+def process_consumer_checks(old: dict, new: dict) -> dict[str, bool] | None:
+    """Recognize process setup and the Ubuntu sharing change without evaluating expressions."""
+    old_settings = {name: value for name, value in old.items() if name != "steps"}
+    new_settings = {name: value for name, value in new.items() if name != "steps"}
+    old_steps, new_steps = old.get("steps", []), new.get("steps", [])
+    if old_settings == new_settings and len(old_steps) == len(new_steps):
+        changed_steps = [(left.get("name"), right.get("name"))
+                         for left, right in zip(old_steps, new_steps, strict=True) if left != right]
+        setup_step = "Install the candidate process tests"
+        if changed_steps == [(setup_step, setup_step)]:
+            return {"host_tests": True}
+    scheduling = {"if", "strategy"}
+    if (old_steps != new_steps or
+            {name: value for name, value in old_settings.items() if name not in scheduling} !=
+            {name: value for name, value in new_settings.items() if name not in scheduling}):
+        return None
+    output = "needs.native-changes.outputs."
+    macos_modes = " || ".join(f"{output}{name} == 'true'" for name in ("cli_tests", "host_tests", "host_journey_tests"))
+    condition = f"{output}rust != 'true' && ({macos_modes} || {output}desktop_tests == 'true')"
+    no_macos_modes = " && ".join(f"{output}{name} != 'true'" for name in ("cli_tests", "host_tests", "host_journey_tests"))
+    platforms = (f"{output}desktop_tests == 'true' && {no_macos_modes} && fromJSON('[\"ubuntu-latest\"]') || "
+                 "fromJSON('[\"ubuntu-latest\", \"macos-latest\"]')")
+    expected = (
+        (condition, platforms),
+        (f"{condition} && ({output}shared_linux_process != 'true' || {macos_modes})",
+         f"{output}shared_linux_process == 'true' && fromJSON('[\"macos-latest\"]') || {platforms}"),
+    )
+    for settings, (job_if, matrix) in zip((old_settings, new_settings), expected, strict=True):
+        actual_if = settings.get("if")
+        if (not isinstance(actual_if, str) or " ".join(actual_if.split()) != job_if or
+                settings.get("strategy") != {"fail-fast": False, "matrix": {"os": "${{ " + matrix + " }}"}}):
+            return None
+    # These scheduling expressions move only Ubuntu. Source changes retain
+    # their ordinary flags, so a mixed macOS assertion change still runs there.
+    return {"desktop_tests": True}
+
+
 def native_consumer_checks(key: str, old: dict, new: dict, changed_recipe: bool) -> dict[str, bool] | None:
     """Map changed native jobs to their existing contract consumers."""
     if key == "native-changes":
         # The required general CI selector controls exercise this job.
         return {}
     if key == "native-process-contracts":
-        old_settings = {name: value for name, value in old.items() if name != "steps"}
-        new_settings = {name: value for name, value in new.items() if name != "steps"}
-        old_steps, new_steps = old.get("steps", []), new.get("steps", [])
-        if old_settings == new_settings and len(old_steps) == len(new_steps):
-            changed_steps = [(left.get("name"), right.get("name"))
-                             for left, right in zip(old_steps, new_steps, strict=True) if left != right]
-            setup_step = "Install the candidate process tests"
-            if changed_steps == [(setup_step, setup_step)]:
-                return {"host_tests": True}
+        return process_consumer_checks(old, new)
     if key == "policy-control":
         unit_changes = {
             flag: True for name, flag in (
