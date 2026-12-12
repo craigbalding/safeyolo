@@ -3,6 +3,8 @@
 use crate::Error;
 use serde_json::Value;
 
+pub use crate::write_json as json;
+
 static JSON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
 
 pub fn set_json_requested(selected: bool) {
@@ -36,11 +38,6 @@ pub fn without_json(args: &[String]) -> Vec<String> {
         })
         .cloned()
         .collect()
-}
-
-pub fn json(value: &Value) -> Result<(), Error> {
-    println!("{}", serde_json::to_string_pretty(value)?);
-    Ok(())
 }
 
 pub fn text(value: &Value) -> String {

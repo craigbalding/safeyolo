@@ -283,7 +283,9 @@ policy enforcement and operator credentials. Test the client library with
 This command does not compile proxy integration targets or executables.
 The client uses the audit crate's sanitizer and state locks without its event
 writer. It also uses the inspection crate's zeroizing secret type without the
-content decoders. The proxy enables audit events, content inspection and TOML
+content decoders. It uses shared command help and JSON output with the operator
+CLI's `operator-output` feature disabled. The human renderer is not compiled
+into standalone Coord. The proxy enables audit events, content inspection and TOML
 editing. The site tool uses the shared JSON and YAML parser without TOML editing.
 
 For Coord wire and host supervision changes, build the matching executables:
@@ -315,6 +317,14 @@ the client library tests and the matching wire journeys. Website content adds
 its site check without changing the affected native route. Shared build inputs
 and mixed native changes retain the wider selected checks. Unknown paths fail
 selection through the existing required CI checks.
+An operator renderer edit runs the operator CLI component tests and the public
+CLI text, JSON and help process contracts on Linux and macOS. Those process
+checks retain the host CLI link. They prepare no standalone Coord, guest command
+or installed package. Shared component fixture or component-job edits also check
+help without the human renderer. Native source paths must belong to a declared
+program or input
+route. An unknown path alone or mixed with a known edit fails before build
+selection; it does not select full native CI.
 Affected budget and direct MCP tests still run when shared code requires that
 wider build. They use its matching executables. Coord changes also retain the
 applicable macOS checks. Scheduled

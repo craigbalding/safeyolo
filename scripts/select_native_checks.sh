@@ -28,11 +28,25 @@ if [ ! -s "$native_paths" ]; then
   fi
   exit 0
 fi
+# Human rendering is excluded from standalone Coord's feature graph. The host
+# CLI still links it and supplies the public text/JSON process witness.
+if grep -Fxq 'proxy/src/operator_cli/src/operator_output.rs' "$native_paths"; then
+  printf '%s\n' 'operator_cli_component_tests=true' 'cli_tests=true' >> "$GITHUB_OUTPUT"
+  if grep -Fxv 'proxy/src/operator_cli/src/operator_output.rs' "$native_paths" > "$RUNNER_TEMP/native-without-renderer"; then
+    native_paths="$RUNNER_TEMP/native-without-renderer"
+  elif [ "$?" -eq 1 ]; then
+    exit 0
+  else
+    echo 'ERROR: changed-path matcher failed' >&2; exit 2
+  fi
+elif [ "$?" -ne 1 ]; then
+  echo 'ERROR: changed-path matcher failed' >&2; exit 2
+fi
 # These two integration targets belong to the operator CLI component, not the
 # production proxy. Keep other changed inputs in their ordinary selectors.
 operator_cli_fixtures='^proxy/component-tests/operator_cli_(contract|terminal)[.]rs$'
 if fixture_count=$(grep -Ec "$operator_cli_fixtures" "$native_paths"); then
-  echo 'operator_cli_component_tests=true' >> "$GITHUB_OUTPUT"
+  printf '%s\n' 'operator_cli_component_tests=true' 'operator_cli_no_default_tests=true' >> "$GITHUB_OUTPUT"
   if grep -Ev "$operator_cli_fixtures" "$native_paths" > "$RUNNER_TEMP/native-without-cli-fixtures"; then
     native_paths="$RUNNER_TEMP/native-without-cli-fixtures"
   elif [ "$?" -eq 1 ]; then

@@ -1084,6 +1084,7 @@ def test_operator_cli_fixtures_use_the_owning_component_without_unrelated_produc
     git(root, "commit", "-qm", "operator CLI component fixture")
     native = run_native(root, base, event)
     jobs = native_producers(native, event)
+    assert native["operator_cli_no_default_tests"] == "true"
     if extra_job == "focused-pr":
         assert "focused-pr" in jobs
         assert "operator-cli-component-tests" not in jobs
@@ -1092,6 +1093,57 @@ def test_operator_cli_fixtures_use_the_owning_component_without_unrelated_produc
     assert (native.get("operator_cli_fixture_only_merge") == "true") == (event == "push" and not other)
     assert "policy_only_merge" not in native
     assert_no_native_producers(native, event, selector_failed=True)
+
+
+@pytest.mark.parametrize("event", ["pull_request", "push"])
+@pytest.mark.parametrize("other", [None, "proxy/src/policy/budgets.rs", "proxy/coord-client/src/coord_tools.rs",
+                                   "proxy/src/http.rs", "proxy/Cargo.lock", "proxy/component-tests/operator_cli_terminal.rs"])
+def test_human_renderer_keeps_component_and_cli_process_proof(history, event, other):
+    root, base = history
+    for path in ("proxy/src/operator_cli/src/operator_output.rs", *([other] if other else [])):
+        changed = root / path
+        changed.parent.mkdir(parents=True, exist_ok=True)
+        changed.write_text("candidate\n")
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "renderer and affected inputs")
+    general, _ = run_general(root, base, event)
+    assert general["lint"] == "true"
+    native = run_native(root, base, event)
+    assert native["cli_tests"] == native["operator_cli_component_tests"] == "true"
+    assert (native.get("operator_cli_no_default_tests") == "true") == (other == "proxy/component-tests/operator_cli_terminal.rs")
+    jobs = set(native_producers(native, event))
+    if other in ("proxy/src/http.rs", "proxy/Cargo.lock"):
+        assert "focused-pr" in jobs
+        assert "native-process-contracts" not in jobs
+    else:
+        expected = {"operator-cli-component-tests", "native-process-contracts"}
+        if other == "proxy/src/policy/budgets.rs":
+            expected.add("policy-control")
+            assert native["policy_tests"] == native["policy_unit_tests"] == "true"
+        if other == "proxy/coord-client/src/coord_tools.rs":
+            expected.add("coord-client")
+            assert native["coord_tests"] == "true"
+        assert jobs == expected
+        assert not {"rust", "guest", "executor", "macos", "linux"} & native.keys()
+    assert_no_native_producers(native, event, selector_failed=True)
+
+
+@pytest.mark.parametrize("event", ["pull_request", "push"])
+def test_component_recipe_selects_both_operator_cli_feature_modes(history, event):
+    root, _ = history
+    path = root / ".github/workflows/proxy-rust.yml"
+    path.parent.mkdir(parents=True)
+    shutil.copyfile(ROOT / ".github/workflows/proxy-rust.yml", path)
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "component recipe base")
+    base = git(root, "rev-parse", "HEAD")
+    path.write_text(path.read_text().replace("test --locked --manifest-path src/operator_cli/Cargo.toml\n",
+                                           "test --locked --manifest-path src/operator_cli/Cargo.toml -- --nocapture\n", 1))
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "component assertion command")
+    native = run_native(root, base, event)
+    assert native == {"operator_cli_component_tests": "true", "operator_cli_no_default_tests": "true"}
+    assert native_producers(native, event) == ["operator-cli-component-tests"]
 
 
 @pytest.mark.parametrize("event", ["pull_request", "push"])
@@ -1114,8 +1166,8 @@ def test_pr_diff_excludes_upstream_only_executor_edit_but_push_retains_it(histor
     git(root, "commit", "-qam", "site")
     candidate = git(root, "rev-parse", "HEAD")
     git(root, "checkout", "-q", "--detach", base)
-    (root / "host-executor").mkdir()
-    (root / "host-executor/lib.rs").write_text("upstream-only\n")
+    (root / "host-executor/src").mkdir(parents=True)
+    (root / "host-executor/src/lib.rs").write_text("upstream-only\n")
     git(root, "add", ".")
     git(root, "commit", "-qm", "upstream")
     upstream = git(root, "rev-parse", "HEAD")
@@ -1126,8 +1178,8 @@ def test_pr_diff_excludes_upstream_only_executor_edit_but_push_retains_it(histor
 
 def test_rename_retains_both_old_and_new_consumers(history):
     root, base = history
-    (root / "host-executor").mkdir()
-    git(root, "mv", "website/index.html", "host-executor/source.rs")
+    (root / "host-executor/src").mkdir(parents=True)
+    git(root, "mv", "website/index.html", "host-executor/src/main.rs")
     git(root, "commit", "-qm", "move across components")
     assert_complete_general_selection(run_general(root, base)[0])
 
@@ -1142,9 +1194,14 @@ def test_explicit_integration_triggers_keep_full_coverage(history, event):
 @pytest.mark.parametrize("case", ["missing-base", "zero-base", "unreadable-diff", "unclassified", "unclassified-script",
                                   "shared-before-unknown", "unknown-before-shared", "unclassified-manifest",
                                   "general-ci-unknown", "executor-workflow-unknown", "native-contract-unknown", "fuzz-helper", "fuzz-config",
-                                  "command-centre-input", "agent-skill", "nested-input"])
+                                  "command-centre-input", "agent-skill", "nested-input"] + [
+    f"{owner}{suffix}" for owner in ("proxy-package", "proxy-root-rust", "executor-package", "jobs-package", "vm-package", "guest-command-package")
+    for suffix in ("", "-mixed")
+])
 def test_unknown_comparison_or_scope_fails_selectors_and_required_checks(history, event, case):
     root, base = history
+    with_budget = case.endswith("-mixed")
+    case = case.removesuffix("-mixed")
     paths = ["website/index.html"]
     if case in ("unclassified", "shared-before-unknown", "unknown-before-shared"):
         paths.append("0-unclassified-input" if case == "unknown-before-shared" else "zz-unclassified-input")
@@ -1167,9 +1224,17 @@ def test_unknown_comparison_or_scope_fails_selectors_and_required_checks(history
         "command-centre-input": "command-centre/macos/Sources/Unclassified.swift",
         "agent-skill": ".agents/skills/unclassified",
         "nested-input": "tests/nested-linux/unclassified.py",
+        "proxy-package": "proxy/unclassified-package/src/lib.rs",
+        "proxy-root-rust": "proxy/unclassified.rs",
+        "executor-package": "host-executor/unclassified/src/lib.rs",
+        "jobs-package": "jobs/unclassified-job/src/main.rs",
+        "vm-package": "vm/unclassified/Sources/main.swift",
+        "guest-command-package": "guest/command/unclassified/src/main.rs",
     }
     if case in unknown_owned_directory:
         paths.extend(["fuzz/utils_fuzzer.py", unknown_owned_directory[case]])
+    if with_budget:
+        paths.append("proxy/src/policy/budgets.rs")
     for path in paths:
         changed = root / path
         changed.parent.mkdir(parents=True, exist_ok=True)
