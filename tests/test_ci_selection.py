@@ -217,7 +217,7 @@ def test_linux_coord_shares_only_a_fresh_full_build(event, native, shared):
 
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
-@pytest.mark.parametrize("altered", [None, "host supervision", "Coord inputs"])
+@pytest.mark.parametrize("altered", [None, "host supervision", "Coord inputs", "scoped host supervision", "pair command"])
 @pytest.mark.parametrize("add_library_and_pair", [False, True])
 def test_shared_linux_coord_workflow_preserves_transferred_proof(history, event, altered, add_library_and_pair):
     root, _ = history
@@ -250,9 +250,18 @@ def test_shared_linux_coord_workflow_preserves_transferred_proof(history, event,
     base = git(root, "rev-parse", "HEAD")
     candidate = yaml.safe_load(current)
     if altered:
-        step = next(step for step in candidate["jobs"]["focused-pr"]["steps"]
-                    if altered in step.get("name", ""))
-        step["if"] = "false"
+        if altered == "pair command":
+            for job in ("coord-client", "focused-pr"):
+                step = next(step for step in candidate["jobs"][job]["steps"]
+                            if step.get("name") == "Record the required host and guest Coord inputs")
+                step["run"] += "\nunclassified-pair-command\n"
+        else:
+            job = "coord-client" if altered.startswith("scoped ") else "focused-pr"
+            name = ("Test real MCP, work authority and host supervision without Rust test compilation"
+                    if "host supervision" in altered else "Record the required host and guest Coord inputs")
+            step = next(step for step in candidate["jobs"][job]["steps"]
+                        if step.get("name") == name)
+            step["if"] = "false"
     path.write_text(yaml.safe_dump(candidate))
     git(root, "add", ".")
     git(root, "commit", "-qm", "share the required Linux proof")

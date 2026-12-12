@@ -551,12 +551,12 @@ def linux_job_without_shared_coord(before: dict, after: dict) -> dict | None:
     }
     # Existing steps retain their exact prior command and guard. A pair added
     # in this diff is also checked by validate_added_native_steps below.
-    sources = {step.get("name"): step for step in after["coord-client"]["steps"]}
-    sources.update({step.get("name"): step for step in before["coord-client"]["steps"]})
-    transferred = [step | {"if": step["if"].replace("runner.os == 'Linux'", sharing)}
-                   for name, step in sources.items() if name in moved_names]
-    if len(transferred) != len(moved_names):
+    original_steps = {step.get("name"): step for step in before["coord-client"]["steps"]}
+    scoped_steps = [step for step in after["coord-client"]["steps"] if step.get("name") in moved_names]
+    if len(scoped_steps) != len(moved_names) or any(original_steps.get(step["name"], step) != step for step in scoped_steps):
         return None
+    transferred = [step | {"if": step["if"].replace("runner.os == 'Linux'", sharing)}
+                   for step in scoped_steps]
     steps = new["steps"].copy()
     for step in transferred:
         if steps.count(step) != 1:
