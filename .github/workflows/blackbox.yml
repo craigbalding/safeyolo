@@ -60,6 +60,7 @@ jobs:
                   [.jobs[] | select(.name == "Affected proxy control contracts")] as $policy |
                   [.jobs[] | select(.name == "Guest archive verifier contracts")] as $verifier |
                   [.jobs[] | select(.name == "Linux host gateway tests")] as $gateway |
+                  [.jobs[] | select(.name == "Operator CLI component contracts")] as $cli_component |
                   ["Test budget enforcement and Agent API boundaries", "Test the affected circuit implementation",
                    "Test circuit enforcement, reload and recovery against the built proxy",
                    "Test the affected policy implementation"] as $names |
@@ -67,6 +68,9 @@ jobs:
                   ($selector | length == 1) and $selector[0].conclusion == "success" and
                   ($selector[0] | passed_step("Static publication needs no native smoke") or
                    passed_step("Queued validation workflow changes need no installed merge smoke") or
+                   (passed_step("Operator CLI fixture changes need no installed merge smoke") and
+                    ($cli_component | length == 1) and $cli_component[0].conclusion == "success" and
+                    ($cli_component[0] | passed_step("Test the operator CLI component fixtures"))) or
                    (passed_step("Gateway fixture changes need no installed merge smoke") and
                     ($gateway | length == 1) and $gateway[0].conclusion == "success" and
                     ($gateway[0] | passed_step("Test the Linux host gateway"))) or

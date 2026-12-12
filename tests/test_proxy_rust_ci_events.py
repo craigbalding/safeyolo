@@ -8,6 +8,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tomllib
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -1263,13 +1264,57 @@ def test_rust_cache_command_preserves_metadata_arguments_environment_and_failure
 
 
 def test_hyperlight_adapter_proof_preserves_both_platforms_without_other_builds():
-    job = rust_workflow()["jobs"]["hyperlight-adapter"]
+    caller = rust_workflow()["jobs"]["hyperlight-adapter"]
+    assert caller["uses"] == "./.github/workflows/hyperlight-adapter.yml"
+    assert caller["needs"] == "native-changes"
+    assert "outputs.hyperlight == 'true'" in caller["if"]
+    assert "outputs.reuse_hyperlight != 'true'" in caller["if"]
+    workflow = yaml.safe_load(WORKFLOW.with_name("hyperlight-adapter.yml").read_text())
+    assert workflow[True] == {"workflow_call": None}
+    assert workflow["permissions"] == {"contents": "read"}
+    assert workflow["env"] == {"SAFEYOLO_CARGO_SPACE_POLL_SECONDS": "1"}
+    job = workflow["jobs"]["check"]
     assert job["strategy"]["matrix"]["os"] == ["ubuntu-latest", "macos-latest"]
     assert job["steps"][0]["with"]["ref"] == "${{ github.event.pull_request.head.sha || github.sha }}"
     commands = job["steps"][-1]["run"].splitlines()
     assert len(commands) == 3
     assert [command.split()[1] for command in commands] == ["fmt", "clippy", "test"]
     assert all("--manifest-path jobs/hyperlight-host/Cargo.toml" in command for command in commands)
+
+
+def test_guest_operations_use_the_separate_cargo_project_inputs():
+    root = WORKFLOW.parents[2]
+    steps = rust_workflow()["jobs"]["focused-pr"]["steps"]
+    operations = next(step for step in steps if step.get("name") == "Check native guest command operations")
+    artifact = next(step for step in steps if step.get("id") == "linux_guest_inputs")
+    assert operations["if"] == "needs.native-changes.outputs.guest_command_tests == 'true'"
+    assert operations["run"] == "bash guest/command/check-ci.sh"
+    assert "outputs.guest == 'true'" in artifact["if"]
+    assert "outputs.rust == 'true'" in artifact["if"]
+    commands = (root / "guest/command/check-ci.sh").read_text().splitlines()[-2:]
+    assert [shlex.split(line)[1] for line in commands] == ["test", "clippy"]
+    assert all("--manifest-path guest/command/Cargo.toml --locked" in line for line in commands)
+
+
+def test_operator_cli_fixture_job_runs_both_external_component_targets():
+    root = WORKFLOW.parents[2]
+    job = rust_workflow()["jobs"]["operator-cli-component-tests"]
+    assert job["needs"] == "native-changes"
+    assert "outputs.operator_cli_component_tests == 'true'" in job["if"]
+    assert "outputs.rust != 'true'" in job["if"]
+    assert job["permissions"] == {"contents": "read"}
+    assert job["steps"][0]["with"]["ref"] == "${{ github.event.pull_request.head.sha || github.sha }}"
+    step = job["steps"][-1]
+    assert step["working-directory"] == "proxy"
+    command = shlex.split(step["run"].replace("\\\n", " ").splitlines()[-1])
+    assert command == ["../scripts/cargo_with_space.sh", "test", "--locked", "--manifest-path",
+                       "src/operator_cli/Cargo.toml", "--test", "operator_contract", "--test", "terminal_input"]
+    manifest = tomllib.loads((root / "proxy/src/operator_cli/Cargo.toml").read_text())
+    assert {target["name"]: target["path"] for target in manifest["test"]} == {
+        "terminal_input": "../../component-tests/operator_cli_terminal.rs",
+        "operator_contract": "../../component-tests/operator_cli_contract.rs",
+    }
+    assert not (root / "proxy/src/operator_cli/tests/operator_contract.rs").exists()
 
 
 def test_platform_changes_add_relevant_macos_checks_without_full_contract_matrix():
@@ -1281,9 +1326,9 @@ def test_platform_changes_add_relevant_macos_checks_without_full_contract_matrix
     assert "needs.recheck-macos.outputs.reuse_macos != 'true'" in job["if"]
     assert "needs" not in jobs["native-changes"]
     assert set(jobs["native-changes"]["outputs"]) == {
-        "rust", "linux", "macos", "guest", "executor", "hyperlight", "storage_components_only", "storage_callers", "policy",
+        "rust", "linux", "macos", "guest", "guest_command_tests", "executor", "hyperlight", "storage_components_only", "storage_callers", "policy",
         "coord", "coord_source", "policy_tests", "policy_unit_tests", "policy_source", "circuit_tests", "circuit_unit_tests",
-        "coord_tests", "project", "cli_tests", "host_tests",
+        "coord_tests", "project", "cli_tests", "host_tests", "operator_cli_component_tests",
         "project_source", "project_tests", "project_launch_tests", "guest_verifier", "gateway_tests",
         "reuse_linux", "reuse_macos", "reuse_hyperlight", "pending_ubuntu", "pending_macos",
     }
@@ -1489,14 +1534,14 @@ def test_linux_build_environment_uses_runner_cpus_and_incremental_compilation(tm
     ("proxy/tests/fixtures/host_execution/package.json", {"rust": "true", "executor": "true"}, "available"),
     ("scripts/build_host_executor.py", {"executor": "true"}, "available"),
     ("scripts/build_host_packages.py", {"executor": "true"}, "available"),
-    ("scripts/rust_build_identity.rs", dict.fromkeys(("rust", "guest", "macos", "linux", "executor", "policy_tests", "policy_unit_tests", "coord_tests", "project_tests", "project_launch_tests"), "true"), "available"),
-    ("proxy/rust-toolchain.toml", dict.fromkeys(("hyperlight", "rust", "guest", "macos", "linux", "executor", "policy_tests", "policy_unit_tests", "coord_tests", "project_tests", "project_launch_tests"), "true"), "available"),
+    ("scripts/rust_build_identity.rs", dict.fromkeys(("rust", "guest", "guest_command_tests", "macos", "linux", "executor", "policy_tests", "policy_unit_tests", "coord_tests", "project_tests", "project_launch_tests"), "true"), "available"),
+    ("proxy/rust-toolchain.toml", dict.fromkeys(("hyperlight", "rust", "guest", "guest_command_tests", "macos", "linux", "executor", "policy_tests", "policy_unit_tests", "coord_tests", "project_tests", "project_launch_tests"), "true"), "available"),
     ("docs/host-operations.md", {"executor": "true"}, "available"),
     ("cli/src/safeyolo/agent_context/skills/safeyolo/scripts/host-operation.py", {"executor": "true"}, "available"),
     ("tests/test_host_executor_archive.py", {"executor": "true"}, "available"),
     ("LICENSE", {"executor": "true"}, "available"),
-    (".cargo/config.toml", dict.fromkeys(("hyperlight", "rust", "guest", "macos", "linux", "executor", "policy_tests", "policy_unit_tests", "coord_tests", "project_tests", "project_launch_tests"), "true"), "available"),
-    ("rust-toolchain.toml", dict.fromkeys(("hyperlight", "rust", "guest", "macos", "linux", "executor", "policy_tests", "policy_unit_tests", "coord_tests", "project_tests", "project_launch_tests"), "true"), "available"),
+    (".cargo/config.toml", dict.fromkeys(("hyperlight", "rust", "guest", "guest_command_tests", "macos", "linux", "executor", "policy_tests", "policy_unit_tests", "coord_tests", "project_tests", "project_launch_tests"), "true"), "available"),
+    ("rust-toolchain.toml", dict.fromkeys(("hyperlight", "rust", "guest", "guest_command_tests", "macos", "linux", "executor", "policy_tests", "policy_unit_tests", "coord_tests", "project_tests", "project_launch_tests"), "true"), "available"),
     ("tests/proxy_contracts/test_native_policy_cli.py", {"rust": "true"}, "available"),
     ("tests/proxy_contracts/test_native_human_cli.py", {"cli_tests": "true"}, "available"),
     ("tests/proxy_contracts/test_native_help.py", {"cli_tests": "true"}, "available"),
@@ -1509,17 +1554,18 @@ def test_linux_build_environment_uses_runner_cpus_and_incremental_compilation(tm
     ("site/index.md", {}, "available"),
     (".github/workflows/pages.yml", {}, "available"),
     (".github/workflows/host-executor.yml", {"executor": "true"}, "available"),
-    (".github/workflows/proxy-rust.yml", dict.fromkeys(("hyperlight", "rust", "guest", "macos", "linux", "policy_tests", "policy_unit_tests", "coord_tests", "project_tests", "project_launch_tests"), "true"), "available"),
+    (".github/workflows/proxy-rust.yml", dict.fromkeys(("rust", "guest", "macos", "linux", "policy_tests", "policy_unit_tests", "coord_tests", "project_tests", "project_launch_tests"), "true"), "available"),
     (".github/workflows/guest-test-inputs.yml", dict.fromkeys(("hyperlight", "rust", "guest", "macos", "linux", "policy_tests", "policy_unit_tests", "coord_tests", "project_tests", "project_launch_tests"), "true"), "available"),
     (".github/workflows/ci.yml", {}, "available"),
     ("scripts/rust_cache_command.sh", {"rust": "true", "macos": "true", "executor": "true"}, "available"),
     ("scripts/prune_ci_cargo_cache.py", {"rust": "true", "macos": "true", "executor": "true"}, "available"),
     ("scripts/cargo_cache_source_times.py", {"rust": "true", "macos": "true", "executor": "true"}, "available"),
-    ("scripts/cargo_with_space.sh", dict.fromkeys(("hyperlight", "rust", "guest", "macos", "linux", "executor", "policy_tests", "policy_unit_tests", "coord_tests", "project_tests", "project_launch_tests"), "true"), "available"),
+    ("scripts/cargo_with_space.sh", dict.fromkeys(("hyperlight", "rust", "guest", "guest_command_tests", "macos", "linux", "executor", "policy_tests", "policy_unit_tests", "coord_tests", "project_tests", "project_launch_tests"), "true"), "available"),
     ("tests/test_proxy_rust_coord_fixture.py", {"rust": "true"}, "available"),
     ("tests/test_proxy_rust_ci_events.py", {}, "available"),
     ("tests/test_blackbox_harness.py", {}, "available"),
-    ("guest/command/src/main.rs", {"guest": "true"}, "available"),
+    ("guest/command/src/main.rs", {"guest": "true", "guest_command_tests": "true"}, "available"),
+    ("guest/command/check-ci.sh", {"guest": "true", "guest_command_tests": "true"}, "available"),
     ("proxy/examples/verify_guest_oci.rs", {"guest_verifier": "true"}, "available"),
     (("proxy/examples/verify_guest_oci.rs", "proxy/src/policy/budgets.rs"),
      {"guest_verifier": "true", "policy": "true", "policy_source": "true", "policy_tests": "true", "policy_unit_tests": "true"}, "available"),
@@ -1534,7 +1580,7 @@ def test_linux_build_environment_uses_runner_cpus_and_incremental_compilation(tm
         "executor-shared-fixture", "executor-builder", "shared-package-builder", "shared-build-identity", "executor-compiler", "executor-guide", "executor-agent-helper", "executor-archive-control", "executor-license", "shared-cargo-config", "root-compiler", "native-policy-only", "native-human-only", "native-help-only", "native-host-only", "native-host-mixed", "first-agent-only", "readiness-only",
         "docs-only", "dispatch-content", "dispatch-workflow",
         "executor-workflow", "native-profile-workflow", "shared-profile-workflow", "python-profile-workflow", "rust-cache-command", "incremental-cache-pruning", "cargo-source-times",
-        "cargo-wrapper-only", "coord-fixture-only", "workflow-controls-only", "blackbox-only", "guest-only",
+        "cargo-wrapper-only", "coord-fixture-only", "workflow-controls-only", "blackbox-only", "guest-only", "guest-command-recipe",
         "guest-archive-verifier", "verifier-and-budget", "gateway-tests", "gateway-suite", "gateway-mixed",
         "missing-grep", "failing-grep"])
 def test_pr_change_selection_runs_the_matching_platform_checks(tmp_path, path, expected, matcher):

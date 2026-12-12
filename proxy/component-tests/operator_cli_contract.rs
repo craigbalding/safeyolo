@@ -1,6 +1,6 @@
 //! Generated CLI rendering and parsing assertions retain access to cli_spec.
 
-use safeyolo_proxy::cli_spec::{self, COMMANDS};
+use safeyolo_operator_cli::cli_spec::{self, COMMANDS};
 use std::{
     collections::{BTreeMap, BTreeSet},
     ffi::OsString,
