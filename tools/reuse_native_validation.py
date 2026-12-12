@@ -32,6 +32,7 @@ WITNESSES = {
         "guest": ("Check native guest command operations", "Test guest command staging and bounded native recovery"),
         "rust project_tests": ("Test affected project contracts after a shared build",),
         "rust project_launch_tests": ("Test affected project launch contracts after a shared build",),
+        "rust policy_unit_tests": ("Test the affected policy implementation after a shared build",),
         "rust policy_tests": ("Test affected budget API and CONNECT contracts with the built proxy",),
         "rust circuit_tests": ("Test circuit enforcement, reload and recovery after a shared build",),
         "rust coord_tests": ("Test affected Coord implementation and direct MCP contracts",),
