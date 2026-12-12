@@ -166,6 +166,15 @@ NATIVE_PREFIXES = (
     "cli/tests/test_vm_recovery_recipe",
 )
 EMBEDDED_PROXY_INPUTS = {"install.sh", "contrib/codex-command.sh", "contrib/safeyolo-coord-mcp-launcher.sh"}
+# These files belong to cfg(test) modules in coord_rooms/federation.rs,
+# http.rs and http/traffic.rs. Their mixed production parents stay native inputs.
+PROXY_LIBRARY_TEST_INPUTS = {
+    "proxy/src/coord_rooms/federation/tests.rs",
+    "proxy/src/http/circuit_audit_tests.rs",
+    "proxy/src/http/traffic/local_tests.rs",
+    "proxy/src/http/traffic/tests.rs",
+    "proxy/src/http/traffic/upgrade_stats_tests.rs",
+}
 NATIVE_FILES = {
     *EMBEDDED_PROXY_INPUTS,
     ".cargo/config.toml", "proxy/.cargo/config.toml", "proxy/.gitignore",
@@ -656,6 +665,9 @@ def classify_native_inputs(paths: list[str], base: str, head: str, event: str) -
     native_paths = [path for path in paths if is_native_input(path)]
     workflow_checks = {}
     changed_dependencies = None
+    if PROXY_LIBRARY_TEST_INPUTS.intersection(native_paths):
+        native_paths = [path for path in native_paths if path not in PROXY_LIBRARY_TEST_INPUTS]
+        workflow_checks.update(dict.fromkeys(("policy", "proxy_dependency_tests", "macos"), True))
     if "proxy/Cargo.lock" in native_paths:
         try:
             changed_dependencies = changed_proxy_dependencies(base, head, event, paths)

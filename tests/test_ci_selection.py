@@ -1892,6 +1892,34 @@ if sys.argv[1] == "test":
 
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
+@pytest.mark.parametrize("fixture", [
+    "proxy/src/coord_rooms/federation/tests.rs", "proxy/src/http/circuit_audit_tests.rs",
+    "proxy/src/http/traffic/local_tests.rs", "proxy/src/http/traffic/tests.rs",
+    "proxy/src/http/traffic/upgrade_stats_tests.rs",
+])
+@pytest.mark.parametrize("production", ["", "proxy/src/host_platform.rs", "proxy/src/http.rs"])
+def test_private_library_fixtures_keep_mixed_production_proof(history, event, fixture, production):
+    root, base = history
+    for path in (fixture, *([production] if production else [])):
+        changed = root / path
+        changed.parent.mkdir(parents=True, exist_ok=True)
+        write_candidate(changed)
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "private fixture and its production boundary")
+    selected = run_native(root, base, event)
+    assert selected["proxy_dependency_tests"] == selected["macos"] == "true"
+    if production:
+        assert selected["rust"] == "true"
+        assert "focused-pr" in native_producers(selected, event)
+        if production.endswith("host_platform.rs"):
+            assert selected["linux"] == "true"
+    else:
+        assert selected == {"policy": "true", "proxy_dependency_tests": "true", "macos": "true"}
+        assert native_producers(selected, event) == ["policy-control", "macos-pr"]
+    assert_no_native_producers({}, event, selector_failed=True)
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request"])
 @pytest.mark.parametrize("path,tests,source", [
     ("proxy/src/project/reconciliation.rs", {"project_tests", "project_launch_tests"}, True),
     ("proxy/src/project/contributions.rs", {"project_tests", "project_launch_tests"}, True),
