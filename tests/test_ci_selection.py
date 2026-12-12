@@ -657,6 +657,8 @@ def test_site_only_keeps_required_contexts_without_product_setup(history, event,
     ("test_native_help.py", "native-process-contracts"),
     ("test_native_host_cli.py", "native-process-contracts"),
     ("test_native_human_cli.py", "native-process-contracts"),
+    ("test_native_host_journeys.py", "native-process-contracts"),
+    ("test_native_desktop_approvals.py", "native-process-contracts"),
 ])
 def test_focused_native_contract_does_not_run_general_product_suites(history, event, filename, job):
     root, base = history
@@ -670,6 +672,30 @@ def test_focused_native_contract_does_not_run_general_product_suites(history, ev
     assert {name for name, enabled in selected.items() if enabled == "true"} == {"lint"}
     assert admitted_addon_steps(selected, event) == []
     assert native_producers(run_native(root, base, event), event) == [job]
+
+
+@pytest.mark.parametrize("event", ["pull_request", "push"])
+@pytest.mark.parametrize("process_path,other,producer", [
+    ("test_native_human_cli.py", "proxy/src/policy/budgets.rs", "policy-control"),
+    ("test_native_help.py", "proxy/coord-client/src/coord_tools.rs", "coord-client"),
+    ("test_native_host_cli.py", "proxy/project/src/adoption.rs", "project-contracts"),
+    ("test_native_host_journeys.py", "proxy/component-tests/flow-store/store.rs", "storage-components"),
+    ("test_native_desktop_approvals.py", "proxy/src/main.rs", "focused-pr"),
+    ("test_native_host_cli.py", "proxy/src/host_execution/gateway/tests.rs", "gateway-tests"),
+])
+def test_process_assertions_keep_the_union_without_broadening_other_components(history, event, process_path, other, producer):
+    root, base = history
+    for path in ("tests/proxy_contracts/" + process_path, other):
+        changed = root / path
+        changed.parent.mkdir(parents=True, exist_ok=True)
+        changed.write_text("candidate\n")
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "mixed process and component inputs")
+    selected = run_native(root, base, event)
+    assert set(native_producers(selected, event)) == (
+        {"focused-pr"} if producer == "focused-pr" else {"native-process-contracts", producer})
+    assert "policy_only_merge" not in selected
+    assert_no_native_producers(selected, event, selector_failed=True)
 
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
@@ -1335,8 +1361,15 @@ if sys.argv[1] == "test":
 @pytest.mark.parametrize("event", ["push", "pull_request"])
 @pytest.mark.parametrize("path,tests,source", [
     ("proxy/src/project/reconciliation.rs", {"project_tests", "project_launch_tests"}, True),
+    ("proxy/src/project/contributions.rs", {"project_tests", "project_launch_tests"}, True),
+    ("proxy/project/src/lib.rs", {"project_tests", "project_launch_tests"}, True),
+    ("proxy/project/src/adoption.rs", {"project_tests", "project_launch_tests"}, True),
+    ("proxy/project/src/lifecycle.rs", {"project_tests", "project_launch_tests"}, True),
+    ("proxy/project/src/choices.rs", {"project_tests", "project_launch_tests"}, True),
     ("tests/proxy_contracts/test_project_reconciliation.py", {"project_tests"}, False),
     ("tests/proxy_contracts/test_native_project_cli.py", {"project_tests"}, False),
+    ("tests/proxy_contracts/test_project_adoption.py", {"project_tests"}, False),
+    ("tests/proxy_contracts/test_project_lifecycle.py", {"project_tests"}, False),
     ("tests/proxy_contracts/test_project_launch.py", {"project_launch_tests"}, False),
 ])
 def test_project_changes_select_only_the_required_project_producer(history, event, path, tests, source):

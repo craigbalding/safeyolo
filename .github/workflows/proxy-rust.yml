@@ -167,6 +167,8 @@ jobs:
       rust: ${{ steps.changes.outputs.rust }}
       cli_tests: ${{ steps.changes.outputs.cli_tests }}
       host_tests: ${{ steps.changes.outputs.host_tests }}
+      host_journey_tests: ${{ steps.changes.outputs.host_journey_tests }}
+      desktop_tests: ${{ steps.changes.outputs.desktop_tests }}
       guest: ${{ steps.changes.outputs.guest }}
       guest_command_tests: ${{ steps.changes.outputs.guest_command_tests }}
       executor: ${{ steps.changes.outputs.executor }}
@@ -384,7 +386,8 @@ jobs:
     needs: native-changes
     if: >-
       needs.native-changes.outputs.rust != 'true' &&
-      (needs.native-changes.outputs.cli_tests == 'true' || needs.native-changes.outputs.host_tests == 'true')
+      (needs.native-changes.outputs.cli_tests == 'true' || needs.native-changes.outputs.host_tests == 'true' ||
+       needs.native-changes.outputs.host_journey_tests == 'true' || needs.native-changes.outputs.desktop_tests == 'true')
     runs-on: ${{ matrix.os }}
     permissions:
       contents: read
@@ -392,7 +395,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: ${{ needs.native-changes.outputs.desktop_tests == 'true' && needs.native-changes.outputs.cli_tests != 'true' && needs.native-changes.outputs.host_tests != 'true' && needs.native-changes.outputs.host_journey_tests != 'true' && fromJSON('["ubuntu-latest"]') || fromJSON('["ubuntu-latest", "macos-latest"]') }}
     timeout-minutes: 30
     env:
       SAFEYOLO_BUILD_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -404,6 +407,8 @@ jobs:
       SAFEYOLO_BUILD_PROFILE: production
       CLI_TESTS: ${{ needs.native-changes.outputs.cli_tests }}
       HOST_TESTS: ${{ needs.native-changes.outputs.host_tests }}
+      HOST_JOURNEY_TESTS: ${{ needs.native-changes.outputs.host_journey_tests }}
+      DESKTOP_TESTS: ${{ needs.native-changes.outputs.desktop_tests }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -423,7 +428,7 @@ jobs:
           printf 'RUSTUP_TOOLCHAIN=%s\n' "$(rustup show active-toolchain | awk '{print $1}')" >> "$GITHUB_ENV"
       - name: Reuse the qualified standalone CLI
         id: cli_input
-        if: env.HOST_TESTS != 'true'
+        if: env.HOST_TESTS != 'true' && env.HOST_JOURNEY_TESTS != 'true' && env.DESKTOP_TESTS != 'true'
         run: |
           source scripts/native_package.sh
           python3 tools/review_evidence.py stage-cli --head "$SAFEYOLO_BUILD_REVISION" \
@@ -434,7 +439,9 @@ jobs:
         if: steps.cli_input.outputs.reused != 'true'
         run: |
           source scripts/native_package.sh
-          python3 scripts/select_blackbox_artifacts.py --native-input proxy --matching-runtime --require-successful-run \
+          kind=proxy
+          if [ "$HOST_JOURNEY_TESTS" = true ]; then kind=host; fi
+          python3 scripts/select_blackbox_artifacts.py --native-input "$kind" --matching-runtime --require-successful-run \
             --platform "$(host_platform)" --profile production --revision "$SAFEYOLO_BUILD_REVISION" \
             --branch "$DEFAULT_BRANCH" --output "$RUNNER_TEMP/host-input"
       - name: Stage verified process executables
@@ -446,7 +453,9 @@ jobs:
           if [ "$CLI_REUSED" = true ]; then
             install -m 0755 "$RUNNER_TEMP/cli-input/safeyolo" proxy/target/release/safeyolo
           elif [ "$HOST_REUSED" = true ]; then
-            for name in safeyolo safeyolo-proxy; do
+            names=(safeyolo safeyolo-proxy)
+            if [ "$HOST_JOURNEY_TESTS" = true ]; then names+=(safeyolo-coord); fi
+            for name in "${names[@]}"; do
               install -m 0755 "$RUNNER_TEMP/host-input/$name" "proxy/target/release/$name"
             done
           fi
@@ -463,7 +472,10 @@ jobs:
         if: steps.cli_input.outputs.reused != 'true' && steps.host_input.outputs.reused != 'true'
         run: |
           args=(--bin safeyolo)
-          if [ "$HOST_TESTS" = true ]; then args+=(--bin safeyolo-proxy); fi
+          if [ "$HOST_TESTS" = true ] || [ "$HOST_JOURNEY_TESTS" = true ] || [ "$DESKTOP_TESTS" = true ]; then
+            args+=(--bin safeyolo-proxy)
+          fi
+          if [ "$HOST_JOURNEY_TESTS" = true ]; then args+=(-p safeyolo-coord --bin safeyolo-coord -p safeyolo-proxy); fi
           scripts/cargo_with_space.sh build --release --locked --manifest-path proxy/Cargo.toml "${args[@]}"
       - name: Select the verified executable identity
         run: |
@@ -481,7 +493,7 @@ jobs:
         if: runner.os == 'macOS'
         run: brew install tmux
       - name: Prepare the pinned NATS test binary
-        if: env.HOST_TESTS == 'true'
+        if: env.HOST_TESTS == 'true' || env.HOST_JOURNEY_TESTS == 'true'
         env:
           SAFEYOLO_NATS_TEST_INSTANCE: native-process
           SAFEYOLO_COORD_DATA_DIR: ${{ runner.temp }}/nats-inputs
@@ -499,6 +511,11 @@ jobs:
             tests+=(tests/proxy_contracts/test_native_human_cli.py tests/proxy_contracts/test_native_help.py)
           fi
           if [ "$HOST_TESTS" = true ]; then tests+=(tests/proxy_contracts/test_native_host_cli.py); fi
+          if [ "$HOST_JOURNEY_TESTS" = true ]; then tests+=(tests/proxy_contracts/test_native_host_journeys.py); fi
+          if [ "$DESKTOP_TESTS" = true ] && [ "$RUNNER_OS" = Linux ]; then
+            tests+=(tests/proxy_contracts/test_native_desktop_approvals.py)
+          fi
+          if [ "${#tests[@]}" -eq 0 ]; then exit 0; fi
           TIMEFORMAT='native-process candidate-execution seconds=%R'
           time uv run --frozen pytest -v "${tests[@]}" --basetemp "$RUNNER_TEMP/native-process" \
             --junitxml "$RUNNER_TEMP/native-process.xml" -o junit_logging=system-out
@@ -878,7 +895,16 @@ jobs:
           PYTHON
       - name: Test affected project contracts
         if: needs.native-changes.outputs.project_tests == 'true'
-        run: uv run --frozen pytest -q tests/proxy_contracts/test_native_project_cli.py tests/proxy_contracts/test_project_reconciliation.py --proxy-backend rust --basetemp "$RUNNER_TEMP/project-contracts"
+        run: >-
+          uv run --frozen pytest -q tests/proxy_contracts/test_native_project_cli.py
+          tests/proxy_contracts/test_project_reconciliation.py tests/proxy_contracts/test_project_adoption.py
+          tests/proxy_contracts/test_project_lifecycle.py --proxy-backend rust --basetemp "$RUNNER_TEMP/project-contracts"
+      - name: Test the affected project component
+        if: needs.native-changes.outputs.project_source == 'true'
+        run: |
+          scripts/cargo_with_space.sh fmt --manifest-path proxy/project/Cargo.toml -- --check
+          scripts/cargo_with_space.sh clippy --release --locked --manifest-path proxy/project/Cargo.toml --all-targets -- -D warnings
+          scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/project/Cargo.toml
       - name: Test affected project launch contracts
         if: needs.native-changes.outputs.project_launch_tests == 'true'
         run: uv run --frozen pytest -q tests/proxy_contracts/test_project_launch.py --proxy-backend rust --basetemp "$RUNNER_TEMP/project-launch"
@@ -1169,7 +1195,14 @@ jobs:
           SAFEYOLO_NATIVE_ARTIFACTS: ${{ github.workspace }}/proxy/target/release
           SAFEYOLO_NATIVE_CLI: ${{ github.workspace }}/proxy/target/release/safeyolo
           SAFEYOLO_RUST_PROXY: ${{ github.workspace }}/proxy/target/release/safeyolo-proxy
-        run: uv run --frozen pytest -q tests/proxy_contracts/test_native_project_cli.py tests/proxy_contracts/test_project_reconciliation.py --proxy-backend rust --basetemp "$RUNNER_TEMP/affected-project"
+        run: |
+          uv run --frozen pytest -q tests/proxy_contracts/test_native_project_cli.py tests/proxy_contracts/test_project_reconciliation.py \
+            tests/proxy_contracts/test_project_adoption.py tests/proxy_contracts/test_project_lifecycle.py \
+            --proxy-backend rust --basetemp "$RUNNER_TEMP/affected-project"
+
+      - name: Test the affected project component after a shared build
+        if: needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.project_tests == 'true'
+        run: scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/project/Cargo.toml
 
       - name: Test affected project launch contracts after a shared build
         if: needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.project_launch_tests == 'true'

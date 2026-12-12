@@ -39,6 +39,8 @@ FOCUSED_NATIVE_CONTRACTS = {
     "tests/proxy_contracts/test_native_help.py",
     "tests/proxy_contracts/test_native_host_cli.py",
     "tests/proxy_contracts/test_native_human_cli.py",
+    "tests/proxy_contracts/test_native_host_journeys.py",
+    "tests/proxy_contracts/test_native_desktop_approvals.py",
     "tests/proxy_contracts/test_operator_budgets.py",
 }
 CIRCUIT_CONTRACTS = {
@@ -95,6 +97,8 @@ PROJECT_CONTRACTS = {
     "tests/proxy_contracts/test_native_project_cli.py",
     "tests/proxy_contracts/test_project_reconciliation.py",
     "tests/proxy_contracts/test_project_launch.py",
+    "tests/proxy_contracts/test_project_adoption.py",
+    "tests/proxy_contracts/test_project_lifecycle.py",
 }
 # The general workflow tests the Python CLI, packaging, addons and workflow
 # callers under these components. Native jobs retain their own build selection.

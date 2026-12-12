@@ -176,7 +176,8 @@ def test_brief_seed_preserves_live_edits_and_explicit_replacement_checks_revisio
     from tests.proxy_contracts.test_native_factory_cli import prepared
     from tests.proxy_contracts.test_native_project_cli import definition, manifest
 
-    with prepared(tmp_path, _binary_cache, source_fixture=True, link_binaries=True) as (instance, _):
+    with prepared(tmp_path, _binary_cache, source_fixture=True, link_binaries=True,
+                  guest_binaries=("safeyolo-coord",)) as (instance, _):
         instance.apply(instance.policy.read_text())
         directory = tmp_path / "project"
         directory.mkdir()
@@ -206,7 +207,8 @@ def test_optional_factory_uses_retained_contracts_local_rooms_and_existing_roles
     from tests.proxy_contracts.test_native_factory_cli import prepared, roles
     from tests.proxy_contracts.test_native_project_cli import definition, manifest
 
-    with prepared(tmp_path, _binary_cache, source_fixture=True, link_binaries=True) as (instance, _):
+    with prepared(tmp_path, _binary_cache, source_fixture=True, link_binaries=True,
+                  guest_binaries=("safeyolo-coord",)) as (instance, _):
         instance.apply(instance.policy.read_text())
         directory = tmp_path / "project"
         directory.mkdir()
@@ -249,7 +251,8 @@ def test_factory_readiness_failure_is_one_project_json_result(tmp_path, _binary_
     from tests.proxy_contracts.test_native_factory_cli import prepared
     from tests.proxy_contracts.test_native_project_cli import definition, manifest
 
-    with prepared(tmp_path, _binary_cache, source_fixture=True, link_binaries=True) as (instance, _):
+    with prepared(tmp_path, _binary_cache, source_fixture=True, link_binaries=True,
+                  guest_binaries=("safeyolo-coord",)) as (instance, _):
         lifecycle = tmp_path / "paused.json"
         lifecycle.write_text('{"mode":"on_demand","paused":true}')
         names = ("fixture-relay", "fixture-forge", "fixture-lens")
@@ -288,7 +291,8 @@ def test_factory_preparation_checks_fixed_settings_before_effects(tmp_path, _bin
     from tests.proxy_contracts.test_native_factory_cli import prepared, roles
     from tests.proxy_contracts.test_native_project_cli import definition, manifest
 
-    with prepared(tmp_path, _binary_cache, source_fixture=True, link_binaries=True) as (instance, _):
+    with prepared(tmp_path, _binary_cache, source_fixture=True, link_binaries=True,
+                  guest_binaries=("safeyolo-coord",)) as (instance, _):
         instance.apply(instance.policy.read_text())
         # The fixed host script must belong to this explicitly selected source.
         directory = tmp_path
@@ -343,7 +347,7 @@ def test_factory_approval_creates_private_paths_without_repairing_unsafe_existin
     from tests.proxy_contracts.test_native_factory_cli import contract
     from tests.proxy_contracts.test_native_policy_cli import native_instance
 
-    with native_instance(tmp_path, source_fixture=True, link_binaries=True) as instance:
+    with native_instance(tmp_path, source_fixture=True, link_binaries=True, guest_assets=False) as instance:
         source = contract(tmp_path / "contract")
         response = subprocess.run(
             ["/bin/bash", "-c", 'umask 002; exec "$@"', "factory-test",
@@ -376,7 +380,7 @@ def test_prepared_adopted_agent_performs_its_permitted_gateway_action(tmp_path):
 
     source = adoption.BASE + POLICY.replace('[hosts."*"]\negress = "deny"\n', '')
     with _origin("127.0.0.1") as origin, native_instance(
-        tmp_path, source=source, source_fixture=True, link_binaries=True, services=True, agent_api=True,
+        tmp_path, source=source, source_fixture=True, link_binaries=True, guest_assets=False, services=True, agent_api=True,
         parent_proxy=f"http://127.0.0.1:{origin.server_address[1]}",
         service_sources={"proofspot.yaml": SERVICE},
     ) as instance:
