@@ -1,0 +1,33 @@
+name: Hyperlight host adapter contracts
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  SAFEYOLO_CARGO_SPACE_POLL_SECONDS: "1"
+
+jobs:
+  check:
+    name: Hyperlight host adapter contracts (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Install the pinned Rust toolchain
+        working-directory: proxy
+        run: |
+          rustup show active-toolchain
+          printf 'RUSTUP_TOOLCHAIN=%s\n' "$(rustup show active-toolchain | awk '{print $1}')" >> "$GITHUB_ENV"
+      - name: Check the Hyperlight host adapter
+        run: |
+          scripts/cargo_with_space.sh fmt --manifest-path jobs/hyperlight-host/Cargo.toml -- --check
+          scripts/cargo_with_space.sh clippy --locked --all-targets --manifest-path jobs/hyperlight-host/Cargo.toml -- -D warnings
+          scripts/cargo_with_space.sh test --locked --manifest-path jobs/hyperlight-host/Cargo.toml

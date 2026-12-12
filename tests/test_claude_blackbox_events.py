@@ -476,6 +476,12 @@ def test_native_merge_smoke_scope_uses_complete_git_diff(tmp_path, paths, public
     ("success", "gateway", "success", ["skipped"], "false"),
     ("success", "gateway", "failure", ["success"], "false"),
     ("success", "gateway", "success", ["success"], "true"),
+    ("success", "cli-component", "success", ["success"], "true"),
+    ("success", "cli-component", "success", [], "false"),
+    ("success", "cli-component", "success", ["success", "success"], "false"),
+    ("success", "cli-component", "success", ["skipped"], "false"),
+    ("success", "cli-component", "failure", ["success"], "false"),
+    ("success", "cli-component", None, [], "false"),
 ])
 def test_blackbox_checks_attested_native_push_before_skipping(tmp_path, selector, marker, consumer, checks, expected):
     workflow = yaml.safe_load((ROOT / ".github/workflows/blackbox.yml").read_text())
@@ -490,7 +496,8 @@ def test_blackbox_checks_attested_native_push_before_skipping(tmp_path, selector
     markers = {"policy": "Focused policy needs no installed merge smoke",
                "verifier": "Guest verifier changes need no installed merge smoke",
                "gateway": "Gateway fixture changes need no installed merge smoke",
-               "recheck": "Queued validation workflow changes need no installed merge smoke"}
+               "recheck": "Queued validation workflow changes need no installed merge smoke",
+               "cli-component": "Operator CLI fixture changes need no installed merge smoke"}
     step = {"name": markers.get(marker, "Static publication needs no native smoke"),
             "conclusion": "skipped" if marker == "skipped" else "success"}
     job_rows = [{"name": "Select affected native builds and tests",
@@ -508,6 +515,10 @@ def test_blackbox_checks_attested_native_push_before_skipping(tmp_path, selector
     if consumer and marker == "gateway":
         job_rows.append({"name": "Linux host gateway tests", "conclusion": consumer,
                          "steps": [{"name": "Test the Linux host gateway", "conclusion": status} for status in checks]})
+    if consumer and marker == "cli-component":
+        job_rows.append({"name": "Operator CLI component contracts", "conclusion": consumer,
+                         "steps": [{"name": "Test the operator CLI component fixtures", "conclusion": status}
+                                   for status in checks]})
     response = tmp_path / "jobs.json"
     response.write_text(json.dumps({"jobs": job_rows}))
     github = tmp_path / "gh"

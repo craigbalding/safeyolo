@@ -21,6 +21,7 @@ FLAGS = dict.fromkeys(
     (
         "rust",
         "guest",
+        "guest_command_tests",
         "linux",
         "macos",
         "policy_unit_tests",
@@ -264,6 +265,8 @@ def test_unproved_validation_keeps_normal_jobs(push, case):
 @pytest.mark.parametrize(("platform", "witness_name"), [
     ("linux", "Test workflow, fixture, deletion, and blackbox runner boundaries"),
     ("linux", "Test the affected policy implementation after a shared build"),
+    ("linux", "Test guest command staging and bounded native recovery"),
+    ("linux", "Check native guest command operations"),
     ("macos", "Verify the native socket relay"),
 ])
 @pytest.mark.parametrize(
@@ -296,6 +299,17 @@ def test_unselected_policy_witness_keeps_unrelated_validation_reuse(push, flag):
     job = next(job for job in push["jobs"] if job["name"] == reuse.JOB_NAMES["linux"])
     job["steps"] = [step for step in job["steps"]
                     if step["name"] != "Test the affected policy implementation after a shared build"]
+    assert push["run"]()[0] == {"reuse_linux": "true", "reuse_macos": "true"}
+
+
+@pytest.mark.parametrize(("flag", "witness"), [
+    ("guest", "Test guest command staging and bounded native recovery"),
+    ("guest_command_tests", "Check native guest command operations"),
+])
+def test_unselected_guest_witness_keeps_the_other_guest_requirement(push, flag, witness):
+    push["environment"]["NATIVE_SELECTION"] = json.dumps(FLAGS | {flag: "false"})
+    job = next(job for job in push["jobs"] if job["name"] == reuse.JOB_NAMES["linux"])
+    job["steps"] = [step for step in job["steps"] if step["name"] != witness]
     assert push["run"]()[0] == {"reuse_linux": "true", "reuse_macos": "true"}
 
 
@@ -360,7 +374,13 @@ def test_reuse_wiring_keeps_producers_and_unknown_diff_refusal():
     assert "reuse_linux != 'true'" in jobs["focused-pr"]["if"]
     assert "reuse_macos != 'true'" in jobs["macos-pr"]["if"]
     assert "reuse_hyperlight != 'true'" in jobs["hyperlight-adapter"]["if"]
-    assert not any("upload-artifact" in step.get("uses", "") for step in jobs["hyperlight-adapter"]["steps"])
+    adapter = jobs["hyperlight-adapter"]
+    called = yaml.safe_load((ROOT / adapter["uses"]).read_text())["jobs"]["check"]
+    assert not any("upload-artifact" in step.get("uses", "") for step in called["steps"])
+    assert reuse.HYPERLIGHT_JOBS == tuple(
+        f"{adapter['name']} / {called['name'].replace('${{ matrix.os }}', platform)}"
+        for platform in called["strategy"]["matrix"]["os"]
+    )
     for key in (
         "host-executor",
         "policy-control",

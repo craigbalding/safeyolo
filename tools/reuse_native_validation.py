@@ -29,7 +29,8 @@ WITNESSES = {
             "Test native approval process contracts", "Test native desktop presentation and host entry",
             "Test focused native boundaries",
         ),
-        "guest": ("Check native guest command operations", "Test guest command staging and bounded native recovery"),
+        "guest": ("Test guest command staging and bounded native recovery",),
+        "guest_command_tests": ("Check native guest command operations",),
         "rust project_tests": ("Test affected project contracts after a shared build",),
         "rust project_launch_tests": ("Test affected project launch contracts after a shared build",),
         "rust policy_unit_tests": ("Test the affected policy implementation after a shared build",),
@@ -47,8 +48,8 @@ WITNESSES = {
 JOB_NAMES = {"linux": "Native platform validation (Ubuntu)", "macos": "Relevant macOS platform checks"}
 PENDING_OUTPUTS = {"linux": "pending_ubuntu", "macos": "pending_macos"}
 HYPERLIGHT_JOBS = (
-    "Hyperlight host adapter contracts (ubuntu-latest)",
-    "Hyperlight host adapter contracts (macos-latest)",
+    "Hyperlight adapter / Hyperlight host adapter contracts (ubuntu-latest)",
+    "Hyperlight adapter / Hyperlight host adapter contracts (macos-latest)",
 )
 HYPERLIGHT_WITNESS = "Check the Hyperlight host adapter"
 

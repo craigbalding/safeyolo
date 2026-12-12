@@ -276,6 +276,7 @@ def test_pages_recovers_exact_base_for_a_multi_commit_push(history):
 @pytest.mark.parametrize("paths, expected", [
     (["jobs/hyperlight-host/src/main.rs"], ["hyperlight-adapter"]),
     (["jobs/hyperlight-host/Cargo.lock"], ["hyperlight-adapter"]),
+    ([".github/workflows/hyperlight-adapter.yml"], ["hyperlight-adapter"]),
     (["jobs/hyperlight-host/vendor/hyperlight-host/src/lib.rs", "site/index.md"], ["hyperlight-adapter"]),
     (["proxy/src/jobs/hyperlight.rs"], ["hyperlight-adapter", "focused-pr", "macos-pr"]),
     (["proxy/src/http.rs"], ["focused-pr"]),
@@ -297,6 +298,24 @@ def test_hyperlight_uses_its_own_adapter_proof(history, paths, expected, event):
         general, _ = run_general(root, base, event)
         assert general["lint"] == "true"
         assert general["cli"] == general["addons"] == "false"
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request"])
+@pytest.mark.parametrize(("path", "expect_adapter"), [
+    (".github/workflows/proxy-rust.yml", False),
+    (".github/workflows/guest-test-inputs.yml", True),
+])
+def test_shared_workflow_changes_only_select_hyperlight_for_a_producer(history, path, expect_adapter, event):
+    root, base = history
+    changed = root / path
+    changed.parent.mkdir(parents=True)
+    changed.write_text("# workflow fixture\n")
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "workflow changed")
+    native = run_native(root, base, event)
+    assert native["rust"] == "true"
+    assert (native.get("hyperlight") == "true") is expect_adapter
+    assert "focused-pr" in native_producers(native, event)
 
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
@@ -651,6 +670,48 @@ def test_focused_native_contract_does_not_run_general_product_suites(history, ev
     assert {name for name, enabled in selected.items() if enabled == "true"} == {"lint"}
     assert admitted_addon_steps(selected, event) == []
     assert native_producers(run_native(root, base, event), event) == [job]
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request"])
+@pytest.mark.parametrize("other,extra_job", [
+    (None, None),
+    ("proxy/src/policy/budgets.rs", "policy-control"),
+    ("proxy/src/main.rs", "focused-pr"),
+])
+def test_operator_cli_fixtures_use_the_owning_component_without_unrelated_producers(history, event, other, extra_job):
+    root, base = history
+    paths = ["proxy/component-tests/operator_cli_contract.rs"]
+    if other:
+        paths.append(other)
+    for path in paths:
+        changed = root / path
+        changed.parent.mkdir(parents=True, exist_ok=True)
+        changed.write_text("candidate\n")
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "operator CLI component fixture")
+    native = run_native(root, base, event)
+    jobs = native_producers(native, event)
+    if extra_job == "focused-pr":
+        assert "focused-pr" in jobs
+        assert "operator-cli-component-tests" not in jobs
+    else:
+        assert set(jobs) == {job for job in ("operator-cli-component-tests", extra_job) if job}
+    assert (native.get("operator_cli_fixture_only_merge") == "true") == (event == "push" and not other)
+    assert "policy_only_merge" not in native
+    assert_no_native_producers(native, event, selector_failed=True)
+
+
+@pytest.mark.parametrize("event", ["pull_request", "push"])
+def test_guest_command_recipe_selects_native_witness_without_general_suites(history, event):
+    root, base = history
+    changed = root / "guest/command/check-ci.sh"
+    changed.parent.mkdir(parents=True)
+    changed.write_text("# guest recipe change\n")
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "guest unit test recipe")
+    selected, _ = run_general(root, base, event)
+    assert {name for name, enabled in selected.items() if enabled == "true"} == {"lint"}
+    assert run_native(root, base, event) == {"guest": "true", "guest_command_tests": "true"}
 
 
 def test_pr_diff_excludes_upstream_only_executor_edit_but_push_retains_it(history):

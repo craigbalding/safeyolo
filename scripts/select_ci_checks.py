@@ -215,7 +215,8 @@ def select(paths: list[str]) -> dict[str, bool]:
             "README.md", "SECURITY.md", "AGENTS.md", "CLAUDE.md", "tests/README.md",
         ) or path in AGENT_INSTRUCTION_INPUTS or path in ACCEPTANCE_GRAPH_INPUTS:
             selected["lint"] = True
-        elif (path == "proxy/coord/Cargo.toml" or (path.startswith("proxy/") and path.endswith(".rs"))
+        elif (path in {"proxy/coord/Cargo.toml", "guest/command/check-ci.sh"}
+              or (path.startswith("proxy/") and path.endswith(".rs"))
               or path.startswith("jobs/hyperlight-host/")):
             # Native jobs own compiled contracts and core-control proof. The
             # retained general Python suites still run on schedule and dispatch.

@@ -27,6 +27,26 @@ if [ ! -s "$native_paths" ]; then
   fi
   exit 0
 fi
+# These two integration targets belong to the operator CLI component, not the
+# production proxy. Keep other changed inputs in their ordinary selectors.
+operator_cli_fixtures='^proxy/component-tests/operator_cli_(contract|terminal)[.]rs$'
+if fixture_count=$(grep -Ec "$operator_cli_fixtures" "$native_paths"); then
+  echo 'operator_cli_component_tests=true' >> "$GITHUB_OUTPUT"
+  if grep -Ev "$operator_cli_fixtures" "$native_paths" > "$RUNNER_TEMP/native-without-cli-fixtures"; then
+    native_paths="$RUNNER_TEMP/native-without-cli-fixtures"
+  elif [ "$?" -eq 1 ]; then
+    if [ "$EVENT" = push ] &&
+      python3 -c 'import json, sys; sys.exit(json.load(sys.stdin)["changed_paths"] != int(sys.argv[1]))' \
+        "$fixture_count" <<< "$projection"; then
+      echo 'operator_cli_fixture_only_merge=true' >> "$GITHUB_OUTPUT"
+    fi
+    exit 0
+  else
+    echo 'ERROR: changed-path matcher failed' >&2; exit 2
+  fi
+elif [ "$?" -ne 1 ]; then
+  echo 'ERROR: changed-path matcher failed' >&2; exit 2
+fi
 # Public process journeys consume qualified runtime executables. Their changed
 # assertions must run again; an old test result cannot qualify the candidate.
 process_only=true
@@ -40,6 +60,13 @@ while IFS= read -r path; do
   esac
 done < "$native_paths"
 if [ "$process_only" = true ]; then exit 0; fi
+# The guest command tests compile their own Cargo project. Host artifact and
+# integration selections still use the separate guest and rust outputs.
+if grep -Eq '^(guest/command/|[.]cargo/|rust-toolchain([.]toml)?$|proxy/rust-toolchain[.]toml$|scripts/(cargo_with_space[.]sh|rust_build_identity[.]rs)$)' "$native_paths"; then
+  echo 'guest_command_tests=true' >> "$GITHUB_OUTPUT"
+elif [ "$?" -ne 1 ]; then
+  echo 'ERROR: changed-path matcher failed' >&2; exit 2
+fi
 # These files are reachable only through the Linux gateway's cfg(test) module.
 if gateway_tests=$(grep -Ec '^proxy/src/host_execution/gateway/(tests|task_action_tests)[.]rs$' "$native_paths"); then
   if python3 -c 'import json, sys; sys.exit(json.load(sys.stdin)["changed_paths"] != int(sys.argv[1]))' \
@@ -67,7 +94,7 @@ fi
 hyperlight_inputs='^(jobs/|proxy/src/(jobs([.]rs$|/)|host_package[.]rs$)|'
 hyperlight_inputs+='scripts/(build_hyperlight_jobs[.]py|build_host_packages[.]sh|cargo_with_space[.]sh|native_package[.]sh)$|'
 hyperlight_inputs+='[.]cargo/|rust-toolchain([.]toml)?$|proxy/rust-toolchain[.]toml$|'
-hyperlight_inputs+='[.]github/workflows/(proxy-rust|guest-test-inputs)[.]yml$)'
+hyperlight_inputs+='[.]github/workflows/(hyperlight-adapter|guest-test-inputs)[.]yml$)'
 hyperlight=false
 if grep -Eq "$hyperlight_inputs" "$native_paths"; then
   echo 'hyperlight=true' >> "$GITHUB_OUTPUT"
@@ -78,7 +105,7 @@ elif [ "$?" -ne 1 ]; then
 fi
 # The adapter and verifier each have their own checks. Route the other
 # changes through their existing native consumers.
-if grep -Ev '^jobs/hyperlight-host/|^proxy/examples/verify_guest_oci[.]rs$' "$native_paths" > "$RUNNER_TEMP/native-callers"; then
+if grep -Ev '^jobs/hyperlight-host/|^[.]github/workflows/hyperlight-adapter[.]yml$|^proxy/examples/verify_guest_oci[.]rs$' "$native_paths" > "$RUNNER_TEMP/native-callers"; then
   native_paths="$RUNNER_TEMP/native-callers"
 elif [ "$?" -eq 1 ]; then
   exit 0
@@ -189,7 +216,7 @@ if [ "$focused_controls" = true ]; then
   # A non-native caller or workflow can need the installed merge smoke even
   # when the native projection selects only the focused policy job.
   if [ "$EVENT" = push ] && [ "$policy_selected" = true ] && [ "$coord_selected" = false ] &&
-    [ "$hyperlight" = false ] && [ "$guest_verifier" = false ] &&
+    [ "$hyperlight" = false ] && [ "$guest_verifier" = false ] && [ "$fixture_count" = 0 ] &&
     python3 -c 'import json, sys; scope = json.load(sys.stdin); sys.exit(scope["changed_paths"] != scope["native_paths"])' <<< "$projection"; then
     echo 'policy_only_merge=true' >> "$GITHUB_OUTPUT"
   fi
