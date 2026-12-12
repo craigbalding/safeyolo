@@ -129,7 +129,8 @@ def assert_no_native_producers(native, event, selector_failed=False):
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
 @pytest.mark.parametrize("process_path,other,shared,platforms", [
-    ("test_native_human_cli.py", "proxy/src/policy/budgets.rs", True, ["macos-latest"]),
+    ("test_native_human_cli.py", "proxy/src/policy/budgets.rs", False, ["ubuntu-latest", "macos-latest"]),
+    ("test_native_human_cli.py", "tests/proxy_contracts/test_connect_budgets.py", False, ["ubuntu-latest", "macos-latest"]),
     ("test_native_host_cli.py", "tests/proxy_contracts/test_connect_budgets.py", True, ["macos-latest"]),
     ("test_native_host_journeys.py", "proxy/src/policy/matching.rs", True, ["macos-latest"]),
     ("test_native_desktop_approvals.py", "tests/proxy_contracts/test_circuit_reload.py", True, []),

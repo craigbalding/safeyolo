@@ -2149,7 +2149,6 @@ def test_executor_metadata_records_installed_packages_without_assuming_target_na
 
 @pytest.mark.parametrize("job_name,step_name,process_mode", [
     ("policy-control", "Build only the required proxy and CLI", ""),
-    ("policy-control", "Build only the required proxy and CLI", "cli"),
     ("policy-control", "Build only the required proxy and CLI", "host"),
     ("policy-control", "Build only the required proxy and CLI", "journey"),
     ("policy-control", "Build only the required proxy and CLI", "desktop"),
@@ -2259,6 +2258,9 @@ raise SystemExit(int(os.environ['TEST_EXIT']))
     calls = tmp_path / "calls.json"
     flags = dict.fromkeys(("CLI_TESTS", "HOST_TESTS", "HOST_JOURNEY_TESTS", "DESKTOP_TESTS"), "false")
     flags[mode] = "true"
+    if mode == "CLI_TESTS":
+        # CLI assertions can join host assertions on the shared runner.
+        flags["HOST_TESTS"] = "true"
     environment = dict(os.environ, **flags, PATH=f"{commands}:{os.environ['PATH']}", BASH_ENV=os.devnull,
                        RUNNER_TEMP=str(tmp_path), RUNNER_OS="Linux", CALLS=str(calls), TEST_EXIT=str(test_exit),
                        SAFEYOLO_NATIVE_CLI="/same-run/safeyolo", SAFEYOLO_RUST_PROXY="/same-run/safeyolo-proxy")
@@ -2268,18 +2270,21 @@ raise SystemExit(int(os.environ['TEST_EXIT']))
     observed = json.loads(calls.read_text())
     selected = [value for value in observed["args"] if value.startswith("tests/proxy_contracts/")]
     assert selected == ["tests/proxy_contracts/" + filename] + (
-        ["tests/proxy_contracts/test_native_help.py"] if mode == "CLI_TESTS" else [])
+        ["tests/proxy_contracts/test_native_help.py", "tests/proxy_contracts/test_native_host_cli.py"]
+        if mode == "CLI_TESTS" else [])
     assert observed["cli"] == "/same-run/safeyolo"
     assert observed["proxy"] == "/same-run/safeyolo-proxy"
 
 
-@pytest.mark.parametrize("process,journey,kind,names", [
-    ("false", "false", "policy-proxy", ["safeyolo-proxy"]),
-    ("true", "false", "proxy", ["safeyolo-proxy", "safeyolo"]),
-    ("true", "true", "host", ["safeyolo-proxy", "safeyolo", "safeyolo-coord"]),
+@pytest.mark.parametrize("process,journey,kind,names,narrow_cli", [
+    ("false", "false", "policy-proxy", ["safeyolo-proxy"], False),
+    ("false", "false", "policy-proxy", ["safeyolo-proxy"], True),
+    ("true", "false", "proxy", ["safeyolo-proxy", "safeyolo"], False),
+    ("true", "true", "host", ["safeyolo-proxy", "safeyolo", "safeyolo-coord"], False),
 ])
-def test_shared_policy_runtime_reuse_keeps_process_qualification_and_staging(tmp_path, process, journey, kind, names):
-    steps = rust_workflow()["jobs"]["policy-control"]["steps"]
+def test_shared_policy_runtime_reuse_keeps_process_qualification_and_staging(tmp_path, process, journey, kind, names, narrow_cli):
+    jobs = rust_workflow()["jobs"]
+    steps = jobs["policy-control"]["steps"]
     lookup = next(step for step in steps if step.get("id") == "policy_runtime")
     build = next(step for step in steps if step.get("id") == "policy_build")
     stage = next(step for step in steps if step.get("name") == "Stage the verified host executables")
@@ -2290,18 +2295,26 @@ def test_shared_policy_runtime_reuse_keeps_process_qualification_and_staging(tmp
     python = commands / "python3"
     python.write_text(f"#!{sys.executable}\n" + '''import json, os, sys
 from pathlib import Path
-Path(os.environ['CALLS']).write_text(json.dumps(sys.argv[1:]))
+calls = Path(os.environ['CALLS'])
+prior = json.loads(calls.read_text()) if calls.exists() else []
+prior.append(sys.argv[1:])
+calls.write_text(json.dumps(prior))
+kind = sys.argv[sys.argv.index('--native-input') + 1] if '--native-input' in sys.argv else 'cli'
+reused = kind != 'proxy' if os.environ['NARROW_ONLY'] == 'true' else True
+with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+    output.write(f'reused={str(reused).lower()}\\n')
 ''')
     python.chmod(0o755)
     calls = tmp_path / "calls.json"
     environment = dict(os.environ, PATH=f"{commands}:{os.environ['PATH']}", BASH_ENV=os.devnull,
                        RUNNER_TEMP=str(tmp_path), CALLS=str(calls), PROCESS_TESTS=process,
                        HOST_JOURNEY_TESTS=journey, POLICY_MATCHING="false",
-                       SAFEYOLO_BUILD_REVISION="a" * 40, DEFAULT_BRANCH="master")
+                       SAFEYOLO_BUILD_REVISION="a" * 40, DEFAULT_BRANCH="master",
+                       GITHUB_OUTPUT=str(tmp_path / "reuse-outputs"), NARROW_ONLY=str(narrow_cli).lower())
     result = subprocess.run(["bash", "-e", "-c", lookup["run"]], cwd=tmp_path, env=environment,
                             capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
-    arguments = json.loads(calls.read_text())
+    arguments = json.loads(calls.read_text())[0]
     assert arguments[arguments.index("--native-input") + 1] == kind
     assert ("--require-successful-run" in arguments) == (process == "true")
     assert arguments[arguments.index("--revision") + 1] == "a" * 40
@@ -2318,3 +2331,26 @@ Path(os.environ['CALLS']).write_text(json.dumps(sys.argv[1:]))
     for name in names:
         assert (outputs / name).read_bytes() == name.encode()
         assert os.access(outputs / name, os.X_OK)
+    if narrow_cli:
+        # Both separate inputs qualify; no combined CLI/proxy archive qualifies.
+        process_steps = jobs["native-process-contracts"]["steps"]
+        cli_lookup = next(step for step in process_steps if step.get("id") == "cli_input")
+        cli_stage = next(step for step in process_steps if step.get("name") == "Stage verified process executables")
+        scripts = tmp_path / "scripts"
+        scripts.mkdir()
+        (scripts / "native_package.sh").write_text('host_platform() { echo linux-amd64; }\n')
+        cli_input = tmp_path / "cli-input"
+        cli_input.mkdir()
+        (cli_input / "safeyolo").write_bytes(b"qualified standalone CLI")
+        for step in (cli_lookup, cli_stage):
+            result = subprocess.run(["bash", "-e", "-c", step["run"]], cwd=tmp_path,
+                                    env=environment | {"CLI_REUSED": "true", "HOST_REUSED": "false"},
+                                    capture_output=True, text=True)
+            assert result.returncode == 0, result.stderr
+        calls_seen = json.loads(calls.read_text())
+        assert len(calls_seen) == 2
+        assert calls_seen[1][1] == "stage-cli"
+        assert Path(environment["GITHUB_OUTPUT"]).read_text().splitlines() == ["reused=true", "reused=true"]
+        assert (outputs / "safeyolo").read_bytes() == b"qualified standalone CLI"
+        process_build = next(step for step in process_steps if step.get("id") == "process_build")
+        assert "steps.cli_input.outputs.reused != 'true'" in process_build["if"]

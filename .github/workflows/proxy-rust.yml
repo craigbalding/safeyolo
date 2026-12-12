@@ -169,13 +169,13 @@ jobs:
       host_tests: ${{ steps.changes.outputs.host_tests }}
       host_journey_tests: ${{ steps.changes.outputs.host_journey_tests }}
       desktop_tests: ${{ steps.changes.outputs.desktop_tests }}
-      # Co-run Ubuntu process assertions only when the policy job already needs
-      # production executables. Component-only checks keep their narrow builds.
+      # Share the Ubuntu runner when process tests already need the CLI/proxy
+      # pair. CLI-only tests retain standalone CLI reuse beside policy tests.
       shared_linux_process: >-
         ${{ steps.changes.outputs.rust != 'true' && steps.changes.outputs.coord != 'true' &&
             steps.changes.outputs.policy == 'true' &&
             (steps.changes.outputs.policy_tests == 'true' || steps.changes.outputs.circuit_tests == 'true' || steps.changes.outputs.policy_matching_tests == 'true') &&
-            (steps.changes.outputs.cli_tests == 'true' || steps.changes.outputs.host_tests == 'true' || steps.changes.outputs.host_journey_tests == 'true' || steps.changes.outputs.desktop_tests == 'true') }}
+            (steps.changes.outputs.host_tests == 'true' || steps.changes.outputs.host_journey_tests == 'true' || steps.changes.outputs.desktop_tests == 'true') }}
       guest: ${{ steps.changes.outputs.guest }}
       guest_command_tests: ${{ steps.changes.outputs.guest_command_tests }}
       executor: ${{ steps.changes.outputs.executor }}
