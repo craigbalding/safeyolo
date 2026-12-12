@@ -1395,6 +1395,7 @@ def test_platform_changes_add_relevant_macos_checks_without_full_contract_matrix
         "rust", "linux", "macos", "guest", "guest_command_tests", "executor", "hyperlight", "storage_components_only", "storage_callers", "policy",
         "coord", "coord_source", "policy_tests", "policy_unit_tests", "policy_source", "policy_matching_tests", "circuit_tests", "circuit_unit_tests",
         "coord_tests", "project", "cli_tests", "host_tests", "host_journey_tests", "desktop_tests", "operator_cli_component_tests",
+        "shared_linux_process",
         "project_source", "project_tests", "project_launch_tests", "guest_verifier", "gateway_tests",
         "reuse_linux", "reuse_macos", "reuse_hyperlight", "pending_ubuntu", "pending_macos",
     }
