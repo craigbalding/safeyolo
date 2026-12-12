@@ -336,6 +336,25 @@ pub fn coord(value: &Value) -> Result<(), Error> {
     if value["schema_version"] == 1 && value["events"].is_array() && value["work_id"].is_string() {
         return work_timeline(value);
     }
+    let prerequisite = value.get("prerequisite").unwrap_or(value);
+    if prerequisite["id"]
+        .as_str()
+        .is_some_and(|id| id.starts_with("prerequisite-"))
+        && prerequisite["record"].is_object()
+    {
+        field("Prerequisite", &prerequisite["id"]);
+        field("Version", &prerequisite["version"]);
+        field("Operation", &prerequisite["operation_id"]);
+        field("Attempts", &prerequisite["attempts"]);
+        field("State", &prerequisite["record"]["state"]);
+        field("Detail", &prerequisite["record"]["detail"]);
+        field(
+            "Recovery observation",
+            &prerequisite["record"]["resolution"]["summary"],
+        );
+        println!("Use --json for full receipts, permissions and evidence.");
+        return Ok(());
+    }
     if let Some(created) = value["created"].as_bool()
         && value["room_name"].is_string()
     {
