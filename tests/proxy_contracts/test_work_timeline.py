@@ -344,7 +344,14 @@ def test_actual_wrapper_batch_replay_keeps_reports_separate_from_participant_acc
     result = structured.run(instance.root / "bin/safeyolo-coord", coord_fixture, *args)
     assert result.returncode != 0, "harness completion cannot complete native Work"
     checkpoint = json.loads(coord_fixture[3].read_text())["invocation"]
+    assert checkpoint["observation"]["finish"] == "exit", result.stderr
+    assert checkpoint["observation"]["finished_at"] is not None, result.stderr
     assert {d["action"]["work_id"] for d in checkpoint["actions"]} == {first["work_id"], second["work_id"]}
+    # Work reports use a bounded, best-effort queue. Replay the completed
+    # checkpoint before requiring its terminal event in the canonical timeline.
+    replay = {"kind": "invocation", "invocation": checkpoint["observation"],
+              "actions": [d["action"] for d in checkpoint["actions"]]}
+    report(instance, "alice", ROOM, replay)
     observations = []
     for work in (first, second):
         timeline = api(instance, "bob", work["work_id"], timeline="true")
@@ -352,7 +359,7 @@ def test_actual_wrapper_batch_replay_keeps_reports_separate_from_participant_acc
         assert len(timeline["invocations"]) == 1
         assert timeline["invocations"][0]["invocation_id"] == checkpoint["observation"]["id"]
         events = [e for e in timeline["events"] if e["source"] == "supervisor"]
-        assert {e["observation"]["kind"] for e in events} == {"prepared", "spawn", "harness_start", "exit"}
+        assert {e["observation"]["kind"] for e in events} == {"prepared", "spawn", "harness_start", "exit"}, result.stderr
         assert next(e for e in events if e["observation"]["kind"] == "harness_start")["observation"]["boundary"] == boundary
         assert all(e["observation"]["trusted_scheduler"] is False for e in events)
         assert all(e["received_at"] >= e["at"] for e in events)
@@ -362,8 +369,6 @@ def test_actual_wrapper_batch_replay_keeps_reports_separate_from_participant_acc
         assert "prompt-" not in encoded and "argv-" not in encoded
         observations.append(events)
     assert observations[0][0]["observation"]["invocation_id"] == observations[1][0]["observation"]["invocation_id"]
-    replay = {"kind": "invocation", "invocation": checkpoint["observation"],
-              "actions": [d["action"] for d in checkpoint["actions"]]}
     before = api(instance, "bob", first["work_id"], timeline="true")
     report(instance, "alice", ROOM, replay)
     assert api(instance, "bob", first["work_id"], timeline="true")["events"] == before["events"]

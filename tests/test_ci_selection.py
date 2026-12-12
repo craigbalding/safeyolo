@@ -180,12 +180,82 @@ def native_schedule_outputs(native):
     """Resolve the workflow's sharing decision from the real selector outputs."""
     native = dict(native)
     outputs = yaml.safe_load((ROOT / ".github/workflows/proxy-rust.yml").read_text())["jobs"]["native-changes"]["outputs"]
-    condition = outputs["shared_linux_process"].strip().removeprefix("${{").removesuffix("}}")
-    for key in sorted(outputs, key=len, reverse=True):
-        condition = condition.replace(f"steps.changes.outputs.{key}", repr(native.get(key, "")))
-    native["shared_linux_process"] = str(eval("(" + condition.replace("&&", "and").replace("||", "or") + ")",
-                                            {"__builtins__": {}}, {})).lower()
+    for shared in ("shared_linux_process", "shared_linux_coord"):
+        condition = outputs[shared].strip().removeprefix("${{").removesuffix("}}")
+        for key in sorted(outputs, key=len, reverse=True):
+            for step in ("changes", "pr-validation"):
+                condition = condition.replace(f"steps.{step}.outputs.{key}", repr(native.get(key, "")))
+        native[shared] = str(eval("(" + condition.replace("&&", "and").replace("||", "or") + ")",
+                                  {"__builtins__": {}}, {})).lower()
     return native
+
+
+@pytest.mark.parametrize("event,native,shared", [
+    ("pull_request", {"rust": "true", "coord": "true"}, True),
+    ("push", {"rust": "true", "coord": "true"}, True),
+    ("push", {"rust": "true", "coord": "true", "reuse_linux": "true"}, False),
+    ("push", {"rust": "true", "coord": "true", "pending_ubuntu": "retained run"}, False),
+    ("pull_request", {"coord": "true", "guest": "true"}, False),
+    ("pull_request", {"coord": "true"}, False),
+])
+def test_linux_coord_shares_only_a_fresh_full_build(event, native, shared):
+    jobs = yaml.safe_load((ROOT / ".github/workflows/proxy-rust.yml").read_text())["jobs"]
+    value = native_schedule_outputs(native)["shared_linux_coord"]
+    assert (value == "true") is shared
+    matrix = jobs["coord-client"]["strategy"]["matrix"]["os"]
+    runner = jobs["focused-pr"]["runs-on"]
+    resolved = []
+    for expression in (matrix, runner):
+        condition = expression.removeprefix("${{").removesuffix("}}").strip()
+        condition = condition.replace("needs.native-changes.outputs.shared_linux_coord", repr(value))
+        resolved.append(eval(condition.replace("&&", "and").replace("||", "or"),
+                             {"__builtins__": {}, "fromJSON": json.loads}, {}))
+    expected_coord = ["macos-latest"] if shared else ["ubuntu-24.04", "macos-latest"]
+    assert resolved == [expected_coord, "ubuntu-24.04" if shared else "ubuntu-latest"]
+    if shared:
+        assert "focused-pr" in native_producers(native, event)
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request"])
+@pytest.mark.parametrize("altered", [None, "host supervision", "Coord inputs"])
+def test_shared_linux_coord_workflow_preserves_transferred_proof(history, event, altered):
+    root, _ = history
+    path = root / ".github/workflows/proxy-rust.yml"
+    path.parent.mkdir(parents=True)
+    current = (ROOT / ".github/workflows/proxy-rust.yml").read_text()
+    workflow = yaml.safe_load(current)
+    jobs = workflow["jobs"]
+    jobs["native-changes"]["outputs"].pop("shared_linux_coord")
+    jobs["coord-client"]["strategy"]["matrix"]["os"] = ["ubuntu-24.04", "macos-latest"]
+    linux = jobs["focused-pr"]
+    linux["runs-on"] = "ubuntu-latest"
+    moved = {"Test the affected circuit implementation alongside Coord",
+             "Test real MCP, work authority and host supervision without Rust test compilation",
+             "Record the required host and guest Coord inputs", "Retain the required host and guest Coord inputs"}
+    linux["steps"] = [step for step in linux["steps"] if step.get("name") not in moved]
+    direct = next(step for step in linux["steps"]
+                  if step.get("name") == "Test affected Coord implementation and direct MCP contracts")
+    direct["if"] = "needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.coord_tests == 'true'"
+    path.write_text(yaml.safe_dump(workflow))
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "separate Linux producers")
+    base = git(root, "rev-parse", "HEAD")
+    candidate = yaml.safe_load(current)
+    if altered:
+        step = next(step for step in candidate["jobs"]["focused-pr"]["steps"]
+                    if altered in step.get("name", ""))
+        step["if"] = "false"
+    path.write_text(yaml.safe_dump(candidate))
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "share the required Linux proof")
+    if altered:
+        with pytest.raises(subprocess.CalledProcessError):
+            run_native(root, base, event)
+        assert not (root / ".git/native-selection").exists()
+    else:
+        selected = run_native(root, base, event)
+        assert {"rust", "linux", "coord", "coord_source", "coord_tests", "circuit_unit_tests"} <= selected.keys()
+        assert native_producers(selected, event) == ["coord-client", "focused-pr"]
 
 
 def assert_no_native_producers(native, event, selector_failed=False):

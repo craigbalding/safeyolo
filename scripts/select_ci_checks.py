@@ -525,6 +525,48 @@ def validate_added_native_steps(key: str, old: dict, new: dict) -> None:
         allowed.remove(step)
 
 
+def shares_linux_coord(before: dict, after: dict) -> bool:
+    """Recognize the same Coord checks and qualified pair on the existing Linux build."""
+    old, new = before["focused-pr"], after["focused-pr"]
+    sharing = "needs.native-changes.outputs.shared_linux_coord == 'true'"
+    label = "${{ " + sharing + " && 'ubuntu-24.04' || 'ubuntu-latest' }}"
+    if old.get("runs-on") != "ubuntu-latest" or new.get("runs-on") != label:
+        return False
+    publisher = after["coord-client"]["strategy"]["matrix"]["os"]
+    if publisher != ("${{ fromJSON(" + sharing + " && '[\"macos-latest\"]' || "
+                     "'[\"ubuntu-24.04\",\"macos-latest\"]') }}"):
+        return False
+    guard = ("${{ steps.changes.outputs.rust == 'true' && steps.changes.outputs.coord == 'true' && "
+             "steps.pr-validation.outputs.reuse_linux != 'true' && steps.pr-validation.outputs.pending_ubuntu == '' }}")
+    candidate_guard = after["native-changes"]["outputs"].get("shared_linux_coord", "")
+    if not isinstance(candidate_guard, str) or " ".join(candidate_guard.split()) != guard:
+        return False
+    moved_names = {
+        "Test the affected circuit implementation alongside Coord",
+        "Test real MCP, work authority and host supervision without Rust test compilation",
+        "Record the required host and guest Coord inputs",
+        "Retain the required host and guest Coord inputs",
+    }
+    transferred = [step | {"if": step["if"].replace("runner.os == 'Linux'", sharing)}
+                   for step in before["coord-client"]["steps"] if step.get("name") in moved_names]
+    if len(transferred) != len(moved_names):
+        return False
+    steps = new["steps"].copy()
+    for step in transferred:
+        if steps.count(step) != 1:
+            return False
+        steps.remove(step)
+    original = "needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.coord_tests == 'true'"
+    widened = ("needs.native-changes.outputs.rust == 'true' && "
+               f"(needs.native-changes.outputs.coord_tests == 'true' || {sharing})")
+    for index, step in enumerate(steps):
+        if step.get("name") == "Test affected Coord implementation and direct MCP contracts":
+            if step.get("if") != widened:
+                return False
+            steps[index] = step | {"if": original}
+    return old == new | {"runs-on": "ubuntu-latest", "steps": steps}
+
+
 def native_workflow_checks(base: str, head: str, event: str) -> dict[str, bool]:
     """Exercise changed consumers; shared setup keeps full native qualification."""
     if event == "pull_request":
@@ -553,6 +595,9 @@ def native_workflow_checks(base: str, head: str, event: str) -> dict[str, bool]:
         removed_actions = {name for kind, name, _ in old_steps - new_steps if kind == "action"}
         if any(name in removed_actions for _, name, _ in added_steps):
             raise ValueError(f"unclassified native workflow action replacement: {key}")
+        if key == "focused-pr" and shares_linux_coord(before["jobs"], after["jobs"]):
+            selected.update(dict.fromkeys(("rust", "linux", "coord", "coord_tests", "coord_source", "circuit_unit_tests"), True))
+            continue
         changed_recipe = (bool(changed_headers)
                           or native_job_recipe(before, key)["job"] != native_job_recipe(after, key)["job"])
         checks = native_consumer_checks(key, old, new, changed_recipe)

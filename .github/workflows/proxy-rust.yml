@@ -207,6 +207,11 @@ jobs:
       storage_components_only: ${{ steps.changes.outputs.storage_components_only }}
       storage_callers: ${{ steps.changes.outputs.storage_callers }}
       reuse_linux: ${{ steps.pr-validation.outputs.reuse_linux }}
+      # Use the same Linux producer only when its full Rust build will run.
+      # A reused or pending Linux result can still leave Coord work to do here.
+      shared_linux_coord: >-
+        ${{ steps.changes.outputs.rust == 'true' && steps.changes.outputs.coord == 'true' &&
+            steps.pr-validation.outputs.reuse_linux != 'true' && steps.pr-validation.outputs.pending_ubuntu == '' }}
       reuse_macos: ${{ steps.pr-validation.outputs.reuse_macos }}
       reuse_hyperlight: ${{ steps.pr-validation.outputs.reuse_hyperlight }}
       reuse_policy: ${{ steps.pr-validation.outputs.reuse_policy }}
@@ -857,9 +862,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os:
-        - ubuntu-24.04
-        - macos-latest
+        os: ${{ fromJSON(needs.native-changes.outputs.shared_linux_coord == 'true' && '["macos-latest"]' || '["ubuntu-24.04","macos-latest"]') }}
     timeout-minutes: 30
     env:
       SAFEYOLO_BUILD_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -1251,7 +1254,7 @@ jobs:
       (needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.guest == 'true' || needs.native-changes.outputs.linux == 'true') &&
       (github.event_name == 'push' ||
       (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'))
-    runs-on: ubuntu-latest
+    runs-on: ${{ needs.native-changes.outputs.shared_linux_coord == 'true' && 'ubuntu-24.04' || 'ubuntu-latest' }}
     concurrency:
       group: safeyolo-native-ubuntu-${{ github.event.pull_request.head.sha || github.sha }}
       queue: max
@@ -1561,12 +1564,24 @@ jobs:
             tests/proxy_contracts/test_operator_circuits.py
 
       - name: Test affected Coord implementation and direct MCP contracts
-        if: needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.coord_tests == 'true'
+        if: >-
+          needs.native-changes.outputs.rust == 'true' &&
+          (needs.native-changes.outputs.coord_tests == 'true' || needs.native-changes.outputs.shared_linux_coord == 'true')
         env:
           SAFEYOLO_COORD_TEST_BINARY: ${{ github.workspace }}/proxy/target/release/safeyolo-coord
         run: |
           scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-coord-client --lib
           uv run --frozen pytest -q cli/tests/test_coord_mcp_adapter.py --basetemp "$RUNNER_TEMP/coord-client-contracts"
+
+      - name: Test the affected circuit implementation alongside Coord
+        if: needs.native-changes.outputs.shared_linux_coord == 'true' && needs.native-changes.outputs.circuit_unit_tests == 'true'
+        run: scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/src/circuits/Cargo.toml
+
+      - name: Test real MCP, work authority and host supervision without Rust test compilation
+        if: needs.native-changes.outputs.shared_linux_coord == 'true'
+        env:
+          SAFEYOLO_NATIVE_ARTIFACTS: ${{ github.workspace }}/proxy/target/release
+        run: uv run --frozen pytest -q tests/proxy_contracts/test_work_timeline.py --basetemp /tmp/safeyolo-coord-work
 
       - name: Assemble the matching installed test package
         id: installed_package
@@ -1615,6 +1630,29 @@ jobs:
           path: |
             guest/command/target/release/safeyolo-guest*
             guest/command/target/release/safeyolo-coord*
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Record the required host and guest Coord inputs
+        if: >-
+          github.event_name == 'push' && github.ref_name == github.event.repository.default_branch &&
+          needs.native-changes.outputs.shared_linux_coord == 'true' && needs.native-changes.outputs.coord_source == 'true'
+        run: |
+          mkdir -p "$RUNNER_TEMP/coord-pair/guest"
+          cp proxy/target/release/safeyolo-coord "$RUNNER_TEMP/coord-pair/"
+          for suffix in '' .version .sha256; do
+            cp "guest/command/target/release/safeyolo-coord$suffix" "$RUNNER_TEMP/coord-pair/guest/"
+          done
+          python3 scripts/select_blackbox_artifacts.py --native-input coord-pair --save-native-input \
+            --platform linux-amd64 --profile production --revision "$SAFEYOLO_BUILD_REVISION" --output "$RUNNER_TEMP/coord-pair"
+      - name: Retain the required host and guest Coord inputs
+        if: >-
+          github.event_name == 'push' && github.ref_name == github.event.repository.default_branch &&
+          needs.native-changes.outputs.shared_linux_coord == 'true' && needs.native-changes.outputs.coord_source == 'true'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: linux-coord-amd64-production
+          path: ${{ runner.temp }}/coord-pair
           retention-days: 7
           if-no-files-found: error
 

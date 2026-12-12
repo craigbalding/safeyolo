@@ -742,9 +742,10 @@ def test_matching_runtime_skips_raw_pushes_and_keeps_qualified_producers(inputs,
 
 
 @pytest.mark.parametrize("input_template", ["host"], indirect=True)
+@pytest.mark.parametrize("producer_job", ["coord-client", "focused-pr"])
 @pytest.mark.parametrize("case", ["match", "guest-command-lock", "guest-recipe", "missing", "source", "failed-parent",
                                   "failed-job", "settings", "checksum", "unreceipted", "push"])
-def test_project_caller_reuses_a_qualified_same_source_coord_pair(inputs, case):
+def test_project_caller_reuses_a_qualified_same_source_coord_pair(inputs, case, producer_job):
     data = inputs
     environment = data["environment"]
     pair = Path(environment["RUNNER_TEMP"]) / "pair"
@@ -756,12 +757,13 @@ def test_project_caller_reuses_a_qualified_same_source_coord_pair(inputs, case):
     saved = run(sys.executable, "scripts/select_blackbox_artifacts.py", "--native-input", "coord-pair",
                 "--save-native-input", "--platform", environment["INPUT_PLATFORM"],
                 "--revision", environment["SAFEYOLO_BUILD_REVISION"], "--output", str(pair),
-                cwd=data["source"], env=dict(environment, GITHUB_JOB="coord-client"))
+                cwd=data["source"], env=dict(environment, GITHUB_JOB=producer_job))
     assert saved.returncode == 0, saved.stderr
     data["receipt"] = json.loads((pair / selection.INPUT_RECEIPT).read_bytes())
     data["payload"] = {name: (pair / name).read_bytes() for name in selection.native_input_files("coord-pair")}
     data["artifact"]["name"] = data["artifact"]["name"].replace("-host-", "-coord-")
-    data["job"]["name"] = "Coord client contracts (ubuntu-24.04)"
+    data["job"]["name"] = ("Coord client contracts (ubuntu-24.04)" if producer_job == "coord-client"
+                           else "Native platform validation (Ubuntu)")
     data["routes"][f"repos/{selection.REPOSITORY}/actions/artifacts?name={data['artifact']['name']}&per_page=100"] = [
         {"artifacts": [] if case == "missing" else [data["artifact"]]}]
     if case in {"guest-recipe", "guest-command-lock", "source"}:

@@ -431,7 +431,6 @@ def test_focused_pr_job_covers_fast_positive_and_negative_boundaries() -> None:
     assert "github.event.action != 'ready_for_review'" in job["if"]
     for changed in ("rust", "guest", "linux"):
         assert f"needs.native-changes.outputs.{changed} == 'true'" in job["if"]
-    assert job["runs-on"] == "ubuntu-latest"
     assert "CARGO_BUILD_JOBS" not in job["env"]
     assert job["needs"] == ["native-changes", "recheck-ubuntu"]
     checkout = job["steps"][0]
@@ -923,9 +922,16 @@ def test_linux_input_callers_pin_the_supported_ubuntu_runtime_baseline(workflow_
 
 
 def test_coord_input_publisher_uses_the_documented_linux_baseline() -> None:
-    job = rust_workflow()["jobs"]["coord-client"]
-    assert job["strategy"]["matrix"]["os"] == ["ubuntu-24.04", "macos-latest"]
-    assert job["runs-on"] == "${{ matrix.os }}"
+    jobs = rust_workflow()["jobs"]
+    assert jobs["coord-client"]["runs-on"] == "${{ matrix.os }}"
+    for name in ("Record the required host and guest Coord inputs", "Retain the required host and guest Coord inputs"):
+        scoped = next(step for step in jobs["coord-client"]["steps"] if step.get("name") == name)
+        shared = next(step for step in jobs["focused-pr"]["steps"] if step.get("name") == name)
+        scoped_guard = scoped["if"]
+        assert "github.ref_name == github.event.repository.default_branch" in scoped_guard
+        assert "needs.native-changes.outputs.coord_source == 'true'" in scoped_guard
+        assert shared == scoped | {"if": scoped_guard.replace(
+            "runner.os == 'Linux'", "needs.native-changes.outputs.shared_linux_coord == 'true'")}
 
 
 def test_full_matrix_is_overnight_or_explicit_and_uses_the_exact_head() -> None:
@@ -1408,7 +1414,7 @@ def test_platform_changes_add_relevant_macos_checks_without_full_contract_matrix
         "rust", "linux", "macos", "guest", "guest_command_tests", "executor", "hyperlight", "storage_components_only", "storage_callers", "policy",
         "coord", "coord_source", "policy_tests", "policy_unit_tests", "policy_source", "policy_matching_tests", "circuit_tests", "circuit_unit_tests",
         "coord_tests", "project", "cli_tests", "host_tests", "host_journey_tests", "desktop_tests", "operator_cli_component_tests", "operator_cli_no_default_tests",
-        "shared_linux_process",
+        "shared_linux_process", "shared_linux_coord",
         "project_source", "project_tests", "project_launch_tests", "project_coord_tests", "guest_verifier", "gateway_tests",
         "proxy_dependency_tests",
         "reuse_linux", "reuse_macos", "reuse_hyperlight", "pending_ubuntu", "pending_macos",
