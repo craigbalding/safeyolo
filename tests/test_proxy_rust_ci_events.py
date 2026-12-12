@@ -48,6 +48,61 @@ def test_native_workflow_can_be_read_by_the_trusted_assurance_checker():
     assert "tools/reuse_native_validation.py" in helpers
 
 
+@pytest.mark.parametrize("job_name,step_name", [
+    ("policy-control", "Test native policy matching and gateway boundaries"),
+    ("coord-client", "Test mixed policy matching and gateway boundaries"),
+    ("focused-pr", "Test native policy matching and gateway boundaries after a shared build"),
+])
+@pytest.mark.parametrize("test_exit", [0, 19])
+def test_matching_policy_runs_native_consumers_and_preserves_failures(tmp_path, job_name, step_name, test_exit):
+    steps = rust_workflow()["jobs"][job_name]["steps"]
+    step = next(step for step in steps if step.get("name") == step_name)
+    assert "needs.native-changes.outputs.policy_matching_tests == 'true'" in step["if"]
+    commands = tmp_path / "commands"
+    commands.mkdir()
+    calls = tmp_path / "calls.json"
+    uv = commands / "uv"
+    uv.write_text(f'#!{sys.executable}\n' + '''import json, os, sys
+from pathlib import Path
+Path(os.environ['FIXTURE_CALLS']).write_text(json.dumps({
+    'args': sys.argv[1:],
+    'cli': os.environ['SAFEYOLO_NATIVE_CLI'],
+    'proxy': os.environ['SAFEYOLO_RUST_PROXY'],
+    'artifacts': os.environ['SAFEYOLO_NATIVE_ARTIFACTS'],
+}))
+raise SystemExit(int(os.environ['FIXTURE_EXIT']))
+''')
+    uv.chmod(0o755)
+    environment = dict(os.environ, PATH=f"{commands}:{os.environ['PATH']}", BASH_ENV=os.devnull,
+                       RUNNER_TEMP=str(tmp_path), FIXTURE_CALLS=str(calls), FIXTURE_EXIT=str(test_exit))
+    environment.update({key: value.replace("${{ github.workspace }}", str(tmp_path))
+                        for key, value in step["env"].items()})
+    if job_name == "policy-control":
+        build = next(item for item in steps if item.get("name") == "Build the native CLI for policy evaluation")
+        assert steps.index(build) < steps.index(step)
+        assert build["if"] == "needs.native-changes.outputs.policy_matching_tests == 'true'"
+        scripts = tmp_path / "scripts"
+        scripts.mkdir()
+        compiler = scripts / "cargo_with_space.sh"
+        compiler.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$RUNNER_TEMP/compiler-args"\n')
+        compiler.chmod(0o755)
+        subprocess.run(["bash", "-e", "-c", build["run"]], cwd=tmp_path, env=environment, check=True)
+        assert (tmp_path / "compiler-args").read_text().splitlines() == [
+            "build", "--release", "--locked", "--manifest-path", "proxy/Cargo.toml", "--bin", "safeyolo",
+        ]
+    result = subprocess.run(["bash", "-e", "-c", step["run"]], cwd=tmp_path, env=environment,
+                            capture_output=True, text=True, timeout=30)
+    assert result.returncode == test_exit, result.stderr
+    observed = json.loads(calls.read_text())
+    assert observed["cli"] == str(tmp_path / "proxy/target/release/safeyolo")
+    assert observed["proxy"] == str(tmp_path / "proxy/target/release/safeyolo-proxy")
+    assert observed["artifacts"] == str(tmp_path / "proxy/target/release")
+    assert "tests/proxy_contracts/test_native_network_policy.py" in observed["args"]
+    assert "tests/proxy_contracts/test_gateway_scope.py::test_running_gateway_scope_blocks_unbound_requests_before_origin" in observed["args"]
+    assert "tests/proxy_contracts/test_gateway_scope.py::test_running_gateway_plain_http_injection_setting" in observed["args"]
+    assert "tests/proxy_contracts/test_native_policy_cli.py::test_candidate_evaluation_reports_actions_without_destination_contact" in observed["args"]
+
+
 def incremental_session(crate, name, *, locked=True):
     session = crate / name
     session.mkdir(parents=True)
@@ -587,7 +642,7 @@ def test_focused_native_boundaries_preserve_component_and_caller_failures(tmp_pa
     assert any("command_centre_lifecycle" in line for line in executed) == (failure is None)
 
 
-@pytest.mark.parametrize("failure", [None, "preparation", "build", "policy", "factory", "host", "cancelled"])
+@pytest.mark.parametrize("failure", [None, "preparation", "build", "project", "package", "policy", "factory", "host", "cancelled"])
 def test_installed_linux_groups_retain_results_before_later_failures(tmp_path, failure):
     run_installed_group_controls(tmp_path, failure)
 
@@ -601,6 +656,10 @@ def run_installed_group_controls(tmp_path, failure, retained_reports=None):
     steps = rust_workflow()["jobs"]["focused-pr"]["steps"]
     build = next(step for step in steps if step.get("id") == "linux_host_inputs")
     tests = next(step for step in steps if step.get("name") == "Test installed native policy commands")
+    package = next(step for step in steps if step.get("id") == "installed_package")
+    assert steps.index(build) < steps.index(package) < steps.index(tests)
+    assert package["if"] == "!cancelled() && steps.linux_host_inputs.outcome == 'success' && steps.linux_guest_inputs.outcome == 'success'"
+    assert sum("time scripts/build_host_packages.sh --directory" in step.get("run", "") for step in steps) == 1
     assert steps.index(build) < steps.index(tests)
     diagnostics = next(step for step in steps if step.get("name") == "Retain runtime preparation and installed policy diagnostics")
     native_tests = next(step for step in steps if step.get("name") == "Test native desktop presentation and host entry")
@@ -645,15 +704,17 @@ sys.exit(23 if os.environ["FIXTURE_FAILURE"] == group else 0)
                        GITHUB_RUN_ID="47519667490", GITHUB_RUN_ATTEMPT="1",
                        GITHUB_STEP_SUMMARY=str(tmp_path / "summary.md"))
     environment.pop("SAFEYOLO_NATIVE_BUNDLE", None)
-    outcomes = {"linux_host_inputs": "failure" if failure == "build" else "skipped" if failure == "preparation" else "success"}
-    failed = failure in ("preparation", "build")
+    outcomes = {"linux_host_inputs": "failure" if failure == "build" else "skipped" if failure == "preparation" else "success",
+                "installed_package": "failure" if failure == "package" else "skipped" if failure in ("preparation", "build") else "success"}
+    failed = failure in ("preparation", "build", "project", "package")
     artifacts = tmp_path / "artifacts"
     early_factory = None
     for step in steps[steps.index(tests):steps.index(diagnostics)]:
         assert not step.get("continue-on-error")
         condition = step["if"]
         if step.get("id", "").startswith("installed_") and step is not build:
-            assert condition == "!cancelled() && steps.linux_host_inputs.outcome == 'success'"
+            producer = "installed_package" if step.get("id") == "installed_policy" else "linux_host_inputs"
+            assert condition == f"!cancelled() && steps.{producer}.outcome == 'success'"
         # Actions adds success() only when there is no explicit status function.
         admitted = not failed or "cancelled()" in condition or "always()" in condition
         condition = condition.replace("!cancelled()", shlex.quote(str(failure != "cancelled")) + " == 'True'")
@@ -706,12 +767,15 @@ sys.exit(23 if os.environ["FIXTURE_FAILURE"] == group else 0)
         assert status == (23 if step.get("id") == f"installed_{failure}" else 0), stderr
     assert failed == (failure not in (None, "cancelled"))
     assert sum("--bin safeyolo --bin safeyolo-coord --bin safeyolo-proxy" in step.get("run", "") for step in steps) == 1
-    selected = failure not in ("preparation", "build", "cancelled")
+    selected_groups = set() if failure in ("preparation", "build", "cancelled") else {"policy", "factory", "host"}
+    if failure == "package":
+        selected_groups.remove("policy")
     executed = [json.loads(line) for line in calls.read_text().splitlines()] if calls.exists() else []
-    assert len(executed) == (3 if selected else 0)
-    if selected:
-        assert [row["bundle"] for row in executed] == [str(tmp_path / "uds-host-package"), None, None]
+    assert len(executed) == len(selected_groups)
+    if selected_groups:
+        assert [row["bundle"] for row in executed] == ([str(tmp_path / "uds-host-package")] if "policy" in selected_groups else []) + [None, None]
     for group in ("policy", "factory", "host"):
+        selected = group in selected_groups
         report_name = f"native-{group}.xml"
         assert report_name in diagnostics["with"]["path"]
         result = artifacts / f"native-{group}-results" / f"native-{group}-result.md"
@@ -1327,8 +1391,8 @@ def test_platform_changes_add_relevant_macos_checks_without_full_contract_matrix
     assert "needs" not in jobs["native-changes"]
     assert set(jobs["native-changes"]["outputs"]) == {
         "rust", "linux", "macos", "guest", "guest_command_tests", "executor", "hyperlight", "storage_components_only", "storage_callers", "policy",
-        "coord", "coord_source", "policy_tests", "policy_unit_tests", "policy_source", "circuit_tests", "circuit_unit_tests",
-        "coord_tests", "project", "cli_tests", "host_tests", "operator_cli_component_tests",
+        "coord", "coord_source", "policy_tests", "policy_unit_tests", "policy_source", "policy_matching_tests", "circuit_tests", "circuit_unit_tests",
+        "coord_tests", "project", "cli_tests", "host_tests", "host_journey_tests", "desktop_tests", "operator_cli_component_tests",
         "project_source", "project_tests", "project_launch_tests", "guest_verifier", "gateway_tests",
         "reuse_linux", "reuse_macos", "reuse_hyperlight", "pending_ubuntu", "pending_macos",
     }

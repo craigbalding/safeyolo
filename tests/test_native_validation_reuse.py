@@ -26,6 +26,7 @@ FLAGS = dict.fromkeys(
         "macos",
         "policy_unit_tests",
         "policy_tests",
+        "policy_matching_tests",
         "coord_tests",
         "project_tests",
         "project_launch_tests",

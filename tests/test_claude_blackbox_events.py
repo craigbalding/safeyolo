@@ -378,6 +378,7 @@ def test_literal_workflow_event_emission(tmp_path, kind):
     (["website/index.html"], True, False),
     (["site/_sources/dispatch/2026-12-11.json", "site/dispatch/2026-12-11.md"], True, False),
     (["proxy/src/policy/budgets.rs"], False, True),
+    (["proxy/src/policy/matching.rs"], False, True),
     (["proxy/src/circuits/lib.rs", "proxy/src/policy/budgets.rs"], False, True),
     (["website/index.html", "proxy/src/policy/budgets.rs"], False, False),
     ([".github/workflows/blackbox.yml", "proxy/src/policy/budgets.rs"], False, False),
@@ -386,6 +387,17 @@ def test_literal_workflow_event_emission(tmp_path, kind):
     (["proxy/examples/verify_guest_oci.rs", "proxy/src/policy/budgets.rs"], False, False),
     (["proxy/examples/verify_guest_oci.rs", "unclassified.py"], None, None),
     (["proxy/src/host_execution/gateway/tests.rs"], False, False),
+    (["proxy/src/host_execution/gateway/task_action_tests.rs"], False, False),
+    (["proxy/src/host_execution/gateway/tests.rs", "proxy/src/host_execution/gateway/task_action_tests.rs"], False, False),
+    (["proxy/src/host_execution/gateway/tests.rs", "tests/proxy_contracts/test_native_host_journeys.py"], False, False),
+    (["proxy/src/host_execution/gateway/task_action_tests.rs", "tests/proxy_contracts/test_native_desktop_approvals.py"], False, False),
+    (["tests/proxy_contracts/test_native_desktop_approvals.py"], False, False),
+    (["tests/proxy_contracts/test_native_host_journeys.py"], False, False),
+    (["tests/proxy_contracts/test_native_help.py"], False, False),
+    (["tests/proxy_contracts/test_native_human_cli.py"], False, False),
+    (["tests/proxy_contracts/test_native_host_cli.py"], False, False),
+    (["tests/proxy_contracts/test_native_desktop_approvals.py", "tests/proxy_contracts/test_native_help.py"], False, False),
+    (["tests/proxy_contracts/test_native_host_journeys.py", "docs/DEVELOPERS.md"], False, False),
     (["proxy/src/host_execution/gateway/tests.rs", "proxy/src/host_execution/gateway.rs"], False, False),
     (["proxy/src/host_execution/gateway/task_action_tests.rs", "unclassified.py"], None, None),
     ([".github/workflows/native-validation-recheck.yml"], False, False),
@@ -440,12 +452,26 @@ def test_native_merge_smoke_scope_uses_complete_git_diff(tmp_path, paths, public
     assert result.returncode == 0, result.stderr
     flags = output.read_text().splitlines() if output.exists() else []
     assert ("policy_only_merge=true" in flags) == policy_only
+    matching_marker = next(step for step in steps if step.get("name") == "Matching policy requires native boundary proof")
+    assert matching_marker["if"] == "steps.changes.outputs.policy_only_merge == 'true' && steps.changes.outputs.policy_matching_tests == 'true'"
     recheck_marker = next(step for step in steps if step.get("name") ==
                           "Queued validation workflow changes need no installed merge smoke")
     assert recheck_marker["if"] == "steps.changes.outputs.recheck_only_merge == 'true'"
     assert ("recheck_only_merge=true" in flags) == (paths == [".github/workflows/native-validation-recheck.yml"])
     assert ("guest_verifier_only_merge=true" in flags) == (paths == ["proxy/examples/verify_guest_oci.rs"])
-    assert ("gateway_tests=true" in flags) == (paths == ["proxy/src/host_execution/gateway/tests.rs"])
+    gateway_paths = {"proxy/src/host_execution/gateway/tests.rs", "proxy/src/host_execution/gateway/task_action_tests.rs"}
+    process_paths = {f"tests/proxy_contracts/test_native_{name}.py"
+                     for name in ("human_cli", "help", "host_cli", "host_journeys", "desktop_approvals")}
+    changed = set(paths)
+    assert ("gateway_tests=true" in flags) == (bool(changed & gateway_paths) and changed <= gateway_paths | process_paths)
+    assert ("gateway_tests_only_merge=true" in flags) == (changed <= gateway_paths)
+    process_only = changed <= process_paths
+    assert ("process_only_merge=linux" in flags) == (changed == {"tests/proxy_contracts/test_native_desktop_approvals.py"})
+    assert ("process_only_merge=linux-macos" in flags) == (process_only and changed != {"tests/proxy_contracts/test_native_desktop_approvals.py"})
+    markers = {step["name"]: step["if"] for step in steps if "if" in step}
+    assert markers["Gateway fixture changes need no installed merge smoke"] == "steps.changes.outputs.gateway_tests_only_merge == 'true'"
+    assert markers["Linux process tests need no installed merge smoke"] == "steps.changes.outputs.process_only_merge == 'linux'"
+    assert markers["Linux and macOS process tests need no installed merge smoke"] == "steps.changes.outputs.process_only_merge == 'linux-macos'"
 
 
 @pytest.mark.parametrize(("selector", "marker", "consumer", "checks", "expected"), [
@@ -457,14 +483,22 @@ def test_native_merge_smoke_scope_uses_complete_git_diff(tmp_path, paths, public
     ("failure", "static", None, [], "false"),
     (None, None, None, [], "false"),
     ("success", "policy", None, [], "false"),
-    ("success", "policy", "failure", ["success", "skipped", "skipped", "skipped"], "false"),
-    ("success", "policy", "success", ["skipped", "skipped", "skipped", "skipped"], "false"),
+    ("success", "policy", "failure", ["success", "skipped", "skipped", "skipped", "skipped"], "false"),
+    ("success", "policy", "success", ["skipped", "skipped", "skipped", "skipped", "skipped"], "false"),
     ("success", "policy", "success", ["success", "skipped", "skipped"], "false"),
-    ("success", "policy", "success", ["success", "failure", "skipped", "skipped"], "false"),
-    ("success", "policy", "success", ["success", "skipped", "skipped", "skipped"], "true"),
-    ("success", "policy", "success", ["skipped", "success", "success", "skipped"], "true"),
-    ("success", "policy", "success", ["skipped", "skipped", "skipped", "success"], "true"),
-    ("success", "policy", "success", ["skipped", "skipped", "skipped", "failure"], "false"),
+    ("success", "policy", "success", ["success", "skipped", "skipped", "skipped"], "false"),
+    ("success", "policy", "success", ["skipped", "skipped", "skipped", "success", "success"], "true"),
+    ("success", "policy", "success", ["success", "skipped", "skipped", "success", "failure"], "false"),
+    ("success", "policy", "success", ["success", "failure", "skipped", "skipped", "skipped"], "false"),
+    ("success", "policy", "success", ["success", "skipped", "skipped", "skipped", "skipped"], "true"),
+    ("success", "policy", "success", ["skipped", "success", "success", "skipped", "skipped"], "true"),
+    ("success", "policy", "success", ["skipped", "skipped", "skipped", "success", "skipped"], "true"),
+    ("success", "policy", "success", ["skipped", "skipped", "skipped", "failure", "skipped"], "false"),
+    ("success", "policy-matching", "success", ["success", "skipped", "skipped", "success", "success"], "true"),
+    ("success", "policy-matching", "success", ["success", "skipped", "skipped", "success", "skipped"], "false"),
+    ("success", "policy-matching", "success", ["success", "skipped", "skipped", "success"], "false"),
+    ("success", "policy-matching", "success", ["success", "skipped", "skipped", "success", "failure"], "false"),
+    ("success", "policy-matching", "success", ["success", "skipped", "skipped", "success", ["success", "success"]], "false"),
     ("success", "verifier", None, [], "false"),
     ("success", "verifier", "success", [], "false"),
     ("success", "verifier", "success", ["success"], "false"),
@@ -482,6 +516,20 @@ def test_native_merge_smoke_scope_uses_complete_git_diff(tmp_path, paths, public
     ("success", "cli-component", "success", ["skipped"], "false"),
     ("success", "cli-component", "failure", ["success"], "false"),
     ("success", "cli-component", None, [], "false"),
+    ("success", "process-linux", "success", ["success"], "true"),
+    ("success", "process-linux", None, [], "false"),
+    ("success", "process-linux", "success", [None], "false"),
+    ("success", "process-linux", "success", [["success", "success"]], "false"),
+    ("success", "process-linux", "success", ["skipped"], "false"),
+    ("success", "process-linux", "failure", ["success"], "false"),
+    ("success", "process-linux", "success", ["success", "success"], "false"),
+    ("success", "process-both", "success", ["success", "success"], "true"),
+    ("success", "process-both", "success", ["success"], "false"),
+    ("success", "process-both", "success", ["success", "skipped"], "false"),
+    ("success", "process-both", "success", ["success", None], "false"),
+    ("success", "process-both", "success", ["success", ["success", "success"]], "false"),
+    ("success", "process-both", "success", ["success", "success", "success"], "false"),
+    ("success", "process-both", "failure", ["success", "success"], "false"),
 ])
 def test_blackbox_checks_attested_native_push_before_skipping(tmp_path, selector, marker, consumer, checks, expected):
     workflow = yaml.safe_load((ROOT / ".github/workflows/blackbox.yml").read_text())
@@ -494,20 +542,26 @@ def test_blackbox_checks_attested_native_push_before_skipping(tmp_path, selector
     assert "needs.merge-scope.result == 'success'" in notification["if"]
     assert "needs.merge-scope.outputs.skip_merge_smoke != 'true'" in notification["if"]
     markers = {"policy": "Focused policy needs no installed merge smoke",
+               "policy-matching": "Focused policy needs no installed merge smoke",
                "verifier": "Guest verifier changes need no installed merge smoke",
                "gateway": "Gateway fixture changes need no installed merge smoke",
                "recheck": "Queued validation workflow changes need no installed merge smoke",
-               "cli-component": "Operator CLI fixture changes need no installed merge smoke"}
+               "cli-component": "Operator CLI fixture changes need no installed merge smoke",
+               "process-linux": "Linux process tests need no installed merge smoke",
+               "process-both": "Linux and macOS process tests need no installed merge smoke"}
     step = {"name": markers.get(marker, "Static publication needs no native smoke"),
             "conclusion": "skipped" if marker == "skipped" else "success"}
     job_rows = [{"name": "Select affected native builds and tests",
                  "conclusion": selector, "steps": [step] if marker else []}]
-    if consumer and marker == "policy":
+    if marker == "policy-matching":
+        job_rows[0]["steps"].append({"name": "Matching policy requires native boundary proof", "conclusion": "success"})
+    if consumer and marker in {"policy", "policy-matching"}:
         names = ["Test budget enforcement and Agent API boundaries", "Test the affected circuit implementation",
                  "Test circuit enforcement, reload and recovery against the built proxy",
-                 "Test the affected policy implementation"]
+                 "Test the affected policy implementation", "Test native policy matching and gateway boundaries"]
         job_rows.append({"name": "Affected proxy control contracts", "conclusion": consumer,
-                         "steps": [{"name": name, "conclusion": status} for name, status in zip(names, checks)]})
+                         "steps": [{"name": name, "conclusion": value} for name, status in zip(names, checks)
+                                   for value in (status if isinstance(status, list) else [status])]})
     if consumer and marker == "verifier":
         names = ["Build and test the guest archive verifier", "Check OCI layout verification and extraction"]
         job_rows.append({"name": "Guest archive verifier contracts", "conclusion": consumer,
@@ -519,6 +573,13 @@ def test_blackbox_checks_attested_native_push_before_skipping(tmp_path, selector
         job_rows.append({"name": "Operator CLI component contracts", "conclusion": consumer,
                          "steps": [{"name": "Test the operator CLI component fixtures", "conclusion": status}
                                    for status in checks]})
+    if consumer and marker in {"process-linux", "process-both"}:
+        for index, status in enumerate(checks):
+            platform = "ubuntu-latest" if index == 0 else "macos-latest"
+            statuses = status if isinstance(status, list) else [status] if status else []
+            job_rows.append({"name": f"Native CLI and host process contracts ({platform})", "conclusion": consumer,
+                             "steps": [{"name": "Run changed public CLI and host assertions", "conclusion": value}
+                                       for value in statuses]})
     response = tmp_path / "jobs.json"
     response.write_text(json.dumps({"jobs": job_rows}))
     github = tmp_path / "gh"

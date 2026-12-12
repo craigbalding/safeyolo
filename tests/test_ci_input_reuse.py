@@ -528,10 +528,11 @@ def test_fresh_candidate_tests_reuse_only_matching_runtime_inputs(inputs, kind, 
 
 @pytest.mark.parametrize("input_template", ["host"], indirect=True)
 @pytest.mark.parametrize("case", ["matching", "changed-assertion-fails", "missing", "launcher", "failed-producer"])
-def test_host_process_workflow_runs_candidate_assertions_without_cargo_or_builds_missing_inputs(inputs, case):
+@pytest.mark.parametrize("contract", ["host_cli", "host_journeys", "desktop_approvals"])
+def test_host_process_workflow_runs_candidate_assertions_without_cargo_or_builds_missing_inputs(inputs, case, contract):
     data = inputs
     source, environment = data["source"], data["environment"]
-    test = source / "tests/proxy_contracts/test_native_host_cli.py"
+    test = source / f"tests/proxy_contracts/test_native_{contract}.py"
     test.parent.mkdir(parents=True)
     test.write_text(
         "import os, pathlib, subprocess\n"
@@ -550,7 +551,9 @@ def test_host_process_workflow_runs_candidate_assertions_without_cargo_or_builds
         result = run(*args, cwd=source)
         assert result.returncode == 0, result.stderr
     candidate = run("git", "rev-parse", "HEAD", cwd=source).stdout.strip()
-    environment.update(SAFEYOLO_BUILD_REVISION=candidate, CLI_TESTS="false", HOST_TESTS="true",
+    environment.update(SAFEYOLO_BUILD_REVISION=candidate, CLI_TESTS="false", HOST_TESTS=str(contract == "host_cli").lower(),
+                       HOST_JOURNEY_TESTS=str(contract == "host_journeys").lower(),
+                       DESKTOP_TESTS=str(contract == "desktop_approvals").lower(), RUNNER_OS="Linux",
                        SAFEYOLO_NATIVE_CLI=str(source / "proxy/target/release/safeyolo"),
                        SAFEYOLO_RUST_PROXY=str(source / "proxy/target/release/safeyolo-proxy"),
                        EXPECTED_BUILD=data["receipt"]["source_revision"],
@@ -589,6 +592,7 @@ def test_host_process_workflow_runs_candidate_assertions_without_cargo_or_builds
         result = run("bash", "-eo", "pipefail", "-c", build["run"], cwd=source, env=environment)
         assert result.returncode == 77
         assert "--bin safeyolo --bin safeyolo-proxy" in calls.read_text()
+        assert ("--bin safeyolo-coord" in calls.read_text()) == (contract == "host_journeys")
         assert not Path(environment["ASSERTIONS_RUN"]).exists()
         return
     result = run("bash", "-eo", "pipefail", "-c", steps["Select the verified executable identity"]["run"],
@@ -602,6 +606,7 @@ def test_host_process_workflow_runs_candidate_assertions_without_cargo_or_builds
                  cwd=source, env=environment)
     assert result.returncode == (1 if case == "changed-assertion-fails" else 0), result.stdout + result.stderr
     assert Path(environment["ASSERTIONS_RUN"]).read_text() == "candidate assertions ran"
+    assert (source / "proxy/target/release/safeyolo-coord").exists() == (contract == "host_journeys")
     assert not calls.exists(), "Reused executables invoked Cargo"
 
 

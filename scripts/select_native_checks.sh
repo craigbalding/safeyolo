@@ -49,17 +49,37 @@ elif [ "$?" -ne 1 ]; then
 fi
 # Public process journeys consume qualified runtime executables. Their changed
 # assertions must run again; an old test result cannot qualify the candidate.
-process_only=true
+process_selected=false
+process_requires_macos=false
 while IFS= read -r path; do
   case "$path" in
     tests/proxy_contracts/test_native_human_cli.py|tests/proxy_contracts/test_native_help.py)
-      echo 'cli_tests=true' >> "$GITHUB_OUTPUT" ;;
+      echo 'cli_tests=true' >> "$GITHUB_OUTPUT"; process_selected=true; process_requires_macos=true ;;
     tests/proxy_contracts/test_native_host_cli.py)
-      echo 'host_tests=true' >> "$GITHUB_OUTPUT" ;;
-    *) process_only=false ;;
+      echo 'host_tests=true' >> "$GITHUB_OUTPUT"; process_selected=true; process_requires_macos=true ;;
+    tests/proxy_contracts/test_native_host_journeys.py)
+      echo 'host_journey_tests=true' >> "$GITHUB_OUTPUT"; process_selected=true; process_requires_macos=true ;;
+    tests/proxy_contracts/test_native_desktop_approvals.py)
+      echo 'desktop_tests=true' >> "$GITHUB_OUTPUT"; process_selected=true ;;
   esac
 done < "$native_paths"
-if [ "$process_only" = true ]; then exit 0; fi
+if [ "$process_selected" = true ]; then
+  if grep -Ev '^tests/proxy_contracts/test_native_(human_cli|help|host_cli|host_journeys|desktop_approvals)[.]py$' "$native_paths" > "$RUNNER_TEMP/native-without-process-tests"; then
+    native_paths="$RUNNER_TEMP/native-without-process-tests"
+  elif [ "$?" -eq 1 ]; then
+    if [ "$EVENT" = push ] && [ "$fixture_count" = 0 ] &&
+      python3 -c 'import json, sys; scope = json.load(sys.stdin); sys.exit(scope["changed_paths"] != scope["native_paths"])' <<< "$projection"; then
+      if [ "$process_requires_macos" = true ]; then
+        echo 'process_only_merge=linux-macos' >> "$GITHUB_OUTPUT"
+      else
+        echo 'process_only_merge=linux' >> "$GITHUB_OUTPUT"
+      fi
+    fi
+    exit 0
+  else
+    echo 'ERROR: changed-path matcher failed' >&2; exit 2
+  fi
+fi
 # The guest command tests compile their own Cargo project. Host artifact and
 # integration selections still use the separate guest and rust outputs.
 if grep -Eq '^(guest/command/|[.]cargo/|rust-toolchain([.]toml)?$|proxy/rust-toolchain[.]toml$|scripts/(cargo_with_space[.]sh|rust_build_identity[.]rs)$)' "$native_paths"; then
@@ -69,9 +89,13 @@ elif [ "$?" -ne 1 ]; then
 fi
 # These files are reachable only through the Linux gateway's cfg(test) module.
 if gateway_tests=$(grep -Ec '^proxy/src/host_execution/gateway/(tests|task_action_tests)[.]rs$' "$native_paths"); then
-  if python3 -c 'import json, sys; sys.exit(json.load(sys.stdin)["changed_paths"] != int(sys.argv[1]))' \
-    "$gateway_tests" <<< "$projection"; then
+  if [ "$gateway_tests" = "$(grep -c '^' "$native_paths")" ]; then
     echo 'gateway_tests=true' >> "$GITHUB_OUTPUT"
+    if [ "$EVENT" = push ] &&
+      python3 -c 'import json, sys; sys.exit(json.load(sys.stdin)["changed_paths"] != int(sys.argv[1]))' \
+        "$gateway_tests" <<< "$projection"; then
+      echo 'gateway_tests_only_merge=true' >> "$GITHUB_OUTPUT"
+    fi
     exit 0
   fi
 elif [ "$?" -ne 1 ]; then
@@ -148,6 +172,11 @@ project_only=true
 project_source=false
 storage_components_only=true
 storage_callers=false
+if grep -Eq '^(proxy/src/policy/matching[.]rs|tests/proxy_contracts/test_(native_network_policy|gateway_scope)[.]py)$' "$native_paths"; then
+  echo 'policy_matching_tests=true' >> "$GITHUB_OUTPUT"
+elif [ "$?" -ne 1 ]; then
+  echo 'ERROR: changed-path matcher failed' >&2; exit 2
+fi
 while IFS= read -r path; do
   case "$path" in
     .github/workflows/host-executor.yml) continue ;;
@@ -164,14 +193,14 @@ while IFS= read -r path; do
     focused_controls=false
   fi
   case "$path" in
-    proxy/src/policy/error.rs|proxy/src/policy/matching.rs|proxy/src/policy/values.rs) focused_controls=false ;;
+    proxy/src/policy/error.rs|proxy/src/policy/values.rs) focused_controls=false ;;
   esac
   case "$path" in
-    proxy/src/policy/budgets.rs|proxy/src/policy/evaluation.rs|proxy/src/policy/circuit_settings.rs|proxy/src/circuits/*) policy_source=true ;;
+    proxy/src/policy/budgets.rs|proxy/src/policy/evaluation.rs|proxy/src/policy/matching.rs|proxy/src/policy/circuit_settings.rs|proxy/src/circuits/*) policy_source=true ;;
   esac
   case "$path" in
-    proxy/src/project/reconciliation.rs) project_source=true ;;
-    tests/proxy_contracts/test_native_project_cli.py|tests/proxy_contracts/test_project_reconciliation.py|tests/proxy_contracts/test_project_launch.py) ;;
+    proxy/src/project/reconciliation.rs|proxy/src/project/contributions.rs|proxy/project/src/*) project_source=true ;;
+    tests/proxy_contracts/test_native_project_cli.py|tests/proxy_contracts/test_project_reconciliation.py|tests/proxy_contracts/test_project_launch.py|tests/proxy_contracts/test_project_adoption.py|tests/proxy_contracts/test_project_lifecycle.py) ;;
     *) project_only=false ;;
   esac
   case "$path" in
@@ -196,7 +225,7 @@ if grep -Eq "^($coord_paths)" "$native_paths"; then
 elif [ "$?" -ne 1 ]; then
   echo 'ERROR: changed-path matcher failed' >&2; exit 2
 fi
-if grep -Eq '^(proxy/(src/project|project)/|tests/proxy_contracts/test_(native_project_cli|project_reconciliation).py$)' "$native_paths"; then
+if grep -Eq '^(proxy/(src/project|project)/|tests/proxy_contracts/test_(native_project_cli|project_reconciliation|project_adoption|project_lifecycle).py$)' "$native_paths"; then
   echo 'project_tests=true' >> "$GITHUB_OUTPUT"
 elif [ "$?" -ne 1 ]; then
   echo 'ERROR: changed-path matcher failed' >&2; exit 2
@@ -216,7 +245,7 @@ if [ "$focused_controls" = true ]; then
   # A non-native caller or workflow can need the installed merge smoke even
   # when the native projection selects only the focused policy job.
   if [ "$EVENT" = push ] && [ "$policy_selected" = true ] && [ "$coord_selected" = false ] &&
-    [ "$hyperlight" = false ] && [ "$guest_verifier" = false ] && [ "$fixture_count" = 0 ] &&
+    [ "$hyperlight" = false ] && [ "$guest_verifier" = false ] && [ "$fixture_count" = 0 ] && [ "$process_selected" = false ] &&
     python3 -c 'import json, sys; scope = json.load(sys.stdin); sys.exit(scope["changed_paths"] != scope["native_paths"])' <<< "$projection"; then
     echo 'policy_only_merge=true' >> "$GITHUB_OUTPUT"
   fi

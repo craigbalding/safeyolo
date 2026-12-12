@@ -207,6 +207,7 @@ def _policy(port):
     return f'''budget = 12000
 [hosts."127.0.0.1"]
 service = "redirect"
+credentials = ["synthetic-gateway-vault:*"]
 [hosts."127.0.0.1:{port}"]
 egress = "allow"
 [hosts."*"]
@@ -222,6 +223,11 @@ template = "redirect.reader.v1"
 bound_values = {{ account = "alpha" }}
 grantable_operations = ["list_items"]
 [agents.bob]
+[[credential_rules]]
+name = "synthetic-gateway-vault"
+patterns = ["{VAULT_CREDENTIAL}"]
+allowed_hosts = ["127.0.0.1"]
+header_names = ["authorization"]
 '''
 
 
