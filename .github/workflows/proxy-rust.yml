@@ -183,6 +183,7 @@ jobs:
       guest_verifier: ${{ steps.changes.outputs.guest_verifier }}
       gateway_tests: ${{ steps.changes.outputs.gateway_tests }}
       operator_cli_component_tests: ${{ steps.changes.outputs.operator_cli_component_tests }}
+      operator_cli_no_default_tests: ${{ steps.changes.outputs.operator_cli_no_default_tests }}
       policy: ${{ steps.changes.outputs.policy }}
       policy_source: ${{ steps.changes.outputs.policy_source }}
       policy_matching_tests: ${{ steps.changes.outputs.policy_matching_tests }}
@@ -429,7 +430,10 @@ jobs:
         run: |
           test "$(git rev-parse HEAD)" = "$SAFEYOLO_BUILD_REVISION"
           ../scripts/cargo_with_space.sh test --locked --manifest-path src/operator_cli/Cargo.toml
-          ../scripts/cargo_with_space.sh test --locked --manifest-path src/operator_cli/Cargo.toml --no-default-features
+      - name: Test the operator CLI component without human rendering
+        if: needs.native-changes.outputs.operator_cli_no_default_tests == 'true'
+        working-directory: proxy
+        run: ../scripts/cargo_with_space.sh test --locked --manifest-path src/operator_cli/Cargo.toml --no-default-features
 
   native-process-contracts:
     name: Native CLI and host process contracts (${{ matrix.os }})

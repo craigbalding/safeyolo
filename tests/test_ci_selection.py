@@ -1084,6 +1084,7 @@ def test_operator_cli_fixtures_use_the_owning_component_without_unrelated_produc
     git(root, "commit", "-qm", "operator CLI component fixture")
     native = run_native(root, base, event)
     jobs = native_producers(native, event)
+    assert native["operator_cli_no_default_tests"] == "true"
     if extra_job == "focused-pr":
         assert "focused-pr" in jobs
         assert "operator-cli-component-tests" not in jobs
@@ -1096,7 +1097,7 @@ def test_operator_cli_fixtures_use_the_owning_component_without_unrelated_produc
 
 @pytest.mark.parametrize("event", ["pull_request", "push"])
 @pytest.mark.parametrize("other", [None, "proxy/src/policy/budgets.rs", "proxy/coord-client/src/coord_tools.rs",
-                                   "proxy/src/http.rs", "proxy/Cargo.lock"])
+                                   "proxy/src/http.rs", "proxy/Cargo.lock", "proxy/component-tests/operator_cli_terminal.rs"])
 def test_human_renderer_keeps_component_and_cli_process_proof(history, event, other):
     root, base = history
     for path in ("proxy/src/operator_cli/src/operator_output.rs", *([other] if other else [])):
@@ -1109,6 +1110,7 @@ def test_human_renderer_keeps_component_and_cli_process_proof(history, event, ot
     assert general["lint"] == "true"
     native = run_native(root, base, event)
     assert native["cli_tests"] == native["operator_cli_component_tests"] == "true"
+    assert (native.get("operator_cli_no_default_tests") == "true") == (other == "proxy/component-tests/operator_cli_terminal.rs")
     jobs = set(native_producers(native, event))
     if other in ("proxy/src/http.rs", "proxy/Cargo.lock"):
         assert "focused-pr" in jobs
@@ -1124,6 +1126,24 @@ def test_human_renderer_keeps_component_and_cli_process_proof(history, event, ot
         assert jobs == expected
         assert not {"rust", "guest", "executor", "macos", "linux"} & native.keys()
     assert_no_native_producers(native, event, selector_failed=True)
+
+
+@pytest.mark.parametrize("event", ["pull_request", "push"])
+def test_component_recipe_selects_both_operator_cli_feature_modes(history, event):
+    root, _ = history
+    path = root / ".github/workflows/proxy-rust.yml"
+    path.parent.mkdir(parents=True)
+    shutil.copyfile(ROOT / ".github/workflows/proxy-rust.yml", path)
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "component recipe base")
+    base = git(root, "rev-parse", "HEAD")
+    path.write_text(path.read_text().replace("test --locked --manifest-path src/operator_cli/Cargo.toml\n",
+                                           "test --locked --manifest-path src/operator_cli/Cargo.toml -- --nocapture\n", 1))
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "component assertion command")
+    native = run_native(root, base, event)
+    assert native == {"operator_cli_component_tests": "true", "operator_cli_no_default_tests": "true"}
+    assert native_producers(native, event) == ["operator-cli-component-tests"]
 
 
 @pytest.mark.parametrize("event", ["pull_request", "push"])

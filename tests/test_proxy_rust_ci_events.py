@@ -1373,11 +1373,15 @@ def test_operator_cli_fixture_job_runs_both_external_component_targets():
     assert "outputs.rust != 'true'" in job["if"]
     assert job["permissions"] == {"contents": "read"}
     assert job["steps"][0]["with"]["ref"] == "${{ github.event.pull_request.head.sha || github.sha }}"
-    step = job["steps"][-1]
+    step = next(s for s in job["steps"] if s.get("name") == "Test the operator CLI component fixtures")
     assert step["working-directory"] == "proxy"
     commands = [shlex.split(line) for line in step["run"].splitlines() if "cargo_with_space.sh" in line]
     component = ["../scripts/cargo_with_space.sh", "test", "--locked", "--manifest-path", "src/operator_cli/Cargo.toml"]
-    assert commands == [component, [*component, "--no-default-features"]]
+    assert commands == [component]
+    shared = job["steps"][-1]
+    assert shared["if"] == "needs.native-changes.outputs.operator_cli_no_default_tests == 'true'"
+    assert shared["working-directory"] == "proxy"
+    assert shlex.split(shared["run"]) == [*component, "--no-default-features"]
     manifest = tomllib.loads((root / "proxy/src/operator_cli/Cargo.toml").read_text())
     assert {target["name"]: target["path"] for target in manifest["test"]} == {
         "terminal_input": "../../component-tests/operator_cli_terminal.rs",
@@ -1397,7 +1401,7 @@ def test_platform_changes_add_relevant_macos_checks_without_full_contract_matrix
     assert set(jobs["native-changes"]["outputs"]) == {
         "rust", "linux", "macos", "guest", "guest_command_tests", "executor", "hyperlight", "storage_components_only", "storage_callers", "policy",
         "coord", "coord_source", "policy_tests", "policy_unit_tests", "policy_source", "policy_matching_tests", "circuit_tests", "circuit_unit_tests",
-        "coord_tests", "project", "cli_tests", "host_tests", "host_journey_tests", "desktop_tests", "operator_cli_component_tests",
+        "coord_tests", "project", "cli_tests", "host_tests", "host_journey_tests", "desktop_tests", "operator_cli_component_tests", "operator_cli_no_default_tests",
         "shared_linux_process",
         "project_source", "project_tests", "project_launch_tests", "guest_verifier", "gateway_tests",
         "reuse_linux", "reuse_macos", "reuse_hyperlight", "pending_ubuntu", "pending_macos",

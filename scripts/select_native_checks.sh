@@ -46,7 +46,7 @@ fi
 # production proxy. Keep other changed inputs in their ordinary selectors.
 operator_cli_fixtures='^proxy/component-tests/operator_cli_(contract|terminal)[.]rs$'
 if fixture_count=$(grep -Ec "$operator_cli_fixtures" "$native_paths"); then
-  echo 'operator_cli_component_tests=true' >> "$GITHUB_OUTPUT"
+  printf '%s\n' 'operator_cli_component_tests=true' 'operator_cli_no_default_tests=true' >> "$GITHUB_OUTPUT"
   if grep -Ev "$operator_cli_fixtures" "$native_paths" > "$RUNNER_TEMP/native-without-cli-fixtures"; then
     native_paths="$RUNNER_TEMP/native-without-cli-fixtures"
   elif [ "$?" -eq 1 ]; then

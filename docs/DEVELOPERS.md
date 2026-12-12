@@ -320,8 +320,9 @@ selection through the existing required CI checks.
 An operator renderer edit runs the operator CLI component tests and the public
 CLI text, JSON and help process contracts on Linux and macOS. Those process
 checks retain the host CLI link. They prepare no standalone Coord, guest command
-or installed package. The component job also checks shared help without the
-human renderer. Native source paths must belong to a declared program or input
+or installed package. Shared component fixture or component-job edits also check
+help without the human renderer. Native source paths must belong to a declared
+program or input
 route. An unknown path alone or mixed with a known edit fails before build
 selection; it does not select full native CI.
 Affected budget and direct MCP tests still run when shared code requires that

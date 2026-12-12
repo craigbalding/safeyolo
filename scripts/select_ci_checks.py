@@ -299,8 +299,11 @@ def process_proof_reuse_change(old: dict, new: dict) -> bool:
 def native_consumer_checks(key: str, old: dict, new: dict, changed_recipe: bool) -> dict[str, bool] | None:
     """Map changed native jobs to their existing contract consumers."""
     if key in {"native-changes", "operator-cli-component-tests"}:
-        # The selector has required general controls; the renderer has its own job.
-        return {"operator_cli_component_tests": True} if key == "operator-cli-component-tests" else {}
+        # The selector has required general controls; the component owns both modes.
+        return (
+            dict.fromkeys(("operator_cli_component_tests", "operator_cli_no_default_tests"), True)
+            if key == "operator-cli-component-tests" else {}
+        )
     if key == "native-process-contracts":
         return process_consumer_checks(old, new)
     if key == "policy-control":
