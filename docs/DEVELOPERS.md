@@ -354,6 +354,12 @@ fallback. Reuse does not assign the PR artifacts a merge identity. Standalone ex
 scoped input producers and exact-merge package production keep their existing
 selection and identity checks.
 
+General CI uses the same equivalence checks for selected quick runner, workflow,
+selector and evidence tests. The earlier `Test Addons (Python 3.12)` job must
+complete every selected witness successfully before merge. Reuse skips their
+preparation and execution. Focused CodeQL tests, the CodeQL scan, and scheduled
+or manual full tests keep their existing selection.
+
 A project reconciliation source edit runs the project and launch contracts
 with the affected host CLI and proxy. Project test-only edits reuse verified
 matching host binaries. Both routes reuse a matching host and guest Coord pair

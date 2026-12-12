@@ -78,6 +78,45 @@ def admitted_addon_steps(selected, event):
     return admitted
 
 
+@pytest.mark.parametrize("event", ["push", "pull_request", "schedule", "workflow_dispatch"])
+@pytest.mark.parametrize("reused", ["true", "false", ""])
+@pytest.mark.parametrize("codeql", ["true", "false"])
+def test_general_quick_reuse_skips_preparation_and_preserves_other_checks(event, reused, codeql):
+    jobs = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]
+    selection = {"addons": "true", "codeql_tests": codeql}
+    substitutions = {
+        "github.event_name": event,
+        "steps.pr-validation.outputs.reuse_general": reused,
+        "steps.selector-controls.outputs.changed": "false",
+    }
+    substitutions.update({f"steps.select.outputs.{key}": selection.get(key, "false")
+                          for key in jobs["ci-changes"]["outputs"]})
+
+    def resolve(expression):
+        if not expression.startswith("${{"):
+            return expression
+        expression = expression.removeprefix("${{").removesuffix("}}")
+        for key, value in substitutions.items():
+            expression = expression.replace(key, repr(value))
+        return str(eval(expression.replace("&&", "and").replace("||", "or"), {"__builtins__": {}}, {})).lower()
+
+    proof = next(step for step in jobs["ci-changes"]["steps"] if step.get("id") == "pr-validation")
+    proof_selection = {key: resolve(value) for key, value in json.loads(proof["env"]["NATIVE_SELECTION"]).items()}
+    routine = event in {"push", "pull_request"}
+    assert proof_selection["quick_addons"] == str(routine).lower()
+    selected = {key: resolve(value) for key, value in jobs["ci-changes"]["outputs"].items()}
+    assert selected["codeql_tests"] == codeql
+    if not routine:
+        assert selected["addons"] == "true"
+        return
+    steps = admitted_addon_steps(selected, event)
+    assert ("Quick runner and workflow checks" in steps) == (reused != "true")
+    assert ("Install dependencies" in steps) == (reused != "true" or codeql == "true")
+    assert ("Test CodeQL selection and tooling" in steps) == (codeql == "true")
+    if reused == "true" and codeql == "false":
+        assert steps == []
+
+
 def native_producers(native, event, selector_failed=False, *, recheck_result="skipped", recheck_reuse="",
                      cancelled=False, action="synchronize", rechecks=None):
     admitted = []

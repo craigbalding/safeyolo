@@ -18,6 +18,8 @@ on:
       reuse_macos:
         value: ${{ jobs.recheck.outputs.reuse_macos }}
 
+permissions: {}
+
 jobs:
   recheck:
     if: github.event_name == 'push' && (inputs.platform == 'linux' || inputs.platform == 'macos')

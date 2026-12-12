@@ -565,6 +565,7 @@ def test_platform_recheck_only_waits_behind_the_original_platform_job(job_key, p
     assert recheck["permissions"] == called["permissions"] == {
         "actions": "read", "contents": "read", "pull-requests": "read",
     }
+    assert RECHECK_WORKFLOW["permissions"] == {}
     assert called["env"] == {
         "DEFERRED_PLATFORM": "${{ inputs.platform }}",
         "DEFERRED_VALIDATION": "${{ inputs.pending }}",
@@ -694,10 +695,17 @@ def test_focused_jobs_reuse_only_the_selected_successful_attempt(push, platform,
         assert push["run"]()[0]["reused"] == "true"
 
 
-@pytest.mark.parametrize("defect", [None, "ambiguous", "missing", "head", "base", "skipped", "late", "workflow", "attempt"])
+@pytest.mark.parametrize("defect", [
+    None, "quick-only", "selectors-only", "missing-quick", "skipped-quick", "failed-quick",
+    "ambiguous", "missing", "head", "base", "skipped", "late", "workflow", "attempt",
+    "unmatched-push", "api-failure",
+])
 def test_general_selector_and_evidence_proof_uses_its_unique_actual_header(push, defect):
+    selection = {"general": "true", "quick_addons": str(defect != "selectors-only").lower()}
+    if defect != "quick-only":
+        selection.update(native_input_tests="true", selector_controls="true")
     push["environment"].update(VALIDATION_WORKFLOW=reuse.GENERAL_WORKFLOW,
-                               NATIVE_SELECTION=json.dumps({"general": "true", "native_input_tests": "true", "selector_controls": "true"}))
+                               NATIVE_SELECTION=json.dumps(selection))
     push["prior"]["path"] = push["current"]["path"] = reuse.GENERAL_WORKFLOW
     push["routes"][f"actions/workflows/ci.yml/runs?event=pull_request&head_sha={push['pr_head']}&per_page=10"] = {"workflow_runs": [push["prior"]]}
     push["jobs"][0]["steps"] = [{"name": "Select affected checks", "conclusion": "success", "completed_at": "2026-12-11T00:01:00Z"}]
@@ -705,7 +713,8 @@ def test_general_selector_and_evidence_proof_uses_its_unique_actual_header(push,
     job = {"id": 80, "name": reuse.JOB_NAMES["general"], "run_attempt": 2,
            "status": "completed", "conclusion": "success", "completed_at": "2026-12-11T00:02:00Z",
            "steps": [{"name": name, "conclusion": "success", "completed_at": "2026-12-11T00:01:00Z"}
-                     for names in reuse.WITNESSES["general"].values() for name in names]}
+                     for flag, names in reuse.WITNESSES["general"].items() if selection.get(flag) == "true"
+                     for name in names]}
     push["jobs"].append(job)
     header = ('##[group]Run test -n "$EXPECTED_HEAD"\n'
               'python3 scripts/select_ci_checks.py --event "$EVENT" --base "$BASE" --head "$EXPECTED_HEAD" --output "$GITHUB_OUTPUT"\n'
@@ -720,14 +729,22 @@ def test_general_selector_and_evidence_proof_uses_its_unique_actual_header(push,
             push["pr_head"] if defect == "head" else push["base"],
             push["head"] if defect == "head" else push["pr_head"],
         )
-    elif defect == "skipped":
-        job["steps"][0]["conclusion"] = "skipped"
+    elif defect == "missing-quick":
+        job["steps"] = [step for step in job["steps"] if step["name"] != "Quick runner and workflow checks"]
+    elif defect in {"skipped", "skipped-quick", "failed-quick"}:
+        witness = "Test native input selection and evidence" if defect == "skipped" else "Quick runner and workflow checks"
+        next(step for step in job["steps"] if step["name"] == witness)["conclusion"] = (
+            "failure" if defect == "failed-quick" else "skipped")
     elif defect == "late":
         job.update(started_at="2026-12-11T00:01:00Z", completed_at="2026-12-11T00:04:00Z")
     elif defect == "workflow":
         push["prior"]["workflow_id"] = 31
     elif defect == "attempt":
         job["run_attempt"] = 3
+    elif defect == "unmatched-push":
+        push["routes"][f"commits/{push['head']}/pulls?per_page=100"] = []
+    elif defect == "api-failure":
+        push["environment"]["API_FAILURE"] = "true"
     actual, result = push["run"]()
-    assert actual["reuse_general"] == str(defect is None).lower(), result.stderr
+    assert actual["reuse_general"] == str(defect in {None, "quick-only", "selectors-only"}).lower(), result.stderr
     assert not any(name.startswith("pending_") for name in actual)
