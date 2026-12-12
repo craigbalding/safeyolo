@@ -445,7 +445,7 @@ pub(super) fn export_response(plan: crate::traffic_view::ExportPlan) -> Outcome 
     }
 }
 
-fn response(status: StatusCode, value: Value) -> Outcome {
+pub(super) fn response(status: StatusCode, value: Value) -> Outcome {
     let value = Json(value);
     encoded(
         status,
@@ -1055,8 +1055,26 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
             json!({"error":"endpoint not found; use policy apply for named controls and exceptions"}),
         ));
     }
-    if path == "/admin/expiring-access" {
-        let operation = expiring_access::respond(request, task_state, audit);
+    if path == "/admin/previews/open" && method == Method::POST {
+        let selection = match read_json(request).await? {
+            ParsedBody::Terminal(outcome) => return Ok(outcome),
+            ParsedBody::Absent => return Ok(response(StatusCode::BAD_REQUEST, json!({"error":"Select a share."}))),
+            ParsedBody::Value(data) => data,
+        };
+        let id = selection.0["id"].as_str()
+            .filter(|id| id.starts_with("preview:")).unwrap_or_default();
+        let open = crate::desktop_present::open_existing(id);
+        let result = match command_centre {
+            Some(host) => host.scope(open).await,
+            None => open.await,
+        };
+        return Ok(match result {
+            Some(value) => response(StatusCode::OK, value),
+            None => response(StatusCode::CONFLICT, json!({"error":"This share ended or changed. Refresh active shares."})),
+        });
+    }
+    if matches!(path.as_str(), "/admin/expiring-access" | "/admin/previews") {
+        let operation = expiring_access::respond(request, task_state, audit, path == "/admin/previews");
         return match command_centre {
             Some(host) => host.scope(operation).await,
             None => operation.await,
@@ -1644,6 +1662,44 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
     if path == "/admin/approval-delegations" || path.starts_with("/admin/approval-delegations/") {
         return approvals::delegations(request, &path, policy_snapshot, task_state, service_audit)
             .await;
+    }
+    if path == "/admin/commander-push" {
+        use crate::command_centre::push;
+        let Some(state) = task_state else {
+            return Ok(response(StatusCode::SERVICE_UNAVAILABLE, json!({"error":"Commander push is unavailable"})));
+        };
+        let data = push::data(state).map_err(|_| Error::ServiceMutation)?;
+        let result = if method == Method::GET {
+            push::configuration(&data)
+        } else if method == Method::POST {
+            let value = match read_json(request).await? {
+                ParsedBody::Terminal(outcome) => return Ok(outcome),
+                ParsedBody::Value(data) => data,
+                ParsedBody::Absent => Json(Value::Null),
+            };
+            match value.0["operation"].as_str() {
+                Some("pair") => push::pair(&data, value.0["registration_token"].as_str().unwrap_or(""))
+                    .map(|()| json!({"paired":true})),
+                Some("unpair") => push::unpair(&data, value.0["registration_token"].as_str().unwrap_or(""))
+                    .map(|()| json!({"paired":false})),
+                Some("test") => {
+                    let id = crate::command_centre::Host::from_config(&state.read()
+                        .map_err(|_| Error::ServiceMutation)?.config)
+                        .ok().flatten().and_then(|host| host.instance_id().ok());
+                    match id {
+                        Some(id) => push::send(&data, &id, "test").await.map(|()| json!({"status":"accepted_by_fcm"})),
+                        None => Err("Installed instance identity unavailable.".into()),
+                    }
+                }
+                _ => return Ok(response(StatusCode::BAD_REQUEST, json!({"error":"Choose pair, unpair, or test."}))),
+            }
+        } else {
+            return Ok(unsupported(&method));
+        };
+        return Ok(match result {
+            Ok(value) => response(StatusCode::OK, value),
+            Err(error) => response(StatusCode::SERVICE_UNAVAILABLE, json!({"error":error.to_string()})),
+        });
     }
     if method == Method::GET && path == "/admin/approvals" {
         if let (Some(writer), Some(policy)) = (audit, policy_snapshot)

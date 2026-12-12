@@ -227,6 +227,43 @@ pub(crate) async fn list(agent_id: &str) -> Value {
     json!({"agent_id":agent_id,"publications":selected})
 }
 
+pub(super) async fn expiring_access() -> Vec<crate::expiring_access::ExpiringAccess> {
+    PRESENTATIONS
+        .lock()
+        .await
+        .values_mut()
+        .filter_map(|p| {
+            p.preview
+                .is_running()
+                .then(|| p.preview.expiring_access())
+                .flatten()
+        })
+        .collect()
+}
+
+pub(super) async fn open_existing(id: &str) -> Option<Value> {
+    let mut presentations = PRESENTATIONS.lock().await;
+    presentations
+        .values_mut()
+        .find(|p| p.preview.expiring_access_id() == id)?
+        .preview
+        .open_existing()
+        .await
+}
+
+pub(super) async fn extend_expiring_access(
+    request: &crate::expiring_access::Extend,
+) -> Result<crate::expiring_access::Extension, &'static str> {
+    PRESENTATIONS
+        .lock()
+        .await
+        .values_mut()
+        .find(|p| p.preview.expiring_access_id() == request.id)
+        .ok_or("The preview ended or was replaced. Refresh active shares.")?
+        .preview
+        .extend_expiring_access(request)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

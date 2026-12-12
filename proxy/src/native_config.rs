@@ -159,6 +159,7 @@ pub struct CommandCentre {
     pub share: String,
     pub tailnet_admin_port: u16,
     pub tailnet_events_port: u16,
+    pub allow_remote_admin_token: bool,
 }
 impl Default for CommandCentre {
     fn default() -> Self {
@@ -168,6 +169,7 @@ impl Default for CommandCentre {
             share: "local".into(),
             tailnet_admin_port: 9443,
             tailnet_events_port: 9444,
+            allow_remote_admin_token: false,
         }
     }
 }
