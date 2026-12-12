@@ -203,6 +203,13 @@ def native_consumer_checks(key: str, old: dict, new: dict, changed_recipe: bool)
             setup_step = "Install the candidate process tests"
             if changed_steps == [(setup_step, setup_step)]:
                 return {"host_tests": True}
+        # Moving the Ubuntu assertions beside policy changes scheduling, not
+        # the process commands or their required platform. Exercise every mode.
+        scheduling = {"if", "strategy"}
+        if (old_steps == new_steps and
+                {name: value for name, value in old_settings.items() if name not in scheduling} ==
+                {name: value for name, value in new_settings.items() if name not in scheduling}):
+            return dict.fromkeys(("cli_tests", "host_tests", "host_journey_tests", "desktop_tests"), True)
     if key == "policy-control":
         unit_changes = {
             flag: True for name, flag in (

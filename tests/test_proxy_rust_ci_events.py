@@ -2146,13 +2146,17 @@ def test_executor_metadata_records_installed_packages_without_assuming_target_na
     assert failed.returncode == 7
 
 
-@pytest.mark.parametrize("job_name,step_name", [
-    ("policy-control", "Build only the required proxy and CLI"),
-    ("coord-client", "Build Coord and its affected host API callers"),
-    ("coord-client", "Build the changed guest Coord without a guest command"),
+@pytest.mark.parametrize("job_name,step_name,process_mode", [
+    ("policy-control", "Build only the required proxy and CLI", ""),
+    ("policy-control", "Build only the required proxy and CLI", "cli"),
+    ("policy-control", "Build only the required proxy and CLI", "host"),
+    ("policy-control", "Build only the required proxy and CLI", "journey"),
+    ("policy-control", "Build only the required proxy and CLI", "desktop"),
+    ("coord-client", "Build Coord and its affected host API callers", ""),
+    ("coord-client", "Build the changed guest Coord without a guest command", ""),
 ])
 @pytest.mark.parametrize("build_status", [0, 31])
-def test_focused_cargo_summaries_keep_actual_targets_bounds_and_build_failures(tmp_path, job_name, step_name, build_status):
+def test_focused_cargo_summaries_keep_actual_targets_bounds_and_build_failures(tmp_path, job_name, step_name, build_status, process_mode):
     step = next(step for step in rust_workflow()["jobs"][job_name]["steps"] if step.get("name") == step_name)
     scripts = tmp_path / "scripts"
     scripts.mkdir()
@@ -2175,10 +2179,16 @@ raise SystemExit(int(os.environ["BUILD_STATUS"]))
     result = subprocess.run(["bash", "-e", "-c", step["run"]], cwd=tmp_path,
                             capture_output=True, text=True,
                             env=dict(os.environ, RUNNER_TEMP=str(tmp_path), CALLS=str(calls),
-                                     GUEST=str(guest).lower(), BUILD_STATUS=str(build_status), BASH_ENV=os.devnull))
+                                     GUEST=str(guest).lower(), BUILD_STATUS=str(build_status), BASH_ENV=os.devnull,
+                                     PROCESS_TESTS=str(bool(process_mode)).lower(),
+                                     HOST_JOURNEY_TESTS=str(process_mode == "journey").lower()))
     assert result.returncode == build_status, result.stderr
     arguments = json.loads(calls.read_text())
     assert ("--coord-only" in arguments) == guest
+    if job_name == "policy-control":
+        binaries = [right for left, right in zip(arguments, arguments[1:]) if left == "--bin"]
+        assert binaries == (["safeyolo-proxy"] + (["safeyolo"] if process_mode else []) +
+                            (["safeyolo-coord"] if process_mode == "journey" else []))
     if build_status:
         assert not result.stdout
     else:
@@ -2211,3 +2221,99 @@ def test_component_unit_checks_gate_production_builds(job, unit_checks, build):
     for dependent in ("Install uv", "Install the focused contract test environment", build):
         condition = steps[indexes[dependent]].get("if", "")
         assert not any(f"{override}()" in condition for override in ("always", "cancelled", "failure"))
+
+
+@pytest.mark.parametrize("mode,filename", [
+    ("CLI_TESTS", "test_native_human_cli.py"),
+    ("HOST_TESTS", "test_native_host_cli.py"),
+    ("HOST_JOURNEY_TESTS", "test_native_host_journeys.py"),
+    ("DESKTOP_TESTS", "test_native_desktop_approvals.py"),
+])
+@pytest.mark.parametrize("test_exit", [0, 23])
+def test_shared_policy_runner_keeps_process_commands_and_failure(tmp_path, mode, filename, test_exit):
+    jobs = rust_workflow()["jobs"]
+    policy = jobs["policy-control"]["steps"]
+    process = jobs["native-process-contracts"]["steps"]
+    names = ("Select the verified executable identity", "Install Linux process test prerequisites",
+             "Prepare the pinned NATS test binary", "Run changed public CLI and host assertions")
+    for name in names:
+        shared = next(step for step in policy if step.get("name") == name)
+        separate = next(step for step in process if step.get("name") == name)
+        assert shared["run"] == separate["run"]
+        assert shared.get("env") == separate.get("env")
+        assert "env.PROCESS_TESTS == 'true'" in shared["if"]
+    shared = next(step for step in policy if step.get("name") == names[-1])
+    assert policy.index(next(step for step in policy if step.get("id") == "policy_build")) < policy.index(shared)
+    assert policy.index(shared) < policy.index(next(step for step in policy if step.get("id") == "policy_receipt"))
+    commands = tmp_path / "commands"
+    commands.mkdir()
+    uv = commands / "uv"
+    uv.write_text(f"#!{sys.executable}\n" + '''import json, os, sys
+from pathlib import Path
+Path(os.environ['CALLS']).write_text(json.dumps({'args': sys.argv[1:],
+    'cli': os.environ['SAFEYOLO_NATIVE_CLI'], 'proxy': os.environ['SAFEYOLO_RUST_PROXY']}))
+raise SystemExit(int(os.environ['TEST_EXIT']))
+''')
+    uv.chmod(0o755)
+    calls = tmp_path / "calls.json"
+    flags = dict.fromkeys(("CLI_TESTS", "HOST_TESTS", "HOST_JOURNEY_TESTS", "DESKTOP_TESTS"), "false")
+    flags[mode] = "true"
+    environment = dict(os.environ, **flags, PATH=f"{commands}:{os.environ['PATH']}", BASH_ENV=os.devnull,
+                       RUNNER_TEMP=str(tmp_path), RUNNER_OS="Linux", CALLS=str(calls), TEST_EXIT=str(test_exit),
+                       SAFEYOLO_NATIVE_CLI="/same-run/safeyolo", SAFEYOLO_RUST_PROXY="/same-run/safeyolo-proxy")
+    result = subprocess.run(["bash", "-e", "-c", shared["run"]], cwd=tmp_path, env=environment,
+                            capture_output=True, text=True)
+    assert result.returncode == test_exit, result.stderr
+    observed = json.loads(calls.read_text())
+    selected = [value for value in observed["args"] if value.startswith("tests/proxy_contracts/")]
+    assert selected == ["tests/proxy_contracts/" + filename] + (
+        ["tests/proxy_contracts/test_native_help.py"] if mode == "CLI_TESTS" else [])
+    assert observed["cli"] == "/same-run/safeyolo"
+    assert observed["proxy"] == "/same-run/safeyolo-proxy"
+
+
+@pytest.mark.parametrize("process,journey,kind,names", [
+    ("false", "false", "policy-proxy", ["safeyolo-proxy"]),
+    ("true", "false", "proxy", ["safeyolo-proxy", "safeyolo"]),
+    ("true", "true", "host", ["safeyolo-proxy", "safeyolo", "safeyolo-coord"]),
+])
+def test_shared_policy_runtime_reuse_keeps_process_qualification_and_staging(tmp_path, process, journey, kind, names):
+    steps = rust_workflow()["jobs"]["policy-control"]["steps"]
+    lookup = next(step for step in steps if step.get("id") == "policy_runtime")
+    build = next(step for step in steps if step.get("id") == "policy_build")
+    stage = next(step for step in steps if step.get("name") == "Stage the verified host executables")
+    assert "steps.policy_runtime.outputs.reused != 'true'" in build["if"]
+    assert stage["if"] == "steps.policy_runtime.outputs.reused == 'true'"
+    commands = tmp_path / "commands"
+    commands.mkdir()
+    python = commands / "python3"
+    python.write_text(f"#!{sys.executable}\n" + '''import json, os, sys
+from pathlib import Path
+Path(os.environ['CALLS']).write_text(json.dumps(sys.argv[1:]))
+''')
+    python.chmod(0o755)
+    calls = tmp_path / "calls.json"
+    environment = dict(os.environ, PATH=f"{commands}:{os.environ['PATH']}", BASH_ENV=os.devnull,
+                       RUNNER_TEMP=str(tmp_path), CALLS=str(calls), PROCESS_TESTS=process,
+                       HOST_JOURNEY_TESTS=journey, POLICY_MATCHING="false",
+                       SAFEYOLO_BUILD_REVISION="a" * 40, DEFAULT_BRANCH="master")
+    result = subprocess.run(["bash", "-e", "-c", lookup["run"]], cwd=tmp_path, env=environment,
+                            capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    arguments = json.loads(calls.read_text())
+    assert arguments[arguments.index("--native-input") + 1] == kind
+    assert ("--require-successful-run" in arguments) == (process == "true")
+    assert arguments[arguments.index("--revision") + 1] == "a" * 40
+    assert arguments[arguments.index("--profile") + 1] == "production"
+    inputs = tmp_path / "policy-input"
+    inputs.mkdir()
+    for name in names:
+        (inputs / name).write_bytes(name.encode())
+    result = subprocess.run(["bash", "-e", "-c", stage["run"]], cwd=tmp_path, env=environment,
+                            capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    outputs = tmp_path / "proxy/target/release"
+    assert sorted(path.name for path in outputs.iterdir()) == sorted(names)
+    for name in names:
+        assert (outputs / name).read_bytes() == name.encode()
+        assert os.access(outputs / name, os.X_OK)
