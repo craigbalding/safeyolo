@@ -56,6 +56,14 @@ jobs:
           if ! skip_merge_smoke=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PUSH_RUN/attempts/$PUSH_ATTEMPT/jobs?per_page=100" \
             --jq 'def passed_step($name):
                     [(.steps // [])[] | select(.name == $name)] | length == 1 and .[0].conclusion == "success";
+                  def passed_process($platforms):
+                    [.jobs[] | select(.name | startswith("Native CLI and host process contracts ("))] as $process |
+                    ($process | map(.name) | sort) ==
+                      ($platforms | map("Native CLI and host process contracts (" + . + ")") | sort) and
+                    all($process[]; .conclusion == "success" and
+                        passed_step("Run changed public CLI and host assertions"));
+                  passed_process(["ubuntu-latest"]) as $linux_process |
+                  passed_process(["ubuntu-latest", "macos-latest"]) as $both_process |
                   [.jobs[] | select(.name == "Select affected native builds and tests")] as $selector |
                   [.jobs[] | select(.name == "Affected proxy control contracts")] as $policy |
                   [.jobs[] | select(.name == "Guest archive verifier contracts")] as $verifier |
@@ -78,6 +86,10 @@ jobs:
                     ($verifier | length == 1) and $verifier[0].conclusion == "success" and
                     ($verifier[0] | passed_step("Build and test the guest archive verifier") and
                      passed_step("Check OCI layout verification and extraction"))) or
+                   ($linux_process and passed_step("Linux process tests need no installed merge smoke") and
+                    (passed_step("Linux and macOS process tests need no installed merge smoke") | not)) or
+                   ($both_process and passed_step("Linux and macOS process tests need no installed merge smoke") and
+                    (passed_step("Linux process tests need no installed merge smoke") | not)) or
                    (($names | length) as $required |
                     passed_step("Focused policy needs no installed merge smoke") and
                     ($policy | length == 1) and $policy[0].conclusion == "success" and

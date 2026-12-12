@@ -50,14 +50,15 @@ fi
 # Public process journeys consume qualified runtime executables. Their changed
 # assertions must run again; an old test result cannot qualify the candidate.
 process_selected=false
+process_requires_macos=false
 while IFS= read -r path; do
   case "$path" in
     tests/proxy_contracts/test_native_human_cli.py|tests/proxy_contracts/test_native_help.py)
-      echo 'cli_tests=true' >> "$GITHUB_OUTPUT"; process_selected=true ;;
+      echo 'cli_tests=true' >> "$GITHUB_OUTPUT"; process_selected=true; process_requires_macos=true ;;
     tests/proxy_contracts/test_native_host_cli.py)
-      echo 'host_tests=true' >> "$GITHUB_OUTPUT"; process_selected=true ;;
+      echo 'host_tests=true' >> "$GITHUB_OUTPUT"; process_selected=true; process_requires_macos=true ;;
     tests/proxy_contracts/test_native_host_journeys.py)
-      echo 'host_journey_tests=true' >> "$GITHUB_OUTPUT"; process_selected=true ;;
+      echo 'host_journey_tests=true' >> "$GITHUB_OUTPUT"; process_selected=true; process_requires_macos=true ;;
     tests/proxy_contracts/test_native_desktop_approvals.py)
       echo 'desktop_tests=true' >> "$GITHUB_OUTPUT"; process_selected=true ;;
   esac
@@ -66,6 +67,14 @@ if [ "$process_selected" = true ]; then
   if grep -Ev '^tests/proxy_contracts/test_native_(human_cli|help|host_cli|host_journeys|desktop_approvals)[.]py$' "$native_paths" > "$RUNNER_TEMP/native-without-process-tests"; then
     native_paths="$RUNNER_TEMP/native-without-process-tests"
   elif [ "$?" -eq 1 ]; then
+    if [ "$EVENT" = push ] && [ "$fixture_count" = 0 ] &&
+      python3 -c 'import json, sys; scope = json.load(sys.stdin); sys.exit(scope["changed_paths"] != scope["native_paths"])' <<< "$projection"; then
+      if [ "$process_requires_macos" = true ]; then
+        echo 'process_only_merge=linux-macos' >> "$GITHUB_OUTPUT"
+      else
+        echo 'process_only_merge=linux' >> "$GITHUB_OUTPUT"
+      fi
+    fi
     exit 0
   else
     echo 'ERROR: changed-path matcher failed' >&2; exit 2
@@ -82,6 +91,11 @@ fi
 if gateway_tests=$(grep -Ec '^proxy/src/host_execution/gateway/(tests|task_action_tests)[.]rs$' "$native_paths"); then
   if [ "$gateway_tests" = "$(grep -c '^' "$native_paths")" ]; then
     echo 'gateway_tests=true' >> "$GITHUB_OUTPUT"
+    if [ "$EVENT" = push ] &&
+      python3 -c 'import json, sys; sys.exit(json.load(sys.stdin)["changed_paths"] != int(sys.argv[1]))' \
+        "$gateway_tests" <<< "$projection"; then
+      echo 'gateway_tests_only_merge=true' >> "$GITHUB_OUTPUT"
+    fi
     exit 0
   fi
 elif [ "$?" -ne 1 ]; then

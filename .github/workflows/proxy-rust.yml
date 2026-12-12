@@ -253,8 +253,16 @@ jobs:
         run: echo 'The complete push changes only the operator CLI component fixtures.'
 
       - name: Gateway fixture changes need no installed merge smoke
-        if: github.event_name == 'push' && steps.changes.outputs.gateway_tests == 'true'
+        if: steps.changes.outputs.gateway_tests_only_merge == 'true'
         run: echo 'The complete push changes only the Linux host gateway tests.'
+
+      - name: Linux process tests need no installed merge smoke
+        if: steps.changes.outputs.process_only_merge == 'linux'
+        run: echo 'The complete push changes only Linux process tests.'
+
+      - name: Linux and macOS process tests need no installed merge smoke
+        if: steps.changes.outputs.process_only_merge == 'linux-macos'
+        run: echo 'The complete push changes only native process tests on Linux and macOS.'
 
       - name: Reuse completed equivalent PR validation
         id: pr-validation
