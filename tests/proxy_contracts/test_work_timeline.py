@@ -397,8 +397,15 @@ def test_actual_wrapper_restart_busy_overlap_and_private_batch(instance, coord_f
     process = subprocess.Popen(command, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     try:
         structured.until(lambda: state.is_file() and json.loads(state.read_text()).get("invocation", {}).get("observation", {}).get("startup_at") is not None)
-        original = json.loads(state.read_text())["invocation"]["observation"]
+        checkpoint = json.loads(state.read_text())["invocation"]
+        original = checkpoint["observation"]
         ready = create(instance)
+        # Replay the actual startup checkpoint before requiring its canonical
+        # overlap; the supervisor's bounded report queue is asynchronous.
+        report(instance, "alice", source_room, {
+            "kind": "invocation", "invocation": original,
+            "actions": [delivery["action"] for delivery in checkpoint["actions"]],
+        })
         # A visible ready action reveals no identity from a private running batch.
         timeline = api(instance, "bob", ready["work_id"], timeline="true")
         assert timeline["pending"][0]["cause"] == "unknown"

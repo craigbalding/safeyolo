@@ -43,6 +43,11 @@ WITNESSES = {
         "rust policy_matching_tests": ("Test native policy matching and gateway boundaries after a shared build",),
         "rust circuit_tests": ("Test circuit enforcement, reload and recovery after a shared build",),
         "rust coord_tests": ("Test affected Coord implementation and direct MCP contracts",),
+        "rust coord": (
+            "Test affected Coord implementation and direct MCP contracts",
+            "Test real MCP, work authority and host supervision without Rust test compilation",
+        ),
+        "rust coord circuit_unit_tests": ("Test the affected circuit implementation alongside Coord",),
         "rust linux": ("Test changed Linux platform boundaries",),
     },
     "macos": {
