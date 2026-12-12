@@ -393,7 +393,7 @@ def custom_workflow_checkout(tmp_path, publisher_tools):
     (tmp_path / "scripts").symlink_to(ROOT / "scripts", target_is_directory=True)
     examples = tmp_path / "proxy/target/release/examples"
     examples.mkdir(parents=True)
-    (examples / "verify_guest_oci").symlink_to(Path(publisher_tools[1]).resolve())
+    (examples / "verify_guest_oci_archive").symlink_to(Path(publisher_tools[1]).resolve())
 
 
 @pytest.mark.parametrize("defect", [None, "source", "profile", "index", "archive", "build-inputs", "platforms", "blob", "compatibility"])

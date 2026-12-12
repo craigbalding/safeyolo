@@ -28,12 +28,48 @@ jobs:
       lint: ${{ steps.select.outputs.lint }}
       site: ${{ steps.select.outputs.site }}
       codeql_tests: ${{ steps.select.outputs.codeql_tests }}
-      native_input_tests: ${{ steps.select.outputs.native_input_tests }}
+      native_input_tests: ${{ steps.select.outputs.native_input_tests == 'true' || steps.selector-controls.outputs.changed == 'true' }}
+      selector_controls: ${{ steps.selector-controls.outputs.changed }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
+      - name: Require trusted PR path classification
+        id: classify-trusted
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -o pipefail
+          git show "$BASE:scripts/select_ci_checks.py" |
+            python3 -I - --event pull_request --base "$BASE" --head "$HEAD" --output /dev/null
+
+      - name: Check whether native workflow parsing is needed
+        id: workflow-parser
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          EVENT: ${{ github.event_name }}
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          test -n "$EXPECTED_HEAD" && test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          selection=$(python3 scripts/select_ci_checks.py --event "$EVENT" --base "$BASE" --head "$EXPECTED_HEAD" --output /dev/null)
+          python3 -c 'import json, sys; print("changed=" + str(json.load(sys.stdin)["native_workflow_changed"]).lower())' <<< "$selection" >> "$GITHUB_OUTPUT"
+
+      - name: Install uv for workflow selection
+        if: steps.workflow-parser.outputs.changed == 'true'
+        uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
+        with:
+          version: "0.9.24"
+          prune-cache: true
+
+      - name: Install the workflow parser
+        if: steps.workflow-parser.outputs.changed == 'true'
+        run: |
+          uv sync --frozen --only-group ci-selection --python 3.12
+          echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
+
       - name: Select affected checks
         id: select
         env:
@@ -46,6 +82,31 @@ jobs:
             GITHUB_OUTPUT=/dev/null bash scripts/select_native_checks.sh
           fi
           python3 scripts/select_ci_checks.py --event "$EVENT" --base "$BASE" --head "$EXPECTED_HEAD" --output "$GITHUB_OUTPUT"
+      - name: Require contract tests when a selector changes
+        id: selector-controls
+        if: github.event_name == 'push' || github.event_name == 'pull_request'
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          comparison=("$BASE" "$EXPECTED_HEAD")
+          if [[ "$EVENT" == pull_request ]]; then comparison=("$BASE...$EXPECTED_HEAD"); fi
+          if git diff --quiet --no-ext-diff --no-textconv "${comparison[@]}" -- \
+            .github/workflows/proxy-rust.yml .github/workflows/host-executor.yml \
+            .github/workflows/native-validation-recheck.yml \
+            .github/workflows/hyperlight-adapter.yml \
+            scripts/select_ci_checks.py scripts/select_native_checks.sh \
+            tests/test_ci_selection.py tests/test_proxy_rust_ci_events.py \
+            .github/workflows/blackbox.yml tests/test_claude_blackbox_events.py \
+            tests/blackbox/controls.toml; then
+            echo 'changed=false' >> "$GITHUB_OUTPUT"
+          elif [[ "$?" == 1 ]]; then
+            echo 'changed=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'Cannot compare the selector control inputs.' >&2
+            exit 1
+          fi
 
   guest-inputs:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
@@ -128,7 +189,24 @@ jobs:
 
       - name: Test native input selection and evidence
         if: needs.ci-changes.outputs.native_input_tests == 'true' && (github.event_name != 'schedule' && github.event_name != 'workflow_dispatch')
-        run: uv run --frozen pytest -q tests/test_ci_input_reuse.py tests/test_review_evidence.py --basetemp "$RUNNER_TEMP/quick-native-input"
+        run: uv run --frozen pytest -q tests/test_ci_input_reuse.py tests/test_review_evidence.py tests/test_native_validation_reuse.py --basetemp "$RUNNER_TEMP/quick-native-input"
+
+      - name: Test changed CI selectors without a product build
+        if: needs.ci-changes.outputs.selector_controls == 'true' && needs.ci-changes.outputs.addons != 'true'
+        run: |
+          uv run --frozen pytest -q --basetemp "$RUNNER_TEMP/quick-selectors" \
+            tests/test_ci_selection.py tests/test_proxy_rust_ci_events.py \
+            tests/test_workflow_action_pins.py \
+            tests/test_claude_blackbox_events.py \
+            tests/test_blackbox_catalogue.py tests/test_blackbox_execution_receipt.py \
+            tests/test_blackbox_changes.py::test_material_definitions \
+            tests/test_blackbox_changes.py::test_shared_workflow_steps_match_expansion_and_preserve_changes \
+            tests/test_retained_blackbox_inputs.py::test_cadence_and_consumers_have_no_product_build_steps \
+            tests/test_installed_arm64_workflow.py::test_manual_route_separates_acquisition_and_pins_read_only_qualification \
+            tests/test_guest_release_auth.py::test_publisher_workflow_supplies_token_for_fresh_release_lookup \
+            tests/test_host_packages.py::test_workflow_prepares_runtime_before_installation_and_propagates_failure \
+            tests/test_host_packages.py::test_overnight_consumer_validates_complete_downloaded_runtime \
+            tests/test_host_packages.py::test_workflow_consumers_validate_prepared_native_inputs
 
       - name: Quick runner and workflow checks
         if: needs.ci-changes.outputs.addons == 'true' && (github.event_name != 'schedule' && github.event_name != 'workflow_dispatch')

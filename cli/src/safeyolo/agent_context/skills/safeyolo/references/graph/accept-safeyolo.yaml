@@ -181,9 +181,9 @@ nodes:
       obtain_from: "pytest, pytest-cov, and Hypothesis distributions named and hash-locked in uv.lock, fetched through the approved SafeYolo proxy"
       sources:
         - path: pyproject.toml
-          sha256: 1e11bf66e0cf0aa1798847289cc72a247936951b5816265ca777b683fb64e9e6
+          sha256: 475c86bfedeab131b23700ec7a41cb439a286c4d465bede4316b49762daab269
         - path: uv.lock
-          sha256: e83888f537a37a56844de57ec65cf2f49ba90df3051ccfe13ab6f9e0bce15a30
+          sha256: 1a2a3384b143d3cbd43bfd7ee56261d32d9278cbd4724fd09ea8d09a98e99cf5
         - path: scripts/check_test_assurance.py
           sha256: 3dc6bc589625ea3058b7ca20711d97f3007ca41b0ebd1653a671a4642dc91974
       setup: "uv sync --frozen --group dev"
@@ -219,7 +219,7 @@ nodes:
         - path: tests/blackbox/run-tests.sh
           sha256: 61e260170020bddc06ddf7a0ba25656ca9694d7cb2dd8de93ccd22c2934729b3
         - path: uv.lock
-          sha256: e83888f537a37a56844de57ec65cf2f49ba90df3051ccfe13ab6f9e0bce15a30
+          sha256: 1a2a3384b143d3cbd43bfd7ee56261d32d9278cbd4724fd09ea8d09a98e99cf5
       setup: "Use an approved host with native bundle/build inputs and a fresh SAFEYOLO_CONFIG_DIR; the lane owns its separate test instance, ports, certificates and sinkhole."
       verify: "sha256sum install.sh tests/blackbox/run-lane.sh tests/blackbox/run-tests.sh uv.lock"
       run:
@@ -260,7 +260,7 @@ nodes:
         - path: proxy/src/host_boot/lib.rs
           sha256: a0abf85b94ce20e3cba110a500a8c05ef4e22ffada90daeb70f589fdfbce9862
         - path: proxy/src/audit/Cargo.toml
-          sha256: 2324b687af9a2f2c3c3cc091a6969173439a214f0280725d0c3bd650fb7dbc85
+          sha256: cda03b7d1df48cf07e9a0bd2f3a99b90a1760268087f3113f62e1b8b4425d34c
         - path: proxy/src/audit/lib.rs
           sha256: b67629e7e9f9ff432bc6f66cabfe6a58e7d43eb25d4afc2a9d45cf4f16b014a7
         - path: proxy/src/audit/file_lock.rs
@@ -278,9 +278,9 @@ nodes:
         - path: tests/blackbox/host/job_network.py
           sha256: 4bd279712e00d68e8addc0dd2a1321b8eb39decd94a1835c8de918d2a855d209
         - path: proxy/Cargo.toml
-          sha256: a8766319f7c6be2ed7db649d32defbbb36f506c89bb37a5c496877e018fa9504
+          sha256: bef26b552c2fb8efa99202f61015414dcbc7aef7c8da7965c39944ca1df26054
         - path: proxy/Cargo.lock
-          sha256: e1df38a205f9d8f5ad4ccbe852527643ee9769aa5e2260c1a7263560eb187cdc
+          sha256: df67e62131bd9d1d41bc256d06abb86e16fff997709b8b5e88934a1b2c4fe103
         - path: proxy/src/lib.rs
           sha256: 765e7d6d4645edff33d004a90ee37e66f08cd926b16de0af4166e433f2338490
         - path: proxy/src/bin/safeyolo.rs
@@ -371,7 +371,7 @@ nodes:
         - path: proxy/src/host_boot/lib.rs
           sha256: a0abf85b94ce20e3cba110a500a8c05ef4e22ffada90daeb70f589fdfbce9862
         - path: proxy/src/audit/Cargo.toml
-          sha256: 2324b687af9a2f2c3c3cc091a6969173439a214f0280725d0c3bd650fb7dbc85
+          sha256: cda03b7d1df48cf07e9a0bd2f3a99b90a1760268087f3113f62e1b8b4425d34c
         - path: proxy/src/audit/lib.rs
           sha256: b67629e7e9f9ff432bc6f66cabfe6a58e7d43eb25d4afc2a9d45cf4f16b014a7
         - path: proxy/src/audit/file_lock.rs
@@ -387,9 +387,9 @@ nodes:
         - path: tests/blackbox/host/job_network.py
           sha256: 4bd279712e00d68e8addc0dd2a1321b8eb39decd94a1835c8de918d2a855d209
         - path: proxy/Cargo.toml
-          sha256: a8766319f7c6be2ed7db649d32defbbb36f506c89bb37a5c496877e018fa9504
+          sha256: bef26b552c2fb8efa99202f61015414dcbc7aef7c8da7965c39944ca1df26054
         - path: proxy/Cargo.lock
-          sha256: e1df38a205f9d8f5ad4ccbe852527643ee9769aa5e2260c1a7263560eb187cdc
+          sha256: df67e62131bd9d1d41bc256d06abb86e16fff997709b8b5e88934a1b2c4fe103
         - path: proxy/src/lib.rs
           sha256: 765e7d6d4645edff33d004a90ee37e66f08cd926b16de0af4166e433f2338490
         - path: proxy/src/bin/safeyolo.rs
@@ -1040,26 +1040,29 @@ nodes:
     detail: |
       The system proof is the current proxy or platform blackbox path: it binds
       the native per-agent Unix listener, drives HTTP and CONNECT over the UDS, and
-      checks sandbox reachability and attribution. Focused native host tests
-      challenge process ownership and stale socket cleanup. They do not replace
+      checks sandbox reachability and attribution. Python host process tests
+      challenge process ownership and stale socket cleanup with matching CLI and
+      proxy executables. Rootfs and foreground fixtures retain their Rust tests.
+      These focused tests do not replace
       the actual platform lane for guest stream donation or sandbox reachability.
       Do not substitute the excluded historical uds-networking prototypes or
       Python reference modules for current production acceptance.
     source: tests/blackbox/host/uds_transport.py
     tool:
-      obtain_from: "the exact trusted-base blackbox and native Cargo tests; Python drivers are hash-locked in uv.lock and Rust dependencies in proxy/Cargo.lock"
+      obtain_from: "the trusted checkout's blackbox and Python process tests and remaining native Cargo fixtures; Python dependencies are hash-locked in uv.lock and Rust dependencies in proxy/Cargo.lock"
       sources:
         - path: tests/blackbox/run-tests.sh
           sha256: 61e260170020bddc06ddf7a0ba25656ca9694d7cb2dd8de93ccd22c2934729b3
         - path: tests/blackbox/host/uds_transport.py
           sha256: 3f4c2d9f5cea0a7e63e6bf8a80cb5df1cba86eda021e223a5bd62c1316355eab
         - path: proxy/tests/native_host_cli.rs
-          sha256: f9f8c18149a4b6f097a2964c6027a4c4765d8a69454e614e815ac098ec45c730
-      setup: "Use the prepared native proxy/platform lane for system evidence. For an ownership probe, select the affected native_host_cli test with the trusted Cargo toolchain and warm target."
+          sha256: 6136b981c8803e63278d3af2728defa69f0eca8b017e0f397c68deb134f5ca84
+      setup: "Use the prepared native proxy/platform lane for system evidence. For a public ownership probe, select matching SAFEYOLO_NATIVE_CLI and SAFEYOLO_RUST_PROXY executables and the affected Python assertion. Linux controlled-runtime fixtures also need a C compiler, uidmap and owned subordinate IDs. Select the trusted Cargo toolchain and warm target only for the remaining rootfs, private vault or foreground fixtures."
       verify: "sha256sum tests/blackbox/run-tests.sh tests/blackbox/host/uds_transport.py proxy/tests/native_host_cli.rs"
       run:
         real_proxy_uds: "./tests/blackbox/run-tests.sh --proxy --verbose"
-        focused_implementation: "CARGO_BUILD_JOBS=1 scripts/cargo_with_space.sh test --manifest-path proxy/Cargo.toml --locked --test native_host_cli <affected-test-name>"
+        focused_implementation: "uv run --frozen pytest -q tests/proxy_contracts/test_native_host_cli.py -k <affected-test-name>"
+        remaining_rust_fixture: "scripts/cargo_with_space.sh test --manifest-path proxy/Cargo.toml --locked --test native_host_cli <affected-test-name>"
       capture: [trusted base, real or focused boundary, UDS path identity, agent attribution, transport result, exit status]
 
   - id: ev.accept_ruff_lane
@@ -1079,7 +1082,7 @@ nodes:
         - path: .pre-commit-config.yaml
           sha256: d0f380c8ea67f7e153c422c5888e6ba4cfaffd9bfbf530fc118793ce0331b254
         - path: uv.lock
-          sha256: e83888f537a37a56844de57ec65cf2f49ba90df3051ccfe13ab6f9e0bce15a30
+          sha256: 1a2a3384b143d3cbd43bfd7ee56261d32d9278cbd4724fd09ea8d09a98e99cf5
       setup: "Use the trusted base's locked Python environment and already-approved hook dependencies."
       verify: "sha256sum ruff.toml .pre-commit-config.yaml uv.lock && uv run ruff --version"
       run:
@@ -1131,9 +1134,9 @@ nodes:
       obtain_from: "pytest-repeat and pytest-xdist in the hash-bearing tools/acceptance stress requirements export, layered over the exact root project environment"
       sources:
         - path: pyproject.toml
-          sha256: 1e11bf66e0cf0aa1798847289cc72a247936951b5816265ca777b683fb64e9e6
+          sha256: 475c86bfedeab131b23700ec7a41cb439a286c4d465bede4316b49762daab269
         - path: uv.lock
-          sha256: e83888f537a37a56844de57ec65cf2f49ba90df3051ccfe13ab6f9e0bce15a30
+          sha256: 1a2a3384b143d3cbd43bfd7ee56261d32d9278cbd4724fd09ea8d09a98e99cf5
         - path: tools/acceptance/requirements-stress.txt
           sha256: 5ef03fb3b4dbceda038ab1c919061096bb3c1e0548d244da0015f7ea4939e20e
       setup: "uv sync --frozen --group dev; select only hermetic focused nodes and give each test-owned external service a distinct endpoint"
@@ -1187,9 +1190,9 @@ nodes:
       obtain_from: "pip-audit declared and hash-locked in the isolated tools/acceptance uv project, fetched through the approved SafeYolo proxy"
       sources:
         - path: pyproject.toml
-          sha256: 1e11bf66e0cf0aa1798847289cc72a247936951b5816265ca777b683fb64e9e6
+          sha256: 475c86bfedeab131b23700ec7a41cb439a286c4d465bede4316b49762daab269
         - path: uv.lock
-          sha256: e83888f537a37a56844de57ec65cf2f49ba90df3051ccfe13ab6f9e0bce15a30
+          sha256: 1a2a3384b143d3cbd43bfd7ee56261d32d9278cbd4724fd09ea8d09a98e99cf5
         - path: tools/acceptance/pyproject.toml
           sha256: 5959540a89f5c1006eb7ceea44aebdfc57d4110f54910408cfac8868b0c25f83
         - path: tools/acceptance/uv.lock

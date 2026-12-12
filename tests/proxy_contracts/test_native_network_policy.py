@@ -216,13 +216,14 @@ def test_native_policy_two_agent_http_and_forged_identity(proxy_backend, tmp_pat
                     assert len(proxy.events("traffic.egress")) == egress_before
                 else:
                     assert body == b"hello"
-            events = proxy.events("traffic.request_outcome")
-            assert [event["agent"] for event in events] == ["bob", "alice", "bob", "alice"]
-            assert [event["request_id"] for event in events] == identifiers
-            assert [event["details"]["status"] for event in events] == [403, 200, 403, 200]
-            assert all(event["host"] == host and event["details"]["port"] == port for event in events)
-            expected_target = url if parent else "/signed?part=one&part=two%2Fthree"
-            assert origin.requests == [{"method": "GET", "target": expected_target}] * 2
+        # Read the complete outcome log after the proxy has stopped.
+        events = proxy.events("traffic.request_outcome")
+        assert [event["agent"] for event in events] == ["bob", "alice", "bob", "alice"]
+        assert [event["request_id"] for event in events] == identifiers
+        assert [event["details"]["status"] for event in events] == [403, 200, 403, 200]
+        assert all(event["host"] == host and event["details"]["port"] == port for event in events)
+        expected_target = url if parent else "/signed?part=one&part=two%2Fthree"
+        assert origin.requests == [{"method": "GET", "target": expected_target}] * 2
 
 
 @pytest.mark.parametrize("options,status", [
@@ -442,33 +443,33 @@ def test_native_policy_raw_utf8_origin_host(proxy_backend, tmp_path, host, homog
                 response = http.client.HTTPResponse(stream)
                 response.begin()
                 status, headers, body = response.status, dict(response.getheaders()), response.read()
-            events = proxy.events("traffic.request_outcome")
-            (directory / "raw-host-forwarding.json").write_text(json.dumps({
-                "wire_head_hex": head.hex(), "policy_host": host, "status": status,
-                "origin_accepts": parent.accepts, "parent_head_hex": [item.hex() for item in parent.heads],
-                "events": events,
-                "parent_request_form": "absolute with IDNA2003 authority" if proxy_backend == "rust" else "origin",
-                "scope": "explicit plaintext-parent transport-form difference; Host bytes and inspection preserved",
-            }, indent=2) + "\n")
-            assert status == expected, body
-            if expected == 200:
-                assert body == b"hello"
-                assert parent.accepts == 1 and len(parent.heads) == 1
-                lines = parent.heads[0].split(b"\r\n")
-                forwarded = b"http://" + uri_host.encode() + b":8123" + target if proxy_backend == "rust" else target
-                assert lines[0] == b"GET " + forwarded + b" HTTP/1.1"
-                host_lines = [line.partition(b":")[2] for line in lines if line.lower().startswith(b"host:")]
-                assert host_lines == [b" " + wire_host + b":8123"]
-            else:
-                assert parent.accepts == 0 and parent.heads == []
-                assert proxy.events("traffic.egress") == []
-                if expected == 403:
-                    assert json.loads(body)["type"] == "homoglyph_attack"
-                    assert json.loads(body)["domain"] == host
-                    assert {name.lower(): value for name, value in headers.items()}["x-blocked-by"] == "network-guard"
-            if host is not None:
-                assert len(events) == 1
-                assert events[0]["host"] == host and events[0]["details"]["port"] == 8123
+        events = proxy.events("traffic.request_outcome")
+        (directory / "raw-host-forwarding.json").write_text(json.dumps({
+            "wire_head_hex": head.hex(), "policy_host": host, "status": status,
+            "origin_accepts": parent.accepts, "parent_head_hex": [item.hex() for item in parent.heads],
+            "events": events,
+            "parent_request_form": "absolute with IDNA2003 authority" if proxy_backend == "rust" else "origin",
+            "scope": "explicit plaintext-parent transport-form difference; Host bytes and inspection preserved",
+        }, indent=2) + "\n")
+        assert status == expected, body
+        if expected == 200:
+            assert body == b"hello"
+            assert parent.accepts == 1 and len(parent.heads) == 1
+            lines = parent.heads[0].split(b"\r\n")
+            forwarded = b"http://" + uri_host.encode() + b":8123" + target if proxy_backend == "rust" else target
+            assert lines[0] == b"GET " + forwarded + b" HTTP/1.1"
+            host_lines = [line.partition(b":")[2] for line in lines if line.lower().startswith(b"host:")]
+            assert host_lines == [b" " + wire_host + b":8123"]
+        else:
+            assert parent.accepts == 0 and parent.heads == []
+            assert proxy.events("traffic.egress") == []
+            if expected == 403:
+                assert json.loads(body)["type"] == "homoglyph_attack"
+                assert json.loads(body)["domain"] == host
+                assert {name.lower(): value for name, value in headers.items()}["x-blocked-by"] == "network-guard"
+        if host is not None:
+            assert len(events) == 1
+            assert events[0]["host"] == host and events[0]["details"]["port"] == 8123
 
 
 @pytest.mark.parametrize("budget", ["global", "host"])

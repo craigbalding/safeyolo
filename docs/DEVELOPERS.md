@@ -302,8 +302,15 @@ tests also use `SAFEYOLO_COORD_TEST_BINARY` and check its source and profile.
 Cargo compiles every binary in a package for an integration target. An explicit
 `--test` filter alone does not isolate a production proxy build.
 
-An isolated `proxy/src/policy/budgets.rs` edit builds only `safeyolo-proxy`
-and runs the Agent API and CONNECT budget contracts. A Coord client edit runs
+An isolated `proxy/src/policy/budgets.rs` or `evaluation.rs` edit runs the
+policy component's private tests, builds only the production proxy, and runs
+the Agent API and CONNECT budget contracts. It does not compile the proxy's
+unit-test executable, Coord, the guest command or guest packages.
+A policy component test edit runs only that component's tests. Budget API,
+CONNECT and operator journey edits reuse a verified matching proxy when
+available; that route invokes no Cargo. Shared scalar and resource matchers
+retain the broader proxy qualification because schema and service callers
+also use them. A Coord client edit runs
 the client library tests and the matching wire journeys. Website content adds
 its site check without changing the affected native route. Shared build inputs
 and mixed native changes retain the wider selected checks. Unknown paths fail
@@ -312,8 +319,30 @@ Affected budget and direct MCP tests still run when shared code requires that
 wider build. They use its matching executables. Coord changes also retain the
 applicable macOS checks. Scheduled
 and manual integration runs keep the full contract coverage. A Linux guest
-Coord build can use `scripts/build_guest_command.sh --coord-only`; the default
-command still builds both guest executables.
+Coord build can use `scripts/build_guest_command.sh --coord-only`. Coord test-only
+edits keep the host wire and supervision tests without preparing musl or building
+guest Coord. Coord source and manifest edits retain that guest build. The guest
+recipe and standalone macOS build select the Coord package explicitly, so unrelated
+workspace default members do not enable extra features. Guest-command-only
+consumers use `--guest-only`; the default still builds both guest executables for
+installed packaging.
+
+A default-branch push can reuse completed native PR validation per platform.
+The complete comparison must pass selection. Reuse requires the same source tree,
+a same-repository merged PR and an exact trusted workflow attempt. The original
+selector log supplies that attempt's event base. The effective Git merge base and
+complete changed-file records must establish the same check scope as the push.
+Each reused job must have passed every selected witness. An exact Ubuntu or
+macOS PR job that started before merge can finish after merge. If the job is
+still running, a read-only result check queues behind it through that platform's
+GitHub job concurrency group. The check verifies the original attempt, job ID
+and start time. If the original has already passed when selection runs, reuse
+needs no queued check. Each platform can use its own completed proof while the
+other still runs. Missing, inaccessible, incomplete, failed or mismatched proof
+keeps ordinary validation. Waiting for the original result can delay that
+fallback. Reuse does not assign the PR artifacts a merge identity. Standalone executor archives,
+scoped input producers and exact-merge package production keep their existing
+selection and identity checks.
 
 A project reconciliation source edit runs the project and launch contracts
 with the affected host CLI and proxy. Project test-only edits reuse verified
@@ -370,13 +399,15 @@ effects and recovery steps. Put instructions for other actions on those
 actions’ records. Parent help lists public child paths. A bare group shows
 help when it has no command record of its own.
 
-The Pages and Dispatch publication workflows build only `safeyolo-site`, from
-`proxy/src/dispatch`. The tool shares the Dispatch validator, strict JSON and YAML
-decoder, and CLI reference renderer with the full CLI. It does not link the
-proxy, Coord or guest runtime. Normal product builds retain the inspection and
-operator-output components’ default features and tests. The workflows select
-changes to the tool, its component inputs, the command specification, Cargo
-inputs and the site.
+The Pages and Dispatch publication workflows build `safeyolo-site` with
+`tools/site/Cargo.toml` and its own locked dependencies. The tool shares its
+`proxy/src/dispatch/site_tool.rs` entry point with the Dispatch component's site
+binary. It shares the Dispatch validator, strict JSON and YAML decoder, and CLI
+reference renderer with the full CLI. It does not link the proxy, Coord or guest
+runtime. Normal product builds retain the inspection and operator-output
+components' default features and tests. The workflows select changes to the site, tool,
+command specification, site lockfile and relevant component source. Update the
+site lockfile when changing a dependency selected by the site tool.
 The site assembly step takes the generated reference HTML as its second
 argument and adds the site layout at `/cli/`. After Jekyll renders the site, the build runs
 `python3 scripts/site_reference.py agent-text ./_site` to generate Markdown page copies with
@@ -426,6 +457,35 @@ After a production edit, check the shipping callers separately:
 SAFEYOLO_CARGO_SPACE_POLL_SECONDS=1 \
   scripts/cargo_with_space.sh check --locked --manifest-path proxy/Cargo.toml --bins
 ```
+
+### Focused policy and budget checks
+
+The `safeyolo-policy` crate owns rule matching, addon precedence and the shared
+budget counters. Its rules and counters remain private. The proxy composes
+policy loading, managed feeds, service routes and delegated run authority.
+From the repository root, use Rust 1.94.0 and a compatible Cargo target:
+
+```sh
+CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 \
+  scripts/cargo_with_space.sh test --locked --manifest-path proxy/src/policy/Cargo.toml
+```
+
+After a production edit, build the composed proxy and run the existing wire
+contracts. The following commands use a development binary. Set
+`CARGO_TARGET_DIR` to the compatible target before the build:
+
+```sh
+CARGO_PROFILE_DEV_DEBUG=0 \
+  scripts/cargo_with_space.sh build --locked --manifest-path proxy/Cargo.toml --bin safeyolo-proxy
+SAFEYOLO_RUST_PROXY="$CARGO_TARGET_DIR/debug/safeyolo-proxy" \
+  uv run --frozen pytest -q tests/proxy_contracts/test_agent_api_budgets.py \
+    tests/proxy_contracts/test_connect_budgets.py tests/proxy_contracts/test_operator_budgets.py
+```
+
+For a journey-only edit, run the second command with the existing matching
+proxy. No Rust build is needed. The retained Rust policy and budget integration
+targets cover the loader's canonical schema, task composition and state reuse.
+Shared interface changes retain their affected caller checks.
 
 ### Focused audit, circuit, archive and boot checks
 
@@ -1304,14 +1364,27 @@ First select a directory containing
 After the Python test environment is prepared, run:
 
 ```bash
-uv run --frozen pytest -v tests/proxy_contracts/test_native_human_cli.py
+uv run --frozen pytest -v tests/proxy_contracts/test_native_human_cli.py tests/proxy_contracts/test_native_help.py
 ```
 
-The nineteen cases use temporary instances and require only the selected CLI.
-Editing these tests requires no Rust compilation. The Ubuntu focused workflow
-runs this group after building the CLI. Full Linux and macOS contract runs
-discover the same Python cases. Private vault assertions, runtime-owned checks
-and the remaining terminal/host journeys retain their Rust lanes.
+These cases use temporary instances and require only the selected CLI and tmux.
+Public host lifecycle, mount, ownership and terminal contracts also use the
+matching `safeyolo-proxy` executable. Select it with `SAFEYOLO_RUST_PROXY` and run
+`tests/proxy_contracts/test_native_host_cli.py`. On Linux, that group also needs a
+C compiler for its controlled runsc fixture, `uidmap`, and owned subordinate IDs.
+Proxy startup uses the pinned NATS test binary and isolated test ports.
+
+A change to only these Python suites selects the process contract job on Linux
+and macOS. It reuses qualified source-matched CLI or CLI/proxy inputs and runs
+the candidate assertions again, without Cargo. The source comparison includes
+the shipped tmux launch scripts. Build settings, platform, producer attempt,
+successful qualification, and archive and executable digests must match.
+An old passing test does not qualify changed assertions. If no eligible input
+exists, the job builds only the required production executables. Shared and mixed
+source changes keep the wider build and affected process tests. Full contract
+runs discover the same Python cases. Private vault assertions, rootfs staging
+and remapping, the foreground fixture and direct desktop checks retain their
+qualified Rust routes.
 
 For lab recovery, external-ingress reloads and ephemeral-instance cleanup,
 select matching `safeyolo`, `safeyolo-proxy` and `safeyolo-coord` binaries in

@@ -13,7 +13,7 @@ from tests.proxy_contracts.harness import request as send_request
 from tests.proxy_contracts.test_circuit_completion import wait_failure_count
 from tests.proxy_contracts.test_circuit_reload import assert_stopped, observe, reload_origin
 from tests.proxy_contracts.test_native_network_policy import policy_proxy
-from tests.proxy_contracts.test_operator_circuits import HOST, CircuitOriginHandler, hit
+from tests.proxy_contracts.test_operator_circuits import HOST, CircuitOriginHandler, hit, wait_for_request_outcome
 
 
 def circuit_policy(**scopes):
@@ -138,6 +138,7 @@ def test_complete_429_counts_but_ordinary_4xx_does_not(proxy_backend, tmp_path):
                 )
                 assert status == expected and body == b"hello"
                 assert "x-blocked-by" not in {key.lower() for key in headers}
+                wait_for_request_outcome(proxy, headers)
                 assert (origin.accepts, len(proxy.events("traffic.egress"))) == (before[0] + 1, before[1] + 1)
                 wait_failure_count(proxy, failures)
                 check_state(proxy, f"completed-upstream-{expected}", checks=checks, failures=failures)

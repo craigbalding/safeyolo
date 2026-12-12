@@ -36,7 +36,6 @@ from tests.test_host_packages import build_bundle, executable
 native_cli = acquisition.native_cli
 registry = acquisition.registry
 guest_store = acquisition.guest_store
-package_inputs = packages.package_inputs
 
 
 @pytest.fixture(autouse=True)
@@ -63,30 +62,66 @@ def checksums(bundle):
     ))
 
 
+@pytest.fixture(scope="module")
+def host_pair_templates():
+    return {}
+
+
 @pytest.fixture
-def host_pair(package_inputs, tmp_path, monkeypatch):
+def host_pair(tmp_path, tmp_path_factory, monkeypatch, request, host_pair_templates):
     # The controlled package identities use the real CLI for Coord validation.
     # Individual prior-writer controls select a different executable explicitly.
     monkeypatch.setenv("PACKAGE_COORD_CLI", str(os.environ.get(
         "SAFEYOLO_NATIVE_CLI", acquisition.REPO / "proxy/target/release/safeyolo",
     )))
-    first = build_bundle(package_inputs, tmp_path)
-    second = tmp_path / "target"
-    shutil.copytree(first, second, symlinks=True)
-    metadata = (second / "package-info").read_text()
-    profile = dict(line.split("=", 1) for line in metadata.splitlines())["profile"]
-    revision = "b" * 40
-    (second / "package-info").write_text(metadata.replace(package_inputs[5], revision))
-    for name in ("safeyolo", "safeyolo-proxy", "safeyolo-coord"):
-        executable(second / "bin" / name, f"{name} 0.1.0 commit={revision} profile={profile}")
-    for name in ("safeyolo-guest", "safeyolo-coord"):
-        path = second / "assets/guest" / name
-        identity = f"{name} 0.1.0 commit={revision} profile={profile}"
-        executable(path, identity)
-        path.with_suffix(".version").write_text(identity + "\n")
-        path.with_suffix(".sha256").write_text(hashlib.sha256(path.read_bytes()).hexdigest() + "\n")
-    checksums(second)
+    variant = getattr(request, "param", None)
+    if variant not in host_pair_templates:
+        directory = tmp_path_factory.mktemp("component-host-pair")
+        inputs = packages.prepare_package_inputs(directory, monkeypatch, variant=variant)
+        first = build_bundle(inputs, directory)
+        second = directory / "target"
+        shutil.copytree(first, second, symlinks=True)
+        metadata = (second / "package-info").read_text()
+        profile = dict(line.split("=", 1) for line in metadata.splitlines())["profile"]
+        source_revision = inputs[5]
+        revision = "b" * 40
+        (second / "package-info").write_text(metadata.replace(source_revision, revision))
+        for name in ("safeyolo", "safeyolo-proxy", "safeyolo-coord"):
+            executable(second / "bin" / name, f"{name} 0.1.0 commit={revision} profile={profile}")
+        for name in ("safeyolo-guest", "safeyolo-coord"):
+            path = second / "assets/guest" / name
+            identity = f"{name} 0.1.0 commit={revision} profile={profile}"
+            executable(path, identity)
+            path.with_suffix(".version").write_text(identity + "\n")
+            path.with_suffix(".sha256").write_text(hashlib.sha256(path.read_bytes()).hexdigest() + "\n")
+        checksums(second)
+        host_pair_templates[variant] = (directory, source_revision)
+
+    directory, source_revision = host_pair_templates[variant]
+    monkeypatch.setenv("SAFEYOLO_BUILD_REVISION", source_revision)
+    monkeypatch.setenv("PACKAGE_RUNSC_FIXTURE", str(directory / "gvisor"))
+    # Upgrade controls change their packages and must own separate files.
+    first, second = tmp_path / "bundle", tmp_path / "target"
+    shutil.copytree(directory / "bundle", first, symlinks=True)
+    shutil.copytree(directory / "target", second, symlinks=True)
     return first, second
+
+
+@pytest.mark.parametrize("host_pair", [None, "production"], indirect=True)
+def test_controlled_host_pair_copies_do_not_change_templates(host_pair, host_pair_templates):
+    first, second = host_pair
+    metadata = dict(line.split("=", 1) for line in (first / "package-info").read_text().splitlines())
+    variant = "production" if metadata["profile"] == "production" else None
+    directory, _revision = host_pair_templates[variant]
+    for package, name in ((first, "bundle"), (second, "target")):
+        template = directory / name
+        for original in template.rglob("*"):
+            if original.is_file() and not original.is_symlink():
+                assert not original.samefile(package / original.relative_to(template))
+        (package / "bin/safeyolo").write_bytes(b"per-case mutation\n")
+        checked = subprocess.run(["sha256sum", "-c", "SHA256SUMS"], cwd=template,
+                                 capture_output=True, text=True)
+        assert checked.returncode == 0, checked.stdout + checked.stderr
 
 
 @pytest.fixture(scope="module")
@@ -140,7 +175,7 @@ def previous_installation(native_cli, host_pair, registry, guest_store, tmp_path
 
 
 @pytest.mark.parametrize("omitted_installers", [False, True])
-@pytest.mark.parametrize("package_inputs", ["production"], indirect=True)
+@pytest.mark.parametrize("host_pair", ["production"], indirect=True)
 def test_previous_installed_pair_status_upgrade_and_rollback(
         native_cli, previous_installation, registry, omitted_installers):
     root, target = previous_installation
@@ -220,7 +255,7 @@ def test_current_only_host_forward_selection_retains_files_without_rollback(
 
 
 @pytest.mark.parametrize("previous_installation", ["release-20261005.0-safeyolo.1"], indirect=True)
-@pytest.mark.parametrize("package_inputs", ["production"], indirect=True)
+@pytest.mark.parametrize("host_pair", ["production"], indirect=True)
 def test_current_only_host_human_preview_discloses_rollback_limit(
         native_cli, previous_installation, registry):
     root, target = previous_installation
@@ -908,7 +943,7 @@ def test_interrupted_legacy_import_resumes_without_reinitializing(
     assert_preserved(root, saved)
 
 
-@pytest.mark.parametrize("package_inputs", ["production"], indirect=True)
+@pytest.mark.parametrize("host_pair", ["production"], indirect=True)
 @pytest.mark.parametrize("fault", [None, "checksum", "partial"])
 def test_explicit_host_release_uses_the_existing_bootstrap_and_verified_cache(
         native_cli, host_pair, registry, guest_store, tmp_path, fault):
@@ -964,7 +999,7 @@ def publish_host(contents, bundle):
                        {"name": "SHA256SUMS", "size": len(contents[base + "/SHA256SUMS"])}]}, archive_key
 
 
-@pytest.mark.parametrize("package_inputs", ["production"], indirect=True)
+@pytest.mark.parametrize("host_pair", ["production"], indirect=True)
 def test_guided_discovery_preview_and_failed_acquisition_reuse_verified_target(
         native_cli, host_pair, registry, guest_store, tmp_path):
     first, target = host_pair
@@ -1145,7 +1180,7 @@ def test_guided_activation_failure_reports_selected_pair_and_retained_rollback(
 
 
 
-@pytest.mark.parametrize("package_inputs", ["production"], indirect=True)
+@pytest.mark.parametrize("host_pair", ["production"], indirect=True)
 def test_terminal_upgrade_can_defer_activation_after_choosing_a_release(
         native_cli, host_pair, registry, guest_store, tmp_path):
     first, target = host_pair

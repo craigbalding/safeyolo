@@ -15,8 +15,8 @@ on:
       - "proxy/python-json/**"
       - "proxy/src/inspection/**"
       - "proxy/data/host_names/**"
-      - "proxy/Cargo.toml"
-      - "proxy/Cargo.lock"
+      - "tools/site/Cargo.toml"
+      - "tools/site/Cargo.lock"
       - "proxy/rust-toolchain.toml"
       - "scripts/cargo_with_space.sh"
       - "scripts/rust_cache_command.sh"
@@ -40,6 +40,20 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: "0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: ${{ github.event_name == 'push' && 2 || 1 }}
+      - name: Require a complete classified change
+        id: classify-change
+        if: github.event_name == 'push'
+        env:
+          BASE: ${{ github.event.before }}
+          HEAD: ${{ github.sha }}
+        run: |
+          if [[ -n "$BASE" ]] && ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            git fetch --no-tags --depth=1 origin "$BASE"
+          fi
+          python3 scripts/select_ci_checks.py --event push \
+            --base "$BASE" --head "$HEAD" --output /dev/null
       - name: Install the pinned Rust toolchain
         working-directory: proxy
         run: |
@@ -48,7 +62,7 @@ jobs:
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           cmd-format: bash "${{ github.workspace }}/scripts/rust_cache_command.sh" {0}
-          workspaces: proxy -> target
+          workspaces: tools/site -> target
           shared-key: development-dispatch
           cache-bin: false
       - name: Build the site validation and reference tool
@@ -56,13 +70,13 @@ jobs:
           # rust-cache disables incremental compilation during restore.
           CARGO_INCREMENTAL: "1"
           SAFEYOLO_BUILD_REVISION: ${{ github.sha }}
-        run: scripts/cargo_with_space.sh build --profile dev --manifest-path proxy/Cargo.toml --locked -p safeyolo-dispatch --bin safeyolo-site
+        run: scripts/cargo_with_space.sh build --profile dev --manifest-path tools/site/Cargo.toml --locked --bin safeyolo-site
       - name: Validate publication tree
-        run: proxy/target/debug/safeyolo-site check-site
+        run: tools/site/target/debug/safeyolo-site check-site
       - uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5
       - name: Assemble website, Dispatch and CLI reference
         run: |
-          proxy/target/debug/safeyolo-site cli-reference > "$RUNNER_TEMP/cli-reference.html"
+          tools/site/target/debug/safeyolo-site cli-reference > "$RUNNER_TEMP/cli-reference.html"
           scripts/assemble_site.sh ./_assembled_site "$RUNNER_TEMP/cli-reference.html"
       - uses: actions/jekyll-build-pages@44a6e6beabd48582f863aeeb6cb2151cc1716697 # v1.0.13
         with:

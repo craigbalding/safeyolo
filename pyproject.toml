@@ -9,6 +9,7 @@ dependencies = []
 package = false
 
 [dependency-groups]
+ci-selection = ["pyyaml>=6.0"]
 guest-tests = [
     "httpx>=0.25.0",
     "pytest>=9.0.3",
@@ -16,8 +17,8 @@ guest-tests = [
 ]
 dev = [
     {include-group = "guest-tests"},
+    {include-group = "ci-selection"},
     "argon2-cffi>=25.1.0",
-    "pyyaml>=6.0",
     "typer>=0.9.0",
     # Typer 0.21 imports stream helpers deprecated in Click 8.5.
     "click<8.5",

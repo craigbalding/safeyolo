@@ -9,12 +9,47 @@ import subprocess
 from pathlib import Path
 
 GENERAL_CHECKS = ("cli", "addons", "lint", "site", "codeql_tests")
+SITE_TOOL_INPUTS = {"tools/site/.gitignore", "tools/site/Cargo.toml", "tools/site/Cargo.lock"}
 CHECKS = (*GENERAL_CHECKS, "native_input_tests")
 NATIVE_INPUT_TESTS = {
+    ".github/workflows/blackbox.yml",
+    "proxy/Cargo.lock",
+    "proxy/Cargo.toml",
+    "proxy/src/policy/Cargo.toml",
+    "tests/blackbox/controls.toml",
+    "tests/test_claude_blackbox_events.py",
+    ".github/workflows/host-executor.yml",
+    ".github/workflows/native-validation-recheck.yml",
+    ".github/workflows/proxy-rust.yml",
+    ".github/workflows/hyperlight-adapter.yml",
+    "scripts/select_ci_checks.py",
+    "scripts/select_native_checks.sh",
+    "tools/reuse_native_validation.py",
+    "tests/test_native_validation_reuse.py",
+    "tests/test_ci_selection.py",
+    "tests/test_proxy_rust_ci_events.py",
     "scripts/select_blackbox_artifacts.py",
     "tools/review_evidence.py",
     "tests/test_ci_input_reuse.py",
     "tests/test_review_evidence.py",
+}
+FOCUSED_NATIVE_CONTRACTS = {
+    "tests/proxy_contracts/test_agent_api_budgets.py",
+    "tests/proxy_contracts/test_connect_budgets.py",
+    "tests/proxy_contracts/test_native_help.py",
+    "tests/proxy_contracts/test_native_host_cli.py",
+    "tests/proxy_contracts/test_native_human_cli.py",
+    "tests/proxy_contracts/test_native_host_journeys.py",
+    "tests/proxy_contracts/test_native_desktop_approvals.py",
+    "tests/proxy_contracts/test_operator_budgets.py",
+}
+CIRCUIT_CONTRACTS = {
+    "proxy/tests/circuit_nonfinite_source.json",
+    "tests/proxy_contracts/test_circuit_bypass.py",
+    "tests/proxy_contracts/test_circuit_completion.py",
+    "tests/proxy_contracts/test_circuit_failure_recovery.py",
+    "tests/proxy_contracts/test_circuit_reload.py",
+    "tests/proxy_contracts/test_operator_circuits.py",
 }
 CLUSTERFUZZLITE_INPUTS = {
     ".clusterfuzzlite/Dockerfile", ".clusterfuzzlite/build.sh",
@@ -45,6 +80,10 @@ AGENT_INSTRUCTION_INPUTS = {
     for client in (".agents", ".claude")
     for skill in ("human-acceptance", "operator-ux", "readme-usability", "safeyolo-commission")
 }
+ACCEPTANCE_GRAPH_INPUTS = {
+    "cli/src/safeyolo/agent_context/skills/safeyolo/references/graph/accept-safeyolo.yaml",
+    "cli/src/safeyolo/agent_context/skills/safeyolo/references/graph/accept-safeyolo.mmd",
+}
 CODEQL_INPUTS = {
     ".github/workflows/codeql.yml",
     ".github/codeql/codeql-config.yml",
@@ -58,6 +97,8 @@ PROJECT_CONTRACTS = {
     "tests/proxy_contracts/test_native_project_cli.py",
     "tests/proxy_contracts/test_project_reconciliation.py",
     "tests/proxy_contracts/test_project_launch.py",
+    "tests/proxy_contracts/test_project_adoption.py",
+    "tests/proxy_contracts/test_project_lifecycle.py",
 }
 # The general workflow tests the Python CLI, packaging, addons and workflow
 # callers under these components. Native jobs retain their own build selection.
@@ -94,7 +135,7 @@ GENERAL_TEST_FILES = {
 }
 # These workflow controls have general lint, packaging or workflow-test consumers.
 GENERAL_WORKFLOWS = {
-    "assurance-map-checksum", "blackbox-changes", "blackbox", "cflite_batch", "cflite_pr",
+    "assurance-map-checksum", "blackbox-changes", "cflite_batch", "cflite_pr", "ci",
     "dispatch-publication", "guest-oci", "gvisor-pin", "installed-arm64", "pages",
     "proxy-assurance", "scorecard",
 }
@@ -119,14 +160,157 @@ NATIVE_FILES = {
     "scripts/build_hyperlight_jobs.py", "scripts/build_guest_command.sh", "scripts/install_native.sh",
     "scripts/rust_build_identity.rs", "scripts/cargo_with_space.sh", "scripts/rust_cache_command.sh",
     "scripts/prune_ci_cargo_cache.py", "scripts/cargo_cache_source_times.py",
-    "scripts/select_ci_checks.py", "scripts/select_native_checks.sh",
     "scripts/acquire_runsc.sh", "scripts/build_runsc.sh", "scripts/check_runsc_sentry.py",
     "scripts/probe_runsc_nofollow.py", "scripts/qualify_runsc_host_uds.sh", "scripts/qualify_runsc_nofollow.sh",
     "scripts/gvisor/portforward.patch", "scripts/gvisor/host-uds-paths.patch",
     "scripts/native_package.sh", "scripts/build_host_packages.sh",
-    ".github/workflows/ci.yml", ".github/workflows/proxy-rust.yml",
+    ".github/workflows/proxy-rust.yml",
+    ".github/workflows/hyperlight-adapter.yml",
     ".github/workflows/guest-test-inputs.yml",
+    ".github/workflows/host-executor.yml",
 }
+
+
+def native_job_recipe(workflow: dict, job_key: str) -> dict:
+    """Keep build setup and commands separate from fresh consumer assertions."""
+    job = workflow["jobs"][job_key]
+    recipe = {key: value for key, value in job.items()
+              if key not in {"name", "needs", "if", "outputs", "permissions", "timeout-minutes", "steps"}}
+    recipe["steps"] = []
+    for step in job.get("steps", []):
+        if step.get("name", "").startswith("Test ") or step.get("name") == "Validate native workflow contracts before build preparation":
+            continue
+        if step.get("name") in {"Install the candidate contract tests", "Install the candidate process tests"}:
+            # Selecting the prepared test interpreter does not change Rust outputs.
+            step = step | {"run": "\n".join(line for line in step.get("run", "").splitlines()
+                                           if line != 'echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"')}
+        recipe["steps"].append(step)
+    return {"workflow": {key: value for key, value in workflow.items() if key != "jobs"}, "job": recipe}
+
+
+def process_consumer_checks(old: dict, new: dict) -> dict[str, bool] | None:
+    """Recognize process setup and the Ubuntu sharing change without evaluating expressions."""
+    old_settings = {name: value for name, value in old.items() if name != "steps"}
+    new_settings = {name: value for name, value in new.items() if name != "steps"}
+    old_steps, new_steps = old.get("steps", []), new.get("steps", [])
+    if old_settings == new_settings and len(old_steps) == len(new_steps):
+        changed_steps = [(left.get("name"), right.get("name"))
+                         for left, right in zip(old_steps, new_steps, strict=True) if left != right]
+        setup_step = "Install the candidate process tests"
+        if changed_steps == [(setup_step, setup_step)]:
+            return {"host_tests": True}
+    scheduling = {"if", "strategy"}
+    if (old_steps != new_steps or
+            {name: value for name, value in old_settings.items() if name not in scheduling} !=
+            {name: value for name, value in new_settings.items() if name not in scheduling}):
+        return None
+    output = "needs.native-changes.outputs."
+    macos_modes = " || ".join(f"{output}{name} == 'true'" for name in ("cli_tests", "host_tests", "host_journey_tests"))
+    condition = f"{output}rust != 'true' && ({macos_modes} || {output}desktop_tests == 'true')"
+    no_macos_modes = " && ".join(f"{output}{name} != 'true'" for name in ("cli_tests", "host_tests", "host_journey_tests"))
+    platforms = (f"{output}desktop_tests == 'true' && {no_macos_modes} && fromJSON('[\"ubuntu-latest\"]') || "
+                 "fromJSON('[\"ubuntu-latest\", \"macos-latest\"]')")
+    expected = (
+        (condition, platforms),
+        (f"{condition} && ({output}shared_linux_process != 'true' || {macos_modes})",
+         f"{output}shared_linux_process == 'true' && fromJSON('[\"macos-latest\"]') || {platforms}"),
+    )
+    for settings, (job_if, matrix) in zip((old_settings, new_settings), expected, strict=True):
+        actual_if = settings.get("if")
+        if (not isinstance(actual_if, str) or " ".join(actual_if.split()) != job_if or
+                settings.get("strategy") != {"fail-fast": False, "matrix": {"os": "${{ " + matrix + " }}"}}):
+            return None
+    # These scheduling expressions move only Ubuntu. Source changes retain
+    # their ordinary flags, so a mixed macOS assertion change still runs there.
+    return {"desktop_tests": True}
+
+
+def native_consumer_checks(key: str, old: dict, new: dict, changed_recipe: bool) -> dict[str, bool] | None:
+    """Map changed native jobs to their existing contract consumers."""
+    if key == "native-changes":
+        # The required general CI selector controls exercise this job.
+        return {}
+    if key == "native-process-contracts":
+        return process_consumer_checks(old, new)
+    if key == "policy-control":
+        unit_changes = {
+            flag: True for name, flag in (
+                ("Test the affected policy implementation", "policy_unit_tests"),
+                ("Test the affected circuit implementation", "circuit_unit_tests"),
+            ) if [step for step in old.get("steps", []) if step.get("name") == name] != [
+                step for step in new.get("steps", []) if step.get("name") == name
+            ]
+        }
+        return dict.fromkeys(("policy", "policy_tests", "circuit_tests", "policy_matching_tests"), True) | unit_changes | {
+            "policy_source": changed_recipe,
+        }
+    if key == "project-contracts":
+        selected = {"project": True, "project_source": changed_recipe, "project_tests": True}
+        matching = "Test native policy matching and gateway boundaries with project inputs"
+        if [step for step in old.get("steps", []) if step.get("name") == matching] != [
+            step for step in new.get("steps", []) if step.get("name") == matching
+        ]:
+            selected["policy_matching_tests"] = True
+        return selected
+    if key in {"focused-pr", "coord-client"} and not changed_recipe:
+        old_steps = {step.get("name"): step for step in old["steps"]}
+        new_steps = {step.get("name"): step for step in new["steps"]}
+        if len(old_steps) == len(old["steps"]) and len(new_steps) == len(new["steps"]):
+            changed_steps = {name for name in old_steps.keys() | new_steps.keys()
+                             if old_steps.get(name) != new_steps.get(name)}
+            matching_steps = {"Test native policy matching and gateway boundaries after a shared build",
+                              "Test mixed policy matching and gateway boundaries"}
+            if changed_steps <= matching_steps | {"Validate native workflow contracts before build preparation"}:
+                return {"policy": True, "policy_matching_tests": True} if changed_steps & matching_steps else {}
+    return None
+
+
+def read_native_workflow(revision: str, path: str) -> dict:
+    """Read a complete workflow definition from its recorded Git source."""
+    import yaml
+
+    result = subprocess.run(["git", "show", f"{revision}:{path}"], capture_output=True, check=False)
+    if result.returncode != 0:
+        raise ValueError(f"cannot read native workflow at {revision}: {path}")
+    try:
+        workflow = yaml.safe_load(result.stdout)
+    except yaml.YAMLError as error:
+        raise ValueError(f"malformed native workflow at {revision}: {path}") from error
+    if not isinstance(workflow, dict) or not isinstance(workflow.get("jobs"), dict):
+        raise ValueError(f"unclassified native workflow structure at {revision}: {path}")
+    return workflow
+
+
+def native_workflow_checks(base: str, head: str, event: str) -> dict[str, bool]:
+    """Exercise changed consumers; shared setup keeps full native qualification."""
+    if event == "pull_request":
+        base = subprocess.check_output(["git", "merge-base", base, head], text=True).strip()
+    workflows = [read_native_workflow(revision, ".github/workflows/proxy-rust.yml") for revision in (base, head)]
+    full = dict.fromkeys(("rust", "guest", "macos", "linux", "policy_tests", "policy_unit_tests",
+                          "coord_tests", "project_tests", "project_launch_tests"), True)
+    before, after = workflows
+    headers = [{key: value for key, value in workflow.items() if key != "jobs"} for workflow in workflows]
+    changed_headers = {key for key in headers[0].keys() | headers[1].keys()
+                       if headers[0].get(key) != headers[1].get(key)}
+    if changed_headers - {"env", "defaults"}:
+        raise ValueError(f"unclassified native workflow header changes: {sorted(map(str, changed_headers))}")
+    shared = bool(changed_headers)
+    selected = {}
+    for key in before["jobs"].keys() | after["jobs"].keys():
+        old, new = before["jobs"].get(key), after["jobs"].get(key)
+        if old == new:
+            continue
+        if not isinstance(old, dict) or not isinstance(new, dict):
+            raise ValueError(f"unclassified native workflow job addition, removal or structure: {key}")
+        checks = native_consumer_checks(key, old, new, native_job_recipe(before, key) != native_job_recipe(after, key))
+        if checks is not None:
+            selected.update(checks)
+        elif key in {"focused-pr", "macos-pr", "contracts", "guest-inputs", "package-inputs"}:
+            # These existing platform and package jobs own broad native proof.
+            shared = True
+        else:
+            raise ValueError(f"unclassified native workflow job change: {key}")
+    return full | selected if shared else selected
 
 
 def is_native_input(path: str) -> bool:
@@ -139,7 +323,7 @@ def is_general_test_input(path: str) -> bool:
     name = Path(path)
     return (
         path in GENERAL_TEST_FILES
-        or path.startswith(GENERAL_TEST_PREFIXES)
+        or (path.startswith(GENERAL_TEST_PREFIXES) and not path.startswith("tools/site/"))
         or (name.parent == Path("tests") and name.name.startswith("test_") and name.suffix == ".py")
         or (name.parent == Path(".github/workflows") and name.suffix == ".yml"
             and name.stem in GENERAL_WORKFLOWS)
@@ -153,7 +337,7 @@ def select(paths: list[str]) -> dict[str, bool]:
     for path in paths:
         if "\n" in path or "\r" in path:
             raise ValueError(f"unclassified CI input {path!r}; changed-path records require one line per path")
-        if path in PROJECT_CONTRACTS or path in CLUSTERFUZZLITE_INPUTS or (
+        if path in FOCUSED_NATIVE_CONTRACTS or path in PROJECT_CONTRACTS or path in CIRCUIT_CONTRACTS or path in CLUSTERFUZZLITE_INPUTS or (
             path.endswith("_fuzzer.py") and Path(path).parent == Path("fuzz")
         ) or path in COMMAND_CENTRE_INPUTS or path in NESTED_LINUX_INPUTS:
             # Separate workflows and documented acceptance lanes own runtime
@@ -168,16 +352,18 @@ def select(paths: list[str]) -> dict[str, bool]:
             selected["codeql_tests"] = True
             selected["lint"] = True
             continue
-        if path.startswith("website/"):
+        if path.startswith("website/") or path in SITE_TOOL_INPUTS:
             selected["site"] = True
             continue
         if path.startswith("site/"):
             continue
         if path.startswith("docs/") or path in (
             "README.md", "SECURITY.md", "AGENTS.md", "CLAUDE.md", "tests/README.md",
-        ) or path in AGENT_INSTRUCTION_INPUTS:
+        ) or path in AGENT_INSTRUCTION_INPUTS or path in ACCEPTANCE_GRAPH_INPUTS:
             selected["lint"] = True
-        elif path == "proxy/coord/Cargo.toml" or (path.startswith("proxy/") and path.endswith(".rs")):
+        elif (path in {"proxy/coord/Cargo.toml", "guest/command/check-ci.sh"}
+              or (path.startswith("proxy/") and path.endswith(".rs"))
+              or path.startswith("jobs/hyperlight-host/")):
             # Native jobs own compiled contracts and core-control proof. The
             # retained general Python suites still run on schedule and dispatch.
             selected["lint"] = True
@@ -225,13 +411,24 @@ def main() -> None:
         reason = "complete candidate diff"
     else:
         parser.exit(1, f"Cannot select CI checks: unsupported event {args.event!r}.\n")
+    native_paths = [path for path in paths if is_native_input(path)]
+    workflow_checks = {}
+    if args.native_paths and ".github/workflows/proxy-rust.yml" in native_paths:
+        try:
+            workflow_checks = native_workflow_checks(args.base, args.head, args.event)
+        except ValueError as error:
+            parser.exit(1, f"Cannot select native checks: {error}.\n")
+        native_paths.remove(".github/workflows/proxy-rust.yml")
     if args.native_paths:
-        args.native_paths.write_text("".join(f"{path}\n" for path in paths if is_native_input(path)),
+        args.native_paths.write_text("".join(f"{path}\n" for path in native_paths),
                                      encoding="utf-8", errors="surrogateescape")
     with args.output.open("a", encoding="utf-8") as output:
         for name, enabled in result.items():
             output.write(f"{name}={str(enabled).lower()}\n")
-    print(json.dumps({"reason": reason, "changed_paths": len(paths), "checks": result}, sort_keys=True))
+    print(json.dumps({"reason": reason, "changed_paths": len(paths),
+                      "native_paths": len(native_paths), "checks": result,
+                      "native_workflow_changed": ".github/workflows/proxy-rust.yml" in paths,
+                      "native_workflow_checks": workflow_checks}, sort_keys=True))
 
 
 if __name__ == "__main__":

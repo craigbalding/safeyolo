@@ -674,6 +674,28 @@ scope = "Native process; Linux/macOS; host identity"
 adapter = "Owned HTTP origins; real native executable"
 
 [[witnesses]]
+paths = ["proxy/src/policy/budgets.rs"]
+controls = ["BB-14"]
+kind = "cargo"
+manifest = "proxy/src/policy/Cargo.toml"
+target = "lib"
+module = "budgets::tests"
+owner = "proxy/src/policy/budgets.rs"
+scope = "Private policy component; no proxy process or network"
+adapter = "Exact tracker mutation, poisoned-lock refusal and retained destination corpus"
+
+[[witnesses]]
+paths = ["proxy/src/policy/tests.rs"]
+controls = ["BB-06", "BB-07", "BB-14"]
+kind = "cargo"
+manifest = "proxy/src/policy/Cargo.toml"
+target = "lib"
+module = "tests"
+owner = "proxy/src/policy/evaluation.rs"
+scope = "Private policy component; no proxy process or network"
+adapter = "Production rule precedence, delegated prompts, credential scope, addon overrides and atomic shared budgets"
+
+[[witnesses]]
 paths = ["tests/proxy_contracts/test_native_blackbox_lifecycle.py", "tests/proxy_contracts/test_lifecycle_batch.py", "tests/proxy_contracts/test_readiness.py", "tests/proxy_contracts/test_first_agent_launch.py"]
 controls = ["BB-15", "BB-35"]
 kind = "pytest"
@@ -734,7 +756,7 @@ paths = ["tests/proxy_contracts/test_event_log_reader.py", "tests/proxy_contract
 reason = "Harness, presentation, reporting or diagnostic behavior; no additional BB control assertion is claimed. Existing tests remain selected by the native-contract runner."
 
 [[out_of_scope]]
-paths = ["tests/proxy_contracts/test_native_host_journeys.py"]
+paths = ["tests/proxy_contracts/test_native_host_journeys.py", "tests/proxy_contracts/test_native_host_cli.py"]
 reason = "Host CLI selection, ingress reload, lab recovery and ephemeral-instance process cleanup. These tests do not create an agent sandbox or assert an additional BB control."
 
 [[witnesses]]

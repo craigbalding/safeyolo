@@ -30,6 +30,8 @@ INPUT_RECEIPT = "native-input.json"
 INPUT_PRODUCER_JOB_NAMES = {
     HOST_WORKFLOW: {
         "focused-pr": ("Native platform validation (Ubuntu)",),
+        "macos-pr": ("Relevant macOS platform checks",),
+        "policy-control": ("Affected proxy control contracts",),
         "project-contracts": ("Project contracts",),
         "coord-client": ("Coord client contracts (ubuntu-latest)", "Coord client contracts (macos-latest)"),
     },
@@ -58,7 +60,42 @@ def same_runtime_source(producer: str, candidate: str, kind: str, *, with_guest_
     paths = COORD_INPUT_PATHS if kind == "coord" else ()
     if with_guest_coord:
         paths = (*paths, "scripts/build_guest_command.sh")
-    return source_tree(ROOT, producer, tests=False, paths=paths, ignore_component_tests=True) == source_tree(ROOT, candidate, tests=False, paths=paths, ignore_component_tests=True)
+    # These tools select and test binaries; they are not compiled or embedded.
+    # Workflow build setup is compared separately for the recorded producer.
+    excluded = (HOST_WORKFLOW, ".github/workflows/ci.yml", ".github/workflows/guest-test-inputs.yml",
+                "pyproject.toml", "uv.lock", "scripts/select_native_checks.sh",
+                "scripts/select_ci_checks.py", "scripts/select_blackbox_artifacts.py",
+                "tools/reuse_native_validation.py", "proxy/component-tests")
+    options = {"tests": False, "paths": paths, "exclude_paths": excluded}
+    return source_tree(ROOT, producer, **options) == source_tree(ROOT, candidate, **options)
+
+
+def same_producer_recipe(producer: str, candidate: str, producer_record: dict) -> bool:
+    """Match the recorded build job and its reusable workflow inputs."""
+    if str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
+    from scripts.select_ci_checks import native_job_recipe, read_native_workflow
+
+    workflow = producer_record["workflow"]
+    key = producer_record.get("job_key")
+    if not key:
+        return False
+    recipes = []
+    for revision in (producer, candidate):
+        definition = read_native_workflow(revision, workflow)
+        if key not in definition["jobs"]:
+            # Reusable jobs retain GITHUB_JOB from the called workflow.
+            if workflow != HOST_WORKFLOW or key not in {"build", "macos-host"}:
+                return False
+            caller = definition["jobs"].get("guest-inputs")
+            if caller is None or caller.get("uses") != "./.github/workflows/guest-test-inputs.yml":
+                return False
+            caller = native_job_recipe(definition, "guest-inputs")
+            definition = read_native_workflow(revision, ".github/workflows/guest-test-inputs.yml")
+            recipes.append((caller, native_job_recipe(definition, key)))
+        else:
+            recipes.append(native_job_recipe(definition, key))
+    return recipes[0] == recipes[1]
 
 
 
@@ -216,9 +253,74 @@ def download_artifact(artifact: dict, directory: Path, names: list[str], *, lega
     return True
 
 
+RUNSC_BUILD_INPUTS = (
+    "scripts/acquire_runsc.sh", "scripts/build_runsc.sh", "scripts/native_package.sh",
+    "scripts/gvisor/portforward.patch", "scripts/gvisor/host-uds-paths.patch",
+)
+
+
+def reuse_runsc(directory: Path, branch: str) -> bool:
+    """Supply verified gVisor bytes from a passing default-branch build."""
+    name = "runsc-linux-amd64"
+    artifacts = gh(f"actions/artifacts?name={name}&per_page=30")["artifacts"]
+    for artifact in artifacts:
+        recorded = artifact["workflow_run"]
+        if artifact["name"] != name or artifact["expired"] or recorded["head_branch"] != branch:
+            continue
+        source = recorded["head_sha"]
+        if re.fullmatch(r"[a-f0-9]{40}", source) is None:
+            continue
+        run = gh(f"actions/runs/{recorded['id']}")
+        if (run["head_repository"]["full_name"] != REPOSITORY or run["head_sha"] != source
+                or run["head_branch"] != branch or run["path"] != HOST_WORKFLOW or run["event"] != "push"
+                or run["status"] != "completed" or run["conclusion"] != "success"):
+            continue
+        comparison = subprocess.run(
+            ["git", "-C", str(ROOT), "diff", "--quiet", source, "HEAD", "--", *RUNSC_BUILD_INPUTS],
+            capture_output=True, check=False,
+        )
+        if comparison.returncode != 0:
+            continue
+        producer = {"repository": REPOSITORY, "workflow": HOST_WORKFLOW, "run_id": run["id"],
+                    "run_attempt": run["run_attempt"], "job_name": "Native platform validation (Ubuntu)"}
+        job = verify_producer(producer, source, HOST_WORKFLOW, branch, require_success=False, runtime_only=True)
+        if job is None:
+            continue
+        expected = {"Retain the complete patched gVisor runtime", "Qualify the packaged patched gVisor runtime"}
+        witnesses = [step for step in job["steps"] if step["name"] in expected]
+        if (len(witnesses) != len(expected) or {step["name"] for step in witnesses} != expected
+                or any(step["conclusion"] != "success" for step in witnesses)
+                or not utc(job["started_at"]) <= utc(artifact["created_at"]) <= utc(job["completed_at"])):
+            continue
+        files = capture("bash", "-c", 'source "$1"; runsc_files', "--", str(ROOT / "scripts/native_package.sh"))
+        names = files.decode().splitlines()
+        with tempfile.TemporaryDirectory(prefix="runsc-input-", dir=directory.parent) as tmp:
+            staging = Path(tmp) / "runtime"
+            (staging / "gvisor-bin").mkdir(parents=True)
+            download_artifact(artifact, staging, [*names, "SHA256SUMS"])
+            (staging / "host.zip").unlink()
+            checksums = []
+            for name in names:
+                executable = staging / name
+                with executable.open("rb") as stream:
+                    checksum = hashlib.file_digest(stream, "sha256").hexdigest()
+                checksums.append(f"{checksum}  {name}")
+                executable.chmod(0o755)
+            if sorted((staging / "SHA256SUMS").read_text().splitlines()) != sorted(checksums):
+                raise ValueError("gVisor runtime member checksums differ")
+            if directory.exists() or directory.is_symlink():
+                raise ValueError("gVisor reuse destination already exists")
+            staging.rename(directory)
+        print(f"Reused pinned gVisor artifact {artifact['id']} from run {run['id']} at {source}")
+        return True
+    return False
+
+
 def native_input_files(kind: str) -> list[str]:
     if kind == "coord":
         return ["safeyolo-coord"]
+    if kind == "policy-proxy":
+        return ["safeyolo-proxy"]
     if kind == "proxy":
         return ["safeyolo", "safeyolo-proxy"]
     if kind == "host":
@@ -324,7 +426,7 @@ def is_raw_native_push_archive(run: dict, kind: str) -> bool:
     return run["path"] == HOST_WORKFLOW and run["event"] == "push" and kind in {"host", "guest"}
 
 
-def reuse_guest_coord(directory: Path, identity: dict, branch: str) -> bool:
+def reuse_guest_coord(directory: Path, identity: dict, branch: str, candidate_revision: str) -> bool:
     """Select qualified guest Coord bytes from the chosen host Coord's source."""
     name = f"linux-guest-{identity['platform'].rsplit('-', 1)[1]}-{identity['profile']}"
     artifacts = [artifact for artifact in pages(f"actions/artifacts?name={name}&per_page=100", "artifacts")
@@ -346,6 +448,9 @@ def reuse_guest_coord(directory: Path, identity: dict, branch: str) -> bool:
             if not verify_native_input(staging, identity, branch, require_successful_run=True,
                                        runtime_only=True, guest_coord_only=True):
                 continue
+            if not same_producer_recipe(identity["source_revision"], candidate_revision,
+                                        json.loads((staging / INPUT_RECEIPT).read_bytes())["producer"]):
+                continue
             directory.mkdir()
             for suffix in ("", ".version", ".sha256"):
                 shutil.copyfile(staging / ("safeyolo-coord" + suffix), directory / ("safeyolo-coord" + suffix))
@@ -362,13 +467,19 @@ def reuse_native_input(directory: Path, identity: dict, branch: str, *, require_
     if runtime_only:
         require_successful_run = True
     platform, kind = identity["platform"], identity["kind"]
-    kinds = ("host", "proxy") if runtime_only and kind == "proxy" else (("coord", "host") if runtime_only and kind == "coord" else (kind,))
+    kinds = (
+        {
+            "coord": ("coord", "host"),
+            "policy-proxy": ("policy-proxy", "proxy", "host"),
+            "proxy": ("proxy", "host"),
+        }.get(kind, (kind,)) if runtime_only else (kind,)
+    )
     artifact_names = {f"{platform.split('-')[0]}-{item}-{platform.rsplit('-', 1)[1]}-{identity['profile']}": item for item in kinds}
     artifacts = [artifact for name in artifact_names
                  for artifact in pages(f"actions/artifacts?name={name}&per_page=100", "artifacts")
                  if artifact["name"] == name and artifact["workflow_run"]["head_branch"] == branch
                  and (runtime_only or artifact["workflow_run"]["head_sha"] == identity["source_revision"])]
-    for artifact in sorted(artifacts, key=lambda item: (runtime_only and artifact_names[item["name"]] == kind,
+    for artifact in sorted(artifacts, key=lambda item: (-kinds.index(artifact_names[item["name"]]),
                                                        utc(item["created_at"]), item["id"]), reverse=True):
         run = gh(f"actions/runs/{artifact['workflow_run']['id']}")
         allowed_events = {"schedule", "workflow_dispatch", "push"} if runtime_only else {"schedule", "workflow_dispatch"}
@@ -407,10 +518,14 @@ def reuse_native_input(directory: Path, identity: dict, branch: str, *, require_
                 return False
             if not verify_native_input(staging, selected_identity, branch, require_successful_run=require_successful_run, runtime_only=runtime_only):
                 return False
+            if runtime_only and not same_producer_recipe(
+                source, identity["source_revision"], json.loads((staging / INPUT_RECEIPT).read_bytes())["producer"],
+            ):
+                continue
             if with_guest_coord:
                 guest_identity = native_input_identity("guest", platform, identity["profile"], identity["source_revision"])
                 guest_identity["source_revision"] = source
-                if not reuse_guest_coord(staging / "guest", guest_identity, branch):
+                if not reuse_guest_coord(staging / "guest", guest_identity, branch, identity["source_revision"]):
                     continue
             directory.mkdir(parents=True, exist_ok=True)
             for name in [*native_input_files(kind), INPUT_RECEIPT]:
@@ -687,20 +802,30 @@ def main() -> int:
     parser.add_argument("--host-run", type=int, help="Exact trusted default-branch producer run, instead of newest build")
     parser.add_argument("--guest-index", help="Exact staged index, instead of newest completed compatible staging")
     parser.add_argument("--download-guest-archive", action="store_true", help="Also retain the exact platform archive for offline hardware execution")
-    parser.add_argument("--native-input", choices=("host", "guest", "guest-oci-verifier", "coord", "proxy"), help="Reuse exact-source CI executables instead of selecting installed blackbox inputs")
+    parser.add_argument("--native-input", choices=("host", "guest", "guest-oci-verifier", "coord", "proxy", "policy-proxy"), help="Reuse exact-source CI executables instead of selecting installed blackbox inputs")
+    parser.add_argument("--reuse-runsc", action="store_true", help="Reuse a matching Linux AMD64 test runtime")
     parser.add_argument("--save-native-input", action="store_true", help="Record freshly built CI input bytes")
     parser.add_argument("--revision", help="Exact source required for CI input reuse")
     parser.add_argument("--profile", choices=("production", "debug"), default="production")
     parser.add_argument("--branch", help="Repository default branch for CI input reuse")
     parser.add_argument("--require-successful-run", action="store_true", help="Require whole-run success for inputs used in retained production packages")
-    parser.add_argument("--matching-runtime", action="store_true", help="Reuse source-equivalent host or Coord inputs for tests; never for packages")
+    parser.add_argument("--matching-runtime", action="store_true", help="Reuse source-equivalent executables for tests; never for packages")
     parser.add_argument("--with-guest-coord", action="store_true", help="Require a qualified Linux guest Coord from the reused host Coord source")
     args = parser.parse_args()
-    if args.matching_runtime and (args.native_input not in {"host", "coord", "proxy"} or args.save_native_input):
-        parser.error("--matching-runtime requires host, proxy or Coord test input reuse")
+    if args.matching_runtime and (args.native_input not in {"host", "coord", "proxy", "policy-proxy"} or args.save_native_input):
+        parser.error("--matching-runtime requires a host, proxy or Coord test input")
+    if args.native_input == "policy-proxy" and not (args.matching_runtime or args.save_native_input):
+        parser.error("policy-proxy is a source-equivalent test input")
     if args.with_guest_coord and not (args.native_input == "coord" and args.matching_runtime):
         parser.error("--with-guest-coord requires --native-input coord --matching-runtime")
+    if args.reuse_runsc and (args.platform != "linux-amd64" or not args.branch or args.native_input):
+        parser.error("--reuse-runsc requires the Linux AMD64 platform and a default branch")
     try:
+        if args.reuse_runsc:
+            reused = reuse_runsc(args.output, args.branch)
+            with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
+                output.write(f"reused={str(reused).lower()}\n")
+            return 0
         if args.native_input:
             identity = native_input_identity(args.native_input, args.platform, args.profile, args.revision)
             if args.save_native_input:

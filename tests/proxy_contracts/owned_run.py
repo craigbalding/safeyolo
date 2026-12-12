@@ -43,6 +43,10 @@ def owned_run(directory, *, name="proofspot", generation="0123456789abcdef012345
     # The fake runsc still connects to the existing host-side provider observer.
     agent = directory / "agents" / name
     (agent / "config-share").mkdir(parents=True, exist_ok=True)
+    (directory / "bin").mkdir(exist_ok=True)
+    getent = directory / "bin/getent"
+    if not getent.exists():
+        getent.symlink_to("/usr/bin/getent")
     uid_base, gid_base = subordinate_bases()
     backend = subprocess.Popen(
         ["/usr/bin/unshare", "--user", "--net", "/bin/bash", "-c",
@@ -63,13 +67,13 @@ def owned_run(directory, *, name="proofspot", generation="0123456789abcdef012345
             if kind == "gid":
                 (proc / "setgroups").write_text("deny")
             try:
-                (proc / f"{kind}_map").write_text(f"0 {base} 1000\n1000 {identity} 1\n1001 {tail} 64534\n")
+                (proc / f"{kind}_map").write_text(f"0 {base} 1000\n1000 {identity} 1\n1001 {tail} 64535\n")
             except PermissionError:
                 # Rootless hosts use the same subordinate-ID helpers as the
                 # maintained native fixture and production sandbox startup.
                 subprocess.run(
                     [f"/usr/bin/new{kind}map", str(backend.pid),
-                     "0", str(base), "1000", "1000", str(identity), "1", "1001", str(tail), "64534"],
+                     "0", str(base), "1000", "1000", str(identity), "1", "1001", str(tail), "64535"],
                     check=True, timeout=5,
                 )
         ticks = (proc / "stat").read_text().rsplit(")", 1)[1].split()[19]
@@ -81,6 +85,11 @@ def owned_run(directory, *, name="proofspot", generation="0123456789abcdef012345
             "backend_pid": backend.pid, "backend_token": token,
         }))
         (agent / "userns.pid").write_text(str(backend.pid))
+        # Match owned_run.rs: commands touch owned host fixtures after the real
+        # namespace/birth checks, using the mapped operator credentials.
+        entry = directory / "bin/nsenter"
+        if not entry.exists():
+            executable(entry, '#!/bin/sh\nexec /usr/bin/nsenter --preserve-credentials "$@"\n')
         yield backend
     finally:
         if backend.poll() is None:

@@ -25,6 +25,10 @@ serde_json = { version = "1", features = ["preserve_order"] }
 name = "terminal_input"
 path = "../../component-tests/operator_cli_terminal.rs"
 
+[[test]]
+name = "operator_contract"
+path = "../../component-tests/operator_cli_contract.rs"
+
 [dev-dependencies]
 proc-macro2 = { version = "1", features = ["span-locations"] }
 quote = "1"

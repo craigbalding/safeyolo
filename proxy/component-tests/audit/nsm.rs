@@ -897,7 +897,7 @@ fn current_request_decisions_require_their_explicit_scope_for_nsm() {
         let unscoped = record(make());
         assert_eq!(unscoped["schema_version"], 2);
         assert!(!super::is_scoped(&unscoped));
-        let run = safeyolo_host_executor::AgentRun {
+        let run = safeyolo_agent_run::AgentRun {
             agent: "alice".into(),
             agent_id: "ag-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into(),
             run_id: "0123456789abcdef0123456789abcdef".into(),
