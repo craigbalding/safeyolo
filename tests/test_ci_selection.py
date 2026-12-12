@@ -711,12 +711,17 @@ def test_native_routing_keeps_component_and_shared_consumers(history, paths, exp
     ("process-dimension", None),
     ("process-fail-fast", None),
     ("process-new-step", None),
+    ("process-new-action", None),
     ("process-job-setting", None),
     ("selector", []),
     ("removed-duplicate", []),
     ("linux-build", ["focused-pr", "macos-pr"]),
     ("unknown-linux-step", None),
     ("unknown-macos-step", None),
+    ("unknown-coord-step", None),
+    ("unknown-project-step", None),
+    ("unknown-policy-step", None),
+    ("unknown-selector-step", None),
     ("duplicate-linux-step", None),
     ("linux-action-pin", ["focused-pr", "macos-pr"]),
     ("unknown-linux-action", None),
@@ -773,6 +778,10 @@ def test_workflow_changes_exercise_consumers_and_preserve_build_boundaries(histo
             job["strategy"]["fail-fast"] = True
         elif change == "process-new-step":
             job["steps"].append({"name": "Unmapped preparation", "run": "true"})
+        elif change == "process-new-action":
+            step = next(step for step in job["steps"] if step.get("name") == "Install the candidate process tests")
+            step.pop("run")
+            step["uses"] = "./.github/actions/unclassified-fixture"
         else:
             job["runs-on"] = "windows-latest"
     elif change == "selector":
@@ -783,8 +792,11 @@ def test_workflow_changes_exercise_consumers_and_preserve_build_boundaries(histo
         step = next(step for step in workflow["jobs"]["focused-pr"]["steps"]
                     if step.get("name") == "Build Linux production inputs")
         step["run"] += "\nprintf 'changed producer recipe'\n"
-    elif change in {"unknown-linux-step", "unknown-macos-step", "duplicate-linux-step"}:
-        job = "macos-pr" if change == "unknown-macos-step" else "focused-pr"
+    elif change in {"unknown-linux-step", "unknown-macos-step", "duplicate-linux-step",
+                    "unknown-coord-step", "unknown-project-step", "unknown-policy-step", "unknown-selector-step"}:
+        job = {"unknown-macos-step": "macos-pr", "unknown-coord-step": "coord-client",
+               "unknown-project-step": "project-contracts", "unknown-policy-step": "policy-control",
+               "unknown-selector-step": "native-changes"}.get(change, "focused-pr")
         steps = workflow["jobs"][job]["steps"]
         if change == "duplicate-linux-step":
             steps.append(next(step for step in steps if step.get("name") == "Build Linux production inputs").copy())
@@ -863,7 +875,7 @@ def test_workflow_changes_exercise_consumers_and_preserve_build_boundaries(histo
 
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
-@pytest.mark.parametrize("replacement", ["new-action", "new-pin"])
+@pytest.mark.parametrize("replacement", ["new-action", "new-pin", "renamed-action", "duplicate"])
 def test_native_checkout_keeps_action_identity(history, event, replacement):
     root, _ = history
     path = root / ".github/workflows/proxy-rust.yml"
@@ -875,16 +887,21 @@ def test_native_checkout_keeps_action_identity(history, event, replacement):
     base = git(root, "rev-parse", "HEAD")
     steps = workflow["jobs"]["coord-client"]["steps"]
     checkout = next(step for step in steps if step.get("uses", "").startswith("actions/checkout@"))
-    checkout["uses"] = ("./.github/actions/unclassified-fixture" if replacement == "new-action"
-                        else "actions/checkout@" + "1" * 40)
+    if replacement == "duplicate":
+        steps.append(dict(checkout))
+    else:
+        checkout["uses"] = ("actions/checkout@" + "1" * 40 if replacement == "new-pin"
+                            else "./.github/actions/unclassified-fixture")
+        if replacement == "renamed-action":
+            checkout["name"] = "Unclassified checkout"
     path.write_text(yaml.safe_dump(workflow))
     git(root, "add", ".")
     git(root, "commit", "-qm", "change checkout")
-    if replacement == "new-action":
+    if replacement != "new-pin":
         for selector, output in ((run_native, "native-selection"), (run_general, "selection")):
             with pytest.raises(subprocess.CalledProcessError) as failed:
                 selector(root, base, event)
-            assert "unclassified native workflow action replacement: coord-client" in failed.value.stderr
+            assert "unclassified native workflow" in failed.value.stderr
             assert not (root / f".git/{output}").exists()
     else:
         assert "coord-client" in native_producers(run_native(root, base, event), event)
