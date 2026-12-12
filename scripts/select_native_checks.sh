@@ -102,19 +102,6 @@ if grep -Eq '^(guest/command/|[.]cargo/|rust-toolchain([.]toml)?$|proxy/rust-too
 elif [ "$?" -ne 1 ]; then
   echo 'ERROR: changed-path matcher failed' >&2; exit 2
 fi
-# The proxy crate declares these private modules only under cfg(test).
-if grep -Eq '^proxy/tests/unit/' "$native_paths"; then
-  printf '%s\n' 'policy=true' 'proxy_unit_tests=true' 'macos=true' >> "$GITHUB_OUTPUT"
-  if grep -Ev '^proxy/tests/unit/' "$native_paths" > "$RUNNER_TEMP/native-without-proxy-unit-tests"; then
-    native_paths="$RUNNER_TEMP/native-without-proxy-unit-tests"
-  elif [ "$?" -eq 1 ]; then
-    exit 0
-  else
-    echo 'ERROR: changed-path matcher failed' >&2; exit 2
-  fi
-elif [ "$?" -ne 1 ]; then
-  echo 'ERROR: changed-path matcher failed' >&2; exit 2
-fi
 # These files are reachable only through the Linux gateway's cfg(test) module.
 if gateway_tests=$(grep -Ec '^proxy/src/host_execution/gateway/(tests|task_action_tests)[.]rs$' "$native_paths"); then
   if [ "$gateway_tests" = "$(grep -c '^' "$native_paths")" ]; then

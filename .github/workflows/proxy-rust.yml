@@ -190,7 +190,6 @@ jobs:
       operator_cli_no_default_tests: ${{ steps.changes.outputs.operator_cli_no_default_tests }}
       policy: ${{ steps.changes.outputs.policy }}
       proxy_dependency_tests: ${{ steps.changes.outputs.proxy_dependency_tests }}
-      proxy_unit_tests: ${{ steps.changes.outputs.proxy_unit_tests }}
       policy_source: ${{ steps.changes.outputs.policy_source }}
       policy_matching_tests: ${{ steps.changes.outputs.policy_matching_tests }}
       coord: ${{ steps.changes.outputs.coord }}
@@ -675,14 +674,14 @@ jobs:
         printf 'RUSTUP_TOOLCHAIN=%s\n' "$(rustup show active-toolchain | awk '{print $1}')" >> "$GITHUB_ENV"
     - name: Install uv
       if: >-
-        steps.proof.outputs.reused != 'true' && (needs.native-changes.outputs.policy_tests == 'true' || needs.native-changes.outputs.circuit_tests == 'true' || needs.native-changes.outputs.policy_matching_tests == 'true' || needs.native-changes.outputs.proxy_unit_tests == 'true')
+        steps.proof.outputs.reused != 'true' && (needs.native-changes.outputs.policy_tests == 'true' || needs.native-changes.outputs.circuit_tests == 'true' || needs.native-changes.outputs.policy_matching_tests == 'true' || needs.native-changes.outputs.proxy_dependency_tests == 'true')
       uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
       with:
         version: 0.12.8
         prune-cache: true
     - name: Install the focused contract test environment
       if: >-
-        steps.proof.outputs.reused != 'true' && (needs.native-changes.outputs.policy_tests == 'true' || needs.native-changes.outputs.circuit_tests == 'true' || needs.native-changes.outputs.policy_matching_tests == 'true' || needs.native-changes.outputs.proxy_unit_tests == 'true')
+        steps.proof.outputs.reused != 'true' && (needs.native-changes.outputs.policy_tests == 'true' || needs.native-changes.outputs.circuit_tests == 'true' || needs.native-changes.outputs.policy_matching_tests == 'true' || needs.native-changes.outputs.proxy_dependency_tests == 'true')
       run: |
         uv python install 3.12
         uv sync --frozen --group dev --python 3.12
@@ -726,7 +725,7 @@ jobs:
         if [[ "$RUNNER_OS" == macOS ]]; then cpus=$(sysctl -n hw.logicalcpu); else cpus=$(nproc); fi
         printf 'CARGO_BUILD_JOBS=%s\nCARGO_INCREMENTAL=1\n' "${CARGO_BUILD_JOBS:-$cpus}" >> "$GITHUB_ENV"
     - name: Test the affected proxy library
-      if: steps.proof.outputs.reused != 'true' && (needs.native-changes.outputs.proxy_dependency_tests == 'true' || needs.native-changes.outputs.proxy_unit_tests == 'true')
+      if: steps.proof.outputs.reused != 'true' && needs.native-changes.outputs.proxy_dependency_tests == 'true'
       env:
         SAFEYOLO_PYTHON: ${{ github.workspace }}/.venv/bin/python
       run: scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-proxy --lib
@@ -910,7 +909,7 @@ jobs:
         scripts/cargo_with_space.sh build --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-proxy --bin safeyolo --bin safeyolo-proxy --message-format=json >> "$RUNNER_TEMP/coord-build.json"
         jq -sc '[.[] | select(.reason == "compiler-artifact" and (.package_id | startswith("path+"))) | {kind: .target.kind, name: .target.name, fresh}] | {total: length, targets: .[:64]}' "$RUNNER_TEMP/coord-build.json"
     - name: Test the affected proxy library after a shared build
-      if: needs.native-changes.outputs.proxy_dependency_tests == 'true' || needs.native-changes.outputs.proxy_unit_tests == 'true'
+      if: needs.native-changes.outputs.proxy_dependency_tests == 'true'
       env:
         SAFEYOLO_PYTHON: ${{ github.workspace }}/.venv/bin/python
       run: scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-proxy --lib
@@ -1499,7 +1498,7 @@ jobs:
             '
 
       - name: Test the affected proxy library after a shared build
-        if: needs.native-changes.outputs.proxy_dependency_tests == 'true' || needs.native-changes.outputs.proxy_unit_tests == 'true'
+        if: needs.native-changes.outputs.proxy_dependency_tests == 'true'
         env:
           SAFEYOLO_PYTHON: ${{ github.workspace }}/.venv/bin/python
         run: scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-proxy --lib
@@ -2325,14 +2324,14 @@ jobs:
         run: make -C vm test-relays
 
       - name: Install the pinned Rust toolchain
-        if: (needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.proxy_dependency_tests == 'true' || needs.native-changes.outputs.proxy_unit_tests == 'true')
+        if: (needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.proxy_dependency_tests == 'true')
         working-directory: proxy
         run: |
           rustup show active-toolchain
           printf 'RUSTUP_TOOLCHAIN=%s\n' "$(rustup show active-toolchain | awk '{print $1}')" >> "$GITHUB_ENV"
 
       - name: Restore Rust dependency cache
-        if: (needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.proxy_dependency_tests == 'true' || needs.native-changes.outputs.proxy_unit_tests == 'true')
+        if: (needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.proxy_dependency_tests == 'true')
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           cmd-format: bash "${{ github.workspace }}/scripts/rust_cache_command.sh" {0}
@@ -2345,7 +2344,7 @@ jobs:
           cache-targets: false
 
       - name: Restore macOS workspace outputs
-        if: (needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.proxy_dependency_tests == 'true' || needs.native-changes.outputs.proxy_unit_tests == 'true')
+        if: (needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.proxy_dependency_tests == 'true')
         id: macos_rust_cache
         uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
@@ -2359,7 +2358,7 @@ jobs:
             native-macos-${{ github.job }}-${{ runner.arch }}-${{ env.RUSTUP_TOOLCHAIN }}-
 
       - name: Enable macOS incremental compilation
-        if: (needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.proxy_dependency_tests == 'true' || needs.native-changes.outputs.proxy_unit_tests == 'true')
+        if: (needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.proxy_dependency_tests == 'true')
         run: |
           python3 scripts/cargo_cache_source_times.py restore proxy/target
           printf 'CARGO_INCREMENTAL=1\n' >> "$GITHUB_ENV"
@@ -2383,9 +2382,6 @@ jobs:
         run: |
           scripts/cargo_with_space.sh clippy --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-proxy --lib -- -D warnings
           scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-proxy --lib
-      - name: Lint the private proxy tests on macOS
-        if: needs.native-changes.outputs.proxy_unit_tests == 'true' && needs.native-changes.outputs.rust != 'true'
-        run: scripts/cargo_with_space.sh clippy --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-proxy --all-targets -- -D warnings
       - name: Test changed native platform boundaries
         if: needs.native-changes.outputs.rust == 'true'
         working-directory: proxy

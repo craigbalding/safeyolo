@@ -25,7 +25,6 @@ FLAGS = dict.fromkeys(
         "linux",
         "macos",
         "proxy_dependency_tests",
-        "proxy_unit_tests",
         "policy_unit_tests",
         "policy_tests",
         "policy_matching_tests",
@@ -400,7 +399,7 @@ def test_reuse_wiring_keeps_producers_and_unknown_diff_refusal():
         actual = {
             step["name"]
             for step in jobs[key]["steps"]
-            if step.get("name", "").startswith(("Test ", "Check ", "Verify ", "Compile ", "Qualify ", "Lint "))
+            if step.get("name", "").startswith(("Test ", "Check ", "Verify ", "Compile ", "Qualify "))
         }
         actual -= {"Check space for patched runtime", "Verify stock installed Linux guest proxy relay"}
         assert reuse.required_witnesses(FLAGS, platform) == actual

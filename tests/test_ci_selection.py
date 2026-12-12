@@ -2131,21 +2131,56 @@ def test_native_admission_additions_preserve_other_triggers(history, event, chan
 
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
-@pytest.mark.parametrize("production_edit", [False, True])
-def test_private_proxy_tests_skip_production_preparation(history, event, production_edit):
-    root, base = history
-    path = root / "proxy/tests/unit/approvals_pending.rs"
+@pytest.mark.parametrize("job_key", ["focused-pr", "macos-pr"])
+@pytest.mark.parametrize("change", ["checks", "native-source", "unknown-command", "unknown-guard", "unknown-topology"])
+def test_proxy_dependency_workflow_checks_select_their_actual_consumers(history, event, job_key, change):
+    root, _ = history
+    path = root / ".github/workflows/proxy-rust.yml"
     path.parent.mkdir(parents=True)
-    path.write_text("#[test] fn private_control() {}\n")
-    if production_edit:
-        changed = root / "proxy/src/http.rs"
-        changed.parent.mkdir(parents=True)
-        changed.write_text("fn production() -> bool { false }\n")
+    candidate = yaml.safe_load((ROOT / path.relative_to(root)).read_text())
+    before = yaml.safe_load(yaml.safe_dump(candidate))
+    name = ("Test the affected proxy library after a shared build" if job_key == "focused-pr"
+            else "Test the changed macOS proxy dependency closure")
+    job = before["jobs"][job_key]
+    job["steps"] = [step for step in job["steps"] if step.get("name") != name]
+    setup = {"Install the pinned Rust toolchain", "Restore Rust dependency cache",
+             "Restore macOS workspace outputs", "Enable macOS incremental compilation"}
+    if job_key == "macos-pr":
+        for step in job["steps"]:
+            if step.get("name") in setup:
+                step["if"] = "needs.native-changes.outputs.rust == 'true'"
+    path.write_text(yaml.safe_dump(before))
     git(root, "add", ".")
-    git(root, "commit", "-qm", "private test edit")
+    git(root, "commit", "-qm", "workflow before scoped proxy checks")
+    base = git(root, "rev-parse", "HEAD")
+    step = next(step for step in candidate["jobs"][job_key]["steps"] if step.get("name") == name)
+    if change == "unknown-command":
+        step["run"] += "\ncargo build --all-targets\n"
+    elif change == "unknown-guard":
+        step["if"] = "false"
+    elif change == "unknown-topology":
+        candidate["jobs"][job_key]["runs-on"] = "windows-latest"
+    elif change == "native-source":
+        source = root / "proxy/src/http.rs"
+        source.parent.mkdir(parents=True)
+        source.write_text("changed native source\n")
+    path.write_text(yaml.safe_dump(candidate))
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "scoped proxy checks")
+    if change.startswith("unknown-"):
+        with pytest.raises(subprocess.CalledProcessError) as failed:
+            run_native(root, base, event)
+        assert "unclassified native proxy dependency" in failed.value.stderr
+        assert not (root / ".git/native-selection").exists()
+        return
     selected = run_native(root, base, event)
-    assert selected == {"policy": "true", "proxy_unit_tests": "true", "macos": "true", **({"rust": "true"} if production_edit else {})}
-    assert native_producers(selected, event) == (["focused-pr", "macos-pr"] if production_edit else ["policy-control", "macos-pr"])
+    assert selected["proxy_dependency_tests"] == "true"
+    if change == "checks":
+        assert not {"rust", "guest", "linux"} & selected.keys()
+        assert native_producers(selected, event) == ["policy-control" if job_key == "focused-pr" else "macos-pr"]
+    else:
+        assert selected["rust"] == "true"
+        assert "focused-pr" in native_producers(selected, event)
 
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])

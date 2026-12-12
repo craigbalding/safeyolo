@@ -208,12 +208,9 @@ def test_missing_changed_or_unbound_evidence_blocks(built, damage):
         verify(built)
 
 
-@pytest.mark.parametrize("name", ["tests/test_contract.py", "proxy/tests/unit/approvals_pending.rs"])
-def test_test_only_commit_reuses_runtime_but_requires_current_test_result(built, name):
+def test_test_only_commit_reuses_runtime_but_requires_current_test_result(built):
     before = built.binary.stat().st_mtime_ns
-    path = built.repository / name
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("changed contract\n")
+    (built.repository / "tests/test_contract.py").write_text("changed contract\n")
     built.git("add", ".")
     built.git("commit", "-qm", "test change")
     new_head = built.git("rev-parse", "HEAD")
@@ -236,15 +233,12 @@ def test_changed_production_or_embedded_inputs_cannot_reuse_old_binary(built, na
         verify(built, built.git("rev-parse", "HEAD"))
 
 
-@pytest.mark.parametrize("name", ["proxy/tests/contract.rs", "proxy/tests/unit/approvals_pending.rs"])
-def test_compiled_test_input_is_kept_when_recording_a_test_executable(built, name):
+def test_compiled_test_input_is_kept_when_recording_a_test_executable(built):
     data = json.loads(built.build.read_text())
     data["test_binary"] = True
     data["inputs_sha256"] = review.source_tree(built.repository, built.head, tests=True)
     built.build.write_text(json.dumps(data))
-    path = built.repository / name
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("new native assertion\n")
+    (built.repository / "proxy/tests/contract.rs").write_text("new native assertion\n")
     built.git("add", ".")
     built.git("commit", "-qm", "compiled test changed")
     result = run("test", "--repository", built.repository, "--build", built.build,
