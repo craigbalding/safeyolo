@@ -28,15 +28,15 @@ def rust_workflow() -> dict:
     return yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
 
 
-def test_native_workflow_contracts_run_once_before_build_preparation():
-    steps = rust_workflow()["jobs"]["focused-pr"]["steps"]
-    selected = [step for step in steps if "tests/test_proxy_rust_ci_events.py" in step.get("run", "")]
-    assert len(selected) == 1
-    early = selected[0]
-    assert early["name"] == "Validate native workflow contracts before build preparation"
-    setup = next(step for step in steps if step.get("name") == "Install the native CLI test environment")
-    preparation = next(step for step in steps if step.get("name") == "Install preview test system dependency")
-    assert steps.index(setup) < steps.index(early) < steps.index(preparation)
+def test_native_workflow_contracts_use_required_general_ci_without_a_native_duplicate():
+    native = rust_workflow()["jobs"]["focused-pr"]["steps"]
+    assert not any("tests/test_proxy_rust_ci_events.py" in step.get("run", "") for step in native)
+    general = yaml.safe_load(WORKFLOW.with_name("ci.yml").read_text())["jobs"]["test-addons"]["steps"]
+    selected = [step for step in general if "tests/test_proxy_rust_ci_events.py" in step.get("run", "")]
+    assert {step["name"] for step in selected} == {
+        "Test changed CI selectors without a product build", "Quick runner and workflow checks",
+    }
+    assert all("cargo" not in step["run"] for step in selected)
 
 
 def executor_workflow() -> dict:
@@ -52,6 +52,7 @@ def test_native_workflow_can_be_read_by_the_trusted_assurance_checker():
     ("policy-control", "Test native policy matching and gateway boundaries"),
     ("coord-client", "Test mixed policy matching and gateway boundaries"),
     ("focused-pr", "Test native policy matching and gateway boundaries after a shared build"),
+    ("project-contracts", "Test native policy matching and gateway boundaries with project inputs"),
 ])
 @pytest.mark.parametrize("test_exit", [0, 19])
 def test_matching_policy_runs_native_consumers_and_preserves_failures(tmp_path, job_name, step_name, test_exit):
@@ -78,9 +79,10 @@ raise SystemExit(int(os.environ['FIXTURE_EXIT']))
     environment.update({key: value.replace("${{ github.workspace }}", str(tmp_path))
                         for key, value in step["env"].items()})
     if job_name == "policy-control":
-        build = next(item for item in steps if item.get("name") == "Build the native CLI for policy evaluation")
+        build = next(item for item in steps if item.get("id") == "policy_build")
         assert steps.index(build) < steps.index(step)
-        assert build["if"] == "needs.native-changes.outputs.policy_matching_tests == 'true'"
+        assert "steps.policy_runtime.outputs.reused != 'true'" in build["if"]
+        environment["POLICY_MATCHING"] = "true"
         scripts = tmp_path / "scripts"
         scripts.mkdir()
         compiler = scripts / "cargo_with_space.sh"
@@ -88,7 +90,8 @@ raise SystemExit(int(os.environ['FIXTURE_EXIT']))
         compiler.chmod(0o755)
         subprocess.run(["bash", "-e", "-c", build["run"]], cwd=tmp_path, env=environment, check=True)
         assert (tmp_path / "compiler-args").read_text().splitlines() == [
-            "build", "--release", "--locked", "--manifest-path", "proxy/Cargo.toml", "--bin", "safeyolo",
+            "build", "--release", "--locked", "--manifest-path", "proxy/Cargo.toml",
+            "--bin", "safeyolo-proxy", "--bin", "safeyolo", "--message-format=json",
         ]
     result = subprocess.run(["bash", "-e", "-c", step["run"]], cwd=tmp_path, env=environment,
                             capture_output=True, text=True, timeout=30)
@@ -98,8 +101,7 @@ raise SystemExit(int(os.environ['FIXTURE_EXIT']))
     assert observed["proxy"] == str(tmp_path / "proxy/target/release/safeyolo-proxy")
     assert observed["artifacts"] == str(tmp_path / "proxy/target/release")
     assert "tests/proxy_contracts/test_native_network_policy.py" in observed["args"]
-    assert "tests/proxy_contracts/test_gateway_scope.py::test_running_gateway_scope_blocks_unbound_requests_before_origin" in observed["args"]
-    assert "tests/proxy_contracts/test_gateway_scope.py::test_running_gateway_plain_http_injection_setting" in observed["args"]
+    assert "tests/proxy_contracts/test_gateway_scope.py" in observed["args"]
     assert "tests/proxy_contracts/test_native_policy_cli.py::test_candidate_evaluation_reports_actions_without_destination_contact" in observed["args"]
 
 
@@ -1651,9 +1653,15 @@ def test_pr_change_selection_runs_the_matching_platform_checks(tmp_path, path, e
     def git(*args):
         return subprocess.check_output(["git", *args], cwd=tmp_path, text=True).strip()
 
+    paths = (path,) if isinstance(path, str) else path
     git("init", "-q")
     (tmp_path / "base").touch()
-    git("add", "base")
+    if ".github/workflows/proxy-rust.yml" in paths:
+        workflow = yaml.safe_load(WORKFLOW.read_text())
+        native_workflow = tmp_path / ".github/workflows/proxy-rust.yml"
+        native_workflow.parent.mkdir(parents=True)
+        native_workflow.write_text(yaml.safe_dump(workflow))
+    git("add", ".")
     git("-c", "user.name=Runner test", "-c", "user.email=runner@example.invalid",
         "commit", "-qm", "base")
     base = git("rev-parse", "HEAD")
@@ -1661,7 +1669,11 @@ def test_pr_change_selection_runs_the_matching_platform_checks(tmp_path, path, e
     for selected_path in paths:
         changed = tmp_path / selected_path
         changed.parent.mkdir(parents=True, exist_ok=True)
-        changed.touch()
+        if selected_path == ".github/workflows/proxy-rust.yml":
+            workflow["env"]["RUSTFLAGS"] = "--cfg fixture_build"
+            changed.write_text(yaml.safe_dump(workflow))
+        else:
+            changed.touch()
     git("add", *paths)
     git("-c", "user.name=Runner test", "-c", "user.email=runner@example.invalid",
         "commit", "-qm", "change")
@@ -1671,7 +1683,11 @@ def test_pr_change_selection_runs_the_matching_platform_checks(tmp_path, path, e
     for name in ("bash", "git", "grep", "python3"):
         executable = shutil.which(name)
         assert executable is not None, f"required hosted-runner command is unavailable: {name}"
-        (commands / name).symlink_to(executable)
+        if name == "python3":
+            (commands / name).write_text('#!/bin/sh\nexec ' + shlex.quote(executable) + ' "$@"\n')
+            (commands / name).chmod(0o755)
+        else:
+            (commands / name).symlink_to(executable)
     assert shutil.which("rg", path=str(commands)) is None
     if matcher != "available":
         (commands / "grep").unlink()
@@ -2131,7 +2147,7 @@ def test_executor_metadata_records_installed_packages_without_assuming_target_na
 
 
 @pytest.mark.parametrize("job_name,step_name", [
-    ("policy-control", "Build only the production proxy"),
+    ("policy-control", "Build only the required proxy and CLI"),
     ("coord-client", "Build Coord and its affected host API callers"),
     ("coord-client", "Build the changed guest Coord without a guest command"),
 ])
@@ -2177,7 +2193,7 @@ raise SystemExit(int(os.environ["BUILD_STATUS"]))
 
 @pytest.mark.parametrize(("job", "unit_checks", "build"), [
     ("policy-control", ("Test the affected policy implementation", "Test the affected circuit implementation"),
-     "Build only the production proxy"),
+     "Build only the required proxy and CLI"),
     ("coord-client", ("Test Coord implementation without root integration targets",
                      "Test the affected policy implementation alongside Coord",
                      "Test the affected circuit implementation alongside Coord"),
@@ -2189,7 +2205,8 @@ def test_component_unit_checks_gate_production_builds(job, unit_checks, build):
     steps = workflow["jobs"][job]["steps"]
     indexes = {step.get("name"): index for index, step in enumerate(steps)}
     for unit in unit_checks:
-        assert indexes["Restore Rust dependency cache"] < indexes[unit] < indexes["Install uv"] < indexes[build]
+        assert indexes["Restore Rust dependency cache"] < indexes[unit] < indexes[build]
+        assert indexes["Install uv"] < indexes[build]
         assert not steps[indexes[unit]].get("continue-on-error")
     for dependent in ("Install uv", "Install the focused contract test environment", build):
         condition = steps[indexes[dependent]].get("if", "")

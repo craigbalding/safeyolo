@@ -7,6 +7,7 @@ import threading
 import time
 
 import pytest
+import tomlkit
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
@@ -207,15 +208,17 @@ def _policy(port):
     return f'''budget = 12000
 [hosts."127.0.0.1"]
 service = "redirect"
-credentials = ["synthetic-gateway-vault:*"]
+allow = ["synthetic-gateway-vault:*"]
 [hosts."127.0.0.1:{port}"]
 egress = "allow"
 [hosts."*"]
 egress = "deny"
 [agents.alice]
+agent_id = "ag-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 [agents.alice.services.redirect]
 capability = "reader"
 token = "{VAULT_NAME}"
+account = "agent"
 [[agents.alice.contract_bindings]]
 service = "redirect"
 capability = "reader"
@@ -223,11 +226,11 @@ template = "redirect.reader.v1"
 bound_values = {{ account = "alpha" }}
 grantable_operations = ["list_items"]
 [agents.bob]
-[[credential_rules]]
-name = "synthetic-gateway-vault"
-patterns = ["{VAULT_CREDENTIAL}"]
+agent_id = "ag-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+[credential.synthetic-gateway-vault]
+match = ["{VAULT_CREDENTIAL}"]
 allowed_hosts = ["127.0.0.1"]
-header_names = ["authorization"]
+headers = ["authorization"]
 '''
 
 
@@ -241,24 +244,31 @@ def test_gateway_control_routes_reject_invalid_bodies_before_effects(proxy_backe
 
     with _origin("127.0.0.1") as origin:
         port = origin.server_address[1]
+        policy = tomlkit.parse(_policy(port))
+        del policy["agents"]["alice"]["services"]
+        policy["controls"] = {"network": {"enabled": True, "action": "block"}}
         with launch_proxy(
-            proxy_backend, directory, _policy(port), native_policy=True,
-            agent_api=True,
+            proxy_backend, directory, tomlkit.dumps(policy),
+            native_policy=True,
+            agent_api=True, native_product=True,
             gateway_services_dir=directory / "services",
             gateway_builtin_services_dir=directory / "builtin",
             admin_port=0, admin_api_token_file=operator_token,
-            network_guard_enabled=True, network_guard_block=True,
         ) as proxy:
-            token = _gateway_token(proxy)
             marker = json.loads(proxy.readiness_file.read_text())
             admin = AdminAPI(
                 base_url=f"http://127.0.0.1:{marker['admin_port']}",
                 token=operator_token.read_text().strip(),
             )
+            assert admin.authorize_service("alice", "redirect", "reader", VAULT_NAME)["status"] == "authorized"
+            token = _gateway_token(proxy)
             control_events = {"gateway.request_access", "gateway.submit_binding"}
+            # Pending approvals describe the canonical action. The audit
+            # records the submitted request with a separate event name.
+            pending_events = {"gateway.request_access", "gateway.contract_binding_requested"}
             pending_before = admin.pending_approvals()
             grants_before = admin.list_gateway_grants()
-            assert not [row for row in pending_before if row["event"] in control_events]
+            assert not [row for row in pending_before if row["event"] in pending_events]
             egress_before = len(proxy.events("traffic.egress"))
             missing = object()
 
@@ -367,7 +377,7 @@ def test_gateway_control_routes_reject_invalid_bodies_before_effects(proxy_backe
             })
             assert status == 202 and body["status"] == "pending"
             assert {row["event"] for row in admin.pending_approvals()
-                    if row["event"] in control_events} == control_events
+                    if row["event"] in pending_events} == pending_events
             assert origin.accepts == len(origin.requests) == 1
             assert len(proxy.events("traffic.egress")) == egress_before
 
