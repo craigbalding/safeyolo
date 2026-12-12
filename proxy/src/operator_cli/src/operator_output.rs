@@ -413,10 +413,10 @@ pub fn coord(value: &Value) -> Result<(), Error> {
             rows(
                 items,
                 &[
-                    ("SIGNAL", "signal_id"),
-                    ("KIND", "kind"),
-                    ("STATE", "state"),
-                    ("SUMMARY", "summary"),
+                    ("SIGNAL", "/signal/signal_id"),
+                    ("KIND", "/signal/kind"),
+                    ("STATE", "/signal/state"),
+                    ("SUMMARY", "/signal/summary"),
                 ],
             );
         }
