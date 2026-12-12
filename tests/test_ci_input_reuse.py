@@ -826,6 +826,11 @@ def test_policy_runtime_reuses_only_the_qualified_proxy(inputs, availability, co
     data["receipt"] = json.loads(data["payload"][selection.INPUT_RECEIPT])
     shutil.rmtree(built)
     name = "linux-policy-proxy-amd64-production"
+    for other in ("host", "proxy"):
+        other_name = name.replace("-policy-proxy-", f"-{other}-")
+        data["routes"][f"repos/{selection.REPOSITORY}/actions/artifacts?name={other_name}&per_page=100"] = [
+            {"artifacts": []},
+        ]
     data["artifact"]["name"] = name
     data["routes"][f"repos/{selection.REPOSITORY}/actions/artifacts?name={name}&per_page=100"] = [
         {"artifacts": [] if availability == "empty" else [data["artifact"]]},
@@ -962,3 +967,66 @@ def test_runsc_reuse_reads_only_unchanged_trusted_default_branch_outputs(inputs,
     if reused:
         assert all((output / name).read_bytes() == value and os.access(output / name, os.X_OK)
                    for name, value in payload.items())
+
+
+@pytest.mark.parametrize("input_template", ["host"], indirect=True)
+@pytest.mark.parametrize("alternative, case, reused", [
+    ("host", "tests-only", True),
+    ("proxy", "tests-only", True),
+    ("host", "raw-push", False),
+    ("host", "failed-run", False),
+    ("host", "budget-source", False),
+    ("proxy", "budget-source", False),
+])
+def test_policy_contracts_share_only_qualified_matching_proxy_bytes(inputs, alternative, case, reused):
+    data = inputs
+    artifact_name = data["artifact"]["name"]
+    routes = data["routes"]
+    endpoint = f"repos/{selection.REPOSITORY}/actions/artifacts?name="
+    routes[f"{endpoint}{artifact_name}&per_page=100"] = [{"artifacts": []}]
+    for kind in ("policy-proxy", "proxy", "host"):
+        name = artifact_name.replace("-host-", f"-{kind}-")
+        routes[f"{endpoint}{name}&per_page=100"] = [{"artifacts": []}]
+    name = artifact_name.replace("-host-", f"-{alternative}-")
+    data["artifact"]["name"] = name
+    routes[f"{endpoint}{name}&per_page=100"] = [{"artifacts": [data["artifact"]]}]
+
+    if alternative == "proxy":
+        data["receipt"]["kind"] = "proxy"
+        data["job"]["name"] = "Project contracts"
+        data["producer"].update(event="push", path=selection.HOST_WORKFLOW)
+        data["receipt"]["producer"].update(workflow=selection.HOST_WORKFLOW, job_key="project-contracts")
+        names = selection.native_input_files("proxy")
+        data["receipt"]["files"] = {name: data["receipt"]["files"][name] for name in names}
+        data["payload"] = {name: data["payload"][name] for name in names}
+    if case == "raw-push":
+        data["producer"].update(event="push", path=selection.HOST_WORKFLOW)
+    if case == "failed-run":
+        data["producer"]["conclusion"] = "failure"
+
+    path = ("proxy/src/policy/budgets.rs" if case == "budget-source" else
+            "tests/proxy_contracts/test_connect_budgets.py")
+    changed = data["source"] / path
+    changed.parent.mkdir(parents=True, exist_ok=True)
+    changed.write_text("candidate change\n")
+    assert run("git", "add", ".", cwd=data["source"]).returncode == 0
+    assert run("git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test",
+               "commit", "-qm", "candidate", cwd=data["source"]).returncode == 0
+    revision = run("git", "rev-parse", "HEAD", cwd=data["source"]).stdout.strip()
+    data["environment"]["SAFEYOLO_BUILD_REVISION"] = revision
+    data["prepare"]()
+
+    result = run(sys.executable, "scripts/select_blackbox_artifacts.py", "--native-input", "policy-proxy",
+                 "--matching-runtime", "--platform", data["environment"]["INPUT_PLATFORM"], "--revision", revision,
+                 "--branch", "master", "--output", str(data["directory"]),
+                 cwd=data["source"], env=data["environment"])
+    assert result.returncode == 0, result.stderr
+    assert Path(data["environment"]["GITHUB_OUTPUT"]).read_text() == f"reused={str(reused).lower()}\n"
+    assert ("/artifacts/1/zip" in Path(data["environment"]["API_CALLS"]).read_text()) == reused
+    if reused:
+        assert {file.name for file in data["directory"].iterdir()} == {"safeyolo-proxy", selection.INPUT_RECEIPT}
+        assert (data["directory"] / selection.INPUT_RECEIPT).read_bytes() == data["payload"][selection.INPUT_RECEIPT]
+        assert (data["directory"] / "safeyolo-proxy").read_bytes() == data["payload"]["safeyolo-proxy"]
+        assert os.access(data["directory"] / "safeyolo-proxy", os.X_OK)
+    else:
+        assert not data["directory"].exists()
