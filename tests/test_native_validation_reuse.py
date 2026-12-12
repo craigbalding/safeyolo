@@ -16,6 +16,7 @@ from tools import reuse_native_validation as reuse
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = yaml.safe_load((ROOT / ".github/workflows/proxy-rust.yml").read_text())
+RECHECK_WORKFLOW = yaml.safe_load((ROOT / ".github/workflows/native-validation-recheck.yml").read_text())
 FLAGS = dict.fromkeys(
     (
         "rust",
@@ -380,9 +381,10 @@ def test_reuse_wiring_keeps_producers_and_unknown_diff_refusal():
 
 
 @pytest.mark.parametrize("lookup_exit", [0, 124, 17])
-@pytest.mark.parametrize("job", ["native-changes", "recheck-ubuntu", "recheck-macos"])
+@pytest.mark.parametrize("job", ["native-changes", "recheck"])
 def test_lookup_time_or_tool_failure_keeps_normal_validation(tmp_path, lookup_exit, job):
-    step = next(step for step in WORKFLOW["jobs"][job]["steps"] if step.get("id") == "pr-validation")
+    workflow = WORKFLOW if job == "native-changes" else RECHECK_WORKFLOW
+    step = next(step for step in workflow["jobs"][job]["steps"] if step.get("id") == "pr-validation")
     timeout = tmp_path / "timeout"
     timeout.write_text('#!/bin/sh\ntest "$1" = 60s || exit 99\nexit "$LOOKUP_EXIT"\n')
     timeout.chmod(0o755)
@@ -517,16 +519,32 @@ def test_platform_recheck_only_waits_behind_the_original_platform_job(job_key, p
     assert target["concurrency"] == {
         "group": "safeyolo-native-" + queue_lane + "-${{ github.event.pull_request.head.sha || github.sha }}", "queue": "max",
     }
-    assert recheck["concurrency"] == {
-        "group": "safeyolo-native-" + queue_lane + "-${{ fromJSON(needs.native-changes.outputs." + pending + " || '{}').head }}",
+    assert recheck["uses"] == "./.github/workflows/native-validation-recheck.yml"
+    assert recheck["with"] == {
+        "platform": platform,
+        "pending": "${{ needs.native-changes.outputs." + pending + " }}",
+        "selection": "${{ toJSON(needs.native-changes.outputs) }}",
+    }
+    called = RECHECK_WORKFLOW["jobs"]["recheck"]
+    assert called["concurrency"] == {
+        "group": ("safeyolo-native-${{ inputs.platform == 'linux' && 'ubuntu' || 'macos' }}-"
+                  "${{ fromJSON(inputs.pending || '{}').head }}"),
         "queue": "max",
     }
+    output = f"reuse_{platform}"
+    assert RECHECK_WORKFLOW[True]["workflow_call"]["outputs"][output]["value"] == "${{ jobs.recheck.outputs." + output + " }}"
+    assert called["outputs"][output] == "${{ steps.pr-validation.outputs." + output + " }}"
     assert recheck["if"] == f"github.event_name == 'push' && needs.native-changes.outputs.{pending} != ''"
     assert target["needs"] == ["native-changes", check]
     assert "needs.native-changes.result == 'success'" in target["if"]
     assert f"needs.{check}.outputs.reuse_{platform} != 'true'" in target["if"]
-    assert recheck["permissions"]["actions"] == "read"
-    assert recheck["env"]["DEFERRED_PLATFORM"] == platform
+    assert recheck["permissions"] == called["permissions"] == {
+        "actions": "read", "contents": "read", "pull-requests": "read",
+    }
+    assert called["env"] == {
+        "DEFERRED_PLATFORM": "${{ inputs.platform }}",
+        "DEFERRED_VALIDATION": "${{ inputs.pending }}",
+    }
 
 
 def test_original_selector_base_and_effective_merge_base_establish_scope(push):

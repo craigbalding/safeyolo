@@ -66,6 +66,7 @@ jobs:
                   [($policy[0].steps // [])[] | select(.name as $name | $names | index($name))] as $checks |
                   ($selector | length == 1) and $selector[0].conclusion == "success" and
                   ($selector[0] | passed_step("Static publication needs no native smoke") or
+                   passed_step("Queued validation workflow changes need no installed merge smoke") or
                    (passed_step("Gateway fixture changes need no installed merge smoke") and
                     ($gateway | length == 1) and $gateway[0].conclusion == "success" and
                     ($gateway[0] | passed_step("Test the Linux host gateway"))) or

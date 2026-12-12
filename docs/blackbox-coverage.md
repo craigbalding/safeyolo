@@ -3152,7 +3152,7 @@ Selection: [test-addons](../.github/workflows/ci.yml) (conditional CI; condition
 <a id="witness-tests-test-blackbox-execution-receipt-py"></a>
 ### [`tests/test_blackbox_execution_receipt.py`](../tests/test_blackbox_execution_receipt.py)
 
-Selection: [test-addons](../.github/workflows/ci.yml) (conditional CI; condition `${{ !cancelled() }}; step needs.ci-changes.outputs.addons == 'true' && (github.event_name != 'schedule' && github.event_name != 'workflow_dispatch')`); [test-addons](../.github/workflows/ci.yml) (conditional CI; condition `${{ !cancelled() }}; step needs.ci-changes.outputs.addons == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')`).
+Selection: [test-addons](../.github/workflows/ci.yml) (conditional CI; condition `${{ !cancelled() }}; step needs.ci-changes.outputs.selector_controls == 'true' && needs.ci-changes.outputs.addons != 'true'`); [test-addons](../.github/workflows/ci.yml) (conditional CI; condition `${{ !cancelled() }}; step needs.ci-changes.outputs.addons == 'true' && (github.event_name != 'schedule' && github.event_name != 'workflow_dispatch')`); [test-addons](../.github/workflows/ci.yml) (conditional CI; condition `${{ !cancelled() }}; step needs.ci-changes.outputs.addons == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')`).
 
 - [`tests/test_blackbox_execution_receipt.py::test_authority_receipts_keep_observations_and_refuse_incomplete_execution`](../tests/test_blackbox_execution_receipt.py#L22)
 - [`tests/test_blackbox_execution_receipt.py::test_authority_selection_and_successful_process_exit_are_not_executed_coverage`](../tests/test_blackbox_execution_receipt.py#L60)
@@ -3171,7 +3171,7 @@ Selection: [test-addons](../.github/workflows/ci.yml) (conditional CI; condition
 <a id="witness-tests-test-blackbox-catalogue-py"></a>
 ### [`tests/test_blackbox_catalogue.py`](../tests/test_blackbox_catalogue.py)
 
-Selection: [test-addons](../.github/workflows/ci.yml) (conditional CI; condition `${{ !cancelled() }}; step needs.ci-changes.outputs.addons == 'true' && (github.event_name != 'schedule' && github.event_name != 'workflow_dispatch')`); [test-addons](../.github/workflows/ci.yml) (conditional CI; condition `${{ !cancelled() }}; step needs.ci-changes.outputs.addons == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')`).
+Selection: [test-addons](../.github/workflows/ci.yml) (conditional CI; condition `${{ !cancelled() }}; step needs.ci-changes.outputs.selector_controls == 'true' && needs.ci-changes.outputs.addons != 'true'`); [test-addons](../.github/workflows/ci.yml) (conditional CI; condition `${{ !cancelled() }}; step needs.ci-changes.outputs.addons == 'true' && (github.event_name != 'schedule' && github.event_name != 'workflow_dispatch')`); [test-addons](../.github/workflows/ci.yml) (conditional CI; condition `${{ !cancelled() }}; step needs.ci-changes.outputs.addons == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')`).
 
 - [`tests/test_blackbox_catalogue.py::test_inline_rust_modules_keep_distinct_executable_identities`](../tests/test_blackbox_catalogue.py#L21)
 - [`tests/test_blackbox_catalogue.py::test_component_private_tests_resolve_from_the_declared_library_path`](../tests/test_blackbox_catalogue.py#L40)
@@ -4312,6 +4312,7 @@ Harness, presentation, reporting or diagnostic behavior; no additional BB contro
 Host CLI selection, ingress reload, lab recovery and ephemeral-instance process cleanup. These tests do not create an agent sandbox or assert an additional BB control.
 
 - [`tests/proxy_contracts/test_native_host_journeys.py`](../tests/proxy_contracts/test_native_host_journeys.py)
+- [`tests/proxy_contracts/test_native_host_cli.py`](../tests/proxy_contracts/test_native_host_cli.py)
 
 Guest artifact publication, preparation, scheduling and supporting contracts; no additional running sandbox-control witness is claimed. These source and workflow tests remain selected by their maintained CI lanes.
 

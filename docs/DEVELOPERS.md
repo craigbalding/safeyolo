@@ -1362,14 +1362,27 @@ First select a directory containing
 After the Python test environment is prepared, run:
 
 ```bash
-uv run --frozen pytest -v tests/proxy_contracts/test_native_human_cli.py
+uv run --frozen pytest -v tests/proxy_contracts/test_native_human_cli.py tests/proxy_contracts/test_native_help.py
 ```
 
-The nineteen cases use temporary instances and require only the selected CLI.
-Editing these tests requires no Rust compilation. The Ubuntu focused workflow
-runs this group after building the CLI. Full Linux and macOS contract runs
-discover the same Python cases. Private vault assertions, runtime-owned checks
-and the remaining terminal/host journeys retain their Rust lanes.
+These cases use temporary instances and require only the selected CLI and tmux.
+Public host lifecycle, mount, ownership and terminal contracts also use the
+matching `safeyolo-proxy` executable. Select it with `SAFEYOLO_RUST_PROXY` and run
+`tests/proxy_contracts/test_native_host_cli.py`. On Linux, that group also needs a
+C compiler for its controlled runsc fixture, `uidmap`, and owned subordinate IDs.
+Proxy startup uses the pinned NATS test binary and isolated test ports.
+
+A change to only these Python suites selects the process contract job on Linux
+and macOS. It reuses qualified source-matched CLI or CLI/proxy inputs and runs
+the candidate assertions again, without Cargo. The source comparison includes
+the shipped tmux launch scripts. Build settings, platform, producer attempt,
+successful qualification, and archive and executable digests must match.
+An old passing test does not qualify changed assertions. If no eligible input
+exists, the job builds only the required production executables. Shared and mixed
+source changes keep the wider build and affected process tests. Full contract
+runs discover the same Python cases. Private vault assertions, rootfs staging
+and remapping, the foreground fixture and direct desktop checks retain their
+qualified Rust routes.
 
 For lab recovery, external-ingress reloads and ephemeral-instance cleanup,
 select matching `safeyolo`, `safeyolo-proxy` and `safeyolo-coord` binaries in

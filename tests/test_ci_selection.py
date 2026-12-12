@@ -720,7 +720,7 @@ def test_unknown_comparison_or_scope_fails_selectors_and_required_checks(history
 
 
 @pytest.mark.parametrize("path", [
-    "proxy/Cargo.lock", "guest/command/Cargo.toml", "proxy/tests/fixtures/host_execution/package.json",
+    "guest/command/Cargo.toml", "proxy/tests/fixtures/host_execution/package.json",
     "scripts/build_host_packages.py", "pyproject.toml", "uv.lock",
 ])
 def test_known_shared_and_component_inputs_keep_their_general_consumers(history, path):
@@ -735,9 +735,18 @@ def test_known_shared_and_component_inputs_keep_their_general_consumers(history,
 
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
-def test_executor_workflow_selects_only_its_native_input_controls(history, event):
+@pytest.mark.parametrize("path", [
+    ".github/workflows/host-executor.yml",
+    ".github/workflows/blackbox.yml",
+    "tests/test_claude_blackbox_events.py",
+    "tests/blackbox/controls.toml",
+    "proxy/Cargo.lock",
+    "proxy/Cargo.toml",
+    "proxy/src/policy/Cargo.toml",
+])
+def test_native_workflow_inputs_select_only_their_native_input_controls(history, event, path):
     root, base = history
-    changed = root / ".github/workflows/host-executor.yml"
+    changed = root / path
     changed.parent.mkdir(parents=True, exist_ok=True)
     changed.write_text("candidate\n")
     git(root, "add", ".")
@@ -807,7 +816,7 @@ def test_general_and_native_inputs_keep_the_union_of_their_consumers(history, ge
     assert run_native(root, base, event) == expected
     assert_complete_general_selection(
         run_general(root, base, event)[0],
-        native_input_tests="true" if native_path in NATIVE_INPUT_TEST_PATHS else "false",
+        native_input_tests="true" if native_path in (*NATIVE_INPUT_TEST_PATHS, "proxy/Cargo.lock") else "false",
     )
 
 
@@ -893,6 +902,10 @@ def test_native_input_helpers_keep_their_focused_assurance(history, path, event,
 @pytest.mark.parametrize("path,selected", [
     (".github/workflows/host-executor.yml", "true"),
     (".github/workflows/proxy-rust.yml", "true"),
+    (".github/workflows/native-validation-recheck.yml", "true"),
+    (".github/workflows/blackbox.yml", "true"),
+    ("tests/test_claude_blackbox_events.py", "true"),
+    ("tests/blackbox/controls.toml", "true"),
     ("scripts/select_ci_checks.py", "true"),
     ("scripts/select_native_checks.sh", "true"),
     ("tests/test_ci_selection.py", "true"),
@@ -920,6 +933,9 @@ def test_required_selector_tests_follow_the_git_diff(history, event, path, selec
     elif path == ".github/workflows/proxy-rust.yml":
         assert native["rust"] == native["linux"] == native["macos"] == "true"
         assert "executor" not in native
+    elif path == ".github/workflows/native-validation-recheck.yml":
+        assert native == ({"recheck_only_merge": "true"} if event == "push" else {})
+        assert_no_native_producers(native, event)
     else:
         assert native == {}
     if selected == "true":
@@ -931,13 +947,47 @@ def test_required_selector_tests_follow_the_git_diff(history, event, path, selec
         assert "tests/test_ci_selection.py" in controls["run"]
         assert "tests/test_proxy_rust_ci_events.py" in controls["run"]
         assert "tests/test_workflow_action_pins.py" in controls["run"]
-        assert "test_native_merge_smoke_scope_uses_complete_git_diff" in controls["run"]
+        assert "tests/test_claude_blackbox_events.py" in controls["run"].split()
+        assert "tests/test_blackbox_catalogue.py" in controls["run"].split()
+        assert "tests/test_blackbox_execution_receipt.py" in controls["run"].split()
         assert "test_workflow_consumers_validate_prepared_native_inputs" in controls["run"]
         selected_checks["selector_controls"] = selected
         assert controls["name"] in admitted_addon_steps(selected_checks, event)
         mixed_steps = admitted_addon_steps(dict(selected_checks, addons="true"), event)
         assert controls["name"] not in mixed_steps
         assert "Quick runner and workflow checks" in mixed_steps
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request"])
+@pytest.mark.parametrize("suffix", ["yaml", "mmd"])
+def test_acceptance_graph_inputs_keep_lint_and_binding_checks(history, event, suffix):
+    root, base = history
+    path = root / f"cli/src/safeyolo/agent_context/skills/safeyolo/references/graph/accept-safeyolo.{suffix}"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("updated graph\n")
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "update acceptance graph")
+    selected, _ = run_general(root, base, event)
+    assert {name for name, enabled in selected.items() if enabled == "true"} == {"lint"}
+    lint = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]["lint"]
+    steps = {step.get("name"): step for step in lint["steps"]}
+    assert "test_safeyolo_acceptance_graph_tool_hashes_match_sources" in steps[
+        "Check acceptance tool source bindings when CLI checks are unrelated"]["run"]
+    assert "render_skill_graph.py --check" in steps["Skill triage graph render check"]["run"]
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request"])
+def test_removing_recheck_workflow_cannot_attest_no_installed_smoke(history, event):
+    root, _ = history
+    workflow = root / ".github/workflows/native-validation-recheck.yml"
+    workflow.parent.mkdir(parents=True)
+    workflow.write_text("queued validation\n")
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "existing queued validation")
+    base = git(root, "rev-parse", "HEAD")
+    workflow.unlink()
+    git(root, "commit", "-qam", "remove queued validation")
+    assert run_native(root, base, event) == {}
 
 
 def test_classified_mixed_changes_use_both_focused_consumers(history):
@@ -986,7 +1036,10 @@ def test_mixed_policy_and_coord_share_the_proxy_build(history, event, policy_inp
     assert any("build_guest_command.sh --coord-only" in step.get("run", "") for step in steps)
     for flag, name in test_names.items():
         position, step = next((i, step) for i, step in enumerate(steps) if step.get("name") == name)
-        assert position > producer
+        if flag.endswith("_unit_tests"):
+            assert position < producer
+        else:
+            assert position > producer
         platform = "" if flag == "policy_unit_tests" else "runner.os == 'Linux' && "
         assert step["if"] == f"{platform}needs.native-changes.outputs.{flag} == 'true'"
         if flag not in {"circuit_unit_tests", "policy_unit_tests"}:

@@ -388,6 +388,10 @@ def test_literal_workflow_event_emission(tmp_path, kind):
     (["proxy/src/host_execution/gateway/tests.rs"], False, False),
     (["proxy/src/host_execution/gateway/tests.rs", "proxy/src/host_execution/gateway.rs"], False, False),
     (["proxy/src/host_execution/gateway/task_action_tests.rs", "unclassified.py"], None, None),
+    ([".github/workflows/native-validation-recheck.yml"], False, False),
+    ([".github/workflows/native-validation-recheck.yml", "docs/host-operations.md"], False, False),
+    ([".github/workflows/native-validation-recheck.yml", "website/index.html"], False, False),
+    ([".github/workflows/native-validation-recheck.yml", "unclassified.py"], None, None),
     (["website/index.html", "unclassified.py"], None, None),
 ])
 def test_native_merge_smoke_scope_uses_complete_git_diff(tmp_path, paths, publication_only, policy_only):
@@ -436,12 +440,18 @@ def test_native_merge_smoke_scope_uses_complete_git_diff(tmp_path, paths, public
     assert result.returncode == 0, result.stderr
     flags = output.read_text().splitlines() if output.exists() else []
     assert ("policy_only_merge=true" in flags) == policy_only
+    recheck_marker = next(step for step in steps if step.get("name") ==
+                          "Queued validation workflow changes need no installed merge smoke")
+    assert recheck_marker["if"] == "steps.changes.outputs.recheck_only_merge == 'true'"
+    assert ("recheck_only_merge=true" in flags) == (paths == [".github/workflows/native-validation-recheck.yml"])
     assert ("guest_verifier_only_merge=true" in flags) == (paths == ["proxy/examples/verify_guest_oci.rs"])
     assert ("gateway_tests=true" in flags) == (paths == ["proxy/src/host_execution/gateway/tests.rs"])
 
 
 @pytest.mark.parametrize(("selector", "marker", "consumer", "checks", "expected"), [
     ("success", "static", None, [], "true"),
+    ("success", "recheck", None, [], "true"),
+    ("failure", "recheck", None, [], "false"),
     ("success", "skipped", None, [], "false"),
     ("success", None, None, [], "false"),
     ("failure", "static", None, [], "false"),
@@ -479,7 +489,8 @@ def test_blackbox_checks_attested_native_push_before_skipping(tmp_path, selector
     assert "needs.merge-scope.outputs.skip_merge_smoke != 'true'" in notification["if"]
     markers = {"policy": "Focused policy needs no installed merge smoke",
                "verifier": "Guest verifier changes need no installed merge smoke",
-               "gateway": "Gateway fixture changes need no installed merge smoke"}
+               "gateway": "Gateway fixture changes need no installed merge smoke",
+               "recheck": "Queued validation workflow changes need no installed merge smoke"}
     step = {"name": markers.get(marker, "Static publication needs no native smoke"),
             "conclusion": "skipped" if marker == "skipped" else "success"}
     job_rows = [{"name": "Select affected native builds and tests",

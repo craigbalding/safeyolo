@@ -70,8 +70,11 @@ jobs:
           if [[ "$EVENT" == pull_request ]]; then comparison=("$BASE...$EXPECTED_HEAD"); fi
           if git diff --quiet --no-ext-diff --no-textconv "${comparison[@]}" -- \
             .github/workflows/proxy-rust.yml .github/workflows/host-executor.yml \
+            .github/workflows/native-validation-recheck.yml \
             scripts/select_ci_checks.py scripts/select_native_checks.sh \
-            tests/test_ci_selection.py tests/test_proxy_rust_ci_events.py; then
+            tests/test_ci_selection.py tests/test_proxy_rust_ci_events.py \
+            .github/workflows/blackbox.yml tests/test_claude_blackbox_events.py \
+            tests/blackbox/controls.toml; then
             echo 'changed=false' >> "$GITHUB_OUTPUT"
           elif [[ "$?" == 1 ]]; then
             echo 'changed=true' >> "$GITHUB_OUTPUT"
@@ -169,7 +172,13 @@ jobs:
           uv run --frozen pytest -q --basetemp "$RUNNER_TEMP/quick-selectors" \
             tests/test_ci_selection.py tests/test_proxy_rust_ci_events.py \
             tests/test_workflow_action_pins.py \
-            tests/test_claude_blackbox_events.py::test_native_merge_smoke_scope_uses_complete_git_diff \
+            tests/test_claude_blackbox_events.py \
+            tests/test_blackbox_catalogue.py tests/test_blackbox_execution_receipt.py \
+            tests/test_blackbox_changes.py::test_material_definitions \
+            tests/test_blackbox_changes.py::test_shared_workflow_steps_match_expansion_and_preserve_changes \
+            tests/test_retained_blackbox_inputs.py::test_cadence_and_consumers_have_no_product_build_steps \
+            tests/test_installed_arm64_workflow.py::test_manual_route_separates_acquisition_and_pins_read_only_qualification \
+            tests/test_guest_release_auth.py::test_publisher_workflow_supplies_token_for_fresh_release_lookup \
             tests/test_host_packages.py::test_workflow_prepares_runtime_before_installation_and_propagates_failure \
             tests/test_host_packages.py::test_overnight_consumer_validates_complete_downloaded_runtime \
             tests/test_host_packages.py::test_workflow_consumers_validate_prepared_native_inputs

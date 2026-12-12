@@ -1186,7 +1186,7 @@ def test_native_producers_and_consumers_share_the_existing_compatible_dependency
                 assert options["shared-key"] == expected
                 assert "key" not in options  # The pinned action ignores key when shared-key is set.
                 workspaces = ["proxy -> target"]
-                if not focused:
+                if not focused and job is not workflow["jobs"].get("native-process-contracts"):
                     workspaces += ["guest/command -> target"]
                 if workflow is shared:
                     workspaces += ["jobs/hyperlight-host -> target", "jobs/hyperlight-guest -> target"]
@@ -1283,7 +1283,7 @@ def test_platform_changes_add_relevant_macos_checks_without_full_contract_matrix
     assert set(jobs["native-changes"]["outputs"]) == {
         "rust", "linux", "macos", "guest", "executor", "hyperlight", "storage_components_only", "storage_callers", "policy",
         "coord", "coord_source", "policy_tests", "policy_unit_tests", "policy_source", "circuit_tests", "circuit_unit_tests",
-        "coord_tests", "project",
+        "coord_tests", "project", "cli_tests", "host_tests",
         "project_source", "project_tests", "project_launch_tests", "guest_verifier", "gateway_tests",
         "reuse_linux", "reuse_macos", "reuse_hyperlight", "pending_ubuntu", "pending_macos",
     }
@@ -1498,7 +1498,11 @@ def test_linux_build_environment_uses_runner_cpus_and_incremental_compilation(tm
     (".cargo/config.toml", dict.fromkeys(("hyperlight", "rust", "guest", "macos", "linux", "executor", "policy_tests", "policy_unit_tests", "coord_tests", "project_tests", "project_launch_tests"), "true"), "available"),
     ("rust-toolchain.toml", dict.fromkeys(("hyperlight", "rust", "guest", "macos", "linux", "executor", "policy_tests", "policy_unit_tests", "coord_tests", "project_tests", "project_launch_tests"), "true"), "available"),
     ("tests/proxy_contracts/test_native_policy_cli.py", {"rust": "true"}, "available"),
-    ("tests/proxy_contracts/test_native_human_cli.py", {"rust": "true"}, "available"),
+    ("tests/proxy_contracts/test_native_human_cli.py", {"cli_tests": "true"}, "available"),
+    ("tests/proxy_contracts/test_native_help.py", {"cli_tests": "true"}, "available"),
+    ("tests/proxy_contracts/test_native_host_cli.py", {"host_tests": "true"}, "available"),
+    (("tests/proxy_contracts/test_native_host_cli.py", "proxy/src/http.rs"),
+     {"host_tests": "true", "rust": "true"}, "available"),
     ("tests/proxy_contracts/test_first_agent_launch.py", {"rust": "true"}, "available"),
     ("tests/proxy_contracts/test_readiness.py", {"rust": "true"}, "available"),
     ("docs/DEVELOPERS.md", {}, "available"),
@@ -1527,7 +1531,7 @@ def test_linux_build_environment_uses_runner_cpus_and_incremental_compilation(tm
     ("proxy/src/host_platform.rs", {}, "missing"),
     ("proxy/src/host_platform.rs", {}, "failing"),
 ], ids=["linux-only", "mac-only", "shared-native", "boot-component", "private-boot-tests", "flow-component", "private-trace-tests", "component-with-caller", "shared-executor",
-        "executor-shared-fixture", "executor-builder", "shared-package-builder", "shared-build-identity", "executor-compiler", "executor-guide", "executor-agent-helper", "executor-archive-control", "executor-license", "shared-cargo-config", "root-compiler", "native-policy-only", "native-human-only", "first-agent-only", "readiness-only",
+        "executor-shared-fixture", "executor-builder", "shared-package-builder", "shared-build-identity", "executor-compiler", "executor-guide", "executor-agent-helper", "executor-archive-control", "executor-license", "shared-cargo-config", "root-compiler", "native-policy-only", "native-human-only", "native-help-only", "native-host-only", "native-host-mixed", "first-agent-only", "readiness-only",
         "docs-only", "dispatch-content", "dispatch-workflow",
         "executor-workflow", "native-profile-workflow", "shared-profile-workflow", "python-profile-workflow", "rust-cache-command", "incremental-cache-pruning", "cargo-source-times",
         "cargo-wrapper-only", "coord-fixture-only", "workflow-controls-only", "blackbox-only", "guest-only",
@@ -2059,3 +2063,24 @@ raise SystemExit(int(os.environ["BUILD_STATUS"]))
             {"kind":["bin"], "name":"fixture-0", "fresh":True},
             {"kind":["bin"], "name":"fixture-1", "fresh":False},
         ]
+
+
+@pytest.mark.parametrize(("job", "unit_checks", "build"), [
+    ("policy-control", ("Test the affected policy implementation", "Test the affected circuit implementation"),
+     "Build only the production proxy"),
+    ("coord-client", ("Test Coord implementation without root integration targets",
+                     "Test the affected policy implementation alongside Coord",
+                     "Test the affected circuit implementation alongside Coord"),
+     "Build Coord and its affected host API callers"),
+])
+def test_component_unit_checks_gate_production_builds(job, unit_checks, build):
+    """The expensive steps must keep GitHub's default success gate after a unit failure."""
+    workflow = yaml.safe_load(WORKFLOW.read_text())
+    steps = workflow["jobs"][job]["steps"]
+    indexes = {step.get("name"): index for index, step in enumerate(steps)}
+    for unit in unit_checks:
+        assert indexes["Restore Rust dependency cache"] < indexes[unit] < indexes["Install uv"] < indexes[build]
+        assert not steps[indexes[unit]].get("continue-on-error")
+    for dependent in ("Install uv", "Install the focused contract test environment", build):
+        condition = steps[indexes[dependent]].get("if", "")
+        assert not any(f"{override}()" in condition for override in ("always", "cancelled", "failure"))

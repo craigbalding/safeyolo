@@ -11,6 +11,12 @@ from pathlib import Path
 GENERAL_CHECKS = ("cli", "addons", "lint", "site", "codeql_tests")
 CHECKS = (*GENERAL_CHECKS, "native_input_tests")
 NATIVE_INPUT_TESTS = {
+    ".github/workflows/blackbox.yml",
+    "proxy/Cargo.lock",
+    "proxy/Cargo.toml",
+    "proxy/src/policy/Cargo.toml",
+    "tests/blackbox/controls.toml",
+    "tests/test_claude_blackbox_events.py",
     ".github/workflows/host-executor.yml",
     ".github/workflows/native-validation-recheck.yml",
     ".github/workflows/proxy-rust.yml",
@@ -62,6 +68,10 @@ AGENT_INSTRUCTION_INPUTS = {
     for client in (".agents", ".claude")
     for skill in ("human-acceptance", "operator-ux", "readme-usability", "safeyolo-commission")
 }
+ACCEPTANCE_GRAPH_INPUTS = {
+    "cli/src/safeyolo/agent_context/skills/safeyolo/references/graph/accept-safeyolo.yaml",
+    "cli/src/safeyolo/agent_context/skills/safeyolo/references/graph/accept-safeyolo.mmd",
+}
 CODEQL_INPUTS = {
     ".github/workflows/codeql.yml",
     ".github/codeql/codeql-config.yml",
@@ -111,7 +121,7 @@ GENERAL_TEST_FILES = {
 }
 # These workflow controls have general lint, packaging or workflow-test consumers.
 GENERAL_WORKFLOWS = {
-    "assurance-map-checksum", "blackbox-changes", "blackbox", "cflite_batch", "cflite_pr", "ci",
+    "assurance-map-checksum", "blackbox-changes", "cflite_batch", "cflite_pr", "ci",
     "dispatch-publication", "guest-oci", "gvisor-pin", "installed-arm64", "pages",
     "proxy-assurance", "scorecard",
 }
@@ -192,7 +202,7 @@ def select(paths: list[str]) -> dict[str, bool]:
             continue
         if path.startswith("docs/") or path in (
             "README.md", "SECURITY.md", "AGENTS.md", "CLAUDE.md", "tests/README.md",
-        ) or path in AGENT_INSTRUCTION_INPUTS:
+        ) or path in AGENT_INSTRUCTION_INPUTS or path in ACCEPTANCE_GRAPH_INPUTS:
             selected["lint"] = True
         elif (path == "proxy/coord/Cargo.toml" or (path.startswith("proxy/") and path.endswith(".rs"))
               or path.startswith("jobs/hyperlight-host/")):

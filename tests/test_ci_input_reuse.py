@@ -473,6 +473,13 @@ def test_guest_producer_zip_members_allow_reuse_or_legacy_build(inputs, tmp_path
 @pytest.mark.parametrize("input_template", ["host"], indirect=True)
 @pytest.mark.parametrize("kind,path,allowed", [
     ("proxy", "tests/proxy_contracts/test_circuit_reload.py", True),
+    ("proxy", "tests/proxy_contracts/test_native_host_cli.py", True),
+    ("proxy", "tests/proxy_contracts/test_native_human_cli.py", True),
+    ("proxy", "tests/proxy_contracts/test_native_help.py", True),
+    ("proxy", "cli/src/safeyolo/launchers/tmux-common.sh", False),
+    ("proxy", "cli/src/safeyolo/launchers/tmux-pane.sh", False),
+    ("proxy", "cli/src/safeyolo/launchers/tmux-window.sh", False),
+    ("proxy", "proxy/operator-cli.json", False),
     ("proxy", "proxy/component-tests/circuits/config.rs", True),
     ("proxy", "proxy/src/circuits/config.rs", False),
     ("proxy", "docs/AGENTS.md", False),
@@ -517,6 +524,85 @@ def test_fresh_candidate_tests_reuse_only_matching_runtime_inputs(inputs, kind, 
             assert os.access(data["directory"] / name, os.X_OK)
     else:
         assert not data["directory"].exists()
+
+
+@pytest.mark.parametrize("input_template", ["host"], indirect=True)
+@pytest.mark.parametrize("case", ["matching", "changed-assertion-fails", "missing", "launcher", "failed-producer"])
+def test_host_process_workflow_runs_candidate_assertions_without_cargo_or_builds_missing_inputs(inputs, case):
+    data = inputs
+    source, environment = data["source"], data["environment"]
+    test = source / "tests/proxy_contracts/test_native_host_cli.py"
+    test.parent.mkdir(parents=True)
+    test.write_text(
+        "import os, pathlib, subprocess\n"
+        "def test_changed_process_assertion():\n"
+        "    for name in ('SAFEYOLO_NATIVE_CLI', 'SAFEYOLO_RUST_PROXY'):\n"
+        "        assert 'commit=' + os.environ['EXPECTED_BUILD'] in subprocess.check_output([os.environ[name], '--version'], text=True)\n"
+        "    pathlib.Path(os.environ['ASSERTIONS_RUN']).write_text('candidate assertions ran')\n"
+        f"    assert {case != 'changed-assertion-fails'}\n"
+    )
+    if case == "launcher":
+        launcher = source / "cli/src/safeyolo/launchers/tmux-common.sh"
+        launcher.parent.mkdir(parents=True)
+        launcher.write_text("changed fixture input\n")
+    for args in (("git", "add", "."), ("git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test",
+                                         "commit", "-qm", "changed candidate process assertion")):
+        result = run(*args, cwd=source)
+        assert result.returncode == 0, result.stderr
+    candidate = run("git", "rev-parse", "HEAD", cwd=source).stdout.strip()
+    environment.update(SAFEYOLO_BUILD_REVISION=candidate, CLI_TESTS="false", HOST_TESTS="true",
+                       SAFEYOLO_NATIVE_CLI=str(source / "proxy/target/release/safeyolo"),
+                       SAFEYOLO_RUST_PROXY=str(source / "proxy/target/release/safeyolo-proxy"),
+                       EXPECTED_BUILD=data["receipt"]["source_revision"],
+                       GITHUB_ENV=str(source.parent / "job-env"), ASSERTIONS_RUN=str(source.parent / "assertions-run"))
+    name = data["artifact"]["name"].replace("-host-", "-proxy-")
+    data["routes"][f"repos/{selection.REPOSITORY}/actions/artifacts?name={name}&per_page=100"] = [{"artifacts": []}]
+    if case == "missing":
+        name = data["artifact"]["name"]
+        data["routes"][f"repos/{selection.REPOSITORY}/actions/artifacts?name={name}&per_page=100"] = [{"artifacts": []}]
+    elif case == "failed-producer":
+        data["producer"]["conclusion"] = "failure"
+    data["prepare"]()
+    job = yaml.safe_load((ROOT / ".github/workflows/proxy-rust.yml").read_text())["jobs"]["native-process-contracts"]
+    steps = {step["name"]: step for step in job["steps"] if "name" in step}
+    reused = case in {"matching", "changed-assertion-fails"}
+    result = run("bash", "-eo", "pipefail", "-c", steps["Reuse the matching CLI and proxy"]["run"],
+                 cwd=source, env=environment)
+    assert result.returncode == 0, result.stderr
+    assert Path(environment["GITHUB_OUTPUT"]).read_text() == f"reused={str(reused).lower()}\n"
+    environment.update(CLI_REUSED="false", HOST_REUSED=str(reused).lower())
+    result = run("bash", "-eo", "pipefail", "-c", steps["Stage verified process executables"]["run"],
+                 cwd=source, env=environment)
+    assert result.returncode == 0, result.stderr
+    # Install a failing compiler adapter after selection. Matching inputs must
+    # never reach it; fallback must request exactly the production pair.
+    calls = source.parent / "cargo-calls"
+    compiler = source / "scripts/cargo_with_space.sh"
+    compiler.write_text(f"#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{calls}'\nexit 77\n")
+    compiler.chmod(0o755)
+    build = steps["Build unmatched production process executables"]
+    condition = build["if"].replace("steps.cli_input.outputs.reused", "'false'").replace(
+        "steps.host_input.outputs.reused", repr(str(reused).lower()))
+    required = run("bash", "-c", f"[[ {condition} ]]", cwd=source, env=environment).returncode == 0
+    assert required != reused
+    if required:
+        result = run("bash", "-eo", "pipefail", "-c", build["run"], cwd=source, env=environment)
+        assert result.returncode == 77
+        assert "--bin safeyolo --bin safeyolo-proxy" in calls.read_text()
+        assert not Path(environment["ASSERTIONS_RUN"]).exists()
+        return
+    result = run("bash", "-eo", "pipefail", "-c", steps["Select the verified executable identity"]["run"],
+                 cwd=source, env=environment)
+    assert result.returncode == 0, result.stderr
+    assert f"SAFEYOLO_BUILD_REVISION={data['receipt']['source_revision']}" in Path(environment["GITHUB_ENV"]).read_text()
+    uv = Path(environment["PATH"].split(os.pathsep)[0]) / "uv"
+    uv.write_text(f'#!/bin/sh\nshift 3\nexec "{sys.executable}" -m pytest "$@"\n')
+    uv.chmod(0o755)
+    result = run("bash", "-eo", "pipefail", "-c", steps["Run changed public CLI and host assertions"]["run"],
+                 cwd=source, env=environment)
+    assert result.returncode == (1 if case == "changed-assertion-fails" else 0), result.stdout + result.stderr
+    assert Path(environment["ASSERTIONS_RUN"]).read_text() == "candidate assertions ran"
+    assert not calls.exists(), "Reused executables invoked Cargo"
 
 
 

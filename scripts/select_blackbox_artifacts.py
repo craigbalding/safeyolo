@@ -30,6 +30,7 @@ INPUT_RECEIPT = "native-input.json"
 INPUT_PRODUCER_JOB_NAMES = {
     HOST_WORKFLOW: {
         "focused-pr": ("Native platform validation (Ubuntu)",),
+        "macos-pr": ("Relevant macOS platform checks",),
         "policy-control": ("Affected proxy control contracts",),
         "project-contracts": ("Project contracts",),
         "coord-client": ("Coord client contracts (ubuntu-latest)", "Coord client contracts (macos-latest)"),

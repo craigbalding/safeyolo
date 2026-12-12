@@ -756,7 +756,7 @@ paths = ["tests/proxy_contracts/test_event_log_reader.py", "tests/proxy_contract
 reason = "Harness, presentation, reporting or diagnostic behavior; no additional BB control assertion is claimed. Existing tests remain selected by the native-contract runner."
 
 [[out_of_scope]]
-paths = ["tests/proxy_contracts/test_native_host_journeys.py"]
+paths = ["tests/proxy_contracts/test_native_host_journeys.py", "tests/proxy_contracts/test_native_host_cli.py"]
 reason = "Host CLI selection, ingress reload, lab recovery and ephemeral-instance process cleanup. These tests do not create an agent sandbox or assert an additional BB control."
 
 [[witnesses]]
