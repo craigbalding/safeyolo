@@ -269,6 +269,22 @@ pub(crate) async fn bind_agent_request(
         "agent":agent,"agent_id":agent_id,"service":service,"capability":capability,
         "host":definition.default_host});
     let scoped = !binding && hint.get("resources").is_some();
+    let cap = definition
+        .capabilities
+        .get(capability)
+        .ok_or_else(|| invalid("capability unavailable"))?;
+    let endpoints = definition.endpoints_for(cap);
+    if !binding && !scoped && !endpoints.is_empty() {
+        action["endpoints"] = json!(endpoints);
+    }
+    if scoped && let Some(endpoint) = endpoints.values().next() {
+        let uri: hyper::Uri = endpoint.origin.parse().map_err(unavailable)?;
+        action["host"] = json!(
+            uri.host()
+                .ok_or_else(|| invalid("service endpoint host unavailable"))?
+        );
+    }
+
     let mut credentials = Vec::new();
     let mut options = if binding {
         for key in ["template", "bindings", "grantable_operations"] {
@@ -293,7 +309,7 @@ pub(crate) async fn bind_agent_request(
         ]
     } else if scoped {
         Vec::new()
-    } else if definition.auth.is_none() {
+    } else if !definition.requires_credential(cap) {
         vec![OptionScope {
             id: "credential_free".into(),
             effect: format!(
@@ -356,6 +372,18 @@ pub(crate) async fn bind_agent_request(
         ));
         option.parameters = json!({"credential":name,"credential_binding":action["credential_binding"],"expires_at":expires_at});
         options.push(option);
+    }
+    if !binding && !endpoints.is_empty() {
+        let destinations = endpoints
+            .values()
+            .map(|endpoint| endpoint.origin.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        for option in &mut options {
+            option
+                .effect
+                .push_str(&format!(" Endpoints: {destinations}."));
+        }
     }
     if let Some(endpoint) = &definition.docker
         && let Some(access) = definition

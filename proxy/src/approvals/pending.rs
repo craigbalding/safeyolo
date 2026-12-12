@@ -1799,7 +1799,16 @@ pub(crate) fn resolve_as(
                 if !credential.is_empty() {
                     document["agents"][agent]["services"][service]["token"] = toml_edit::value(credential);
                 } else if let Some(fields) = document["agents"][agent]["services"][service].as_table_like_mut() { fields.remove("token"); }
-                document["hosts"][host]["service"] = toml_edit::value(service);
+                if let Some(endpoints) = action["endpoints"].as_object() {
+                    for endpoint in endpoints.values() {
+                        let origin = endpoint["origin"].as_str().ok_or_else(|| invalid("service origin unavailable"))?;
+                        crate::services::bind_service_origin(&mut document, origin, service)
+                            .map_err(unavailable)?;
+                    }
+                    record.result["endpoints"] = action["endpoints"].clone();
+                } else {
+                    document["hosts"][host]["service"] = toml_edit::value(service);
+                }
                 record.result["service"] = json!(service);
                 record.result["capability"] = json!(capability);
             }

@@ -251,10 +251,10 @@ impl HeaderReplacement {
                 .map(|_| HeaderName::from_static("chatgpt-account-id")),
         )
     }
-    /// Both name and value were validated before this point. Missing selected
-    /// header mirrors Python's KeyError and preserves every input header.
+    /// Replacing a credential requires the selected input header. Removing
+    /// credentials from an explicitly credential-free request is idempotent.
     pub fn apply(self, headers: &mut HeaderMap) -> Result<Evidence> {
-        if !headers.contains_key(&self.name) {
+        if self.value.is_some() && !headers.contains_key(&self.name) {
             return Err(error(
                 ErrorKind::MissingHeader,
                 self.evidence.stats.refreshed,

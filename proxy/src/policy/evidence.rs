@@ -197,6 +197,14 @@ impl Policy {
             .map(|(_, token)| token)
             .collect();
         tokens.sort_by_key(|token| crate::approvals::pending::digest(token));
+        if let Some(origins) = gateway.canonical_gateway()["origin_map"].as_object() {
+            value["service_endpoints"] = json!(
+                origins
+                    .iter()
+                    .filter(|(_, target)| *target == service)
+                    .collect::<std::collections::BTreeMap<_, _>>()
+            );
+        }
         value["service"] = definition;
         value["tokens"] = json!(tokens);
         value["authorization"] = native.authored["agents"][agent]["services"][service].clone();

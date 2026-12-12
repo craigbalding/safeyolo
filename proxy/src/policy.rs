@@ -1687,6 +1687,11 @@ fn normalize_toml(
         }
         output.entry(key).or_insert(value);
     }
+    if output.contains_key("service_endpoints") {
+        output
+            .entry("hosts")
+            .or_insert_with(|| Value::Object(Map::new()));
+    }
     if let Some(agents) = output.get_mut("agents").and_then(Value::as_object_mut) {
         for (agent, config) in agents.iter_mut() {
             if let Some(hosts) = config.get_mut("hosts") {

@@ -738,6 +738,13 @@ fn service_request(
     let decision = gateway.select(crate::services::GatewayRequest {
         identity: crate::services::TrustedIdentity::Agent(&principal),
         host: uri.host().unwrap(),
+        origin: crate::services::canonical_origin(&format!(
+            "{}://{}",
+            uri.scheme_str().unwrap(),
+            uri.authority().unwrap()
+        ))
+        .ok()
+        .as_deref(),
         request: crate::contracts::ContractRequest {
             method: &operation.method,
             target: uri.path_and_query().unwrap().as_str(),

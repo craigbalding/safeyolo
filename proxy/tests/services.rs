@@ -87,6 +87,7 @@ fn decision(
         GatewayRequest {
             identity,
             host,
+            origin: Some(&format!("https://{host}:443")),
             route_mode: RouteMode::CompiledPolicy(&policy),
             request: ContractRequest {
                 method,
@@ -265,6 +266,7 @@ fn claude_startup_configuration_keeps_gateway_routes_scoped() {
                     GatewayRequest {
                         identity: TrustedIdentity::Agent("alice"),
                         host: "api.anthropic.com",
+                        origin: Some("https://api.anthropic.com:443"),
                         route_mode,
                         request: ContractRequest {
                             method,

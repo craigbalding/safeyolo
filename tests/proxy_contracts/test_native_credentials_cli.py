@@ -76,7 +76,7 @@ def token(instance, service="notes"):
 
 def authorize(instance, name="local", service="notes", *extra):
     arguments = ["services", "authorize", "alice", service, "--capability", "reader",
-                 "--account", "owned", "--host", "127.0.0.1", "--allow-host-network"]
+                 "--account", "owned", "--host", "127.0.0.1", "--allow-agent-egress"]
     if name:
         arguments.extend(["--credential", name])
     return cli(instance, *arguments, *extra)

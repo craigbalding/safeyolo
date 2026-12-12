@@ -1,7 +1,10 @@
-schema_version: 1
+schema_version: 2
 name: slack
 description: "Slack Web API — channel reading and message posting"
-default_host: slack.com
+endpoints:
+  api:
+    origin: https://slack.com
+    credential: inject
 
 auth:
   type: bearer
@@ -28,22 +31,29 @@ capabilities:
     description: "Read channels, messages, and user lists"
     scopes: ["channels:read", "users:read"]
     routes:
-      - methods: [POST]
+      - endpoint: api
+        methods: [POST]
         path: "/api/conversations.list"
-      - methods: [POST]
+      - endpoint: api
+        methods: [POST]
         path: "/api/conversations.history"
-      - methods: [POST]
+      - endpoint: api
+        methods: [POST]
         path: "/api/users.list"
 
   poster:
     description: "Read channels and post messages"
     scopes: ["channels:read", "users:read", "chat:write"]
     routes:
-      - methods: [POST]
+      - endpoint: api
+        methods: [POST]
         path: "/api/conversations.list"
-      - methods: [POST]
+      - endpoint: api
+        methods: [POST]
         path: "/api/conversations.history"
-      - methods: [POST]
+      - endpoint: api
+        methods: [POST]
         path: "/api/users.list"
-      - methods: [POST]
+      - endpoint: api
+        methods: [POST]
         path: "/api/chat.postMessage"

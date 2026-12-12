@@ -1,7 +1,10 @@
-schema_version: 1
+schema_version: 2
 name: codex
 description: "Codex inference using a host-held ChatGPT subscription"
-default_host: chatgpt.com
+endpoints:
+  api:
+    origin: https://chatgpt.com
+    credential: inject
 
 auth:
   type: bearer
@@ -11,7 +14,9 @@ capabilities:
   inference:
     description: "Create and compact Codex Responses"
     routes:
-      - methods: [POST]
+      - endpoint: api
+        methods: [POST]
         path: /backend-api/codex/responses
-      - methods: [POST]
+      - endpoint: api
+        methods: [POST]
         path: /backend-api/codex/responses/compact
