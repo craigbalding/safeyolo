@@ -12,22 +12,16 @@
 
 use std::{
     fmt,
-    net::Ipv6Addr,
     path::{Path, PathBuf},
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicU64, Ordering},
-    },
+    sync::Arc,
 };
 
 use indexmap::IndexMap;
-use num_bigint::BigInt;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{Map, Value};
 
 pub(crate) mod authority;
 mod baseline;
-mod budgets;
 pub mod capabilities;
 pub mod checks;
 pub(crate) mod circuit_settings;
@@ -75,7 +69,15 @@ fn run_after_expiry_read() {
     });
 }
 use baseline::{Baseline, Builder as BaselineBuilder};
-pub use budgets::{BudgetResetError, BudgetStatsError};
+use safeyolo_policy::values::{
+    boolean, object, positive_integer, string, string_array, string_list,
+};
+pub use safeyolo_policy::{
+    Addon, BudgetResetError, BudgetStatsError, CredentialRequest, Decision, Effect, ErrorKind,
+    GatewayRequest, NetworkRequest, PolicyError, RiskyRouteRequest,
+};
+use safeyolo_policy::{Evaluation, exact_resource, specificity_score};
+pub(crate) use safeyolo_policy::{glob, host_matches, split_destination};
 use source::ParsedPolicy;
 pub(crate) use source::{TemporalValue, TimestampPaths};
 pub use stats::EngineStatsError;
@@ -88,21 +90,8 @@ pub enum Format {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ErrorKind {
-    Invalid,
-    Unsupported,
-    Read,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BaselineSerializationError {
     NonJsonTimestamp,
-}
-
-#[derive(Debug)]
-pub struct PolicyError {
-    pub kind: ErrorKind,
-    pub message: String,
 }
 
 /// Reached native load phase, not an inferred Python exception class.
@@ -138,31 +127,6 @@ fn load_error(stage: PolicyLoadStage, error: PolicyError) -> PolicyLoadError {
     PolicyLoadError { stage, error }
 }
 
-impl fmt::Display for PolicyError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.message)
-    }
-}
-impl std::error::Error for PolicyError {}
-impl From<safeyolo_python_json::temporal::Error> for PolicyError {
-    fn from(error: safeyolo_python_json::temporal::Error) -> Self {
-        invalid(error.to_string())
-    }
-}
-
-impl From<safeyolo_python_json::document::Error> for PolicyError {
-    fn from(error: safeyolo_python_json::document::Error) -> Self {
-        use safeyolo_python_json::document::ErrorKind as DocumentError;
-        Self {
-            kind: match error.kind {
-                DocumentError::Invalid => ErrorKind::Invalid,
-                DocumentError::Unsupported => ErrorKind::Unsupported,
-            },
-            message: error.message,
-        }
-    }
-}
-
 type Result<T> = std::result::Result<T, PolicyError>;
 
 fn invalid(message: impl Into<String>) -> PolicyError {
@@ -178,257 +142,6 @@ fn unsupported(message: impl Into<String>) -> PolicyError {
     }
 }
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum Effect {
-    Allow,
-    Deny,
-    Prompt,
-    BudgetExceeded,
-    /// Raw gateway budget effect; these Python paths do not consume budgets.
-    Budget,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-pub struct Decision {
-    pub effect: Effect,
-    /// The actual authored rule, rather than Python's synthetic simple-rule '*'.
-    pub matched_resource: Option<String>,
-    pub budget_remaining: Option<u64>,
-}
-
-#[derive(Clone, Copy, Debug)]
-pub struct NetworkRequest<'a> {
-    pub agent: Option<&'a str>,
-    pub host: &'a str,
-    pub port: Option<u16>,
-    pub method: &'a str,
-    pub path: &'a str,
-}
-
-#[derive(Clone, Copy, Debug)]
-pub struct CredentialRequest<'a> {
-    pub credential_type: &'a str,
-    pub destination: &'a str,
-    pub path: &'a str,
-    pub credential_hmac: Option<&'a str>,
-}
-
-#[derive(Clone, Copy, Debug)]
-pub struct RiskyRouteRequest<'a> {
-    pub service: &'a str,
-    pub agent: &'a str,
-    pub account: &'a str,
-    pub tactics: &'a [String],
-    pub enables: &'a [String],
-    pub irreversible: bool,
-    pub method: &'a str,
-    pub path: &'a str,
-}
-
-#[derive(Clone, Copy, Debug)]
-pub struct GatewayRequest<'a> {
-    pub service: &'a str,
-    pub capability: &'a str,
-    pub agent: &'a str,
-    pub method: &'a str,
-    pub path: &'a str,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Action {
-    Network,
-    Credential,
-    RiskyRoute,
-    Gateway,
-}
-
-#[derive(Clone, Copy, Debug)]
-enum RuleEffect {
-    Allow,
-    Deny,
-    Prompt,
-    Budget(u64),
-}
-
-/// Missing fields retain the defaults used by Condition.matches in Python.
-/// In particular credential evaluation has no agent and gateway has no path.
-#[derive(Default)]
-struct Context<'a> {
-    recognized_credential: bool,
-    agent: Option<&'a str>,
-    port: Option<u16>,
-    method: &'a str,
-    path: &'a str,
-    credential_type: &'a str,
-    credential_hmac: &'a str,
-    content_type: &'a str,
-    tactics: &'a [String],
-    enables: &'a [String],
-    irreversible: bool,
-    account: &'a str,
-    service: &'a str,
-    capability: &'a str,
-}
-
-#[derive(Clone, Debug, Default)]
-struct Condition {
-    present: bool,
-    agent: Option<String>,
-    ports: Option<Vec<u16>>,
-    methods: Option<Vec<String>>,
-    path_prefix: Option<String>,
-    credentials: Option<Vec<String>>,
-    content_type: Option<String>,
-    tactics: Option<Vec<String>>,
-    enables: Option<Vec<String>>,
-    irreversible: Option<bool>,
-    accounts: Option<Vec<String>>,
-    service: Option<String>,
-    capability: Option<String>,
-}
-
-impl Condition {
-    fn matches(&self, context: &Context<'_>) -> bool {
-        self.agent
-            .as_ref()
-            .is_none_or(|pattern| glob(context.agent.unwrap_or(""), pattern))
-            && self
-                .ports
-                .as_ref()
-                .is_none_or(|ports| context.port.is_some_and(|port| ports.contains(&port)))
-            && self.methods.as_ref().is_none_or(|methods| {
-                methods.iter().any(|method| {
-                    crate::python_text::uppercase(method)
-                        == crate::python_text::uppercase(context.method)
-                })
-            })
-            && self
-                .path_prefix
-                .as_ref()
-                .is_none_or(|prefix| context.path.starts_with(prefix))
-            && self.credentials.as_ref().is_none_or(|patterns| {
-                patterns.iter().any(|pattern| {
-                    if let Some(hmac) = pattern.strip_prefix("hmac:") {
-                        !context.credential_hmac.is_empty() && context.credential_hmac == hmac
-                    } else {
-                        client_matches(&format!("{}:x", context.credential_type), pattern)
-                    }
-                })
-            })
-            && self
-                .content_type
-                .as_ref()
-                .is_none_or(|value| context.content_type.contains(value))
-            && self
-                .tactics
-                .as_ref()
-                .is_none_or(|values| values.iter().any(|value| context.tactics.contains(value)))
-            && self
-                .enables
-                .as_ref()
-                .is_none_or(|values| values.iter().any(|value| context.enables.contains(value)))
-            && self
-                .irreversible
-                .is_none_or(|value| context.irreversible == value)
-            && self
-                .accounts
-                .as_ref()
-                .is_none_or(|values| values.iter().any(|value| value == context.account))
-            && self
-                .service
-                .as_ref()
-                .is_none_or(|pattern| glob(context.service, pattern))
-            && self
-                .capability
-                .as_ref()
-                .is_none_or(|pattern| glob(context.capability, pattern))
-    }
-}
-
-#[derive(Clone, Debug)]
-struct Rule {
-    unknown_credential_prompt: bool,
-    action: Action,
-    generated_route: bool,
-    resource: String,
-    effect: RuleEffect,
-    reporting_budget: Option<BigInt>,
-    condition: Condition,
-    inferred: bool,
-}
-
-impl Rule {
-    fn exact(&self) -> bool {
-        exact_resource(&self.resource)
-    }
-    fn simple(&self) -> bool {
-        self.exact()
-            && !self.condition.present
-            && !self.inferred
-            && !matches!(self.effect, RuleEffect::Budget(_))
-    }
-    fn score(&self) -> (i64, bool) {
-        specificity_score(
-            &self.resource,
-            self.condition.present,
-            self.condition.ports.is_some(),
-        )
-    }
-}
-
-fn exact_resource(resource: &str) -> bool {
-    resource
-        .strip_suffix("/*")
-        .is_some_and(|prefix| !prefix.contains(['/', ':', '*', '?', '[']))
-}
-
-fn specificity_score(resource: &str, condition_present: bool, port_present: bool) -> (i64, bool) {
-    let score = if resource == "*" {
-        0
-    } else {
-        resource.chars().count() as i64 * 10 - resource.matches('*').count() as i64 * 50
-    };
-    (score + if condition_present { 5 } else { 0 }, port_present)
-}
-
-/// Concrete controls represented by the native policy query. Other addon
-/// configuration remains outside this query's validation and representation.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Addon {
-    NetworkGuard,
-    CredentialGuard,
-    CircuitBreaker,
-    SseStreaming,
-    PatternScanner,
-}
-impl Addon {
-    fn index(self) -> usize {
-        match self {
-            Self::NetworkGuard => 0,
-            Self::CredentialGuard => 1,
-            Self::CircuitBreaker => 2,
-            Self::SseStreaming => 3,
-            Self::PatternScanner => 4,
-        }
-    }
-}
-const ADDON_COUNT: usize = 5;
-const ADDON_NAMES: [&str; ADDON_COUNT] = [
-    "network_guard",
-    "credential_guard",
-    "circuit_breaker",
-    "sse_streaming",
-    "pattern_scanner",
-];
-
-#[derive(Clone, Default, Debug)]
-struct Override {
-    pattern: String,
-    bypass: [bool; ADDON_COUNT],
-    enabled: [Option<bool>; ADDON_COUNT],
-}
-
 /// One proxy permission representation and one atomic GCRA state map.
 #[derive(Clone)]
 pub struct Policy {
@@ -439,14 +152,7 @@ pub struct Policy {
     file_times: Option<watch::PolicyFileTimes>,
     list_files: IndexMap<String, HostList>,
     gateway: Option<Arc<crate::services::GatewaySnapshot>>,
-    rules: Vec<Rule>,
-    global_budget: Option<u64>,
-    budgets: Arc<Mutex<IndexMap<String, f64>>>,
-    evaluations: Arc<AtomicU64>,
-    required: [bool; ADDON_COUNT],
-    enabled: [bool; ADDON_COUNT],
-    domains: Vec<Override>,
-    clients: Vec<Override>,
+    evaluation: Evaluation,
     task: Option<TaskPolicy>,
 }
 
@@ -473,7 +179,7 @@ impl fmt::Debug for Policy {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("Policy")
-            .field("rules", &self.rules.len())
+            .field("rules", &self.evaluation.permission_count())
             .field("baseline", &self.baseline.is_some())
             .field("task", &self.task.is_some())
             .finish_non_exhaustive()
@@ -484,10 +190,7 @@ impl fmt::Debug for Policy {
 struct TaskPolicy {
     id: Option<String>,
     baseline: Arc<Baseline>,
-    rules: Vec<Rule>,
-    global_budget: Option<u64>,
-    domains: Vec<Override>,
-    enabled: [Option<bool>; ADDON_COUNT],
+    evaluation: Evaluation,
     path: Option<PathBuf>,
 }
 
@@ -593,8 +296,7 @@ impl Policy {
             self.gateway.as_ref().and_then(|gateway| gateway.registry()),
             now_ms,
         )?;
-        replacement.budgets = self.budgets.clone();
-        replacement.evaluations = self.evaluations.clone();
+        replacement.evaluation.retain_state(&self.evaluation);
         replacement.baseline_path = self.baseline_path.clone();
         replacement.file_times = self.file_times;
         replacement.task = self.task.clone();
@@ -634,8 +336,7 @@ impl Policy {
     ) -> std::result::Result<Self, PolicyLoadError> {
         let mut replacement =
             Self::load_baseline_at(path, registry, now_ms, persist_expired_hosts)?;
-        replacement.budgets = self.budgets.clone();
-        replacement.evaluations = self.evaluations.clone();
+        replacement.evaluation.retain_state(&self.evaluation);
         replacement.task = self.task.clone();
         Ok(replacement)
     }
@@ -653,8 +354,7 @@ impl Policy {
         let mut replacement =
             Self::load_baseline_at_with_times(path, registry, now_ms, true, Some(times))?;
         if let Some(previous) = previous {
-            replacement.budgets = previous.budgets.clone();
-            replacement.evaluations = previous.evaluations.clone();
+            replacement.evaluation.retain_state(&previous.evaluation);
             replacement.task = previous.task.clone();
         }
         Ok(replacement)
@@ -668,16 +368,13 @@ impl Policy {
             parsed.document.shift_remove(key);
             parsed.timestamps.remove_under(&[key]);
         }
-        let enabled = addon_enabled_values(parsed.document.get("addons"))?;
+        safeyolo_policy::validate_task_addons(parsed.document.get("addons"))?;
         let task = Self::from_document(parsed, None, None, true, None)?;
         let mut replacement = self.clone();
         replacement.task = Some(TaskPolicy {
             id: None,
             baseline: task.baseline.expect("loaded task has a canonical model"),
-            rules: task.rules,
-            global_budget: task.global_budget,
-            domains: task.domains,
-            enabled,
+            evaluation: task.evaluation,
             path: None,
         });
         Ok(replacement)
@@ -892,14 +589,7 @@ impl Policy {
             file_times: None,
             list_files,
             gateway: None,
-            rules: Vec::new(),
-            global_budget,
-            budgets: Arc::new(Mutex::new(IndexMap::new())),
-            evaluations: Arc::new(AtomicU64::new(0)),
-            required: [false; ADDON_COUNT],
-            enabled: [true; ADDON_COUNT],
-            domains: Vec::new(),
-            clients: Vec::new(),
+            evaluation: Evaluation::new(global_budget),
             task: None,
         };
         if let Some(hosts) = document.get("hosts") {
@@ -980,15 +670,7 @@ impl Policy {
         }
         let baseline = view.finish()?;
         let fields = baseline.value.as_object().expect("canonical baseline");
-        let required = string_array(&fields["required"], "required")?;
-        policy.required = ADDON_NAMES.map(|name| required.iter().any(|value| value == name));
-        policy.enabled =
-            addon_enabled_values(fields.get("addons"))?.map(|value| value.unwrap_or(true));
-        policy.domains = overrides(fields.get("domains"))?;
-        policy.clients = overrides(fields.get("clients"))?;
-        policy
-            .rules
-            .sort_by_key(|rule| std::cmp::Reverse(rule.score()));
+        policy.evaluation.configure(fields)?;
         policy.baseline = Some(Arc::new(baseline));
         Ok(policy)
     }
@@ -1060,7 +742,7 @@ impl Policy {
                 .get("rate_limit")
                 .map(|value| positive_integer(value, "host rate"))
                 .transpose()?;
-            if let (Some(rate), Some(global)) = (rate, self.global_budget)
+            if let (Some(rate), Some(global)) = (rate, self.evaluation.global_budget())
                 && rate > global
             {
                 return Err(invalid(format!(
@@ -1070,7 +752,7 @@ impl Policy {
             if port.is_some()
                 && let Some(egress) = config.get("egress")
             {
-                egress_effect(egress)?;
+                safeyolo_policy::validate_egress_effect(egress)?;
             }
             if agent_temporal
                 && (config.contains_key("rate_limit")
@@ -1153,17 +835,17 @@ impl Policy {
             if agent.is_none()
                 && let Some(credential) = credential.as_ref()
             {
-                self.emit_permission(credential, view, false)?;
+                self.emit_typed_permission_origin(
+                    credential,
+                    view,
+                    false,
+                    &TimestampPaths::default(),
+                    credential["effect"] == "prompt",
+                )?;
                 // The host-wide unknown-credential default is distinct from
                 // an explicit credential permission. Recognized issuer exchanges
                 // and authorized Codex logins skip only that default. Explicit
                 // permissions, including denials and prompts, still match.
-                if credential["effect"] == "prompt" {
-                    self.rules
-                        .last_mut()
-                        .expect("compiled credential rule")
-                        .unknown_credential_prompt = true;
-                }
             }
             if let Some(effect) = config.get("egress").and_then(Value::as_str)
                 && matches!(effect, "allow" | "deny" | "prompt")
@@ -1178,7 +860,13 @@ impl Policy {
             if agent.is_some()
                 && let Some(credential) = credential.as_ref()
             {
-                self.emit_permission(credential, view, false)?;
+                self.emit_typed_permission_origin(
+                    credential,
+                    view,
+                    false,
+                    &TimestampPaths::default(),
+                    credential["effect"] == "prompt",
+                )?;
             }
             if agent.is_none()
                 && pattern != "*"
@@ -1263,7 +951,7 @@ impl Policy {
     /// reload builds a fresh snapshot; its caller must compile its routes again.
     pub fn with_gateway_routes(&self, routes: &[crate::services::CompiledRoute]) -> Self {
         let mut replacement = self.clone();
-        replacement.rules.retain(|rule| !rule.generated_route);
+        replacement.evaluation.remove_generated_routes();
         if self.baseline.is_none() {
             return replacement;
         }
@@ -1272,9 +960,7 @@ impl Policy {
         for route in routes {
             replacement.emit_gateway_route(route, &mut view);
         }
-        replacement
-            .rules
-            .sort_by_key(|rule| std::cmp::Reverse(rule.score()));
+        replacement.evaluation.sort();
         replacement.baseline = Some(Arc::new(
             view.finish().expect("previously validated baseline"),
         ));
@@ -1333,6 +1019,17 @@ impl Policy {
         generated: bool,
         timestamps: &TimestampPaths,
     ) -> Result<()> {
+        self.emit_typed_permission_origin(permission, view, generated, timestamps, false)
+    }
+
+    fn emit_typed_permission_origin(
+        &mut self,
+        permission: &Value,
+        view: &mut BaselineBuilder,
+        generated: bool,
+        timestamps: &TimestampPaths,
+        unknown_default: bool,
+    ) -> Result<()> {
         if timestamps.value_at(&[]).is_some() {
             return Err(invalid("permission must be a mapping"));
         }
@@ -1344,205 +1041,21 @@ impl Policy {
             {
                 return Ok(());
             }
-            let action = match raw.get("action").and_then(Value::as_str) {
-                Some("network:request") => Action::Network,
-                Some("credential:use") => Action::Credential,
-                Some("gateway:risky_route") => Action::RiskyRoute,
-                Some("gateway:request") => Action::Gateway,
-                _ => return Ok(()),
-            };
-            let effect = match raw
-                .get("effect")
-                .map(Value::as_str)
-                .unwrap_or(Some("allow"))
-            {
-                Some("allow") => RuleEffect::Allow,
-                Some("deny") => RuleEffect::Deny,
-                Some("prompt") => RuleEffect::Prompt,
-                _ => return Ok(()),
-            };
-            self.rules.push(Rule {
-                unknown_credential_prompt: false,
-                action,
-                generated_route: generated,
-                resource: raw["resource"]
-                    .as_str()
-                    .expect("exact string resource")
-                    .into(),
-                effect,
-                reporting_budget: None,
-                condition: Condition::default(),
-                inferred: false,
-            });
-            return Ok(());
+            return self
+                .evaluation
+                .push_permission(permission, generated, true, unknown_default);
         }
         source::validate_permission_timestamps(timestamps, false)?;
         let permission = baseline::permission(permission)?;
         view.push(permission.clone(), generated);
-        let rule = permission.as_object().expect("normalized permission");
-        let action = match rule.get("action").and_then(Value::as_str) {
-            Some("network:request") => Action::Network,
-            Some("credential:use") => Action::Credential,
-            Some("gateway:risky_route") => Action::RiskyRoute,
-            Some("gateway:request") => Action::Gateway,
-            // These accepted actions cannot be requested through this API.
-            Some("file:read" | "file:write" | "subprocess:exec") => return Ok(()),
-            _ => return Err(invalid("unknown or missing permission action")),
-        };
-        let resource = string(
-            rule.get("resource")
-                .ok_or_else(|| invalid("permission needs resource"))?,
-            "resource",
-        )?
-        .to_owned();
-        let effect = if rule.get("effect").and_then(Value::as_str) == Some("budget") {
-            RuleEffect::Budget(positive_integer(
-                rule.get("budget")
-                    .ok_or_else(|| invalid("budget effect requires budget"))?,
-                "budget",
-            )?)
-        } else {
-            rule.get("effect")
-                .map(egress_effect)
-                .transpose()?
-                .unwrap_or(RuleEffect::Allow)
-        };
-        let reporting_budget = rule
-            .get("budget")
-            .filter(|value| !value.is_null())
-            .map(|value| {
-                value
-                    .to_string()
-                    .parse::<BigInt>()
-                    .expect("normalized permission budget is an integer")
-            });
-        let inferred = match rule
-            .get("tier")
-            .map(|value| string(value, "tier"))
-            .transpose()?
-            .unwrap_or("explicit")
-        {
-            "explicit" => false,
-            "inferred" => true,
-            _ => return Err(invalid("invalid permission tier")),
-        };
-        let mut condition = Condition::default();
-        if let Some(value) = rule.get("condition").filter(|value| !value.is_null()) {
-            let fields = object(value, "condition")?;
-            // Host compilation extracts empty-condition exact rules into
-            // simple sets before validation; hand-authored IAM retains them.
-            condition.present = true;
-            for (key, value) in fields {
-                if value.is_null() {
-                    continue;
-                }
-                match key.as_str() {
-                    "agent" => condition.agent = Some(string(value, key)?.to_owned()),
-                    "method" => condition.methods = Some(string_list(value, key)?),
-                    "path_prefix" => condition.path_prefix = Some(string(value, key)?.to_owned()),
-                    "port" => {
-                        let values = value
-                            .as_array()
-                            .cloned()
-                            .unwrap_or_else(|| vec![value.clone()]);
-                        if values.is_empty() {
-                            return Err(invalid("port list must not be empty"));
-                        }
-                        condition.ports = Some(
-                            values
-                                .iter()
-                                .map(|value| {
-                                    let port = positive_integer(value, "port")?;
-                                    u16::try_from(port)
-                                        .map_err(|_| invalid("port must be from 1 to 65535"))
-                                })
-                                .collect::<Result<Vec<_>>>()?,
-                        );
-                    }
-                    "credential" => condition.credentials = Some(string_list(value, key)?),
-                    "content_type" => condition.content_type = Some(string(value, key)?.to_owned()),
-                    "tactics" => condition.tactics = Some(string_array(value, key)?),
-                    "enables" => condition.enables = Some(string_array(value, key)?),
-                    "irreversible" => condition.irreversible = Some(boolean(value, key)?),
-                    "account" => condition.accounts = Some(string_list(value, key)?),
-                    "service" => condition.service = Some(string(value, key)?.to_owned()),
-                    "capability" => condition.capability = Some(string(value, key)?.to_owned()),
-                    _ => {
-                        return Err(unsupported(format!(
-                            "policy condition is not implemented: {key}"
-                        )));
-                    }
-                }
-            }
-        }
-        self.rules.push(Rule {
-            unknown_credential_prompt: false,
-            action,
-            generated_route: generated,
-            resource,
-            effect,
-            reporting_budget,
-            condition,
-            inferred,
-        });
-        Ok(())
+        self.evaluation
+            .push_permission(&permission, generated, false, unknown_default)
     }
 
-    fn matching(&self, action: Action, context: &Context<'_>, resource: &str) -> Option<&Rule> {
-        let task = self
-            .task
-            .as_ref()
-            .map_or(&[][..], |task| task.rules.as_slice());
-        let task_exact = task.iter().any(|rule| {
-            rule.action == action && rule.exact() && !rule.simple() && rule.resource == resource
-        });
-        let candidates = || {
-            task.iter()
-                .chain(self.rules.iter().filter(|rule| {
-                    !(task_exact && rule.exact() && !rule.simple() && rule.resource == resource)
-                }))
-                .filter(|rule| rule.action == action)
-                .filter(|rule| !(context.recognized_credential && rule.unknown_credential_prompt))
-        };
-        let matches = |rule: &&Rule, agent: bool, exact: bool, port_only: bool| {
-            !rule.inferred
-                && rule.exact() == exact
-                && rule.condition.agent.is_some() == agent
-                && (!port_only || rule.condition.ports.is_some())
-                && (if exact {
-                    rule.resource == resource
-                } else if action == Action::Gateway {
-                    crate::services::gateway_resource_matches(resource, &rule.resource)
-                } else {
-                    resource_matches(resource, &rule.resource)
-                })
-                && rule.condition.matches(context)
-        };
-        if context.agent.is_some_and(|agent| !agent.is_empty()) {
-            if let Some(rule) = candidates().find(|rule| matches(rule, true, true, false)) {
-                return Some(rule);
-            }
-            if let Some(rule) = candidates().find(|rule| matches(rule, true, false, false)) {
-                return Some(rule);
-            }
-        }
-        if let Some(rule) = candidates().find(|rule| matches(rule, false, true, true)) {
-            return Some(rule);
-        }
-        for effect in [Effect::Deny, Effect::Prompt, Effect::Allow] {
-            if let Some(rule) = candidates().find(|rule| {
-                rule.simple() && rule.resource == resource && effect_of(rule.effect) == effect
-            }) {
-                return Some(rule);
-            }
-        }
-        candidates()
-            .find(|rule| !rule.simple() && matches(rule, false, true, false))
-            .or_else(|| candidates().find(|rule| matches(rule, false, false, false)))
+    fn task_evaluation(&self) -> Option<&Evaluation> {
+        self.task.as_ref().map(|task| &task.evaluation)
     }
 
-    /// `now_ms` is epoch milliseconds. A lookup with consume=false counts one
-    /// evaluation while leaving the budget counters unchanged.
     pub fn evaluate(
         &self,
         request: NetworkRequest<'_>,
@@ -1559,26 +1072,17 @@ impl Policy {
         consume: bool,
         run: Option<&crate::host_runs::AgentRun>,
     ) -> Result<Decision> {
-        if request.port == Some(0) {
-            return Err(invalid("port must be from 1 to 65535"));
-        }
-        self.evaluations.fetch_add(1, Ordering::Relaxed);
-        if !now_ms.is_finite() {
-            return Err(invalid("budget timestamp must be finite"));
-        }
-        if let Some((name, _)) = self.list_files.iter().find(|(_, list)| {
-            list.applies(request.agent)
-                && list
-                    .managed
-                    .as_ref()
-                    .is_some_and(|feed| feed.unavailable(now_ms))
-        }) {
-            return Ok(Decision {
-                effect: Effect::Deny,
-                matched_resource: Some(format!("${name}")),
-                budget_remaining: None,
-            });
-        }
+        let unavailable = self
+            .list_files
+            .iter()
+            .find(|(_, list)| {
+                list.applies(request.agent)
+                    && list
+                        .managed
+                        .as_ref()
+                        .is_some_and(|feed| feed.unavailable(now_ms))
+            })
+            .map(|(name, _)| name.as_str());
         let canonical_host = self
             .list_files
             .values()
@@ -1589,120 +1093,23 @@ impl Policy {
             host: canonical_host.as_deref().unwrap_or(request.host),
             ..request
         };
-        let context = Context {
-            agent: request.agent,
-            port: request.port,
-            method: request.method,
-            path: request.path,
-            ..Default::default()
-        };
-        let Some(rule) = self
-            .matching(Action::Network, &context, &format!("{}/*", request.host))
-            .or_else(|| self.matching(Action::Network, &context, "*"))
-        else {
-            return Ok(Decision {
-                effect: Effect::Deny,
-                matched_resource: None,
-                budget_remaining: None,
-            });
-        };
-        let delegated = matches!(rule.effect, RuleEffect::Prompt)
-            && run.is_some_and(|run| self.delegated_network(run, request));
-        let decision = Decision {
-            effect: if delegated {
-                Effect::Allow
-            } else {
-                effect_of(rule.effect)
-            },
-            matched_resource: Some(rule.resource.clone()),
-            budget_remaining: None,
-        };
-        if !delegated && !matches!(rule.effect, RuleEffect::Allow | RuleEffect::Budget(_)) {
-            return Ok(decision);
-        }
-        let action = if request.method.eq_ignore_ascii_case("CONNECT") {
-            "network:connect"
-        } else {
-            "network:request"
-        };
-        let mut limits = Vec::new();
-        if let RuleEffect::Budget(rate) = rule.effect {
-            let host = if rule.condition.ports.is_some() {
-                let port = request.port.expect("matched port condition");
-                if request.host.contains(':') {
-                    format!("[{}]:{port}", request.host)
-                } else {
-                    format!("{}:{port}", request.host)
-                }
-            } else {
-                request.host.to_owned()
-            };
-            limits.push((format!("{action}:{host}"), rate));
-        }
-        if let Some(rate) = self.effective_network_budget() {
-            limits.push((format!("{action}:__global__"), rate));
-        }
-        self.charge(decision, limits, now_ms, consume)
+        self.evaluation.evaluate_with(
+            request,
+            now_ms,
+            consume,
+            self.task_evaluation(),
+            unavailable,
+            |request| run.is_some_and(|run| self.delegated_network(run, request)),
+        )
     }
 
-    fn charge(
-        &self,
-        mut decision: Decision,
-        limits: Vec<(String, u64)>,
-        now_ms: f64,
-        consume: bool,
-    ) -> Result<Decision> {
-        if !now_ms.is_finite() {
-            return Err(invalid("budget timestamp must be finite"));
-        }
-        if limits.is_empty() {
-            return Ok(decision);
-        }
-        let mut budgets = self
-            .budgets
-            .lock()
-            .map_err(|_| invalid("budget state lock poisoned"))?;
-        let mut planned = IndexMap::new();
-        let mut remaining = u64::MAX;
-        for (key, rate) in limits {
-            let tat = *planned
-                .get(&key)
-                .or_else(|| budgets.get(&key))
-                .unwrap_or(&now_ms);
-            let interval = 60000.0 / rate as f64;
-            let burst = (rate / 10).max(1);
-            let offset = interval * burst as f64;
-            if now_ms < tat - offset {
-                decision.effect = Effect::BudgetExceeded;
-                decision.budget_remaining = Some(0);
-                return Ok(decision);
-            }
-            let new_tat = tat.max(now_ms) + interval;
-            let left = ((now_ms - (new_tat - offset)) / interval)
-                .trunc()
-                .max(0.0)
-                .min(burst as f64) as u64;
-            remaining = remaining.min(left);
-            planned.insert(key, new_tat);
-        }
-        if consume {
-            budgets.extend(planned);
-        }
-        decision.budget_remaining = Some(remaining);
-        Ok(decision)
-    }
-
-    /// Credential checks intentionally receive neither agent nor request method.
-    /// Different HMACs of one type share a destination/type counter; network and
-    /// configured aggregate credential budgets do not participate in this path.
     pub fn evaluate_credential(
         &self,
         request: CredentialRequest<'_>,
         now_ms: f64,
     ) -> Result<Decision> {
-        self.evaluate_credential_inner(request, now_ms, false, None)
+        self.evaluate_credential_for_run(request, now_ms, false, None)
     }
-
     pub(crate) fn evaluate_credential_for_run(
         &self,
         request: CredentialRequest<'_>,
@@ -1710,217 +1117,56 @@ impl Policy {
         recognized_credential: bool,
         run: Option<&crate::host_runs::AgentRun>,
     ) -> Result<Decision> {
-        self.evaluate_credential_inner(request, now_ms, recognized_credential, run)
-    }
-
-    fn evaluate_credential_inner(
-        &self,
-        request: CredentialRequest<'_>,
-        now_ms: f64,
-        recognized_credential: bool,
-        run: Option<&crate::host_runs::AgentRun>,
-    ) -> Result<Decision> {
-        self.evaluations.fetch_add(1, Ordering::Relaxed);
-        if !now_ms.is_finite() {
-            return Err(invalid("budget timestamp must be finite"));
-        }
-        let context = Context {
+        self.evaluation.evaluate_credential_with(
+            request,
+            now_ms,
+            self.task_evaluation(),
             recognized_credential,
-            credential_type: request.credential_type,
-            credential_hmac: request.credential_hmac.unwrap_or(""),
-            path: request.path,
-            ..Default::default()
-        };
-        let rule = self
-            .matching(
-                Action::Credential,
-                &context,
-                &format!("{}/*", request.destination),
-            )
-            .or_else(|| self.matching(Action::Credential, &context, "*"));
-        let mut decision = raw_decision(
-            rule,
-            if recognized_credential {
-                Effect::Allow
-            } else {
-                Effect::Prompt
-            },
-        );
-        if decision.effect == Effect::Prompt
-            && run.is_some_and(|run| self.delegated_credential(run, request))
-        {
-            decision.effect = Effect::Allow;
-        }
-        if let Some(Rule {
-            effect: RuleEffect::Budget(rate),
-            ..
-        }) = rule
-        {
-            decision.effect = Effect::Allow;
-            return self.charge(
-                decision,
-                vec![(
-                    format!(
-                        "credential:use:{}:{}",
-                        request.destination, request.credential_type
-                    ),
-                    *rate,
-                )],
-                now_ms,
-                true,
-            );
-        }
-        Ok(decision)
+            || run.is_some_and(|run| self.delegated_credential(run, request)),
+        )
     }
-
-    /// Raw gateway policy effects match the existing PolicyEngine. In particular
-    /// Budget is not charged here; the existing PDP maps it to ERROR for risk.
     pub fn evaluate_risky_route(&self, request: RiskyRouteRequest<'_>) -> Decision {
-        self.evaluations.fetch_add(1, Ordering::Relaxed);
-        let context = Context {
-            service: request.service,
-            agent: Some(request.agent),
-            account: request.account,
-            tactics: request.tactics,
-            enables: request.enables,
-            irreversible: request.irreversible,
-            method: request.method,
-            path: request.path,
-            ..Default::default()
-        };
-        raw_decision(
-            self.matching(Action::RiskyRoute, &context, "*"),
-            Effect::Prompt,
-        )
+        self.evaluation
+            .evaluate_risky_route(request, self.task_evaluation())
     }
-
-    /// Path contributes to the resource only, preserving the shipped missing
-    /// path condition context. The existing gateway PDP maps raw Budget to DENY.
     pub fn evaluate_gateway_request(&self, request: GatewayRequest<'_>) -> Decision {
-        self.evaluations.fetch_add(1, Ordering::Relaxed);
-        let context = Context {
-            service: request.service,
-            capability: request.capability,
-            agent: Some(request.agent),
-            method: request.method,
-            ..Default::default()
-        };
-        raw_decision(
-            self.matching(
-                Action::Gateway,
-                &context,
-                &format!("{}:{}", request.service, request.path),
-            ),
-            Effect::Deny,
-        )
+        self.evaluation
+            .evaluate_gateway_request(request, self.task_evaluation())
     }
-
-    /// Paths that can change this gateway decision. The effect evaluator uses
-    /// these boundaries and calls the ordinary decision function on each
-    /// partition; it does not implement another rule precedence order.
     pub(crate) fn gateway_path_patterns(&self, request: GatewayRequest<'_>) -> (Vec<String>, bool) {
-        let context = Context {
-            service: request.service,
-            capability: request.capability,
-            agent: Some(request.agent),
-            method: request.method,
-            ..Default::default()
-        };
-        let mut unresolved = false;
-        let patterns = self
-            .task
-            .as_ref()
-            .into_iter()
-            .flat_map(|task| &task.rules)
-            .chain(&self.rules)
-            .filter(|rule| {
-                rule.action == Action::Gateway && !rule.inferred && rule.condition.matches(&context)
-            })
-            .filter_map(|rule| {
-                if rule.resource == "*" {
-                    return Some("/**".into());
-                }
-                let Some((service, path)) = rule.resource.split_once(':') else {
-                    unresolved = true;
-                    return None;
-                };
-                glob(&request.service.to_lowercase(), &service.to_lowercase())
-                    .then(|| path.to_owned())
-            })
-            .collect();
-        (patterns, unresolved)
+        self.evaluation
+            .gateway_path_patterns(request, self.task_evaluation())
     }
-
-    /// Risk decisions can differ within a route-admitted operation. Include
-    /// their prefix boundaries in the effect evaluator's existing partition;
-    /// the ordinary risk PDP still decides each cell.
     pub(crate) fn risk_path_patterns(&self) -> Vec<String> {
-        self.task
-            .as_ref()
-            .into_iter()
-            .flat_map(|task| &task.rules)
-            .chain(&self.rules)
-            .filter(|rule| rule.action == Action::RiskyRoute && !rule.inferred)
-            .filter_map(|rule| rule.condition.path_prefix.as_ref())
-            .map(|prefix| format!("{prefix}**"))
-            .collect()
+        self.evaluation.risk_path_patterns(self.task_evaluation())
     }
-
-    /// Mirrors the separate existing addon-enable query without changing the
-    /// network decision or implementing warn/block mode. Required addons resist
-    /// configured bypasses as in the existing engine.
     pub fn network_guard_enabled(&self, request: NetworkRequest<'_>) -> bool {
         self.is_addon_enabled(Addon::NetworkGuard, Some(request.host), request.agent)
     }
-
-    /// Existing source order: domain bypass, task domain bypass, baseline client
-    /// bypass/disable, then baseline/domain/task enabled overrides. This query
-    /// never evaluates permissions or consumes a budget.
     pub fn is_addon_enabled(
         &self,
         addon: Addon,
         domain: Option<&str>,
         client: Option<&str>,
     ) -> bool {
-        let index = addon.index();
-        let required = self.required[index];
-        if let Some(domain) = domain.filter(|domain| !domain.is_empty()) {
-            for entry in &self.domains {
-                if host_matches(domain, &entry.pattern) && entry.bypass[index] {
-                    return required;
-                }
-            }
-            if let Some(task) = &self.task {
-                for entry in &task.domains {
-                    if host_matches(domain, &entry.pattern) && entry.bypass[index] {
-                        return required;
-                    }
-                }
-            }
-        }
-        if let Some(client) = client.filter(|client| !client.is_empty()) {
-            for entry in &self.clients {
-                if client_matches(client, &entry.pattern)
-                    && (entry.bypass[index] || entry.enabled[index] == Some(false))
-                {
-                    return required;
-                }
-            }
-        }
-        let mut enabled = self.enabled[index];
-        if let Some(domain) = domain.filter(|domain| !domain.is_empty()) {
-            for entry in &self.domains {
-                if host_matches(domain, &entry.pattern)
-                    && let Some(value) = entry.enabled[index]
-                {
-                    enabled = value;
-                }
-            }
-        }
-        if let Some(task_enabled) = self.task.as_ref().and_then(|task| task.enabled[index]) {
-            enabled = required || task_enabled;
-        }
-        enabled
+        self.evaluation
+            .is_addon_enabled(addon, domain, client, self.task_evaluation())
+    }
+    pub fn reset_budgets(
+        &self,
+        resource: Option<&Value>,
+    ) -> std::result::Result<(), BudgetResetError> {
+        self.evaluation.reset_budgets(resource)
+    }
+    pub fn budget_stats(&self, now_ms: f64) -> std::result::Result<Value, BudgetStatsError> {
+        self.evaluation.budget_stats(
+            now_ms,
+            self.task_evaluation(),
+            self.baseline
+                .as_ref()
+                .map(|baseline| baseline.value["budgets"].clone())
+                .unwrap_or_else(|| Value::Object(Map::new())),
+        )
     }
 }
 
@@ -2233,69 +1479,6 @@ pub(crate) fn expired_host_entries(document: &Value, now_ms: f64) -> Result<Expi
 
 pub(crate) use safeyolo_python_json::temporal::{expiry_has_offset, parse_expiry};
 
-fn raw_decision(rule: Option<&Rule>, default: Effect) -> Decision {
-    Decision {
-        effect: rule.map_or(default, |rule| match rule.effect {
-            RuleEffect::Budget(_) => Effect::Budget,
-            effect => effect_of(effect),
-        }),
-        matched_resource: rule.map(|rule| rule.resource.clone()),
-        budget_remaining: None,
-    }
-}
-
-fn effect_of(effect: RuleEffect) -> Effect {
-    match effect {
-        RuleEffect::Allow | RuleEffect::Budget(_) => Effect::Allow,
-        RuleEffect::Deny => Effect::Deny,
-        RuleEffect::Prompt => Effect::Prompt,
-    }
-}
-
-fn object<'a>(value: &'a Value, field: &str) -> Result<&'a Map<String, Value>> {
-    value
-        .as_object()
-        .ok_or_else(|| invalid(format!("{field} must be a table")))
-}
-fn string<'a>(value: &'a Value, field: &str) -> Result<&'a str> {
-    value
-        .as_str()
-        .ok_or_else(|| invalid(format!("{field} must be a string")))
-}
-fn string_list(value: &Value, field: &str) -> Result<Vec<String>> {
-    if let Some(value) = value.as_str() {
-        return Ok(vec![value.into()]);
-    }
-    value
-        .as_array()
-        .ok_or_else(|| invalid(format!("{field} must be a string or list")))?
-        .iter()
-        .map(|value| string(value, field).map(str::to_owned))
-        .collect()
-}
-fn string_array(value: &Value, field: &str) -> Result<Vec<String>> {
-    value
-        .as_array()
-        .ok_or_else(|| invalid(format!("{field} must be an array")))?
-        .iter()
-        .map(|value| string(value, field).map(str::to_owned))
-        .collect()
-}
-fn positive_integer(value: &Value, field: &str) -> Result<u64> {
-    value
-        .as_u64()
-        .filter(|value| *value > 0)
-        .ok_or_else(|| invalid(format!("{field} must be a positive integer")))
-}
-fn egress_effect(value: &Value) -> Result<RuleEffect> {
-    match value.as_str() {
-        Some("allow") => Ok(RuleEffect::Allow),
-        Some("deny") => Ok(RuleEffect::Deny),
-        Some("prompt") => Ok(RuleEffect::Prompt),
-        _ => Err(invalid("network egress must be allow, deny or prompt")),
-    }
-}
-
 /// Resolve typed TOML datetimes before converting to JSON. An authored table
 /// resembling serde's private datetime marker must remain an invalid expiry.
 pub(crate) use safeyolo_python_json::document::LargeIntegerContext;
@@ -2555,207 +1738,6 @@ fn normalize_hosts(
         }
     }
     Ok(())
-}
-
-fn canonical_ipv6(address: &str) -> Result<String> {
-    // CPython's IPv6Address retains a nonempty scope verbatim, except '%' or
-    // '/' within the scope. It canonicalizes only the address before '%'.
-    if address.contains('/') {
-        return Err(invalid("invalid IPv6 host"));
-    }
-    let (address, scope) = match address.split_once('%') {
-        Some((address, scope)) if !scope.is_empty() && !scope.contains('%') => {
-            (address, Some(scope))
-        }
-        Some(_) => return Err(invalid("invalid IPv6 scope")),
-        None => (address, None),
-    };
-    let mut address = address
-        .parse::<Ipv6Addr>()
-        .map_err(|_| invalid("invalid IPv6 host"))?
-        .to_string();
-    if let Some(scope) = scope {
-        address.push('%');
-        address.push_str(scope);
-    }
-    Ok(address)
-}
-
-pub(crate) fn split_destination(pattern: &str) -> Result<(String, Option<u16>)> {
-    if !pattern.contains(':') {
-        return Ok((pattern.into(), None));
-    }
-    let (host, port) = if let Some(rest) = pattern.strip_prefix('[')
-        && let Some((host, port)) = rest.split_once("]:")
-    {
-        (canonical_ipv6(host)?, port)
-    } else if pattern.matches(':').count() == 1 {
-        let (host, port) = pattern.rsplit_once(':').unwrap();
-        (host.into(), port)
-    } else {
-        return Ok((canonical_ipv6(pattern)?, None));
-    };
-    if host.is_empty() || port.is_empty() || !port.bytes().all(|byte| byte.is_ascii_digit()) {
-        return Err(invalid("destination must be host:port or [IPv6]:port"));
-    }
-    let port = port
-        .parse::<u16>()
-        .ok()
-        .filter(|port| *port > 0)
-        .ok_or_else(|| invalid("port must be from 1 to 65535"))?;
-    Ok((host, Some(port)))
-}
-
-fn boolean(value: &Value, field: &str) -> Result<bool> {
-    if let Some(value) = value.as_bool() {
-        return Ok(value);
-    }
-    if let Some(value) = value.as_f64() {
-        if value == 0. {
-            return Ok(false);
-        }
-        if value == 1. {
-            return Ok(true);
-        }
-    }
-    if let Some(value) = value.as_str() {
-        match value.to_ascii_lowercase().as_str() {
-            "0" | "off" | "f" | "false" | "n" | "no" => return Ok(false),
-            "1" | "on" | "t" | "true" | "y" | "yes" => return Ok(true),
-            _ => {}
-        }
-    }
-    Err(invalid(format!("{field} must be boolean")))
-}
-
-fn addon_enabled_values(addons: Option<&Value>) -> Result<[Option<bool>; ADDON_COUNT]> {
-    let Some(addons) = addons else {
-        return Ok([None; ADDON_COUNT]);
-    };
-    let addons = object(addons, "addons")?;
-    let mut values = [None; ADDON_COUNT];
-    for (index, name) in ADDON_NAMES.iter().enumerate() {
-        if let Some(config) = addons.get(*name) {
-            let value = object(config, name)?.get("enabled");
-            values[index] = Some(
-                value
-                    .map(|value| boolean(value, "addon enabled"))
-                    .transpose()?
-                    .unwrap_or(true),
-            );
-        }
-    }
-    Ok(values)
-}
-
-fn parse_override(pattern: &str, fields: &Map<String, Value>) -> Result<Override> {
-    Ok(Override {
-        pattern: pattern.into(),
-        bypass: fields
-            .get("bypass")
-            .map(|value| {
-                string_array(value, "bypass")
-                    .map(|values| ADDON_NAMES.map(|name| values.iter().any(|value| value == name)))
-            })
-            .transpose()?
-            .unwrap_or([false; ADDON_COUNT]),
-        enabled: addon_enabled_values(fields.get("addons"))?,
-    })
-}
-fn overrides(value: Option<&Value>) -> Result<Vec<Override>> {
-    let Some(value) = value else {
-        return Ok(Vec::new());
-    };
-    object(value, "overrides")?
-        .iter()
-        .map(|(pattern, value)| parse_override(pattern, object(value, "override")?))
-        .collect()
-}
-pub(crate) fn host_matches(host: &str, pattern: &str) -> bool {
-    let (host, pattern) = (host.to_lowercase(), pattern.to_lowercase());
-    pattern
-        .strip_prefix("*.")
-        .map_or(host == pattern, |suffix| {
-            host == suffix || host.ends_with(&format!(".{suffix}"))
-        })
-}
-fn client_matches(client: &str, pattern: &str) -> bool {
-    if pattern.starts_with("*.") {
-        host_matches(client, pattern)
-    } else {
-        glob(&client.to_lowercase(), &pattern.to_lowercase())
-    }
-}
-fn resource_matches(resource: &str, pattern: &str) -> bool {
-    crate::services::resource_matches(resource, pattern)
-}
-
-/// Python fnmatch semantics for network resource/agent globs: '*' crosses '/',
-/// '?' matches one character, and bracket classes support ranges/negation.
-pub(crate) fn glob(value: &str, pattern: &str) -> bool {
-    let value: Vec<char> = value.chars().collect();
-    let pattern: Vec<char> = pattern.chars().collect();
-    let mut previous = vec![false; value.len() + 1];
-    previous[0] = true;
-    let mut index = 0;
-    while index < pattern.len() {
-        let token = pattern[index];
-        let mut next = vec![false; value.len() + 1];
-        if token == '*' {
-            next[0] = previous[0];
-            for position in 1..=value.len() {
-                next[position] = previous[position] || next[position - 1];
-            }
-        } else {
-            let class = if token == '[' {
-                character_class(&pattern, index)
-            } else {
-                None
-            };
-            for position in 1..=value.len() {
-                let matches = match &class {
-                    Some((end, negate, start)) => {
-                        let mut found = false;
-                        let mut cursor = *start;
-                        while cursor < *end {
-                            if cursor + 2 < *end && pattern[cursor + 1] == '-' {
-                                found |= pattern[cursor] <= value[position - 1]
-                                    && value[position - 1] <= pattern[cursor + 2];
-                                cursor += 3;
-                            } else {
-                                found |= value[position - 1] == pattern[cursor];
-                                cursor += 1;
-                            }
-                        }
-                        found != *negate
-                    }
-                    None => token == '?' || token == value[position - 1],
-                };
-                next[position] = previous[position - 1] && matches;
-            }
-            if let Some((end, _, _)) = class {
-                index = end;
-            }
-        }
-        previous = next;
-        index += 1;
-    }
-    previous[value.len()]
-}
-fn character_class(pattern: &[char], index: usize) -> Option<(usize, bool, usize)> {
-    let mut start = index + 1;
-    let negate = pattern.get(start) == Some(&'!');
-    if negate {
-        start += 1;
-    }
-    let mut end = start;
-    if pattern.get(end) == Some(&']') {
-        end += 1;
-    }
-    while end < pattern.len() && pattern[end] != ']' {
-        end += 1;
-    }
-    (end < pattern.len()).then_some((end, negate, start))
 }
 
 #[cfg(test)]

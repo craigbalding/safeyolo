@@ -2841,6 +2841,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "safeyolo-policy"
+version = "0.1.0"
+dependencies = [
+ "indexmap",
+ "num-bigint 0.4.8",
+ "safeyolo-python-json",
+ "serde",
+ "serde_json",
+ "unicode-normalization",
+]
+
+[[package]]
 name = "safeyolo-project"
 version = "0.1.0"
 dependencies = [
@@ -2902,6 +2914,7 @@ dependencies = [
  "safeyolo-host-executor",
  "safeyolo-inspection",
  "safeyolo-operator-cli",
+ "safeyolo-policy",
  "safeyolo-project",
  "safeyolo-python-json",
  "safeyolo-records",

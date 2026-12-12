@@ -286,6 +286,8 @@ Metadata lives in [`controls.toml`](../tests/blackbox/controls.toml). The [assur
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-service-effect-assessment-py).
 - [tests/proxy_contracts/test_project_adoption.py](../tests/proxy_contracts/test_project_adoption.py#L76) — Native process; Linux/macOS; host identity. Evidence: Owned HTTP origins; real native executable.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-project-adoption-py).
+- [proxy/src/policy/tests.rs](../proxy/src/policy/tests.rs#L38) — Private policy component; no proxy process or network. Evidence: Production rule precedence, delegated prompts, credential scope, addon overrides and atomic shared budgets.
+  Exact identities: [source inventory](#witness-proxy-src-policy-tests-rs).
 - [tests/blackbox/installed_ingress.py::main](../tests/blackbox/installed_ingress.py#L203) — Installed driver; actual backend and identities recorded in its own report. Evidence: Real installed process/guest where the driver boots one; owned endpoints; no assertion that manual execution recurs.
   Selection: default `kvm` section `ingress`.
 - [tests/proxy_contracts/test_agent_api_config.py](../tests/proxy_contracts/test_agent_api_config.py#L64) — Native process; Linux/macOS; host identity. Evidence: Real native policy and scoped API requests.
@@ -337,6 +339,8 @@ Metadata lives in [`controls.toml`](../tests/blackbox/controls.toml). The [assur
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-native-onepassword-cli-py).
 - [tests/proxy_contracts/test_codex_approval_fallback.py](../tests/proxy_contracts/test_codex_approval_fallback.py#L131) — Native process; Linux/macOS; host identity. Evidence: Owned HTTP origins; real native executable.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-codex-approval-fallback-py).
+- [proxy/src/policy/tests.rs](../proxy/src/policy/tests.rs#L38) — Private policy component; no proxy process or network. Evidence: Production rule precedence, delegated prompts, credential scope, addon overrides and atomic shared budgets.
+  Exact identities: [source inventory](#witness-proxy-src-policy-tests-rs).
 - [tests/blackbox/installed_workloads.py::main](../tests/blackbox/installed_workloads.py#L286) — Installed driver; actual backend and identities recorded in its own report. Evidence: Real installed process/guest where the driver boots one; owned endpoints; no assertion that manual execution recurs.
   Selection: default `systrap` section `workloads`; [systrap](../.github/workflows/blackbox.yml) (scheduled/manual; default `systrap` sections); [retained](../.github/workflows/installed-arm64.yml) (conditional CI; default `systrap` sections); default `kvm` section `workloads`.
 - [tests/blackbox/installed_state_transition.py::main](../tests/blackbox/installed_state_transition.py#L503) — Installed driver; actual backend and identities recorded in its own report. Evidence: Real installed process/guest where the driver boots one; owned endpoints; no assertion that manual execution recurs.
@@ -582,6 +586,10 @@ Metadata lives in [`controls.toml`](../tests/blackbox/controls.toml). The [assur
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-circuit-reload-py).
 - [tests/proxy_contracts/test_operator_circuits.py](../tests/proxy_contracts/test_operator_circuits.py#L220) — Native process; Linux/macOS; host identity. Evidence: Owned HTTP origins; real native executable.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-operator-circuits-py).
+- [proxy/src/policy/budgets.rs](../proxy/src/policy/budgets.rs#L196) — Private policy component; no proxy process or network. Evidence: Exact tracker mutation, poisoned-lock refusal and retained destination corpus.
+  Exact identities: [source inventory](#witness-proxy-src-policy-budgets-rs-budgets-tests).
+- [proxy/src/policy/tests.rs](../proxy/src/policy/tests.rs#L38) — Private policy component; no proxy process or network. Evidence: Production rule precedence, delegated prompts, credential scope, addon overrides and atomic shared budgets.
+  Exact identities: [source inventory](#witness-proxy-src-policy-tests-rs).
 - [tests/blackbox/installed_state_transition.py::main](../tests/blackbox/installed_state_transition.py#L503) — Installed driver; actual backend and identities recorded in its own report. Evidence: Real installed process/guest where the driver boots one; owned endpoints; no assertion that manual execution recurs.
   Selection: default `systrap` section `continuity`; [systrap](../.github/workflows/blackbox.yml) (scheduled/manual; default `systrap` sections); [retained](../.github/workflows/installed-arm64.yml) (conditional CI; default `systrap` sections); default `vz` section `continuity`.
 
@@ -2340,6 +2348,37 @@ Selection: phase `proxy` (host); [policy-control](../.github/workflows/proxy-rus
 
 - [`tests/proxy_contracts/test_operator_circuits.py::test_operator_reset_reopens_admission_for_shared_completed_failures`](../tests/proxy_contracts/test_operator_circuits.py#L220)
 - [`tests/proxy_contracts/test_operator_circuits.py::test_circuit_controls_do_not_count_failures`](../tests/proxy_contracts/test_operator_circuits.py#L264)
+
+<a id="witness-proxy-src-policy-budgets-rs-budgets-tests"></a>
+### [`proxy/src/policy/budgets.rs`](../proxy/src/policy/budgets.rs)
+
+Selection: [policy-control](../.github/workflows/proxy-rust.yml) (conditional CI; condition `needs.native-changes.outputs.policy == 'true' && needs.native-changes.outputs.coord != 'true'; step needs.native-changes.outputs.policy_unit_tests == 'true'`); [coord-client](../.github/workflows/proxy-rust.yml) (conditional CI; condition `needs.native-changes.outputs.coord == 'true'; step needs.native-changes.outputs.policy_unit_tests == 'true'`); [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `!cancelled() && needs.native-changes.result == 'success' && needs.native-changes.outputs.reuse_linux != 'true' && needs.recheck-ubuntu.outputs.reuse_linux != 'true' && (needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.guest == 'true' || needs.native-changes.outputs.linux == 'true') && (github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review')); step needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.policy_unit_tests == 'true'`); [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `!cancelled() && needs.native-changes.result == 'success' && needs.native-changes.outputs.reuse_linux != 'true' && needs.recheck-ubuntu.outputs.reuse_linux != 'true' && (needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.guest == 'true' || needs.native-changes.outputs.linux == 'true') && (github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review')); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+
+- [`cargo test --manifest-path proxy/src/policy/Cargo.toml --lib budgets::tests::reset_keeps_other_timestamps_and_does_not_consult_reporting -- --exact`](../proxy/src/policy/budgets.rs#L196)
+- [`cargo test --manifest-path proxy/src/policy/Cargo.toml --lib budgets::tests::invalid_resource_precedes_poisoned_lock_without_exposing_values -- --exact`](../proxy/src/policy/budgets.rs#L248)
+- [`cargo test --manifest-path proxy/src/policy/Cargo.toml --lib budgets::tests::shared_destination_parser_matches_actual_source_forms -- --exact`](../proxy/src/policy/budgets.rs#L278)
+
+<a id="witness-proxy-src-policy-tests-rs"></a>
+### [`proxy/src/policy/tests.rs`](../proxy/src/policy/tests.rs)
+
+Selection: [policy-control](../.github/workflows/proxy-rust.yml) (conditional CI; condition `needs.native-changes.outputs.policy == 'true' && needs.native-changes.outputs.coord != 'true'; step needs.native-changes.outputs.policy_unit_tests == 'true'`); [coord-client](../.github/workflows/proxy-rust.yml) (conditional CI; condition `needs.native-changes.outputs.coord == 'true'; step needs.native-changes.outputs.policy_unit_tests == 'true'`); [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `!cancelled() && needs.native-changes.result == 'success' && needs.native-changes.outputs.reuse_linux != 'true' && needs.recheck-ubuntu.outputs.reuse_linux != 'true' && (needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.guest == 'true' || needs.native-changes.outputs.linux == 'true') && (github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review')); step needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.policy_unit_tests == 'true'`); [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `!cancelled() && needs.native-changes.result == 'success' && needs.native-changes.outputs.reuse_linux != 'true' && needs.recheck-ubuntu.outputs.reuse_linux != 'true' && (needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.guest == 'true' || needs.native-changes.outputs.linux == 'true') && (github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review')); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
+
+- [`cargo test --manifest-path proxy/src/policy/Cargo.toml --lib tests::network_rule_precedence_preserves_agents_ports_simple_denials_and_task_overrides -- --exact`](../proxy/src/policy/tests.rs#L38)
+- [`cargo test --manifest-path proxy/src/policy/Cargo.toml --lib tests::method_and_path_conditions_keep_unicode_case_and_literal_prefix -- --exact`](../proxy/src/policy/tests.rs#L85)
+- [`cargo test --manifest-path proxy/src/policy/Cargo.toml --lib tests::inferred_rules_never_become_authority -- --exact`](../proxy/src/policy/tests.rs#L114)
+- [`cargo test --manifest-path proxy/src/policy/Cargo.toml --lib tests::previews_connect_and_global_limits_keep_separate_atomic_counters -- --exact`](../proxy/src/policy/tests.rs#L130)
+- [`cargo test --manifest-path proxy/src/policy/Cargo.toml --lib tests::task_budget_uses_the_lower_ceiling_and_reset_preserves_global_keys -- --exact`](../proxy/src/policy/tests.rs#L166)
+- [`cargo test --manifest-path proxy/src/policy/Cargo.toml --lib tests::reload_and_clones_retain_the_private_state_and_reset_does_not_reset_evaluations -- --exact`](../proxy/src/policy/tests.rs#L203)
+- [`cargo test --manifest-path proxy/src/policy/Cargo.toml --lib tests::port_and_clock_errors_keep_evaluation_order_and_do_not_spend_budgets -- --exact`](../proxy/src/policy/tests.rs#L219)
+- [`cargo test --manifest-path proxy/src/policy/Cargo.toml --lib tests::unavailable_feeds_deny_before_matching_or_delegation -- --exact`](../proxy/src/policy/tests.rs#L248)
+- [`cargo test --manifest-path proxy/src/policy/Cargo.toml --lib tests::delegation_only_changes_prompt_and_still_charges_the_global_budget -- --exact`](../proxy/src/policy/tests.rs#L267)
+- [`cargo test --manifest-path proxy/src/policy/Cargo.toml --lib tests::recognized_credentials_skip_only_the_unknown_default -- --exact`](../proxy/src/policy/tests.rs#L297)
+- [`cargo test --manifest-path proxy/src/policy/Cargo.toml --lib tests::credential_limits_share_hmacs_and_stay_separate_from_network_and_global_limits -- --exact`](../proxy/src/policy/tests.rs#L338)
+- [`cargo test --manifest-path proxy/src/policy/Cargo.toml --lib tests::gateway_routes_keep_literal_paths_missing_condition_context_and_raw_budgets -- --exact`](../proxy/src/policy/tests.rs#L376)
+- [`cargo test --manifest-path proxy/src/policy/Cargo.toml --lib tests::generated_route_replacement_keeps_authored_rules -- --exact`](../proxy/src/policy/tests.rs#L410)
+- [`cargo test --manifest-path proxy/src/policy/Cargo.toml --lib tests::required_addons_resist_task_domain_and_client_bypasses -- --exact`](../proxy/src/policy/tests.rs#L454)
+- [`cargo test --manifest-path proxy/src/policy/Cargo.toml --lib tests::concurrent_clones_charge_once_under_the_same_lock -- --exact`](../proxy/src/policy/tests.rs#L480)
+- [`cargo test --manifest-path proxy/src/policy/Cargo.toml --lib tests::poisoned_tracker_is_an_explicit_reporting_error -- --exact`](../proxy/src/policy/tests.rs#L507)
 
 <a id="witness-tests-proxy-contracts-test-native-blackbox-lifecycle-py"></a>
 ### [`tests/proxy_contracts/test_native_blackbox_lifecycle.py`](../tests/proxy_contracts/test_native_blackbox_lifecycle.py)

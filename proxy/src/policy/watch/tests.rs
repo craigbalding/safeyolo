@@ -181,8 +181,25 @@ fn native_restoration_observes_saved_lists_without_hiding_later_edits() {
     assert_eq!(times(&live), (60.0, 0.0, 40.0));
     assert!(!live.baseline_files_changed().unwrap());
     assert_eq!(live.native_view(&path).unwrap(), active);
-    assert!(Arc::ptr_eq(&live.budgets, &previous.budgets));
-    assert!(Arc::ptr_eq(&live.evaluations, &previous.evaluations));
+    let evaluations = previous.engine_stats().unwrap()["evaluations"]
+        .as_u64()
+        .unwrap();
+    live.evaluate(
+        crate::policy::NetworkRequest {
+            agent: None,
+            host: "chosen.example",
+            port: None,
+            method: "GET",
+            path: "/",
+        },
+        0.,
+        false,
+    )
+    .unwrap();
+    assert_eq!(
+        previous.engine_stats().unwrap()["evaluations"],
+        evaluations + 1
+    );
 
     // A new edit between observation and restoration/publication is still an
     // external change. Do not absorb it by re-observing lists after the write.
@@ -322,8 +339,7 @@ fn source_mutation_and_task_changes_retain_file_observations_and_state_owners() 
         .unwrap();
     assert_eq!(times(&changed), times(&policy));
     assert_eq!(changed.baseline_path, policy.baseline_path);
-    assert!(Arc::ptr_eq(&changed.budgets, &policy.budgets));
-    assert!(Arc::ptr_eq(&changed.evaluations, &policy.evaluations));
+
     assert!(Arc::ptr_eq(
         &changed.task.as_ref().unwrap().baseline,
         &policy.task.as_ref().unwrap().baseline
