@@ -35,13 +35,16 @@ def input_template(tmp_path_factory, request):
     tmp_path = tmp_path_factory.mktemp(f"native-input-{request.param}")
     source = tmp_path / "source"
     (source / "scripts").mkdir(parents=True)
-    for name in ("select_blackbox_artifacts.py", "build_host_packages.py", "native_package.sh", "build_guest_command.sh"):
+    for name in ("select_blackbox_artifacts.py", "build_host_packages.py", "native_package.sh", "build_guest_command.sh", "select_ci_checks.py"):
         shutil.copy2(ROOT / "scripts" / name, source / "scripts" / name)
     for tree in ("proxy", "guest/command"):
         (source / tree).mkdir(parents=True)
         shutil.copy2(ROOT / tree / "Cargo.lock", source / tree / "Cargo.lock")
     (source / "tools").mkdir()
     shutil.copy2(ROOT / "tools/review_evidence.py", source / "tools/review_evidence.py")
+    (source / ".github/workflows").mkdir(parents=True)
+    for workflow in ("proxy-rust.yml", "ci.yml", "guest-test-inputs.yml"):
+        shutil.copy2(ROOT / ".github/workflows" / workflow, source / ".github/workflows" / workflow)
     (source / ".gitignore").write_text("__pycache__/\nproxy/target/\nguest/command/target/\n")
     for command in (("git", "init", "-q"), ("git", "add", "."),
                     ("git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test",
@@ -54,7 +57,9 @@ def input_template(tmp_path_factory, request):
     rustc = tools / "rustc"
     rustc.write_text("#!/bin/sh\nprintf 'rustc 1.94.0\\nhost: fixture-native\\n'\n")
     rustc.chmod(0o755)
-    (tools / "python3").symlink_to(sys.executable)
+    python = tools / "python3"
+    python.write_text('#!/bin/sh\nexec ' + shlex.quote(sys.executable) + ' "$@"\n')
+    python.chmod(0o755)
     gh = tools / "gh"
     gh.write_text(
         f"#!{sys.executable}\nimport json, os, pathlib, sys\n"
@@ -70,7 +75,7 @@ def input_template(tmp_path_factory, request):
     gh.chmod(0o755)
     environment = dict(os.environ, BASH_ENV=os.devnull, PATH=f"{tools}:{os.environ['PATH']}",
                        GITHUB_REPOSITORY=selection.REPOSITORY, GITHUB_RUN_ID="10", GITHUB_RUN_ATTEMPT="1",
-                       GITHUB_WORKFLOW_REF=f"{selection.REPOSITORY}/.github/workflows/ci.yml@refs/heads/master",
+                       GITHUB_WORKFLOW_REF=f"{selection.REPOSITORY}/{selection.HOST_WORKFLOW}@refs/heads/master",
                        GITHUB_JOB="build", RUNNER_NAME="producer", GITHUB_OUTPUT=str(tmp_path / "outputs"),
                        API_ROUTES=str(tmp_path / "api.json"), ARTIFACT_ZIP=str(tmp_path / "artifact.zip"),
                        API_CALLS=str(tmp_path / "api-calls"), SAFEYOLO_BUILD_REVISION=revision,
@@ -112,7 +117,7 @@ def input_template(tmp_path_factory, request):
     shutil.rmtree(directory)
     arch = environment["INPUT_PLATFORM"].split("-")[1]
     name = f"linux-{kind}-{arch}-production"
-    run_record = {"id": 10, "head_sha": revision, "head_branch": "master", "path": ".github/workflows/ci.yml",
+    run_record = {"id": 10, "head_sha": revision, "head_branch": "master", "path": selection.HOST_WORKFLOW,
                   "event": "schedule", "run_attempt": 1, "status": "completed", "conclusion": "success",
                   "head_repository": {"full_name": selection.REPOSITORY}}
     job = {"id": 100, "name": f"guest-inputs ({arch}) / build", "runner_name": "producer",
@@ -483,6 +488,10 @@ def test_guest_producer_zip_members_allow_reuse_or_legacy_build(inputs, tmp_path
     ("proxy", "proxy/component-tests/circuits/config.rs", True),
     ("proxy", "proxy/src/circuits/config.rs", False),
     ("proxy", "docs/AGENTS.md", False),
+    ("proxy", "scripts/select_native_checks.sh", True),
+    ("proxy", "scripts/cargo_with_space.sh", False),
+    ("proxy", ".github/workflows/proxy-rust.yml", True),
+    ("proxy", ".github/workflows/guest-test-inputs.yml", False),
     ("coord", "proxy/coord-timeline/src/monitor.css", False),
     ("coord", "proxy/coord-timeline/src/schema.sql", False),
     ("coord", "proxy/src/policy/budgets.rs", True),
@@ -497,7 +506,18 @@ def test_fresh_candidate_tests_reuse_only_matching_runtime_inputs(inputs, kind, 
     data = inputs
     changed = data["source"] / path
     changed.parent.mkdir(parents=True, exist_ok=True)
-    changed.write_text("candidate input\n")
+    if path == selection.HOST_WORKFLOW:
+        workflow = yaml.safe_load(changed.read_text())
+        step = next(step for step in workflow["jobs"]["policy-control"]["steps"]
+                    if step.get("name") == "Test native policy matching and gateway boundaries")
+        step["run"] += " --strict-markers"
+        changed.write_text(yaml.safe_dump(workflow))
+    elif path == ".github/workflows/guest-test-inputs.yml":
+        workflow = yaml.safe_load(changed.read_text())
+        workflow["jobs"]["build"]["env"]["CARGO_PROFILE_RELEASE_LTO"] = "thin"
+        changed.write_text(yaml.safe_dump(workflow))
+    else:
+        changed.write_text("candidate input\n")
     for arguments in (("git", "add", "."), ("git", "-c", "user.name=Fixture",
                       "-c", "user.email=fixture@example.test", "commit", "-qm", "candidate")):
         result = run(*arguments, cwd=data["source"])
@@ -616,6 +636,8 @@ def test_host_process_workflow_runs_candidate_assertions_without_cargo_or_builds
     ("coord", "raw-host"), ("proxy", "raw-host"),
     ("coord", "raw-host-then-scheduled"), ("proxy", "raw-host-then-scheduled"),
     ("proxy", "dedicated-push"),
+    ("proxy", "dedicated-push-test-interpreter"),
+    ("proxy", "dedicated-push-build-change"),
 ])
 def test_matching_runtime_skips_raw_pushes_and_keeps_qualified_producers(inputs, kind, availability):
     data = inputs
@@ -623,7 +645,7 @@ def test_matching_runtime_skips_raw_pushes_and_keeps_qualified_producers(inputs,
     host_name = data["artifact"]["name"]
     selected_name = host_name.replace("-host-", f"-{kind}-")
     data["routes"][f"{prefix}/actions/artifacts?name={selected_name}&per_page=100"] = [{"artifacts": []}]
-    if availability == "dedicated-push":
+    if availability.startswith("dedicated-push"):
         data["artifact"]["name"] = selected_name
         data["routes"][f"{prefix}/actions/artifacts?name={host_name}&per_page=100"] = [{"artifacts": []}]
         data["routes"][f"{prefix}/actions/artifacts?name={selected_name}&per_page=100"] = [{"artifacts": [data["artifact"]]}]
@@ -635,6 +657,19 @@ def test_matching_runtime_skips_raw_pushes_and_keeps_qualified_producers(inputs,
                                     if name in selection.native_input_files(kind)}
         data["payload"] = {name: content for name, content in data["payload"].items()
                            if name in selection.native_input_files(kind)}
+        if availability != "dedicated-push":
+            path = data["source"] / selection.HOST_WORKFLOW
+            workflow = yaml.safe_load(path.read_text())
+            step_name = ("Install the candidate contract tests" if availability.endswith("interpreter")
+                         else "Build only the affected host API and CLI")
+            step = next(step for step in workflow["jobs"]["project-contracts"]["steps"] if step.get("name") == step_name)
+            step["run"] = (step["run"].replace('echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"\n', '')
+                           if availability.endswith("interpreter") else step["run"] + "\nprintf 'changed producer recipe'\n")
+            path.write_text(yaml.safe_dump(workflow))
+            run("git", "add", ".", cwd=data["source"], check=True)
+            run("git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-qm", "consumer setup or producer change",
+                cwd=data["source"], check=True)
+            data["environment"]["SAFEYOLO_BUILD_REVISION"] = run("git", "rev-parse", "HEAD", cwd=data["source"]).stdout.strip()
     else:
         raw = {**data["artifact"], "id": 2,
                "workflow_run": {**data["artifact"]["workflow_run"], "id": 20}}
@@ -648,11 +683,11 @@ def test_matching_runtime_skips_raw_pushes_and_keeps_qualified_producers(inputs,
                  "--revision", data["environment"]["SAFEYOLO_BUILD_REVISION"], "--branch", "master",
                  "--output", str(data["directory"]), cwd=data["source"], env=data["environment"])
     assert result.returncode == 0, result.stderr
-    reused = availability != "raw-host"
+    reused = availability not in {"raw-host", "dedicated-push-build-change"}
     assert Path(data["environment"]["GITHUB_OUTPUT"]).read_text() == f"reused={str(reused).lower()}\n"
     calls = Path(data["environment"]["API_CALLS"]).read_text()
     assert "/artifacts/2/zip" not in calls
-    assert ("/artifacts/1/zip" in calls) == reused
+    assert ("/artifacts/1/zip" in calls) == (availability != "raw-host")
     if reused:
         assert {path.name for path in data["directory"].iterdir()} == {*selection.native_input_files(kind), selection.INPUT_RECEIPT}
         assert (data["directory"] / selection.INPUT_RECEIPT).read_bytes() == data["payload"][selection.INPUT_RECEIPT]
@@ -805,7 +840,7 @@ def test_project_test_edit_reuses_runtime_or_builds_only_its_host_callers(inputs
 
 @pytest.mark.parametrize("availability", ["match", "empty", "failed-parent", "pull-request", "changed-budget"])
 @pytest.mark.parametrize("input_template", ["host"], indirect=True)
-@pytest.mark.parametrize("contract", ["budget", "circuit"])
+@pytest.mark.parametrize("contract", ["budget", "circuit", "matching"])
 def test_policy_runtime_reuses_only_the_qualified_proxy(inputs, availability, contract):
     data = inputs
     workflow = yaml.safe_load((ROOT / ".github/workflows/proxy-rust.yml").read_text())
@@ -815,24 +850,30 @@ def test_policy_runtime_reuses_only_the_qualified_proxy(inputs, availability, co
         "github.event_name == 'push' && github.ref_name == github.event.repository.default_branch && "
         "steps.policy_build.outcome == 'success'"
     )
+    matching = contract == "matching"
+    data["environment"]["POLICY_MATCHING"] = str(matching).lower()
     producer = dict(data["environment"], GITHUB_JOB="policy-control",
                     GITHUB_WORKFLOW_REF=f"{selection.REPOSITORY}/{selection.HOST_WORKFLOW}@refs/heads/master")
     built = data["source"] / "proxy/target/release"
     built.mkdir(parents=True)
     (built / "safeyolo-proxy").write_bytes(data["payload"]["safeyolo-proxy"])
+    if matching:
+        (built / "safeyolo").write_bytes(data["payload"]["safeyolo"])
     result = run("bash", "-eo", "pipefail", "-c", record["run"], cwd=data["source"], env=producer)
     assert result.returncode == 0, result.stderr
-    upload = next(step for step in steps if step.get("with", {}).get("name") ==
-                  "linux-policy-proxy-amd64-production")
-    assert upload["if"] == "steps.policy_receipt.outcome == 'success'"
+    name = "linux-proxy-amd64-production" if matching else "linux-policy-proxy-amd64-production"
+    upload = next(step for step in steps if step.get("with", {}).get("name") == name)
+    assert "steps.policy_receipt.outcome == 'success'" in upload["if"]
     data["payload"] = {Path(path).name: (data["source"] / path).read_bytes()
                        for path in upload["with"]["path"].splitlines()}
-    assert set(data["payload"]) == {"safeyolo-proxy", selection.INPUT_RECEIPT}
+    binaries = {"safeyolo", "safeyolo-proxy"} if matching else {"safeyolo-proxy"}
+    assert set(data["payload"]) == {*binaries, selection.INPUT_RECEIPT}
     data["receipt"] = json.loads(data["payload"][selection.INPUT_RECEIPT])
     shutil.rmtree(built)
-    name = "linux-policy-proxy-amd64-production"
-    for other in ("host", "proxy"):
-        other_name = name.replace("-policy-proxy-", f"-{other}-")
+    for other in ("host", "policy-proxy", "proxy"):
+        other_name = f"linux-{other}-amd64-production"
+        if other_name == name:
+            continue
         data["routes"][f"repos/{selection.REPOSITORY}/actions/artifacts?name={other_name}&per_page=100"] = [
             {"artifacts": []},
         ]
@@ -842,15 +883,16 @@ def test_policy_runtime_reuses_only_the_qualified_proxy(inputs, availability, co
     ]
     data["producer"].update(path=selection.HOST_WORKFLOW, event="push")
     data["job"]["name"] = "Affected proxy control contracts"
-    assert data["receipt"]["kind"] == "policy-proxy"
+    assert data["receipt"]["kind"] == ("proxy" if matching else "policy-proxy")
     assert data["receipt"]["platform"] == "linux-amd64"
-    assert set(data["receipt"]["files"]) == {"safeyolo-proxy"}
+    assert set(data["receipt"]["files"]) == binaries
     if availability == "failed-parent":
         data["producer"]["conclusion"] = "failure"
     if availability == "pull-request":
         data["producer"]["event"] = "pull_request"
     path = ("proxy/src/policy/budgets.rs" if availability == "changed-budget" else
             "tests/proxy_contracts/test_agent_api_budgets.py" if contract == "budget" else
+            "tests/proxy_contracts/test_gateway_scope.py" if matching else
             "tests/proxy_contracts/test_circuit_reload.py")
     changed = data["source"] / path
     changed.parent.mkdir(parents=True, exist_ok=True)
@@ -867,16 +909,18 @@ def test_policy_runtime_reuses_only_the_qualified_proxy(inputs, availability, co
     assert Path(data["environment"]["GITHUB_OUTPUT"]).read_text() == f"reused={str(selected).lower()}\n"
     assert ("/artifacts/1/zip" in Path(data["environment"]["API_CALLS"]).read_text()) == selected
     if selected:
-        stage = next(step for step in steps if step.get("name") == "Stage the verified production proxy")
+        stage = next(step for step in steps if step.get("name") == "Stage the verified host executables")
         result = run("bash", "-eo", "pipefail", "-c", stage["run"], cwd=data["source"], env=data["environment"])
         assert result.returncode == 0, result.stderr
         staged = data["source"] / "proxy/target/release"
-        assert [path.name for path in staged.iterdir()] == ["safeyolo-proxy"]
-        assert (staged / "safeyolo-proxy").read_bytes() == data["payload"]["safeyolo-proxy"]
+        assert {path.name for path in staged.iterdir()} == binaries
+        for name in binaries:
+            assert (staged / name).read_bytes() == data["payload"][name]
     build = next(step for step in steps if step.get("id") == "policy_build")
     condition = build["if"].replace("steps.policy_runtime.outputs.reused", f"'{str(selected).lower()}'")
     condition = condition.replace("needs.native-changes.outputs.policy_tests", repr(str(contract == "budget").lower()))
     condition = condition.replace("needs.native-changes.outputs.circuit_tests", repr(str(contract == "circuit").lower()))
+    condition = condition.replace("needs.native-changes.outputs.policy_matching_tests", repr(str(matching).lower()))
     stub = data["source"] / "scripts/cargo_with_space.sh"
     stub.write_text('#!/bin/bash\nprintf "%s\\n" "$@" > "$RUNNER_TEMP/compiler-args"\n')
     stub.chmod(0o755)
@@ -889,7 +933,7 @@ def test_policy_runtime_reuses_only_the_qualified_proxy(inputs, availability, co
     else:
         assert compiler_args.read_text().splitlines() == [
             "build", "--release", "--locked", "--manifest-path", "proxy/Cargo.toml",
-            "--bin", "safeyolo-proxy", "--message-format=json",
+            "--bin", "safeyolo-proxy", *(["--bin", "safeyolo"] if matching else []), "--message-format=json",
         ]
 
 

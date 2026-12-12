@@ -46,6 +46,30 @@ jobs:
           git show "$BASE:scripts/select_ci_checks.py" |
             python3 -I - --event pull_request --base "$BASE" --head "$HEAD" --output /dev/null
 
+      - name: Check whether native workflow parsing is needed
+        id: workflow-parser
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          EVENT: ${{ github.event_name }}
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          test -n "$EXPECTED_HEAD" && test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          selection=$(python3 scripts/select_ci_checks.py --event "$EVENT" --base "$BASE" --head "$EXPECTED_HEAD" --output /dev/null)
+          python3 -c 'import json, sys; print("changed=" + str(json.load(sys.stdin)["native_workflow_changed"]).lower())' <<< "$selection" >> "$GITHUB_OUTPUT"
+
+      - name: Install uv for workflow selection
+        if: steps.workflow-parser.outputs.changed == 'true'
+        uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
+        with:
+          version: "0.12.8"
+          prune-cache: true
+
+      - name: Install the workflow parser
+        if: steps.workflow-parser.outputs.changed == 'true'
+        run: |
+          uv sync --frozen --only-group ci-selection --python 3.12
+          echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
+
       - name: Select affected checks
         id: select
         env:

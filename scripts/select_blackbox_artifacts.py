@@ -60,7 +60,42 @@ def same_runtime_source(producer: str, candidate: str, kind: str, *, with_guest_
     paths = COORD_INPUT_PATHS if kind == "coord" else ()
     if with_guest_coord:
         paths = (*paths, "scripts/build_guest_command.sh")
-    return source_tree(ROOT, producer, tests=False, paths=paths, ignore_component_tests=True) == source_tree(ROOT, candidate, tests=False, paths=paths, ignore_component_tests=True)
+    # These tools select and test binaries; they are not compiled or embedded.
+    # Workflow build setup is compared separately for the recorded producer.
+    excluded = (HOST_WORKFLOW, ".github/workflows/ci.yml", ".github/workflows/guest-test-inputs.yml",
+                "pyproject.toml", "uv.lock", "scripts/select_native_checks.sh",
+                "scripts/select_ci_checks.py", "scripts/select_blackbox_artifacts.py",
+                "tools/reuse_native_validation.py", "proxy/component-tests")
+    options = {"tests": False, "paths": paths, "exclude_paths": excluded}
+    return source_tree(ROOT, producer, **options) == source_tree(ROOT, candidate, **options)
+
+
+def same_producer_recipe(producer: str, candidate: str, producer_record: dict) -> bool:
+    """Match the recorded build job and its reusable workflow inputs."""
+    if str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
+    from scripts.select_ci_checks import native_job_recipe, read_native_workflow
+
+    workflow = producer_record["workflow"]
+    key = producer_record.get("job_key")
+    if not key:
+        return False
+    recipes = []
+    for revision in (producer, candidate):
+        definition = read_native_workflow(revision, workflow)
+        if key not in definition["jobs"]:
+            # Reusable jobs retain GITHUB_JOB from the called workflow.
+            if workflow != HOST_WORKFLOW or key not in {"build", "macos-host"}:
+                return False
+            caller = definition["jobs"].get("guest-inputs")
+            if caller is None or caller.get("uses") != "./.github/workflows/guest-test-inputs.yml":
+                return False
+            caller = native_job_recipe(definition, "guest-inputs")
+            definition = read_native_workflow(revision, ".github/workflows/guest-test-inputs.yml")
+            recipes.append((caller, native_job_recipe(definition, key)))
+        else:
+            recipes.append(native_job_recipe(definition, key))
+    return recipes[0] == recipes[1]
 
 
 
@@ -391,7 +426,7 @@ def is_raw_native_push_archive(run: dict, kind: str) -> bool:
     return run["path"] == HOST_WORKFLOW and run["event"] == "push" and kind in {"host", "guest"}
 
 
-def reuse_guest_coord(directory: Path, identity: dict, branch: str) -> bool:
+def reuse_guest_coord(directory: Path, identity: dict, branch: str, candidate_revision: str) -> bool:
     """Select qualified guest Coord bytes from the chosen host Coord's source."""
     name = f"linux-guest-{identity['platform'].rsplit('-', 1)[1]}-{identity['profile']}"
     artifacts = [artifact for artifact in pages(f"actions/artifacts?name={name}&per_page=100", "artifacts")
@@ -412,6 +447,9 @@ def reuse_guest_coord(directory: Path, identity: dict, branch: str) -> bool:
                 continue
             if not verify_native_input(staging, identity, branch, require_successful_run=True,
                                        runtime_only=True, guest_coord_only=True):
+                continue
+            if not same_producer_recipe(identity["source_revision"], candidate_revision,
+                                        json.loads((staging / INPUT_RECEIPT).read_bytes())["producer"]):
                 continue
             directory.mkdir()
             for suffix in ("", ".version", ".sha256"):
@@ -480,10 +518,14 @@ def reuse_native_input(directory: Path, identity: dict, branch: str, *, require_
                 return False
             if not verify_native_input(staging, selected_identity, branch, require_successful_run=require_successful_run, runtime_only=runtime_only):
                 return False
+            if runtime_only and not same_producer_recipe(
+                source, identity["source_revision"], json.loads((staging / INPUT_RECEIPT).read_bytes())["producer"],
+            ):
+                continue
             if with_guest_coord:
                 guest_identity = native_input_identity("guest", platform, identity["profile"], identity["source_revision"])
                 guest_identity["source_revision"] = source
-                if not reuse_guest_coord(staging / "guest", guest_identity, branch):
+                if not reuse_guest_coord(staging / "guest", guest_identity, branch, identity["source_revision"]):
                     continue
             directory.mkdir(parents=True, exist_ok=True)
             for name in [*native_input_files(kind), INPUT_RECEIPT]:

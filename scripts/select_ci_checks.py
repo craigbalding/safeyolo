@@ -171,6 +171,119 @@ NATIVE_FILES = {
 }
 
 
+def native_job_recipe(workflow: dict, job_key: str) -> dict:
+    """Keep build setup and commands separate from fresh consumer assertions."""
+    job = workflow["jobs"][job_key]
+    recipe = {key: value for key, value in job.items()
+              if key not in {"name", "needs", "if", "outputs", "permissions", "timeout-minutes", "steps"}}
+    recipe["steps"] = []
+    for step in job.get("steps", []):
+        if step.get("name", "").startswith("Test ") or step.get("name") == "Validate native workflow contracts before build preparation":
+            continue
+        if step.get("name") in {"Install the candidate contract tests", "Install the candidate process tests"}:
+            # Selecting the prepared test interpreter does not change Rust outputs.
+            step = step | {"run": "\n".join(line for line in step.get("run", "").splitlines()
+                                           if line != 'echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"')}
+        recipe["steps"].append(step)
+    return {"workflow": {key: value for key, value in workflow.items() if key != "jobs"}, "job": recipe}
+
+
+def native_consumer_checks(key: str, old: dict, new: dict, changed_recipe: bool) -> dict[str, bool] | None:
+    """Map changed native jobs to their existing contract consumers."""
+    if key == "native-changes":
+        # The required general CI selector controls exercise this job.
+        return {}
+    if key == "native-process-contracts":
+        old_settings = {name: value for name, value in old.items() if name != "steps"}
+        new_settings = {name: value for name, value in new.items() if name != "steps"}
+        old_steps, new_steps = old.get("steps", []), new.get("steps", [])
+        if old_settings == new_settings and len(old_steps) == len(new_steps):
+            changed_steps = [(left.get("name"), right.get("name"))
+                             for left, right in zip(old_steps, new_steps, strict=True) if left != right]
+            setup_step = "Install the candidate process tests"
+            if changed_steps == [(setup_step, setup_step)]:
+                return {"host_tests": True}
+    if key == "policy-control":
+        unit_changes = {
+            flag: True for name, flag in (
+                ("Test the affected policy implementation", "policy_unit_tests"),
+                ("Test the affected circuit implementation", "circuit_unit_tests"),
+            ) if [step for step in old.get("steps", []) if step.get("name") == name] != [
+                step for step in new.get("steps", []) if step.get("name") == name
+            ]
+        }
+        return dict.fromkeys(("policy", "policy_tests", "circuit_tests", "policy_matching_tests"), True) | unit_changes | {
+            "policy_source": changed_recipe,
+        }
+    if key == "project-contracts":
+        selected = {"project": True, "project_source": changed_recipe, "project_tests": True}
+        matching = "Test native policy matching and gateway boundaries with project inputs"
+        if [step for step in old.get("steps", []) if step.get("name") == matching] != [
+            step for step in new.get("steps", []) if step.get("name") == matching
+        ]:
+            selected["policy_matching_tests"] = True
+        return selected
+    if key in {"focused-pr", "coord-client"} and not changed_recipe:
+        old_steps = {step.get("name"): step for step in old["steps"]}
+        new_steps = {step.get("name"): step for step in new["steps"]}
+        if len(old_steps) == len(old["steps"]) and len(new_steps) == len(new["steps"]):
+            changed_steps = {name for name in old_steps.keys() | new_steps.keys()
+                             if old_steps.get(name) != new_steps.get(name)}
+            matching_steps = {"Test native policy matching and gateway boundaries after a shared build",
+                              "Test mixed policy matching and gateway boundaries"}
+            if changed_steps <= matching_steps | {"Validate native workflow contracts before build preparation"}:
+                return {"policy": True, "policy_matching_tests": True} if changed_steps & matching_steps else {}
+    return None
+
+
+def read_native_workflow(revision: str, path: str) -> dict:
+    """Read a complete workflow definition from its recorded Git source."""
+    import yaml
+
+    result = subprocess.run(["git", "show", f"{revision}:{path}"], capture_output=True, check=False)
+    if result.returncode != 0:
+        raise ValueError(f"cannot read native workflow at {revision}: {path}")
+    try:
+        workflow = yaml.safe_load(result.stdout)
+    except yaml.YAMLError as error:
+        raise ValueError(f"malformed native workflow at {revision}: {path}") from error
+    if not isinstance(workflow, dict) or not isinstance(workflow.get("jobs"), dict):
+        raise ValueError(f"unclassified native workflow structure at {revision}: {path}")
+    return workflow
+
+
+def native_workflow_checks(base: str, head: str, event: str) -> dict[str, bool]:
+    """Exercise changed consumers; shared setup keeps full native qualification."""
+    if event == "pull_request":
+        base = subprocess.check_output(["git", "merge-base", base, head], text=True).strip()
+    workflows = [read_native_workflow(revision, ".github/workflows/proxy-rust.yml") for revision in (base, head)]
+    full = dict.fromkeys(("rust", "guest", "macos", "linux", "policy_tests", "policy_unit_tests",
+                          "coord_tests", "project_tests", "project_launch_tests"), True)
+    before, after = workflows
+    headers = [{key: value for key, value in workflow.items() if key != "jobs"} for workflow in workflows]
+    changed_headers = {key for key in headers[0].keys() | headers[1].keys()
+                       if headers[0].get(key) != headers[1].get(key)}
+    if changed_headers - {"env", "defaults"}:
+        raise ValueError(f"unclassified native workflow header changes: {sorted(map(str, changed_headers))}")
+    shared = bool(changed_headers)
+    selected = {}
+    for key in before["jobs"].keys() | after["jobs"].keys():
+        old, new = before["jobs"].get(key), after["jobs"].get(key)
+        if old == new:
+            continue
+        if not isinstance(old, dict) or not isinstance(new, dict):
+            raise ValueError(f"unclassified native workflow job addition, removal or structure: {key}")
+        checks = native_consumer_checks(key, old, new, native_job_recipe(before, key) != native_job_recipe(after, key))
+        if checks is not None:
+            selected.update(checks)
+        elif key in {"focused-pr", "macos-pr", "contracts", "guest-inputs", "package-inputs"}:
+            # These existing platform and package jobs own broad native proof.
+            shared = True
+        else:
+            raise ValueError(f"unclassified native workflow job change: {key}")
+    return full | selected if shared else selected
+
+
 def is_native_input(path: str) -> bool:
     """Identify inputs to the existing native builds and contracts."""
     return path in NATIVE_FILES or path.startswith(NATIVE_PREFIXES)
@@ -270,6 +383,13 @@ def main() -> None:
     else:
         parser.exit(1, f"Cannot select CI checks: unsupported event {args.event!r}.\n")
     native_paths = [path for path in paths if is_native_input(path)]
+    workflow_checks = {}
+    if args.native_paths and ".github/workflows/proxy-rust.yml" in native_paths:
+        try:
+            workflow_checks = native_workflow_checks(args.base, args.head, args.event)
+        except ValueError as error:
+            parser.exit(1, f"Cannot select native checks: {error}.\n")
+        native_paths.remove(".github/workflows/proxy-rust.yml")
     if args.native_paths:
         args.native_paths.write_text("".join(f"{path}\n" for path in native_paths),
                                      encoding="utf-8", errors="surrogateescape")
@@ -277,7 +397,9 @@ def main() -> None:
         for name, enabled in result.items():
             output.write(f"{name}={str(enabled).lower()}\n")
     print(json.dumps({"reason": reason, "changed_paths": len(paths),
-                      "native_paths": len(native_paths), "checks": result}, sort_keys=True))
+                      "native_paths": len(native_paths), "checks": result,
+                      "native_workflow_changed": ".github/workflows/proxy-rust.yml" in paths,
+                      "native_workflow_checks": workflow_checks}, sort_keys=True))
 
 
 if __name__ == "__main__":

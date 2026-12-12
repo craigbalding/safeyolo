@@ -19,6 +19,7 @@ if ! projection=$(python3 scripts/select_ci_checks.py --event "$EVENT" --base "$
     --output /dev/null --native-paths "$native_paths"); then
   fail_selection 'cannot determine complete, classified native inputs'
 fi
+python3 -c 'import json, sys; scope=json.load(sys.stdin); print("".join(f"{key}={str(value).lower()}\n" for key,value in scope["native_workflow_checks"].items()), end="")' <<< "$projection" >> "$GITHUB_OUTPUT"
 if [ ! -s "$native_paths" ]; then
   recheck_workflow=.github/workflows/native-validation-recheck.yml
   if [ "$EVENT" = push ] && [ -f "$recheck_workflow" ]; then
@@ -159,6 +160,29 @@ elif [ "$?" -ne 1 ]; then
   echo 'ERROR: changed-path matcher failed' >&2
   exit 2
 fi
+# Match test fixtures that use the same host CLI and proxy.
+# A project fixture also needs its existing scoped Coord inputs.
+matching_fixtures='tests/proxy_contracts/test_(native_network_policy|gateway_scope)[.]py'
+project_fixtures='tests/proxy_contracts/test_(native_project_cli|project_reconciliation|project_adoption|project_lifecycle)[.]py'
+if grep -Eq "^($matching_fixtures)$" "$native_paths"; then
+  echo 'policy_matching_tests=true' >> "$GITHUB_OUTPUT"
+  if grep -Eqv "^($matching_fixtures|$project_fixtures)$" "$native_paths"; then
+    : # Keep the existing rules for product changes and other consumers.
+  elif [ "$?" -eq 1 ]; then
+    if grep -Eq "^($project_fixtures)$" "$native_paths"; then
+      printf '%s\n' 'project=true' 'project_source=false' 'project_tests=true' >> "$GITHUB_OUTPUT"
+    elif [ "$?" -eq 1 ]; then
+      echo 'policy=true' >> "$GITHUB_OUTPUT"
+    else
+      fail_selection 'cannot classify project test inputs'
+    fi
+    exit 0
+  else
+    fail_selection 'cannot classify policy test inputs'
+  fi
+elif [ "$?" -ne 1 ]; then
+  fail_selection 'cannot classify policy test inputs'
+fi
 policy_paths='proxy/src/policy/(budgets|evaluation|error|matching|values)\.rs$|proxy/src/policy\.rs$|tests/proxy_contracts/test_(agent_api_budgets|connect_budgets|operator_budgets)\.py$'
 policy_unit_paths='proxy/src/policy/(budgets|evaluation|error|matching|values|tests)\.rs$'
 coord_source_paths='proxy/coord(-client)?/'
@@ -184,7 +208,7 @@ while IFS= read -r path; do
     */Cargo.toml|*/Cargo.lock|.cargo/*|rust-toolchain*|proxy/rust-toolchain.toml|scripts/rust_build_identity.rs|scripts/cargo_with_space.sh|scripts/native_package.sh|.github/workflows/proxy-rust.yml|.github/workflows/guest-test-inputs.yml)
       full_selection; exit 0 ;;
   esac
-  if [[ "$path" =~ ^($policy_paths|$policy_unit_paths|$circuit_paths|$circuit_unit_paths) ]]; then
+  if [[ "$path" =~ ^($policy_paths|$policy_unit_paths|$circuit_paths|$circuit_unit_paths|$matching_fixtures$) ]]; then
     policy_selected=true
   elif [[ "$path" =~ ^($coord_paths) ]]; then
     coord_selected=true

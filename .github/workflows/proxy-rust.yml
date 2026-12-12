@@ -219,6 +219,30 @@ jobs:
           git show "$BASE:scripts/select_ci_checks.py" |
             python3 -I - --event pull_request --base "$BASE" --head "$HEAD" --output /dev/null
 
+      - name: Check whether native workflow parsing is needed
+        id: workflow-parser
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          EVENT: ${{ github.event_name }}
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          test -n "$EXPECTED_HEAD" && test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          selection=$(python3 scripts/select_ci_checks.py --event "$EVENT" --base "$BASE" --head "$EXPECTED_HEAD" --output /dev/null)
+          python3 -c 'import json, sys; print("changed=" + str(json.load(sys.stdin)["native_workflow_changed"]).lower())' <<< "$selection" >> "$GITHUB_OUTPUT"
+
+      - name: Install uv for workflow selection
+        if: steps.workflow-parser.outputs.changed == 'true'
+        uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
+        with:
+          version: "0.12.8"
+          prune-cache: true
+
+      - name: Install the workflow parser
+        if: steps.workflow-parser.outputs.changed == 'true'
+        run: |
+          uv sync --frozen --only-group ci-selection --python 3.12
+          echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
+
       - name: Select relevant native and platform checks
         id: changes
         env:
@@ -433,7 +457,9 @@ jobs:
           version: "0.12.8"
           prune-cache: true
       - name: Install the candidate process tests
-        run: uv sync --frozen --group dev --python 3.12
+        run: |
+          uv sync --frozen --group dev --python 3.12
+          echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
       - name: Install the pinned Rust toolchain
         working-directory: proxy
         run: |
@@ -536,7 +562,7 @@ jobs:
   policy-control:
     name: Affected proxy control contracts
     needs: native-changes
-    if: needs.native-changes.outputs.policy == 'true' && needs.native-changes.outputs.coord != 'true'
+    if: needs.native-changes.outputs.policy == 'true' && needs.native-changes.outputs.coord != 'true' && needs.native-changes.outputs.rust != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -554,16 +580,31 @@ jobs:
       run: |
         rustup show active-toolchain
         printf 'RUSTUP_TOOLCHAIN=%s\n' "$(rustup show active-toolchain | awk '{print $1}')" >> "$GITHUB_ENV"
-    - name: Locate a verified proxy for policy test-only changes
+    - name: Install uv
+      if: needs.native-changes.outputs.policy_tests == 'true' || needs.native-changes.outputs.circuit_tests == 'true' || needs.native-changes.outputs.policy_matching_tests == 'true'
+      uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
+      with:
+        version: 0.12.8
+        prune-cache: true
+    - name: Install the focused contract test environment
+      if: needs.native-changes.outputs.policy_tests == 'true' || needs.native-changes.outputs.circuit_tests == 'true' || needs.native-changes.outputs.policy_matching_tests == 'true'
+      run: |
+        uv python install 3.12
+        uv sync --frozen --group dev --python 3.12
+        echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
+    - name: Locate verified host executables for policy test-only changes
       id: policy_runtime
       if: >-
         needs.native-changes.outputs.policy_source != 'true' &&
-        (needs.native-changes.outputs.policy_tests == 'true' || needs.native-changes.outputs.circuit_tests == 'true')
+        (needs.native-changes.outputs.policy_tests == 'true' || needs.native-changes.outputs.circuit_tests == 'true' || needs.native-changes.outputs.policy_matching_tests == 'true')
       env:
         GH_TOKEN: ${{ github.token }}
         DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        POLICY_MATCHING: ${{ needs.native-changes.outputs.policy_matching_tests }}
       run: |
-        python3 scripts/select_blackbox_artifacts.py --native-input policy-proxy --matching-runtime \
+        kind=policy-proxy
+        if [ "$POLICY_MATCHING" = true ]; then kind=proxy; fi
+        python3 scripts/select_blackbox_artifacts.py --native-input "$kind" --matching-runtime \
           --platform linux-amd64 --profile production --revision "$SAFEYOLO_BUILD_REVISION" \
           --branch "$DEFAULT_BRANCH" --output "$RUNNER_TEMP/policy-input"
     - name: Restore Rust dependency cache
@@ -587,38 +628,34 @@ jobs:
     - name: Test the affected circuit implementation
       if: needs.native-changes.outputs.circuit_unit_tests == 'true'
       run: scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/src/circuits/Cargo.toml
-    - name: Install uv
-      if: needs.native-changes.outputs.policy_tests == 'true' || needs.native-changes.outputs.circuit_tests == 'true'
-      uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
-      with:
-        version: 0.12.8
-        prune-cache: true
-    - name: Install the focused contract test environment
-      if: needs.native-changes.outputs.policy_tests == 'true' || needs.native-changes.outputs.circuit_tests == 'true'
-      run: |
-        uv python install 3.12
-        uv sync --frozen --group dev --python 3.12
-    - name: Stage the verified production proxy
+    - name: Stage the verified host executables
       if: steps.policy_runtime.outputs.reused == 'true'
-      run: install -D -m 0755 "$RUNNER_TEMP/policy-input/safeyolo-proxy" proxy/target/release/safeyolo-proxy
-    - name: Build only the production proxy
+      env:
+        POLICY_MATCHING: ${{ needs.native-changes.outputs.policy_matching_tests }}
+      run: |
+        install -D -m 0755 "$RUNNER_TEMP/policy-input/safeyolo-proxy" proxy/target/release/safeyolo-proxy
+        if [ "$POLICY_MATCHING" = true ]; then
+          install -D -m 0755 "$RUNNER_TEMP/policy-input/safeyolo" proxy/target/release/safeyolo
+        fi
+    - name: Build only the required proxy and CLI
       id: policy_build
       if: >-
         steps.policy_runtime.outputs.reused != 'true' &&
-        (needs.native-changes.outputs.policy_tests == 'true' || needs.native-changes.outputs.circuit_tests == 'true')
+        (needs.native-changes.outputs.policy_tests == 'true' || needs.native-changes.outputs.circuit_tests == 'true' || needs.native-changes.outputs.policy_matching_tests == 'true')
+      env:
+        POLICY_MATCHING: ${{ needs.native-changes.outputs.policy_matching_tests }}
       run: |
-        scripts/cargo_with_space.sh build --release --locked --manifest-path proxy/Cargo.toml --bin safeyolo-proxy --message-format=json > "$RUNNER_TEMP/policy-build.json"
+        binaries=(--bin safeyolo-proxy)
+        if [ "$POLICY_MATCHING" = true ]; then binaries+=(--bin safeyolo); fi
+        scripts/cargo_with_space.sh build --release --locked --manifest-path proxy/Cargo.toml "${binaries[@]}" --message-format=json > "$RUNNER_TEMP/policy-build.json"
         jq -sc '[.[] | select(.reason == "compiler-artifact" and (.package_id | startswith("path+"))) | {kind: .target.kind, name: .target.name, fresh}] | {total: length, targets: .[:64]}' "$RUNNER_TEMP/policy-build.json"
     - name: Test budget enforcement and Agent API boundaries
       if: needs.native-changes.outputs.policy_tests == 'true'
       env:
         SAFEYOLO_RUST_PROXY: ${{ github.workspace }}/proxy/target/release/safeyolo-proxy
       run: uv run --frozen pytest -q tests/proxy_contracts/test_agent_api_budgets.py tests/proxy_contracts/test_connect_budgets.py tests/proxy_contracts/test_operator_budgets.py --basetemp "$RUNNER_TEMP/policy-budget-contracts"
-    - name: Build the native CLI for policy evaluation
-      if: needs.native-changes.outputs.policy_matching_tests == 'true'
-      run: scripts/cargo_with_space.sh build --release --locked --manifest-path proxy/Cargo.toml --bin safeyolo
     - name: Test native policy matching and gateway boundaries
-      if: needs.native-changes.outputs.policy_matching_tests == 'true'
+      if: needs.native-changes.outputs.policy_matching_tests == 'true' && needs.native-changes.outputs.project != 'true'
       env:
         SAFEYOLO_RUST_PROXY: ${{ github.workspace }}/proxy/target/release/safeyolo-proxy
         SAFEYOLO_NATIVE_CLI: ${{ github.workspace }}/proxy/target/release/safeyolo
@@ -626,11 +663,7 @@ jobs:
       run: >-
         uv run --frozen pytest -q --proxy-backend rust
         tests/proxy_contracts/test_native_network_policy.py
-        tests/proxy_contracts/test_gateway_scope.py::test_default_catalogue_credentials_reach_only_their_provider
-        tests/proxy_contracts/test_gateway_scope.py::test_running_gateway_scope_blocks_unbound_requests_before_origin
-        tests/proxy_contracts/test_gateway_scope.py::test_running_gateway_plain_http_injection_setting
-        tests/proxy_contracts/test_gateway_scope.py::test_gateway_credential_guard_keeps_direct_secrets_at_owned_origin
-        tests/proxy_contracts/test_gateway_scope.py::test_gateway_capture_keeps_owned_evidence_scoped_and_redacted
+        tests/proxy_contracts/test_gateway_scope.py
         tests/proxy_contracts/test_native_policy_cli.py::test_candidate_evaluation_reports_actions_without_destination_contact
         --basetemp "$RUNNER_TEMP/policy-matching-contracts"
     - name: Test circuit enforcement, reload and recovery against the built proxy
@@ -649,16 +682,31 @@ jobs:
       if: >-
         github.event_name == 'push' && github.ref_name == github.event.repository.default_branch &&
         steps.policy_build.outcome == 'success'
+      env:
+        POLICY_MATCHING: ${{ needs.native-changes.outputs.policy_matching_tests }}
       run: |
-        python3 scripts/select_blackbox_artifacts.py --native-input policy-proxy --save-native-input \
+        kind=policy-proxy
+        if [ "$POLICY_MATCHING" = true ]; then kind=proxy; fi
+        python3 scripts/select_blackbox_artifacts.py --native-input "$kind" --save-native-input \
           --platform linux-amd64 --profile production --revision "$SAFEYOLO_BUILD_REVISION" \
           --output proxy/target/release
     - name: Retain the verified policy test proxy
-      if: steps.policy_receipt.outcome == 'success'
+      if: steps.policy_receipt.outcome == 'success' && needs.native-changes.outputs.policy_matching_tests != 'true'
       uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
       with:
         name: linux-policy-proxy-amd64-production
         path: |
+          proxy/target/release/safeyolo-proxy
+          proxy/target/release/native-input.json
+        retention-days: 7
+        if-no-files-found: error
+    - name: Retain the verified policy CLI and proxy
+      if: steps.policy_receipt.outcome == 'success' && needs.native-changes.outputs.policy_matching_tests == 'true'
+      uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+      with:
+        name: linux-proxy-amd64-production
+        path: |
+          proxy/target/release/safeyolo
           proxy/target/release/safeyolo-proxy
           proxy/target/release/native-input.json
         retention-days: 7
@@ -735,11 +783,7 @@ jobs:
       run: >-
         uv run --frozen pytest -q --proxy-backend rust
         tests/proxy_contracts/test_native_network_policy.py
-        tests/proxy_contracts/test_gateway_scope.py::test_default_catalogue_credentials_reach_only_their_provider
-        tests/proxy_contracts/test_gateway_scope.py::test_running_gateway_scope_blocks_unbound_requests_before_origin
-        tests/proxy_contracts/test_gateway_scope.py::test_running_gateway_plain_http_injection_setting
-        tests/proxy_contracts/test_gateway_scope.py::test_gateway_credential_guard_keeps_direct_secrets_at_owned_origin
-        tests/proxy_contracts/test_gateway_scope.py::test_gateway_capture_keeps_owned_evidence_scoped_and_redacted
+        tests/proxy_contracts/test_gateway_scope.py
         tests/proxy_contracts/test_native_policy_cli.py::test_candidate_evaluation_reports_actions_without_destination_contact
         --basetemp "$RUNNER_TEMP/policy-matching-contracts"
     - name: Test mixed circuit changes against the shared proxy
@@ -840,7 +884,7 @@ jobs:
   project-contracts:
     name: Project contracts
     needs: native-changes
-    if: needs.native-changes.outputs.project == 'true'
+    if: needs.native-changes.outputs.project == 'true' && needs.native-changes.outputs.rust != 'true'
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -868,7 +912,9 @@ jobs:
           version: "0.12.8"
           prune-cache: true
       - name: Install the candidate contract tests
-        run: uv sync --frozen --group dev --python 3.12
+        run: |
+          uv sync --frozen --group dev --python 3.12
+          echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
       - name: Reuse matching runtime inputs for candidate tests
         id: reuse_project
         if: needs.native-changes.outputs.project_source != 'true'
@@ -973,6 +1019,18 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
+      - name: Test native policy matching and gateway boundaries with project inputs
+        if: needs.native-changes.outputs.policy_matching_tests == 'true'
+        env:
+          SAFEYOLO_RUST_PROXY: ${{ github.workspace }}/proxy/target/release/safeyolo-proxy
+          SAFEYOLO_NATIVE_CLI: ${{ github.workspace }}/proxy/target/release/safeyolo
+          SAFEYOLO_NATIVE_ARTIFACTS: ${{ github.workspace }}/proxy/target/release
+        run: >-
+          uv run --frozen pytest -q --proxy-backend rust
+          tests/proxy_contracts/test_native_network_policy.py tests/proxy_contracts/test_gateway_scope.py
+          tests/proxy_contracts/test_native_policy_cli.py::test_candidate_evaluation_reports_actions_without_destination_contact
+          --basetemp "$RUNNER_TEMP/changed-policy-fixtures"
+
   hyperlight-adapter:
     name: Hyperlight adapter
     needs: native-changes
@@ -1022,9 +1080,6 @@ jobs:
         run: |
           uv python install 3.12
           uv sync --frozen --group dev --python 3.12
-
-      - name: Validate native workflow contracts before build preparation
-        run: uv run --frozen pytest -q tests/test_proxy_rust_ci_events.py
 
       - name: Install preview test system dependency
         run: |
@@ -1279,11 +1334,7 @@ jobs:
         run: >-
           uv run --frozen pytest -q --proxy-backend rust
           tests/proxy_contracts/test_native_network_policy.py
-          tests/proxy_contracts/test_gateway_scope.py::test_default_catalogue_credentials_reach_only_their_provider
-          tests/proxy_contracts/test_gateway_scope.py::test_running_gateway_scope_blocks_unbound_requests_before_origin
-          tests/proxy_contracts/test_gateway_scope.py::test_running_gateway_plain_http_injection_setting
-          tests/proxy_contracts/test_gateway_scope.py::test_gateway_credential_guard_keeps_direct_secrets_at_owned_origin
-          tests/proxy_contracts/test_gateway_scope.py::test_gateway_capture_keeps_owned_evidence_scoped_and_redacted
+          tests/proxy_contracts/test_gateway_scope.py
           tests/proxy_contracts/test_native_policy_cli.py::test_candidate_evaluation_reports_actions_without_destination_contact
           --basetemp "$RUNNER_TEMP/policy-matching-contracts"
 
