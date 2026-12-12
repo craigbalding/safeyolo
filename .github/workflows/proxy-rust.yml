@@ -178,6 +178,7 @@ jobs:
       operator_cli_component_tests: ${{ steps.changes.outputs.operator_cli_component_tests }}
       policy: ${{ steps.changes.outputs.policy }}
       policy_source: ${{ steps.changes.outputs.policy_source }}
+      policy_matching_tests: ${{ steps.changes.outputs.policy_matching_tests }}
       coord: ${{ steps.changes.outputs.coord }}
       coord_source: ${{ steps.changes.outputs.coord_source }}
       project: ${{ steps.changes.outputs.project }}
@@ -243,6 +244,10 @@ jobs:
       - name: Focused policy needs no installed merge smoke
         if: steps.changes.outputs.policy_only_merge == 'true'
         run: echo 'The complete push selects only the focused policy contracts.'
+
+      - name: Matching policy requires native boundary proof
+        if: steps.changes.outputs.policy_only_merge == 'true' && steps.changes.outputs.policy_matching_tests == 'true'
+        run: echo 'Policy matching also requires the native network, gateway and CLI test step.'
 
       - name: Guest verifier changes need no installed merge smoke
         if: steps.changes.outputs.guest_verifier_only_merge == 'true'
@@ -609,6 +614,25 @@ jobs:
       env:
         SAFEYOLO_RUST_PROXY: ${{ github.workspace }}/proxy/target/release/safeyolo-proxy
       run: uv run --frozen pytest -q tests/proxy_contracts/test_agent_api_budgets.py tests/proxy_contracts/test_connect_budgets.py tests/proxy_contracts/test_operator_budgets.py --basetemp "$RUNNER_TEMP/policy-budget-contracts"
+    - name: Build the native CLI for policy evaluation
+      if: needs.native-changes.outputs.policy_matching_tests == 'true'
+      run: scripts/cargo_with_space.sh build --release --locked --manifest-path proxy/Cargo.toml --bin safeyolo
+    - name: Test native policy matching and gateway boundaries
+      if: needs.native-changes.outputs.policy_matching_tests == 'true'
+      env:
+        SAFEYOLO_RUST_PROXY: ${{ github.workspace }}/proxy/target/release/safeyolo-proxy
+        SAFEYOLO_NATIVE_CLI: ${{ github.workspace }}/proxy/target/release/safeyolo
+        SAFEYOLO_NATIVE_ARTIFACTS: ${{ github.workspace }}/proxy/target/release
+      run: >-
+        uv run --frozen pytest -q --proxy-backend rust
+        tests/proxy_contracts/test_native_network_policy.py
+        tests/proxy_contracts/test_gateway_scope.py::test_default_catalogue_credentials_reach_only_their_provider
+        tests/proxy_contracts/test_gateway_scope.py::test_running_gateway_scope_blocks_unbound_requests_before_origin
+        tests/proxy_contracts/test_gateway_scope.py::test_running_gateway_plain_http_injection_setting
+        tests/proxy_contracts/test_gateway_scope.py::test_gateway_credential_guard_keeps_direct_secrets_at_owned_origin
+        tests/proxy_contracts/test_gateway_scope.py::test_gateway_capture_keeps_owned_evidence_scoped_and_redacted
+        tests/proxy_contracts/test_native_policy_cli.py::test_candidate_evaluation_reports_actions_without_destination_contact
+        --basetemp "$RUNNER_TEMP/policy-matching-contracts"
     - name: Test circuit enforcement, reload and recovery against the built proxy
       if: needs.native-changes.outputs.circuit_tests == 'true'
       env:
@@ -702,6 +726,22 @@ jobs:
       env:
         SAFEYOLO_RUST_PROXY: ${{ github.workspace }}/proxy/target/release/safeyolo-proxy
       run: uv run --frozen pytest -q tests/proxy_contracts/test_agent_api_budgets.py tests/proxy_contracts/test_connect_budgets.py tests/proxy_contracts/test_operator_budgets.py --basetemp "$RUNNER_TEMP/policy-budget-contracts"
+    - name: Test mixed policy matching and gateway boundaries
+      if: runner.os == 'Linux' && needs.native-changes.outputs.policy_matching_tests == 'true'
+      env:
+        SAFEYOLO_RUST_PROXY: ${{ github.workspace }}/proxy/target/release/safeyolo-proxy
+        SAFEYOLO_NATIVE_CLI: ${{ github.workspace }}/proxy/target/release/safeyolo
+        SAFEYOLO_NATIVE_ARTIFACTS: ${{ github.workspace }}/proxy/target/release
+      run: >-
+        uv run --frozen pytest -q --proxy-backend rust
+        tests/proxy_contracts/test_native_network_policy.py
+        tests/proxy_contracts/test_gateway_scope.py::test_default_catalogue_credentials_reach_only_their_provider
+        tests/proxy_contracts/test_gateway_scope.py::test_running_gateway_scope_blocks_unbound_requests_before_origin
+        tests/proxy_contracts/test_gateway_scope.py::test_running_gateway_plain_http_injection_setting
+        tests/proxy_contracts/test_gateway_scope.py::test_gateway_credential_guard_keeps_direct_secrets_at_owned_origin
+        tests/proxy_contracts/test_gateway_scope.py::test_gateway_capture_keeps_owned_evidence_scoped_and_redacted
+        tests/proxy_contracts/test_native_policy_cli.py::test_candidate_evaluation_reports_actions_without_destination_contact
+        --basetemp "$RUNNER_TEMP/policy-matching-contracts"
     - name: Test mixed circuit changes against the shared proxy
       if: runner.os == 'Linux' && needs.native-changes.outputs.circuit_tests == 'true'
       env:
@@ -1230,6 +1270,23 @@ jobs:
           SAFEYOLO_RUST_PROXY: ${{ github.workspace }}/proxy/target/release/safeyolo-proxy
         run: uv run --frozen pytest -q tests/proxy_contracts/test_agent_api_budgets.py tests/proxy_contracts/test_connect_budgets.py tests/proxy_contracts/test_operator_budgets.py --basetemp "$RUNNER_TEMP/policy-budget-contracts"
 
+      - name: Test native policy matching and gateway boundaries after a shared build
+        if: needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.policy_matching_tests == 'true'
+        env:
+          SAFEYOLO_RUST_PROXY: ${{ github.workspace }}/proxy/target/release/safeyolo-proxy
+          SAFEYOLO_NATIVE_CLI: ${{ github.workspace }}/proxy/target/release/safeyolo
+          SAFEYOLO_NATIVE_ARTIFACTS: ${{ github.workspace }}/proxy/target/release
+        run: >-
+          uv run --frozen pytest -q --proxy-backend rust
+          tests/proxy_contracts/test_native_network_policy.py
+          tests/proxy_contracts/test_gateway_scope.py::test_default_catalogue_credentials_reach_only_their_provider
+          tests/proxy_contracts/test_gateway_scope.py::test_running_gateway_scope_blocks_unbound_requests_before_origin
+          tests/proxy_contracts/test_gateway_scope.py::test_running_gateway_plain_http_injection_setting
+          tests/proxy_contracts/test_gateway_scope.py::test_gateway_credential_guard_keeps_direct_secrets_at_owned_origin
+          tests/proxy_contracts/test_gateway_scope.py::test_gateway_capture_keeps_owned_evidence_scoped_and_redacted
+          tests/proxy_contracts/test_native_policy_cli.py::test_candidate_evaluation_reports_actions_without_destination_contact
+          --basetemp "$RUNNER_TEMP/policy-matching-contracts"
+
       - name: Test circuit enforcement, reload and recovery after a shared build
         if: needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.circuit_tests == 'true'
         env:
@@ -1250,8 +1307,9 @@ jobs:
           scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-coord-client --lib
           uv run --frozen pytest -q cli/tests/test_coord_mcp_adapter.py --basetemp "$RUNNER_TEMP/coord-client-contracts"
 
-      - name: Qualify the packaged patched gVisor runtime
-        if: needs.native-changes.outputs.rust == 'true'
+      - name: Assemble the matching installed test package
+        id: installed_package
+        if: "!cancelled() && steps.linux_host_inputs.outcome == 'success' && steps.linux_guest_inputs.outcome == 'success'"
         run: |
           set -euo pipefail
           package="$RUNNER_TEMP/uds-host-package"
@@ -1260,6 +1318,12 @@ jobs:
             --artifacts "$PWD/proxy/target/release" \
             --guest-artifacts "$PWD/guest/command/target/release" \
             --runtime-artifacts "$(dirname "$(command -v tmux)")"
+
+      - name: Qualify the packaged patched gVisor runtime
+        if: needs.native-changes.outputs.rust == 'true'
+        run: |
+          set -euo pipefail
+          package="$RUNNER_TEMP/uds-host-package"
           mkdir "$RUNNER_TEMP/runtime-qualification"
           cp "$package/package-info" "$package/SHA256SUMS" "$RUNNER_TEMP/runtime-qualification/"
           scripts/qualify_runsc_host_uds.sh "$package/libexec" "$RUNNER_TEMP/runtime-qualification/host-uds"
@@ -1418,7 +1482,7 @@ jobs:
 
       - name: Test installed native policy commands
         id: installed_policy
-        if: "!cancelled() && steps.linux_host_inputs.outcome == 'success'"
+        if: "!cancelled() && steps.installed_package.outcome == 'success'"
         run: |
           SAFEYOLO_NATIVE_BUNDLE="$RUNNER_TEMP/uds-host-package" \
           uv run --frozen pytest -v tests/proxy_contracts/test_native_policy_feeds.py tests/proxy_contracts/test_native_policy_cli.py \

@@ -172,6 +172,11 @@ project_only=true
 project_source=false
 storage_components_only=true
 storage_callers=false
+if grep -Eq '^(proxy/src/policy/matching[.]rs|tests/proxy_contracts/test_(native_network_policy|gateway_scope)[.]py)$' "$native_paths"; then
+  echo 'policy_matching_tests=true' >> "$GITHUB_OUTPUT"
+elif [ "$?" -ne 1 ]; then
+  echo 'ERROR: changed-path matcher failed' >&2; exit 2
+fi
 while IFS= read -r path; do
   case "$path" in
     .github/workflows/host-executor.yml) continue ;;
@@ -188,10 +193,10 @@ while IFS= read -r path; do
     focused_controls=false
   fi
   case "$path" in
-    proxy/src/policy/error.rs|proxy/src/policy/matching.rs|proxy/src/policy/values.rs) focused_controls=false ;;
+    proxy/src/policy/error.rs|proxy/src/policy/values.rs) focused_controls=false ;;
   esac
   case "$path" in
-    proxy/src/policy/budgets.rs|proxy/src/policy/evaluation.rs|proxy/src/policy/circuit_settings.rs|proxy/src/circuits/*) policy_source=true ;;
+    proxy/src/policy/budgets.rs|proxy/src/policy/evaluation.rs|proxy/src/policy/matching.rs|proxy/src/policy/circuit_settings.rs|proxy/src/circuits/*) policy_source=true ;;
   esac
   case "$path" in
     proxy/src/project/reconciliation.rs|proxy/src/project/contributions.rs|proxy/project/src/*) project_source=true ;;

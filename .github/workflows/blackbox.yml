@@ -71,7 +71,8 @@ jobs:
                   [.jobs[] | select(.name == "Operator CLI component contracts")] as $cli_component |
                   ["Test budget enforcement and Agent API boundaries", "Test the affected circuit implementation",
                    "Test circuit enforcement, reload and recovery against the built proxy",
-                   "Test the affected policy implementation"] as $names |
+                   "Test the affected policy implementation",
+                   "Test native policy matching and gateway boundaries"] as $names |
                   [($policy[0].steps // [])[] | select(.name as $name | $names | index($name))] as $checks |
                   ($selector | length == 1) and $selector[0].conclusion == "success" and
                   ($selector[0] | passed_step("Static publication needs no native smoke") or
@@ -93,6 +94,8 @@ jobs:
                    (($names | length) as $required |
                     passed_step("Focused policy needs no installed merge smoke") and
                     ($policy | length == 1) and $policy[0].conclusion == "success" and
+                    ((passed_step("Matching policy requires native boundary proof") | not) or
+                     ($policy[0] | passed_step("Test native policy matching and gateway boundaries"))) and
                     ($checks | length == $required and (map(.name) | unique | length == $required) and
                      all(.[]; .conclusion == "success" or .conclusion == "skipped") and
                      any(.[]; .conclusion == "success"))))'); then

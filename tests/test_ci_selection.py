@@ -439,7 +439,11 @@ def test_codeql_inputs_select_focused_checks_without_native_producers(history, p
     (["proxy/src/policy/budgets.rs"], {"policy_tests": "true", "policy_unit_tests": "true", "policy": "true", "policy_source": "true"}),
     (["proxy/src/policy/evaluation.rs"], {"policy_tests": "true", "policy_unit_tests": "true", "policy": "true", "policy_source": "true"}),
     (["proxy/src/policy/tests.rs"], {"policy_unit_tests": "true", "policy": "true"}),
-    (["proxy/src/policy/matching.rs"], {"policy_tests": "true", "policy_unit_tests": "true", "rust": "true"}),
+    (["proxy/src/policy/matching.rs"], {"policy_tests": "true", "policy_unit_tests": "true", "policy": "true", "policy_source": "true", "policy_matching_tests": "true"}),
+    (["proxy/src/policy/matching.rs", "proxy/src/http.rs"], {"policy_tests": "true", "policy_unit_tests": "true", "policy_matching_tests": "true", "rust": "true"}),
+    (["tests/proxy_contracts/test_native_network_policy.py"], {"policy_matching_tests": "true", "rust": "true"}),
+    (["tests/proxy_contracts/test_gateway_scope.py"], {"policy_matching_tests": "true", "rust": "true"}),
+    (["proxy/src/policy/matching.rs", "unclassified-input"], None),
     (["proxy/src/policy/values.rs"], {"policy_tests": "true", "policy_unit_tests": "true", "rust": "true"}),
     (["proxy/src/policy/error.rs"], {"policy_tests": "true", "policy_unit_tests": "true", "rust": "true"}),
     (["tests/proxy_contracts/test_agent_api_budgets.py"], {"policy_tests": "true", "policy": "true"}),
@@ -592,6 +596,7 @@ def test_native_incomplete_change_data_fails_without_producers(history, base):
 
 @pytest.mark.parametrize("path,check", [
     ("proxy/src/policy/budgets.rs", "policy_tests"),
+    ("proxy/src/policy/matching.rs", "policy_matching_tests"),
     ("proxy/coord-client/src/coord_tools.rs", "coord_tests"),
 ])
 def test_shared_native_build_keeps_direct_affected_checks(history, path, check):
@@ -607,8 +612,9 @@ def test_shared_native_build_keeps_direct_affected_checks(history, path, check):
     jobs = yaml.safe_load((ROOT / ".github/workflows/proxy-rust.yml").read_text())["jobs"]
     steps = jobs["focused-pr"]["steps"]
     producer = next(step for step in steps if step.get("id") == "linux_host_inputs")
-    name = ("Test affected budget API and CONNECT contracts with the built proxy" if check == "policy_tests"
-            else "Test affected Coord implementation and direct MCP contracts")
+    name = {"policy_tests": "Test affected budget API and CONNECT contracts with the built proxy",
+            "policy_matching_tests": "Test native policy matching and gateway boundaries after a shared build",
+            "coord_tests": "Test affected Coord implementation and direct MCP contracts"}[check]
     affected = next(step for step in steps if step.get("name") == name)
     assert steps.index(producer) < steps.index(affected)
     assert affected["if"] == f"needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.{check} == 'true'"
@@ -618,6 +624,13 @@ def test_shared_native_build_keeps_direct_affected_checks(history, path, check):
         assert "test_connect_budgets.py" in affected["run"]
         assert "test_operator_budgets.py" in affected["run"]
         assert affected["env"]["SAFEYOLO_RUST_PROXY"].endswith("/proxy/target/release/safeyolo-proxy")
+    elif check == "policy_matching_tests":
+        assert "test_native_network_policy.py" in affected["run"]
+        assert "test_gateway_scope.py::test_running_gateway_scope_blocks_unbound_requests_before_origin" in affected["run"]
+        assert "test_native_policy_cli.py::test_candidate_evaluation_reports_actions_without_destination_contact" in affected["run"]
+        assert affected["env"]["SAFEYOLO_RUST_PROXY"].endswith("/proxy/target/release/safeyolo-proxy")
+        assert affected["env"]["SAFEYOLO_NATIVE_CLI"].endswith("/proxy/target/release/safeyolo")
+        assert "macos" not in selected
     else:
         assert selected["macos"] == "true"
         assert "cli/tests/test_coord_mcp_adapter.py" in affected["run"]
@@ -1128,6 +1141,7 @@ def test_classified_mixed_changes_use_both_focused_consumers(history):
 @pytest.mark.parametrize("event", ["push", "pull_request"])
 @pytest.mark.parametrize("policy_input,policy_checks", [
     ("proxy/src/policy/budgets.rs", {"policy_tests", "policy_unit_tests"}),
+    ("proxy/src/policy/matching.rs", {"policy_tests", "policy_unit_tests", "policy_matching_tests"}),
     ("proxy/src/circuits/config.rs", {"circuit_tests", "circuit_unit_tests"}),
     ("proxy/component-tests/circuits/config.rs", {"circuit_unit_tests"}),
 ])
@@ -1151,6 +1165,7 @@ def test_mixed_policy_and_coord_share_the_proxy_build(history, event, policy_inp
     test_names = {
         "policy_tests": "Test mixed budget changes against the shared proxy",
         "policy_unit_tests": "Test the affected policy implementation alongside Coord",
+        "policy_matching_tests": "Test mixed policy matching and gateway boundaries",
         "circuit_tests": "Test mixed circuit changes against the shared proxy",
         "circuit_unit_tests": "Test the affected circuit implementation alongside Coord",
     }

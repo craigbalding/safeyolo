@@ -288,6 +288,7 @@ def test_factory_readiness_failure_is_one_project_json_result(tmp_path, _binary_
 
 @pytest.mark.parametrize("conflict", [None, "launcher", "host_script", "user_default_args"])
 def test_factory_preparation_checks_fixed_settings_before_effects(tmp_path, _binary_cache, conflict):
+    from tests.proxy_contracts.test_gateway_risk_approval import _wait_for
     from tests.proxy_contracts.test_native_factory_cli import prepared, roles
     from tests.proxy_contracts.test_native_project_cli import definition, manifest
 
@@ -338,6 +339,10 @@ def test_factory_preparation_checks_fixed_settings_before_effects(tmp_path, _bin
             else:
                 assert response.returncode == 0, (response.stdout, response.stderr)
                 assert json.loads(response.stdout)["status"] == "prepared"
+                # Factory setup saves agent settings. Let the existing policy
+                # watcher activate them before the next idempotence check.
+                _wait_for(lambda: json.loads(instance.cli("policy", "show").stdout)["saved_matches_active"],
+                          "Factory setup policy activation")
                 assert approved.read_bytes() != before_snapshot
             assert roles(instance) == before
         assert not list(instance.root.glob("agents/*/current-launch.json"))

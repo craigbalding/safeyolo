@@ -38,6 +38,7 @@ WITNESSES = {
         "rust project_launch_tests": ("Test affected project launch contracts after a shared build",),
         "rust policy_unit_tests": ("Test the affected policy implementation after a shared build",),
         "rust policy_tests": ("Test affected budget API and CONNECT contracts with the built proxy",),
+        "rust policy_matching_tests": ("Test native policy matching and gateway boundaries after a shared build",),
         "rust circuit_tests": ("Test circuit enforcement, reload and recovery after a shared build",),
         "rust coord_tests": ("Test affected Coord implementation and direct MCP contracts",),
         "rust linux": ("Test changed Linux platform boundaries",),

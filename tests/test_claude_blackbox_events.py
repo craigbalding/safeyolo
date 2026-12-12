@@ -378,6 +378,7 @@ def test_literal_workflow_event_emission(tmp_path, kind):
     (["website/index.html"], True, False),
     (["site/_sources/dispatch/2026-12-11.json", "site/dispatch/2026-12-11.md"], True, False),
     (["proxy/src/policy/budgets.rs"], False, True),
+    (["proxy/src/policy/matching.rs"], False, True),
     (["proxy/src/circuits/lib.rs", "proxy/src/policy/budgets.rs"], False, True),
     (["website/index.html", "proxy/src/policy/budgets.rs"], False, False),
     ([".github/workflows/blackbox.yml", "proxy/src/policy/budgets.rs"], False, False),
@@ -451,6 +452,8 @@ def test_native_merge_smoke_scope_uses_complete_git_diff(tmp_path, paths, public
     assert result.returncode == 0, result.stderr
     flags = output.read_text().splitlines() if output.exists() else []
     assert ("policy_only_merge=true" in flags) == policy_only
+    matching_marker = next(step for step in steps if step.get("name") == "Matching policy requires native boundary proof")
+    assert matching_marker["if"] == "steps.changes.outputs.policy_only_merge == 'true' && steps.changes.outputs.policy_matching_tests == 'true'"
     recheck_marker = next(step for step in steps if step.get("name") ==
                           "Queued validation workflow changes need no installed merge smoke")
     assert recheck_marker["if"] == "steps.changes.outputs.recheck_only_merge == 'true'"
@@ -480,14 +483,22 @@ def test_native_merge_smoke_scope_uses_complete_git_diff(tmp_path, paths, public
     ("failure", "static", None, [], "false"),
     (None, None, None, [], "false"),
     ("success", "policy", None, [], "false"),
-    ("success", "policy", "failure", ["success", "skipped", "skipped", "skipped"], "false"),
-    ("success", "policy", "success", ["skipped", "skipped", "skipped", "skipped"], "false"),
+    ("success", "policy", "failure", ["success", "skipped", "skipped", "skipped", "skipped"], "false"),
+    ("success", "policy", "success", ["skipped", "skipped", "skipped", "skipped", "skipped"], "false"),
     ("success", "policy", "success", ["success", "skipped", "skipped"], "false"),
-    ("success", "policy", "success", ["success", "failure", "skipped", "skipped"], "false"),
-    ("success", "policy", "success", ["success", "skipped", "skipped", "skipped"], "true"),
-    ("success", "policy", "success", ["skipped", "success", "success", "skipped"], "true"),
-    ("success", "policy", "success", ["skipped", "skipped", "skipped", "success"], "true"),
-    ("success", "policy", "success", ["skipped", "skipped", "skipped", "failure"], "false"),
+    ("success", "policy", "success", ["success", "skipped", "skipped", "skipped"], "false"),
+    ("success", "policy", "success", ["skipped", "skipped", "skipped", "success", "success"], "true"),
+    ("success", "policy", "success", ["success", "skipped", "skipped", "success", "failure"], "false"),
+    ("success", "policy", "success", ["success", "failure", "skipped", "skipped", "skipped"], "false"),
+    ("success", "policy", "success", ["success", "skipped", "skipped", "skipped", "skipped"], "true"),
+    ("success", "policy", "success", ["skipped", "success", "success", "skipped", "skipped"], "true"),
+    ("success", "policy", "success", ["skipped", "skipped", "skipped", "success", "skipped"], "true"),
+    ("success", "policy", "success", ["skipped", "skipped", "skipped", "failure", "skipped"], "false"),
+    ("success", "policy-matching", "success", ["success", "skipped", "skipped", "success", "success"], "true"),
+    ("success", "policy-matching", "success", ["success", "skipped", "skipped", "success", "skipped"], "false"),
+    ("success", "policy-matching", "success", ["success", "skipped", "skipped", "success"], "false"),
+    ("success", "policy-matching", "success", ["success", "skipped", "skipped", "success", "failure"], "false"),
+    ("success", "policy-matching", "success", ["success", "skipped", "skipped", "success", ["success", "success"]], "false"),
     ("success", "verifier", None, [], "false"),
     ("success", "verifier", "success", [], "false"),
     ("success", "verifier", "success", ["success"], "false"),
@@ -531,6 +542,7 @@ def test_blackbox_checks_attested_native_push_before_skipping(tmp_path, selector
     assert "needs.merge-scope.result == 'success'" in notification["if"]
     assert "needs.merge-scope.outputs.skip_merge_smoke != 'true'" in notification["if"]
     markers = {"policy": "Focused policy needs no installed merge smoke",
+               "policy-matching": "Focused policy needs no installed merge smoke",
                "verifier": "Guest verifier changes need no installed merge smoke",
                "gateway": "Gateway fixture changes need no installed merge smoke",
                "recheck": "Queued validation workflow changes need no installed merge smoke",
@@ -541,12 +553,15 @@ def test_blackbox_checks_attested_native_push_before_skipping(tmp_path, selector
             "conclusion": "skipped" if marker == "skipped" else "success"}
     job_rows = [{"name": "Select affected native builds and tests",
                  "conclusion": selector, "steps": [step] if marker else []}]
-    if consumer and marker == "policy":
+    if marker == "policy-matching":
+        job_rows[0]["steps"].append({"name": "Matching policy requires native boundary proof", "conclusion": "success"})
+    if consumer and marker in {"policy", "policy-matching"}:
         names = ["Test budget enforcement and Agent API boundaries", "Test the affected circuit implementation",
                  "Test circuit enforcement, reload and recovery against the built proxy",
-                 "Test the affected policy implementation"]
+                 "Test the affected policy implementation", "Test native policy matching and gateway boundaries"]
         job_rows.append({"name": "Affected proxy control contracts", "conclusion": consumer,
-                         "steps": [{"name": name, "conclusion": status} for name, status in zip(names, checks)]})
+                         "steps": [{"name": name, "conclusion": value} for name, status in zip(names, checks)
+                                   for value in (status if isinstance(status, list) else [status])]})
     if consumer and marker == "verifier":
         names = ["Build and test the guest archive verifier", "Check OCI layout verification and extraction"]
         job_rows.append({"name": "Guest archive verifier contracts", "conclusion": consumer,
