@@ -127,6 +127,20 @@ def assert_no_native_producers(native, event, selector_failed=False):
     assert native_producers(native, event, selector_failed) == []
 
 
+def native_process_platforms(selected, event):
+    if "native-process-contracts" not in native_producers(selected, event):
+        return []
+    job = yaml.safe_load((ROOT / ".github/workflows/proxy-rust.yml").read_text())["jobs"]["native-process-contracts"]
+    expression = job["strategy"]["matrix"]["os"].removeprefix("${{").removesuffix("}}")
+    for key in sorted(selected, key=len, reverse=True):
+        expression = expression.replace(f"needs.native-changes.outputs.{key}", repr(selected[key]))
+    # Empty outputs are empty strings in Actions.
+    for key in ("cli_tests", "host_tests", "host_journey_tests", "desktop_tests"):
+        expression = expression.replace(f"needs.native-changes.outputs.{key}", "''")
+    return eval(expression.replace("&&", "and").replace("||", "or"),
+                {"__builtins__": {}, "fromJSON": json.loads}, {})
+
+
 @pytest.mark.parametrize("event", ["push", "pull_request"])
 @pytest.mark.parametrize("process_path,other,shared,platforms", [
     ("test_native_human_cli.py", "proxy/src/policy/budgets.rs", False, ["ubuntu-latest", "macos-latest"]),
@@ -151,21 +165,69 @@ def test_ubuntu_process_assertions_share_only_an_active_policy_runtime(history, 
     selected = native_schedule_outputs(run_native(root, base, event))
     assert selected["shared_linux_process"] == str(shared).lower()
     admitted = native_producers(selected, event)
-    job = yaml.safe_load((ROOT / ".github/workflows/proxy-rust.yml").read_text())["jobs"]["native-process-contracts"]
-    actual_platforms = []
-    if "native-process-contracts" in admitted:
-        expression = job["strategy"]["matrix"]["os"].removeprefix("${{").removesuffix("}}")
-        for key in sorted(selected, key=len, reverse=True):
-            expression = expression.replace(f"needs.native-changes.outputs.{key}", repr(selected[key]))
-        # Empty outputs are empty strings in Actions.
-        for key in ("cli_tests", "host_tests", "host_journey_tests", "desktop_tests"):
-            expression = expression.replace(f"needs.native-changes.outputs.{key}", "''")
-        actual_platforms = eval(expression.replace("&&", "and").replace("||", "or"),
-                                {"__builtins__": {}, "fromJSON": json.loads}, {})
+    actual_platforms = native_process_platforms(selected, event)
     assert actual_platforms == platforms
     if shared:
         assert "policy-control" in admitted
         assert "ubuntu-latest" not in actual_platforms
+    assert_no_native_producers(selected, event, selector_failed=True)
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request"])
+@pytest.mark.parametrize("filename,coord,platforms", [
+    (None, False, []),
+    ("test_native_human_cli.py", False, ["macos-latest"]),
+    ("test_native_host_cli.py", False, ["macos-latest"]),
+    ("test_native_host_journeys.py", False, ["macos-latest"]),
+    ("test_native_desktop_approvals.py", False, []),
+    (None, True, ["ubuntu-latest"]),
+])
+def test_ubuntu_coalescing_does_not_select_unchanged_macos_assertions(history, event, filename, coord, platforms):
+    root, _ = history
+    path = root / ".github/workflows/proxy-rust.yml"
+    path.parent.mkdir(parents=True)
+    candidate = yaml.safe_load((ROOT / ".github/workflows/proxy-rust.yml").read_text())
+    before = yaml.safe_load(yaml.safe_dump(candidate))
+    job = before["jobs"]["native-process-contracts"]
+    job["if"] = (
+        "needs.native-changes.outputs.rust != 'true' && "
+        "(needs.native-changes.outputs.cli_tests == 'true' || needs.native-changes.outputs.host_tests == 'true' || "
+        "needs.native-changes.outputs.host_journey_tests == 'true' || needs.native-changes.outputs.desktop_tests == 'true')"
+    )
+    job["strategy"]["matrix"]["os"] = (
+        "${{ needs.native-changes.outputs.desktop_tests == 'true' && needs.native-changes.outputs.cli_tests != 'true' && "
+        "needs.native-changes.outputs.host_tests != 'true' && needs.native-changes.outputs.host_journey_tests != 'true' && "
+        "fromJSON('[\"ubuntu-latest\"]') || fromJSON('[\"ubuntu-latest\", \"macos-latest\"]') }}"
+    )
+    # A changed policy consumer supplies the compatible shared Ubuntu runner.
+    # Keep its source and build recipe fixed while exercising the scheduling.
+    budget = next(step for step in before["jobs"]["policy-control"]["steps"]
+                  if step.get("name") == "Test budget enforcement and Agent API boundaries")
+    budget["run"] += " --maxfail=1"
+    path.write_text(yaml.safe_dump(before))
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "separate Ubuntu process runner")
+    base = git(root, "rev-parse", "HEAD")
+    path.write_text(yaml.safe_dump(candidate))
+    if filename:
+        fixture = root / "tests/proxy_contracts" / filename
+        fixture.parent.mkdir(parents=True)
+        fixture.write_text("changed assertion\n")
+    if coord:
+        source = root / "proxy/coord/src/lib.rs"
+        source.parent.mkdir(parents=True)
+        source.write_text("changed Coord\n")
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "share Ubuntu process runner")
+    selected = native_schedule_outputs(run_native(root, base, event))
+    assert selected["desktop_tests"] == "true"
+    assert selected["shared_linux_process"] == str(not coord).lower()
+    assert native_producers(selected, event) == (["native-process-contracts"] if platforms else []) + [
+        "coord-client" if coord else "policy-control"]
+    assert native_process_platforms(selected, event) == platforms
+    assert not {"rust", "guest", "macos", "guest_command_tests"} & selected.keys()
+    if filename is None:
+        assert not {"cli_tests", "host_tests", "host_journey_tests"} & selected.keys()
     assert_no_native_producers(selected, event, selector_failed=True)
 
 
@@ -577,7 +639,10 @@ def test_native_routing_keeps_component_and_shared_consumers(history, paths, exp
     ("project-consumer", ["project-contracts"]),
     ("project-interpreter", ["project-contracts"]),
     ("process-setup", ["native-process-contracts"]),
-    ("process-scheduling", ["native-process-contracts"]),
+    ("process-scheduling", None),
+    ("process-condition", None),
+    ("process-dimension", None),
+    ("process-fail-fast", None),
     ("process-new-step", None),
     ("process-job-setting", None),
     ("selector", []),
@@ -628,6 +693,12 @@ def test_workflow_changes_exercise_consumers_and_preserve_build_boundaries(histo
             step["run"] = step["run"].replace('echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"\n', '')
         elif change == "process-scheduling":
             job["strategy"]["matrix"]["os"] = '${{ fromJSON(\'["ubuntu-latest", "macos-latest"]\') }}'
+        elif change == "process-condition":
+            job["if"] = "false"
+        elif change == "process-dimension":
+            job["strategy"]["matrix"]["unclassified"] = ["value"]
+        elif change == "process-fail-fast":
+            job["strategy"]["fail-fast"] = True
         elif change == "process-new-step":
             job["steps"].append({"name": "Unmapped preparation", "run": "true"})
         else:
