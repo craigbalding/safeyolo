@@ -487,13 +487,18 @@ def native_workflow_checks(base: str, head: str, event: str) -> dict[str, bool]:
             continue
         if not isinstance(old, dict) or not isinstance(new, dict):
             raise ValueError(f"unclassified native workflow job addition, removal or structure: {key}")
+        old_steps, new_steps = native_step_counts(old), native_step_counts(new)
+        added_steps = new_steps - old_steps
+        removed_actions = {name for kind, name, _ in old_steps - new_steps if kind == "action"}
+        if any(name in removed_actions for _, name, _ in added_steps):
+            raise ValueError(f"unclassified native workflow action replacement: {key}")
         changed_recipe = (bool(changed_headers)
                           or native_job_recipe(before, key)["job"] != native_job_recipe(after, key)["job"])
         checks = native_consumer_checks(key, old, new, changed_recipe)
         if checks is not None:
             selected.update(checks)
         elif key in {"focused-pr", "macos-pr", "contracts", "guest-inputs", "package-inputs"}:
-            if native_step_counts(new) - native_step_counts(old):
+            if added_steps:
                 raise ValueError(f"unclassified native workflow step addition: {key}")
             # Existing shared steps still own broad native proof when they change.
             shared = True

@@ -863,6 +863,34 @@ def test_workflow_changes_exercise_consumers_and_preserve_build_boundaries(histo
 
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
+@pytest.mark.parametrize("replacement", ["new-action", "new-pin"])
+def test_native_checkout_keeps_action_identity(history, event, replacement):
+    root, _ = history
+    path = root / ".github/workflows/proxy-rust.yml"
+    path.parent.mkdir(parents=True)
+    workflow = yaml.safe_load((ROOT / path.relative_to(root)).read_text())
+    path.write_text(yaml.safe_dump(workflow))
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "before checkout change")
+    base = git(root, "rev-parse", "HEAD")
+    steps = workflow["jobs"]["coord-client"]["steps"]
+    checkout = next(step for step in steps if step.get("uses", "").startswith("actions/checkout@"))
+    checkout["uses"] = ("./.github/actions/unclassified-fixture" if replacement == "new-action"
+                        else "actions/checkout@" + "1" * 40)
+    path.write_text(yaml.safe_dump(workflow))
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "change checkout")
+    if replacement == "new-action":
+        for selector, output in ((run_native, "native-selection"), (run_general, "selection")):
+            with pytest.raises(subprocess.CalledProcessError) as failed:
+                selector(root, base, event)
+            assert "unclassified native workflow action replacement: coord-client" in failed.value.stderr
+            assert not (root / f".git/{output}").exists()
+    else:
+        assert "coord-client" in native_producers(run_native(root, base, event), event)
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request"])
 @pytest.mark.parametrize("workflow_name,job_name", [("ci.yml", "ci-changes"), ("proxy-rust.yml", "native-changes")])
 @pytest.mark.parametrize("change", ["website", "budget", "unknown", "workflow"])
 def test_actual_selection_needs_yaml_only_for_native_workflow_changes(history, event, workflow_name, job_name, change):
