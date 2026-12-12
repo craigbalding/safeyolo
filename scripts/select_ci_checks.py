@@ -5,7 +5,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import subprocess
+import tomllib
 from pathlib import Path
 
 GENERAL_CHECKS = ("cli", "addons", "lint", "site", "codeql_tests")
@@ -112,6 +114,7 @@ GENERAL_TEST_PREFIXES = (
     "tests/legacy_coord/", "tests/legacy_dispatch/",
 )
 GENERAL_TEST_FILES = {
+    "scripts/build_host_packages.sh", "scripts/build_host_packages.py",
     ".gitignore", ".pre-commit-config.yaml", "install.sh",
     "pyproject.toml", "uv.lock", "ruff.toml", "repo-map.toml", "renovate.json",
     ".github/CODEOWNERS", ".github/pull_request_template.md",
@@ -146,7 +149,7 @@ GENERAL_WORKFLOWS = {
 # Only these inputs reach the native selector's build and contract consumers.
 # General-only inputs must not disable focused routing in a mixed change.
 NATIVE_PREFIXES = (
-    "proxy/src/", "proxy/component-tests/", "proxy/tests/", "proxy/examples/",
+    "proxy/src/", "proxy/component-tests/", "proxy/unit-tests/", "proxy/tests/", "proxy/examples/",
     "proxy/config/", "proxy/data/", "proxy/licenses/", "proxy/tools/", "proxy/vendor/",
     "proxy/coord/", "proxy/coord-client/", "proxy/coord-timeline/", "proxy/github-checks/",
     "proxy/project/", "proxy/python-json/", "proxy/records/",
@@ -161,7 +164,9 @@ NATIVE_PREFIXES = (
     "cli/tests/test_agent_command_supervisor", "cli/tests/test_guest_command_observation",
     "cli/tests/test_vm_recovery_recipe",
 )
+EMBEDDED_PROXY_INPUTS = {"install.sh", "contrib/codex-command.sh", "contrib/safeyolo-coord-mcp-launcher.sh"}
 NATIVE_FILES = {
+    *EMBEDDED_PROXY_INPUTS,
     ".cargo/config.toml", "proxy/.cargo/config.toml", "proxy/.gitignore",
     "proxy/Cargo.toml", "proxy/Cargo.lock", "proxy/build.rs", "proxy/definition_inputs.rs",
     "proxy/operator-cli.json", "proxy/operator_cli_codegen.rs", "proxy/rust-toolchain.toml",
@@ -178,14 +183,14 @@ NATIVE_FILES = {
     "cli/src/safeyolo/agent_context/skills/safeyolo/scripts/host-operation.py",
     "tests/blackbox/installed_guest_proxy_relay.py", "tests/blackbox/fixtures/relay_h2_client.go",
     "tests/test_host_executor_archive.py", "tests/test_proxy_rust_coord_fixture.py",
-    "scripts/build_host_executor.py", "scripts/build_host_packages.py",
+    "scripts/build_host_executor.py",
     "scripts/build_hyperlight_jobs.py", "scripts/build_guest_command.sh", "scripts/install_native.sh",
     "scripts/rust_build_identity.rs", "scripts/cargo_with_space.sh", "scripts/rust_cache_command.sh",
     "scripts/prune_ci_cargo_cache.py", "scripts/cargo_cache_source_times.py",
     "scripts/acquire_runsc.sh", "scripts/build_runsc.sh", "scripts/check_runsc_sentry.py",
     "scripts/probe_runsc_nofollow.py", "scripts/qualify_runsc_host_uds.sh", "scripts/qualify_runsc_nofollow.sh",
     "scripts/gvisor/portforward.patch", "scripts/gvisor/host-uds-paths.patch",
-    "scripts/native_package.sh", "scripts/build_host_packages.sh",
+    "scripts/native_package.sh",
     ".github/workflows/proxy-rust.yml",
     ".github/workflows/hyperlight-adapter.yml",
     ".github/workflows/guest-test-inputs.yml",
@@ -311,6 +316,7 @@ def native_consumer_checks(key: str, old: dict, new: dict, changed_recipe: bool)
             flag: True for name, flag in (
                 ("Test the affected policy implementation", "policy_unit_tests"),
                 ("Test the affected circuit implementation", "circuit_unit_tests"),
+                ("Test the affected proxy library", "proxy_dependency_tests"),
             ) if [step_without_proof_guard(step) for step in old.get("steps", []) if step.get("name") == name] != [
                 step_without_proof_guard(step) for step in new.get("steps", []) if step.get("name") == name
             ]
@@ -320,12 +326,20 @@ def native_consumer_checks(key: str, old: dict, new: dict, changed_recipe: bool)
         }
     if key == "project-contracts":
         selected = {"project": True, "project_source": changed_recipe, "project_tests": True}
+        for name, flag in (("Test affected Project reconciliation with guest Coord", "project_coord_tests"),
+                           ("Test affected project launch contracts", "project_launch_tests")):
+            if changed_recipe or [step for step in old.get("steps", []) if step.get("name") == name] != [
+                step for step in new.get("steps", []) if step.get("name") == name
+            ]:
+                selected[flag] = True
         matching = "Test native policy matching and gateway boundaries with project inputs"
         if [step for step in old.get("steps", []) if step.get("name") == matching] != [
             step for step in new.get("steps", []) if step.get("name") == matching
         ]:
             selected["policy_matching_tests"] = True
         return selected
+    if key == "coord-client" and changed_recipe:
+        return dict.fromkeys(("coord", "coord_tests", "coord_source"), True)
     if key in {"focused-pr", "coord-client"} and not changed_recipe:
         old_steps = {step.get("name"): step for step in old["steps"]}
         new_steps = {step.get("name"): step for step in new["steps"]}
@@ -369,7 +383,7 @@ def native_workflow_checks(base: str, head: str, event: str) -> dict[str, bool]:
         base = subprocess.check_output(["git", "merge-base", base, head], text=True).strip()
     workflows = [read_native_workflow(revision, ".github/workflows/proxy-rust.yml") for revision in (base, head)]
     full = dict.fromkeys(("rust", "guest", "macos", "linux", "policy_tests", "policy_unit_tests",
-                          "coord_tests", "project_tests", "project_launch_tests"), True)
+                          "coord_tests", "project_tests", "project_launch_tests", "project_coord_tests"), True)
     before, after = workflows
     headers = [{key: value for key, value in workflow.items() if key != "jobs"} for workflow in workflows]
     changed_headers = {key for key in headers[0].keys() | headers[1].keys()
@@ -398,6 +412,96 @@ def native_workflow_checks(base: str, head: str, event: str) -> dict[str, bool]:
 def is_native_input(path: str) -> bool:
     """Identify inputs to the existing native builds and contracts."""
     return path in NATIVE_FILES or path.startswith(NATIVE_PREFIXES)
+
+
+def resolve_locked_dependencies(dependencies: list[str], packages: dict) -> list[tuple[str, str, str]]:
+    if not isinstance(dependencies, list) or not all(isinstance(item, str) for item in dependencies):
+        raise ValueError("invalid Cargo lock dependency list")
+    resolved = []
+    for dependency in dependencies:
+        match = re.fullmatch(r"([\w-]+)(?: ([^ ]+))?(?: \(([^)]+)\))?", dependency)
+        if match is None:
+            raise ValueError(f"invalid Cargo lock dependency: {dependency!r}")
+        name, version, origin = match.groups()
+        candidates = [key for key in packages if key[0] == name
+                      and (version is None or key[1] == version)
+                      and (origin is None or key[2] == origin)]
+        if len(candidates) != 1:
+            raise ValueError(f"unresolved or ambiguous Cargo lock dependency: {dependency!r}")
+        resolved.append(candidates[0])
+    return resolved
+
+
+def locked_dependency_closures(source: str) -> dict[str, dict]:
+    """Resolve every lock edge, including optional and platform dependencies."""
+    document = tomllib.loads(source)
+    if (document.get("version") != 4 or set(document) != {"version", "package"}
+            or not isinstance(document["package"], list)):
+        raise ValueError("unsupported Cargo lock structure")
+    packages = {}
+    for package in document["package"]:
+        if not isinstance(package, dict) or not isinstance(package.get("source", ""), str):
+            raise ValueError("invalid Cargo lock package")
+        identity = (package["name"], package["version"], package.get("source", ""))
+        if identity in packages or not all(isinstance(part, str) and part for part in identity[:2]):
+            raise ValueError("invalid or duplicate Cargo lock identity")
+        packages[identity] = package
+    edges = {identity: resolve_locked_dependencies(package.get("dependencies", []), packages)
+             for identity, package in packages.items()}
+    closures = {}
+    reached = set()
+    for root in (key for key in packages if not key[2]):
+        if root[0] in closures:
+            raise ValueError(f"ambiguous local Cargo package: {root[0]}")
+        pending, seen = [root], set()
+        while pending:
+            identity = pending.pop()
+            if identity not in seen:
+                seen.add(identity)
+                pending.extend(edges[identity])
+        reached.update(seen)
+        closures[root[0]] = {" ".join(key): packages[key] | {"dependencies": sorted(edges[key])}
+                             for key in sorted(seen)}
+    if not closures or reached != packages.keys():
+        raise ValueError("Cargo lock has no local roots or contains unreachable packages")
+    return closures
+
+
+def read_git_text(repository: Path, revision: str, path: str) -> str:
+    result = subprocess.run(["git", "-C", str(repository), "show", f"{revision}:{path}"],
+                            capture_output=True, text=True, check=False)
+    if result.returncode:
+        raise ValueError(f"cannot read compiler input {path} at {revision}")
+    return result.stdout
+
+
+def check_changed_lock_roots(before: dict, after: dict, base: str, head: str, paths: list[str]) -> None:
+    # This split has an explicit compiler owner. A manifest edit does not
+    # classify an arbitrary new lock root or a different package name.
+    owners = {"safeyolo-policy": "proxy/src/policy/Cargo.toml"}
+    for name in before.keys() ^ after.keys():
+        manifest = owners.get(name)
+        if manifest is None or manifest not in paths or "proxy/Cargo.toml" not in paths:
+            raise ValueError(f"changed local Cargo root needs an explicit owner: {name}")
+        for revision, closures in ((base, before), (head, after)):
+            workspace = tomllib.loads(read_git_text(Path.cwd(), revision, "proxy/Cargo.toml"))["workspace"]
+            member = str(Path(manifest).parent.relative_to("proxy")) in workspace["members"]
+            if member != (name in closures):
+                raise ValueError(f"incomplete Cargo lock for owned root: {name}")
+            if member:
+                package = tomllib.loads(read_git_text(Path.cwd(), revision, manifest))["package"]
+                if package["name"] != name:
+                    raise ValueError(f"Cargo lock root differs from its manifest owner: {name}")
+
+
+def changed_proxy_dependencies(base: str, head: str, event: str, paths: list[str]) -> list[str]:
+    if event == "pull_request":
+        base = subprocess.check_output(["git", "merge-base", base, head], text=True).strip()
+    before, after = [locked_dependency_closures(read_git_text(Path.cwd(), ref, "proxy/Cargo.lock"))
+                     for ref in (base, head)]
+    if before.keys() != after.keys():
+        check_changed_lock_roots(before, after, base, head, paths)
+    return sorted(name for name in before.keys() | after.keys() if before.get(name) != after.get(name))
 
 
 def is_general_test_input(path: str) -> bool:
@@ -430,6 +534,12 @@ def select(paths: list[str]) -> dict[str, bool]:
             selected["native_input_tests"] = True
             selected["lint"] = True
             continue
+        if path in {"scripts/build_host_packages.sh", "scripts/build_host_packages.py"}:
+            selected.update(addons=True, lint=True)
+            continue
+        if path in EMBEDDED_PROXY_INPUTS:
+            selected.update(dict.fromkeys(GENERAL_CHECKS, True))
+            continue
         if path in CODEQL_INPUTS:
             selected["codeql_tests"] = True
             selected["lint"] = True
@@ -456,6 +566,26 @@ def select(paths: list[str]) -> dict[str, bool]:
         else:
             raise ValueError(f"unclassified CI input {path!r}; identify its consumers before retrying")
     return selected
+
+
+def classify_native_inputs(paths: list[str], base: str, head: str, event: str) -> tuple[list[str], dict, list[str] | None]:
+    native_paths = [path for path in paths if is_native_input(path)]
+    workflow_checks = {}
+    changed_dependencies = None
+    if "proxy/Cargo.lock" in native_paths:
+        try:
+            changed_dependencies = changed_proxy_dependencies(base, head, event, paths)
+        except (ValueError, KeyError, TypeError) as error:
+            raise ValueError(f"invalid Cargo dependency comparison: {error}") from error
+        if set(changed_dependencies) <= {"safeyolo-proxy"}:
+            native_paths.remove("proxy/Cargo.lock")
+            if changed_dependencies:
+                workflow_checks.update(dict.fromkeys(("policy", "policy_tests", "policy_matching_tests",
+                                                       "circuit_tests", "proxy_dependency_tests", "macos"), True))
+    if ".github/workflows/proxy-rust.yml" in native_paths:
+        workflow_checks.update(native_workflow_checks(base, head, event))
+        native_paths.remove(".github/workflows/proxy-rust.yml")
+    return native_paths, workflow_checks, changed_dependencies
 
 
 def main() -> None:
@@ -494,13 +624,12 @@ def main() -> None:
     else:
         parser.exit(1, f"Cannot select CI checks: unsupported event {args.event!r}.\n")
     native_paths = [path for path in paths if is_native_input(path)]
-    workflow_checks = {}
-    if args.native_paths and ".github/workflows/proxy-rust.yml" in native_paths:
+    workflow_checks, changed_dependencies = {}, None
+    if args.native_paths:
         try:
-            workflow_checks = native_workflow_checks(args.base, args.head, args.event)
+            native_paths, workflow_checks, changed_dependencies = classify_native_inputs(paths, args.base, args.head, args.event)
         except ValueError as error:
             parser.exit(1, f"Cannot select native checks: {error}.\n")
-        native_paths.remove(".github/workflows/proxy-rust.yml")
     if args.native_paths:
         args.native_paths.write_text("".join(f"{path}\n" for path in native_paths),
                                      encoding="utf-8", errors="surrogateescape")
@@ -510,6 +639,8 @@ def main() -> None:
     print(json.dumps({"reason": reason, "changed_paths": len(paths),
                       "native_paths": len(native_paths), "checks": result,
                       "native_workflow_changed": ".github/workflows/proxy-rust.yml" in paths,
+                      "proxy_dependency_comparison": {"base": args.base, "head": args.head,
+                                                      "changed_packages": changed_dependencies},
                       "native_workflow_checks": workflow_checks}, sort_keys=True))
 
 

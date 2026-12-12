@@ -3,7 +3,7 @@
 set -e
 
 full_selection() {
-  for check in rust guest macos linux policy_tests policy_unit_tests coord_tests project_tests project_launch_tests; do echo "$check=true" >> "$GITHUB_OUTPUT"; done
+  for check in rust guest macos linux policy_tests policy_unit_tests coord_tests project_tests project_launch_tests project_coord_tests; do echo "$check=true" >> "$GITHUB_OUTPUT"; done
 }
 fail_selection() {
   echo "Cannot select native checks: $*" >&2
@@ -102,6 +102,19 @@ if grep -Eq '^(guest/command/|[.]cargo/|rust-toolchain([.]toml)?$|proxy/rust-too
 elif [ "$?" -ne 1 ]; then
   echo 'ERROR: changed-path matcher failed' >&2; exit 2
 fi
+# The proxy crate declares these private modules only under cfg(test).
+if grep -Eq '^proxy/unit-tests/' "$native_paths"; then
+  printf '%s\n' 'policy=true' 'proxy_unit_tests=true' 'macos=true' >> "$GITHUB_OUTPUT"
+  if grep -Ev '^proxy/unit-tests/' "$native_paths" > "$RUNNER_TEMP/native-without-proxy-unit-tests"; then
+    native_paths="$RUNNER_TEMP/native-without-proxy-unit-tests"
+  elif [ "$?" -eq 1 ]; then
+    exit 0
+  else
+    echo 'ERROR: changed-path matcher failed' >&2; exit 2
+  fi
+elif [ "$?" -ne 1 ]; then
+  echo 'ERROR: changed-path matcher failed' >&2; exit 2
+fi
 # These files are reachable only through the Linux gateway's cfg(test) module.
 if gateway_tests=$(grep -Ec '^proxy/src/host_execution/gateway/(tests|task_action_tests)[.]rs$' "$native_paths"); then
   if [ "$gateway_tests" = "$(grep -c '^' "$native_paths")" ]; then
@@ -175,7 +188,7 @@ elif [ "$?" -ne 1 ]; then
   exit 2
 fi
 # Match test fixtures that use the same host CLI and proxy.
-# A project fixture also needs its existing scoped Coord inputs.
+# Reconciliation also needs the existing scoped Coord inputs.
 matching_fixtures='tests/proxy_contracts/test_(native_network_policy|gateway_scope)[.]py'
 project_fixtures='tests/proxy_contracts/test_(native_project_cli|project_reconciliation|project_adoption|project_lifecycle)[.]py'
 if grep -Eq "^($matching_fixtures)$" "$native_paths"; then
@@ -185,6 +198,7 @@ if grep -Eq "^($matching_fixtures)$" "$native_paths"; then
   elif [ "$?" -eq 1 ]; then
     if grep -Eq "^($project_fixtures)$" "$native_paths"; then
       printf '%s\n' 'project=true' 'project_source=false' 'project_tests=true' >> "$GITHUB_OUTPUT"
+      if grep -Fxq 'tests/proxy_contracts/test_project_reconciliation.py' "$native_paths"; then echo 'project_coord_tests=true' >> "$GITHUB_OUTPUT"; fi
     elif [ "$?" -eq 1 ]; then
       echo 'policy=true' >> "$GITHUB_OUTPUT"
     else
@@ -201,6 +215,11 @@ policy_paths='proxy/src/policy/(budgets|evaluation|error|matching|values)\.rs$|p
 policy_unit_paths='proxy/src/policy/(budgets|evaluation|error|matching|values|tests)\.rs$'
 coord_source_paths='proxy/coord(-client)?/'
 coord_paths="$coord_source_paths|cli/tests/test_coord_mcp_adapter\.py$|tests/proxy_contracts/test_work_timeline\.py$"
+if grep -Eq '^(proxy/(src/project|project)/|tests/proxy_contracts/test_project_reconciliation[.]py$)' "$native_paths"; then
+  echo 'project_coord_tests=true' >> "$GITHUB_OUTPUT"
+elif [ "$?" -ne 1 ]; then
+  echo 'ERROR: changed-path matcher failed' >&2; exit 2
+fi
 focused_controls=true
 policy_selected=false
 policy_source=false
@@ -299,7 +318,7 @@ if [ "$storage_components_only" = true ]; then
   echo "storage_callers=$storage_callers" >> "$GITHUB_OUTPUT"
   exit 0
 fi
-if grep -Eq '^(tests/blackbox/(installed_guest_proxy_relay\.py|fixtures/relay_h2_client\.go)$|proxy/|host-executor/|jobs/|scripts/build_hyperlight_jobs\.py$|tests/proxy_contracts/|tests/test_proxy_rust_coord_fixture\.py$|scripts/((cargo_with_space|rust_cache_command|build_host_packages)\.sh|prune_ci_cargo_cache\.py|cargo_cache_source_times\.py|(acquire_runsc|build_runsc|qualify_runsc_host_uds|qualify_runsc_nofollow)\.sh|(check_runsc_sentry|probe_runsc_nofollow)\.py)$|scripts/gvisor/(portforward|host-uds-paths)\.patch$|\.github/workflows/(proxy-rust|guest-test-inputs)\.yml$)' "$native_paths"; then
+if grep -Eq '^(install\.sh$|contrib/(codex-command|safeyolo-coord-mcp-launcher)\.sh$|tests/blackbox/(installed_guest_proxy_relay\.py|fixtures/relay_h2_client\.go)$|proxy/|host-executor/|jobs/|scripts/build_hyperlight_jobs\.py$|tests/proxy_contracts/|tests/test_proxy_rust_coord_fixture\.py$|scripts/((cargo_with_space|rust_cache_command|build_host_packages)\.sh|prune_ci_cargo_cache\.py|cargo_cache_source_times\.py|(acquire_runsc|build_runsc|qualify_runsc_host_uds|qualify_runsc_nofollow)\.sh|(check_runsc_sentry|probe_runsc_nofollow)\.py)$|scripts/gvisor/(portforward|host-uds-paths)\.patch$|\.github/workflows/(proxy-rust|guest-test-inputs)\.yml$)' "$native_paths"; then
   echo 'rust=true' >> "$GITHUB_OUTPUT"
 elif [ "$?" -ne 1 ]; then
   echo 'ERROR: changed-path matcher failed' >&2
