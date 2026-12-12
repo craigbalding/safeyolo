@@ -146,7 +146,14 @@ GENERAL_WORKFLOWS = {
 # Only these inputs reach the native selector's build and contract consumers.
 # General-only inputs must not disable focused routing in a mixed change.
 NATIVE_PREFIXES = (
-    ".cargo/", "proxy/", "host-executor/", "guest/command/", "jobs/", "vm/",
+    "proxy/src/", "proxy/component-tests/", "proxy/tests/", "proxy/examples/",
+    "proxy/config/", "proxy/data/", "proxy/licenses/", "proxy/tools/", "proxy/vendor/",
+    "proxy/coord/", "proxy/coord-client/", "proxy/coord-timeline/", "proxy/github-checks/",
+    "proxy/project/", "proxy/python-json/", "proxy/records/",
+    "host-executor/src/", "host-executor/tests/", "host-executor/examples/", "host-executor/run-identity/",
+    "guest/command/src/", "guest/command/tests/",
+    "jobs/hyperlight-host/", "jobs/hyperlight-guest/", "jobs/checks/", "jobs/licenses/",
+    "vm/Sources/", "vm/test/",
     "tests/proxy_contracts/", "tests/reference/safeyolo/vm",
     "tests/reference/safeyolo/runtime_identity", "tests/reference/safeyolo/platform/",
     "cli/src/safeyolo/guest-", "cli/src/safeyolo/agent_command_supervisor",
@@ -155,6 +162,17 @@ NATIVE_PREFIXES = (
     "cli/tests/test_vm_recovery_recipe",
 )
 NATIVE_FILES = {
+    ".cargo/config.toml", "proxy/.cargo/config.toml", "proxy/.gitignore",
+    "proxy/Cargo.toml", "proxy/Cargo.lock", "proxy/build.rs", "proxy/definition_inputs.rs",
+    "proxy/operator-cli.json", "proxy/operator_cli_codegen.rs", "proxy/rust-toolchain.toml",
+    "host-executor/.gitignore", "host-executor/Cargo.toml", "host-executor/Cargo.lock", "host-executor/build.rs",
+    "guest/command/.gitignore", "guest/command/Cargo.toml", "guest/command/Cargo.lock",
+    "guest/command/build.rs", "guest/command/check-ci.sh", "guest/command/rust-toolchain.toml",
+    "jobs/.gitignore", "jobs/THIRD-PARTY.md", "jobs/hypervisor.plist",
+    "jobs/artifact_checker.py", "jobs/checker.py", "jobs/network_checker.py", "jobs/proxy_client.py",
+    "jobs/service_checker.py", "jobs/task_action_checker.py", "jobs/template_probe.py",
+    "vm/Makefile", "vm/Package.swift", "vm/build-info.swift",
+    "vm/safeyolo-vm.development.entitlements", "vm/safeyolo-vm.entitlements",
     "rust-toolchain", "rust-toolchain.toml", "LICENSE", "docs/host-operations.md",
     "cli/src/safeyolo/vm.py", "cli/tests/test_coord_mcp_adapter.py",
     "cli/src/safeyolo/agent_context/skills/safeyolo/scripts/host-operation.py",
@@ -280,9 +298,9 @@ def process_proof_reuse_change(old: dict, new: dict) -> bool:
 
 def native_consumer_checks(key: str, old: dict, new: dict, changed_recipe: bool) -> dict[str, bool] | None:
     """Map changed native jobs to their existing contract consumers."""
-    if key == "native-changes":
-        # The required general CI selector controls exercise this job.
-        return {}
+    if key in {"native-changes", "operator-cli-component-tests"}:
+        # The selector has required general controls; the renderer has its own job.
+        return {"operator_cli_component_tests": True} if key == "operator-cli-component-tests" else {}
     if key == "native-process-contracts":
         return process_consumer_checks(old, new)
     if key == "policy-control":
@@ -382,7 +400,7 @@ def is_native_input(path: str) -> bool:
 def is_general_test_input(path: str) -> bool:
     """Identify the general test, packaging, lint and workflow consumers."""
     name = Path(path)
-    return (
+    return not path.startswith(("proxy/", "host-executor/", "jobs/", "vm/", "guest/command/", ".cargo/")) and (
         path in GENERAL_TEST_FILES
         or (path.startswith(GENERAL_TEST_PREFIXES) and not path.startswith("tools/site/"))
         or (name.parent == Path("tests") and name.name.startswith("test_") and name.suffix == ".py")
@@ -423,7 +441,7 @@ def select(paths: list[str]) -> dict[str, bool]:
         ) or path in AGENT_INSTRUCTION_INPUTS or path in ACCEPTANCE_GRAPH_INPUTS:
             selected["lint"] = True
         elif (path in {"proxy/coord/Cargo.toml", "guest/command/check-ci.sh"}
-              or (path.startswith("proxy/") and path.endswith(".rs"))
+              or (is_native_input(path) and path.startswith("proxy/") and path.endswith(".rs"))
               or path.startswith("jobs/hyperlight-host/")):
             # Native jobs own compiled contracts and core-control proof. The
             # retained general Python suites still run on schedule and dispatch.

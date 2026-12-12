@@ -428,8 +428,8 @@ jobs:
         working-directory: proxy
         run: |
           test "$(git rev-parse HEAD)" = "$SAFEYOLO_BUILD_REVISION"
-          ../scripts/cargo_with_space.sh test --locked --manifest-path src/operator_cli/Cargo.toml \
-            --test operator_contract --test terminal_input
+          ../scripts/cargo_with_space.sh test --locked --manifest-path src/operator_cli/Cargo.toml
+          ../scripts/cargo_with_space.sh test --locked --manifest-path src/operator_cli/Cargo.toml --no-default-features
 
   native-process-contracts:
     name: Native CLI and host process contracts (${{ matrix.os }})

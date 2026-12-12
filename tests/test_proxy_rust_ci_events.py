@@ -1375,9 +1375,9 @@ def test_operator_cli_fixture_job_runs_both_external_component_targets():
     assert job["steps"][0]["with"]["ref"] == "${{ github.event.pull_request.head.sha || github.sha }}"
     step = job["steps"][-1]
     assert step["working-directory"] == "proxy"
-    command = shlex.split(step["run"].replace("\\\n", " ").splitlines()[-1])
-    assert command == ["../scripts/cargo_with_space.sh", "test", "--locked", "--manifest-path",
-                       "src/operator_cli/Cargo.toml", "--test", "operator_contract", "--test", "terminal_input"]
+    commands = [shlex.split(line) for line in step["run"].splitlines() if "cargo_with_space.sh" in line]
+    component = ["../scripts/cargo_with_space.sh", "test", "--locked", "--manifest-path", "src/operator_cli/Cargo.toml"]
+    assert commands == [component, [*component, "--no-default-features"]]
     manifest = tomllib.loads((root / "proxy/src/operator_cli/Cargo.toml").read_text())
     assert {target["name"]: target["path"] for target in manifest["test"]} == {
         "terminal_input": "../../component-tests/operator_cli_terminal.rs",

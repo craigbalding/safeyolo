@@ -786,7 +786,7 @@ nodes:
         - path: proxy/coord-client/src/coord_supervisor/process.rs
           sha256: 8c1c056a22a44a469d2b5e03f008178c97e0faf0cf904e7422b26914be410382
         - path: proxy/coord-client/Cargo.toml
-          sha256: 06a2e07a4d9b5ab305be6d1810d1032de12d96613fc9ed3f9941694bafba06b0
+          sha256: 66a2e09ca4231c2361c969b46b4c1050f4752edd3179fdabadb16199cf989e5e
         - path: proxy/coord/Cargo.toml
           sha256: df696d2b19e5cb393397aad3830c4a9938366bccbdd17bb34baa577ac2466eb4
         - path: proxy/coord/build.rs

@@ -28,6 +28,20 @@ if [ ! -s "$native_paths" ]; then
   fi
   exit 0
 fi
+# Human rendering is excluded from standalone Coord's feature graph. The host
+# CLI still links it and supplies the public text/JSON process witness.
+if grep -Fxq 'proxy/src/operator_cli/src/operator_output.rs' "$native_paths"; then
+  printf '%s\n' 'operator_cli_component_tests=true' 'cli_tests=true' >> "$GITHUB_OUTPUT"
+  if grep -Fxv 'proxy/src/operator_cli/src/operator_output.rs' "$native_paths" > "$RUNNER_TEMP/native-without-renderer"; then
+    native_paths="$RUNNER_TEMP/native-without-renderer"
+  elif [ "$?" -eq 1 ]; then
+    exit 0
+  else
+    fail_selection 'cannot classify renderer inputs'
+  fi
+elif [ "$?" -ne 1 ]; then
+  fail_selection 'cannot classify renderer inputs'
+fi
 # These two integration targets belong to the operator CLI component, not the
 # production proxy. Keep other changed inputs in their ordinary selectors.
 operator_cli_fixtures='^proxy/component-tests/operator_cli_(contract|terminal)[.]rs$'
