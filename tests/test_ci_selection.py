@@ -844,6 +844,91 @@ def test_workflow_changes_exercise_consumers_and_preserve_build_boundaries(histo
 
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
+@pytest.mark.parametrize("job_key", ["focused-pr", "macos-pr", "coord-client", "project-contracts",
+                                     "policy-control", "contracts", "native-changes", "guest-inputs"])
+@pytest.mark.parametrize("addition", ["command", "test", "action", "duplicate"])
+def test_new_steps_in_known_native_jobs_require_a_classified_contract(history, event, job_key, addition):
+    root, _ = history
+    path = root / ".github/workflows/proxy-rust.yml"
+    path.parent.mkdir(parents=True)
+    workflow = yaml.safe_load((ROOT / path.relative_to(root)).read_text())
+    path.write_text(yaml.safe_dump(workflow))
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "known job base")
+    base = git(root, "rev-parse", "HEAD")
+    steps = workflow["jobs"][job_key].setdefault("steps", [])
+    if addition == "action":
+        steps.append({"uses": "unclassified/action@fixture"})
+    elif addition == "duplicate" and steps:
+        steps.append(dict(steps[0]))
+    else:
+        steps.append({"name": "Test unclassified consumer" if addition == "test" else "Unclassified preparation",
+                      "run": "unclassified-command"})
+    path.write_text(yaml.safe_dump(workflow))
+    # A real native input must not turn an unknown workflow consumer into a union.
+    source = root / "proxy/src/http.rs"
+    source.parent.mkdir(parents=True, exist_ok=True)
+    source.write_text("changed native source\n")
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "unclassified step in a known job")
+    for selector, output in ((run_native, "native-selection"), (run_general, "selection")):
+        with pytest.raises(subprocess.CalledProcessError) as failed:
+            selector(root, base, event)
+        assert "unclassified" in failed.value.stderr
+        assert not (root / f".git/{output}").exists()
+    assert_no_native_producers({}, event, selector_failed=True)
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request"])
+@pytest.mark.parametrize("job_key,name", [
+    ("policy-control", "Test the affected proxy library"),
+    ("coord-client", "Test the affected proxy library after a shared build"),
+    ("coord-client", "Record the required host and guest Coord inputs"),
+    ("coord-client", "Retain the required host and guest Coord inputs"),
+    ("project-contracts", "Test affected Project reconciliation with guest Coord"),
+])
+@pytest.mark.parametrize("damage", ["", "command", "guard"])
+def test_known_added_steps_keep_their_actual_command_and_guard(history, event, job_key, name, damage):
+    root, _ = history
+    path = root / ".github/workflows/proxy-rust.yml"
+    path.parent.mkdir(parents=True)
+    workflow = yaml.safe_load((ROOT / path.relative_to(root)).read_text())
+    steps = workflow["jobs"][job_key]["steps"]
+    index = next(index for index, step in enumerate(steps) if step.get("name") == name)
+    step = steps.pop(index)
+    build = None
+    if job_key == "coord-client" and name == "Test the affected proxy library after a shared build":
+        # This addition belongs to the existing changed Coord producer mapping.
+        build = next(item for item in steps if item.get("name") == "Build Coord and its affected host API callers")
+        command = build["run"]
+        build["run"] += "\nprintf 'prior combined producer'\n"
+    path.write_text(yaml.safe_dump(workflow))
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "before the known consumer")
+    base = git(root, "rev-parse", "HEAD")
+    if build is not None:
+        build["run"] = command
+    if damage == "guard":
+        step["if"] = "false"
+    elif damage == "command":
+        field = "run" if "run" in step else "uses"
+        step[field] += " unclassified-command"
+    steps.insert(index, step)
+    path.write_text(yaml.safe_dump(workflow))
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "add the consumer")
+    if damage:
+        for selector, output in ((run_native, "native-selection"), (run_general, "selection")):
+            with pytest.raises(subprocess.CalledProcessError) as failed:
+                selector(root, base, event)
+            assert "unclassified native workflow step addition" in failed.value.stderr
+            assert not (root / f".git/{output}").exists()
+    else:
+        selected = run_native(root, base, event)
+        assert job_key in native_producers(selected, event)
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request"])
 @pytest.mark.parametrize("workflow_name,job_name", [("ci.yml", "ci-changes"), ("proxy-rust.yml", "native-changes")])
 @pytest.mark.parametrize("change", ["website", "budget", "unknown", "workflow"])
 def test_actual_selection_needs_yaml_only_for_native_workflow_changes(history, event, workflow_name, job_name, change):
@@ -1407,7 +1492,9 @@ def test_general_only_inputs_pass_both_callers_and_required_guards(history, path
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
 @pytest.mark.parametrize("general_path,native_path,expected", [
-    ("install.sh", "proxy/src/policy/budgets.rs", {"policy_tests": "true", "policy_unit_tests": "true", "policy": "true", "policy_source": "true"}),
+    # The installer is embedded in the proxy, so mixed changes use the shared native build.
+    ("install.sh", "proxy/src/policy/budgets.rs",
+     {"rust": "true", "policy_tests": "true", "policy_unit_tests": "true"}),
     ("config/policy.yaml", "tests/proxy_contracts/test_native_human_cli.py", {"cli_tests": "true"}),
     (".github/workflows/ci.yml", "proxy/src/policy/budgets.rs",
      {"policy_tests": "true", "policy_unit_tests": "true", "policy": "true", "policy_source": "true"}),
@@ -1905,7 +1992,8 @@ def test_project_changes_select_only_the_required_project_producer(history, even
     assert "--native-input coord-pair --matching-runtime" in commands
     assert "acquire_runsc" not in commands and "build_host_packages" not in commands
     assert "build_host_executor" not in commands
-    needs_pair = source or "reconciliation" in path or "launch" in path
+    # The grouped project_tests command includes the lifecycle Coord consumer.
+    needs_pair = bool(tests)
     for step in steps:
         if step.get("name") not in {
             "Reuse the unchanged host and guest Coord pair", "Build only the missing host Coord",
@@ -1913,7 +2001,7 @@ def test_project_changes_select_only_the_required_project_producer(history, even
         }:
             continue
         condition = step["if"]
-        for flag in ("project_source", "project_coord_tests", "project_launch_tests"):
+        for flag in ("project_source", "project_tests", "project_coord_tests", "project_launch_tests"):
             condition = condition.replace(f"needs.native-changes.outputs.{flag}", repr(selected.get(flag, "false")))
         condition = condition.replace("steps.proof.outputs.reused", "'false'").replace("steps.reuse_coord.outputs.reused", "'false'")
         condition = condition.replace("github.event_name", repr(event))

@@ -301,26 +301,34 @@ def process_proof_reuse_change(old: dict, new: dict) -> bool:
     }
 
 
+def proxy_library_check(key: str) -> dict:
+    """Describe the existing library command and its actual lane guard."""
+    name = ("Test the changed macOS proxy dependency closure" if key == "macos-pr" else
+            "Test the affected proxy library" if key == "policy-control" else
+            "Test the affected proxy library after a shared build")
+    command = "scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-proxy --lib"
+    guard = "needs.native-changes.outputs.proxy_dependency_tests == 'true'"
+    return {
+        "name": name, "if": "steps.proof.outputs.reused != 'true' && " + guard if key == "policy-control" else guard,
+        "env": {"SAFEYOLO_PYTHON": "${{ github.workspace }}/.venv/bin/python"},
+        "run": command if key != "macos-pr" else (
+            "scripts/cargo_with_space.sh clippy --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-proxy --lib -- -D warnings\n"
+            + command + "\n"
+        ),
+    }
+
+
 def proxy_dependency_workflow_checks(key: str, old: dict, new: dict) -> dict[str, bool] | None:
     """Route the named library checks without changing the existing producers."""
     if key not in {"focused-pr", "macos-pr"}:
         return None
-    name = ("Test the affected proxy library after a shared build" if key == "focused-pr"
-            else "Test the changed macOS proxy dependency closure")
+    expected = proxy_library_check(key)
+    name = expected["name"]
     if any(step.get("name") == name for step in old.get("steps", [])):
         return None
     added = [step for step in new.get("steps", []) if step.get("name") == name]
     if not added:
         return None
-    command = "scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-proxy --lib"
-    expected = {
-        "name": name, "if": "needs.native-changes.outputs.proxy_dependency_tests == 'true'",
-        "env": {"SAFEYOLO_PYTHON": "${{ github.workspace }}/.venv/bin/python"},
-        "run": command if key == "focused-pr" else (
-            "scripts/cargo_with_space.sh clippy --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-proxy --lib -- -D warnings\n"
-            + command + "\n"
-        ),
-    }
     if added != [expected]:
         raise ValueError(f"unclassified native proxy dependency check: {key}")
     setup = {"Install the pinned Rust toolchain", "Restore Rust dependency cache",
@@ -439,6 +447,55 @@ def known_embedded_path_admissions(before: dict, after: dict) -> bool:
     return before == after | {"pull_request": new_pr | {"paths": [path for path in new_paths if path not in additions]}}
 
 
+def validate_added_native_steps(key: str, old: dict, new: dict, checks: dict | None) -> None:
+    """A known job does not classify an additional command or action."""
+    remaining = [step.get("name") for step in old.get("steps", [])]
+    added = []
+    for step in new.get("steps", []):
+        if step.get("name") in remaining:
+            remaining.remove(step.get("name"))
+        else:
+            added.append(step)
+    if not added:
+        return
+    # These existing mappings compare the complete job, commands and guards.
+    if key in {"focused-pr", "macos-pr", "native-process-contracts"} and checks is not None:
+        return
+    allowed = []
+    if key in {"coord-client", "policy-control"}:
+        allowed.append(proxy_library_check(key))
+    if key == "project-contracts":
+        allowed.append({
+            "name": "Test affected Project reconciliation with guest Coord",
+            "if": "steps.proof.outputs.reused != 'true' && needs.native-changes.outputs.project_coord_tests == 'true'",
+            "run": 'uv run --frozen pytest -q tests/proxy_contracts/test_project_reconciliation.py --proxy-backend rust --basetemp "$RUNNER_TEMP/project-reconciliation"',
+        })
+    if key == "coord-client":
+        guard = "github.event_name == 'push' && github.ref_name == github.event.repository.default_branch && runner.os == 'Linux' && needs.native-changes.outputs.coord_source == 'true'"
+        allowed.extend([
+            {
+                "name": "Record the required host and guest Coord inputs", "if": guard,
+                "run": 'mkdir -p "$RUNNER_TEMP/coord-pair/guest"\n'
+                       'cp proxy/target/release/safeyolo-coord "$RUNNER_TEMP/coord-pair/"\n'
+                       "for suffix in '' .version .sha256; do\n"
+                       '  cp "guest/command/target/release/safeyolo-coord$suffix" "$RUNNER_TEMP/coord-pair/guest/"\n'
+                       'done\n'
+                       'python3 scripts/select_blackbox_artifacts.py --native-input coord-pair --save-native-input \\\n'
+                       '  --platform linux-amd64 --profile production --revision "$SAFEYOLO_BUILD_REVISION" --output "$RUNNER_TEMP/coord-pair"\n',
+            },
+            {
+                "name": "Retain the required host and guest Coord inputs", "if": guard,
+                "uses": "actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f",
+                "with": {"name": "linux-coord-amd64-production", "path": "${{ runner.temp }}/coord-pair",
+                         "retention-days": 7, "if-no-files-found": "error"},
+            },
+        ])
+    for step in added:
+        if step not in allowed or any(previous.get("name") == step.get("name") for previous in old.get("steps", [])):
+            raise ValueError(f"unclassified native workflow step addition in {key}: {step.get('name')!r}")
+        allowed.remove(step)
+
+
 def native_workflow_checks(base: str, head: str, event: str) -> dict[str, bool]:
     """Exercise changed consumers; shared setup keeps full native qualification."""
     if event == "pull_request":
@@ -465,6 +522,7 @@ def native_workflow_checks(base: str, head: str, event: str) -> dict[str, bool]:
         changed_recipe = (bool(changed_headers)
                           or native_job_recipe(before, key)["job"] != native_job_recipe(after, key)["job"])
         checks = native_consumer_checks(key, old, new, changed_recipe)
+        validate_added_native_steps(key, old, new, checks)
         if checks is not None:
             selected.update(checks)
         elif key in {"focused-pr", "macos-pr", "contracts", "guest-inputs", "package-inputs"}:

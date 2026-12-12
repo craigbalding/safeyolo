@@ -1109,7 +1109,7 @@ jobs:
             --branch "$DEFAULT_BRANCH" --output "$RUNNER_TEMP/project-input"
       - name: Reuse the unchanged host and guest Coord pair
         if: >-
-          (steps.proof.outputs.reused != 'true' || (github.event_name == 'push' && needs.native-changes.outputs.project_source == 'true')) && (needs.native-changes.outputs.project_coord_tests == 'true' || needs.native-changes.outputs.project_launch_tests == 'true')
+          (steps.proof.outputs.reused != 'true' || (github.event_name == 'push' && needs.native-changes.outputs.project_source == 'true')) && (needs.native-changes.outputs.project_tests == 'true' || needs.native-changes.outputs.project_coord_tests == 'true' || needs.native-changes.outputs.project_launch_tests == 'true')
         id: reuse_coord
         run: |
           source scripts/native_package.sh
@@ -1118,7 +1118,7 @@ jobs:
             --branch "$DEFAULT_BRANCH" --output "$RUNNER_TEMP/coord-input"
       - name: Restore the affected host outputs
         if: >-
-          (steps.proof.outputs.reused != 'true' || (github.event_name == 'push' && needs.native-changes.outputs.project_source == 'true')) && (needs.native-changes.outputs.project_source == 'true' || steps.reuse_project.outputs.reused != 'true' || ((needs.native-changes.outputs.project_coord_tests == 'true' || needs.native-changes.outputs.project_launch_tests == 'true') && steps.reuse_coord.outputs.reused != 'true'))
+          (steps.proof.outputs.reused != 'true' || (github.event_name == 'push' && needs.native-changes.outputs.project_source == 'true')) && (needs.native-changes.outputs.project_source == 'true' || steps.reuse_project.outputs.reused != 'true' || ((needs.native-changes.outputs.project_tests == 'true' || needs.native-changes.outputs.project_coord_tests == 'true' || needs.native-changes.outputs.project_launch_tests == 'true') && steps.reuse_coord.outputs.reused != 'true'))
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           cmd-format: bash "${{ github.workspace }}/scripts/rust_cache_command.sh" {0}
@@ -1155,18 +1155,18 @@ jobs:
           jq -Rsc '[split("\n")[] | fromjson? | select(.reason == "compiler-artifact" and (.package_id | startswith("path+"))) | {kind: .target.kind, name: .target.name, fresh}]' "$RUNNER_TEMP/project-build.jsonl"
       - name: Build only the missing host Coord
         if: >-
-          (steps.proof.outputs.reused != 'true' || (github.event_name == 'push' && needs.native-changes.outputs.project_source == 'true')) && (steps.reuse_coord.outputs.reused != 'true') && (needs.native-changes.outputs.project_coord_tests == 'true' || needs.native-changes.outputs.project_launch_tests == 'true')
+          (steps.proof.outputs.reused != 'true' || (github.event_name == 'push' && needs.native-changes.outputs.project_source == 'true')) && (steps.reuse_coord.outputs.reused != 'true') && (needs.native-changes.outputs.project_tests == 'true' || needs.native-changes.outputs.project_coord_tests == 'true' || needs.native-changes.outputs.project_launch_tests == 'true')
         run: scripts/cargo_with_space.sh build --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-coord --bin safeyolo-coord
       - name: Prepare the missing Linux guest Coord target
         if: >-
-          (steps.proof.outputs.reused != 'true' || (github.event_name == 'push' && needs.native-changes.outputs.project_source == 'true')) && (steps.reuse_coord.outputs.reused != 'true') && (needs.native-changes.outputs.project_coord_tests == 'true' || needs.native-changes.outputs.project_launch_tests == 'true')
+          (steps.proof.outputs.reused != 'true' || (github.event_name == 'push' && needs.native-changes.outputs.project_source == 'true')) && (steps.reuse_coord.outputs.reused != 'true') && (needs.native-changes.outputs.project_tests == 'true' || needs.native-changes.outputs.project_coord_tests == 'true' || needs.native-changes.outputs.project_launch_tests == 'true')
         run: |
           sudo -n apt-get update -qq
           sudo -n apt-get install -y -qq --no-install-recommends musl-tools
           rustup target add "$(uname -m)-unknown-linux-musl"
       - name: Build only the missing guest Coord
         if: >-
-          (steps.proof.outputs.reused != 'true' || (github.event_name == 'push' && needs.native-changes.outputs.project_source == 'true')) && (steps.reuse_coord.outputs.reused != 'true') && (needs.native-changes.outputs.project_coord_tests == 'true' || needs.native-changes.outputs.project_launch_tests == 'true')
+          (steps.proof.outputs.reused != 'true' || (github.event_name == 'push' && needs.native-changes.outputs.project_source == 'true')) && (steps.reuse_coord.outputs.reused != 'true') && (needs.native-changes.outputs.project_tests == 'true' || needs.native-changes.outputs.project_coord_tests == 'true' || needs.native-changes.outputs.project_launch_tests == 'true')
         run: |
           scripts/build_guest_command.sh --coord-only > "$RUNNER_TEMP/project-guest-coord-build.jsonl"
           jq -Rsc '[split("\n")[] | fromjson? | select(.reason == "compiler-artifact" and (.package_id | startswith("path+"))) | {kind: .target.kind, name: .target.name, fresh}]' "$RUNNER_TEMP/project-guest-coord-build.jsonl"
