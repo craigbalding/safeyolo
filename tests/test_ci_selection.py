@@ -218,7 +218,8 @@ def test_linux_coord_shares_only_a_fresh_full_build(event, native, shared):
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
 @pytest.mark.parametrize("altered", [None, "host supervision", "Coord inputs"])
-def test_shared_linux_coord_workflow_preserves_transferred_proof(history, event, altered):
+@pytest.mark.parametrize("add_library_and_pair", [False, True])
+def test_shared_linux_coord_workflow_preserves_transferred_proof(history, event, altered, add_library_and_pair):
     root, _ = history
     path = root / ".github/workflows/proxy-rust.yml"
     path.parent.mkdir(parents=True)
@@ -236,6 +237,13 @@ def test_shared_linux_coord_workflow_preserves_transferred_proof(history, event,
     direct = next(step for step in linux["steps"]
                   if step.get("name") == "Test affected Coord implementation and direct MCP contracts")
     direct["if"] = "needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.coord_tests == 'true'"
+    if add_library_and_pair:
+        linux["steps"] = [step for step in linux["steps"]
+                          if step.get("name") != "Test the affected proxy library after a shared build"]
+        jobs["coord-client"]["steps"] = [step for step in jobs["coord-client"]["steps"]
+                                        if step.get("name") not in {
+                                            "Record the required host and guest Coord inputs",
+                                            "Retain the required host and guest Coord inputs"}]
     path.write_text(yaml.safe_dump(workflow))
     git(root, "add", ".")
     git(root, "commit", "-qm", "separate Linux producers")
