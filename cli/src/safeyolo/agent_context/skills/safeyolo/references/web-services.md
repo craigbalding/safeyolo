@@ -90,8 +90,8 @@ safeyolo services authorize consumer web-worker \
 
 Use the selected installation's command prefix. This maps the hostname and
 authorizes the named service capability; it does not itself grant network
-permission. Do not silently append `--allow-host-network`, which makes a
-separate host-wide egress choice.
+permission. Do not silently append `--allow-agent-egress`, which makes a
+separate egress choice for the selected agent.
 
 The consumer requests `http://web-worker.safeyolo.internal:8765/api/items` with
 its own scoped gateway token. Without an upstream `auth` block, use the

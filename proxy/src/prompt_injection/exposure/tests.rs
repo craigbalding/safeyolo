@@ -194,6 +194,7 @@ fn real_claude_catalog_selection_identifies_only_authenticated_messages() {
             services::GatewayRequest {
                 identity: TrustedIdentity::Agent(agent),
                 host: "api.anthropic.com",
+                origin: Some("https://api.anthropic.com:443"),
                 route_mode: RouteMode::LocalFallback,
                 request: crate::contracts::ContractRequest {
                     method: "POST",

@@ -12,6 +12,7 @@ import os
 import shutil
 import subprocess
 import time
+import tomllib
 from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
@@ -76,7 +77,7 @@ def token(instance, service="notes"):
 
 def authorize(instance, name="local", service="notes", *extra):
     arguments = ["services", "authorize", "alice", service, "--capability", "reader",
-                 "--account", "owned", "--host", "127.0.0.1", "--allow-host-network"]
+                 "--account", "owned", "--host", "127.0.0.1", "--allow-agent-egress"]
     if name:
         arguments.extend(["--credential", name])
     return cli(instance, *arguments, *extra)
@@ -347,6 +348,73 @@ def test_installed_credential_free_service_requires_no_store_or_provider(tmp_pat
         credential = token(instance)
         deliver(instance, origin, credential, value=None)
         deliver(instance, origin, credential, agent="bob", status=403, value=None)
+
+
+@pytest.mark.parametrize("authorization", ["command", "approval"])
+def test_endpoint_authorization_preserves_agent_scope_and_restart(tmp_path, authorization):
+    with origin_server(capture_heads=True) as origin:
+        authority = f"127.0.0.1:{origin.server_address[1]}"
+        endpoint = {"origin": f"http://{authority}", "credential": "none"}
+        definition = {
+            "schema_version": 1, "name": "notes", "endpoints": {"api": endpoint},
+            "capabilities": {"reader": {"routes": [
+                {"endpoint": "api", "methods": ["GET"], "path": "/notes/*"},
+            ]}},
+        }
+        policy = POLICY.replace("[agents.alice]", '[agents.alice]\nagent_id="ag-11111111111111111111111111111111"')
+        if authorization == "approval":
+            policy += f'\n[agents.alice.hosts."{authority}"]\negress="allow"\n'
+        with native_instance(
+            tmp_path, policy, services=True, source_fixture=True,
+            link_binaries=True, guest_assets=False,
+            service_sources={"notes.yaml": json.dumps(definition)},
+        ) as instance:
+            human = instance.cli("services", "show", "notes", json_output=False)
+            assert human.returncode == 0, human.stderr
+            assert f"api: http://{authority} (credential: none)" in human.stdout
+            if authorization == "command":
+                result = cli(instance, "services", "authorize", "alice", "notes",
+                             "--capability", "reader", "--allow-agent-egress")
+                assert result["endpoints"] == {"api": endpoint}
+            else:
+                instance.agent_api("alice", "/gateway/request-access", method="POST",
+                                   body={"service": "notes", "capability": "reader"}, status=202)
+                pending, = cli(instance, "approvals", "list", "--agent", "alice")["approvals"]
+                approval_id = pending["approval_id"]
+                reviewed = cli(instance, "approvals", "show", approval_id)
+                assert reviewed["action"]["endpoints"] == {"api": endpoint}
+                human = instance.cli("approvals", "show", approval_id, json_output=False)
+                assert human.returncode == 0, human.stderr
+                assert endpoint["origin"] in human.stdout
+                cli(instance, "approvals", "approve", approval_id, "--option", "credential_free")
+                assert cli(instance, "approvals", "show", approval_id)["status"] == "approved"
+
+            selected = cli(instance, "services", "authorized", "alice")["services"]["notes"]
+            assert selected["endpoints"] == {"api": endpoint}
+            assert "token" not in selected
+            saved = tomllib.loads((instance.root / "policy.toml").read_text())
+            assert saved["service_endpoints"] == {f"http://{authority}": "notes"}
+            assert saved["agents"]["alice"]["hosts"][authority]["egress"] == "allow"
+            assert "hosts" not in saved["agents"]["bob"]
+            assert saved["hosts"]["*"]["egress"] == "deny"
+            assert "token" not in saved["agents"]["alice"]["services"]["notes"]
+
+            def send(selected_instance, agent, path, status):
+                before = origin.accepts
+                code, _, _ = request(selected_instance.paths[agent], f"http://{authority}{path}")
+                assert code == status
+                assert origin.accepts == before + (status == 200)
+                if status == 200:
+                    assert b"authorization:" not in origin.request_heads[-1].lower()
+
+            send(instance, "alice", "/notes/one", 200)
+            send(instance, "alice", "/outside", 403)
+            send(instance, "bob", "/notes/one", 403)
+            with restart(instance) as resumed:
+                send(resumed, "alice", "/notes/two", 200)
+                send(resumed, "bob", "/notes/two", 403)
+            assert not (instance.root / "data/credentials.enc").exists()
+            assert not (instance.root / "data/credentials.key").exists()
 
 
 def test_installed_binding_does_not_replace_service_or_risk_approval(tmp_path):
