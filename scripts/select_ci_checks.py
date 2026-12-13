@@ -373,13 +373,13 @@ def proxy_library_check(key: str) -> dict:
     name = ("Test the changed macOS proxy dependency closure" if key == "macos-pr" else
             "Test the affected proxy library" if key == "policy-control" else
             "Test the affected proxy library after a shared build")
-    command = "scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-proxy --lib"
+    command = "scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib"
     guard = "needs.native-changes.outputs.proxy_dependency_tests == 'true'"
     return {
         "name": name, "if": "steps.proof.outputs.reused != 'true' && " + guard if key == "policy-control" else guard,
         "env": {"SAFEYOLO_PYTHON": "${{ github.workspace }}/.venv/bin/python"},
         "run": command if key != "macos-pr" else (
-            "scripts/cargo_with_space.sh clippy --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-proxy --lib -- -D warnings\n"
+            "scripts/cargo_with_space.sh clippy --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib -- -D warnings\n"
             + command + "\n"
         ),
     }
@@ -387,6 +387,23 @@ def proxy_library_check(key: str) -> dict:
 
 def proxy_dependency_workflow_checks(key: str, old: dict, new: dict) -> dict[str, bool] | None:
     """Route the named library checks without changing the existing producers."""
+    library_steps = {
+        "coord-client": "Test the affected proxy library after a shared build",
+        "gateway-tests": "Test the Linux host gateway",
+    }
+    if key in library_steps:
+        steps = old.get("steps", [])
+        positions = [index for index, step in enumerate(steps) if step.get("name") == library_steps[key]]
+        if len(positions) == 1:
+            index = positions[0]
+            step = steps[index]
+            target = "-p safeyolo-proxy --lib"
+            if step.get("run", "").count(target) == 1:
+                replacement = step | {"run": step["run"].replace(target, "-p safeyolo-proxy-runtime --lib")}
+                if new == old | {"steps": [*steps[:index], replacement, *steps[index + 1:]]}:
+                    return ({"coord": True, "coord_tests": True, "proxy_dependency_tests": True}
+                            if key == "coord-client" else {"gateway_tests": True})
+        return None
     if key not in {"focused-pr", "macos-pr"}:
         return None
     expected = proxy_library_check(key)
@@ -971,7 +988,11 @@ def read_git_text(repository: Path, revision: str, path: str) -> str:
 def check_changed_lock_roots(before: dict, after: dict, base: str, head: str, paths: list[str]) -> None:
     # This split has an explicit compiler owner. A manifest edit does not
     # classify an arbitrary new lock root or a different package name.
-    owners = {"safeyolo-policy": "proxy/src/policy/Cargo.toml"}
+    owners = {
+        "safeyolo-policy": "proxy/src/policy/Cargo.toml",
+        "safeyolo-proxy-runtime": "proxy/runtime/Cargo.toml",
+        "safeyolo-operator-output": "proxy/operator-output/Cargo.toml",
+    }
     for name in before.keys() ^ after.keys():
         manifest = owners.get(name)
         if manifest is None or manifest not in paths or "proxy/Cargo.toml" not in paths:
@@ -1073,7 +1094,7 @@ def classify_native_inputs(paths: list[str], base: str, head: str, event: str) -
             changed_dependencies = changed_proxy_dependencies(base, head, event, paths)
         except (ValueError, KeyError, TypeError) as error:
             raise ValueError(f"invalid Cargo dependency comparison: {error}") from error
-        if set(changed_dependencies) <= {"safeyolo-proxy"}:
+        if set(changed_dependencies) <= {"safeyolo-proxy", "safeyolo-proxy-runtime"}:
             native_paths.remove("proxy/Cargo.lock")
             if changed_dependencies:
                 workflow_checks.update(dict.fromkeys(("policy", "policy_tests", "policy_matching_tests",

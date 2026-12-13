@@ -2166,8 +2166,10 @@ mod fixture_tests {
     use super::*;
     #[tokio::test]
     async fn reusable_fixture_preserves_allow_deny_unknown_and_expiry() {
-        let file =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/named_checks/policy.toml");
+        let file = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .join("tests/fixtures/named_checks/policy.toml");
         let policy = Policy::from_native_path(&file).unwrap();
         let mut candidate: Candidate = serde_json::from_str(include_str!(
             "../../tests/fixtures/named_checks/request.json"

@@ -319,6 +319,16 @@ def test_guest_input_receipt_records_target_and_c_compiler(monkeypatch, platform
     assert selection.native_input_identity("guest", platform, "production", revision) != identity
 
 
+def test_policy_proxy_receipt_binds_the_renderer_feature_mode(monkeypatch):
+    revision = "a" * 40
+    monkeypatch.setattr(packages, "commit", lambda: revision)
+    monkeypatch.setattr(packages, "proxy_settings", lambda profile: {"environment": {}})
+    proxy = selection.native_input_identity("policy-proxy", "linux-amd64", "production", revision)
+    combined = selection.native_input_identity("proxy", "linux-amd64", "production", revision)
+    assert proxy["settings"]["features"] == "no-default-features"
+    assert combined["settings"]["features"] == "default"
+
+
 @pytest.mark.parametrize("input_template", ["guest-oci-verifier"], indirect=True)
 @pytest.mark.parametrize("defect", [None, "source_revision", "profile", "platform", "kind", "settings", "bytes", "missing", "architecture", "oras"])
 def test_publisher_preparation_validates_inputs_before_exporting_paths(inputs, defect):
@@ -946,7 +956,7 @@ def test_project_test_edit_reuses_runtime_or_builds_only_its_host_callers(inputs
     assert arguments == ["build", "--release", "--locked", "--manifest-path", "proxy/Cargo.toml",
                          *binaries, "--message-format=json"]
 
-@pytest.mark.parametrize("availability", ["match", "empty", "failed-parent", "pull-request", "changed-budget",
+@pytest.mark.parametrize("availability", ["match", "renderer-then-test", "empty", "failed-parent", "pull-request", "changed-budget",
                                         "consumer-change", "command-change", "missing-build-header", "unknown-preparation",
                                         "receipt-command", "receipt-environment", "receipt-guard", "upload-input",
                                         "consumer-command", "consumer-environment", "job-environment", "build-environment",
@@ -999,10 +1009,18 @@ def test_policy_runtime_reuses_only_the_qualified_proxy(inputs, availability, co
     assert data["receipt"]["kind"] == ("proxy" if matching else "policy-proxy")
     assert data["receipt"]["platform"] == "linux-amd64"
     assert set(data["receipt"]["files"]) == binaries
+    assert data["receipt"]["settings"]["features"] == ("default" if matching else "no-default-features")
     if availability == "failed-parent":
         data["producer"]["conclusion"] = "failure"
     if availability == "pull-request":
         data["producer"]["event"] = "pull_request"
+    if availability == "renderer-then-test":
+        renderer = data["source"] / "proxy/operator-output/src/help.rs"
+        renderer.parent.mkdir(parents=True, exist_ok=True)
+        renderer.write_text("Changed CLI-only help source\n")
+        assert run("git", "add", ".", cwd=data["source"]).returncode == 0
+        assert run("git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test",
+                   "commit", "-qm", "renderer-only change", cwd=data["source"]).returncode == 0
     path = ("proxy/src/policy/budgets.rs" if availability == "changed-budget" else
             "tests/proxy_contracts/test_agent_api_budgets.py" if contract == "budget" else
             "tests/proxy_contracts/test_gateway_scope.py" if matching else
@@ -1077,9 +1095,9 @@ def test_policy_runtime_reuses_only_the_qualified_proxy(inputs, availability, co
     reuse = next(step for step in steps if step.get("id") == "policy_runtime")
     result = run("bash", "-eo", "pipefail", "-c", reuse["run"], cwd=data["source"], env=data["environment"])
     assert result.returncode == 0, result.stderr
-    selected = availability in {"match", "consumer-change"}
+    selected = availability in {"match", "consumer-change"} or (availability == "renderer-then-test" and not matching)
     assert Path(data["environment"]["GITHUB_OUTPUT"]).read_text() == f"reused={str(selected).lower()}\n"
-    downloaded = availability == "match" or availability in recipe_changes
+    downloaded = selected or availability in recipe_changes
     assert ("/artifacts/1/zip" in Path(data["environment"]["API_CALLS"]).read_text()) == downloaded
     if selected:
         stage = next(step for step in steps if step.get("name") == "Stage the verified host executables")
@@ -1108,7 +1126,7 @@ def test_policy_runtime_reuses_only_the_qualified_proxy(inputs, availability, co
     else:
         assert compiler_args.read_text().splitlines() == [
             "build", "--release", "--locked", "--manifest-path", "proxy/Cargo.toml",
-            "--bin", "safeyolo-proxy", *(["--bin", "safeyolo"] if matching else []), "--message-format=json",
+            "--bin", "safeyolo-proxy", *(["--bin", "safeyolo"] if matching else ["--no-default-features"]), "--message-format=json",
         ]
 
 
@@ -1276,6 +1294,7 @@ def test_policy_contracts_share_only_qualified_matching_proxy_bytes(inputs, alte
     (False, False, True, False, False),
     (True, False, True, True, False),
     (True, True, False, False, True),
+    (False, False, False, False, False),
 ])
 def test_policy_recipe_matches_the_actual_production_argument_blocks(tmp_path, old_matching, new_matching, process, journey, equivalent):
     from scripts.select_ci_checks import native_job_recipe
@@ -1291,7 +1310,7 @@ def test_policy_recipe_matches_the_actual_production_argument_blocks(tmp_path, o
                         } and step.get("id") != "proof"]
     old_build = next(step for step in old_job["steps"] if step.get("id") == "policy_build")
     new_build = next(step for step in workflow["jobs"]["policy-control"]["steps"] if step.get("id") == "policy_build")
-    old_build["run"] = old_build["run"].replace(
+    old_build["run"] = old_build["run"].replace('; else binaries+=(--no-default-features); fi', '; fi').replace(
         'if [ "$POLICY_MATCHING" = true ] || [ "$PROCESS_TESTS" = true ];',
         'if [ "$POLICY_MATCHING" = true ];',
     ).replace('if [ "$PROCESS_TESTS" = true ] && [ "$HOST_JOURNEY_TESTS" = true ]; then\n'
