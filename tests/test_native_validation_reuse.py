@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import os
 import shutil
@@ -498,6 +499,54 @@ def test_lookup_time_or_tool_failure_keeps_normal_validation(tmp_path, lookup_ex
         assert output.read_text() == expected
     else:
         assert not output.exists()
+
+
+@pytest.mark.parametrize("mode,expected", [("reuse", "true"), ("negative", "false"), ("missing", "false"),
+                                          ("deferred", "true"), ("guard-failed", "false")])
+def test_process_proof_wrapper_works_without_gnu_timeout(tmp_path, mode, expected):
+    commands = tmp_path / "commands"
+    commands.mkdir()
+    (commands / "python3").symlink_to(sys.executable)
+    assert shutil.which("timeout", path=str(commands)) is None
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    shutil.copyfile(ROOT / "tools/reuse_native_validation.py", tools / "reuse_native_validation.py")
+    if mode in {"deferred", "guard-failed"}:
+        (tools / "reuse_native_validation.py").write_text(
+            "import os,sys\n"
+            + ("sys.exit(17)\n" if mode == "guard-failed" else
+               "with open(os.environ['GITHUB_OUTPUT'], 'a') as output: output.write('reused=true\\n')\n")
+        )
+    else:
+        (tmp_path / "scripts").symlink_to(ROOT / "scripts", target_is_directory=True)
+    output = tmp_path / "outputs"
+    environment = os.environ | {"PATH": str(commands), "GITHUB_OUTPUT": str(output),
+                               "VALIDATION_JOB": "process_macos", "DEFERRED_VALIDATION": ""}
+    environment.pop("REUSE", None)
+    if mode in {"reuse", "negative"}:
+        environment["REUSE"] = str(mode == "reuse").lower()
+    elif mode in {"deferred", "guard-failed"}:
+        environment["DEFERRED_VALIDATION"] = "retained-attempt"
+    step = next(step for step in WORKFLOW["jobs"]["native-process-contracts"]["steps"] if step.get("id") == "proof")
+    result = subprocess.run([shutil.which("bash"), "--noprofile", "--norc", "-eo", "pipefail", "-c", step["run"]],
+                            cwd=tmp_path, env=environment, capture_output=True, text=True, timeout=5)
+    assert result.returncode == 0, result.stderr
+    assert output.read_text() == f"reused={expected}\n"
+
+
+@pytest.mark.parametrize("job", ["native-process-contracts", "policy-control", "project-contracts"])
+def test_portable_proof_command_changes_keep_runtime_builds_out(job):
+    from scripts.select_ci_checks import GNU_PROOF_LOOKUP_COMMAND, PROOF_LOOKUP_COMMAND, native_consumer_checks
+
+    candidate = WORKFLOW["jobs"][job]
+    previous = copy.deepcopy(candidate)
+    step = next(step for step in previous["steps"] if step.get("id") == "proof")
+    assert step["run"] == PROOF_LOOKUP_COMMAND
+    step["run"] = GNU_PROOF_LOOKUP_COMMAND
+    assert native_consumer_checks(job, previous, candidate, True) == {}
+    changed = copy.deepcopy(candidate)
+    changed["env"]["RUSTFLAGS"] = "--cfg=changed"
+    assert native_consumer_checks(job, previous, changed, True) != {}
 
 
 @pytest.mark.parametrize("overall", ["pending", "failure", "late"])

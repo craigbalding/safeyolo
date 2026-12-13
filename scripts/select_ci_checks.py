@@ -20,10 +20,29 @@ PUBLICATION_WORKFLOW_INPUTS = {
     "tests/test_check_dispatch_site.py",
 }
 CHECKS = (*GENERAL_CHECKS, "native_input_tests")
-PROOF_LOOKUP_COMMAND = ('export DEFERRED_PLATFORM="$VALIDATION_JOB"\n'
+GNU_PROOF_LOOKUP_COMMAND = ('export DEFERRED_PLATFORM="$VALIDATION_JOB"\n'
                         'if ! timeout 60s python3 tools/reuse_native_validation.py; then\n'
                         "  echo 'Queued proof unavailable; retain the selected checks.'\n"
                         '  echo \'reused=false\' >> "$GITHUB_OUTPUT"\nfi\n')
+PROOF_LOOKUP_COMMAND = '''export DEFERRED_PLATFORM="$VALIDATION_JOB"
+if ! python3 - <<'PY'
+import os
+import subprocess
+import sys
+
+command = [sys.executable, "tools/reuse_native_validation.py"]
+if not os.environ.get("DEFERRED_VALIDATION"):
+    os.execv(sys.executable, command)
+try:
+    raise SystemExit(subprocess.run(command, timeout=60).returncode)
+except subprocess.TimeoutExpired:
+    raise SystemExit(124) from None
+PY
+then
+  echo 'Queued proof unavailable; retain the selected checks.'
+  echo 'reused=false' >> "$GITHUB_OUTPUT"
+fi
+'''
 MACOS_COORD_GUARD = "needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.coord == 'true'"
 MACOS_COORD_PRIMARY_FALLBACK_IF = (
     "!cancelled() && needs.native-changes.result == 'success' && "
@@ -396,6 +415,13 @@ def native_consumer_checks(key: str, old: dict, new: dict, changed_recipe: bool)
             dict.fromkeys(("operator_cli_component_tests", "operator_cli_no_default_tests"), True)
             if key == "operator-cli-component-tests" else {}
         )
+    if key in {"native-process-contracts", "policy-control", "project-contracts"}:
+        proof = [step for step in old.get("steps", []) if step.get("id") == "proof"]
+        if len(proof) == 1 and proof[0].get("run") == GNU_PROOF_LOOKUP_COMMAND:
+            steps = [step | {"run": PROOF_LOOKUP_COMMAND} if step is proof[0] else step for step in old["steps"]]
+            if old | {"steps": steps} == new:
+                # Required workflow/reuse controls cover this command change.
+                return {}
     if key == "native-process-contracts":
         return process_consumer_checks(old, new)
     dependency_checks = proxy_dependency_workflow_checks(key, old, new)

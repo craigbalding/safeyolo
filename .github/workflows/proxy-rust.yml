@@ -499,7 +499,20 @@ jobs:
           NATIVE_SELECTION: ${{ toJSON(needs.native-changes.outputs) }}
         run: &equivalent_proof |
           export DEFERRED_PLATFORM="$VALIDATION_JOB"
-          if ! timeout 60s python3 tools/reuse_native_validation.py; then
+          if ! python3 - <<'PY'
+          import os
+          import subprocess
+          import sys
+
+          command = [sys.executable, "tools/reuse_native_validation.py"]
+          if not os.environ.get("DEFERRED_VALIDATION"):
+              os.execv(sys.executable, command)
+          try:
+              raise SystemExit(subprocess.run(command, timeout=60).returncode)
+          except subprocess.TimeoutExpired:
+              raise SystemExit(124) from None
+          PY
+          then
             echo 'Queued proof unavailable; retain the selected checks.'
             echo 'reused=false' >> "$GITHUB_OUTPUT"
           fi
