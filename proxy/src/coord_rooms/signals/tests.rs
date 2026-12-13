@@ -630,7 +630,7 @@ fn host_result_checks_claim_and_permissions_after_concurrent_authority_change() 
         waiter_conn
             .trace_v2(
                 TraceEventCodes::SQLITE_TRACE_STMT,
-                Some(move |event| {
+                Some(move |event: TraceEvent<'_>| {
                     if let TraceEvent::Stmt(_, sql) = event
                         && sql == "BEGIN IMMEDIATE"
                     {

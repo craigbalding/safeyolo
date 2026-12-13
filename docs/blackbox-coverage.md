@@ -1631,10 +1631,10 @@ Selection: manual native phase `host-execution` (named execution receipt; ignore
 - [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib host_execution::gateway::tests::https_target_identity_precedes_signed_dispatch_and_keeps_native_receipts -- --exact`](../proxy/src/host_execution/gateway/tests.rs#L2027)
 - [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib host_execution::gateway::tests::shared_review_assesses_unannotated_native_authority_without_dispatch -- --exact`](../proxy/src/host_execution/gateway/tests.rs#L2104)
 - [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib host_execution::gateway::tests::protocol_receipt_delivery_recovers_after_claim_completion_and_read_only_access -- --exact`](../proxy/src/host_execution/gateway/tests.rs#L2204)
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib host_execution::gateway::tests::protocol_receipt_preserves_target_when_claim_ends_before_delivery -- --exact`](../proxy/src/host_execution/gateway/tests.rs#L2320)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib host_execution::gateway::tests::protocol_receipt_preserves_target_when_claim_ends_before_delivery -- --exact`](../proxy/src/host_execution/gateway/tests.rs#L2321)
 Selection: manual native phase `host-execution` (named execution receipt; ignored cases remain incomplete); ignored by default.
 
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib host_execution::gateway::tests::host_receipts_deliver_to_optional_work_without_relinking -- --exact --ignored`](../proxy/src/host_execution/gateway/tests.rs#L2389) — `#[ignore = "requires the disposable Linux VM host executor and a delegated cgroup"]`
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib host_execution::gateway::tests::host_receipts_deliver_to_optional_work_without_relinking -- --exact --ignored`](../proxy/src/host_execution/gateway/tests.rs#L2390) — `#[ignore = "requires the disposable Linux VM host executor and a delegated cgroup"]`
 
 <a id="witness-proxy-src-host-execution-gateway-task-action-tests-rs"></a>
 ### [`proxy/src/host_execution/gateway/task_action_tests.rs`](../proxy/src/host_execution/gateway/task_action_tests.rs)

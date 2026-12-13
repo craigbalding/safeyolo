@@ -2211,6 +2211,7 @@ async fn protocol_receipt_delivery_recovers_after_claim_completion_and_read_only
     };
     let f = Fixture::new("").await;
     // No Coord database has been bootstrapped for this direct invocation.
+    assert!(coord_rooms::open(f.root.path()).is_err());
     let standalone = f.call(f.prepared("standalone-no-coord", None).await).await;
     assert_eq!(standalone.status, 200, "{}", standalone.value);
     assert!(standalone.value.get("coord_delivery").is_none());
