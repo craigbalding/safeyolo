@@ -666,29 +666,6 @@ async fn standing_inspection_is_target_scoped_and_receipts_never_replay() {
     assert_eq!(receipt["result"]["guest_exec_state"], "unavailable");
     assert!(receipt.get("owner_token").is_none());
     assert!(receipt.get("permission").is_none());
-    // Keep the added operator-read futures off the debug test thread's stack.
-    Box::pin(async {
-        let operator_list = f
-            .admin("POST", "/admin/support-operations/list", Some(json!({})))
-            .await;
-        assert_eq!(operator_list.status, 200, "{}", operator_list.json());
-        assert_eq!(
-            operator_list.json()["receipts"][0]["agent_stated_purpose"],
-            purpose
-        );
-        for current in [false, true] {
-            let detail = f
-                .admin(
-                    "POST",
-                    "/admin/support-operations/read",
-                    Some(json!({"operation_id":"diagnose-1","current":current})),
-                )
-                .await;
-            assert_eq!(detail.status, 200, "{}", detail.json());
-            assert_eq!(detail.json()["receipt"]["agent_stated_purpose"], purpose);
-        }
-    })
-    .await;
     assert_eq!(
         f.agent("helper", "POST", "/support/operations", Some(input.clone()))
             .await
@@ -1101,6 +1078,7 @@ async fn a_lost_http_reply_preserves_the_admitted_operation_without_replay() {
     let lock = lock_target_setup(&f);
     let mut input = inspect("lost-reply");
     input["operation"] = json!({"action":"lifecycle","operation":"stop_sandbox"});
+    let purpose = input["purpose"].clone();
     {
         let pending = f.agent("helper", "POST", "/support/operations", Some(input.clone()));
         tokio::pin!(pending);
@@ -1145,6 +1123,26 @@ async fn a_lost_http_reply_preserves_the_admitted_operation_without_replay() {
     };
     assert_eq!(receipt["state"], "completed", "{receipt}");
     assert_eq!(receipt["result"]["runtime_state"], "stopped");
+    assert_eq!(receipt["agent_stated_purpose"], purpose);
+    let operator_list = f
+        .admin("POST", "/admin/support-operations/list", Some(json!({})))
+        .await;
+    assert_eq!(operator_list.status, 200, "{}", operator_list.json());
+    assert_eq!(
+        operator_list.json()["receipts"][0]["agent_stated_purpose"],
+        purpose
+    );
+    for current in [false, true] {
+        let detail = f
+            .admin(
+                "POST",
+                "/admin/support-operations/read",
+                Some(json!({"operation_id":"lost-reply","current":current})),
+            )
+            .await;
+        assert_eq!(detail.status, 200, "{}", detail.json());
+        assert_eq!(detail.json()["receipt"]["agent_stated_purpose"], purpose);
+    }
     assert_eq!(
         f.agent("helper", "POST", "/support/operations", Some(input))
             .await
