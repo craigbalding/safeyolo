@@ -17,6 +17,10 @@ on:
         value: ${{ jobs.recheck.outputs.reuse_linux }}
       reuse_macos:
         value: ${{ jobs.recheck.outputs.reuse_macos }}
+      reuse_macos_coord:
+        value: ${{ jobs.recheck.outputs.reuse_macos_coord }}
+
+permissions: {}
 
 jobs:
   recheck:
@@ -33,6 +37,7 @@ jobs:
     outputs:
       reuse_linux: ${{ steps.pr-validation.outputs.reuse_linux }}
       reuse_macos: ${{ steps.pr-validation.outputs.reuse_macos }}
+      reuse_macos_coord: ${{ steps.pr-validation.outputs.reuse_macos_coord }}
     env:
       DEFERRED_PLATFORM: ${{ inputs.platform }}
       DEFERRED_VALIDATION: ${{ inputs.pending }}

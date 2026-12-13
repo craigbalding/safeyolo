@@ -3,6 +3,8 @@
 use crate::Error;
 use serde_json::Value;
 
+pub use crate::write_json as json;
+
 static JSON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
 
 pub fn set_json_requested(selected: bool) {
@@ -36,11 +38,6 @@ pub fn without_json(args: &[String]) -> Vec<String> {
         })
         .cloned()
         .collect()
-}
-
-pub fn json(value: &Value) -> Result<(), Error> {
-    println!("{}", serde_json::to_string_pretty(value)?);
-    Ok(())
 }
 
 pub fn text(value: &Value) -> String {
@@ -336,6 +333,15 @@ pub fn coord(value: &Value) -> Result<(), Error> {
             ("Home", "/home"),
             ("Expected owner", "/expected_owner"),
             ("Configured endpoint", "/configured/url"),
+            (
+                "Configured broker listen address",
+                "/configured/broker/listen",
+            ),
+            (
+                "Configured broker server name",
+                "/configured/broker/local_server_name",
+            ),
+            ("Configured broker protection", "/configured/broker/mode"),
             ("Active endpoint", "/active_endpoint/url"),
             ("Saved configuration valid", "/configured/valid"),
             ("Saved configuration active", "/configuration_active"),
@@ -358,12 +364,19 @@ pub fn coord(value: &Value) -> Result<(), Error> {
             ("Owner detail", "/owner/reason"),
             ("Notification detail", "/notifications/reason"),
             ("Next action", "/recovery"),
+            ("Configuration recovery", "/configured/recovery"),
             ("Owner recovery", "/owner/recovery"),
             ("Notification recovery", "/notifications/recovery"),
         ] {
             if let Some(detail) = value.pointer(key) {
                 field(label, detail);
             }
+        }
+        if value["configured"]["valid"] == true && value["configured"]["broker"].is_null() {
+            println!("Configured broker: default");
+        }
+        if value["active_endpoint"].is_null() {
+            println!("Active endpoint: unavailable");
         }
         // Local checks and early exits report these as scalar states.
         if value["owner"].is_string() {
@@ -441,6 +454,9 @@ pub fn coord(value: &Value) -> Result<(), Error> {
         );
         return Ok(());
     } else if let Some(items) = value["items"].as_array() {
+        if value["work_id"].is_string() && value.get("target_generation").is_some() {
+            field("Current output generation", &value["target_generation"]);
+        }
         if items.is_empty() {
             println!("No records in this selection.");
         } else if value.get("next_after_version").is_some() {
@@ -454,9 +470,7 @@ pub fn coord(value: &Value) -> Result<(), Error> {
                     ("SUMMARY", "/output/summary"),
                 ],
             );
-            field("Next page (--after-version)", &value["next_after_version"]);
         } else if items[0]["attestation"].is_object() {
-            field("Current output generation", &value["target_generation"]);
             rows(
                 items,
                 &[
@@ -501,6 +515,7 @@ pub fn coord(value: &Value) -> Result<(), Error> {
                 ],
             );
         }
+        field("Next page (--after-version)", &value["next_after_version"]);
         field("Next page (--after)", &value["next_after"]);
     } else if let Some(peers) = value["peers"].as_array() {
         if peers.is_empty() {
@@ -576,17 +591,31 @@ pub fn coord(value: &Value) -> Result<(), Error> {
             field(label, &selected[key]);
         }
         if selected.get("claim_agent_id").is_some() {
-            field("Assignee", &selected["assignee"]["id"]);
-            field("Claim holder", &selected["claim_agent_id"]);
+            if selected["assignee"].is_null() {
+                println!("Assignee: unassigned");
+            } else {
+                field("Assignee", &selected["assignee"]["id"]);
+            }
+            if selected["claim_agent_id"].is_null() {
+                println!("Claim holder: none");
+            } else {
+                field("Claim holder", &selected["claim_agent_id"]);
+            }
             if selected["claim_expires_at"].is_number() {
                 println!(
                     "Claim expires: {}",
                     timeline_time(&selected["claim_expires_at"])
                 );
+            } else if selected["claim_agent_id"].is_string() {
+                println!("Claim expires: never");
             }
             field("Output generation", &selected["target_generation"]);
-            field("Output execution", &selected["output"]["execution_outcome"]);
-            field("Output summary", &selected["output"]["summary"]);
+            if selected["output"].is_null() {
+                println!("Output: none");
+            } else {
+                field("Output execution", &selected["output"]["execution_outcome"]);
+                field("Output summary", &selected["output"]["summary"]);
+            }
         }
         field("Output acceptance", &selected["acceptance_status"]["state"]);
         if let Some(evaluation) = selected.get("evaluation").filter(|v| v.is_object()) {
