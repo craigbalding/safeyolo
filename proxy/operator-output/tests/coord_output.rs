@@ -1,5 +1,3 @@
-#![cfg(feature = "operator-output")]
-
 use safeyolo_operator_cli::operator_output;
 use serde_json::{Value, json};
 use std::process::Command;
@@ -9,6 +7,7 @@ fn coord_output_child() {
     let Ok(payload) = std::env::var("SAFEYOLO_TEST_COORD_OUTPUT") else {
         return;
     };
+    safeyolo_operator_output::install();
     operator_output::set_json_requested(std::env::var_os("SAFEYOLO_TEST_COORD_JSON").is_some());
     operator_output::coord(&serde_json::from_str(&payload).unwrap()).unwrap();
 }

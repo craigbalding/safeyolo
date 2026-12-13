@@ -947,7 +947,8 @@ def test_codeql_inputs_select_focused_checks_without_native_producers(history, p
     (["cli/tests/test_coord_mcp_adapter.py"], {"coord_tests": "true", "coord": "true"}),
     (["tests/proxy_contracts/test_work_timeline.py"], {"coord_tests": "true", "coord": "true", "coord_timeline_only": "true"}),
     (["tests/proxy_contracts/test_work_timeline.py", "unclassified-input"], None),
-    (["proxy/src/operator_cli/src/operator_output.rs", "proxy/src/operator_cli/tests/coord_output.rs", "unclassified-input"], None),
+    (["proxy/operator-output/src/lib.rs", "proxy/operator-output/tests/coord_output.rs", "unclassified-input"], None),
+    (["proxy/operator-output/src/help.rs", "proxy/operator-output/src/detail.rs", "unclassified-input"], None),
     (["proxy/coord/src/main.rs", "proxy/coord-client/src/coord_tools.rs"], {"coord_tests": "true", "coord": "true", "coord_source": "true"}),
     (["proxy/src/flow_store/query.rs"], {"storage_components_only": "true", "storage_callers": "true"}),
     (["proxy/src/trace/lib.rs"], {"storage_components_only": "true", "storage_callers": "true"}),
@@ -1529,7 +1530,7 @@ def test_process_assertions_keep_the_union_without_broadening_other_components(h
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
 @pytest.mark.parametrize("fixture", ["proxy/component-tests/operator_cli_contract.rs",
-                                     "proxy/src/operator_cli/tests/coord_output.rs"])
+                                     "proxy/operator-output/tests/coord_output.rs"])
 @pytest.mark.parametrize("other,extra_job", [
     (None, None),
     ("proxy/src/policy/budgets.rs", "policy-control"),
@@ -1567,19 +1568,20 @@ def test_operator_cli_fixtures_use_the_owning_component_without_unrelated_produc
     ("proxy/src/http.rs", False),
     ("proxy/Cargo.lock", False),
     ("proxy/component-tests/operator_cli_terminal.rs", False),
-    ("proxy/src/operator_cli/tests/coord_output.rs", False),
+    ("proxy/operator-output/tests/coord_output.rs", False),
     ("website/index.html", False),
     ("proxy/src/operator_cli/Cargo.toml", False),
     ("website/index.html", True),
     ("proxy/src/operator_cli/Cargo.toml", True),
 ])
-def test_human_renderer_keeps_component_and_cli_process_proof(history, event, other, direct_test):
+@pytest.mark.parametrize("renderer", ["lib.rs", "help.rs"])
+def test_human_renderer_keeps_component_and_cli_process_proof(history, event, other, direct_test, renderer):
     root, base = history
-    paths = ["proxy/src/operator_cli/src/operator_output.rs"]
+    paths = [f"proxy/operator-output/src/{renderer}"]
     if other:
         paths.append(other)
     if direct_test:
-        paths.append("proxy/src/operator_cli/tests/coord_output.rs")
+        paths.append("proxy/operator-output/tests/coord_output.rs")
     for path in paths:
         changed = root / path
         changed.parent.mkdir(parents=True, exist_ok=True)
@@ -1591,9 +1593,9 @@ def test_human_renderer_keeps_component_and_cli_process_proof(history, event, ot
     native = run_native(root, base, event)
     assert native["cli_tests"] == native["operator_cli_component_tests"] == "true"
     assert (native.get("operator_cli_no_default_tests") == "true") == (
-        direct_test or other in ("proxy/component-tests/operator_cli_terminal.rs", "proxy/src/operator_cli/tests/coord_output.rs")
+        direct_test or other in ("proxy/component-tests/operator_cli_terminal.rs", "proxy/operator-output/tests/coord_output.rs")
     )
-    if other == "proxy/src/operator_cli/tests/coord_output.rs":
+    if other == "proxy/operator-output/tests/coord_output.rs":
         assert set(native) == {"cli_tests", "operator_cli_component_tests", "operator_cli_no_default_tests"}
         assert general == {"cli": "false", "addons": "false", "lint": "true", "site": "false",
                            "codeql_tests": "false", "native_input_tests": "false"}
@@ -1684,7 +1686,9 @@ def test_explicit_integration_triggers_keep_full_coverage(history, event):
                                   "shared-before-unknown", "unknown-before-shared", "unclassified-manifest",
                                   "general-ci-unknown", "executor-workflow-unknown", "native-contract-unknown", "fuzz-helper", "fuzz-config",
                                   "command-centre-input", "agent-skill", "nested-input"] + [
-    f"{owner}{suffix}" for owner in ("proxy-package", "proxy-root-rust", "executor-package", "jobs-package", "vm-package", "guest-command-package")
+    f"{owner}{suffix}" for owner in ("proxy-package", "proxy-root-rust", "proxy-runtime-unowned",
+                                    "proxy-renderer-unclassified", "proxy-runtime-manifest-suffix",
+                                    "executor-package", "jobs-package", "vm-package", "guest-command-package")
     for suffix in ("", "-mixed")
 ])
 def test_unknown_comparison_or_scope_fails_selectors_and_required_checks(history, event, case):
@@ -1715,6 +1719,9 @@ def test_unknown_comparison_or_scope_fails_selectors_and_required_checks(history
         "nested-input": "tests/nested-linux/unclassified.py",
         "proxy-package": "proxy/unclassified-package/src/lib.rs",
         "proxy-root-rust": "proxy/unclassified.rs",
+        "proxy-runtime-unowned": "proxy/runtime/unowned.rs",
+        "proxy-renderer-unclassified": "proxy/operator-output/src/unclassified.rs",
+        "proxy-runtime-manifest-suffix": "proxy/runtime/Cargo.toml.extra",
         "executor-package": "host-executor/unclassified/src/lib.rs",
         "jobs-package": "jobs/unclassified-job/src/main.rs",
         "vm-package": "vm/unclassified/Sources/main.swift",
@@ -2527,7 +2534,7 @@ def test_resolved_lock_changes_keep_only_affected_component_consumers(history, e
     affected = {name for name in before if before[name] != after[name]}
     selected = run_native(root, base, event)
     if dependency == "ecdsa":
-        assert affected == {"safeyolo-proxy"}
+        assert affected == {"safeyolo-proxy", "safeyolo-proxy-runtime"}
         assert selected == dict.fromkeys(("policy", "policy_tests", "policy_matching_tests",
                                           "circuit_tests", "proxy_dependency_tests", "macos"), "true")
         assert native_producers(selected, event) == ["policy-control", "macos-pr"]
@@ -2559,11 +2566,16 @@ def test_invalid_lock_comparison_emits_no_build_selection(history, damage):
 
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
-@pytest.mark.parametrize("change", ["add-policy", "remove-policy", "unknown-root", "wrong-owner", "lock-only"])
-def test_changed_lock_roots_require_the_recorded_manifest_owner(history, event, change):
+@pytest.mark.parametrize("package,manifest_path", [
+    ("safeyolo-policy", "proxy/src/policy/Cargo.toml"),
+    ("safeyolo-proxy-runtime", "proxy/runtime/Cargo.toml"),
+    ("safeyolo-operator-output", "proxy/operator-output/Cargo.toml"),
+])
+@pytest.mark.parametrize("change", ["add-root", "remove-root", "unknown-root", "wrong-owner", "lock-only"])
+def test_changed_lock_roots_require_the_recorded_manifest_owner(history, event, package, manifest_path, change):
     root, _ = history
-    name = "unexplained" if change == "unknown-root" else "safeyolo-policy"
-    manifest = root / "proxy/src/policy/Cargo.toml"
+    name = "unexplained" if change == "unknown-root" else package
+    manifest = root / manifest_path
     plain = shared_lock()
     split = plain.replace('dependencies = ["shared"]',
                           f'dependencies = ["shared", "{name}"]', 1)
@@ -2571,7 +2583,7 @@ def test_changed_lock_roots_require_the_recorded_manifest_owner(history, event, 
 
     def write_split(present):
         (root / "proxy/Cargo.lock").write_text(split if present else plain)
-        member = '["src/policy"]' if present else '[]'
+        member = f'["{manifest.parent.relative_to(root / "proxy")}"]' if present else '[]'
         (root / "proxy/Cargo.toml").write_text(f'[workspace]\nmembers={member}\n')
         if present:
             manifest.parent.mkdir(parents=True, exist_ok=True)
@@ -2580,17 +2592,17 @@ def test_changed_lock_roots_require_the_recorded_manifest_owner(history, event, 
         else:
             manifest.unlink(missing_ok=True)
 
-    write_split(change == "remove-policy")
+    write_split(change == "remove-root")
     git(root, "add", ".")
     git(root, "commit", "-qm", "owned root comparison base")
     base = git(root, "rev-parse", "HEAD")
     if change == "lock-only":
         (root / "proxy/Cargo.lock").write_text(split)
     else:
-        write_split(change != "remove-policy")
+        write_split(change != "remove-root")
     git(root, "add", ".")
     git(root, "commit", "-qm", "changed local root")
-    if change in {"add-policy", "remove-policy"}:
+    if change in {"add-root", "remove-root"}:
         selected = run_native(root, base, event)
         assert selected["rust"] == selected["policy_unit_tests"] == "true"
         assert native_producers(selected, event) == ["focused-pr", "macos-pr"]
@@ -2599,6 +2611,47 @@ def test_changed_lock_roots_require_the_recorded_manifest_owner(history, event, 
             run_native(root, base, event)
         assert "invalid Cargo dependency comparison" in failed.value.stderr
         assert not (root / ".git/native-selection").exists()
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request"])
+@pytest.mark.parametrize("job_key", ["coord-client", "gateway-tests"])
+@pytest.mark.parametrize("change", ["runtime-target", "unknown-command", "unknown-guard", "unknown-position"])
+def test_existing_library_steps_allow_only_the_runtime_package_move(history, event, job_key, change):
+    root, _ = history
+    path = root / ".github/workflows/proxy-rust.yml"
+    path.parent.mkdir(parents=True)
+    candidate = select_ci_checks.parse_workflow_yaml((ROOT / path.relative_to(root)).read_text())
+    before = copy.deepcopy(candidate)
+    name = ("Test the affected proxy library after a shared build" if job_key == "coord-client"
+            else "Test the Linux host gateway")
+    previous_step = next(step for step in before["jobs"][job_key]["steps"] if step.get("name") == name)
+    previous_step["run"] = previous_step["run"].replace("-p safeyolo-proxy-runtime --lib", "-p safeyolo-proxy --lib")
+    path.write_text(yaml.safe_dump(before))
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "existing library consumer")
+    base = git(root, "rev-parse", "HEAD")
+    steps = candidate["jobs"][job_key]["steps"]
+    step = next(step for step in steps if step.get("name") == name)
+    if change == "unknown-command":
+        step["run"] += " --all-targets"
+    elif change == "unknown-guard":
+        step["if"] = "false"
+    elif change == "unknown-position":
+        steps.remove(step)
+        steps.insert(0, step)
+    path.write_text(yaml.safe_dump(candidate))
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "move library command to runtime package")
+    if change != "runtime-target":
+        with pytest.raises(subprocess.CalledProcessError) as failed:
+            run_native(root, base, event)
+        assert "unclassified native workflow job" in failed.value.stderr
+        assert not (root / ".git/native-selection").exists()
+        return
+    selected = run_native(root, base, event)
+    expected = ({"coord", "coord_tests", "proxy_dependency_tests"} if job_key == "coord-client"
+                else {"gateway_tests"})
+    assert {key for key, value in selected.items() if value == "true"} == expected
 
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])

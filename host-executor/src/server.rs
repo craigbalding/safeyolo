@@ -178,16 +178,6 @@ pub fn command(args: Vec<String>) -> Result<(), Refusal> {
     if crate::https::command(&args)? {
         return Ok(());
     }
-    if args.as_slice() == ["--version"] {
-        println!(
-            "safeyolo-host-executor {} commit={} profile={} target={}",
-            env!("CARGO_PKG_VERSION"),
-            env!("SAFEYOLO_BUILD_REVISION"),
-            env!("SAFEYOLO_BUILD_PROFILE"),
-            env!("SAFEYOLO_HOST_EXECUTOR_TARGET"),
-        );
-        return Ok(());
-    }
     if args.as_slice() == ["--help"] || args.is_empty() {
         println!(
             "Usage: safeyolo-host-executor <check|serve|status> --config ABSOLUTE_JSON --state ABSOLUTE_DIRECTORY\nsafeyolo-host-executor enrol --request-base64 PREPARED_PUBLIC_REQUEST --directory PRIVATE_CONTROL_DIRECTORY [--serve] (Unix)\nsafeyolo-host-executor tls-create --name DNS_NAME --directory PRIVATE_DIRECTORY\nsafeyolo-host-executor key-create --directory PRIVATE_DIRECTORY\nsafeyolo-host-executor starter --root ABSOLUTE_DIRECTORY --service FIXED_SERVICE --output NEW_PACKAGE_JSON [--credential WINDOWS_WORKLOAD_CREDENTIAL]\nsafeyolo-host-executor scopes --package JSON --selection JSON --output NEW_SCOPES_JSON\nsafeyolo-host-executor prepare-issuer --settings JSON --output NEW_ISSUERS_JSON\nsafeyolo-host-executor prepare --settings JSON --output NEW_CONFIG_JSON\nsafeyolo-host-executor demo --directory NEW_SYNTHETIC_DIRECTORY\nsafeyolo-host-executor inspect --root ABSOLUTE_PATH --kind directory|content --limit COUNT_OR_BYTES\n\ncheck validates the complete adopted target without running its programs.\nThe selected state directory must exist, be private and owned by this account.\nRequired enforcement that the selected backend cannot apply is refused.\nAn adopted https listener serves the same signed protocol on Linux, macOS and Windows. tls-create writes target.pem and target-key.pem without granting any issuer access.\nstarter binds shipped examples to actual executable hashes, account and selected paths. prepare combines that package with explicit target settings; absent issuers and ceilings grant no access. Neither executes a package program."

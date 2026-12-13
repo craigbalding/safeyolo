@@ -1080,6 +1080,24 @@ def test_fresh_proxy_uses_the_explicit_toml_and_keeps_the_other_instance_unchang
     try:
         value(selected_command("start"))
         assert (root / "data/ready.json").is_file() and not (other / "data/ready.json").exists()
+        ready = json.loads((root / "data/ready.json").read_bytes())
+        connection = http.client.HTTPConnection("127.0.0.1", ready["admin_port"], timeout=5)
+        try:
+            connection.request("GET", "/stats?allocator=true")
+            denied = connection.getresponse()
+            assert denied.status == 401
+            denied.read()
+            token = (root / "data/admin_token").read_text().strip()
+            connection.request("GET", "/stats?allocator=true", headers={"Authorization": f"Bearer {token}"})
+            response = connection.getresponse()
+            assert response.status == 200
+            build = json.loads(response.read())["allocator"]["build"]
+        finally:
+            connection.close()
+        compiled = subprocess.check_output([str(selected_cli()), "--version"], text=True)
+        fields = dict(part.split("=", 1) for part in compiled.split() if "=" in part)
+        assert build["revision"] == fields["commit"]
+        assert build["profile"] == fields["profile"]
         assert selected.read_text() == source
         settings = document(selected)
         assert settings["parent_proxy"] == "http://127.0.0.1:18080"

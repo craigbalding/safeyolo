@@ -104,7 +104,7 @@ fn direct(expression: &str, sensitive: bool) -> Result<UserFilter> {
 }
 fn fixture() -> Value {
     serde_json::from_str(include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
+        concat!(env!("CARGO_MANIFEST_DIR"), "/.."),
         "/tests/traffic_filter_source.json"
     )))
     .unwrap()
