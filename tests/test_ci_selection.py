@@ -328,7 +328,7 @@ def test_macos_coord_proof_command_records_only_its_matching_git_source(history,
 @pytest.mark.parametrize("event", ["pull_request", "push"])
 @pytest.mark.parametrize("base_library", [False, True])
 @pytest.mark.parametrize("base_combined", [False, True])
-@pytest.mark.parametrize("with_unknown", [False, True])
+@pytest.mark.parametrize("with_unknown", [None, "step", "output"])
 def test_shared_macos_workflow_selects_the_transferred_library_and_platform_proof(history, event, base_library, base_combined, with_unknown):
     root, _ = history
     current = yaml.safe_load((ROOT / ".github/workflows/proxy-rust.yml").read_text())
@@ -361,8 +361,10 @@ def test_shared_macos_workflow_selects_the_transferred_library_and_platform_proo
     git(root, "add", ".")
     git(root, "commit", "-qm", "separate Mac producer base")
     base = git(root, "rev-parse", "HEAD")
-    if with_unknown:
+    if with_unknown == "step":
         current["jobs"]["macos-pr"]["steps"].append({"name": "Unclassified Mac probe", "run": "false"})
+    elif with_unknown == "output":
+        current["jobs"]["macos-pr"]["outputs"]["unclassified"] = "${{ steps.unclassified.outputs.value }}"
     path.write_text(yaml.safe_dump(current))
     git(root, "add", ".")
     git(root, "commit", "-qm", "shared Mac producer and fallback")

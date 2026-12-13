@@ -752,6 +752,8 @@ def native_workflow_checks(base: str, head: str, event: str) -> dict[str, bool]:
         validate_added_native_steps(key, old, new, macos_shared_steps or previous_macos_steps)
         if checks is not None:
             selected.update(checks)
+        elif key == "macos-pr" and macos_shared_steps:
+            raise ValueError(f"unclassified native workflow changes alongside the shared Coord proof: {key}")
         elif key == "macos-pr" and added_steps:
             # The exact transferred commands passed validation above. Keep
             # the proxy library selected alongside the wider shared setup.
