@@ -1,5 +1,7 @@
 //! Human views selected by the installed operator executable.
 
+pub mod help;
+
 #[cfg(test)]
 use operator_output::without_json;
 use operator_output::{json, json_requested, path, text, timeline_time};

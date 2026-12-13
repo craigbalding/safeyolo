@@ -7,6 +7,10 @@ publish = false
 license-file = "../LICENSE"
 autolib = false
 
+[features]
+default = ["operator-output"]
+operator-output = ["dep:safeyolo-operator-output"]
+
 [workspace]
 members = ["runtime", "operator-output", "coord", "coord-client", "src/inspection", "src/operator_cli", "project", "python-json", "coord-timeline", "records", "src/audit", "src/circuits", "src/policy", "src/guest_acquisition", "src/host_boot", "github-checks", "src/flow_store", "src/trace", "src/dispatch"]
 default-members = ["runtime", "operator-output", "coord", "coord-client", "src/inspection", "src/operator_cli", ".", "project", "python-json", "coord-timeline", "records", "src/audit", "src/circuits", "src/policy", "src/guest_acquisition", "src/host_boot", "github-checks", "src/flow_store", "src/trace", "src/dispatch"]
@@ -20,7 +24,7 @@ debug = "line-tables-only"
 
 [dependencies]
 safeyolo-proxy-runtime = { path = "runtime" }
-safeyolo-operator-output = { path = "operator-output" }
+safeyolo-operator-output = { path = "operator-output", optional = true }
 safeyolo-dispatch = { path = "src/dispatch" }
 safeyolo-coord-client = { path = "coord-client" }
 safeyolo-flow-store = { path = "src/flow_store" }
@@ -104,6 +108,7 @@ path = "src/main.rs"
 [[bin]]
 name = "safeyolo"
 path = "src/bin/safeyolo.rs"
+required-features = ["operator-output"]
 
 
 [patch.crates-io]

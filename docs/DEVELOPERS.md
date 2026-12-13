@@ -395,6 +395,11 @@ existing command-specification generator, terminal input and rendering interface
 The operator-output crate owns the human views. The installed `safeyolo`
 executable selects those views; the proxy runtime library does not depend on
 them. Its table-layout, sanitization and timestamp checks use the production renderer.
+It also owns help resolution. CLI-only help and renderer edits use the component
+and public CLI process checks. The root package enables `operator-output` by
+default, and the CLI target requires it. The policy-proxy producer uses
+`--bin safeyolo-proxy --no-default-features`; its qualified artifact excludes
+renderer inputs. Combined CLI/proxy artifacts retain those inputs and default features.
 The host binaries supply their commit IDs to the runtime at startup. The runtime
 and host-executor libraries do not compile a commit ID, so a presentation commit
 can reuse them while the selected executable reports its current source.

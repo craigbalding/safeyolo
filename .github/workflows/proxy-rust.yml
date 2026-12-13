@@ -779,7 +779,7 @@ jobs:
         POLICY_MATCHING: ${{ needs.native-changes.outputs.policy_matching_tests }}
       run: |
         binaries=(--bin safeyolo-proxy)
-        if [ "$POLICY_MATCHING" = true ] || [ "$PROCESS_TESTS" = true ]; then binaries+=(--bin safeyolo); fi
+        if [ "$POLICY_MATCHING" = true ] || [ "$PROCESS_TESTS" = true ]; then binaries+=(--bin safeyolo); else binaries+=(--no-default-features); fi
         if [ "$PROCESS_TESTS" = true ] && [ "$HOST_JOURNEY_TESTS" = true ]; then
           binaries+=(-p safeyolo-coord --bin safeyolo-coord -p safeyolo-proxy)
         fi

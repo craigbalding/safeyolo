@@ -23,8 +23,7 @@ use zeroize::Zeroizing;
 mod credential_commands;
 #[path = "safeyolo/handlers.rs"]
 mod handlers;
-#[path = "safeyolo/help.rs"]
-mod help;
+use safeyolo_operator_output::help;
 #[cfg(target_os = "linux")]
 #[path = "safeyolo/share_launcher.rs"]
 mod share_launcher;

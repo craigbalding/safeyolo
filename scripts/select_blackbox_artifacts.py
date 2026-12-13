@@ -173,6 +173,10 @@ def same_runtime_source(producer: str, candidate: str, kind: str) -> bool:
                 "cli/src/safeyolo/agent_context/skills/safeyolo/references/graph/accept-safeyolo.yaml",
                 "cli/src/safeyolo/agent_context/skills/safeyolo/references/graph/accept-safeyolo.mmd",
                 "tools/reuse_native_validation.py", "proxy/component-tests")
+    if kind == "policy-proxy":
+        # This producer builds only the proxy with its renderer feature disabled.
+        # Combined CLI/proxy artifacts retain this input in source comparison.
+        excluded += ("proxy/operator-output",)
     if kind in {"coord", "coord-pair"}:
         excluded += ("proxy/Cargo.toml", "proxy/Cargo.lock", "proxy/src/operator_cli/Cargo.toml",
                      "proxy/src/operator_cli/src/operator_output.rs", "proxy/src/operator_cli/tests")
@@ -303,17 +307,21 @@ def policy_production_recipe(recipe: dict, flags: dict[str, bool]) -> dict | Non
     start = 'binaries=(--bin safeyolo-proxy)\n'
     old_cli = 'if [ "$POLICY_MATCHING" = true ]; then binaries+=(--bin safeyolo); fi\n'
     new_cli = 'if [ "$POLICY_MATCHING" = true ] || [ "$PROCESS_TESTS" = true ]; then binaries+=(--bin safeyolo); fi\n'
+    scoped_cli = new_cli.replace('; fi\n', '; else binaries+=(--no-default-features); fi\n')
     coord = ('if [ "$PROCESS_TESTS" = true ] && [ "$HOST_JOURNEY_TESTS" = true ]; then\n'
              '  binaries+=(-p safeyolo-coord --bin safeyolo-coord -p safeyolo-proxy)\nfi\n')
     command = 'scripts/cargo_with_space.sh build --release --locked --manifest-path proxy/Cargo.toml "${binaries[@]}" --message-format=json > "$RUNNER_TEMP/policy-build.json"\n'
     script = build.get("run", "")
-    prefix = next((value for value in (start + old_cli + command, start + new_cli + coord + command)
+    prefix = next((value for value in (start + old_cli + command, start + new_cli + coord + command,
+                                      start + scoped_cli + coord + command)
                    if script.startswith(value)), None)
     if prefix is None:
         return None
     binaries = ["--bin", "safeyolo-proxy"]
-    if flags["POLICY_MATCHING"] or (new_cli in prefix and flags["PROCESS_TESTS"]):
+    if flags["POLICY_MATCHING"] or ((new_cli in prefix or scoped_cli in prefix) and flags["PROCESS_TESTS"]):
         binaries += ["--bin", "safeyolo"]
+    elif scoped_cli in prefix:
+        binaries += ["--no-default-features"]
     if coord in prefix and flags["PROCESS_TESTS"] and flags["HOST_JOURNEY_TESTS"]:
         binaries += ["-p", "safeyolo-coord", "--bin", "safeyolo-coord", "-p", "safeyolo-proxy"]
     normalized = {key: value for key, value in job.items() if key not in {"steps", "concurrency", "env"}}
@@ -754,7 +762,7 @@ def native_input_identity(kind: str, platform: str, profile: str, revision: str)
         settings.pop("cargo_lock_sha256")
         settings["dependency_closure_sha256"] = hashlib.sha256(json.dumps(closure, sort_keys=True).encode()).hexdigest()
     # Source identity binds manifests, Cargo configuration and build scripts.
-    settings["features"] = "default"
+    settings["features"] = "no-default-features" if kind == "policy-proxy" else "default"
     settings["guest_target"] = os.environ.get("SAFEYOLO_GUEST_TARGET", "")
     if kind in {"guest", "coord-pair"}:
         if not settings["guest_target"]:
@@ -857,12 +865,13 @@ def reuse_native_input(directory: Path, identity: dict, branch: str, *, require_
             continue
         artifact_name = artifact["name"]
         artifact_kind = artifact_names[artifact_name]
-        if runtime_only and not same_runtime_source(source, identity["source_revision"], kind):
+        source_kind = artifact_kind if kind == "policy-proxy" else kind
+        if runtime_only and not same_runtime_source(source, identity["source_revision"], source_kind):
             continue
         if runtime_only and is_raw_native_push_archive(run, artifact_kind):
             continue
         expected = (native_input_identity(artifact_kind, platform, identity["profile"], identity["source_revision"])
-                    if kind == "coord" else identity)
+                    if kind in {"coord", "policy-proxy"} else identity)
         selected_identity = {**expected, "source_revision": source, "kind": artifact_kind}
         if artifact["expired"] or (require_successful_run and (run["status"] != "completed" or run["conclusion"] != "success")):
             if runtime_only:

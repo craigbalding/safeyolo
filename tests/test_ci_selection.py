@@ -948,6 +948,7 @@ def test_codeql_inputs_select_focused_checks_without_native_producers(history, p
     (["tests/proxy_contracts/test_work_timeline.py"], {"coord_tests": "true", "coord": "true", "coord_timeline_only": "true"}),
     (["tests/proxy_contracts/test_work_timeline.py", "unclassified-input"], None),
     (["proxy/operator-output/src/lib.rs", "proxy/operator-output/tests/coord_output.rs", "unclassified-input"], None),
+    (["proxy/operator-output/src/help.rs", "proxy/operator-output/src/detail.rs", "unclassified-input"], None),
     (["proxy/coord/src/main.rs", "proxy/coord-client/src/coord_tools.rs"], {"coord_tests": "true", "coord": "true", "coord_source": "true"}),
     (["proxy/src/flow_store/query.rs"], {"storage_components_only": "true", "storage_callers": "true"}),
     (["proxy/src/trace/lib.rs"], {"storage_components_only": "true", "storage_callers": "true"}),
@@ -1573,9 +1574,10 @@ def test_operator_cli_fixtures_use_the_owning_component_without_unrelated_produc
     ("website/index.html", True),
     ("proxy/src/operator_cli/Cargo.toml", True),
 ])
-def test_human_renderer_keeps_component_and_cli_process_proof(history, event, other, direct_test):
+@pytest.mark.parametrize("renderer", ["lib.rs", "detail.rs", "help.rs"])
+def test_human_renderer_keeps_component_and_cli_process_proof(history, event, other, direct_test, renderer):
     root, base = history
-    paths = ["proxy/operator-output/src/lib.rs"]
+    paths = [f"proxy/operator-output/src/{renderer}"]
     if other:
         paths.append(other)
     if direct_test:

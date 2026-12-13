@@ -30,9 +30,9 @@ if [ ! -s "$native_paths" ]; then
 fi
 # Human rendering is excluded from standalone Coord's feature graph. The host
 # CLI still links it and supplies the public text/JSON process witness.
-if grep -Fxq 'proxy/operator-output/src/lib.rs' "$native_paths"; then
+if grep -Eq '^proxy/operator-output/src/.*[.]rs$' "$native_paths"; then
   printf '%s\n' 'operator_cli_component_tests=true' 'cli_tests=true' >> "$GITHUB_OUTPUT"
-  if grep -Fxv 'proxy/operator-output/src/lib.rs' "$native_paths" > "$RUNNER_TEMP/native-without-renderer"; then
+  if grep -Ev '^proxy/operator-output/src/.*[.]rs$' "$native_paths" > "$RUNNER_TEMP/native-without-renderer"; then
     native_paths="$RUNNER_TEMP/native-without-renderer"
   elif [ "$?" -eq 1 ]; then
     exit 0
