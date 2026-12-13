@@ -19,6 +19,8 @@ pub fn paths(root: &Path) -> Vec<PathBuf> {
     // The standalone guest/agent command consumes those definitions separately.
     let mut paths: Vec<_> = [
         "Cargo.toml",
+        "runtime/Cargo.toml",
+        "runtime/build.rs",
         "Cargo.lock",
         "build.rs",
         "definition_inputs.rs",

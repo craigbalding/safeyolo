@@ -134,6 +134,10 @@ pub(super) fn owner(handler: Handler) -> Owner {
         | HelperRespond
         | ConfigureIdentity
         | ConfigureCommandCentre
+        | ConfigureCommanderQr
+        | ConfigureCommanderPair
+        | ConfigureCommanderDevices
+        | ConfigureCommanderRevoke
         | ConfigureConnection
         | ConfigureSupport
         | ConfigureApprovals

@@ -279,7 +279,7 @@ mod tests {
             .expect("set SAFEYOLO_PYTHON_EXECUTABLE to the comparator environment");
         let status = std::process::Command::new(python)
             .arg(concat!(
-                env!("CARGO_MANIFEST_DIR"),
+                concat!(env!("CARGO_MANIFEST_DIR"), "/.."),
                 "/tests/traffic_url_oracle.py"
             ))
             .arg("--check")
