@@ -440,7 +440,7 @@ def test_reuse_wiring_keeps_producers_and_unknown_diff_refusal():
     reuse_step = next(step for step in steps if step.get("id") == "pr-validation")
     comparison = next(step for step in steps if step.get("id") == "changes")
     assert steps.index(comparison) < steps.index(reuse_step)
-    assert "if" not in reuse_step
+    assert reuse_step["if"] == "github.event_name != 'workflow_dispatch'"
     assert reuse_step["env"]["EVENT"] == "${{ github.event_name }}"
     assert reuse_step["env"]["EXPECTED_HEAD"] == "${{ github.event.pull_request.head.sha || github.sha }}"
     assert not reuse_step.get("continue-on-error")
