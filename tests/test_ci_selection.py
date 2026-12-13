@@ -167,7 +167,8 @@ def test_general_quick_reuse_skips_preparation_and_preserves_other_checks(event,
 
 def native_producers(native, event, selector_failed=False, *, recheck_result="skipped", recheck_reuse="",
                      cancelled=False, action="synchronize", rechecks=None,
-                     macos_result="skipped", macos_coord_proof="", recheck_macos_coord="", head="candidate-head"):
+                     macos_result="skipped", macos_coord_proof="", recheck_macos_coord="", head="candidate-head",
+                     policy_proxy=False):
     admitted = []
     jobs = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/proxy-rust.yml").read_text())["jobs"]
     native = native_schedule_outputs(native)
@@ -198,9 +199,49 @@ def native_producers(native, event, selector_failed=False, *, recheck_result="sk
         condition = condition.replace("!cancelled()", repr(not cancelled)).replace("!failure()", repr(not selector_failed))
         condition = condition.replace("github.event_name", repr(event)).replace("github.event.action", repr(action))
         condition = condition.replace("!inputs.packages_only", "True")
+        condition = condition.replace("!inputs.policy_proxy_only", repr(not policy_proxy))
         if eval("(" + condition.replace("&&", "and").replace("||", "or") + ")", {"__builtins__": {}}, {}):
             admitted.append(name)
     return admitted
+
+
+@pytest.mark.parametrize("policy,packages,source,ref,allowed", [
+    ("true", "false", "a" * 40, "refs/heads/master", True),
+    ("true", "true", "a" * 40, "refs/heads/master", False),
+    ("false", "false", "a" * 40, "refs/heads/master", False),
+    ("true", "false", "", "refs/heads/master", False),
+    ("true", "false", "master", "refs/heads/master", False),
+    ("true", "false", "b" * 40, "refs/heads/master", False),
+    ("true", "false", "a" * 40, "refs/heads/feature", False),
+    ("true", "false", "a" * 40, "refs/tags/master", False),
+    ("true", "false", "$(exit 0)", "refs/heads/master", False),
+])
+def test_policy_proxy_dispatch_selects_only_the_existing_verified_producer(
+    tmp_path, policy, packages, source, ref, allowed,
+):
+    workflow = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/proxy-rust.yml").read_text())
+    selector = workflow["jobs"]["native-changes"]
+    step = next(step for step in selector["steps"] if step.get("id") == "changes")
+    assert step["env"]["POLICY_PROXY_ONLY"] == "${{ inputs.policy_proxy_only }}"
+    assert step["env"]["PACKAGES_ONLY"] == "${{ inputs.packages_only }}"
+    assert step["env"]["SOURCE_REVISION"] == "${{ inputs.source_revision }}"
+    assert step["env"]["DEFAULT_BRANCH"] == "${{ github.event.repository.default_branch }}"
+    output = tmp_path / "selection"
+    result = subprocess.run(["bash", "-e", "-c", step["run"]], cwd=ROOT, capture_output=True, text=True,
+                            env=os.environ | {"EVENT": "workflow_dispatch", "POLICY_PROXY_ONLY": policy,
+                                              "PACKAGES_ONLY": packages, "SOURCE_REVISION": source,
+                                              "DEFAULT_BRANCH": "master", "GITHUB_REF": ref, "GITHUB_SHA": "a" * 40,
+                                              "GITHUB_OUTPUT": str(output), "BASH_ENV": os.devnull}, timeout=10)
+    if not allowed:
+        assert result.returncode != 0 and "Cannot select native checks" in result.stderr
+        assert not output.exists()
+        return
+    assert result.returncode == 0, result.stderr
+    selected = dict(line.split("=", 1) for line in output.read_text().splitlines())
+    assert selected == {"policy": "true", "policy_tests": "true"}
+    assert native_producers(selected, "workflow_dispatch", policy_proxy=True) == ["policy-control"]
+    for skipped in ("workflow-parser", "pr-validation"):
+        assert next(step for step in selector["steps"] if step.get("id") == skipped)["if"] == "github.event_name != 'workflow_dispatch'"
 
 
 def coord_runners(native, event, **primary):
@@ -2780,13 +2821,16 @@ def test_proxy_dependency_workflow_checks_select_their_actual_consumers(history,
         assert "focused-pr" in native_producers(selected, event)
 
 
-@pytest.mark.parametrize("event", ["push", "pull_request"])
+@pytest.mark.parametrize("event,policy_proxy", [("push", False), ("pull_request", False), ("workflow_dispatch", True)])
 @pytest.mark.parametrize("proof_reused", [False, True])
 @pytest.mark.parametrize("runtime_reused", [False, True])
-def test_policy_proof_reuse_never_compiles_only_to_seed_a_future_artifact(event, proof_reused, runtime_reused):
+def test_policy_builds_for_changed_inputs_or_an_explicit_production_request(event, proof_reused, runtime_reused, policy_proxy):
     workflow = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/proxy-rust.yml").read_text())
     job = workflow["jobs"]["policy-control"]
     assert "PUBLISH_RUNTIME" not in job["env"]
+    # An explicit production request skips completed-proof and artifact lookups.
+    proof_reused = proof_reused and not policy_proxy
+    runtime_reused = runtime_reused and not policy_proxy
     selected = dict.fromkeys(workflow["jobs"]["native-changes"]["outputs"], "false")
     selected.update(policy="true", policy_tests="true")
     outcomes = {"proof": {"outputs": {"reused": str(proof_reused).lower()}},
@@ -2804,6 +2848,7 @@ def test_policy_proof_reuse_never_compiles_only_to_seed_a_future_artifact(event,
             if "outcome" in settings:
                 condition = condition.replace(f"steps.{key}.outcome", repr(settings["outcome"]))
         condition = condition.replace("github.event_name", repr(event))
+        condition = condition.replace("!inputs.policy_proxy_only", repr(not policy_proxy)).replace("inputs.policy_proxy_only", repr(policy_proxy))
         condition = condition.replace("github.ref_name", "'master'").replace("github.event.repository.default_branch", "'master'")
         for key in ("PROCESS_TESTS", "HOST_TESTS", "HOST_JOURNEY_TESTS", "DESKTOP_TESTS"):
             condition = condition.replace(f"env.{key}", "'false'")
@@ -2812,5 +2857,10 @@ def test_policy_proof_reuse_never_compiles_only_to_seed_a_future_artifact(event,
             if step.get("id") == "policy_receipt":
                 outcomes["policy_receipt"]["outcome"] = "success"
     assert ("Build only the required proxy and CLI" in admitted) == (not proof_reused and not runtime_reused)
-    assert ("Record the new policy test proxy" in admitted) == (event == "push" and not proof_reused and not runtime_reused)
+    assert ("Record the new policy test proxy" in admitted) == (event in {"push", "workflow_dispatch"} and not proof_reused and not runtime_reused)
     assert ("Test budget enforcement and Agent API boundaries" in admitted) == (not proof_reused)
+    if policy_proxy:
+        assert "Check equivalent successful proof" not in admitted
+        assert "Locate verified host executables for policy test-only changes" not in admitted
+        assert "Retain the verified policy test proxy" in admitted
+        assert "Retain the verified policy CLI and proxy" not in admitted
