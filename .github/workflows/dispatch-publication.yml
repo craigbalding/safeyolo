@@ -58,10 +58,11 @@ jobs:
       - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
         with:
           version: "0.9.24"
+          enable-cache: false
           prune-cache: true
       - name: Test site publication contracts
         run: >-
-          uv run --frozen pytest -q
+          uv run --frozen --python 3.12 --only-group guest-tests --only-group ci-selection pytest -q
           tests/test_check_dispatch_site.py
           tests/test_workflow_action_pins.py::test_workflows_parse_as_yaml
           tests/test_workflow_action_pins.py::test_external_actions_use_documented_full_sha_pins

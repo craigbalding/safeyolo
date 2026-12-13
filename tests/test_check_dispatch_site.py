@@ -113,11 +113,12 @@ def test_publication_build_profile_matches_consumers_and_preserves_failures(
         "proxy/data/host_names/nameprep.json", "proxy/operator-cli.json",
         "proxy/operator_cli_codegen.rs", "proxy/src/operator_cli/build.rs",
         "proxy/src/operator_cli/src/cli_spec.rs", "tools/site/Cargo.toml",
-        "tools/site/Cargo.lock", "proxy/rust-toolchain.toml", "tests/test_check_dispatch_site.py",
+        "tools/site/Cargo.lock", "proxy/rust-toolchain.toml",
     ):
         assert publication_admits(paths, (source,)), source
     for unrelated in ("proxy/Cargo.toml", "proxy/Cargo.lock", "proxy/src/policy/budgets.rs"):
         assert not publication_admits(paths, (unrelated,)), unrelated
+    assert publication_admits(paths, ("tests/test_check_dispatch_site.py",)) == (workflow_name == "dispatch-publication.yml")
     job = workflow["jobs"][job_name]
     steps = job["steps"]
     cache = next(step for step in steps if step.get("uses", "").startswith("Swatinem/rust-cache@"))
@@ -125,15 +126,18 @@ def test_publication_build_profile_matches_consumers_and_preserves_failures(
     assert "key" not in cache["with"]
     assert cache["with"]["workspaces"] == "tools/site -> target"
     build = next(step for step in steps if step.get("name") == "Build the site validation and reference tool")
-    contracts = next(step for step in steps if step.get("name") == "Test site publication contracts")
-    assert steps.index(contracts) < steps.index(build)
-    assert shlex.split(contracts["run"]) == [
-        "uv", "run", "--frozen", "pytest", "-q", "tests/test_check_dispatch_site.py",
-        "tests/test_workflow_action_pins.py::test_workflows_parse_as_yaml",
-        "tests/test_workflow_action_pins.py::test_external_actions_use_documented_full_sha_pins",
-    ]
-    assert not contracts.get("if")
-    assert not contracts.get("continue-on-error")
+    contracts = next((step for step in steps if step.get("name") == "Test site publication contracts"), None)
+    assert (contracts is not None) == (workflow_name == "dispatch-publication.yml")
+    if contracts:
+        assert steps.index(contracts) < steps.index(build)
+        assert shlex.split(contracts["run"]) == [
+            "uv", "run", "--frozen", "--python", "3.12", "--only-group", "guest-tests",
+            "--only-group", "ci-selection", "pytest", "-q", "tests/test_check_dispatch_site.py",
+            "tests/test_workflow_action_pins.py::test_workflows_parse_as_yaml",
+            "tests/test_workflow_action_pins.py::test_external_actions_use_documented_full_sha_pins",
+        ]
+        assert not contracts.get("if")
+        assert not contracts.get("continue-on-error")
     assert steps.index(cache) < steps.index(build)
     environment = {**job.get("env", {}), **build.get("env", {})}
     assert "CARGO_BUILD_JOBS" not in environment
@@ -165,17 +169,18 @@ def test_publication_build_profile_matches_consumers_and_preserves_failures(
     assert result.returncode == build_status, result.stderr
     assert not build.get("continue-on-error")
 
-    uv = tmp_path / "bin/uv"
-    uv.parent.mkdir()
-    uv.write_text('#!/bin/sh\nexit "$BUILD_STATUS"\n')
-    uv.chmod(0o755)
-    result = subprocess.run(
-        ["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", contracts["run"]],
-        cwd=tmp_path, capture_output=True, text=True,
-        env={**os.environ, "PATH": f"{uv.parent}{os.pathsep}{os.environ['PATH']}",
-             "BUILD_STATUS": str(build_status), "BASH_ENV": os.devnull},
-    )
-    assert result.returncode == build_status, result.stderr
+    if contracts:
+        uv = tmp_path / "bin/uv"
+        uv.parent.mkdir()
+        uv.write_text('#!/bin/sh\nexit "$BUILD_STATUS"\n')
+        uv.chmod(0o755)
+        result = subprocess.run(
+            ["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", contracts["run"]],
+            cwd=tmp_path, capture_output=True, text=True,
+            env={**os.environ, "PATH": f"{uv.parent}{os.pathsep}{os.environ['PATH']}",
+                 "BUILD_STATUS": str(build_status), "BASH_ENV": os.devnull},
+        )
+        assert result.returncode == build_status, result.stderr
 
 
 @pytest.mark.parametrize("workflow_name,event", [
