@@ -226,6 +226,13 @@ PROXY_LIBRARY_TEST_INPUTS = {
     "proxy/src/http/traffic/upgrade_stats_tests.rs",
 }
 NATIVE_FILES = {
+    # Explicit admission for the new proxy crates. Shared inputs stay guarded.
+    "proxy/operator-output/Cargo.toml",
+    "proxy/operator-output/src/help.rs",
+    "proxy/operator-output/src/lib.rs",
+    "proxy/operator-output/tests/coord_output.rs",
+    "proxy/runtime/Cargo.toml",
+    "proxy/runtime/build.rs",
     *EMBEDDED_PROXY_INPUTS,
     ".cargo/config.toml", "proxy/.cargo/config.toml", "proxy/.gitignore",
     "proxy/Cargo.toml", "proxy/Cargo.lock", "proxy/build.rs", "proxy/definition_inputs.rs",
