@@ -227,7 +227,7 @@ pub async fn prefetch(output: &Path) -> Result<(), Error> {
     fs::write(stage.path().join("target"), format!("{target}\n"))?;
     fs::write(
         stage.path().join("source"),
-        format!("{}\n", env!("SAFEYOLO_BUILD_REVISION")),
+        format!("{}\n", crate::build_revision()),
     )?;
     fs::write(stage.path().join("upstream.json"), metadata[index].get())?;
     // Destination is caller-owned temporary staging, never an installed root.
@@ -257,7 +257,7 @@ pub async fn run(arguments: &[String]) -> Result<(), Error> {
 /// The host already verified and extracted these bytes. Import only into an
 /// unused agent-home path, after the ordinary setup consent.
 fn stage(package: &Path, home: &Path) -> Result<(), Error> {
-    if fs::read_to_string(package.join("source"))?.trim() != env!("SAFEYOLO_BUILD_REVISION")
+    if fs::read_to_string(package.join("source"))?.trim() != crate::build_revision()
         || fs::read_to_string(package.join("target"))?.trim() != target()?
     {
         return Err("prefetched Codex source or guest platform differs from this launch".into());

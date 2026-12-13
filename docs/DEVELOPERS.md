@@ -395,6 +395,9 @@ existing command-specification generator, terminal input and rendering interface
 The operator-output crate owns the human views. The installed `safeyolo`
 executable selects those views; the proxy runtime library does not depend on
 them. Its table-layout, sanitization and timestamp checks use the production renderer.
+The host binaries supply their commit IDs to the runtime at startup. The runtime
+and host-executor libraries do not compile a commit ID, so a presentation commit
+can reuse them while the selected executable reports its current source.
 Their private
 tests run without compiling the proxy unit-test executable:
 

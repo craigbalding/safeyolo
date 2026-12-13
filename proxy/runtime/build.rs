@@ -37,5 +37,5 @@ fn main() {
         .map(|byte| format!("{byte:02x}"))
         .collect();
     println!("cargo:rustc-env=SAFEYOLO_DEFINITION_VERSION={version}");
-    build_identity::emit();
+    build_identity::emit(false);
 }

@@ -862,7 +862,7 @@ fn probe_namespace(root: &Path) -> Result<(), Error> {
         let mut diagnosis = format!(
             "namespace probe pid={pid} status={} started={started} finished={finished}\nsource={} command={command:?}\n",
             output.status,
-            env!("SAFEYOLO_BUILD_REVISION"),
+            crate::build_revision(),
         );
         for name in [
             "apparmor_restrict_unprivileged_userns",
