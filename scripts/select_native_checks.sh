@@ -41,31 +41,21 @@ if [ ! -s "$native_paths" ]; then
   fi
   exit 0
 fi
-# Human rendering is excluded from standalone Coord's feature graph. The host
-# CLI still links it and supplies the public text/JSON process witness.
+# Human rendering and command adapters are compiled only into the shipped CLI.
+# Retain its public input/output, refusal and state contracts.
 process_selected=false
 process_requires_macos=false
-if grep -Eq '^proxy/operator-output/src/.*[.]rs$' "$native_paths"; then
-  printf '%s\n' 'operator_cli_component_tests=true' 'cli_tests=true' >> "$GITHUB_OUTPUT"
-  process_selected=true; process_requires_macos=true
-  if grep -Ev '^proxy/operator-output/src/.*[.]rs$' "$native_paths" > "$RUNNER_TEMP/native-without-renderer"; then
-    native_paths="$RUNNER_TEMP/native-without-renderer"
-  elif [ "$?" -eq 1 ]; then
-    exit 0
-  else
-    echo 'ERROR: changed-path matcher failed' >&2; exit 2
-  fi
-elif [ "$?" -ne 1 ]; then
-  echo 'ERROR: changed-path matcher failed' >&2; exit 2
-fi
-# Operator entry points and adapters are compiled only into the shipped CLI.
-# Its public process contracts exercise input, output, refusals and state.
-operator_commands='^proxy/src/bin/(safeyolo[.]rs|safeyolo/.*[.]rs)$'
-if grep -Eq "$operator_commands" "$native_paths"; then
+operator_cli_sources='^proxy/(operator-output/src/.*[.]rs|src/bin/(safeyolo[.]rs|safeyolo/.*[.]rs))$'
+if grep -Eq "$operator_cli_sources" "$native_paths"; then
   echo 'cli_tests=true' >> "$GITHUB_OUTPUT"
   process_selected=true; process_requires_macos=true
-  if grep -Ev "$operator_commands" "$native_paths" > "$RUNNER_TEMP/native-without-cli-commands"; then
-    native_paths="$RUNNER_TEMP/native-without-cli-commands"
+  if grep -Eq '^proxy/operator-output/src/.*[.]rs$' "$native_paths"; then
+    echo 'operator_cli_component_tests=true' >> "$GITHUB_OUTPUT"
+  elif [ "$?" -ne 1 ]; then
+    echo 'ERROR: changed-path matcher failed' >&2; exit 2
+  fi
+  if grep -Ev "$operator_cli_sources" "$native_paths" > "$RUNNER_TEMP/native-without-cli"; then
+    native_paths="$RUNNER_TEMP/native-without-cli"
   elif [ "$?" -eq 1 ]; then
     exit 0
   else

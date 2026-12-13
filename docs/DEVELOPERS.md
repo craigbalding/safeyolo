@@ -398,8 +398,8 @@ them. Its table-layout, sanitization and timestamp checks use the production ren
 It also owns help resolution. CLI-only help and renderer edits use the component
 and public CLI process checks. Operator entry points in `proxy/src/bin/safeyolo.rs`
 and `proxy/src/bin/safeyolo/` use the public CLI process checks. Those command
-sources are separate runtime build inputs: a CLI-only edit retains the runtime
-definition fingerprint and the qualified policy-only proxy input. Runtime source
+sources do not enter the runtime build or definition fingerprint. A CLI-only edit
+retains the qualified policy-only proxy input. Runtime source and embedded data
 edits still invalidate both. Combined CLI/proxy artifacts retain CLI source checks.
 The root package enables `operator-output` by
 default, and the CLI target requires it. The policy-proxy producer uses
