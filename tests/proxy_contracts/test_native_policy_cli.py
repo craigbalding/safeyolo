@@ -1303,7 +1303,8 @@ token="synthetic-vault-reference"
         github = json.loads(authorization.stdout)["services"]["github"]
         assert {key: github[key] for key in ("host", "capability", "credential", "routes")} == {
             "host": "api.github.com", "capability": "read_example_issues",
-            "credential": "synthetic-vault-reference", "routes": routes,
+            "credential": "synthetic-vault-reference",
+            "routes": [{"methods": ["GET"], "path": "/repos/owner/repository/issues/*"}],
         }
 
 
