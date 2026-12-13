@@ -1,51 +1,27 @@
-name: Lens 2017 native receipt witness
-run-name: lens-2017-native-receipt-20261213-02
+name: Lens 2017 namespace diagnosis
+run-name: lens-2017-namespace-diagnosis-20347
 on: workflow_dispatch
 permissions:
   contents: read
-  actions: read
 jobs:
-  receipt:
+  diagnose:
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 25
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          path: proof
           persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: 22b64a519a8cda543f6f1b70e3531ea7416a8adb
-          path: source
-          persist-credentials: false
-      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
-        with:
-          artifact-ids: 16699468705
-          run-id: 49170504511
-          github-token: ${{ github.token }}
-          path: ${{ runner.temp }}/2017-executor
-      - name: Prepare the ordinary hosted test dependencies
+      - name: Prepare the same Bubblewrap dependency
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y bubblewrap
-          rustup toolchain install 1.94.0 --profile minimal
-      - name: Run one native receipt witness after its preconditions pass
-        run: |
-          mkdir -p "$RUNNER_TEMP/2017-evidence"
-          sudo systemd-run --unit="lens-2017-$GITHUB_RUN_ID" --collect --wait --pipe \
-            --uid="$(id -un)" --gid="$(id -gn)" --property=Delegate=yes \
-            --setenv="PATH=$PATH" --setenv="GITHUB_RUN_ID=$GITHUB_RUN_ID" \
-            --setenv="GITHUB_RUN_ATTEMPT=$GITHUB_RUN_ATTEMPT" --working-directory="$GITHUB_WORKSPACE/source" \
-            /bin/bash "$GITHUB_WORKSPACE/proof/.github/scripts/lens-2017/run.sh" \
-            "$GITHUB_WORKSPACE/source" "$RUNNER_TEMP" "$GITHUB_WORKSPACE/proof"
-      - name: Retain the reached result
+          sudo -n apt-get update -qq
+          sudo -n apt-get install -y bubblewrap
+      - name: Compare ordinary and delegated runtime evidence
+        run: bash .github/scripts/lens-2017/diagnose.sh
+      - name: Retain the reached diagnosis
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
-          name: lens-2017-native-receipt-${{ github.run_id }}
-          path: |
-            ${{ runner.temp }}/2017-evidence/*.json
-            ${{ runner.temp }}/2017-evidence/*.log
-            ${{ runner.temp }}/2017-evidence/*.c
+          name: lens-2017-namespace-diagnosis-${{ github.run_id }}
+          path: ${{ runner.temp }}/2017-diagnosis
           if-no-files-found: warn
           retention-days: 7
