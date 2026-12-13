@@ -1752,6 +1752,7 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires the owned real Linux fixture selected by the existing backend driver"]
     async fn installed_share_operation() {
+        crate::set_build_revision(option_env!("SAFEYOLO_BUILD_REVISION").unwrap_or("unknown"));
         assert_eq!(
             std::env::var("SAFEYOLO_SHARE_TEST_REVISION").unwrap(),
             crate::build_revision()

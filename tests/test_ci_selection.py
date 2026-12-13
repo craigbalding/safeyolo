@@ -2561,11 +2561,16 @@ def test_invalid_lock_comparison_emits_no_build_selection(history, damage):
 
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
-@pytest.mark.parametrize("change", ["add-policy", "remove-policy", "unknown-root", "wrong-owner", "lock-only"])
-def test_changed_lock_roots_require_the_recorded_manifest_owner(history, event, change):
+@pytest.mark.parametrize("package,manifest_path", [
+    ("safeyolo-policy", "proxy/src/policy/Cargo.toml"),
+    ("safeyolo-proxy-runtime", "proxy/runtime/Cargo.toml"),
+    ("safeyolo-operator-output", "proxy/operator-output/Cargo.toml"),
+])
+@pytest.mark.parametrize("change", ["add-root", "remove-root", "unknown-root", "wrong-owner", "lock-only"])
+def test_changed_lock_roots_require_the_recorded_manifest_owner(history, event, package, manifest_path, change):
     root, _ = history
-    name = "unexplained" if change == "unknown-root" else "safeyolo-policy"
-    manifest = root / "proxy/src/policy/Cargo.toml"
+    name = "unexplained" if change == "unknown-root" else package
+    manifest = root / manifest_path
     plain = shared_lock()
     split = plain.replace('dependencies = ["shared"]',
                           f'dependencies = ["shared", "{name}"]', 1)
@@ -2573,7 +2578,7 @@ def test_changed_lock_roots_require_the_recorded_manifest_owner(history, event, 
 
     def write_split(present):
         (root / "proxy/Cargo.lock").write_text(split if present else plain)
-        member = '["src/policy"]' if present else '[]'
+        member = f'["{manifest.parent.relative_to(root / "proxy")}"]' if present else '[]'
         (root / "proxy/Cargo.toml").write_text(f'[workspace]\nmembers={member}\n')
         if present:
             manifest.parent.mkdir(parents=True, exist_ok=True)
@@ -2582,17 +2587,17 @@ def test_changed_lock_roots_require_the_recorded_manifest_owner(history, event, 
         else:
             manifest.unlink(missing_ok=True)
 
-    write_split(change == "remove-policy")
+    write_split(change == "remove-root")
     git(root, "add", ".")
     git(root, "commit", "-qm", "owned root comparison base")
     base = git(root, "rev-parse", "HEAD")
     if change == "lock-only":
         (root / "proxy/Cargo.lock").write_text(split)
     else:
-        write_split(change != "remove-policy")
+        write_split(change != "remove-root")
     git(root, "add", ".")
     git(root, "commit", "-qm", "changed local root")
-    if change in {"add-policy", "remove-policy"}:
+    if change in {"add-root", "remove-root"}:
         selected = run_native(root, base, event)
         assert selected["rust"] == selected["policy_unit_tests"] == "true"
         assert native_producers(selected, event) == ["focused-pr", "macos-pr"]
@@ -2601,6 +2606,47 @@ def test_changed_lock_roots_require_the_recorded_manifest_owner(history, event, 
             run_native(root, base, event)
         assert "invalid Cargo dependency comparison" in failed.value.stderr
         assert not (root / ".git/native-selection").exists()
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request"])
+@pytest.mark.parametrize("job_key", ["coord-client", "gateway-tests"])
+@pytest.mark.parametrize("change", ["runtime-target", "unknown-command", "unknown-guard", "unknown-position"])
+def test_existing_library_steps_allow_only_the_runtime_package_move(history, event, job_key, change):
+    root, _ = history
+    path = root / ".github/workflows/proxy-rust.yml"
+    path.parent.mkdir(parents=True)
+    candidate = select_ci_checks.parse_workflow_yaml((ROOT / path.relative_to(root)).read_text())
+    before = copy.deepcopy(candidate)
+    name = ("Test the affected proxy library after a shared build" if job_key == "coord-client"
+            else "Test the Linux host gateway")
+    previous_step = next(step for step in before["jobs"][job_key]["steps"] if step.get("name") == name)
+    previous_step["run"] = previous_step["run"].replace("-p safeyolo-proxy-runtime --lib", "-p safeyolo-proxy --lib")
+    path.write_text(yaml.safe_dump(before))
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "existing library consumer")
+    base = git(root, "rev-parse", "HEAD")
+    steps = candidate["jobs"][job_key]["steps"]
+    step = next(step for step in steps if step.get("name") == name)
+    if change == "unknown-command":
+        step["run"] += " --all-targets"
+    elif change == "unknown-guard":
+        step["if"] = "false"
+    elif change == "unknown-position":
+        steps.remove(step)
+        steps.insert(0, step)
+    path.write_text(yaml.safe_dump(candidate))
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "move library command to runtime package")
+    if change != "runtime-target":
+        with pytest.raises(subprocess.CalledProcessError) as failed:
+            run_native(root, base, event)
+        assert "unclassified native workflow job" in failed.value.stderr
+        assert not (root / ".git/native-selection").exists()
+        return
+    selected = run_native(root, base, event)
+    expected = ({"coord", "coord_tests", "proxy_dependency_tests"} if job_key == "coord-client"
+                else {"gateway_tests"})
+    assert {key for key, value in selected.items() if value == "true"} == expected
 
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])

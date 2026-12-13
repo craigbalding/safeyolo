@@ -380,6 +380,23 @@ def proxy_library_check(key: str) -> dict:
 
 def proxy_dependency_workflow_checks(key: str, old: dict, new: dict) -> dict[str, bool] | None:
     """Route the named library checks without changing the existing producers."""
+    library_steps = {
+        "coord-client": "Test the affected proxy library after a shared build",
+        "gateway-tests": "Test the Linux host gateway",
+    }
+    if key in library_steps:
+        steps = old.get("steps", [])
+        positions = [index for index, step in enumerate(steps) if step.get("name") == library_steps[key]]
+        if len(positions) == 1:
+            index = positions[0]
+            step = steps[index]
+            target = "-p safeyolo-proxy --lib"
+            if step.get("run", "").count(target) == 1:
+                replacement = step | {"run": step["run"].replace(target, "-p safeyolo-proxy-runtime --lib")}
+                if new == old | {"steps": [*steps[:index], replacement, *steps[index + 1:]]}:
+                    return ({"coord": True, "coord_tests": True, "proxy_dependency_tests": True}
+                            if key == "coord-client" else {"gateway_tests": True})
+        return None
     if key not in {"focused-pr", "macos-pr"}:
         return None
     expected = proxy_library_check(key)
@@ -964,7 +981,11 @@ def read_git_text(repository: Path, revision: str, path: str) -> str:
 def check_changed_lock_roots(before: dict, after: dict, base: str, head: str, paths: list[str]) -> None:
     # This split has an explicit compiler owner. A manifest edit does not
     # classify an arbitrary new lock root or a different package name.
-    owners = {"safeyolo-policy": "proxy/src/policy/Cargo.toml"}
+    owners = {
+        "safeyolo-policy": "proxy/src/policy/Cargo.toml",
+        "safeyolo-proxy-runtime": "proxy/runtime/Cargo.toml",
+        "safeyolo-operator-output": "proxy/operator-output/Cargo.toml",
+    }
     for name in before.keys() ^ after.keys():
         manifest = owners.get(name)
         if manifest is None or manifest not in paths or "proxy/Cargo.toml" not in paths:
