@@ -289,6 +289,8 @@ def test_unproved_validation_keeps_normal_jobs(push, case):
     ("linux", "Test guest command staging and bounded native recovery"),
     ("linux", "Check native guest command operations"),
     ("macos", "Verify the native socket relay"),
+    ("macos", "Test current native Coord bootstrap and refusal boundaries on macOS"),
+    ("macos", "Test the affected policy implementation alongside Coord on macOS"),
 ])
 @pytest.mark.parametrize(
     "case", ["missing-step", "skipped-step", "failed-step", "late-step", "failed-job", "duplicate-job", "duplicate-step"]

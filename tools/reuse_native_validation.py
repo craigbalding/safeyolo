@@ -54,6 +54,8 @@ WITNESSES = {
         "": ("Verify the native socket relay", "Test current CLI platform boundaries"),
         "rust": ("Test changed native platform boundaries", "Test public native CLI and host process contracts on macOS"),
         "coord_tests": ("Test affected Coord and direct MCP contracts on macOS",),
+        "rust coord": ("Test current native Coord bootstrap and refusal boundaries on macOS",),
+        "rust coord policy_unit_tests": ("Test the affected policy implementation alongside Coord on macOS",),
         "proxy_dependency_tests": ("Test the changed macOS proxy dependency closure",),
     },
     "policy": {

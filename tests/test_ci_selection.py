@@ -12,6 +12,8 @@ from pathlib import Path
 import pytest
 import yaml
 
+from scripts import select_ci_checks
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -144,7 +146,8 @@ def test_general_quick_reuse_skips_preparation_and_preserves_other_checks(event,
 
 
 def native_producers(native, event, selector_failed=False, *, recheck_result="skipped", recheck_reuse="",
-                     cancelled=False, action="synchronize", rechecks=None):
+                     cancelled=False, action="synchronize", rechecks=None,
+                     macos_result="skipped", macos_coord_proof="", head="candidate-head"):
     admitted = []
     jobs = yaml.safe_load((ROOT / ".github/workflows/proxy-rust.yml").read_text())["jobs"]
     native = native_schedule_outputs(native)
@@ -166,6 +169,9 @@ def native_producers(native, event, selector_failed=False, *, recheck_result="sk
         for key in sorted(jobs["native-changes"]["outputs"], key=len, reverse=True):
             condition = condition.replace(f"needs.native-changes.outputs.{key}", repr(native.get(key, "")))
         condition = condition.replace("needs.native-changes.result", repr("failure" if selector_failed else "success"))
+        condition = condition.replace("needs.macos-pr.result", repr(macos_result))
+        condition = condition.replace("needs.macos-pr.outputs.coord_proof", repr(macos_coord_proof))
+        condition = condition.replace("(github.event.pull_request.head.sha || github.sha)", repr(head))
         for check, platform in (("recheck-ubuntu", "linux"), ("recheck-macos", "macos")):
             condition = condition.replace(f"needs.{check}.outputs.reuse_{platform}", repr(rechecks[check][1]))
         condition = condition.replace("!cancelled()", repr(not cancelled)).replace("!failure()", repr(not selector_failed))
@@ -174,6 +180,13 @@ def native_producers(native, event, selector_failed=False, *, recheck_result="sk
         if eval("(" + condition.replace("&&", "and").replace("||", "or") + ")", {"__builtins__": {}}, {}):
             admitted.append(name)
     return admitted
+
+
+def coord_runners(native, event, **primary):
+    jobs = yaml.safe_load((ROOT / ".github/workflows/proxy-rust.yml").read_text())["jobs"]
+    admitted = native_producers(native, event, **primary)
+    return [runner for key in ("coord-client", "coord-client-macos") if key in admitted
+            for runner in jobs[key]["strategy"]["matrix"]["os"]]
 
 
 def native_schedule_outputs(native):
@@ -204,21 +217,111 @@ def test_linux_coord_shares_only_a_fresh_full_build(event, native, shared):
     outputs = native_schedule_outputs(native)
     value = outputs["shared_linux_coord"]
     assert (value == "true") is shared
-    matrix = jobs["coord-client"]["strategy"]["matrix"]["os"]
     runner = jobs["focused-pr"]["runs-on"]
-    resolved = []
-    for expression in (matrix, runner):
-        condition = expression.removeprefix("${{").removesuffix("}}").strip()
-        for key in ("shared_linux_coord", "coord_timeline_only"):
-            condition = condition.replace(f"needs.native-changes.outputs.{key}", repr(outputs.get(key, "")))
-        resolved.append(eval(condition.replace("&&", "and").replace("||", "or"),
-                             {"__builtins__": {}, "fromJSON": json.loads}, {}))
+    condition = runner.removeprefix("${{").removesuffix("}}").strip()
+    condition = condition.replace("needs.native-changes.outputs.shared_linux_coord", repr(value))
+    resolved = eval(condition.replace("&&", "and").replace("||", "or"), {"__builtins__": {}}, {})
     expected_coord = ["macos-latest"] if shared else ["ubuntu-24.04"]
     if not shared and native.get("coord_timeline_only") != "true":
         expected_coord.append("macos-latest")
-    assert resolved == [expected_coord, "ubuntu-24.04" if shared else "ubuntu-latest"]
+    assert coord_runners(native, event) == expected_coord
+    assert resolved == ("ubuntu-24.04" if shared else "ubuntu-latest")
     if shared:
         assert "focused-pr" in native_producers(native, event)
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request"])
+@pytest.mark.parametrize("shared_linux", [False, True])
+@pytest.mark.parametrize("result,proof", [
+    ("success", "candidate-head"), ("success", "other-head"), ("success", ""),
+    ("skipped", "candidate-head"), ("failure", "candidate-head"),
+    ("cancelled", "candidate-head"), ("in_progress", "candidate-head"),
+])
+def test_macos_coord_fallback_requires_successful_matching_primary(event, shared_linux, result, proof):
+    native = dict.fromkeys(("rust", "coord", "coord_tests", "macos", "proxy_dependency_tests"), "true")
+    if not shared_linux:
+        native["reuse_linux"] = "true"
+    covered = result == "success" and proof == "candidate-head"
+    expected = ([] if shared_linux else ["ubuntu-24.04"]) + ([] if covered else ["macos-latest"])
+    assert coord_runners(native, event, macos_result=result, macos_coord_proof=proof) == expected
+    jobs = yaml.safe_load((ROOT / ".github/workflows/proxy-rust.yml").read_text())["jobs"]
+    assert jobs["coord-client"]["needs"] == "native-changes"
+    assert jobs["coord-client-macos"]["needs"] == ["native-changes", "macos-pr"]
+    assert jobs["coord-client"]["steps"] is jobs["coord-client-macos"]["steps"]
+
+
+@pytest.mark.parametrize("change", [None, "absent", "runner", "source", "compiler", "environment", "python",
+                                   "features", "profile", "unit", "bootstrap", "policy", "missing library",
+                                   "skipped library", "ignored library failure", "proof before bootstrap"])
+def test_macos_coord_shared_inputs_keep_the_fallback_on_mismatch(change):
+    workflow = yaml.safe_load((ROOT / ".github/workflows/proxy-rust.yml").read_text())
+    primary = workflow["jobs"]["macos-pr"]
+    steps = {step.get("name"): step for step in primary["steps"]}
+    library = steps["Test the changed macOS proxy dependency closure"]
+    if change == "absent":
+        del workflow["jobs"]["macos-pr"]
+    elif change == "runner":
+        primary["runs-on"] = "macos-13"
+    elif change == "source":
+        primary["steps"][0]["with"]["ref"] = "different-source"
+    elif change == "compiler":
+        steps["Install the pinned Rust toolchain"]["run"] += "rustup override set stable\n"
+    elif change == "environment":
+        primary["env"]["RUSTFLAGS"] = "-C opt-level=0"
+    elif change == "python":
+        steps["Prepare platform test dependencies"]["run"] = "uv sync --frozen --group dev --python 3.13"
+    elif change == "features":
+        build = steps["Build the shared macOS Coord and host callers"]
+        build["run"] = build["run"].replace("--locked", "--locked --features vz", 1)
+    elif change == "profile":
+        library["run"] = library["run"].replace("--release", "--profile dev")
+    elif change == "unit":
+        direct = steps["Test affected Coord and direct MCP contracts on macOS"]
+        direct["run"] = direct["run"].replace("--lib", "--tests")
+    elif change == "bootstrap":
+        steps["Test current native Coord bootstrap and refusal boundaries on macOS"]["env"]["SAFEYOLO_NATIVE_CLI"] = "/different/cli"
+    elif change == "policy":
+        steps["Test the affected policy implementation alongside Coord on macOS"]["if"] = "false"
+    elif change == "missing library":
+        primary["steps"].remove(library)
+    elif change == "skipped library":
+        library["if"] = "false"
+    elif change == "ignored library failure":
+        library["continue-on-error"] = True
+    elif change == "proof before bootstrap":
+        proof = steps["Record the shared macOS Coord proof"]
+        primary["steps"].remove(proof)
+        before = primary["steps"].index(steps["Test current native Coord bootstrap and refusal boundaries on macOS"])
+        primary["steps"].insert(before, proof)
+    assert select_ci_checks.macos_coord_inputs_match(workflow) is (change is None)
+
+
+@pytest.mark.parametrize("matching", [False, True])
+def test_macos_coord_proof_command_records_only_its_matching_git_source(history, matching):
+    root, _ = history
+    workflow = yaml.safe_load((ROOT / ".github/workflows/proxy-rust.yml").read_text())
+    if not matching:
+        workflow["jobs"]["macos-pr"]["env"]["RUSTFLAGS"] = "different flags"
+    path = root / ".github/workflows/proxy-rust.yml"
+    path.parent.mkdir(parents=True)
+    path.write_text(yaml.safe_dump(workflow))
+    script = root / "scripts/select_ci_checks.py"
+    script.parent.mkdir()
+    shutil.copyfile(ROOT / "scripts/select_ci_checks.py", script)
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "actual primary proof source")
+    commands = root / "commands"
+    commands.mkdir()
+    uv = commands / "uv"
+    uv.write_text('#!/bin/sh\nset -e\nshift 3\nexec "$PROOF_PYTHON" "$@"\n')
+    uv.chmod(0o755)
+    output = root / ".git/proof"
+    proof = next(step for step in workflow["jobs"]["macos-pr"]["steps"] if step.get("id") == "coord-proof")
+    subprocess.run(["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", proof["run"]], cwd=root, check=True,
+                   capture_output=True, text=True,
+                   env=dict(os.environ, PATH=str(commands) + os.pathsep + os.environ["PATH"],
+                            PROOF_PYTHON=sys.executable, GITHUB_OUTPUT=str(output), BASH_ENV=os.devnull))
+    assert (output.read_text() if output.exists() else "") == (f"head={git(root, 'rev-parse', 'HEAD')}\n" if matching else "")
 
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
@@ -277,7 +380,7 @@ def test_shared_linux_coord_workflow_preserves_transferred_proof(history, event,
     else:
         selected = run_native(root, base, event)
         assert {"rust", "linux", "coord", "coord_source", "coord_tests", "circuit_unit_tests"} <= selected.keys()
-        assert native_producers(selected, event) == ["coord-client", "focused-pr"]
+        assert native_producers(selected, event) == ["coord-client-macos", "focused-pr"]
 
 
 def assert_no_native_producers(native, event, selector_failed=False):
@@ -379,8 +482,8 @@ def test_ubuntu_coalescing_does_not_select_unchanged_macos_assertions(history, e
     selected = native_schedule_outputs(run_native(root, base, event))
     assert selected["desktop_tests"] == "true"
     assert selected["shared_linux_process"] == str(not coord).lower()
-    assert native_producers(selected, event) == (["native-process-contracts"] if platforms else []) + [
-        "coord-client" if coord else "policy-control"]
+    assert native_producers(selected, event) == (["native-process-contracts"] if platforms else []) + (
+        ["coord-client", "coord-client-macos"] if coord else ["policy-control"])
     assert native_process_platforms(selected, event) == platforms
     assert not {"rust", "guest", "macos", "guest_command_tests"} & selected.keys()
     if filename is None:
@@ -1118,17 +1221,10 @@ def test_focused_coord_compiles_guest_only_for_source_inputs(history, paths, gue
     git(root, "add", ".")
     git(root, "commit", "-qm", "Coord input")
     selected = run_native(root, base, event)
-    assert native_producers(selected, event) == ["coord-client"]
     job = yaml.safe_load((ROOT / ".github/workflows/proxy-rust.yml").read_text())["jobs"]["coord-client"]
     timeline_only = paths == ["tests/proxy_contracts/test_work_timeline.py"]
-    matrix = job["strategy"]["matrix"]["os"].removeprefix("${{").removesuffix("}}")
-    outputs = native_schedule_outputs(selected)
-    for key in ("coord_timeline_only", "shared_linux_coord"):
-        matrix = matrix.replace(f"needs.native-changes.outputs.{key}", repr(outputs.get(key, "")))
-    assert eval(matrix.replace("&&", "and").replace("||", "or"),
-                {"__builtins__": {}, "fromJSON": json.loads}, {}) == (
-                    ["ubuntu-24.04"] if timeline_only else ["ubuntu-24.04", "macos-latest"]
-                )
+    assert native_producers(selected, event) == (["coord-client"] if timeline_only else ["coord-client", "coord-client-macos"])
+    assert coord_runners(selected, event) == (["ubuntu-24.04"] if timeline_only else ["ubuntu-24.04", "macos-latest"])
     steps = {step.get("name"): step for step in job["steps"]}
     host_setup = steps["Prepare Linux host supervision prerequisites"]
     assert host_setup["if"] == "runner.os == 'Linux'"
@@ -1305,8 +1401,10 @@ def test_process_assertions_keep_the_union_without_broadening_other_components(h
     git(root, "add", ".")
     git(root, "commit", "-qm", "mixed process and component inputs")
     selected = run_native(root, base, event)
-    assert set(native_producers(selected, event)) == (
-        {"focused-pr"} if producer == "focused-pr" else {"native-process-contracts", producer})
+    expected = {"focused-pr"} if producer == "focused-pr" else {"native-process-contracts", producer}
+    if producer == "coord-client":
+        expected.add("coord-client-macos")
+    assert set(native_producers(selected, event)) == expected
     assert "policy_only_merge" not in selected
     assert_no_native_producers(selected, event, selector_failed=True)
 
@@ -1394,6 +1492,7 @@ def test_human_renderer_keeps_component_and_cli_process_proof(history, event, ot
             assert native["policy_tests"] == native["policy_unit_tests"] == "true"
         if other == "proxy/coord-client/src/coord_tools.rs":
             expected.add("coord-client")
+            expected.add("coord-client-macos")
             assert native["coord_tests"] == "true"
         assert jobs == expected
         assert not {"rust", "guest", "executor", "macos", "linux"} & native.keys()
@@ -1861,7 +1960,7 @@ def test_mixed_policy_and_coord_share_the_proxy_build(history, event, policy_inp
     git(root, "commit", "-qm", "mixed policy control and Coord change")
     native = run_native(root, base, event)
     assert native == dict.fromkeys({"policy", "coord", "coord_source", "coord_tests"} | policy_checks, "true")
-    assert native_producers(native, event) == ["coord-client"]
+    assert native_producers(native, event) == ["coord-client", "coord-client-macos"]
     general, _ = run_general(root, base, event)
     assert {name for name, enabled in general.items() if enabled == "true"} == {"lint"}
 
