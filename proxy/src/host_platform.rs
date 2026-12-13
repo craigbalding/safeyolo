@@ -3684,7 +3684,7 @@ esac
                 ])
                 .env(
                     "SAFEYOLO_TEST_STDIN_MUTATOR",
-                    if mode == "interactive" {
+                    if matches!(mode.as_str(), "interactive" | "supervised") {
                         "interactive"
                     } else if mode == "inherited" {
                         "flags"
@@ -3694,11 +3694,22 @@ esac
                 );
             let mut runtime = guest_command_stdio(
                 &mut command,
-                mode != "visible",
-                matches!(mode.as_str(), "inherited" | "interactive"),
+                matches!(mode.as_str(), "captured" | "supervised"),
+                matches!(mode.as_str(), "inherited" | "interactive" | "supervised"),
             )
             .spawn()
             .unwrap();
+            if mode == "supervised" {
+                // The supervisor forwards guest input through its own pipe.
+                // The operator's input must keep its flags and remaining bytes.
+                runtime
+                    .stdin
+                    .take()
+                    .unwrap()
+                    .write_all(b"guest input\n")
+                    .await
+                    .unwrap();
+            }
             assert!(runtime.wait().await.unwrap().success());
             let observed = unsafe { libc::fcntl(0, libc::F_GETFL) };
             if matches!(mode.as_str(), "inherited" | "interactive") {
@@ -3733,7 +3744,13 @@ esac
             }
             return;
         }
-        for mode in ["inherited", "visible", "captured", "interactive"] {
+        for mode in [
+            "inherited",
+            "visible",
+            "captured",
+            "interactive",
+            "supervised",
+        ] {
             let mut child = Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", TEST, "--nocapture"])
                 .env("SAFEYOLO_TEST_GUEST_STDIN", mode)

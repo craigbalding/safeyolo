@@ -5,7 +5,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import subprocess
+import tomllib
+from collections import Counter
 from pathlib import Path
 
 GENERAL_CHECKS = ("cli", "addons", "lint", "site", "codeql_tests")
@@ -112,6 +115,7 @@ GENERAL_TEST_PREFIXES = (
     "tests/legacy_coord/", "tests/legacy_dispatch/",
 )
 GENERAL_TEST_FILES = {
+    "scripts/build_host_packages.sh", "scripts/build_host_packages.py",
     ".gitignore", ".pre-commit-config.yaml", "install.sh",
     "pyproject.toml", "uv.lock", "ruff.toml", "repo-map.toml", "renovate.json",
     ".github/CODEOWNERS", ".github/pull_request_template.md",
@@ -161,7 +165,18 @@ NATIVE_PREFIXES = (
     "cli/tests/test_agent_command_supervisor", "cli/tests/test_guest_command_observation",
     "cli/tests/test_vm_recovery_recipe",
 )
+EMBEDDED_PROXY_INPUTS = {"install.sh", "contrib/codex-command.sh", "contrib/safeyolo-coord-mcp-launcher.sh"}
+# These files belong to cfg(test) modules in coord_rooms/federation.rs,
+# http.rs and http/traffic.rs. Their mixed production parents stay native inputs.
+PROXY_LIBRARY_TEST_INPUTS = {
+    "proxy/src/coord_rooms/federation/tests.rs",
+    "proxy/src/http/circuit_audit_tests.rs",
+    "proxy/src/http/traffic/local_tests.rs",
+    "proxy/src/http/traffic/tests.rs",
+    "proxy/src/http/traffic/upgrade_stats_tests.rs",
+}
 NATIVE_FILES = {
+    *EMBEDDED_PROXY_INPUTS,
     ".cargo/config.toml", "proxy/.cargo/config.toml", "proxy/.gitignore",
     "proxy/Cargo.toml", "proxy/Cargo.lock", "proxy/build.rs", "proxy/definition_inputs.rs",
     "proxy/operator-cli.json", "proxy/operator_cli_codegen.rs", "proxy/rust-toolchain.toml",
@@ -178,14 +193,14 @@ NATIVE_FILES = {
     "cli/src/safeyolo/agent_context/skills/safeyolo/scripts/host-operation.py",
     "tests/blackbox/installed_guest_proxy_relay.py", "tests/blackbox/fixtures/relay_h2_client.go",
     "tests/test_host_executor_archive.py", "tests/test_proxy_rust_coord_fixture.py",
-    "scripts/build_host_executor.py", "scripts/build_host_packages.py",
+    "scripts/build_host_executor.py",
     "scripts/build_hyperlight_jobs.py", "scripts/build_guest_command.sh", "scripts/install_native.sh",
     "scripts/rust_build_identity.rs", "scripts/cargo_with_space.sh", "scripts/rust_cache_command.sh",
     "scripts/prune_ci_cargo_cache.py", "scripts/cargo_cache_source_times.py",
     "scripts/acquire_runsc.sh", "scripts/build_runsc.sh", "scripts/check_runsc_sentry.py",
     "scripts/probe_runsc_nofollow.py", "scripts/qualify_runsc_host_uds.sh", "scripts/qualify_runsc_nofollow.sh",
     "scripts/gvisor/portforward.patch", "scripts/gvisor/host-uds-paths.patch",
-    "scripts/native_package.sh", "scripts/build_host_packages.sh",
+    "scripts/native_package.sh",
     ".github/workflows/proxy-rust.yml",
     ".github/workflows/hyperlight-adapter.yml",
     ".github/workflows/guest-test-inputs.yml",
@@ -296,6 +311,52 @@ def process_proof_reuse_change(old: dict, new: dict) -> bool:
     }
 
 
+def proxy_library_check(key: str) -> dict:
+    """Describe the existing library command and its actual lane guard."""
+    name = ("Test the changed macOS proxy dependency closure" if key == "macos-pr" else
+            "Test the affected proxy library" if key == "policy-control" else
+            "Test the affected proxy library after a shared build")
+    command = "scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-proxy --lib"
+    guard = "needs.native-changes.outputs.proxy_dependency_tests == 'true'"
+    return {
+        "name": name, "if": "steps.proof.outputs.reused != 'true' && " + guard if key == "policy-control" else guard,
+        "env": {"SAFEYOLO_PYTHON": "${{ github.workspace }}/.venv/bin/python"},
+        "run": command if key != "macos-pr" else (
+            "scripts/cargo_with_space.sh clippy --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-proxy --lib -- -D warnings\n"
+            + command + "\n"
+        ),
+    }
+
+
+def proxy_dependency_workflow_checks(key: str, old: dict, new: dict) -> dict[str, bool] | None:
+    """Route the named library checks without changing the existing producers."""
+    if key not in {"focused-pr", "macos-pr"}:
+        return None
+    expected = proxy_library_check(key)
+    name = expected["name"]
+    if any(step.get("name") == name for step in old.get("steps", [])):
+        return None
+    added = [step for step in new.get("steps", []) if step.get("name") == name]
+    if not added:
+        return None
+    if added != [expected]:
+        raise ValueError(f"unclassified native proxy dependency check: {key}")
+    setup = {"Install the pinned Rust toolchain", "Restore Rust dependency cache",
+             "Restore macOS workspace outputs", "Enable macOS incremental compilation"} if key == "macos-pr" else set()
+    previous_guard = "needs.native-changes.outputs.rust == 'true'"
+    dependency_guard = f"({previous_guard} || needs.native-changes.outputs.proxy_dependency_tests == 'true')"
+    restored = []
+    for step in new["steps"]:
+        if step.get("name") == name:
+            continue
+        if step.get("name") in setup and step.get("if") == dependency_guard:
+            step = step | {"if": previous_guard}
+        restored.append(step)
+    if old != new | {"steps": restored}:
+        raise ValueError(f"unclassified native proxy dependency setup: {key}")
+    return {"proxy_dependency_tests": True, "policy" if key == "focused-pr" else "macos": True}
+
+
 def native_consumer_checks(key: str, old: dict, new: dict, changed_recipe: bool) -> dict[str, bool] | None:
     """Map changed native jobs to their existing contract consumers."""
     if key in {"native-changes", "operator-cli-component-tests"}:
@@ -306,11 +367,15 @@ def native_consumer_checks(key: str, old: dict, new: dict, changed_recipe: bool)
         )
     if key == "native-process-contracts":
         return process_consumer_checks(old, new)
+    dependency_checks = proxy_dependency_workflow_checks(key, old, new)
+    if dependency_checks is not None:
+        return dependency_checks
     if key == "policy-control":
         unit_changes = {
             flag: True for name, flag in (
                 ("Test the affected policy implementation", "policy_unit_tests"),
                 ("Test the affected circuit implementation", "circuit_unit_tests"),
+                ("Test the affected proxy library", "proxy_dependency_tests"),
             ) if [step_without_proof_guard(step) for step in old.get("steps", []) if step.get("name") == name] != [
                 step_without_proof_guard(step) for step in new.get("steps", []) if step.get("name") == name
             ]
@@ -320,12 +385,20 @@ def native_consumer_checks(key: str, old: dict, new: dict, changed_recipe: bool)
         }
     if key == "project-contracts":
         selected = {"project": True, "project_source": changed_recipe, "project_tests": True}
+        for name, flag in (("Test affected Project reconciliation with guest Coord", "project_coord_tests"),
+                           ("Test affected project launch contracts", "project_launch_tests")):
+            if changed_recipe or [step for step in old.get("steps", []) if step.get("name") == name] != [
+                step for step in new.get("steps", []) if step.get("name") == name
+            ]:
+                selected[flag] = True
         matching = "Test native policy matching and gateway boundaries with project inputs"
         if [step for step in old.get("steps", []) if step.get("name") == matching] != [
             step for step in new.get("steps", []) if step.get("name") == matching
         ]:
             selected["policy_matching_tests"] = True
         return selected
+    if key == "coord-client" and changed_recipe:
+        return dict.fromkeys(("coord", "coord_tests", "coord_source"), True)
     if key in {"focused-pr", "coord-client"} and not changed_recipe:
         old_steps = {step.get("name"): step for step in old["steps"]}
         new_steps = {step.get("name"): step for step in new["steps"]}
@@ -360,7 +433,144 @@ def read_native_workflow(revision: str, path: str) -> dict:
         raise ValueError(f"malformed native workflow at {revision}: {path}") from error
     if not isinstance(workflow, dict) or not isinstance(workflow.get("jobs"), dict):
         raise ValueError(f"unclassified native workflow structure at {revision}: {path}")
+    if True in workflow and "on" not in workflow:
+        workflow["on"] = workflow.pop(True)
     return workflow
+
+
+def known_embedded_path_admissions(before: dict, after: dict) -> bool:
+    if not isinstance(before, dict) or not isinstance(after, dict):
+        return False
+    old_pr, new_pr = before.get("pull_request"), after.get("pull_request")
+    if not isinstance(old_pr, dict) or not isinstance(new_pr, dict):
+        return False
+    old_paths, new_paths = old_pr.get("paths"), new_pr.get("paths")
+    if not isinstance(old_paths, list) or not isinstance(new_paths, list):
+        return False
+    if not all(isinstance(path, str) for path in old_paths + new_paths):
+        return False
+    additions = set(new_paths) - set(old_paths)
+    if not additions or not additions <= EMBEDDED_PROXY_INPUTS | {"scripts/native_package.sh"}:
+        return False
+    if len(new_paths) != len(old_paths) + len(additions):
+        return False
+    return before == after | {"pull_request": new_pr | {"paths": [path for path in new_paths if path not in additions]}}
+
+
+def native_step_counts(job: dict) -> Counter:
+    """Count step identities without making a pin update a new action."""
+    steps = job.get("steps", [])
+    if not isinstance(steps, list) or any(not isinstance(step, dict) for step in steps):
+        raise ValueError("unclassified native workflow step structure")
+    identities = []
+    for step in steps:
+        name = str(step.get("id") or step.get("name") or "")
+        if "uses" in step:
+            identities.append(("action", name, str(step["uses"]).partition("@")[0]))
+        else:
+            identities.append(("run", name, ""))
+    return Counter(identities)
+
+
+def validate_added_native_steps(key: str, old: dict, new: dict) -> None:
+    """Classify additions before a known job can supply their check scope."""
+    previous = native_step_counts(old)
+    remaining = previous.copy()
+    added = []
+    for step in new.get("steps", []):
+        identity = next(iter(native_step_counts({"steps": [step]})))
+        if remaining[identity]:
+            remaining[identity] -= 1
+        else:
+            if identity in previous:
+                raise ValueError(f"unclassified native workflow step addition: {key} (duplicate identity)")
+            added.append(step)
+    if not added:
+        return
+    # The process mapping checks its complete command and guard changes.
+    if key == "native-process-contracts" and process_proof_reuse_change(old, new):
+        return
+    allowed = []
+    if key in {"focused-pr", "macos-pr", "coord-client", "policy-control"}:
+        allowed.append(proxy_library_check(key))
+    if key == "project-contracts":
+        allowed.append({
+            "name": "Test affected Project reconciliation with guest Coord",
+            "if": "steps.proof.outputs.reused != 'true' && needs.native-changes.outputs.project_coord_tests == 'true'",
+            "run": 'uv run --frozen pytest -q tests/proxy_contracts/test_project_reconciliation.py --proxy-backend rust --basetemp "$RUNNER_TEMP/project-reconciliation"',
+        })
+    if key == "coord-client":
+        guard = "github.event_name == 'push' && github.ref_name == github.event.repository.default_branch && runner.os == 'Linux' && needs.native-changes.outputs.coord_source == 'true'"
+        allowed.extend([
+            {
+                "name": "Record the required host and guest Coord inputs", "if": guard,
+                "run": 'mkdir -p "$RUNNER_TEMP/coord-pair/guest"\n'
+                       'cp proxy/target/release/safeyolo-coord "$RUNNER_TEMP/coord-pair/"\n'
+                       "for suffix in '' .version .sha256; do\n"
+                       '  cp "guest/command/target/release/safeyolo-coord$suffix" "$RUNNER_TEMP/coord-pair/guest/"\n'
+                       'done\n'
+                       'python3 scripts/select_blackbox_artifacts.py --native-input coord-pair --save-native-input \\\n'
+                       '  --platform linux-amd64 --profile production --revision "$SAFEYOLO_BUILD_REVISION" --output "$RUNNER_TEMP/coord-pair"\n',
+            },
+            {
+                "name": "Retain the required host and guest Coord inputs", "if": guard,
+                "uses": "actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f",
+                "with": {"name": "linux-coord-amd64-production", "path": "${{ runner.temp }}/coord-pair",
+                         "retention-days": 7, "if-no-files-found": "error"},
+            },
+        ])
+    for step in added:
+        if step not in allowed:
+            raise ValueError(f"unclassified native workflow step addition in {key}: {step.get('name')!r}")
+        allowed.remove(step)
+
+
+def linux_job_without_shared_coord(before: dict, after: dict) -> dict | None:
+    """Remove a verified Coord transfer so other changed inputs keep their checks."""
+    old, new = before.get("focused-pr"), after.get("focused-pr")
+    if not isinstance(old, dict) or not isinstance(new, dict):
+        return None
+    sharing = "needs.native-changes.outputs.shared_linux_coord == 'true'"
+    label = "${{ " + sharing + " && 'ubuntu-24.04' || 'ubuntu-latest' }}"
+    if old.get("runs-on") != "ubuntu-latest" or new.get("runs-on") != label:
+        return None
+    publisher = after["coord-client"]["strategy"]["matrix"]["os"]
+    if publisher != ("${{ fromJSON(" + sharing + " && '[\"macos-latest\"]' || "
+                     "'[\"ubuntu-24.04\",\"macos-latest\"]') }}"):
+        return None
+    guard = ("${{ steps.changes.outputs.rust == 'true' && steps.changes.outputs.coord == 'true' && "
+             "steps.pr-validation.outputs.reuse_linux != 'true' && steps.pr-validation.outputs.pending_ubuntu == '' }}")
+    candidate_guard = after["native-changes"]["outputs"].get("shared_linux_coord", "")
+    if not isinstance(candidate_guard, str) or " ".join(candidate_guard.split()) != guard:
+        return None
+    moved_names = {
+        "Test the affected circuit implementation alongside Coord",
+        "Test real MCP, work authority and host supervision without Rust test compilation",
+        "Record the required host and guest Coord inputs",
+        "Retain the required host and guest Coord inputs",
+    }
+    # Existing steps retain their exact prior command and guard. A pair added
+    # in this diff is also checked by validate_added_native_steps below.
+    original_steps = {step.get("name"): step for step in before["coord-client"]["steps"]}
+    scoped_steps = [step for step in after["coord-client"]["steps"] if step.get("name") in moved_names]
+    if len(scoped_steps) != len(moved_names) or any(original_steps.get(step["name"], step) != step for step in scoped_steps):
+        return None
+    transferred = [step | {"if": step["if"].replace("runner.os == 'Linux'", sharing)}
+                   for step in scoped_steps]
+    steps = new["steps"].copy()
+    for step in transferred:
+        if steps.count(step) != 1:
+            return None
+        steps.remove(step)
+    original = "needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.coord_tests == 'true'"
+    widened = ("needs.native-changes.outputs.rust == 'true' && "
+               f"(needs.native-changes.outputs.coord_tests == 'true' || {sharing})")
+    for index, step in enumerate(steps):
+        if step.get("name") == "Test affected Coord implementation and direct MCP contracts":
+            if step.get("if") != widened:
+                return None
+            steps[index] = step | {"if": original}
+    return new | {"runs-on": "ubuntu-latest", "steps": steps}
 
 
 def native_workflow_checks(base: str, head: str, event: str) -> dict[str, bool]:
@@ -369,26 +579,42 @@ def native_workflow_checks(base: str, head: str, event: str) -> dict[str, bool]:
         base = subprocess.check_output(["git", "merge-base", base, head], text=True).strip()
     workflows = [read_native_workflow(revision, ".github/workflows/proxy-rust.yml") for revision in (base, head)]
     full = dict.fromkeys(("rust", "guest", "macos", "linux", "policy_tests", "policy_unit_tests",
-                          "coord_tests", "project_tests", "project_launch_tests"), True)
+                          "coord_tests", "project_tests", "project_launch_tests", "project_coord_tests"), True)
     before, after = workflows
-    headers = [{key: value for key, value in workflow.items() if key != "jobs"} for workflow in workflows]
+    unshared = linux_job_without_shared_coord(before["jobs"], after["jobs"])
+    if unshared is not None:
+        after = after | {"jobs": after["jobs"] | {"focused-pr": unshared}}
+    headers = [{key: value for key, value in workflow.items() if key != "jobs"} for workflow in (before, after)]
     changed_headers = {key for key in headers[0].keys() | headers[1].keys()
                        if headers[0].get(key) != headers[1].get(key)}
+    if "on" in changed_headers and known_embedded_path_admissions(headers[0].get("on"), headers[1].get("on")):
+        changed_headers.remove("on")
     if changed_headers - {"env", "defaults"}:
         raise ValueError(f"unclassified native workflow header changes: {sorted(map(str, changed_headers))}")
     shared = bool(changed_headers)
-    selected = {}
+    selected = (dict.fromkeys(("rust", "linux", "coord", "coord_tests", "coord_source", "circuit_unit_tests"), True)
+                if unshared is not None else {})
     for key in before["jobs"].keys() | after["jobs"].keys():
         old, new = before["jobs"].get(key), after["jobs"].get(key)
         if old == new:
             continue
         if not isinstance(old, dict) or not isinstance(new, dict):
             raise ValueError(f"unclassified native workflow job addition, removal or structure: {key}")
-        checks = native_consumer_checks(key, old, new, native_job_recipe(before, key) != native_job_recipe(after, key))
+        old_steps, new_steps = native_step_counts(old), native_step_counts(new)
+        added_steps = new_steps - old_steps
+        removed_actions = {name for kind, name, _ in old_steps - new_steps if kind == "action"}
+        if any(name in removed_actions for _, name, _ in added_steps):
+            raise ValueError(f"unclassified native workflow action replacement: {key}")
+        changed_recipe = (bool(changed_headers)
+                          or native_job_recipe(before, key)["job"] != native_job_recipe(after, key)["job"])
+        checks = native_consumer_checks(key, old, new, changed_recipe)
+        validate_added_native_steps(key, old, new)
         if checks is not None:
             selected.update(checks)
         elif key in {"focused-pr", "macos-pr", "contracts", "guest-inputs", "package-inputs"}:
-            # These existing platform and package jobs own broad native proof.
+            if added_steps:
+                raise ValueError(f"unclassified native workflow step addition: {key}")
+            # Existing shared steps still own broad native proof when they change.
             shared = True
         else:
             raise ValueError(f"unclassified native workflow job change: {key}")
@@ -398,6 +624,96 @@ def native_workflow_checks(base: str, head: str, event: str) -> dict[str, bool]:
 def is_native_input(path: str) -> bool:
     """Identify inputs to the existing native builds and contracts."""
     return path in NATIVE_FILES or path.startswith(NATIVE_PREFIXES)
+
+
+def resolve_locked_dependencies(dependencies: list[str], packages: dict) -> list[tuple[str, str, str]]:
+    if not isinstance(dependencies, list) or not all(isinstance(item, str) for item in dependencies):
+        raise ValueError("invalid Cargo lock dependency list")
+    resolved = []
+    for dependency in dependencies:
+        match = re.fullmatch(r"([\w-]+)(?: ([^ ]+))?(?: \(([^)]+)\))?", dependency)
+        if match is None:
+            raise ValueError(f"invalid Cargo lock dependency: {dependency!r}")
+        name, version, origin = match.groups()
+        candidates = [key for key in packages if key[0] == name
+                      and (version is None or key[1] == version)
+                      and (origin is None or key[2] == origin)]
+        if len(candidates) != 1:
+            raise ValueError(f"unresolved or ambiguous Cargo lock dependency: {dependency!r}")
+        resolved.append(candidates[0])
+    return resolved
+
+
+def locked_dependency_closures(source: str) -> dict[str, dict]:
+    """Resolve every lock edge, including optional and platform dependencies."""
+    document = tomllib.loads(source)
+    if (document.get("version") != 4 or set(document) != {"version", "package"}
+            or not isinstance(document["package"], list)):
+        raise ValueError("unsupported Cargo lock structure")
+    packages = {}
+    for package in document["package"]:
+        if not isinstance(package, dict) or not isinstance(package.get("source", ""), str):
+            raise ValueError("invalid Cargo lock package")
+        identity = (package["name"], package["version"], package.get("source", ""))
+        if identity in packages or not all(isinstance(part, str) and part for part in identity[:2]):
+            raise ValueError("invalid or duplicate Cargo lock identity")
+        packages[identity] = package
+    edges = {identity: resolve_locked_dependencies(package.get("dependencies", []), packages)
+             for identity, package in packages.items()}
+    closures = {}
+    reached = set()
+    for root in (key for key in packages if not key[2]):
+        if root[0] in closures:
+            raise ValueError(f"ambiguous local Cargo package: {root[0]}")
+        pending, seen = [root], set()
+        while pending:
+            identity = pending.pop()
+            if identity not in seen:
+                seen.add(identity)
+                pending.extend(edges[identity])
+        reached.update(seen)
+        closures[root[0]] = {" ".join(key): packages[key] | {"dependencies": sorted(edges[key])}
+                             for key in sorted(seen)}
+    if not closures or reached != packages.keys():
+        raise ValueError("Cargo lock has no local roots or contains unreachable packages")
+    return closures
+
+
+def read_git_text(repository: Path, revision: str, path: str) -> str:
+    result = subprocess.run(["git", "-C", str(repository), "show", f"{revision}:{path}"],
+                            capture_output=True, text=True, check=False)
+    if result.returncode:
+        raise ValueError(f"cannot read compiler input {path} at {revision}")
+    return result.stdout
+
+
+def check_changed_lock_roots(before: dict, after: dict, base: str, head: str, paths: list[str]) -> None:
+    # This split has an explicit compiler owner. A manifest edit does not
+    # classify an arbitrary new lock root or a different package name.
+    owners = {"safeyolo-policy": "proxy/src/policy/Cargo.toml"}
+    for name in before.keys() ^ after.keys():
+        manifest = owners.get(name)
+        if manifest is None or manifest not in paths or "proxy/Cargo.toml" not in paths:
+            raise ValueError(f"changed local Cargo root needs an explicit owner: {name}")
+        for revision, closures in ((base, before), (head, after)):
+            workspace = tomllib.loads(read_git_text(Path.cwd(), revision, "proxy/Cargo.toml"))["workspace"]
+            member = str(Path(manifest).parent.relative_to("proxy")) in workspace["members"]
+            if member != (name in closures):
+                raise ValueError(f"incomplete Cargo lock for owned root: {name}")
+            if member:
+                package = tomllib.loads(read_git_text(Path.cwd(), revision, manifest))["package"]
+                if package["name"] != name:
+                    raise ValueError(f"Cargo lock root differs from its manifest owner: {name}")
+
+
+def changed_proxy_dependencies(base: str, head: str, event: str, paths: list[str]) -> list[str]:
+    if event == "pull_request":
+        base = subprocess.check_output(["git", "merge-base", base, head], text=True).strip()
+    before, after = [locked_dependency_closures(read_git_text(Path.cwd(), ref, "proxy/Cargo.lock"))
+                     for ref in (base, head)]
+    if before.keys() != after.keys():
+        check_changed_lock_roots(before, after, base, head, paths)
+    return sorted(name for name in before.keys() | after.keys() if before.get(name) != after.get(name))
 
 
 def is_general_test_input(path: str) -> bool:
@@ -430,6 +746,12 @@ def select(paths: list[str]) -> dict[str, bool]:
             selected["native_input_tests"] = True
             selected["lint"] = True
             continue
+        if path in {"scripts/build_host_packages.sh", "scripts/build_host_packages.py"}:
+            selected.update(addons=True, lint=True)
+            continue
+        if path in EMBEDDED_PROXY_INPUTS:
+            selected.update(dict.fromkeys(GENERAL_CHECKS, True))
+            continue
         if path in CODEQL_INPUTS:
             selected["codeql_tests"] = True
             selected["lint"] = True
@@ -456,6 +778,29 @@ def select(paths: list[str]) -> dict[str, bool]:
         else:
             raise ValueError(f"unclassified CI input {path!r}; identify its consumers before retrying")
     return selected
+
+
+def classify_native_inputs(paths: list[str], base: str, head: str, event: str) -> tuple[list[str], dict, list[str] | None]:
+    native_paths = [path for path in paths if is_native_input(path)]
+    workflow_checks = {}
+    changed_dependencies = None
+    if PROXY_LIBRARY_TEST_INPUTS.intersection(native_paths):
+        native_paths = [path for path in native_paths if path not in PROXY_LIBRARY_TEST_INPUTS]
+        workflow_checks.update(dict.fromkeys(("policy", "proxy_dependency_tests", "macos"), True))
+    if "proxy/Cargo.lock" in native_paths:
+        try:
+            changed_dependencies = changed_proxy_dependencies(base, head, event, paths)
+        except (ValueError, KeyError, TypeError) as error:
+            raise ValueError(f"invalid Cargo dependency comparison: {error}") from error
+        if set(changed_dependencies) <= {"safeyolo-proxy"}:
+            native_paths.remove("proxy/Cargo.lock")
+            if changed_dependencies:
+                workflow_checks.update(dict.fromkeys(("policy", "policy_tests", "policy_matching_tests",
+                                                       "circuit_tests", "proxy_dependency_tests", "macos"), True))
+    if ".github/workflows/proxy-rust.yml" in native_paths:
+        workflow_checks.update(native_workflow_checks(base, head, event))
+        native_paths.remove(".github/workflows/proxy-rust.yml")
+    return native_paths, workflow_checks, changed_dependencies
 
 
 def main() -> None:
@@ -494,13 +839,12 @@ def main() -> None:
     else:
         parser.exit(1, f"Cannot select CI checks: unsupported event {args.event!r}.\n")
     native_paths = [path for path in paths if is_native_input(path)]
-    workflow_checks = {}
-    if args.native_paths and ".github/workflows/proxy-rust.yml" in native_paths:
+    workflow_checks, changed_dependencies = {}, None
+    if args.native_paths:
         try:
-            workflow_checks = native_workflow_checks(args.base, args.head, args.event)
+            native_paths, workflow_checks, changed_dependencies = classify_native_inputs(paths, args.base, args.head, args.event)
         except ValueError as error:
             parser.exit(1, f"Cannot select native checks: {error}.\n")
-        native_paths.remove(".github/workflows/proxy-rust.yml")
     if args.native_paths:
         args.native_paths.write_text("".join(f"{path}\n" for path in native_paths),
                                      encoding="utf-8", errors="surrogateescape")
@@ -510,6 +854,8 @@ def main() -> None:
     print(json.dumps({"reason": reason, "changed_paths": len(paths),
                       "native_paths": len(native_paths), "checks": result,
                       "native_workflow_changed": ".github/workflows/proxy-rust.yml" in paths,
+                      "proxy_dependency_comparison": {"base": args.base, "head": args.head,
+                                                      "changed_packages": changed_dependencies},
                       "native_workflow_checks": workflow_checks}, sort_keys=True))
 
 

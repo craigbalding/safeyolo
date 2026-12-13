@@ -24,16 +24,31 @@ FLAGS = dict.fromkeys(
         "guest_command_tests",
         "linux",
         "macos",
+        "proxy_dependency_tests",
         "policy_unit_tests",
         "policy_tests",
         "policy_matching_tests",
+        "coord",
         "coord_tests",
         "project_tests",
         "project_launch_tests",
         "circuit_tests",
+        "circuit_unit_tests",
     ),
     "true",
 )
+
+
+@pytest.mark.parametrize("platform,expected", [("linux", True), ("macos", True), ("general", False)])
+@pytest.mark.parametrize("native_input", ["tests/proxy_contracts/test_work_timeline.py", "scripts/select_blackbox_artifacts.py"])
+def test_selector_test_correction_keeps_only_equivalent_native_evidence(monkeypatch, platform, expected, native_input):
+    context = {"event": "pull_request", "head": "b" * 40}
+    previous = {"head_sha": "a" * 40}
+    controls = b"tests/test_ci_selection.py\0tools/reuse_native_validation.py\0tests/test_native_validation_reuse.py\0"
+    monkeypatch.setattr(reuse, "capture", lambda *_: controls)
+    assert reuse.same_proof_inputs(context, previous, platform) is expected
+    monkeypatch.setattr(reuse, "capture", lambda *_: controls + native_input.encode() + b"\0")
+    assert not reuse.same_proof_inputs(context, previous, platform)
 
 
 @pytest.fixture
@@ -268,6 +283,9 @@ def test_unproved_validation_keeps_normal_jobs(push, case):
 @pytest.mark.parametrize(("platform", "witness_name"), [
     ("linux", "Test workflow, fixture, deletion, and blackbox runner boundaries"),
     ("linux", "Test the affected policy implementation after a shared build"),
+    ("linux", "Test affected Coord implementation and direct MCP contracts"),
+    ("linux", "Test real MCP, work authority and host supervision without Rust test compilation"),
+    ("linux", "Test the affected circuit implementation alongside Coord"),
     ("linux", "Test guest command staging and bounded native recovery"),
     ("linux", "Check native guest command operations"),
     ("macos", "Verify the native socket relay"),
@@ -302,6 +320,31 @@ def test_unselected_policy_witness_keeps_unrelated_validation_reuse(push, flag):
     job = next(job for job in push["jobs"] if job["name"] == reuse.JOB_NAMES["linux"])
     job["steps"] = [step for step in job["steps"]
                     if step["name"] != "Test the affected policy implementation after a shared build"]
+    assert push["run"]()[0] == {"reuse_linux": "true", "reuse_macos": "true"}
+
+
+@pytest.mark.parametrize("rust,coord,circuit,direct,expected", [
+    ("false", "false", "true", "false", set()),
+    ("false", "true", "true", "true", set()),
+    ("true", "false", "true", "false", set()),
+    ("true", "false", "true", "true", {"direct"}),
+    ("true", "true", "false", "false", {"direct", "timeline"}),
+    ("true", "true", "true", "false", {"direct", "timeline", "circuit"}),
+    ("true", "true", "true", "true", {"direct", "timeline", "circuit"}),
+])
+def test_shared_linux_coord_reuse_requires_only_selected_checks(push, rust, coord, circuit, direct, expected):
+    selection = FLAGS | {"rust": rust, "coord": coord, "circuit_unit_tests": circuit, "coord_tests": direct}
+    witnesses = {
+        "direct": "Test affected Coord implementation and direct MCP contracts",
+        "timeline": "Test real MCP, work authority and host supervision without Rust test compilation",
+        "circuit": "Test the affected circuit implementation alongside Coord",
+    }
+    required = {witnesses[key] for key in expected}
+    assert reuse.required_witnesses(selection, "linux") & set(witnesses.values()) == required
+    push["environment"]["NATIVE_SELECTION"] = json.dumps(selection)
+    job = next(job for job in push["jobs"] if job["name"] == reuse.JOB_NAMES["linux"])
+    job["steps"] = [step for step in job["steps"]
+                    if step["name"] not in set(witnesses.values()) - required]
     assert push["run"]()[0] == {"reuse_linux": "true", "reuse_macos": "true"}
 
 

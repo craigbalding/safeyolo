@@ -32,6 +32,7 @@ WITNESSES = {
         ),
         "guest": ("Test guest command staging and bounded native recovery",),
         "guest_command_tests": ("Check native guest command operations",),
+        "rust proxy_dependency_tests": ("Test the affected proxy library after a shared build",),
         "rust project_tests": (
             "Test affected project contracts after a shared build",
             "Test the affected project component after a shared build",
@@ -42,14 +43,21 @@ WITNESSES = {
         "rust policy_matching_tests": ("Test native policy matching and gateway boundaries after a shared build",),
         "rust circuit_tests": ("Test circuit enforcement, reload and recovery after a shared build",),
         "rust coord_tests": ("Test affected Coord implementation and direct MCP contracts",),
+        "rust coord": (
+            "Test affected Coord implementation and direct MCP contracts",
+            "Test real MCP, work authority and host supervision without Rust test compilation",
+        ),
+        "rust coord circuit_unit_tests": ("Test the affected circuit implementation alongside Coord",),
         "rust linux": ("Test changed Linux platform boundaries",),
     },
     "macos": {
         "": ("Verify the native socket relay", "Test current CLI platform boundaries"),
         "rust": ("Test changed native platform boundaries", "Test public native CLI and host process contracts on macOS"),
         "coord_tests": ("Test affected Coord and direct MCP contracts on macOS",),
+        "proxy_dependency_tests": ("Test the changed macOS proxy dependency closure",),
     },
     "policy": {
+        "proxy_dependency_tests": ("Test the affected proxy library",),
         "policy_unit_tests": ("Test the affected policy implementation",),
         "circuit_unit_tests": ("Test the affected circuit implementation",),
         "policy_tests": ("Test budget enforcement and Agent API boundaries",),
@@ -61,6 +69,7 @@ WITNESSES = {
     "process_macos": {"": ("Run changed public CLI and host assertions",)},
     "project": {
         "project_tests": ("Test affected project contracts",),
+        "project_coord_tests": ("Test affected Project reconciliation with guest Coord",),
         "project_source": ("Test the affected project component",),
         "project_launch_tests": ("Test affected project launch contracts",),
         "policy_matching_tests": ("Test native policy matching and gateway boundaries with project inputs",),
@@ -186,10 +195,14 @@ def same_proof_inputs(context: dict, run: dict, platform: str) -> bool:
         from scripts.select_ci_checks import NATIVE_INPUT_TESTS
 
         # These focused jobs do not execute the CI selector/evidence suites.
-        # Broad jobs do execute those controls and must keep their fresh proof.
         excluded = {path for path in NATIVE_INPUT_TESTS if path.startswith("tests/test_")} | {
             GENERAL_WORKFLOW, "tools/reuse_native_validation.py",
         }
+    elif platform in {"linux", "macos"}:
+        # General CI runs these selector and proof tests. Keep all native test
+        # inputs and every currently selected native witness in the comparison.
+        excluded = {"tools/reuse_native_validation.py", "tests/test_native_validation_reuse.py",
+                    "tests/test_ci_selection.py"}
     changed = capture("git", "diff", "--name-only", "--no-renames", "-z", run["head_sha"], context["head"])
     return all(path.decode() in excluded for path in changed.split(b"\0") if path)
 
