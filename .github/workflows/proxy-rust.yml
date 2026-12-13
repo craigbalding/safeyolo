@@ -1,5 +1,5 @@
 name: Lens 2017 native receipt witness
-run-name: lens-2017-native-receipt-20261213-01
+run-name: lens-2017-native-receipt-20261213-02
 on: workflow_dispatch
 permissions:
   contents: read

@@ -5,7 +5,7 @@ source_dir=$1
 scratch_dir=$2
 proof_dir=$3
 record_dir="$scratch_dir/2017-evidence"
-exec > >(tee "$record_dir/run.log") 2>&1
+exec > "$record_dir/run.log" 2>&1
 test "$(git rev-parse HEAD)" = 22b64a519a8cda543f6f1b70e3531ea7416a8adb
 test -z "$(git status --porcelain)"
 test "$(uname -m)" = aarch64
