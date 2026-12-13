@@ -58,7 +58,8 @@ jobs:
                 sudo test -x "$root/usr/bin/Xtigervnc"
                 ;;
             esac
-            git rev-parse afde8967721c19e81371fb63c6be819b3074d24b
+            git diff --exit-code 63f936193e49d011a1aaf035f3b85dacea85f246 HEAD -- cli guest contrib proxy
+            git rev-parse 63f936193e49d011a1aaf035f3b85dacea85f246
           } | tee "$RUNNER_TEMP/gui-build/package.log"
       - name: Build the static guest helper
         working-directory: guest/command
@@ -77,12 +78,26 @@ jobs:
           sudo install -d -m 0755 "$root/safeyolo" "$root/dev"
           sudo install -m 0755 cli/src/safeyolo/guest-desktop.sh "$root/safeyolo/guest-desktop"
           sudo install -m 0755 guest/command/target/x86_64-unknown-linux-musl/debug/safeyolo-guest "$root/safeyolo/safeyolo-guest"
-          sudo test -c "$root/dev/null" || sudo mknod -m 666 "$root/dev/null" c 1 3
+          sudo touch "$root/dev/null"
+          sudo install -d "$root/proc"
           sudo install -d -m 1777 "$root/tmp"
           desktop() {
             sudo chroot --userspec=1000:1000 "$root" /usr/bin/env -i HOME=/home/agent LANG=C.UTF-8 PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin SAFEYOLO_PREVIEW_MANAGED=1 /safeyolo/guest-desktop "$@"
           }
-          trap 'desktop stop || true' EXIT
+          cleanup() {
+            local result=$?
+            if test "$result" -ne 0; then
+              for log in tigervnc window-manager desktop-bridge desktop-appearance; do
+                sudo cat "$root/tmp/$log.log" 2>/dev/null || true
+              done
+            fi
+            desktop stop || true
+            sudo umount "$root/proc" || true
+            sudo umount "$root/dev/null" || true
+          }
+          trap cleanup EXIT
+          sudo mount --bind /dev/null "$root/dev/null"
+          sudo mount -t proc proc "$root/proc"
           desktop start 1280x800
           sudo ss -ltnp 'sport = :5900' | tee "$RUNNER_TEMP/gui-build/resize.log"
           grep -E 'Xtigervnc|Xvnc' "$RUNNER_TEMP/gui-build/resize.log"
