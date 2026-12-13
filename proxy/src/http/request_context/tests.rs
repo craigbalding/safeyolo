@@ -1012,7 +1012,7 @@ fn canonical_test_context_events_and_submission_effects_match_source_hooks() {
     };
     let source = std::process::Command::new(python)
         .arg(concat!(
-            env!("CARGO_MANIFEST_DIR"),
+            concat!(env!("CARGO_MANIFEST_DIR"), "/.."),
             "/tests/test_context_audit_source.py"
         ))
         .output()

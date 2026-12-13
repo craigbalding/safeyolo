@@ -1394,7 +1394,7 @@ def test_operator_cli_fixture_job_runs_both_external_component_targets():
     assert step["working-directory"] == "proxy"
     commands = [shlex.split(line) for line in step["run"].splitlines() if "cargo_with_space.sh" in line]
     component = ["../scripts/cargo_with_space.sh", "test", "--locked", "--manifest-path", "src/operator_cli/Cargo.toml"]
-    assert commands == [component]
+    assert commands == [component, component[:-1] + ["operator-output/Cargo.toml"]]
     shared = job["steps"][-1]
     assert shared["if"] == "needs.native-changes.outputs.operator_cli_no_default_tests == 'true'"
     assert shared["working-directory"] == "proxy"

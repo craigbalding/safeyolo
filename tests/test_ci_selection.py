@@ -947,7 +947,7 @@ def test_codeql_inputs_select_focused_checks_without_native_producers(history, p
     (["cli/tests/test_coord_mcp_adapter.py"], {"coord_tests": "true", "coord": "true"}),
     (["tests/proxy_contracts/test_work_timeline.py"], {"coord_tests": "true", "coord": "true", "coord_timeline_only": "true"}),
     (["tests/proxy_contracts/test_work_timeline.py", "unclassified-input"], None),
-    (["proxy/src/operator_cli/src/operator_output.rs", "proxy/src/operator_cli/tests/coord_output.rs", "unclassified-input"], None),
+    (["proxy/operator-output/src/lib.rs", "proxy/operator-output/tests/coord_output.rs", "unclassified-input"], None),
     (["proxy/coord/src/main.rs", "proxy/coord-client/src/coord_tools.rs"], {"coord_tests": "true", "coord": "true", "coord_source": "true"}),
     (["proxy/src/flow_store/query.rs"], {"storage_components_only": "true", "storage_callers": "true"}),
     (["proxy/src/trace/lib.rs"], {"storage_components_only": "true", "storage_callers": "true"}),
@@ -1529,7 +1529,7 @@ def test_process_assertions_keep_the_union_without_broadening_other_components(h
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
 @pytest.mark.parametrize("fixture", ["proxy/component-tests/operator_cli_contract.rs",
-                                     "proxy/src/operator_cli/tests/coord_output.rs"])
+                                     "proxy/operator-output/tests/coord_output.rs"])
 @pytest.mark.parametrize("other,extra_job", [
     (None, None),
     ("proxy/src/policy/budgets.rs", "policy-control"),
@@ -1567,7 +1567,7 @@ def test_operator_cli_fixtures_use_the_owning_component_without_unrelated_produc
     ("proxy/src/http.rs", False),
     ("proxy/Cargo.lock", False),
     ("proxy/component-tests/operator_cli_terminal.rs", False),
-    ("proxy/src/operator_cli/tests/coord_output.rs", False),
+    ("proxy/operator-output/tests/coord_output.rs", False),
     ("website/index.html", False),
     ("proxy/src/operator_cli/Cargo.toml", False),
     ("website/index.html", True),
@@ -1575,11 +1575,11 @@ def test_operator_cli_fixtures_use_the_owning_component_without_unrelated_produc
 ])
 def test_human_renderer_keeps_component_and_cli_process_proof(history, event, other, direct_test):
     root, base = history
-    paths = ["proxy/src/operator_cli/src/operator_output.rs"]
+    paths = ["proxy/operator-output/src/lib.rs"]
     if other:
         paths.append(other)
     if direct_test:
-        paths.append("proxy/src/operator_cli/tests/coord_output.rs")
+        paths.append("proxy/operator-output/tests/coord_output.rs")
     for path in paths:
         changed = root / path
         changed.parent.mkdir(parents=True, exist_ok=True)
@@ -1591,9 +1591,9 @@ def test_human_renderer_keeps_component_and_cli_process_proof(history, event, ot
     native = run_native(root, base, event)
     assert native["cli_tests"] == native["operator_cli_component_tests"] == "true"
     assert (native.get("operator_cli_no_default_tests") == "true") == (
-        direct_test or other in ("proxy/component-tests/operator_cli_terminal.rs", "proxy/src/operator_cli/tests/coord_output.rs")
+        direct_test or other in ("proxy/component-tests/operator_cli_terminal.rs", "proxy/operator-output/tests/coord_output.rs")
     )
-    if other == "proxy/src/operator_cli/tests/coord_output.rs":
+    if other == "proxy/operator-output/tests/coord_output.rs":
         assert set(native) == {"cli_tests", "operator_cli_component_tests", "operator_cli_no_default_tests"}
         assert general == {"cli": "false", "addons": "false", "lint": "true", "site": "false",
                            "codeql_tests": "false", "native_input_tests": "false"}

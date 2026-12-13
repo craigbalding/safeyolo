@@ -202,7 +202,7 @@ NATIVE_PREFIXES = (
     "proxy/src/", "proxy/component-tests/", "proxy/tests/", "proxy/examples/",
     "proxy/config/", "proxy/data/", "proxy/licenses/", "proxy/tools/", "proxy/vendor/",
     "proxy/coord/", "proxy/coord-client/", "proxy/coord-timeline/", "proxy/github-checks/",
-    "proxy/project/", "proxy/python-json/", "proxy/records/",
+    "proxy/project/", "proxy/python-json/", "proxy/records/", "proxy/runtime/", "proxy/operator-output/",
     "host-executor/src/", "host-executor/tests/", "host-executor/examples/", "host-executor/run-identity/",
     "guest/command/src/", "guest/command/tests/",
     "jobs/hyperlight-host/", "jobs/hyperlight-guest/", "jobs/checks/", "jobs/licenses/",
@@ -366,13 +366,13 @@ def proxy_library_check(key: str) -> dict:
     name = ("Test the changed macOS proxy dependency closure" if key == "macos-pr" else
             "Test the affected proxy library" if key == "policy-control" else
             "Test the affected proxy library after a shared build")
-    command = "scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-proxy --lib"
+    command = "scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib"
     guard = "needs.native-changes.outputs.proxy_dependency_tests == 'true'"
     return {
         "name": name, "if": "steps.proof.outputs.reused != 'true' && " + guard if key == "policy-control" else guard,
         "env": {"SAFEYOLO_PYTHON": "${{ github.workspace }}/.venv/bin/python"},
         "run": command if key != "macos-pr" else (
-            "scripts/cargo_with_space.sh clippy --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-proxy --lib -- -D warnings\n"
+            "scripts/cargo_with_space.sh clippy --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib -- -D warnings\n"
             + command + "\n"
         ),
     }

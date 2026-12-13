@@ -171,6 +171,8 @@ fn live_python_declaration_clock_oracle() {
         Command::new(std::env::var("SAFEYOLO_POLICY_PYTHON").expect("source Python path"))
             .arg(
                 std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .parent()
+                    .unwrap()
                     .join("tests/test_context_declaration_oracle.py"),
             )
             .stdin(Stdio::piped())

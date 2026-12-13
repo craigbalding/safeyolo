@@ -687,6 +687,7 @@ fn main() {
 
 #[tokio::main]
 async fn operator_main() {
+    safeyolo_operator_output::install();
     if let Err(error) = run().await {
         if error
             .downcast_ref::<std::io::Error>()

@@ -278,13 +278,13 @@ nodes:
         - path: tests/blackbox/host/job_network.py
           sha256: 4bd279712e00d68e8addc0dd2a1321b8eb39decd94a1835c8de918d2a855d209
         - path: proxy/Cargo.toml
-          sha256: bef26b552c2fb8efa99202f61015414dcbc7aef7c8da7965c39944ca1df26054
+          sha256: 797ca67e5e0937c720e8a47d842218c5b109f3b6764373120e1fe543b0054296
         - path: proxy/Cargo.lock
-          sha256: 9e12c31eece6ae14914db3949433bba504f847845ab11887f51ea5cc3f3ac913
+          sha256: 0d48fd3541eb66a59d0779cff24e945bcf44cd4c5bacca3ebd91c556a029832e
         - path: proxy/src/lib.rs
           sha256: 765e7d6d4645edff33d004a90ee37e66f08cd926b16de0af4166e433f2338490
         - path: proxy/src/bin/safeyolo.rs
-          sha256: 51b7a8d1d2a468100eba1b998fb4ce98a8b390d35f22370867e595bdc1868c7e
+          sha256: d890b73808bb350cf032beea25ce4c6196ab2313e5c173d6197b1a476335ae58
         - path: scripts/run_claude_blackbox.py
           sha256: b876d251146193e999b4a8d163ccfedab2e5cb295220e92f169c64674fc530d6
         - path: tests/blackbox/claude_smoke.py
@@ -387,13 +387,13 @@ nodes:
         - path: tests/blackbox/host/job_network.py
           sha256: 4bd279712e00d68e8addc0dd2a1321b8eb39decd94a1835c8de918d2a855d209
         - path: proxy/Cargo.toml
-          sha256: bef26b552c2fb8efa99202f61015414dcbc7aef7c8da7965c39944ca1df26054
+          sha256: 797ca67e5e0937c720e8a47d842218c5b109f3b6764373120e1fe543b0054296
         - path: proxy/Cargo.lock
-          sha256: 9e12c31eece6ae14914db3949433bba504f847845ab11887f51ea5cc3f3ac913
+          sha256: 0d48fd3541eb66a59d0779cff24e945bcf44cd4c5bacca3ebd91c556a029832e
         - path: proxy/src/lib.rs
           sha256: 765e7d6d4645edff33d004a90ee37e66f08cd926b16de0af4166e433f2338490
         - path: proxy/src/bin/safeyolo.rs
-          sha256: 51b7a8d1d2a468100eba1b998fb4ce98a8b390d35f22370867e595bdc1868c7e
+          sha256: d890b73808bb350cf032beea25ce4c6196ab2313e5c173d6197b1a476335ae58
         - path: proxy/src/jobs/vz-guest-init.sh
           sha256: 7fc4a7442ccf50eea20dad24b7bb5659f69875f7853f11da2bb96665fc25dc4b
         - path: proxy/src/jobs/vz-exec.sh

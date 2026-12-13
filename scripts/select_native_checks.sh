@@ -30,9 +30,9 @@ if [ ! -s "$native_paths" ]; then
 fi
 # Human rendering is excluded from standalone Coord's feature graph. The host
 # CLI still links it and supplies the public text/JSON process witness.
-if grep -Fxq 'proxy/src/operator_cli/src/operator_output.rs' "$native_paths"; then
+if grep -Fxq 'proxy/operator-output/src/lib.rs' "$native_paths"; then
   printf '%s\n' 'operator_cli_component_tests=true' 'cli_tests=true' >> "$GITHUB_OUTPUT"
-  if grep -Fxv 'proxy/src/operator_cli/src/operator_output.rs' "$native_paths" > "$RUNNER_TEMP/native-without-renderer"; then
+  if grep -Fxv 'proxy/operator-output/src/lib.rs' "$native_paths" > "$RUNNER_TEMP/native-without-renderer"; then
     native_paths="$RUNNER_TEMP/native-without-renderer"
   elif [ "$?" -eq 1 ]; then
     exit 0
@@ -44,7 +44,7 @@ elif [ "$?" -ne 1 ]; then
 fi
 # Direct tests of the operator CLI component do not change production inputs.
 # Retain the component's ordinary feature and no-default-feature checks.
-operator_cli_fixtures='^(proxy/component-tests/operator_cli_(contract|terminal)[.]rs|proxy/src/operator_cli/tests/.*[.]rs)$'
+operator_cli_fixtures='^(proxy/component-tests/operator_cli_(contract|terminal)[.]rs|proxy/src/operator_cli/tests/.*[.]rs|proxy/operator-output/tests/.*[.]rs)$'
 if fixture_count=$(grep -Ec "$operator_cli_fixtures" "$native_paths"); then
   printf '%s\n' 'operator_cli_component_tests=true' 'operator_cli_no_default_tests=true' >> "$GITHUB_OUTPUT"
   if grep -Ev "$operator_cli_fixtures" "$native_paths" > "$RUNNER_TEMP/native-without-cli-fixtures"; then
