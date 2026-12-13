@@ -16,9 +16,9 @@ import zipfile
 from pathlib import Path
 
 import pytest
-import yaml
 
 from scripts import claude_blackbox_events as events
+from scripts import select_ci_checks
 from tests import test_trusted_claude_blackbox as caller_tests
 
 SOURCE = "a" * 40
@@ -356,7 +356,7 @@ def test_skipped_merge_notification_does_not_become_a_claude_attempt(transport, 
 
 @pytest.mark.parametrize("kind", ["schedule", "workflow_dispatch", "workflow_run"])
 def test_literal_workflow_event_emission(tmp_path, kind):
-    workflow = yaml.safe_load((ROOT / ".github/workflows/blackbox.yml").read_text())
+    workflow = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/blackbox.yml").read_text())
     job = workflow["jobs"]["claude-event"]
     script = job["steps"][0]["run"]
     payload = tmp_path / "event.json"
@@ -425,7 +425,7 @@ def test_native_merge_smoke_scope_uses_complete_git_diff(tmp_path, paths, public
     scripts.mkdir()
     for name in ("select_ci_checks.py", "select_codeql_checks.py", "select_native_checks.sh"):
         shutil.copyfile(ROOT / "scripts" / name, scripts / name)
-    workflow = yaml.safe_load((ROOT / ".github/workflows/proxy-rust.yml").read_text())
+    workflow = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/proxy-rust.yml").read_text())
     steps = workflow["jobs"]["native-changes"]["steps"]
     scope = next(step for step in steps if step.get("id") == "merge-smoke-scope")
     marker = next(step for step in steps if step.get("name") == "Static publication needs no native smoke")
@@ -532,7 +532,7 @@ def test_native_merge_smoke_scope_uses_complete_git_diff(tmp_path, paths, public
     ("success", "process-both", "failure", ["success", "success"], "false"),
 ])
 def test_blackbox_checks_attested_native_push_before_skipping(tmp_path, selector, marker, consumer, checks, expected):
-    workflow = yaml.safe_load((ROOT / ".github/workflows/blackbox.yml").read_text())
+    workflow = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/blackbox.yml").read_text())
     jobs = workflow["jobs"]
     witness = jobs["merge-scope"]["steps"][0]
     notification = jobs["claude-event"]

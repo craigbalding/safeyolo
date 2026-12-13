@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from scripts import diagnose_ci_apt
+from scripts import diagnose_ci_apt, select_ci_checks
 from tools.assurance.blackbox_changes import referenced_helpers
 
 WORKFLOW = Path(__file__).resolve().parents[1] / ".github" / "workflows" / "proxy-rust.yml"
@@ -25,13 +25,13 @@ MAC_TEST_CONFIG = "${{ matrix.os == 'macos-latest' && '--config profile.release.
 
 
 def rust_workflow() -> dict:
-    return yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    return select_ci_checks.parse_workflow_yaml(WORKFLOW.read_text(encoding="utf-8"))
 
 
 def test_native_workflow_contracts_use_required_general_ci_without_a_native_duplicate():
     native = rust_workflow()["jobs"]["focused-pr"]["steps"]
     assert not any("tests/test_proxy_rust_ci_events.py" in step.get("run", "") for step in native)
-    general = yaml.safe_load(WORKFLOW.with_name("ci.yml").read_text())["jobs"]["test-addons"]["steps"]
+    general = select_ci_checks.parse_workflow_yaml(WORKFLOW.with_name("ci.yml").read_text())["jobs"]["test-addons"]["steps"]
     selected = [step for step in general if "tests/test_proxy_rust_ci_events.py" in step.get("run", "")]
     assert {step["name"] for step in selected} == {
         "Test changed CI selectors without a product build", "Quick runner and workflow checks",
@@ -40,7 +40,7 @@ def test_native_workflow_contracts_use_required_general_ci_without_a_native_dupl
 
 
 def executor_workflow() -> dict:
-    return yaml.safe_load(WORKFLOW.with_name("host-executor.yml").read_text(encoding="utf-8"))
+    return select_ci_checks.parse_workflow_yaml(WORKFLOW.with_name("host-executor.yml").read_text(encoding="utf-8"))
 
 
 def test_native_workflow_can_be_read_by_the_trusted_assurance_checker():
@@ -409,7 +409,7 @@ def test_package_dispatch_does_not_cancel_contracts_or_another_package_group():
     ("codeql.yml", "schedule"),
 ])
 def test_full_admissions_and_quick_updates_do_not_cancel_each_other(workflow_name, full_event):
-    workflow = yaml.safe_load(WORKFLOW.with_name(workflow_name).read_text())
+    workflow = select_ci_checks.parse_workflow_yaml(WORKFLOW.with_name(workflow_name).read_text())
     assert full_event in workflow[True]
     assert not cancels_run(workflow, full_event, "push")
     assert not cancels_run(workflow, "push", full_event)
@@ -421,7 +421,7 @@ def test_full_admissions_and_quick_updates_do_not_cancel_each_other(workflow_nam
     ("pull_request", "refs/pull/123/merge"),
 ])
 def test_superseded_quick_runs_still_cancel(workflow_name, event, ref):
-    workflow = yaml.safe_load(WORKFLOW.with_name(workflow_name).read_text())
+    workflow = select_ci_checks.parse_workflow_yaml(WORKFLOW.with_name(workflow_name).read_text())
     assert cancels_run(workflow, event, event, ref, "synchronize")
 
 
@@ -901,12 +901,12 @@ def test_package_dispatch_keeps_existing_producer_identity_profile_and_retention
 
 @pytest.mark.parametrize("workflow_name", ["ci.yml", "proxy-rust.yml"])
 def test_linux_input_callers_pin_the_supported_ubuntu_runtime_baseline(workflow_name):
-    workflow = yaml.safe_load(WORKFLOW.with_name(workflow_name).read_text())
+    workflow = select_ci_checks.parse_workflow_yaml(WORKFLOW.with_name(workflow_name).read_text())
     caller = workflow["jobs"]["guest-inputs"]
     assert caller["uses"] == "./.github/workflows/guest-test-inputs.yml"
     assert caller["with"]["architecture"] == "${{ matrix.architecture }}"
     assert caller["with"]["profile"] == "production"
-    shared = yaml.safe_load(WORKFLOW.with_name("guest-test-inputs.yml").read_text())
+    shared = select_ci_checks.parse_workflow_yaml(WORKFLOW.with_name("guest-test-inputs.yml").read_text())
     assert shared[True]["workflow_call"]["inputs"]["architecture"]["default"] == "amd64"
     build = shared["jobs"]["build"]
     assert build["runs-on"] == (
@@ -1140,8 +1140,8 @@ def test_overnight_host_selection_exports_the_downloaded_coord(tmp_path):
 
 
 def test_existing_graph_integrity_check_runs_for_quick_cli_and_before_guest_compilation():
-    ci = yaml.safe_load(WORKFLOW.with_name("ci.yml").read_text())
-    inputs = yaml.safe_load(WORKFLOW.with_name("guest-test-inputs.yml").read_text())
+    ci = select_ci_checks.parse_workflow_yaml(WORKFLOW.with_name("ci.yml").read_text())
+    inputs = select_ci_checks.parse_workflow_yaml(WORKFLOW.with_name("guest-test-inputs.yml").read_text())
     for job, check_name, following in (
         (ci["jobs"]["test-cli"], "Check acceptance tool source bindings", "Quick CLI checks"),
         (inputs["jobs"]["build"], "Check acceptance tool source bindings before compilation", "Build Linux guest executables and receipts"),
@@ -1244,10 +1244,10 @@ def test_quick_native_runner_preparation_preserves_cargo_admission(tmp_path, fai
 
 def test_native_producers_and_consumers_share_the_existing_compatible_dependency_cache():
     """The pinned action's shared-key replaces its automatic per-job prefix."""
-    shared = yaml.safe_load(WORKFLOW.with_name("guest-test-inputs.yml").read_text())
+    shared = select_ci_checks.parse_workflow_yaml(WORKFLOW.with_name("guest-test-inputs.yml").read_text())
     executor = executor_workflow()
     for workflow in (rust_workflow(), shared, executor):
-        for job in workflow["jobs"].values():
+        for job_id, job in workflow["jobs"].items():
             for step in job.get("steps", []):
                 if not str(step.get("uses", "")).startswith("Swatinem/rust-cache@"):
                     continue
@@ -1258,8 +1258,13 @@ def test_native_producers_and_consumers_share_the_existing_compatible_dependency
                     assert "key" not in options
                     assert options["cache-bin"] is False
                     continue
-                focused = next((name for name in ("policy-control", "coord-client", "storage-components", "project-contracts")
-                                if job is workflow["jobs"].get(name)), None)
+                focused = {
+                    "policy-control": "policy-control",
+                    "coord-client": "coord-client",
+                    "coord-client-macos": "coord-client",
+                    "storage-components": "storage-components",
+                    "project-contracts": "project-contracts",
+                }.get(job_id)
                 profile = "development" if focused == "storage-components" else "production"
                 expected = (f"{profile}-{focused}" if focused else "production-focused-pr") if workflow is not shared else "${{ inputs.profile }}-focused-pr"
                 assert options["shared-key"] == expected
@@ -1277,7 +1282,7 @@ def test_native_producers_and_consumers_share_the_existing_compatible_dependency
 
 def test_rust_caches_use_the_selected_compiler_without_disabling_compatibility_hashes():
     for path in WORKFLOW.parent.glob("*.yml"):
-        workflow = yaml.safe_load(path.read_text())
+        workflow = select_ci_checks.parse_workflow_yaml(path.read_text())
         for job in workflow["jobs"].values():
             for index, step in enumerate(job.get("steps", [])):
                 if not str(step.get("uses", "")).startswith("Swatinem/rust-cache@"):
@@ -1350,7 +1355,7 @@ def test_hyperlight_adapter_proof_preserves_both_platforms_without_other_builds(
     assert caller["needs"] == "native-changes"
     assert "outputs.hyperlight == 'true'" in caller["if"]
     assert "outputs.reuse_hyperlight != 'true'" in caller["if"]
-    workflow = yaml.safe_load(WORKFLOW.with_name("hyperlight-adapter.yml").read_text())
+    workflow = select_ci_checks.parse_workflow_yaml(WORKFLOW.with_name("hyperlight-adapter.yml").read_text())
     assert workflow[True] == {"workflow_call": None}
     assert workflow["permissions"] == {"contents": "read"}
     assert workflow["env"] == {"SAFEYOLO_CARGO_SPACE_POLL_SECONDS": "1"}
@@ -1413,11 +1418,11 @@ def test_platform_changes_add_relevant_macos_checks_without_full_contract_matrix
     assert set(jobs["native-changes"]["outputs"]) == {
         "rust", "linux", "macos", "guest", "guest_command_tests", "executor", "hyperlight", "storage_components_only", "storage_callers", "policy",
         "coord", "coord_source", "policy_tests", "policy_unit_tests", "policy_source", "policy_matching_tests", "circuit_tests", "circuit_unit_tests",
-        "coord_tests", "project", "cli_tests", "host_tests", "host_journey_tests", "desktop_tests", "operator_cli_component_tests", "operator_cli_no_default_tests",
+        "coord_tests", "coord_timeline_only", "project", "cli_tests", "host_tests", "host_journey_tests", "desktop_tests", "operator_cli_component_tests", "operator_cli_no_default_tests",
         "shared_linux_process", "shared_linux_coord",
         "project_source", "project_tests", "project_launch_tests", "project_coord_tests", "guest_verifier", "gateway_tests",
         "proxy_dependency_tests",
-        "reuse_linux", "reuse_macos", "reuse_hyperlight", "pending_ubuntu", "pending_macos",
+        "reuse_linux", "reuse_macos", "reuse_macos_coord", "reuse_hyperlight", "pending_ubuntu", "pending_macos",
         "reuse_policy", "reuse_project", "reuse_process_linux", "reuse_process_macos",
         "pending_policy", "pending_project", "pending_process_linux", "pending_process_macos",
     }
@@ -1523,7 +1528,7 @@ def test_native_incremental_outputs_survive_dependency_cache_cleanup(tmp_path, j
 
 def test_native_build_jobs_use_available_cpus():
     jobs = rust_workflow()["jobs"]
-    shared = yaml.safe_load(WORKFLOW.with_name("guest-test-inputs.yml").read_text())
+    shared = select_ci_checks.parse_workflow_yaml(WORKFLOW.with_name("guest-test-inputs.yml").read_text())
     for job in [executor_workflow()["jobs"]["host-executor"], jobs["focused-pr"], jobs["macos-pr"],
                 jobs["contracts"], shared["jobs"]["macos-host"]]:
         assert "CARGO_BUILD_JOBS" not in job["env"]
@@ -1680,7 +1685,7 @@ def test_pr_change_selection_runs_the_matching_platform_checks(tmp_path, path, e
     git("init", "-q")
     (tmp_path / "base").touch()
     if ".github/workflows/proxy-rust.yml" in paths:
-        workflow = yaml.safe_load(WORKFLOW.read_text())
+        workflow = select_ci_checks.parse_workflow_yaml(WORKFLOW.read_text())
         native_workflow = tmp_path / ".github/workflows/proxy-rust.yml"
         native_workflow.parent.mkdir(parents=True)
         native_workflow.write_text(yaml.safe_dump(workflow))
@@ -1856,7 +1861,7 @@ def test_pr_change_selection_keeps_both_paths_of_a_renamed_executor_input(tmp_pa
     ("push", 15), ("pull_request", 15), ("schedule", 10), ("workflow_dispatch", 10),
 ])
 def test_general_python_workflow_uses_quick_pr_and_full_overnight_selections(event, timeout_minutes):
-    workflow = yaml.safe_load(WORKFLOW.with_name("ci.yml").read_text())
+    workflow = select_ci_checks.parse_workflow_yaml(WORKFLOW.with_name("ci.yml").read_text())
     for job_name, quick_name, all_name, matrix_key in (
         ("test-addons", "Quick runner and workflow checks", "All retained Python tests overnight", "python-version"),
         ("test-cli", "Quick CLI checks", "All retained CLI tests overnight", "os"),
@@ -1880,7 +1885,7 @@ def test_general_python_workflow_uses_quick_pr_and_full_overnight_selections(eve
 
 @pytest.mark.parametrize("packages_status,workflows_status", [(0, 0), (23, 0), (0, 37), (23, 37)])
 def test_parallel_quick_checks_wait_for_both_groups_and_preserve_failures(tmp_path, packages_status, workflows_status):
-    workflow = yaml.safe_load(WORKFLOW.with_name("ci.yml").read_text())
+    workflow = select_ci_checks.parse_workflow_yaml(WORKFLOW.with_name("ci.yml").read_text())
     step = next(step for step in workflow["jobs"]["test-addons"]["steps"]
                 if step.get("name") == "Quick runner and workflow checks")
     commands = tmp_path / "bin"
@@ -2024,7 +2029,7 @@ def test_windows_compiler_preparation_preserves_failure_before_contracts(tmp_pat
     ("install", 0), ("install", 23), ("install", 124),
 ])
 def test_cli_apt_failure_keeps_original_error_and_status(tmp_path, failure, diagnostic_status):
-    workflow = yaml.safe_load(WORKFLOW.with_name("ci.yml").read_text())
+    workflow = select_ci_checks.parse_workflow_yaml(WORKFLOW.with_name("ci.yml").read_text())
     step = next(step for step in workflow["jobs"]["test-cli"]["steps"]
                 if step.get("name") == "Install CLI test system dependencies")
     commands = tmp_path / "bin"
@@ -2245,7 +2250,7 @@ raise SystemExit(int(os.environ["BUILD_STATUS"]) if len(arguments) == int(os.env
 ])
 def test_component_unit_checks_gate_production_builds(job, unit_checks, build):
     """The expensive steps must keep GitHub's default success gate after a unit failure."""
-    workflow = yaml.safe_load(WORKFLOW.read_text())
+    workflow = select_ci_checks.parse_workflow_yaml(WORKFLOW.read_text())
     steps = workflow["jobs"][job]["steps"]
     indexes = {step.get("name"): index for index, step in enumerate(steps)}
     for unit in unit_checks:

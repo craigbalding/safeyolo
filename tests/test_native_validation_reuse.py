@@ -207,6 +207,34 @@ print(value if isinstance(value, str) else json.dumps(value))
     }
 
 
+@pytest.mark.parametrize("changed", [None, "bootstrap", "marker", "fallback", "run"])
+@pytest.mark.parametrize("deferred", [False, True])
+def test_shared_macos_reuse_needs_completed_bootstrap_proof(push, changed, deferred):
+    job = next(job for job in push["jobs"] if job["name"] == reuse.JOB_NAMES["macos"])
+    push["jobs"].append({
+        "name": "Coord client contracts (macos-latest)", "run_attempt": push["prior"]["run_attempt"],
+        "status": "completed", "conclusion": "cancelled" if changed == "fallback" else "skipped",
+    })
+    if changed in {"bootstrap", "marker"}:
+        name = ("Test current native Coord bootstrap and refusal boundaries on macOS" if changed == "bootstrap"
+                else "Record the shared macOS Coord proof")
+        next(step for step in job["steps"] if step["name"] == name)["conclusion"] = "skipped"
+    if changed == "run":
+        push["prior"]["conclusion"] = "cancelled"
+    if deferred:
+        job["started_at"] = "2026-12-11T00:01:00Z"
+        push["environment"].update(DEFERRED_PLATFORM="macos", DEFERRED_VALIDATION=json.dumps({
+            "id": push["prior"]["id"], "head": push["pr_head"], "run_attempt": push["prior"]["run_attempt"],
+            "job": job["id"], "started_at": job["started_at"],
+        }))
+    result, _ = push["run"]()
+    if changed is None:
+        assert result["reuse_macos"] == result["reuse_macos_coord"] == "true"
+    else:
+        assert "reuse_macos_coord" not in result
+        assert result["reuse_macos"] == ("false" if changed == "bootstrap" else "true")
+
+
 @pytest.mark.parametrize("supports_escapes", ["false", "true"])
 def test_same_parent_tree_reuses_exact_completed_attempt_without_actions_pr_field(push, supports_escapes):
     push["environment"]["GH_LOG_ESCAPES"] = supports_escapes
@@ -289,6 +317,8 @@ def test_unproved_validation_keeps_normal_jobs(push, case):
     ("linux", "Test guest command staging and bounded native recovery"),
     ("linux", "Check native guest command operations"),
     ("macos", "Verify the native socket relay"),
+    ("macos", "Test current native Coord bootstrap and refusal boundaries on macOS"),
+    ("macos", "Test the affected policy implementation alongside Coord on macOS"),
 ])
 @pytest.mark.parametrize(
     "case", ["missing-step", "skipped-step", "failed-step", "late-step", "failed-job", "duplicate-job", "duplicate-step"]
@@ -741,7 +771,8 @@ def test_focused_jobs_reuse_only_the_selected_successful_attempt(push, platform,
 @pytest.mark.parametrize("defect", [
     None, "quick-only", "selectors-only", "missing-quick", "skipped-quick", "failed-quick",
     "ambiguous", "missing", "head", "base", "skipped", "late", "workflow", "attempt",
-    "unmatched-push", "api-failure",
+    "unmatched-push", "api-failure", "missing-lint", "failed-lint", "duplicate-lint",
+    "lint-attempt", "late-lint", "missing-native-witness", "duplicate-native-witness",
 ])
 def test_general_selector_and_evidence_proof_uses_its_unique_actual_header(push, defect):
     selection = {"general": "true", "quick_addons": str(defect != "selectors-only").lower()}
@@ -756,9 +787,16 @@ def test_general_selector_and_evidence_proof_uses_its_unique_actual_header(push,
     job = {"id": 80, "name": reuse.JOB_NAMES["general"], "run_attempt": 2,
            "status": "completed", "conclusion": "success", "completed_at": "2026-12-11T00:02:00Z",
            "steps": [{"name": name, "conclusion": "success", "completed_at": "2026-12-11T00:01:00Z"}
-                     for flag, names in reuse.WITNESSES["general"].items() if selection.get(flag) == "true"
+                     for flag, names in reuse.WITNESSES["general"].items()
+                     if selection.get(flag) == "true" and flag != "native_input_tests"
                      for name in names]}
     push["jobs"].append(job)
+    lint = {"id": 81, "name": "Lint", "run_attempt": 2,
+            "status": "completed", "conclusion": "success", "completed_at": "2026-12-11T00:02:00Z",
+            "steps": [{"name": "Test native input selection and evidence", "conclusion": "success",
+                       "completed_at": "2026-12-11T00:01:00Z"}]}
+    if selection.get("native_input_tests") == "true":
+        push["jobs"].append(lint)
     header = ('##[group]Run test -n "$EXPECTED_HEAD"\n'
               'python3 scripts/select_ci_checks.py --event "$EVENT" --base "$BASE" --head "$EXPECTED_HEAD" --output "$GITHUB_OUTPUT"\n'
               f'  EVENT: pull_request\n  BASE: {push["base"]}\n  EXPECTED_HEAD: {push["pr_head"]}\n##[endgroup]\n')
@@ -776,7 +814,8 @@ def test_general_selector_and_evidence_proof_uses_its_unique_actual_header(push,
         job["steps"] = [step for step in job["steps"] if step["name"] != "Quick runner and workflow checks"]
     elif defect in {"skipped", "skipped-quick", "failed-quick"}:
         witness = "Test native input selection and evidence" if defect == "skipped" else "Quick runner and workflow checks"
-        next(step for step in job["steps"] if step["name"] == witness)["conclusion"] = (
+        owner = lint if defect == "skipped" else job
+        next(step for step in owner["steps"] if step["name"] == witness)["conclusion"] = (
             "failure" if defect == "failed-quick" else "skipped")
     elif defect == "late":
         job.update(started_at="2026-12-11T00:01:00Z", completed_at="2026-12-11T00:04:00Z")
@@ -784,6 +823,20 @@ def test_general_selector_and_evidence_proof_uses_its_unique_actual_header(push,
         push["prior"]["workflow_id"] = 31
     elif defect == "attempt":
         job["run_attempt"] = 3
+    elif defect == "missing-lint":
+        push["jobs"].remove(lint)
+    elif defect == "failed-lint":
+        lint["conclusion"] = "failure"
+    elif defect == "duplicate-lint":
+        push["jobs"].append(dict(lint))
+    elif defect == "lint-attempt":
+        lint["run_attempt"] = 3
+    elif defect == "late-lint":
+        lint["completed_at"] = "2026-12-11T00:04:00Z"
+    elif defect == "missing-native-witness":
+        lint["steps"] = []
+    elif defect == "duplicate-native-witness":
+        lint["steps"].append(dict(lint["steps"][0]))
     elif defect == "unmatched-push":
         push["routes"][f"commits/{push['head']}/pulls?per_page=100"] = []
     elif defect == "api-failure":
