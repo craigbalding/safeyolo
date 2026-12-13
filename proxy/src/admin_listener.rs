@@ -607,8 +607,7 @@ async fn serve_connection(
                     &access,
                     device_session,
                     event_stop,
-                    client_ip,
-                    path,
+                    (client_ip, path),
                     event_tasks,
                 )
                 .await
@@ -716,10 +715,10 @@ async fn serve_events(
     access: &ConnectionAccess,
     device_session: Option<Zeroizing<String>>,
     stop: watch::Receiver<bool>,
-    client_ip: String,
-    target: String,
+    audit_request: (String, String),
     event_tasks: ListenerTasks,
 ) -> Result<hyper::Response<crate::admin_api::AdminBody>, admin_api::Error> {
+    let (client_ip, target) = audit_request;
     if !admin_api::authenticate(
         request.headers(),
         device_session

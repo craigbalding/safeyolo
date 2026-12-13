@@ -131,10 +131,10 @@ pub(crate) fn pair(data: &Path, token: &str) -> Result<(), Error> {
 }
 
 pub(crate) fn unpair(data: &Path, token: &str) -> Result<(), Error> {
-    if let Ok(current) = device(data) {
-        if current.as_str() != token {
-            return Err("This phone is not the instance’s paired Android device.".into());
-        }
+    if let Ok(current) = device(data)
+        && current.as_str() != token
+    {
+        return Err("This phone is not the instance’s paired Android device.".into());
     }
     match std::fs::remove_file(data.join(DEVICE)) {
         Ok(()) => Ok(()),

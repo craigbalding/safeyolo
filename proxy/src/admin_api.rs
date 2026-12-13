@@ -1722,7 +1722,7 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
                 }
             }
         } else {
-            return Ok(unsupported(&method));
+            return Ok(unsupported(method));
         };
         return Ok(match result {
             Ok(value) => response(StatusCode::OK, value),

@@ -28,8 +28,9 @@ async fn paired_listener_scopes_requests_and_closes_revoked_event_streams() {
     let mut config = super::stats_tests::config(directory.path());
     let proxy = Proxy::start(config.clone()).await.unwrap();
     let data = config.data_dir();
-    let instance = std::fs::read_to_string(data.join("instance_id")).unwrap();
-    let instance = instance.trim();
+    let instance = "sy-11111111111111111111111111111111";
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::write(data.join("instance_id"), instance).unwrap();
 
     let reservation = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     let port = reservation.local_addr().unwrap().port();
