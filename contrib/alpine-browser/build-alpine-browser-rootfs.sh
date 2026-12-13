@@ -3,7 +3,7 @@
 # SafeYolo custom rootfs builder -- Alpine Linux + headful browser via noVNC.
 #
 # A copy of contrib/alpine-minimal with one addition: a virtual X display
-# (Xvfb) exported over noVNC, so an agent can spawn a real browser inside the
+# (TigerVNC) exported over noVNC, so an agent can spawn a real browser inside the
 # container and the operator can watch it from their host in a web browser.
 #
 # Chromium is baked in alongside the noVNC stack so the core SafeYolo desktop
@@ -71,8 +71,7 @@ _as_root mv "$SAFEYOLO_ROOTFS_WORK_DIR/unpack/rootfs" "$TREE"
 echo "=== Installing Alpine packages ==="
 # Baseline SafeYolo runtime + the small universal developer toolkit (same set
 # as contrib/alpine-minimal), plus the headful-browser display stack:
-#   xvfb        -- virtual X server (the :99 framebuffer the browser draws on)
-#   x11vnc      -- exposes that display over VNC (localhost:5900)
+#   tigervnc   -- resizable virtual X display and VNC server (localhost:5900)
 #   noVNC assets are installed below; the packaged native guest helper serves
 #   them and bridges WebSocket to VNC on loopback :6080.
 #   fluxbox/xterm -- tiny window manager plus a discoverable app menu/terminal
@@ -107,7 +106,7 @@ _as_root chroot "$TREE" "${APK_ENV[@]}" /sbin/apk add --no-cache \
     bash socat ca-certificates shadow openssh-server curl git jq sudo setpriv mise nodejs npm \
     python3 py3-pip py3-virtualenv \
     ripgrep fd file unzip zip tmux lsof strace pkgconf \
-    xvfb x11vnc font-noto procps-ng util-linux-misc \
+    tigervnc font-misc-misc font-noto procps-ng util-linux-misc \
     nss-tools dbus fluxbox xterm chromium
 if [ -n "$APK_BUILD_CA" ]; then
     _as_root rm -f "$APK_BUILD_CA"

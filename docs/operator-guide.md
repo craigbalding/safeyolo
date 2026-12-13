@@ -324,7 +324,22 @@ agent from host metadata. Keep the code private. The existing five-minute,
 single-use unlock rules still apply.
 
 The desktop appears inside this page. Use the page's full-screen, keyboard,
-clipboard and view controls. The page stays open if the desktop disconnects.
+clipboard and view controls. With **Resize desktop** enabled, a TigerVNC
+guest adjusts its resolution to the viewing pane. A guest using Xvfb and
+x11vnc scales its existing resolution to fit. The page stays open if the
+desktop disconnects.
+
+With the desktop focused, use **Ctrl+Shift+V** to paste host text into the
+guest terminal. To copy from the terminal, select the text and press
+**Ctrl+Alt+C**. For manual transfer, open **Desktop clipboard** and use
+**Send to desktop** or **Copy to host**. Once the VNC connection negotiates
+UTF-8 clipboard support, both directions preserve Unicode. The preview
+waits briefly for that negotiation before pasting Unicode. If support is
+still unavailable, the panel keeps the original text. Incoming legacy
+clipboard text is flagged before you copy it to the host.
+
+In the guest’s xterm window, press **Ctrl+Shift+↑** to make the text larger or
+**Ctrl+Shift+↓** to make it smaller. **Ctrl+right-click** opens xterm’s font menu.
 Its status explains what SafeYOLO observed. **Show diagnostics** opens a live,
 timestamped history; checks also run while that panel is closed. **Copy
 diagnostics** copies up to 120 observations. That copy excludes credentials,
@@ -332,7 +347,7 @@ unlock codes, cookies, URLs, clipboard text and screen content.
 
 If the desktop service accepts connections but sends no VNC greeting on two
 fresh guest-local checks, the page reports a suspected stuck service. Ask your
-agent to restart x11vnc. A failed guest or runtime inspection remains unknown.
+agent to restart the guest desktop. A failed guest or runtime inspection remains unknown.
 The page does not restart a service or agent, or repair saved agent state.
 When the service recovers, the page reconnects without a reload and retains
 its diagnostic history. Browser network events and a return to a visible page
