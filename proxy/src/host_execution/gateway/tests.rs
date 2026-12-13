@@ -2127,124 +2127,13 @@ async fn shared_review_assesses_unannotated_native_authority_without_dispatch() 
     f.stop().await;
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "requires the disposable Linux VM host executor and a delegated cgroup"]
-async fn host_receipts_deliver_to_optional_work_without_relinking() {
+// Protocol fixtures use the signed socket and retained ledger without native containment.
+fn claim_host_work(f: &Fixture) -> WorkLink {
     use crate::coord_rooms::{
         self,
         work::{self, Actor, Mutation},
     };
-    let mut f = Fixture::new("").await;
-    let _native = if let Some(executor) = std::env::var_os("SAFEYOLO_LINK_TEST_EXECUTOR") {
-        let program =
-            std::path::PathBuf::from(std::env::var_os("SAFEYOLO_LINK_TEST_PROGRAM").unwrap());
-        let bubblewrap =
-            std::path::PathBuf::from(std::env::var_os("SAFEYOLO_LINK_TEST_BWRAP").unwrap());
-        let cgroup =
-            std::path::PathBuf::from(std::env::var_os("SAFEYOLO_LINK_TEST_CGROUP").unwrap());
-        let hash = |path: &std::path::Path| {
-            ring::digest::digest(&ring::digest::SHA256, &std::fs::read(path).unwrap())
-                .as_ref()
-                .iter()
-                .map(|byte| format!("{byte:02x}"))
-                .collect::<String>()
-        };
-        let mut binding = f.binding.clone();
-        let package = &mut binding.target.package;
-        package.operations.remove("hidden");
-        let operation = package.operations.get_mut("restart").unwrap();
-        operation.execution.executable = program.to_str().unwrap().into();
-        operation.execution.executable_sha256 = hash(&program);
-        operation.execution.argv.clear();
-        operation.execution.resources.processes = 12;
-        operation.execution.resources.memory_bytes = 64 * 1024 * 1024;
-        operation.execution.working_directory = "/".into();
-        operation.execution.filesystem.read.clear();
-        operation.execution.network.ipc.clear();
-        operation.execution.identity.principal = unsafe { libc::geteuid() }.to_string();
-        let mut groups = vec![0; unsafe { libc::getgroups(0, std::ptr::null_mut()) } as usize];
-        assert!(unsafe { libc::getgroups(groups.len() as i32, groups.as_mut_ptr()) } >= 0);
-        operation.execution.identity.groups = groups.iter().map(ToString::to_string).collect();
-        let implementation = operation.implementation_sha256();
-        binding
-            .target
-            .ceiling
-            .get_mut("restart")
-            .unwrap()
-            .implementation_sha256 = implementation.clone();
-        for grant in binding
-            .target
-            .issuers
-            .get_mut("issuer")
-            .unwrap()
-            .authority
-            .grants
-            .values_mut()
-        {
-            if let Some(scope) = grant.operations.get_mut("restart") {
-                scope.implementation_sha256 = implementation.clone();
-            }
-        }
-        let state = f.root.path().join("native-state");
-        std::fs::create_dir(&state).unwrap();
-        std::fs::set_permissions(&state, std::fs::Permissions::from_mode(0o700)).unwrap();
-        let socket = state.join("control.sock");
-        binding.endpoint = Endpoint::Unix {
-            socket: socket.clone(),
-            executor_uid: unsafe { libc::geteuid() },
-        };
-        let config = f.root.path().join("native-executor.json");
-        std::fs::write(
-            &config,
-            serde_json::to_vec(&safeyolo_host_executor::server::Configuration {
-                target: binding.target.clone(),
-                https: None,
-                catalogue: None,
-                ledger: LedgerLimits {
-                    jobs: 100,
-                    mutation_records: 200,
-                    output_bytes: 1048576,
-                    database_bytes: 16 * 1048576,
-                    request_bytes: 131072,
-                },
-                native: NativeRuntime::Linux(safeyolo_host_executor::linux::LinuxRuntime {
-                    bubblewrap_sha256: hash(&bubblewrap),
-                    bubblewrap,
-                    cgroup,
-                    executable_bytes: 32 * 1048576,
-                }),
-                connections: 4,
-                connection_timeout_seconds: 10,
-            })
-            .unwrap(),
-        )
-        .unwrap();
-        let mut child = tokio::process::Command::new(executor)
-            .arg("serve")
-            .arg("--config")
-            .arg(config)
-            .arg("--state")
-            .arg(state)
-            .kill_on_drop(true)
-            .spawn()
-            .unwrap();
-        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(8);
-        while !socket.exists() {
-            assert!(
-                child.try_wait().unwrap().is_none(),
-                "native executor exited"
-            );
-            assert!(
-                tokio::time::Instant::now() < deadline,
-                "executor socket unavailable"
-            );
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-        }
-        f.install_binding(binding);
-        Some(child)
-    } else {
-        None
-    };
+    let unique = uuid::Uuid::new_v4().simple().to_string();
     std::fs::write(
         f.root.path().join("config.toml"),
         format!("data_dir={:?}\n", f.root.path().join("data")),
@@ -2252,9 +2141,12 @@ async fn host_receipts_deliver_to_optional_work_without_relinking() {
     .unwrap();
     coord_rooms::bootstrap(f.root.path()).unwrap();
     let mut conn = coord_rooms::open(f.root.path()).unwrap();
-    conn.execute("INSERT INTO rooms VALUES('rm-host-test','host-test',0)", [])
-        .unwrap();
-    conn.execute("INSERT INTO memberships(room_id,principal_kind,principal_id,permissions,granted_at) VALUES('rm-host-test','agent',?1,'send,receive',1)", [&f.run.agent_id]).unwrap();
+    conn.execute(
+        "INSERT OR IGNORE INTO rooms VALUES('rm-host-test','host-test',0)",
+        [],
+    )
+    .unwrap();
+    conn.execute("INSERT OR IGNORE INTO memberships(room_id,principal_kind,principal_id,permissions,granted_at) VALUES('rm-host-test','agent',?1,'send,receive',1)", [&f.run.agent_id]).unwrap();
     let created = work::mutate(
         None,
         &mut conn,
@@ -2266,7 +2158,7 @@ async fn host_receipts_deliver_to_optional_work_without_relinking() {
             assignee: None,
             factory: None,
         },
-        Some("create-host-work"),
+        Some(&format!("create-host-work-{unique}")),
     )
     .unwrap();
     let item = &created["work"];
@@ -2281,7 +2173,7 @@ async fn host_receipts_deliver_to_optional_work_without_relinking() {
             expected_version: item["version"].as_i64().unwrap(),
             expected_generation: item["claim_generation"].as_i64().unwrap(),
         },
-        Some("claim-host-work"),
+        Some(&format!("claim-host-work-{unique}")),
     )
     .unwrap();
     let link = WorkLink {
@@ -2289,7 +2181,302 @@ async fn host_receipts_deliver_to_optional_work_without_relinking() {
         work_id,
         claim_generation: claimed["work"]["claim_generation"].as_i64().unwrap(),
     };
-    drop(conn);
+    link
+}
+
+#[tokio::test]
+async fn protocol_receipt_delivery_recovers_after_claim_completion_and_read_only_access() {
+    use crate::coord_rooms::{
+        self,
+        work::{self, Actor, Mutation},
+    };
+    let f = Fixture::new("").await;
+    // No Coord database has been bootstrapped for this direct invocation.
+    let standalone = f.call(f.prepared("standalone-no-coord", None).await).await;
+    assert_eq!(standalone.status, 200, "{}", standalone.value);
+    assert!(standalone.value.get("coord_delivery").is_none());
+
+    let link = claim_host_work(&f);
+    let mut input = f.prepared("protocol-linked", None).await;
+    input.work_link = Some(link.clone());
+    let admitted = f.call(input).await;
+    assert_eq!(admitted.status, 200, "{}", admitted.value);
+    let job_id = admitted.value["receipt"]["job_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    // Complete only the protocol fixture ledger. This is not a native witness.
+    {
+        let target = f.target.read().unwrap();
+        let mut ledger = f.ledger.lock().unwrap();
+        ledger.begin(&target, &job_id, now()).unwrap();
+        ledger
+            .finish(
+                &job_id,
+                JobState::Completed,
+                true,
+                now(),
+                "protocol fixture".into(),
+            )
+            .unwrap();
+    }
+    let mut read = f.input("protocol-status", Action::Job { job_id });
+    read.work_link = Some(link.clone());
+    let mut conn = coord_rooms::open(f.root.path()).unwrap();
+    conn.execute_batch("CREATE TRIGGER delivery_failure BEFORE INSERT ON coord_signals BEGIN SELECT RAISE(FAIL,'fixture store failure'); END").unwrap();
+    let unavailable = f.call(read.clone()).await;
+    assert_eq!(unavailable.value["coord_delivery"]["status"], "unavailable");
+    assert_eq!(unavailable.value["receipt"]["state"], "completed");
+    assert_eq!(
+        conn.query_row("SELECT count(*) FROM coord_signals", [], |r| r
+            .get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+    conn.execute_batch("DROP TRIGGER delivery_failure").unwrap();
+    let posted = f.call(read.clone()).await;
+    assert_eq!(
+        posted.value["coord_delivery"]["status"], "posted",
+        "{}",
+        posted.value
+    );
+    assert_eq!(posted.value["receipt"], unavailable.value["receipt"]);
+    let mut mismatched = read.clone();
+    mismatched.work_link.as_mut().unwrap().claim_generation += 1;
+    let unrelated = f.call(mismatched).await;
+    assert_eq!(
+        unrelated.value["coord_delivery"]["status"],
+        "different_work_link"
+    );
+    assert_eq!(unrelated.value["receipt"], posted.value["receipt"]);
+    let item = work::read(
+        &mut conn,
+        &link.room,
+        Actor::Agent(&f.run.agent_id),
+        &link.work_id,
+    )
+    .unwrap();
+    work::mutate(
+        None,
+        &mut conn,
+        &link.room,
+        Actor::Agent(&f.run.agent_id),
+        Mutation::Complete {
+            work_id: link.work_id.clone(),
+            expected_version: item["version"].as_i64().unwrap(),
+            expected_generation: link.claim_generation,
+            short_result: None,
+        },
+        Some("complete-protocol-work"),
+    )
+    .unwrap();
+    conn.execute(
+        "UPDATE memberships SET permissions='receive' WHERE principal_id=?1",
+        [&f.run.agent_id],
+    )
+    .unwrap();
+    let replay = f.call(read.clone()).await;
+    assert_eq!(replay.value["receipt"], posted.value["receipt"]);
+    assert_eq!(
+        replay.value["coord_delivery"],
+        posted.value["coord_delivery"]
+    );
+    assert_eq!(
+        conn.query_row("SELECT count(*) FROM coord_signals", [], |r| r
+            .get::<_, i64>(0))
+            .unwrap(),
+        1
+    );
+    conn.execute(
+        "UPDATE memberships SET revoked_at=42 WHERE principal_id=?1",
+        [&f.run.agent_id],
+    )
+    .unwrap();
+    let revoked = f.call(read).await;
+    assert_eq!(revoked.value["coord_delivery"]["status"], "not_authorized");
+    assert_eq!(revoked.value["receipt"], posted.value["receipt"]);
+    f.stop().await;
+}
+
+#[tokio::test]
+async fn protocol_receipt_preserves_target_when_claim_ends_before_delivery() {
+    use crate::coord_rooms::{
+        self,
+        work::{self, Actor, Mutation},
+    };
+    let f = Fixture::new("").await;
+    let link = claim_host_work(&f);
+    let mut input = f.prepared("protocol-ended-claim", None).await;
+    input.work_link = Some(link.clone());
+    let admitted = f.call(input).await;
+    assert_eq!(admitted.status, 200, "{}", admitted.value);
+    let job_id = admitted.value["receipt"]["job_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    {
+        let target = f.target.read().unwrap();
+        let mut ledger = f.ledger.lock().unwrap();
+        ledger.begin(&target, &job_id, now()).unwrap();
+        ledger
+            .finish(
+                &job_id,
+                JobState::Completed,
+                true,
+                now(),
+                "protocol fixture".into(),
+            )
+            .unwrap();
+    }
+    let mut conn = coord_rooms::open(f.root.path()).unwrap();
+    let item = work::read(
+        &mut conn,
+        &link.room,
+        Actor::Agent(&f.run.agent_id),
+        &link.work_id,
+    )
+    .unwrap();
+    work::mutate(
+        None,
+        &mut conn,
+        &link.room,
+        Actor::Agent(&f.run.agent_id),
+        Mutation::Complete {
+            work_id: link.work_id.clone(),
+            expected_version: item["version"].as_i64().unwrap(),
+            expected_generation: link.claim_generation,
+            short_result: None,
+        },
+        Some("end-before-delivery"),
+    )
+    .unwrap();
+    let mut read = f.input("protocol-ended-status", Action::Job { job_id });
+    read.work_link = Some(link.clone());
+    let result = f.call(read).await;
+    assert_eq!(result.status, 200, "{}", result.value);
+    assert_eq!(result.value["receipt"]["state"], "completed");
+    assert_eq!(result.value["coord_delivery"]["status"], "claim_ended");
+    assert_eq!(result.value["coord_delivery"]["work_id"], link.work_id);
+    assert_eq!(
+        conn.query_row("SELECT count(*) FROM coord_signals", [], |r| r
+            .get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires the disposable Linux VM host executor and a delegated cgroup"]
+async fn host_receipts_deliver_to_optional_work_without_relinking() {
+    let executor = std::env::var_os("SAFEYOLO_LINK_TEST_EXECUTOR")
+        .expect("native receipt witness requires SAFEYOLO_LINK_TEST_EXECUTOR");
+    let mut f = Fixture::new("").await;
+    let program = std::path::PathBuf::from(std::env::var_os("SAFEYOLO_LINK_TEST_PROGRAM").unwrap());
+    let bubblewrap =
+        std::path::PathBuf::from(std::env::var_os("SAFEYOLO_LINK_TEST_BWRAP").unwrap());
+    let cgroup = std::path::PathBuf::from(std::env::var_os("SAFEYOLO_LINK_TEST_CGROUP").unwrap());
+    let hash = |path: &std::path::Path| {
+        ring::digest::digest(&ring::digest::SHA256, &std::fs::read(path).unwrap())
+            .as_ref()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>()
+    };
+    let mut binding = f.binding.clone();
+    let package = &mut binding.target.package;
+    package.operations.remove("hidden");
+    let operation = package.operations.get_mut("restart").unwrap();
+    operation.execution.executable = program.to_str().unwrap().into();
+    operation.execution.executable_sha256 = hash(&program);
+    operation.execution.argv.clear();
+    operation.execution.resources.processes = 12;
+    operation.execution.resources.memory_bytes = 64 * 1024 * 1024;
+    operation.execution.working_directory = "/".into();
+    operation.execution.filesystem.read.clear();
+    operation.execution.network.ipc.clear();
+    operation.execution.identity.principal = unsafe { libc::geteuid() }.to_string();
+    let mut groups = vec![0; unsafe { libc::getgroups(0, std::ptr::null_mut()) } as usize];
+    assert!(unsafe { libc::getgroups(groups.len() as i32, groups.as_mut_ptr()) } >= 0);
+    operation.execution.identity.groups = groups.iter().map(ToString::to_string).collect();
+    let implementation = operation.implementation_sha256();
+    binding
+        .target
+        .ceiling
+        .get_mut("restart")
+        .unwrap()
+        .implementation_sha256 = implementation.clone();
+    for grant in binding
+        .target
+        .issuers
+        .get_mut("issuer")
+        .unwrap()
+        .authority
+        .grants
+        .values_mut()
+    {
+        if let Some(scope) = grant.operations.get_mut("restart") {
+            scope.implementation_sha256 = implementation.clone();
+        }
+    }
+    let state = f.root.path().join("native-state");
+    std::fs::create_dir(&state).unwrap();
+    std::fs::set_permissions(&state, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let socket = state.join("control.sock");
+    binding.endpoint = Endpoint::Unix {
+        socket: socket.clone(),
+        executor_uid: unsafe { libc::geteuid() },
+    };
+    let config = f.root.path().join("native-executor.json");
+    std::fs::write(
+        &config,
+        serde_json::to_vec(&safeyolo_host_executor::server::Configuration {
+            target: binding.target.clone(),
+            https: None,
+            catalogue: None,
+            ledger: LedgerLimits {
+                jobs: 100,
+                mutation_records: 200,
+                output_bytes: 1048576,
+                database_bytes: 16 * 1048576,
+                request_bytes: 131072,
+            },
+            native: NativeRuntime::Linux(safeyolo_host_executor::linux::LinuxRuntime {
+                bubblewrap_sha256: hash(&bubblewrap),
+                bubblewrap,
+                cgroup,
+                executable_bytes: 32 * 1048576,
+            }),
+            connections: 4,
+            connection_timeout_seconds: 10,
+        })
+        .unwrap(),
+    )
+    .unwrap();
+    let mut child = tokio::process::Command::new(executor)
+        .arg("serve")
+        .arg("--config")
+        .arg(config)
+        .arg("--state")
+        .arg(state)
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(8);
+    while !socket.exists() {
+        assert!(
+            child.try_wait().unwrap().is_none(),
+            "native executor exited"
+        );
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "executor socket unavailable"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    f.install_binding(binding);
+    let _native = child;
+    let link = claim_host_work(&f);
 
     let standalone = f.call(f.prepared("standalone-host-job", None).await).await;
     assert_eq!(standalone.status, 200, "{}", standalone.value);
@@ -2300,35 +2487,45 @@ async fn host_receipts_deliver_to_optional_work_without_relinking() {
             .is_none()
     );
 
-    if _native.is_some() {
-        let job_id = standalone.value["receipt"]["job_id"]
-            .as_str()
-            .unwrap()
-            .to_owned();
-        let input = f.input("standalone-host-status", Action::Job { job_id });
-        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
-        loop {
-            let result = f.call(input.clone()).await;
-            assert_eq!(result.status, 200, "{}", result.value);
-            assert!(result.value.get("coord_delivery").is_none());
-            match result.value["receipt"]["state"].as_str() {
-                Some("completed") => break,
-                Some("admitted" | "running") => {}
-                _ => {
-                    let diagnostic = f.call(f.input("standalone-host-output", Action::Output {
-                        job_id: result.value["receipt"]["job_id"].as_str().unwrap().into(),
-                        offset: 0, max_bytes: 4096,
-                    })).await;
-                    let bytes = STANDARD.decode(diagnostic.value["data_base64"].as_str().unwrap_or("")).unwrap();
-                    panic!("standalone host command failed: {} · {}", result.value, String::from_utf8_lossy(&bytes));
-                },
+    let job_id = standalone.value["receipt"]["job_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let input = f.input("standalone-host-status", Action::Job { job_id });
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        let result = f.call(input.clone()).await;
+        assert_eq!(result.status, 200, "{}", result.value);
+        assert!(result.value.get("coord_delivery").is_none());
+        match result.value["receipt"]["state"].as_str() {
+            Some("completed") => break,
+            Some("admitted" | "running") => {}
+            _ => {
+                let diagnostic = f
+                    .call(f.input(
+                        "standalone-host-output",
+                        Action::Output {
+                            job_id: result.value["receipt"]["job_id"].as_str().unwrap().into(),
+                            offset: 0,
+                            max_bytes: 4096,
+                        },
+                    ))
+                    .await;
+                let bytes = STANDARD
+                    .decode(diagnostic.value["data_base64"].as_str().unwrap_or(""))
+                    .unwrap();
+                panic!(
+                    "standalone host command failed: {} · {}",
+                    result.value,
+                    String::from_utf8_lossy(&bytes)
+                );
             }
-            assert!(
-                tokio::time::Instant::now() < deadline,
-                "standalone host job did not finish"
-            );
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "standalone host job did not finish"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
 
     let mut linked = f.prepared("linked-host-job", None).await;
@@ -2347,20 +2544,6 @@ async fn host_receipts_deliver_to_optional_work_without_relinking() {
         .as_str()
         .unwrap()
         .to_owned();
-    if _native.is_none() {
-        let target = f.target.read().unwrap();
-        let mut ledger = f.ledger.lock().unwrap();
-        ledger.begin(&target, &job_id, now()).unwrap();
-        ledger
-            .finish(
-                &job_id,
-                JobState::Completed,
-                true,
-                now(),
-                "fixture completed".into(),
-            )
-            .unwrap();
-    }
     let mut read = f.input("linked-host-status", Action::Job { job_id });
     read.work_link = Some(link.clone());
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);

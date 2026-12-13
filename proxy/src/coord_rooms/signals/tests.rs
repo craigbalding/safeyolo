@@ -581,6 +581,131 @@ fn every_write_failure_rolls_back_correction_history_projection_retry_and_audit(
 }
 
 #[test]
+fn host_result_checks_claim_and_permissions_after_concurrent_authority_change() {
+    use rusqlite::trace::{TraceEvent, TraceEventCodes};
+    for (change, status) in [
+        ("completed", 410),
+        ("generation", 410),
+        ("holder", 410),
+        ("expired", 410),
+        ("send", 403),
+        ("revoked", 404),
+    ] {
+        let root = fixture();
+        let mut conn = db(&root);
+        let created = work::mutate(
+            None,
+            &mut conn,
+            "owned",
+            Actor::Operator,
+            work::Mutation::Create {
+                title: "Host result".into(),
+                external_ref: None,
+                assignee: None,
+                factory: None,
+            },
+            Some("host-work"),
+        )
+        .unwrap();
+        let work_id = created["work"]["work_id"].as_str().unwrap().to_owned();
+        let claimed = work::mutate(
+            None,
+            &mut conn,
+            "owned",
+            Actor::Agent("alice"),
+            work::Mutation::Claim {
+                work_id: work_id.clone(),
+                expected_version: 1,
+                expected_generation: 0,
+            },
+            Some("host-claim"),
+        )
+        .unwrap();
+        let generation = claimed["work"]["claim_generation"].as_i64().unwrap();
+        let mut waiter_conn = db(&root);
+        let (enter, entering) = std::sync::mpsc::channel();
+        let (release, released) = std::sync::mpsc::channel();
+        // Pause at the actual signal transaction, before it takes its snapshot.
+        // The authority writer commits while delivery is in flight.
+        waiter_conn
+            .trace_v2(
+                TraceEventCodes::SQLITE_TRACE_STMT,
+                Some(move |event| {
+                    if let TraceEvent::Stmt(_, sql) = event
+                        && sql == "BEGIN IMMEDIATE"
+                    {
+                        enter.send(()).unwrap();
+                        released
+                            .recv_timeout(std::time::Duration::from_secs(5))
+                            .unwrap();
+                    }
+                }),
+            )
+            .unwrap();
+        let target = work_id.clone();
+        let waiter = std::thread::spawn(move || {
+            host_result(
+                &mut waiter_conn,
+                "owned",
+                "alice",
+                &target,
+                generation,
+                "host-job",
+                "Host completed".into(),
+            )
+        });
+        entering
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap();
+        match change {
+            "completed" => {
+                work::mutate(
+                    None,
+                    &mut conn,
+                    "owned",
+                    Actor::Agent("alice"),
+                    work::Mutation::Complete {
+                        work_id,
+                        expected_version: 2,
+                        expected_generation: generation,
+                        short_result: None,
+                    },
+                    Some("host-complete"),
+                )
+                .unwrap();
+            }
+            "generation" => {
+                conn.execute("UPDATE coord_work SET document_json=json_set(document_json,'$.claim_generation',2) WHERE work_id=?1", [&work_id]).unwrap();
+            }
+            "holder" => {
+                conn.execute("UPDATE coord_work SET document_json=json_set(document_json,'$.claim_agent_id','bob') WHERE work_id=?1", [&work_id]).unwrap();
+            }
+            "expired" => {
+                conn.execute("UPDATE coord_work SET document_json=json_set(document_json,'$.claim_expires_at',1) WHERE work_id=?1", [&work_id]).unwrap();
+            }
+            "send" => {
+                conn.execute(
+                    "UPDATE memberships SET permissions='receive' WHERE principal_id='alice'",
+                    [],
+                )
+                .unwrap();
+            }
+            "revoked" => {
+                conn.execute(
+                    "UPDATE memberships SET revoked_at=42 WHERE principal_id='alice'",
+                    [],
+                )
+                .unwrap();
+            }
+            _ => unreachable!(),
+        }
+        release.send(()).unwrap();
+        assert_eq!(waiter.join().unwrap().unwrap_err().0, status, "{change}");
+        assert_eq!(rows(&conn, "coord_signals"), 0, "{change}");
+    }
+}
+
+#[test]
 fn concurrent_corrections_choose_one_revision_and_revoke_wins_before_waiting_write() {
     let root = fixture();
     let mut conn = db(&root);

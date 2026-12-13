@@ -438,29 +438,35 @@ impl WorkLink {
         Ok(item["title"].clone())
     }
 
-    fn result(&self, root: &std::path::Path, receipt: &Receipt) -> Result<Value, Error> {
-        use crate::coord_rooms::{signals, work::Actor};
+    fn result(
+        &self,
+        root: &std::path::Path,
+        agent_id: &str,
+        receipt: &Receipt,
+    ) -> Result<Value, Error> {
+        use crate::coord_rooms::signals;
+        if receipt.principal.run.agent_id != agent_id {
+            return Err(signals::SignalError(
+                403,
+                "the host receipt belongs to another agent".into(),
+            )
+            .into());
+        }
         let mut conn = crate::coord_rooms::open(root)?;
-        self.current(&mut conn, &receipt.principal.run.agent_id)?;
-        Ok(signals::mutate(
+        Ok(signals::host_result(
             &mut conn,
             &self.room,
-            Actor::Operator,
-            signals::Mutation::Create {
-                kind: signals::Kind::Result,
-                basis: signals::Basis::Observed,
-                summary: format!(
-                    "Host operation {}: {}.",
-                    receipt.prepared.invocation.operation_id,
-                    serde_json::to_value(receipt.state)?
-                        .as_str()
-                        .unwrap_or("unknown")
-                ),
-                work_id: Some(self.work_id.clone()),
-                refs: vec![receipt.job_id.clone()],
-                supersedes: None,
-            },
-            Some(&format!("host-result-{}", receipt.job_id)),
+            agent_id,
+            &self.work_id,
+            self.claim_generation,
+            &receipt.job_id,
+            format!(
+                "Host operation {}: {}.",
+                receipt.prepared.invocation.operation_id,
+                serde_json::to_value(receipt.state)?
+                    .as_str()
+                    .unwrap_or("unknown")
+            ),
         )?)
     }
 }
@@ -902,12 +908,26 @@ async fn dispatch(
                     if receipt.prepared.work_link_sha256.as_deref() != Some(digest.as_str()) {
                         Some(json!({"status":"different_work_link"}))
                     } else {
-                        Some(match link.result(root, receipt) {
+                        Some(match link.result(root, &run.agent_id, receipt) {
                             Ok(value) => {
                                 json!({"status":"posted","signal_id":value["signal"]["signal_id"]})
                             }
-                            Err(_) => {
-                                json!({"status":"unavailable","next_action":"Read the retained job with its original Work link to retry delivery."})
+                            Err(error) => {
+                                let status = match error
+                                    .downcast_ref::<crate::coord_rooms::signals::SignalError>()
+                                    .map(|error| error.0)
+                                {
+                                    Some(410) => "claim_ended",
+                                    Some(409) => "conflict",
+                                    Some(403 | 404) => "not_authorized",
+                                    _ => "unavailable",
+                                };
+                                let next_action = if status == "unavailable" {
+                                    "Read the retained job with its original Work link to recover delivery. The target receipt is retained."
+                                } else {
+                                    "Inspect the linked Work and current room access. The target receipt is retained; no new result signal was created."
+                                };
+                                json!({"status":status,"room":link.room,"work_id":link.work_id,"claim_generation":link.claim_generation,"next_action":next_action})
                             }
                         })
                     }

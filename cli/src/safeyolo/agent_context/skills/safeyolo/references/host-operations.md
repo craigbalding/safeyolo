@@ -225,14 +225,20 @@ your current Work claim, save a `work-link.json` with `room`, `work_id` and
 `claim_generation`. Pass `--work-link work-link.json` to `invoke` and to each
 `job` read. The signed invocation pins the link without sending the room or
 Work identity to the execution target. When a job read observes a terminal
-receipt, SafeYOLO posts its outcome once to that Work. Raw logs and files
+receipt, SafeYOLO posts its outcome once under the current claim and room
+permissions. Later reads can recover that delivery with current room read
+permission after the claim ends. Raw logs and files
 stay in the host result interface. The Work link grants no access to execute
 or inspect a host job.
 
 If an invocation returns an exact approval, retain its request ID and prepared
 arguments. After approval, repeat the invocation with the same reason and
-Work link and add `--challenge-id APPROVAL_ID`. If Coord delivery is unavailable,
-read the existing job with its original link. Do not start a replacement job.
+Work link and add `--challenge-id APPROVAL_ID`. If `coord_delivery.status` is
+`unavailable`, read the existing job with its original link to recover delivery.
+If the status is `claim_ended`, `not_authorized` or `conflict`, inspect the
+identified Work and current room access. The target receipt remains available
+under the host grant. An ended claim cannot authorize a new signal. Do not start
+a replacement job.
 
 For an authorised Unix job that wrote files, `prepared.file_roots` gives the
 selected host paths. The issuer grant and target must explicitly permit `file`;

@@ -47,6 +47,7 @@ pub(crate) fn summary(receipt: &Value) -> Value {
         "grant_expires_at",
         "action",
         "recorded_action",
+        "agent_stated_purpose",
         "lifecycle_operation",
         "state",
         "requested_at",
