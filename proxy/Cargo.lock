@@ -2847,6 +2847,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "safeyolo-operator-output"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "safeyolo-audit-log",
+ "safeyolo-operator-cli",
+ "serde_json",
+ "shlex",
+ "time",
+]
+
+[[package]]
 name = "safeyolo-policy"
 version = "0.1.0"
 dependencies = [
@@ -2875,6 +2887,82 @@ dependencies = [
 
 [[package]]
 name = "safeyolo-proxy"
+version = "0.1.0"
+dependencies = [
+ "safeyolo-proxy-runtime",
+ "safeyolo-operator-output",
+ "async-nats",
+ "base64 0.23.1",
+ "brotli-decompressor",
+ "bytes",
+ "bzip2",
+ "encoding_rs",
+ "fancy-regex",
+ "fernet",
+ "flate2",
+ "futures-util",
+ "h2",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "indexmap",
+ "libc",
+ "memmap2",
+ "num-bigint 0.4.8",
+ "oci-client",
+ "percent-encoding",
+ "pkcs8 0.10.2",
+ "pulldown-cmark",
+ "rand 0.10.2",
+ "rcgen",
+ "regex",
+ "ring",
+ "rusqlite",
+ "russh",
+ "rustls",
+ "rustls-native-certs",
+ "rustyline",
+ "safeyolo-audit-log",
+ "safeyolo-boot",
+ "safeyolo-circuits",
+ "safeyolo-coord-client",
+ "safeyolo-coord-timeline",
+ "safeyolo-dispatch",
+ "safeyolo-flow-store",
+ "safeyolo-github-checks",
+ "safeyolo-guest-archive",
+ "safeyolo-host-executor",
+ "safeyolo-inspection",
+ "safeyolo-operator-cli",
+ "safeyolo-policy",
+ "safeyolo-project",
+ "safeyolo-python-json",
+ "safeyolo-records",
+ "safeyolo-request-trace",
+ "schemars",
+ "serde",
+ "serde_json",
+ "shlex",
+ "subtle",
+ "tempfile",
+ "time",
+ "tokio",
+ "tokio-rustls",
+ "toml",
+ "toml_edit",
+ "tree-sitter",
+ "tree-sitter-python",
+ "tungstenite",
+ "unicode-normalization",
+ "unicode-width",
+ "uuid",
+ "x509-parser",
+ "zeroize",
+ "zstd",
+]
+
+[[package]]
+name = "safeyolo-proxy-runtime"
 version = "0.1.0"
 dependencies = [
  "async-nats",

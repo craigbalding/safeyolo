@@ -140,10 +140,7 @@ async fn authenticated_allocator_stats_use_the_real_process_allocator() {
     assert_eq!(allocator["pid"], std::process::id());
     assert!(allocator["sampled_at_unix_ms"].as_f64().unwrap() >= before);
     assert!(allocator["sampled_at_unix_ms"].as_f64().unwrap() <= crate::policy::current_time_ms());
-    assert_eq!(
-        allocator["build"]["revision"],
-        env!("SAFEYOLO_BUILD_REVISION")
-    );
+    assert_eq!(allocator["build"]["revision"], crate::build_revision());
     assert_eq!(
         allocator["build"]["profile"],
         env!("SAFEYOLO_BUILD_PROFILE")

@@ -252,7 +252,14 @@ async fn check() {
         .find(|item| item["id"] == share["id"])
         .unwrap();
     assert_eq!(after_open["revision"], share["revision"]);
-    assert_eq!(after_open["expires_at"], share["expires_at"]);
+    // Display expiry combines truncated wall time with a rounded-up remaining
+    // lifetime. The same monotonic deadline can display one second apart.
+    let before_expiry = share["expires_at"].as_i64().unwrap();
+    let after_expiry = after_open["expires_at"].as_i64().unwrap();
+    assert!(
+        after_expiry.abs_diff(before_expiry) <= 1,
+        "opening a share changed its expiry: {before_expiry} -> {after_expiry}"
+    );
     let extension = json!({
         "id": publication["id"],
         "revision": share["revision"],
