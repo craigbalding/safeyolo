@@ -66,7 +66,7 @@ def test_agent_api_budgets_empty_schema_is_shared(proxy_backend, tmp_path):
 
 @pytest.mark.parametrize("method,status,body", [
     ("GET", 401, AUTH_REQUIRED),
-    ("POST", 405, {"error": "Method Not Allowed", "allowed": ["GET"]}),
+    pytest.param("POST", 405, {"error": "Method Not Allowed", "allowed": ["GET"]}, id="post-method-refusal"),
 ])
 def test_agent_api_budgets_reuses_local_auth_and_method_checks(proxy_backend, tmp_path, method, status, body):
     with api_proxy(proxy_backend, tmp_path / proxy_backend) as proxy:
