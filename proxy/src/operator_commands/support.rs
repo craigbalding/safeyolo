@@ -205,6 +205,7 @@ fn receipt(value: &Value) {
         ("Original target run", "target_run"),
         ("Recorded action", "action"),
         ("Recorded action selections", "recorded_action"),
+        ("Agent-stated purpose", "agent_stated_purpose"),
         ("Lifecycle action", "lifecycle_operation"),
         ("Grant at admission", "grant"),
         ("Grant revision at admission", "grant_revision"),

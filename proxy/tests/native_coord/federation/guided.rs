@@ -477,6 +477,8 @@ async fn guided_verification_recovers_original_receipts_without_repeating_operat
     ];
     let inspected = host_json(&a, &verify).await;
     assert_eq!(inspected["verified"], true, "{inspected}");
+    let purpose = json!("Inspect target support state");
+    assert_eq!(inspected["receipt"]["agent_stated_purpose"], purpose);
     assert_eq!(
         inspected["connection"]["broker_authentication"],
         "authenticated"
@@ -486,6 +488,7 @@ async fn guided_verification_recovers_original_receipts_without_repeating_operat
     let id = inspected["operation_id"].as_str().unwrap();
     let listed = host_json(&b, &["support", "receipts", "--json"]).await;
     assert_eq!(listed["receipts"][0]["operation_id"], id);
+    assert_eq!(listed["receipts"][0]["agent_stated_purpose"], purpose);
     assert_eq!(
         listed["receipts"][0]["initiator"]["remote"]["instance_id"],
         a_id
@@ -499,12 +502,15 @@ async fn guided_verification_recovers_original_receipts_without_repeating_operat
     )
     .await;
     assert_eq!(result["receipt"]["operation_id"], id);
+    assert_eq!(result["receipt"]["agent_stated_purpose"], purpose);
     assert!(result.get("recorded_result").is_none());
     let detail = host_json(&b, &["support", "receipt", id, "--output", "--json"]).await;
+    assert_eq!(detail["receipt"]["agent_stated_purpose"], purpose);
     assert_eq!(detail["recorded_result"]["agent_id"], ALICE);
     let recovered = host_json(&b, &["support", "recover", id, "--json"]).await;
     assert_eq!(recovered["current_target"]["availability"], "observed");
     assert_eq!(recovered["receipt"]["target_id"], ALICE);
+    assert_eq!(recovered["receipt"]["agent_stated_purpose"], purpose);
     assert_eq!(
         host_json(&c, &["support", "receipts", "--json"]).await["total"],
         0
@@ -654,6 +660,7 @@ async fn guided_verification_recovers_original_receipts_without_repeating_operat
         .unwrap();
     let session = success(&session);
     assert!(session.contains("Original operation ID: lost-original"));
+    assert!(session.contains("Agent-stated purpose: Inspect target support state"));
     assert!(session.contains("Agent: alice"));
     // The original receipt survives an actually unavailable current-policy read.
     let saved_policy = fs::read(b.join("policy.toml")).unwrap();

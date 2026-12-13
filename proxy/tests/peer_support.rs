@@ -666,6 +666,25 @@ async fn standing_inspection_is_target_scoped_and_receipts_never_replay() {
     assert_eq!(receipt["result"]["guest_exec_state"], "unavailable");
     assert!(receipt.get("owner_token").is_none());
     assert!(receipt.get("permission").is_none());
+    let operator_list = f
+        .admin("POST", "/admin/support-operations/list", Some(json!({})))
+        .await;
+    assert_eq!(operator_list.status, 200, "{}", operator_list.json());
+    assert_eq!(
+        operator_list.json()["receipts"][0]["agent_stated_purpose"],
+        purpose
+    );
+    for current in [false, true] {
+        let detail = f
+            .admin(
+                "POST",
+                "/admin/support-operations/read",
+                Some(json!({"operation_id":"diagnose-1","current":current})),
+            )
+            .await;
+        assert_eq!(detail.status, 200, "{}", detail.json());
+        assert_eq!(detail.json()["receipt"]["agent_stated_purpose"], purpose);
+    }
     assert_eq!(
         f.agent("helper", "POST", "/support/operations", Some(input.clone()))
             .await
@@ -741,6 +760,7 @@ async fn standing_inspection_is_target_scoped_and_receipts_never_replay() {
         })
         .unwrap();
     let mut abandoned: Value = serde_json::from_slice(&fs::read(&private).unwrap()).unwrap();
+    assert_eq!(abandoned["agent_stated_purpose"], purpose);
     abandoned["state"] = json!("running");
     abandoned["result"] = Value::Null;
     fs::write(private, abandoned.to_string()).unwrap();

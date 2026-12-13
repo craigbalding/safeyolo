@@ -13,6 +13,8 @@ import shlex
 import subprocess
 import sys
 import tempfile
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -443,6 +445,55 @@ def test_federation_receipts_show_saved_trust_and_routing_without_exposing_crede
     assert all(secret not in output for output in (created, trusted, peers, saved, removed, revoked))
     assert not (root / "data/coord/nats/process.json").exists()
     assert not (root / "agents").exists()
+
+
+def test_support_receipts_keep_agent_stated_purpose_in_human_and_json_views(tmp_path):
+    purpose = "Inspect the worker after a reporting outage"
+    saved = {"operation_id": "receipt-1", "agent_stated_purpose": purpose,
+             "target_name": "worker", "state": "completed"}
+    calls = []
+
+    class Receipts(BaseHTTPRequestHandler):
+        def do_POST(self):
+            assert self.headers["Authorization"] == "Bearer controlled-operator-token"
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            calls.append((self.path, body))
+            assert self.path in ("/admin/support-operations/list", "/admin/support-operations/read")
+            value = {"receipts": [saved], "total": 1} if self.path.endswith("/list") else {"receipt": saved}
+            output = json.dumps(value).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(output)))
+            self.end_headers()
+            self.wfile.write(output)
+
+        def log_message(self, *_):
+            # The captured requests below provide the useful fixture diagnostics.
+            pass
+
+    root = tmp_path / "selected instance"
+    root.mkdir(mode=0o700)
+    (root / "data").mkdir(mode=0o700)
+    token = root / "data/admin_token"
+    token.write_text("controlled-operator-token")
+    token.chmod(0o600)
+    with ThreadingHTTPServer(("127.0.0.1", 0), Receipts) as server:
+        (root / "config.toml").write_text(f"admin_port={server.server_port}\n")
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            for arguments in (("receipts",), ("receipt", "receipt-1"), ("recover", "receipt-1")):
+                human = discovery_cli(root, "support", *arguments)
+                assert f"Agent-stated purpose: {purpose}" in human
+                observed = json.loads(discovery_cli(root, "support", *arguments, "--json"))
+                receipt = observed["receipts"][0] if arguments == ("receipts",) else observed["receipt"]
+                assert receipt["agent_stated_purpose"] == purpose
+        finally:
+            server.shutdown()
+            thread.join()
+    assert len(calls) == 6
+    assert all(body["operation_id"] == "receipt-1" for path, body in calls if path.endswith("/read"))
+    assert [body["current"] for path, body in calls if path.endswith("/read")] == [False, False, True, True]
 
 
 def configured_discovery_instance(tmp_path, project):
