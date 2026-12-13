@@ -1066,7 +1066,7 @@ def classify_native_inputs(paths: list[str], base: str, head: str, event: str) -
             changed_dependencies = changed_proxy_dependencies(base, head, event, paths)
         except (ValueError, KeyError, TypeError) as error:
             raise ValueError(f"invalid Cargo dependency comparison: {error}") from error
-        if set(changed_dependencies) <= {"safeyolo-proxy"}:
+        if set(changed_dependencies) <= {"safeyolo-proxy", "safeyolo-proxy-runtime"}:
             native_paths.remove("proxy/Cargo.lock")
             if changed_dependencies:
                 workflow_checks.update(dict.fromkeys(("policy", "policy_tests", "policy_matching_tests",
