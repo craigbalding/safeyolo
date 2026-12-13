@@ -12,7 +12,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from check import AnalysisError, analyze, source_paths
+from check import AnalysisError, analyze, input_paths, source_paths
 
 ROOT = Path(__file__).resolve().parents[2]
 SEMGREP = ROOT / "tools/acceptance/.venv/bin/semgrep"
@@ -37,6 +37,31 @@ symbols = ["proxy/src/lib.rs::authorize", "cli/src/safeyolo/launcher.py::launch"
 
 
 class SourceScope(unittest.TestCase):
+    def test_operator_output_keeps_production_and_private_test_boundaries(self) -> None:
+        production = {"proxy/src/lib.rs", "cli/src/safeyolo/launcher.py",
+                      "proxy/operator-output/src/lib.rs", "proxy/operator-output/src/help.rs"}
+        excluded = {"proxy/operator-output/src/tests.rs", "proxy/operator-output/src/help_tests.rs",
+                    "proxy/operator-output/src/tests/help.rs", "proxy/operator-output/src/help_tests/cases.rs",
+                    "proxy/operator-output/src/README.md"}
+        with tempfile.TemporaryDirectory(dir=Path.home() / ".cache") as directory:
+            root = Path(directory)
+            for name in production | excluded:
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("")
+            self.assertEqual(source_paths(root), production)
+
+    def test_split_package_inputs_preserve_existing_root_inputs(self) -> None:
+        inputs = {"proxy/Cargo.toml", "proxy/Cargo.lock", "proxy/build.rs",
+                  "proxy/runtime/Cargo.toml", "proxy/runtime/build.rs", "proxy/operator-output/Cargo.toml"}
+        with tempfile.TemporaryDirectory(dir=Path.home() / ".cache") as directory:
+            root = Path(directory)
+            for name in inputs:
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("")
+            self.assertEqual(input_paths(root), inputs)
+
     def test_guest_oci_library_keeps_private_tests_out_and_rejects_links(self) -> None:
         with tempfile.TemporaryDirectory(dir=Path.home() / ".cache") as directory:
             root = Path(directory)

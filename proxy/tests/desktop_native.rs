@@ -1304,7 +1304,7 @@ exec /usr/bin/nsenter --preserve-credentials "$@" 2> >(/usr/bin/tee -a "$SAFEYOL
     )
     .await;
     assert_eq!(status(&page), 200);
-    assert!(String::from_utf8_lossy(&page).contains("Show diagnostics"));
+    assert!(String::from_utf8_lossy(&page).contains("Session and diagnostics"));
     let denied = request(
         preview_port,
         "GET",

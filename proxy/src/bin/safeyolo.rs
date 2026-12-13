@@ -23,8 +23,7 @@ use zeroize::Zeroizing;
 mod credential_commands;
 #[path = "safeyolo/handlers.rs"]
 mod handlers;
-#[path = "safeyolo/help.rs"]
-mod help;
+use safeyolo_operator_output::help;
 #[cfg(target_os = "linux")]
 #[path = "safeyolo/share_launcher.rs"]
 mod share_launcher;
@@ -669,6 +668,7 @@ async fn builtin(
 }
 
 fn main() {
+    safeyolo_proxy::set_build_revision(env!("SAFEYOLO_BUILD_REVISION"));
     // The per-share waiter inherits only the mount launch descriptors. Run it
     // before creating any async worker threads or opening an instance.
     #[cfg(target_os = "linux")]
@@ -687,6 +687,7 @@ fn main() {
 
 #[tokio::main]
 async fn operator_main() {
+    safeyolo_operator_output::install();
     if let Err(error) = run().await {
         if error
             .downcast_ref::<std::io::Error>()

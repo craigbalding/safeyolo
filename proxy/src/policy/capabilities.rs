@@ -107,7 +107,7 @@ impl DefinitionRuntime for Definition {
 
 pub fn discover() -> Value {
     json!({"definition_version":env!("SAFEYOLO_DEFINITION_VERSION"),
-        "build_revision":env!("SAFEYOLO_BUILD_REVISION"),"build_profile":env!("SAFEYOLO_BUILD_PROFILE"),
+        "build_revision":crate::build_revision(),"build_profile":env!("SAFEYOLO_BUILD_PROFILE"),
         "observation":"installed_definitions","definitions":Definition::ALL.map(Definition::description),
         "operation_definitions":crate::coord_tools::tools(),
         "operation_owner":{"definition":"coord_tools::tools","implementation":"coord_tools::Client::call","validator":"coord_tools::validate_arguments; current native Agent API operation owner"},

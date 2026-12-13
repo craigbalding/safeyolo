@@ -28,7 +28,7 @@ jobs:
       pull-requests: read
     outputs:
       cli: ${{ steps.select.outputs.cli }}
-      addons: ${{ steps.select.outputs.addons }}
+      addons: ${{ steps.select.outputs.addons == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || steps.pr-validation.outputs.reuse_general != 'true') }}
       lint: ${{ steps.select.outputs.lint }}
       site: ${{ steps.select.outputs.site }}
       codeql_tests: ${{ steps.select.outputs.codeql_tests }}
@@ -59,7 +59,7 @@ jobs:
         run: |
           test -n "$EXPECTED_HEAD" && test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
           selection=$(python3 scripts/select_ci_checks.py --event "$EVENT" --base "$BASE" --head "$EXPECTED_HEAD" --output /dev/null)
-          python3 -c 'import json, sys; print("changed=" + str(json.load(sys.stdin)["native_workflow_changed"]).lower())' <<< "$selection" >> "$GITHUB_OUTPUT"
+          python3 -c 'import json, sys; selected = json.load(sys.stdin); print("changed=" + str(selected["native_workflow_changed"] or selected["ci_workflow_changed"]).lower())' <<< "$selection" >> "$GITHUB_OUTPUT"
 
       - name: Install uv for workflow selection
         if: steps.workflow-parser.outputs.changed == 'true'
@@ -97,7 +97,7 @@ jobs:
           comparison=("$BASE" "$EXPECTED_HEAD")
           if [[ "$EVENT" == pull_request ]]; then comparison=("$BASE...$EXPECTED_HEAD"); fi
           if git diff --quiet --no-ext-diff --no-textconv "${comparison[@]}" -- \
-            .github/workflows/proxy-rust.yml .github/workflows/host-executor.yml \
+            .github/workflows/ci.yml .github/workflows/proxy-rust.yml .github/workflows/host-executor.yml \
             .github/workflows/native-validation-recheck.yml \
             .github/workflows/hyperlight-adapter.yml \
             scripts/select_ci_checks.py scripts/select_native_checks.sh \
@@ -123,7 +123,7 @@ jobs:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           VALIDATION_WORKFLOW: .github/workflows/ci.yml
           NATIVE_SELECTION: >-
-            {"general":"true","native_input_tests":"${{ steps.select.outputs.native_input_tests == 'true' || steps.selector-controls.outputs.changed == 'true' }}","selector_controls":"${{ steps.selector-controls.outputs.changed == 'true' && steps.select.outputs.addons != 'true' }}"}
+            {"general":"true","quick_addons":"${{ steps.select.outputs.addons == 'true' && (github.event_name == 'push' || github.event_name == 'pull_request') }}","native_input_tests":"${{ steps.select.outputs.native_input_tests == 'true' || steps.selector-controls.outputs.changed == 'true' }}","selector_controls":"${{ steps.selector-controls.outputs.changed == 'true' && steps.select.outputs.addons != 'true' }}"}
         run: |
           if ! timeout 60s python3 tools/reuse_native_validation.py; then
             echo 'Equivalent selector proof unavailable; retain the selected checks.'
@@ -167,10 +167,10 @@ jobs:
           SELECTION: ${{ needs.ci-changes.result }}
           SELECTED: ${{ needs.ci-changes.outputs.addons }}
           CODEQL_TESTS_SELECTED: ${{ needs.ci-changes.outputs.codeql_tests }}
-          NATIVE_INPUT_TESTS_SELECTED: ${{ needs.ci-changes.outputs.native_input_tests }}
+          SELECTOR_CONTROLS_SELECTED: ${{ needs.ci-changes.outputs.selector_controls }}
         run: |
           test "$SELECTION" = success
-          for selected in "$SELECTED" "$CODEQL_TESTS_SELECTED" "$NATIVE_INPUT_TESTS_SELECTED"; do
+          for selected in "$SELECTED" "$CODEQL_TESTS_SELECTED" "$SELECTOR_CONTROLS_SELECTED"; do
             case "$selected" in
               true) echo "Selected this check and its existing proof" ;;
               false) echo "This check needs no additional execution; affected proof is selected or reused above" ;;
@@ -178,19 +178,19 @@ jobs:
             esac
           done
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: needs.ci-changes.outputs.addons == 'true' || needs.ci-changes.outputs.codeql_tests == 'true' || needs.ci-changes.outputs.native_input_tests == 'true'
+        if: needs.ci-changes.outputs.addons == 'true' || needs.ci-changes.outputs.codeql_tests == 'true' || needs.ci-changes.outputs.selector_controls == 'true'
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
       - name: Install uv
-        if: needs.ci-changes.outputs.addons == 'true' || needs.ci-changes.outputs.codeql_tests == 'true' || needs.ci-changes.outputs.native_input_tests == 'true'
+        if: needs.ci-changes.outputs.addons == 'true' || needs.ci-changes.outputs.codeql_tests == 'true' || needs.ci-changes.outputs.selector_controls == 'true'
         uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
         with:
           version: "0.9.24"
           prune-cache: true
 
       - name: Set up Python ${{ matrix.python-version }}
-        if: needs.ci-changes.outputs.addons == 'true' || needs.ci-changes.outputs.codeql_tests == 'true' || needs.ci-changes.outputs.native_input_tests == 'true'
+        if: needs.ci-changes.outputs.addons == 'true' || needs.ci-changes.outputs.codeql_tests == 'true' || needs.ci-changes.outputs.selector_controls == 'true'
         run: uv python install ${{ matrix.python-version }}
 
       - name: Install Mac package, archive and coding-client fixture dependencies
@@ -202,16 +202,12 @@ jobs:
             "$(brew --prefix coreutils)/libexec/gnubin" >> "$GITHUB_PATH"
 
       - name: Install dependencies
-        if: needs.ci-changes.outputs.addons == 'true' || needs.ci-changes.outputs.codeql_tests == 'true' || needs.ci-changes.outputs.native_input_tests == 'true'
+        if: needs.ci-changes.outputs.addons == 'true' || needs.ci-changes.outputs.codeql_tests == 'true' || needs.ci-changes.outputs.selector_controls == 'true'
         run: uv sync --frozen --group dev
 
       - name: Test CodeQL selection and tooling
         if: needs.ci-changes.outputs.codeql_tests == 'true' && (github.event_name != 'schedule' && github.event_name != 'workflow_dispatch')
         run: uv run --frozen pytest -q tests/test_codeql_selection.py tests/test_check_codeql.py --basetemp "$RUNNER_TEMP/quick-codeql" --durations=20
-
-      - name: Test native input selection and evidence
-        if: needs.ci-changes.outputs.native_input_tests == 'true' && (github.event_name != 'schedule' && github.event_name != 'workflow_dispatch')
-        run: uv run --frozen pytest -q tests/test_ci_input_reuse.py tests/test_review_evidence.py tests/test_native_validation_reuse.py --basetemp "$RUNNER_TEMP/quick-native-input"
 
       - name: Test changed CI selectors without a product build
         if: needs.ci-changes.outputs.selector_controls == 'true' && needs.ci-changes.outputs.addons != 'true'
@@ -443,7 +439,7 @@ jobs:
   lint:
     name: Lint
     needs: ci-changes
-    if: ${{ !cancelled() && (needs.ci-changes.result != 'success' || needs.ci-changes.outputs.lint != 'false' || needs.ci-changes.outputs.site != 'false') }}
+    if: ${{ !cancelled() && (needs.ci-changes.result != 'success' || needs.ci-changes.outputs.lint != 'false' || needs.ci-changes.outputs.site != 'false' || needs.ci-changes.outputs.native_input_tests != 'false') }}
     runs-on: ubuntu-latest
 
     steps:
@@ -451,33 +447,36 @@ jobs:
         env:
           SELECTION: ${{ needs.ci-changes.result }}
           SELECTED: ${{ needs.ci-changes.outputs.lint == 'true' && 'true' || needs.ci-changes.outputs.lint == 'false' && needs.ci-changes.outputs.site || '' }}
+          NATIVE_INPUT_TESTS_SELECTED: ${{ needs.ci-changes.outputs.native_input_tests }}
         run: |
           test "$SELECTION" = success
-          case "$SELECTED" in
-            true) echo "Selected this check and its existing proof" ;;
-            false) echo "No inputs for this check changed; affected proof runs in the selected workflows" ;;
-            *) echo "Invalid CI selection" >&2; exit 1 ;;
-          esac
+          for selected in "$SELECTED" "$NATIVE_INPUT_TESTS_SELECTED"; do
+            case "$selected" in
+              true) echo "Selected this check and its existing proof" ;;
+              false) echo "No inputs for this check changed; affected proof runs in the selected workflows" ;;
+              *) echo "Invalid CI selection" >&2; exit 1 ;;
+            esac
+          done
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: needs.ci-changes.outputs.lint == 'true' || needs.ci-changes.outputs.site == 'true'
+        if: needs.ci-changes.outputs.lint == 'true' || needs.ci-changes.outputs.site == 'true' || needs.ci-changes.outputs.native_input_tests == 'true'
         with:
           # The skill-marker drift check diffs against the PR base or the
           # previous push. `fetch-depth: 0` gives it the history it needs.
           fetch-depth: 0
 
       - name: Install uv
-        if: needs.ci-changes.outputs.lint == 'true' || needs.ci-changes.outputs.site == 'true'
+        if: needs.ci-changes.outputs.lint == 'true' || needs.ci-changes.outputs.site == 'true' || needs.ci-changes.outputs.native_input_tests == 'true'
         uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
         with:
           version: "0.9.24"
           prune-cache: true
 
       - name: Set up Python 3.12
-        if: needs.ci-changes.outputs.lint == 'true' || needs.ci-changes.outputs.site == 'true'
+        if: needs.ci-changes.outputs.lint == 'true' || needs.ci-changes.outputs.site == 'true' || needs.ci-changes.outputs.native_input_tests == 'true'
         run: uv python install 3.12
 
       - name: Install dependencies
-        if: needs.ci-changes.outputs.lint == 'true' || needs.ci-changes.outputs.site == 'true'
+        if: needs.ci-changes.outputs.lint == 'true' || needs.ci-changes.outputs.site == 'true' || needs.ci-changes.outputs.native_input_tests == 'true'
         run: uv sync --frozen --group dev
 
       - name: Check Python syntax
@@ -584,3 +583,8 @@ jobs:
       - name: Website claims grounding check
         if: needs.ci-changes.outputs.lint == 'true' || needs.ci-changes.outputs.site == 'true'
         run: uv run python scripts/check_website_claims.py
+
+      - name: Test native input selection and evidence
+        if: needs.ci-changes.outputs.native_input_tests == 'true' && (github.event_name != 'schedule' && github.event_name != 'workflow_dispatch')
+        timeout-minutes: 15
+        run: uv run --frozen pytest -q tests/test_ci_input_reuse.py tests/test_review_evidence.py tests/test_native_validation_reuse.py --basetemp "$RUNNER_TEMP/quick-native-input"

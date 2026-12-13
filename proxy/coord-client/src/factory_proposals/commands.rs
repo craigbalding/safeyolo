@@ -268,8 +268,6 @@ pub async fn run_agent(args: &[OsString]) -> Result<(), Error> {
             PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".safeyolo/data/coord")
         })
         .join(LEDGER_NAME);
-    safeyolo_operator_cli::operator_output::json(
-        &command.execute(Some(&Client::default()), path).await?,
-    )?;
+    safeyolo_operator_cli::write_json(&command.execute(Some(&Client::default()), path).await?)?;
     Ok(())
 }

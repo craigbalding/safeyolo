@@ -8,7 +8,7 @@ license-file = "../../LICENSE"
 
 [dependencies]
 safeyolo-inspection = { path = "../src/inspection", default-features = false }
-safeyolo-operator-cli = { path = "../src/operator_cli" }
+safeyolo-operator-cli = { path = "../src/operator_cli", default-features = false }
 safeyolo-audit-log = { path = "../src/audit", default-features = false }
 safeyolo-python-json = { path = "../python-json", features = ["toml"] }
 safeyolo-coord-timeline = { path = "../coord-timeline" }

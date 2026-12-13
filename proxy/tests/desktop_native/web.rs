@@ -205,7 +205,7 @@ async fn check() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let published: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let mut published: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(published["guest_port"], 3000);
     assert_eq!(published["ttl_seconds"], 14400);
     assert_eq!(published["agent_id"], ID);
@@ -220,13 +220,60 @@ async fn check() {
         .iter()
         .find(|item| item["kind"] == "web_publication" && item["guest_port"] == 3000)
         .expect("active publication with a deadline");
+    let shares = request(admin, "GET", "/admin/previews", &auth, b"").await;
+    assert_eq!(status(&shares), 200);
+    let shares = body(&shares);
+    let share = shares["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] == publication["id"])
+        .unwrap();
+    assert!(share["revision"].is_string());
+    let opened = request(
+        admin,
+        "POST",
+        "/admin/previews/open",
+        &auth,
+        json!({"id":share["id"]}).to_string().as_bytes(),
+    )
+    .await;
+    assert_eq!(status(&opened), 200);
+    let opened = body(&opened);
+    assert_eq!(opened["url"], published["url"]);
+    assert_ne!(opened["unlock_code"], published["unlock_code"]);
+    published["unlock_code"] = opened["unlock_code"].clone();
+    let after_open = request(admin, "GET", "/admin/previews", &auth, b"").await;
+    let after_open = body(&after_open);
+    let after_open = after_open["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] == share["id"])
+        .unwrap();
+    assert_eq!(after_open["revision"], share["revision"]);
+    // Display expiry combines truncated wall time with a rounded-up remaining
+    // lifetime. The same monotonic deadline can display one second apart.
+    let before_expiry = share["expires_at"].as_i64().unwrap();
+    let after_expiry = after_open["expires_at"].as_i64().unwrap();
+    assert!(
+        after_expiry.abs_diff(before_expiry) <= 1,
+        "opening a share changed its expiry: {before_expiry} -> {after_expiry}"
+    );
     let extension = json!({
         "id": publication["id"],
-        "revision": publication["revision"],
+        "revision": share["revision"],
         "add_seconds": 60
     })
     .to_string();
-    let renewed = request(admin, "POST", expiry_route, &auth, extension.as_bytes()).await;
+    let renewed = request(
+        admin,
+        "POST",
+        "/admin/previews",
+        &auth,
+        extension.as_bytes(),
+    )
+    .await;
     assert_eq!(
         status(&renewed),
         200,
@@ -239,7 +286,14 @@ async fn check() {
         change["current"]["expires_at"].as_i64().unwrap(),
         change["previous"]["expires_at"].as_i64().unwrap() + 60
     );
-    let duplicate = request(admin, "POST", expiry_route, &auth, extension.as_bytes()).await;
+    let duplicate = request(
+        admin,
+        "POST",
+        "/admin/previews",
+        &auth,
+        extension.as_bytes(),
+    )
+    .await;
     assert_eq!(status(&duplicate), 409);
 
     let url: hyper::Uri = published["url"].as_str().unwrap().parse().unwrap();

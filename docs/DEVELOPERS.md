@@ -283,7 +283,9 @@ policy enforcement and operator credentials. Test the client library with
 This command does not compile proxy integration targets or executables.
 The client uses the audit crate's sanitizer and state locks without its event
 writer. It also uses the inspection crate's zeroizing secret type without the
-content decoders. The proxy enables audit events, content inspection and TOML
+content decoders. It uses shared command help and JSON output with the operator
+CLI's `operator-output` feature disabled. The human renderer is not compiled
+into standalone Coord. The proxy enables audit events, content inspection and TOML
 editing. The site tool uses the shared JSON and YAML parser without TOML editing.
 
 For Coord wire and host supervision changes, build the matching executables:
@@ -315,6 +317,14 @@ the client library tests and the matching wire journeys. Website content adds
 its site check without changing the affected native route. Shared build inputs
 and mixed native changes retain the wider selected checks. Unknown paths fail
 selection through the existing required CI checks.
+An operator renderer edit runs the operator CLI component tests and the public
+CLI text, JSON and help process contracts on Linux and macOS. Those process
+checks retain the host CLI link. They prepare no standalone Coord, guest command
+or installed package. Shared component fixture or component-job edits also check
+help without the human renderer. Native source paths must belong to a declared
+program or input
+route. An unknown path alone or mixed with a known edit fails before build
+selection; it does not select full native CI.
 Affected budget and direct MCP tests still run when shared code requires that
 wider build. They use its matching executables. Coord changes also retain the
 applicable macOS checks. Scheduled
@@ -343,6 +353,12 @@ keeps ordinary validation. Waiting for the original result can delay that
 fallback. Reuse does not assign the PR artifacts a merge identity. Standalone executor archives,
 scoped input producers and exact-merge package production keep their existing
 selection and identity checks.
+
+General CI uses the same equivalence checks for selected quick runner, workflow,
+selector and evidence tests. The earlier `Test Addons (Python 3.12)` job must
+complete every selected witness successfully before merge. Reuse skips their
+preparation and execution. Focused CodeQL tests, the CodeQL scan, and scheduled
+or manual full tests keep their existing selection.
 
 A project reconciliation source edit runs the project and launch contracts
 with the affected host CLI and proxy. Project test-only edits reuse verified
@@ -375,14 +391,25 @@ The inspection crate owns scanning, lossless header text, secret ownership,
 HTTP decoding, pinned host-name presentation codecs, credential rule compilation,
 header detection, fingerprints and temporary-buffer counters.
 The operator CLI crate owns the
-existing command-specification generator, terminal input and human rendering.
-Its table-layout, sanitization and timestamp checks use that production renderer.
+existing command-specification generator, terminal input and rendering interface.
+The operator-output crate owns the human views. The installed `safeyolo`
+executable selects those views; the proxy runtime library does not depend on
+them. Its table-layout, sanitization and timestamp checks use the production renderer.
+It also owns help resolution. CLI-only help and renderer edits use the component
+and public CLI process checks. The root package enables `operator-output` by
+default, and the CLI target requires it. The policy-proxy producer uses
+`--bin safeyolo-proxy --no-default-features`; its qualified artifact excludes
+renderer inputs. Combined CLI/proxy artifacts retain those inputs and default features.
+The host binaries supply their commit IDs to the runtime at startup. The runtime
+and host-executor libraries do not compile a commit ID, so a presentation commit
+can reuse them while the selected executable reports its current source.
 Their private
 tests run without compiling the proxy unit-test executable:
 
 ```sh
 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 scripts/cargo_with_space.sh test --locked --manifest-path proxy/src/inspection/Cargo.toml
 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 scripts/cargo_with_space.sh test --locked --manifest-path proxy/src/operator_cli/Cargo.toml
+CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 scripts/cargo_with_space.sh test --locked --manifest-path proxy/operator-output/Cargo.toml
 ```
 
 Host-name codec checks run in the inspection crate. The retained `host_names`
