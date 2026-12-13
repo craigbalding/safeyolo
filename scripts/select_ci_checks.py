@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import copy
 import json
 import re
 import subprocess
@@ -450,6 +451,15 @@ def step_without_proof_guard(step: dict) -> dict:
     return step
 
 
+def parse_workflow_yaml(source: str | bytes) -> object:
+    """Use PyYAML's C safe loader when installed; keep the Python safe fallback."""
+    import yaml
+
+    if hasattr(yaml, "CSafeLoader"):
+        return yaml.load(source, Loader=yaml.CSafeLoader)
+    return yaml.safe_load(source)
+
+
 def read_native_workflow(revision: str, path: str) -> dict:
     """Read a complete workflow definition from its recorded Git source."""
     import yaml
@@ -458,7 +468,7 @@ def read_native_workflow(revision: str, path: str) -> dict:
     if result.returncode != 0:
         raise ValueError(f"cannot read native workflow at {revision}: {path}")
     try:
-        workflow = yaml.safe_load(result.stdout)
+        workflow = parse_workflow_yaml(result.stdout)
     except yaml.YAMLError as error:
         raise ValueError(f"malformed native workflow at {revision}: {path}") from error
     if not isinstance(workflow, dict) or not isinstance(workflow.get("jobs"), dict):
@@ -466,6 +476,67 @@ def read_native_workflow(revision: str, path: str) -> dict:
     if True in workflow and "on" not in workflow:
         workflow["on"] = workflow.pop(True)
     return workflow
+
+
+def ci_input_proof_moved(base: str, head: str, event: str) -> bool:
+    """Recognize the unchanged input proof moving from Addons to Lint.
+
+    Any other workflow change keeps the existing broad General selection.
+    The first selection pass can run before PyYAML is installed.
+    """
+    try:
+        import yaml  # noqa: F401
+    except ImportError:
+        return False
+    if event == "pull_request":
+        base = subprocess.check_output(["git", "merge-base", base, head], text=True).strip()
+    try:
+        before, after = [read_native_workflow(revision, ".github/workflows/ci.yml")
+                         for revision in (base, head)]
+    except ValueError:
+        return False
+    expected = copy.deepcopy(before)
+    try:
+        addons = expected["jobs"]["test-addons"]
+        proof, = [step for step in addons["steps"]
+                  if step.get("name") == "Test native input selection and evidence"]
+        addons["steps"].remove(proof)
+        gate = addons["steps"][0]
+        gate["env"]["SELECTOR_CONTROLS_SELECTED"] = gate["env"].pop("NATIVE_INPUT_TESTS_SELECTED").replace(
+            "native_input_tests", "selector_controls")
+        gate["run"] = gate["run"].replace("NATIVE_INPUT_TESTS_SELECTED", "SELECTOR_CONTROLS_SELECTED")
+        for step in addons["steps"]:
+            if "if" in step:
+                step["if"] = step["if"].replace("outputs.native_input_tests", "outputs.selector_controls")
+
+        lint = expected["jobs"]["lint"]
+        lint["if"] = lint["if"].replace("outputs.site != 'false'",
+                                       "outputs.site != 'false' || needs.ci-changes.outputs.native_input_tests != 'false'")
+        gate = lint["steps"][0]
+        gate["env"]["NATIVE_INPUT_TESTS_SELECTED"] = "${{ needs.ci-changes.outputs.native_input_tests }}"
+        gate["run"] = gate["run"].replace('case "$SELECTED" in', 'case "$selected" in')
+        lines = gate["run"].splitlines(keepends=True)
+        gate["run"] = (lines[0] + 'for selected in "$SELECTED" "$NATIVE_INPUT_TESTS_SELECTED"; do\n'
+                       + "".join("  " + line for line in lines[1:]) + "done\n")
+        for step in lint["steps"][1:]:
+            if step.get("if") == "needs.ci-changes.outputs.lint == 'true' || needs.ci-changes.outputs.site == 'true'":
+                # The website assertion remains a website assertion. Only the
+                # existing checkout and interpreter setup serve the moved proof.
+                if step.get("name") != "Website claims grounding check":
+                    step["if"] += " || needs.ci-changes.outputs.native_input_tests == 'true'"
+        lint["steps"].append(proof | {"timeout-minutes": 15})
+        selector = next(step for step in expected["jobs"]["ci-changes"]["steps"]
+                        if step.get("id") == "selector-controls")
+        selector["run"] = selector["run"].replace(".github/workflows/proxy-rust.yml",
+                                                ".github/workflows/ci.yml .github/workflows/proxy-rust.yml")
+        parser = next(step for step in expected["jobs"]["ci-changes"]["steps"] if step.get("id") == "workflow-parser")
+        parser["run"] = parser["run"].replace("import json, sys; print(", "import json, sys; selected = json.load(sys.stdin); print(")
+        parser["run"] = parser["run"].replace('json.load(sys.stdin)["native_workflow_changed"]',
+                                            'selected["native_workflow_changed"] or selected["ci_workflow_changed"]')
+    except (AttributeError, KeyError, TypeError, ValueError, StopIteration):
+        # An absent or different prior job shape is not the recognized move.
+        return False
+    return expected == after
 
 
 def known_embedded_path_admissions(before: dict, after: dict) -> bool:
@@ -1010,6 +1081,9 @@ def main() -> None:
         paths = comparison.stdout.decode("utf-8", errors="surrogateescape").split("\0")[:-1]
         try:
             result = select(paths)
+            if ".github/workflows/ci.yml" in paths and ci_input_proof_moved(args.base, args.head, args.event):
+                result = select([path for path in paths if path != ".github/workflows/ci.yml"])
+                result.update(lint=True, native_input_tests=True)
         except ValueError as error:
             parser.exit(1, f"Cannot select CI checks: {error}.\n")
         reason = "complete candidate diff"
@@ -1031,6 +1105,7 @@ def main() -> None:
     print(json.dumps({"reason": reason, "changed_paths": len(paths),
                       "native_paths": len(native_paths), "checks": result,
                       "native_workflow_changed": ".github/workflows/proxy-rust.yml" in paths,
+                      "ci_workflow_changed": ".github/workflows/ci.yml" in paths,
                       "proxy_dependency_comparison": {"base": args.base, "head": args.head,
                                                       "changed_packages": changed_dependencies},
                       "native_workflow_checks": workflow_checks}, sort_keys=True))

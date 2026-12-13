@@ -126,6 +126,16 @@ def successful_job(jobs: list[dict], name: str, witnesses: set[str], merged_at: 
     return True
 
 
+def successful_validation_jobs(jobs: list[dict], platform: str, witnesses: set[str],
+                               cutoff: str, *, attempt: int) -> bool:
+    if platform == "general":
+        native = witnesses.intersection(WITNESSES["general"]["native_input_tests"])
+        if native and not successful_job(jobs, "Lint", native, cutoff, attempt=attempt):
+            return False
+        witnesses = witnesses - native
+    return successful_job(jobs, JOB_NAMES[platform], witnesses, cutoff, attempt=attempt)
+
+
 def matching_pull_request(context: dict) -> dict | None:
     # A bounded lookup is an optimization. More or missing evidence keeps the
     # ordinary validation path. The Actions PR field can be empty after squash.
@@ -243,8 +253,8 @@ def deferred_result(jobs: list[dict], selection: dict, merged_at: str, run: dict
     job = job_started_before(jobs, platform, merged_at, run["run_attempt"])
     return bool(job and matching_witness_selection(jobs, selection, platform)
                 and job["id"] == deferred["job"] and job["started_at"] == deferred["started_at"]
-                and job.get("completed_at") and successful_job(
-                    jobs, JOB_NAMES[platform], required_witnesses(selection, platform), job["completed_at"],
+                and job.get("completed_at") and successful_validation_jobs(
+                    jobs, platform, required_witnesses(selection, platform), job["completed_at"],
                     attempt=run["run_attempt"],
                 ))
 
@@ -252,11 +262,14 @@ def deferred_result(jobs: list[dict], selection: dict, merged_at: str, run: dict
 def matching_witness_selection(jobs: list[dict], selection: dict, platform: str) -> bool:
     if platform in {"linux", "macos"}:
         return True
-    matching = [job for job in jobs if job["name"] == JOB_NAMES[platform]]
-    if len(matching) != 1:
+    names = {JOB_NAMES[platform]}
+    if platform == "general":
+        names.add("Lint")
+    matching = [job for job in jobs if job["name"] in names]
+    if platform != "general" and len(matching) != 1:
         return False
     possible = {name for names in WITNESSES[platform].values() for name in names}
-    executed = {step["name"] for step in matching[0]["steps"]
+    executed = {step["name"] for job in matching for step in job["steps"]
                 if step["name"] in possible and step["conclusion"] == "success"}
     return executed == required_witnesses(selection, platform)
 
@@ -320,7 +333,7 @@ def validation_results(jobs: list[dict], selection: dict, merged_at: str, run: d
                                  "job": job["id"], "started_at": job["started_at"]}
             continue
         cutoff = job.get("completed_at") if job and platform != "general" else None
-        if (successful_job(jobs, JOB_NAMES[platform], witnesses, cutoff or merged_at, attempt=run["run_attempt"])
+        if (successful_validation_jobs(jobs, platform, witnesses, cutoff or merged_at, attempt=run["run_attempt"])
                 and matching_witness_selection(jobs, selection, platform)
                 and matching_process_selection(jobs, selection, platform)):
             result[platform] = reused_platform_proof(platform, jobs, selection, run, link)
