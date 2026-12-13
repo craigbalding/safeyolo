@@ -367,8 +367,8 @@ def test_endpoint_authorization_preserves_agent_scope_and_restart(tmp_path, auth
         with native_instance(
             tmp_path, policy, services=True, source_fixture=True,
             link_binaries=True, guest_assets=False,
+            service_sources={"notes.yaml": json.dumps(definition)},
         ) as instance:
-            catalogue(instance, instance.root / "services/notes.yaml", definition)
             human = instance.cli("services", "show", "notes", json_output=False)
             assert human.returncode == 0, human.stderr
             assert f"api: http://{authority} (credential: none)" in human.stdout
@@ -379,7 +379,7 @@ def test_endpoint_authorization_preserves_agent_scope_and_restart(tmp_path, auth
             else:
                 instance.agent_api("alice", "/gateway/request-access", method="POST",
                                    body={"service": "notes", "capability": "reader"}, status=202)
-                pending, = cli(instance, "approvals", "list", "--agent", "alice")
+                pending, = cli(instance, "approvals", "list", "--agent", "alice")["approvals"]
                 approval_id = pending["approval_id"]
                 reviewed = cli(instance, "approvals", "show", approval_id)
                 assert reviewed["action"]["endpoints"] == {"api": endpoint}

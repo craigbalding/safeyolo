@@ -49,7 +49,8 @@ async fn wss_workflow() {
         )
         .unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let authority = format!("localhost:{}", listener.local_addr().unwrap().port());
+    let origin_port = listener.local_addr().unwrap().port();
+    let authority = format!("localhost:{origin_port}");
     let builtin = root.join("builtin");
     let user = root.join("services");
     std::fs::create_dir(&builtin).unwrap();
@@ -77,6 +78,7 @@ async fn wss_workflow() {
             r#"
 [hosts]
 "{authority}" = {{egress = "allow"}}
+"127.0.0.1:{origin_port}" = {{egress = "allow"}}
 [service_endpoints]
 "https://localhost" = "example"
 "wss://{authority}" = "example"
