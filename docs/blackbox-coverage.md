@@ -688,7 +688,7 @@ Metadata lives in [`controls.toml`](../tests/blackbox/controls.toml). The [assur
 
 **Current existence:** resolved witnesses listed below; no current run inferred.
 
-- [tests/blackbox/installed_peer_support.py::main](../tests/blackbox/installed_peer_support.py#L347) — Installed driver; actual backend and identities recorded in its own report. Evidence: Real installed process/guest where the driver boots one; owned endpoints; no assertion that manual execution recurs.
+- [tests/blackbox/installed_peer_support.py::main](../tests/blackbox/installed_peer_support.py#L348) — Installed driver; actual backend and identities recorded in its own report. Evidence: Real installed process/guest where the driver boots one; owned endpoints; no assertion that manual execution recurs.
   Selection: default `systrap` section `peer-support`; [systrap](../.github/workflows/blackbox.yml) (scheduled/manual; default `systrap` sections); [retained](../.github/workflows/installed-arm64.yml) (conditional CI; default `systrap` sections).
 - [tests/proxy_contracts/test_support_audit_recovery.py](../tests/proxy_contracts/test_support_audit_recovery.py#L108) — Native Linux process; synthetic saved support receipts. Evidence: Real recovery worker and audit sink; kernel file-open observations; no guest execution or grant authorization proof.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-support-audit-recovery-py).

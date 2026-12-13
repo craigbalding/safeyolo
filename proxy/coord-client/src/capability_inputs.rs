@@ -71,4 +71,8 @@ pub struct SupportRequest {
     pub target_id: String,
     pub expected_run: Option<String>,
     pub operation: SupportAction,
+    /// Agent-stated purpose for this use of the grant. Use a short description without secrets.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[schemars(length(min = 1, max = 500))]
+    pub purpose: String,
 }

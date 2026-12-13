@@ -87,7 +87,7 @@ async fn verify(
     match client
         .call(
             "support_operation",
-            &json!({"operation_id":id,"grant":grant_name,"instance_id":grants["instance_id"],
+            &json!({"purpose":"Inspect target support state","operation_id":id,"grant":grant_name,"instance_id":grants["instance_id"],
         "target_id":target["agent_id"],"expected_run":null,"operation":{"action":"inspect"}}),
         )
         .await
@@ -205,6 +205,7 @@ fn receipt(value: &Value) {
         ("Original target run", "target_run"),
         ("Recorded action", "action"),
         ("Recorded action selections", "recorded_action"),
+        ("Agent-stated purpose", "agent_stated_purpose"),
         ("Lifecycle action", "lifecycle_operation"),
         ("Grant at admission", "grant"),
         ("Grant revision at admission", "grant_revision"),

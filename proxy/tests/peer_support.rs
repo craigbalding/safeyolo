@@ -399,7 +399,7 @@ async fn grant(fixture: &Fixture, mut input: Value) -> Value {
 }
 
 fn inspect(id: &str) -> Value {
-    json!({"operation_id":id,"grant":"incident","target_id":WORKER_ID,"expected_run":null,"operation":{"action":"inspect"}})
+    json!({"purpose":"Inspect target support state","operation_id":id,"grant":"incident","target_id":WORKER_ID,"expected_run":null,"operation":{"action":"inspect"}})
 }
 
 #[tokio::test]
@@ -609,11 +609,58 @@ async fn standing_inspection_is_target_scoped_and_receipts_never_replay() {
     assert_eq!(discovered.json()["grants"].as_array().unwrap().len(), 1);
     // This fixture has no Coord room, NATS client or participating target.
     let input = inspect("diagnose-1");
+    let purpose = input["purpose"].clone();
+    let mut missing_purpose = input.clone();
+    missing_purpose.as_object_mut().unwrap().remove("purpose");
+    let invalid = f
+        .agent(
+            "helper",
+            "POST",
+            "/support/operations",
+            Some(missing_purpose),
+        )
+        .await;
+    assert_eq!(invalid.status, 400);
+    assert!(
+        invalid.json()["error"]
+            .as_str()
+            .unwrap()
+            .contains("purpose")
+    );
+    for purpose in [
+        json!(""),
+        json!("   "),
+        json!("x".repeat(501)),
+        json!("Inspect\ntarget"),
+        json!("Inspect\ttarget"),
+        Value::Null,
+        json!(1),
+    ] {
+        let mut invalid = input.clone();
+        invalid["purpose"] = purpose;
+        let refused = f
+            .agent("helper", "POST", "/support/operations", Some(invalid))
+            .await;
+        assert_eq!(refused.status, 400, "{}", refused.json());
+        assert!(
+            refused.json()["error"]
+                .as_str()
+                .unwrap()
+                .contains("purpose")
+        );
+    }
+    assert_eq!(
+        f.agent("helper", "GET", "/support/operations/diagnose-1", None)
+            .await
+            .status,
+        404
+    );
     let first = f
         .agent("helper", "POST", "/support/operations", Some(input.clone()))
         .await;
     assert_eq!(first.status, 200, "{}", first.json());
     let receipt = first.json();
+    assert_eq!(receipt["agent_stated_purpose"], purpose);
     assert_eq!(receipt["state"], "completed");
     assert_eq!(receipt["result"]["runtime_state"], "stopped");
     assert_eq!(receipt["result"]["guest_exec_state"], "unavailable");
@@ -630,6 +677,34 @@ async fn standing_inspection_is_target_scoped_and_receipts_never_replay() {
             .await
             .json(),
         receipt
+    );
+    let mut conflicting_purpose = input.clone();
+    conflicting_purpose["purpose"] = json!("A different support action");
+    assert_eq!(
+        f.agent(
+            "helper",
+            "POST",
+            "/support/operations",
+            Some(conflicting_purpose)
+        )
+        .await
+        .status,
+        409
+    );
+    let mut maximum_purpose = inspect("maximum-purpose");
+    maximum_purpose["purpose"] = json!("界".repeat(500));
+    let maximum = f
+        .agent(
+            "helper",
+            "POST",
+            "/support/operations",
+            Some(maximum_purpose.clone()),
+        )
+        .await;
+    assert_eq!(maximum.status, 200, "{}", maximum.json());
+    assert_eq!(
+        maximum.json()["agent_stated_purpose"],
+        maximum_purpose["purpose"]
     );
     let mcp = safeyolo_proxy::coord_tools::Client {
         socket: Some(f.root.path().join("helper.sock")),
@@ -666,6 +741,7 @@ async fn standing_inspection_is_target_scoped_and_receipts_never_replay() {
         })
         .unwrap();
     let mut abandoned: Value = serde_json::from_slice(&fs::read(&private).unwrap()).unwrap();
+    assert_eq!(abandoned["agent_stated_purpose"], purpose);
     abandoned["state"] = json!("running");
     abandoned["result"] = Value::Null;
     fs::write(private, abandoned.to_string()).unwrap();
@@ -796,6 +872,10 @@ async fn standing_inspection_is_target_scoped_and_receipts_never_replay() {
         );
         assert_eq!(selected[0]["details"]["initiator"]["agent_id"], HELPER_ID);
         assert_eq!(selected[0]["details"]["target_id"], WORKER_ID);
+        assert_eq!(selected[0]["details"]["agent_stated_purpose"], purpose);
+        if phase == "started" {
+            assert_eq!(selected[0]["severity"], "low");
+        }
         assert_eq!(
             selected[0]["details"]["grant_revision"],
             applied["revision"]
@@ -806,6 +886,13 @@ async fn standing_inspection_is_target_scoped_and_receipts_never_replay() {
             .iter()
             .any(|event| event["event"] == "agent.support_operation_denied")
     );
+    for denied in events
+        .iter()
+        .filter(|event| event["event"] == "agent.support_operation_denied")
+    {
+        assert_eq!(denied["details"]["agent_stated_purpose"], purpose);
+        assert_eq!(denied["severity"], "high");
+    }
     drop(backend);
     let _replacement = support_run(&f, "fedcba9876543210fedcba9876543210");
     let recovered = f
@@ -981,8 +1068,25 @@ async fn current_authority_and_target_are_checked_after_the_lifecycle_lock() {
     }
 }
 
-#[tokio::test]
-async fn a_lost_http_reply_preserves_the_admitted_operation_without_replay() {
+#[test]
+fn a_lost_http_reply_preserves_the_admitted_operation_without_replay() {
+    // The unoptimized Admin receipt reader exceeds the default libtest stack.
+    // Keep the observed eight-MiB stack requirement local to this fixture.
+    std::thread::Builder::new()
+        .stack_size(8 * 1024 * 1024)
+        .spawn(|| {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(check_lost_http_reply())
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+async fn check_lost_http_reply() {
     let f = fixture().await;
     let _backend = support_run(&f, RUN);
     let mut selected = proposal();
@@ -991,6 +1095,7 @@ async fn a_lost_http_reply_preserves_the_admitted_operation_without_replay() {
     let lock = lock_target_setup(&f);
     let mut input = inspect("lost-reply");
     input["operation"] = json!({"action":"lifecycle","operation":"stop_sandbox"});
+    let purpose = input["purpose"].clone();
     {
         let pending = f.agent("helper", "POST", "/support/operations", Some(input.clone()));
         tokio::pin!(pending);
@@ -1035,6 +1140,26 @@ async fn a_lost_http_reply_preserves_the_admitted_operation_without_replay() {
     };
     assert_eq!(receipt["state"], "completed", "{receipt}");
     assert_eq!(receipt["result"]["runtime_state"], "stopped");
+    assert_eq!(receipt["agent_stated_purpose"], purpose);
+    let operator_list = f
+        .admin("POST", "/admin/support-operations/list", Some(json!({})))
+        .await;
+    assert_eq!(operator_list.status, 200, "{}", operator_list.json());
+    assert_eq!(
+        operator_list.json()["receipts"][0]["agent_stated_purpose"],
+        purpose
+    );
+    for current in [false, true] {
+        let detail = f
+            .admin(
+                "POST",
+                "/admin/support-operations/read",
+                Some(json!({"operation_id":"lost-reply","current":current})),
+            )
+            .await;
+        assert_eq!(detail.status, 200, "{}", detail.json());
+        assert_eq!(detail.json()["receipt"]["agent_stated_purpose"], purpose);
+    }
     assert_eq!(
         f.agent("helper", "POST", "/support/operations", Some(input))
             .await
