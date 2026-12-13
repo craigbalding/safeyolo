@@ -686,7 +686,7 @@ nodes:
         - path: proxy/tests/native_coord/federation/support_audit.rs
           sha256: 683c4abccca00288ff07645ce96a964b57620039a7f2f652347491228b8f0c64
         - path: proxy/tests/peer_support.rs
-          sha256: c138ea7d86caad90aa9213afe99456454da6b640ff9d914819fc64ccc50a9892
+          sha256: 02590887086975b433a11415bd2eb685e50a29348411f22dd7105d0ecd331595
         - path: proxy/tests/peer_support/audit.rs
           sha256: 8fb65b2c49e9fe84d777a484b79f3b7818236d8169fe36bf9d51ee46f8ebc703
         - path: proxy/tests/support/owned_run.rs

@@ -1068,8 +1068,25 @@ async fn current_authority_and_target_are_checked_after_the_lifecycle_lock() {
     }
 }
 
-#[tokio::test]
-async fn a_lost_http_reply_preserves_the_admitted_operation_without_replay() {
+#[test]
+fn a_lost_http_reply_preserves_the_admitted_operation_without_replay() {
+    // The unoptimized Admin receipt reader exceeds the default libtest stack.
+    // Keep the observed eight-MiB stack requirement local to this fixture.
+    std::thread::Builder::new()
+        .stack_size(8 * 1024 * 1024)
+        .spawn(|| {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(check_lost_http_reply())
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+async fn check_lost_http_reply() {
     let f = fixture().await;
     let _backend = support_run(&f, RUN);
     let mut selected = proposal();
