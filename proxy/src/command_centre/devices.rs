@@ -343,6 +343,77 @@ mod tests {
     }
 
     #[test]
+    fn proofs_and_expiry_do_not_widen_device_authority() {
+        let directory = tempfile::tempdir().unwrap();
+        let data = directory.path();
+        let rng = SystemRandom::new();
+        let pkcs8 = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, &rng).unwrap();
+        let key = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, pkcs8.as_ref(), &rng)
+            .unwrap();
+        let signed =
+            |message: &str| URL_SAFE_NO_PAD.encode(key.sign(&rng, message.as_bytes()).unwrap());
+        let instance = "sy-test";
+        let invite = invite(data).unwrap();
+        let mut pair = json!({"instance_id":instance,"invite":invite.as_str(),
+            "public_key":URL_SAFE_NO_PAD.encode(key.public_key().as_ref()),
+            "signature":signed("a different invite")});
+        assert!(exchange(data, instance, "pair", &pair).is_err());
+        pair["signature"] = json!(signed(&format!(
+            "safeyolo-commander-pair/v1\n{instance}\n{}",
+            invite.as_str()
+        )));
+        let db = open(data).unwrap();
+        let expires: i64 = db
+            .query_row("SELECT expires FROM invites", [], |row| row.get(0))
+            .unwrap();
+        assert!((now()..=now() + INVITE_SECONDS).contains(&expires));
+        db.execute("UPDATE invites SET expires = ?1", [now()])
+            .unwrap();
+        assert!(exchange(data, instance, "pair", &pair).is_err());
+        db.execute("UPDATE invites SET expires = ?1", [now() + INVITE_SECONDS])
+            .unwrap();
+        let paired = exchange(data, instance, "pair", &pair).unwrap();
+        let id = paired["device_id"].as_str().unwrap();
+        assert_eq!(list(data).unwrap()["devices"][0]["device_id"], id);
+        let challenge = exchange(
+            data,
+            instance,
+            "challenge",
+            &json!({"instance_id":instance,"device_id":id}),
+        )
+        .unwrap();
+        let nonce = challenge["challenge"].as_str().unwrap();
+        let session_body = json!({"instance_id":instance,"device_id":id,"challenge":nonce,
+            "signature":signed(&format!("safeyolo-commander-session/v1\n{instance}\n{id}\n{nonce}"))});
+        db.execute("UPDATE challenges SET expires = ?1", [now()])
+            .unwrap();
+        assert!(exchange(data, instance, "session", &session_body).is_err());
+        db.execute(
+            "UPDATE challenges SET expires = ?1",
+            [now() + CHALLENGE_SECONDS],
+        )
+        .unwrap();
+        let response = exchange(data, instance, "session", &session_body).unwrap();
+        let session = response["session"].as_str().unwrap();
+        assert_eq!(response["expires_in"], SESSION_SECONDS);
+        assert!(active(data, session).unwrap());
+        set_registration(data, session, Some("device-registration")).unwrap();
+        db.execute("UPDATE sessions SET expires = ?1", [now()])
+            .unwrap();
+        assert!(!active(data, session).unwrap());
+        assert!(registration(data, session).unwrap().is_none());
+        assert!(set_registration(data, session, Some("replacement")).is_err());
+        assert!(revoke(data, id).unwrap());
+        assert!(
+            list(data).unwrap()["devices"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+        assert!(registrations(data).unwrap().is_empty());
+    }
+
+    #[test]
     fn device_scope_excludes_host_admin_routes_and_unbounded_preview_start() {
         use hyper::Method;
         assert!(allowed(&Method::GET, "/admin/agents"));

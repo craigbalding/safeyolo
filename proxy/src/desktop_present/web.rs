@@ -254,14 +254,15 @@ pub(super) async fn open_existing(id: &str) -> Option<Value> {
 pub(super) async fn extend_expiring_access(
     request: &crate::expiring_access::Extend,
 ) -> Result<crate::expiring_access::Extension, &'static str> {
-    PRESENTATIONS
-        .lock()
-        .await
+    let mut presentations = PRESENTATIONS.lock().await;
+    let presentation = presentations
         .values_mut()
         .find(|p| p.preview.expiring_access_id() == request.id)
-        .ok_or("The preview ended or was replaced. Refresh active shares.")?
-        .preview
-        .extend_expiring_access(request)
+        .ok_or("The preview ended or was replaced. Refresh active shares.")?;
+    if !presentation.preview.is_running() {
+        return Err("The preview ended or was replaced. Refresh active shares.");
+    }
+    presentation.preview.extend_expiring_access(request)
 }
 
 #[cfg(test)]

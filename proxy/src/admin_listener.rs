@@ -6,6 +6,9 @@ mod stats_tests;
 #[cfg(test)]
 mod mutation_tests;
 
+#[cfg(test)]
+mod commander_tests;
+
 use std::{
     future::{Future, poll_fn},
     net::{Ipv4Addr, SocketAddr},
@@ -269,16 +272,28 @@ async fn accept(
 ) {
     let events =
         crate::operator_events::Feed::start(state.clone(), stop.clone(), &event_tasks).await;
-    if let Some(instance) = prepared.command_centre.as_ref().and_then(|host| host.instance_id().ok()) {
+    if let Some(instance) = prepared
+        .command_centre
+        .as_ref()
+        .and_then(|host| host.instance_id().ok())
+    {
         if let Ok(data) = crate::command_centre::push::data(&state) {
-            spawn_listener_task(&event_tasks, crate::command_centre::push::security_alerts(
-                data, instance.clone(), events.clone(), stop.clone(),
-            )).await;
+            spawn_listener_task(
+                &event_tasks,
+                crate::command_centre::push::security_alerts(
+                    data,
+                    instance.clone(),
+                    events.clone(),
+                    stop.clone(),
+                ),
+            )
+            .await;
         }
         spawn_listener_task(
             &event_tasks,
             crate::command_centre::push::run(state.clone(), instance, stop.clone()),
-        ).await;
+        )
+        .await;
     }
     let mut connections = JoinSet::new();
     loop {
@@ -457,67 +472,117 @@ async fn serve_connection(
             {
                 use http_body_util::BodyExt as _;
                 let operation = operation.to_owned();
-                let body = http_body_util::Limited::new(request.into_body(), 4096).collect().await;
-                let result = body.ok()
-                    .and_then(|body| serde_json::from_slice::<serde_json::Value>(&body.to_bytes()).ok())
+                let body = http_body_util::Limited::new(request.into_body(), 4096)
+                    .collect()
+                    .await;
+                let result = body
+                    .ok()
+                    .and_then(|body| {
+                        serde_json::from_slice::<serde_json::Value>(&body.to_bytes()).ok()
+                    })
                     .and_then(|body| {
                         let instance = access.command_centre.as_ref()?.instance_id().ok()?;
-                        command_centre::devices::exchange(&device_data, &instance, &operation, &body).ok()
+                        command_centre::devices::exchange(
+                            &device_data,
+                            &instance,
+                            &operation,
+                            &body,
+                        )
+                        .ok()
                     });
                 let (status, body) = match result {
                     Some(body) => (hyper::StatusCode::OK, body),
-                    None => (hyper::StatusCode::UNAUTHORIZED, serde_json::json!({
-                        "error":"Commander pairing or session could not be verified. For setup, scan a fresh QR."
-                    })),
+                    None => (
+                        hyper::StatusCode::UNAUTHORIZED,
+                        serde_json::json!({
+                            "error":"Commander pairing or session could not be verified. For setup, scan a fresh QR."
+                        }),
+                    ),
                 };
                 return Ok::<_, admin_api::Error>(close_http_response(
-                    hyper::Response::builder().status(status)
+                    hyper::Response::builder()
+                        .status(status)
                         .header(hyper::header::CONTENT_TYPE, "application/json")
                         .header(hyper::header::CACHE_CONTROL, "no-store")
-                        .body(Full::new(Bytes::from(body.to_string()))
-                            .map_err(|never| match never {}).boxed())
-                        .expect("fixed Commander response")));
+                        .body(
+                            Full::new(Bytes::from(body.to_string()))
+                                .map_err(|never| match never {})
+                                .boxed(),
+                        )
+                        .expect("fixed Commander response"),
+                ));
             }
             let device_session = if access.events_only
                 && request.uri().authority().is_none()
                 && command_centre::devices::allowed(request.method(), route)
             {
-                request.headers().get(hyper::header::AUTHORIZATION)
+                request
+                    .headers()
+                    .get(hyper::header::AUTHORIZATION)
                     .and_then(|value| value.to_str().ok())
                     .and_then(|value| value.strip_prefix("Bearer "))
-                    .filter(|value| command_centre::devices::active(&device_data, value).unwrap_or(false))
+                    .filter(|value| {
+                        command_centre::devices::active(&device_data, value).unwrap_or(false)
+                    })
                     .map(|value| Zeroizing::new(value.to_owned()))
             } else {
                 None
             };
-            if route == "/admin/commander-push" && let Some(session) = &device_session {
+            if route == "/admin/commander-push"
+                && let Some(session) = &device_session
+            {
                 let body = if request.method() == hyper::Method::GET {
                     Some(serde_json::json!({"operation":"configuration"}))
                 } else {
                     use http_body_util::BodyExt as _;
-                    http_body_util::Limited::new(request.into_body(), 8192).collect().await.ok()
-                        .and_then(|body| serde_json::from_slice::<serde_json::Value>(&body.to_bytes()).ok())
+                    http_body_util::Limited::new(request.into_body(), 8192)
+                        .collect()
+                        .await
+                        .ok()
+                        .and_then(|body| {
+                            serde_json::from_slice::<serde_json::Value>(&body.to_bytes()).ok()
+                        })
                 };
-                let result = if let (Some(body), Some(instance)) = (body, access.command_centre.as_ref().and_then(|host| host.instance_id().ok())) {
+                let result = if let (Some(body), Some(instance)) = (
+                    body,
+                    access
+                        .command_centre
+                        .as_ref()
+                        .and_then(|host| host.instance_id().ok()),
+                ) {
                     let operation = body["operation"].as_str().unwrap_or("");
-                    command_centre::push::device_operation(&device_data, &instance, session, operation, &body).await
+                    command_centre::push::device_operation(
+                        &device_data,
+                        &instance,
+                        session,
+                        operation,
+                        &body,
+                    )
+                    .await
                 } else {
                     Err("Commander alert request unavailable.".into())
                 };
                 let outcome = match result {
                     Ok(value) => admin_api::response(hyper::StatusCode::OK, value),
-                    Err(_) => admin_api::response(hyper::StatusCode::CONFLICT,
-                        serde_json::json!({"error":"Commander alert operation unavailable. Check this instance’s Firebase setup."})),
+                    Err(_) => admin_api::response(
+                        hyper::StatusCode::CONFLICT,
+                        serde_json::json!({"error":"Commander alert operation unavailable. Check this instance’s Firebase setup."}),
+                    ),
                 };
                 return Ok::<_, admin_api::Error>(close_http_response(outcome.into_response()));
             }
-            if access.events_only && device_session.is_none()
-                && access.command_centre.as_ref().is_some_and(|host| !host.accepts_events_admin_token())
+            if access.events_only
+                && device_session.is_none()
+                && access
+                    .command_centre
+                    .as_ref()
+                    .is_some_and(|host| !host.accepts_events_admin_token())
             {
                 return Ok::<_, admin_api::Error>(close_http_response(
                     admin_api::unauthorized()
                         .submit_audit(&runtime.audit, &client_ip, &path)?
-                        .into_response()));
+                        .into_response(),
+                ));
             }
             if request.method() == hyper::Method::GET && request.uri().path() == "/admin/capture" {
                 return serve_capture(
@@ -577,7 +642,9 @@ async fn serve_connection(
             };
             let outcome = admin_api::respond_with_context(
                 request,
-                device_session.as_deref().map(String::as_str)
+                device_session
+                    .as_deref()
+                    .map(String::as_str)
                     .unwrap_or_else(|| access.token.trim_matches(python_whitespace)),
                 admin_api::OperatorContext {
                     tasks: &runtime.tasks,
@@ -655,7 +722,9 @@ async fn serve_events(
 ) -> Result<hyper::Response<crate::admin_api::AdminBody>, admin_api::Error> {
     if !admin_api::authenticate(
         request.headers(),
-        device_session.as_deref().map(String::as_str)
+        device_session
+            .as_deref()
+            .map(String::as_str)
             .unwrap_or_else(|| access.token.trim_matches(python_whitespace)),
     )
     .map_err(|_| admin_api::Error::AuthenticationEncoding)?

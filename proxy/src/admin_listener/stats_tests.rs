@@ -10,9 +10,9 @@ use tokio::{
 };
 
 const WAIT: Duration = Duration::from_secs(5);
-const TOKEN: &str = "owned-operator-stats-fixture";
+pub(super) const TOKEN: &str = "owned-operator-stats-fixture";
 
-fn config(directory: &Path) -> Config {
+pub(super) fn config(directory: &Path) -> Config {
     std::fs::write(directory.join("token"), TOKEN).unwrap();
     std::fs::write(directory.join("policy.json"),
         r#"{"permissions":[{"action":"network:request","resource":"*","effect":"deny"}],"addons":{"test_context":{"target_hosts":["new.invalid"]}}}"#).unwrap();
@@ -61,7 +61,7 @@ fn seed(runtime: &Runtime) {
         .unwrap();
 }
 
-async fn exchange(
+pub(super) async fn exchange(
     mut stream: impl AsyncRead + AsyncWrite + Unpin,
     request: &[u8],
 ) -> (u16, Vec<u8>) {

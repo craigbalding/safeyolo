@@ -118,7 +118,11 @@ impl Host {
                     admin_port,
                     events_port,
                     state_file: env_path("SAFEYOLO_COMMAND_CENTRE_TAILNET_STATUS_FILE")?,
-                    allow_remote_admin_token: std::env::var("SAFEYOLO_COMMAND_CENTRE_ALLOW_REMOTE_ADMIN_TOKEN").as_deref() == Ok("1"),
+                    allow_remote_admin_token: std::env::var(
+                        "SAFEYOLO_COMMAND_CENTRE_ALLOW_REMOTE_ADMIN_TOKEN",
+                    )
+                    .as_deref()
+                        == Ok("1"),
                 })
             }
             None => None,
@@ -141,7 +145,9 @@ impl Host {
     }
 
     pub(crate) fn accepts_events_admin_token(&self) -> bool {
-        self.tailnet.as_ref().is_none_or(|tailnet| tailnet.allow_remote_admin_token)
+        self.tailnet
+            .as_ref()
+            .is_none_or(|tailnet| tailnet.allow_remote_admin_token)
     }
 
     pub(crate) fn tailnet_profile(&self) -> Result<Value, Error> {
@@ -241,7 +247,9 @@ impl Publication {
         };
         let state_file = tailnet.state_file.clone();
         let admin_target = if tailnet.allow_remote_admin_token {
-            eprintln!("Commander Tailnet publication accepts the host Admin token. Remove command_centre.allow_remote_admin_token to require paired devices.");
+            eprintln!(
+                "Commander Tailnet publication accepts the host Admin token. Remove command_centre.allow_remote_admin_token to require paired devices."
+            );
             admin_local
         } else {
             events_local

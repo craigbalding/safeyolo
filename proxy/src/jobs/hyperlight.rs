@@ -24,6 +24,9 @@ use tokio::{
     process::Child,
 };
 
+mod helper_start;
+use helper_start::spawn_helper;
+
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct BundleFile {
@@ -220,13 +223,14 @@ async fn copy(
         .into());
     }
     // Set before launching, and then leave the verified private copy unchanged.
-    output
-        .set_permissions(fs::Permissions::from_mode(if executable {
-            0o500
-        } else {
-            0o400
-        }))
-        .await?;
+    // Close the write handle synchronously before the caller can execute it.
+    let output = output.into_std().await;
+    output.set_permissions(fs::Permissions::from_mode(if executable {
+        0o500
+    } else {
+        0o400
+    }))?;
+    drop(output);
     Ok(())
 }
 
@@ -487,9 +491,9 @@ pub(super) async fn discover(config: &Path, spec: &JobSpec) -> Result<Option<Val
     let root = temporary.path();
     let result = tokio::time::timeout(Duration::from_secs(spec.timeout_seconds), async {
         let bundle = prepare(spec, root).await?;
-        let output = command(&root.join("helper"))
-            .arg("--discover")
-            .output()
+        let output = spawn_helper(command(&root.join("helper")).arg("--discover"))
+            .await?
+            .wait_with_output()
             .await?;
         if !output.status.success() {
             return Err::<Option<Value>, Error>(
@@ -637,10 +641,12 @@ pub(super) async fn run(
         )
         .await?;
         runtime = Some(bundle);
-        let mut helper = command(&root.join("helper"))
-            .arg(root.join("invocation.json"))
-            .arg(root.join("report.json"))
-            .spawn()?;
+        let mut helper = spawn_helper(
+            command(&root.join("helper"))
+                .arg(root.join("invocation.json"))
+                .arg(root.join("report.json")),
+        )
+        .await?;
         stdout = Some(tokio::spawn(collect_console(
             helper.stdout.take().ok_or("missing helper stdout")?,
             spec.retain_bytes,
