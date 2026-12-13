@@ -549,6 +549,25 @@ async fn check(reference_reader: bool) {
         view["result"]["issued_access"]["delegation_revision"],
         revision
     );
+    let shares = admin(port, "/admin/previews", Value::Null).await;
+    let share = shares["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["agent"] == "alice" && item["kind"] == "desktop_preview")
+        .unwrap();
+    assert!(share["max_add_seconds"].as_u64().unwrap() <= 60);
+    let excessive = request(
+        port,
+        "POST",
+        "/admin/previews",
+        &[("Authorization", format!("Bearer {TOKEN}"))],
+        json!({"id":share["id"],"revision":share["revision"],"add_seconds":61})
+            .to_string()
+            .as_bytes(),
+    )
+    .await;
+    assert_eq!(status(&excessive), 409);
     let opened = fs::read(root.path().join("opened")).unwrap();
     let reviewer = action_request(
         root.path(),
