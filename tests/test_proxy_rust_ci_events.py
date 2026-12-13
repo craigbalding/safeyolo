@@ -361,7 +361,7 @@ def test_ready_transition_does_not_cancel_the_same_head_focused_run() -> None:
     workflow = rust_workflow()
     assert workflow["concurrency"]["group"] == (
         "${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}-"
-        "${{ inputs.packages_only && inputs.package_architecture || '' }}"
+        "${{ inputs.policy_proxy_only && 'policy-proxy' || (inputs.packages_only && inputs.package_architecture || '') }}"
     )
     assert workflow["concurrency"]["cancel-in-progress"] == "${{ github.event.action != 'ready_for_review' }}"
     assert "ready_for_review" in workflow[True]["pull_request"]["types"]
@@ -379,7 +379,7 @@ def cancels_run(workflow: dict, running_event: str, incoming_event: str,
         rendered = concurrency["group"]
         for key, value in (("workflow", workflow["name"]), ("ref", ref), ("event_name", event)):
             rendered = rendered.replace("${{ github." + key + " }}", value)
-        rendered = rendered.replace("${{ inputs.packages_only && inputs.package_architecture || '' }}", packages)
+        rendered = rendered.replace("${{ inputs.policy_proxy_only && 'policy-proxy' || (inputs.packages_only && inputs.package_architecture || '') }}", packages)
         assert "${{" not in rendered, rendered
         return rendered
 
@@ -399,6 +399,11 @@ def test_package_dispatch_does_not_cancel_contracts_or_another_package_group():
                            running_packages="amd64", incoming_packages="arm64")
     assert cancels_run(workflow, "workflow_dispatch", "workflow_dispatch",
                        running_packages="amd64", incoming_packages="amd64")
+    for other in ("", "all", "amd64", "arm64"):
+        assert not cancels_run(workflow, "workflow_dispatch", "workflow_dispatch",
+                               running_packages=other, incoming_packages="policy-proxy")
+        assert not cancels_run(workflow, "workflow_dispatch", "workflow_dispatch",
+                               running_packages="policy-proxy", incoming_packages=other)
 
 
 @pytest.mark.parametrize("workflow_name,full_event", [
@@ -438,7 +443,8 @@ def test_focused_pr_job_covers_fast_positive_and_negative_boundaries() -> None:
     classification = rust_workflow()["jobs"]["native-changes"]
     assert " ".join(classification["if"].split()) == (
         "github.event_name == 'push' || "
-        "(github.event_name == 'pull_request' && github.event.action != 'ready_for_review')"
+        "(github.event_name == 'pull_request' && github.event.action != 'ready_for_review') || "
+        "(github.event_name == 'workflow_dispatch' && inputs.policy_proxy_only)"
     )
     assert "git rev-parse HEAD" in classification["steps"][1]["run"]
     steps = {step["name"]: step for step in job["steps"] if "name" in step}
@@ -884,6 +890,7 @@ def test_package_dispatch_keeps_existing_producer_identity_profile_and_retention
     workflow = rust_workflow()
     inputs = workflow[True]["workflow_dispatch"]["inputs"]
     assert inputs["packages_only"]["default"] is False
+    assert inputs["policy_proxy_only"]["default"] is False
     assert inputs["package_architecture"]["options"] == ["all", "amd64", "arm64"]
     job = workflow["jobs"]["guest-inputs"]
     assert job["needs"] == "package-inputs"
@@ -937,7 +944,7 @@ def test_coord_input_publisher_uses_the_documented_linux_baseline() -> None:
 def test_full_matrix_is_overnight_or_explicit_and_uses_the_exact_head() -> None:
     job = rust_workflow()["jobs"]["contracts"]
     assert " ".join(job["if"].split()) == (
-        "github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)"
+        "github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.policy_proxy_only)"
     )
     assert job["strategy"]["matrix"]["os"] == ["ubuntu-latest", "macos-latest"]
     checkout = job["steps"][0]
@@ -1546,8 +1553,9 @@ def test_native_build_jobs_use_available_cpus():
     ("schedule", "", False, True, False, False),
     ("push", "true", False, False, True, False),
 ])
+@pytest.mark.parametrize("policy_proxy", [False, True])
 def test_executor_selection_preserves_full_triggers_and_package_only_dispatch(
-    event, selected, packages, cancelled, failed, expected,
+    event, selected, packages, cancelled, failed, expected, policy_proxy,
 ):
     job = rust_workflow()["jobs"]["host-executor"]
     assert job["needs"] == "native-changes"
@@ -1556,11 +1564,12 @@ def test_executor_selection_preserves_full_triggers_and_package_only_dispatch(
     for key, value in (("github.event_name", repr(event)), ("github.event.action", "''"),
                        ("needs.native-changes.outputs.executor", repr(selected)),
                        ("inputs.packages_only", str(packages)), ("cancelled()", str(cancelled)),
+                       ("inputs.policy_proxy_only", str(policy_proxy)),
                        ("failure()", str(failed))):
         condition = condition.replace(key, value)
     condition = condition.replace("!True", "False").replace("!False", "True")
     condition = condition.replace("&&", "and").replace("||", "or")
-    assert eval(condition, {"__builtins__": {}}, {}) == expected
+    assert eval(condition, {"__builtins__": {}}, {}) == (expected and not policy_proxy)
     workflow = executor_workflow()
     assert workflow[True] == "workflow_call"
     steps = workflow["jobs"]["host-executor"]["steps"]
@@ -2228,6 +2237,7 @@ raise SystemExit(int(os.environ["BUILD_STATUS"]) if len(arguments) == int(os.env
         binaries = [right for left, right in zip(arguments, arguments[1:]) if left == "--bin"]
         assert binaries == (["safeyolo-proxy"] + (["safeyolo"] if process_mode else []) +
                             (["safeyolo-coord"] if process_mode == "journey" else []))
+        assert ("--no-default-features" in arguments) == (not process_mode)
     if build_status:
         assert not result.stdout
     else:

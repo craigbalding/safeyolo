@@ -430,7 +430,7 @@ def known_policy_consumer(step: dict, *, index: int, job: dict, build_index: int
                          for key in ("policy_tests", "circuit_tests", "policy_matching_tests"))
     policy_matching = {"POLICY_MATCHING": "${{ needs.native-changes.outputs.policy_matching_tests }}"}
     if name == "Check equivalent successful proof":
-        return index < positions.get("policy_runtime", -1) < build_index and condition == "" and script == PROOF_LOOKUP_COMMAND and settings == {"id": "proof", "env": {
+        return index < positions.get("policy_runtime", -1) < build_index and condition in {"", "github.event_name != 'workflow_dispatch'"} and script == PROOF_LOOKUP_COMMAND and settings == {"id": "proof", "env": {
             "REUSE": "${{ needs.native-changes.outputs.reuse_policy }}",
             "DEFERRED_VALIDATION": "${{ needs.native-changes.outputs.pending_policy }}", "VALIDATION_JOB": "policy",
             "BASE": "${{ github.event.pull_request.base.sha || github.event.before }}",
@@ -459,6 +459,9 @@ def known_policy_consumer(step: dict, *, index: int, job: dict, build_index: int
                 {key: value for key, value in expected.items() if key != "if"})
     if name != "Locate verified host executables for policy test-only changes":
         return False
+    # Explicit production requests skip this lookup and use the same build.
+    if isinstance(condition, str) and condition.startswith("!inputs.policy_proxy_only && "):
+        condition = policy_proof_condition(condition.removeprefix("!inputs.policy_proxy_only && "))
     if index >= build_index or condition not in {
         f"needs.native-changes.outputs.policy_source != 'true' && ({checks})", f"({checks})",
     }:

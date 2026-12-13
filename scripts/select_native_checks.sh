@@ -9,6 +9,19 @@ fail_selection() {
   echo "Cannot select native checks: $*" >&2
   exit 1
 }
+if [ "$EVENT" = workflow_dispatch ]; then
+  if [ "$POLICY_PROXY_ONLY" != true ] || [ "$PACKAGES_ONLY" = true ]; then
+    fail_selection 'select policy_proxy_only without packages_only for a scoped proxy build'
+  fi
+  if [ "$GITHUB_REF" != "refs/heads/$DEFAULT_BRANCH" ]; then
+    fail_selection 'policy_proxy_only requires the default branch'
+  fi
+  if [[ ! "$SOURCE_REVISION" =~ ^[0-9a-f]{40}$ || "$SOURCE_REVISION" != "$GITHUB_SHA" ]]; then
+    fail_selection 'source_revision must be the full SHA of the dispatched default-branch head'
+  fi
+  printf 'policy=true\npolicy_tests=true\n' >> "$GITHUB_OUTPUT"
+  exit 0
+fi
 if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
   fail_selection 'missing comparison base for a change-triggered run'
 fi
