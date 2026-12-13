@@ -1,5 +1,6 @@
 """Exercise the published CI selection with real Git history and required gates."""
 
+import copy
 import json
 import os
 import re
@@ -322,6 +323,38 @@ def test_macos_coord_proof_command_records_only_its_matching_git_source(history,
                    env=dict(os.environ, PATH=str(commands) + os.pathsep + os.environ["PATH"],
                             PROOF_PYTHON=sys.executable, GITHUB_OUTPUT=str(output), BASH_ENV=os.devnull))
     assert (output.read_text() if output.exists() else "") == (f"head={git(root, 'rev-parse', 'HEAD')}\n" if matching else "")
+
+
+@pytest.mark.parametrize("event", ["pull_request", "push"])
+def test_shared_macos_workflow_selects_the_transferred_library_and_platform_proof(history, event):
+    root, _ = history
+    current = yaml.safe_load((ROOT / ".github/workflows/proxy-rust.yml").read_text())
+    before = copy.deepcopy(current)
+    transferred = {step["name"] for step in select_ci_checks.macos_coord_steps(before["jobs"]["coord-client"])}
+    primary = before["jobs"]["macos-pr"]
+    primary["steps"] = [step for step in primary["steps"] if step.get("name") not in transferred]
+    primary.pop("outputs")
+    del before["jobs"]["coord-client-macos"]
+    separate = before["jobs"]["coord-client"]
+    separate["if"] = "needs.native-changes.outputs.coord == 'true'"
+    separate["strategy"]["matrix"]["os"] = (
+        "${{ fromJSON(needs.native-changes.outputs.coord_timeline_only == 'true' && '[\"ubuntu-24.04\"]' || "
+        "needs.native-changes.outputs.shared_linux_coord == 'true' && '[\"macos-latest\"]' || '[\"ubuntu-24.04\",\"macos-latest\"]') }}"
+    )
+    path = root / ".github/workflows/proxy-rust.yml"
+    path.parent.mkdir(parents=True)
+    path.write_text(yaml.safe_dump(before))
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "separate Mac producer base")
+    base = git(root, "rev-parse", "HEAD")
+    path.write_text(yaml.safe_dump(current))
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "shared Mac producer and fallback")
+    native = run_native(root, base, event)
+    assert {"rust", "macos", "proxy_dependency_tests", "coord", "coord_tests"} <= native.keys()
+    assert {"macos-pr", "coord-client-macos"} <= set(native_producers(native, event))
+    general, _ = run_general(root, base, event)
+    assert general["native_input_tests"] == general["lint"] == "true"
 
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
