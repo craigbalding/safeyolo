@@ -1,0 +1,94 @@
+name: Verify GUI guest builds for PR 2013
+on:
+  push:
+    branches: [verify-desktop-gui-images-2013]
+permissions:
+  contents: read
+jobs:
+  verify:
+    name: Verify ${{ matrix.guest }} TigerVNC build and resize
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      matrix:
+        guest: [alpine-browser, kali-pentest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Install Linux builder and browser prerequisites
+        run: |
+          sudo apt-get -o APT::Update::Error-Mode=any update -qq
+          sudo apt-get install -y --no-install-recommends skopeo umoci musl-tools gpg unzip
+          python3 -m venv "$RUNNER_TEMP/browser"
+          "$RUNNER_TEMP/browser/bin/pip" install 'aiohttp>=3.10,<4' playwright==1.55.0
+          "$RUNNER_TEMP/browser/bin/playwright" install --with-deps chromium
+      - name: Rebuild the complete guest rootfs using the project recipe
+        env:
+          GUEST_PROFILE: ${{ matrix.guest }}
+        run: |
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/gui-build/scratch" "$RUNNER_TEMP/gui-build/out"
+          export SAFEYOLO_AGENT_NAME=gui-build SAFEYOLO_TARGET_ARCH=amd64 SAFEYOLO_GUEST_SRC_DIR="$PWD/guest"
+          export SAFEYOLO_ROOTFS_WORK_DIR="$RUNNER_TEMP/gui-build/scratch"
+          export SAFEYOLO_ROOTFS_OUT_TREE="$RUNNER_TEMP/gui-build/out/rootfs-tree"
+          export SAFEYOLO_ROOTFS_OUT_CACHE_PATHS="$RUNNER_TEMP/gui-build/out/cache-paths.txt"
+          case "$GUEST_PROFILE" in
+            alpine-browser) builder=contrib/alpine-browser/build-alpine-browser-rootfs.sh ;;
+            kali-pentest) builder=contrib/kali-pentest/build-kali-rootfs.sh ;;
+          esac
+          bash "$builder" 2>&1 | tee "$RUNNER_TEMP/gui-build/build.log"
+      - name: Verify installed TigerVNC package and executable
+        env:
+          GUEST_PROFILE: ${{ matrix.guest }}
+        run: |
+          set -o pipefail
+          root="$RUNNER_TEMP/gui-build/out/rootfs-tree"
+          {
+            case "$GUEST_PROFILE" in
+              alpine-browser)
+                sudo chroot "$root" /sbin/apk info -e tigervnc
+                sudo chroot "$root" /sbin/apk list --installed tigervnc
+                sudo test -x "$root/usr/bin/Xvnc"
+                ;;
+              kali-pentest)
+                sudo chroot "$root" /usr/bin/dpkg-query -W -f='${Package} ${Version}\n' tigervnc-standalone-server
+                sudo test -x "$root/usr/bin/Xtigervnc"
+                ;;
+            esac
+            git rev-parse HEAD^
+          } | tee "$RUNNER_TEMP/gui-build/package.log"
+      - name: Build the static guest helper
+        working-directory: guest/command
+        env:
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER: musl-gcc
+          CC_x86_64_unknown_linux_musl: musl-gcc
+          CARGO_PROFILE_DEV_DEBUG: '0'
+          CARGO_BUILD_JOBS: '2'
+        run: |
+          rustup target add x86_64-unknown-linux-musl
+          cargo build --locked --target x86_64-unknown-linux-musl --bin safeyolo-guest
+      - name: Verify actual noVNC framebuffer resizing in the rebuilt rootfs
+        run: |
+          set -o pipefail
+          root="$RUNNER_TEMP/gui-build/out/rootfs-tree"
+          sudo install -d -m 0755 "$root/safeyolo" "$root/dev"
+          sudo install -m 0755 cli/src/safeyolo/guest-desktop.sh "$root/safeyolo/guest-desktop"
+          sudo install -m 0755 guest/command/target/x86_64-unknown-linux-musl/debug/safeyolo-guest "$root/safeyolo/safeyolo-guest"
+          sudo test -c "$root/dev/null" || sudo mknod -m 666 "$root/dev/null" c 1 3
+          sudo install -d -m 1777 "$root/tmp"
+          desktop() {
+            sudo chroot --userspec=1000:1000 "$root" /usr/bin/env -i HOME=/home/agent LANG=C.UTF-8 PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin SAFEYOLO_PREVIEW_MANAGED=1 /safeyolo/guest-desktop "$@"
+          }
+          trap 'desktop stop || true' EXIT
+          desktop start 1280x800
+          sudo ss -ltnp 'sport = :5900' | tee "$RUNNER_TEMP/gui-build/resize.log"
+          grep -E 'Xtigervnc|Xvnc' "$RUNNER_TEMP/gui-build/resize.log"
+          "$RUNNER_TEMP/browser/bin/python" .github/verification/desktop-gui-resize.py 2>&1 | tee -a "$RUNNER_TEMP/gui-build/resize.log"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always()
+        with:
+          name: gui-proof-${{ matrix.guest }}
+          path: ${{ runner.temp }}/gui-build/*.log
+          if-no-files-found: ignore
